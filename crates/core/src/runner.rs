@@ -932,7 +932,13 @@ impl Runner {
         }
         let back = request.is_some_and(|request| request.to == StepTarget::Previous);
         let instant = request.is_some_and(|request| request.instant);
-        let Some(index) = self.next_index(&list, steps, back) else { return false };
+        let Some(index) = self.next_index(&list, steps, back) else {
+            // No other step of the sequence needs the levels of its scene any more.
+            if let Some(scene) = steps.last_scene {
+                self.run(scene).keep_levels = false;
+            }
+            return false;
+        };
         let start = StepStart { index, level: steps.level, instant, late_ms, end };
         self.enter_step(functions, id, &list, steps, start, elapsed_ms);
         true

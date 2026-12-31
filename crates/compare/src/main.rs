@@ -28,7 +28,7 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
-    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, SideFader,
+    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
     SkipWhenStopped, Speed, Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
 };
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -410,7 +410,6 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
     let mut by_type: [Vec<FunctionId>; 6] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
-            FunctionKind::Scene(scene) if *scene == Scene::default() => continue,
             FunctionKind::Scene(_) => 0,
             FunctionKind::Collection(_) => 1,
             FunctionKind::Chaser(_) => 2,

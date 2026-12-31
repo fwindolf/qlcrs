@@ -116,6 +116,19 @@ fn a_dimmed_sequence_does_not_leave_its_scene_dimmed() {
 }
 
 #[test]
+fn a_dimmed_sequence_that_ends_by_itself_does_not_leave_its_scene_dimmed() {
+    let mut once = sequence();
+    let FunctionKind::Sequence(steps) = &mut once.kind else { unreachable!() };
+    steps.timing.order = RunOrder::Once;
+    let mut playback = rig_with(vec![(PARENT, once)]);
+    playback.act(Level(PARENT, 0.5));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 6), [50, 50, 100, 100, 0, 0]);
+    playback.act(Start(A));
+    assert_eq!(dimmer(&mut playback, 1), [200]);
+}
+
+#[test]
 fn a_dimmed_sequence_never_flashes_when_it_stops() {
     // One of these stops falls on the tick in which the sequence takes its next step. The sequence
     // runs before the collection that stops it, so another one has to start it.
