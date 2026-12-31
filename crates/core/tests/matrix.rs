@@ -94,7 +94,7 @@ fn columns() -> Matrix {
 
 /// One step per tick.
 fn matrix(matrix: Matrix) -> Function {
-    let speed = Speed { duration_ms: 100, ..Speed::default() };
+    let speed = Speed { duration: 100, ..Speed::default() };
     Function { speed, ..function(FunctionKind::Matrix(matrix)) }
 }
 
@@ -167,7 +167,7 @@ fn drives_dimmers_with_the_brightness() {
 #[test]
 fn fades_only_towards_new_values() {
     let mut slow = matrix(plain(0x64_0000));
-    slow.speed.fade_in_ms = 400;
+    slow.speed.fade_in = 400;
     let red: Vec<u8> = started(slow, 5).iter().map(|frame| frame[2]).collect();
     assert_eq!(red, [25, 50, 75, 100, 100], "every step paints the same value again");
 }
@@ -194,7 +194,7 @@ fn blends_with_what_is_below() {
 #[test]
 fn an_edit_changes_a_running_matrix() {
     let mut history = stage(Function {
-        speed: Speed { duration_ms: 10_000, ..Speed::default() },
+        speed: Speed { duration: 10_000, ..Speed::default() },
         ..matrix(plain(0xff_0000))
     });
     let mut playback = playback(&history);

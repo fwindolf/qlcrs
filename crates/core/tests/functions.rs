@@ -15,8 +15,8 @@ const TICK: Duration = Duration::from_millis(100);
 const DIMMER: usize = 0;
 
 fn chaser(order: RunOrder, steps: &[(FunctionId, u32)]) -> Function {
-    let steps = steps.iter().map(|&(function, duration_ms)| {
-        let speed = Speed { duration_ms, ..Speed::default() };
+    let steps = steps.iter().map(|&(function, duration)| {
+        let speed = Speed { duration, ..Speed::default() };
         ChaserStep { function, speed, note: String::new() }
     });
     let timing = Timing { order, duration: SpeedSource::Step, ..Timing::default() };
@@ -109,7 +109,7 @@ fn a_step_can_last_forever() {
 #[test]
 fn a_chaser_fades_from_the_value_of_the_scene_before() {
     let mut fading = chaser(RunOrder::Loop, &[(A, 400), (C, 400)]);
-    fading.speed.fade_in_ms = 200;
+    fading.speed.fade_in = 200;
     let FunctionKind::Chaser(settings) = &mut fading.kind else { unreachable!() };
     settings.timing.fade_in = SpeedSource::Common;
     let (_, mut playback) = rig_with(fading);
@@ -121,7 +121,7 @@ fn a_chaser_fades_from_the_value_of_the_scene_before() {
 fn a_sequence_writes_its_steps_into_the_scene() {
     let step = |value| SequenceStep {
         values: values(&[(PAR, 0, value)]),
-        speed: Speed { duration_ms: 100, ..Speed::default() },
+        speed: Speed { duration: 100, ..Speed::default() },
         note: String::new(),
     };
     let timing = Timing { duration: SpeedSource::Step, ..Timing::default() };

@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan};
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, ScriptEngine, Sequence, Speed,
-    SpeedSource, Timing, Values,
+    SpeedSource, Tempo, Timing, Values,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -24,6 +25,7 @@ pub(crate) struct Runner {
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
     matrices: BTreeMap<FunctionId, LoadedMatrix>,
+    beats: BeatClock,
     random: u64,
     changes: Vec<FaderChange>,
 }
@@ -48,9 +50,9 @@ struct Run {
 /// Speeds imposed by the function that started this one.
 #[derive(Clone, Copy, Debug, Default)]
 struct Overrides {
-    fade_in_ms: Option<u32>,
-    fade_out_ms: Option<u32>,
-    duration_ms: Option<u32>,
+    fade_in: Option<u32>,
+    fade_out: Option<u32>,
+    duration: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -79,14 +81,18 @@ struct Steps {
     /// Shuffled step numbers, for random order.
     order: Vec<usize>,
     backward: bool,
+    /// `None` before the first tick.
+    position: Option<Position>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Step {
     index: usize,
     function: FunctionId,
-    duration_ms: u32,
+    duration: u32,
     elapsed_ms: u32,
+    /// In beats, see [`Position`].
+    start: i64,
 }
 
 impl Runner {
@@ -149,6 +155,7 @@ impl Runner {
 
     /// Moves everything on by one tick and returns what that means for the faders, in order.
     pub fn tick(&mut self, functions: &Functions, elapsed_ms: u32) -> Vec<FaderChange> {
+        self.beats.tick(elapsed_ms);
         let mut first = true;
         loop {
             let mut stopped = Vec::new();
@@ -207,6 +214,7 @@ impl Runner {
                     last_scene: None,
                     order: self.shuffled(list.len()),
                     backward: list.timing().backward,
+                    position: None,
                 })
             }
         };
@@ -232,14 +240,16 @@ impl Runner {
                 else {
                     return self.stop(id);
                 };
-                let (pixels, goes_on) = progress.advance(function, matrix, loaded, elapsed_ms);
+                let (pixels, goes_on) =
+                    progress.advance(function, matrix, loaded, &self.beats, elapsed_ms);
                 if let Some(pixels) = pixels {
                     let own = function.speed;
+                    // QLC+ does not convert these from beats.
                     self.changes.push(FaderChange::Paint {
                         matrix: id,
                         pixels,
-                        fade_in_ms: run.overrides.fade_in_ms.unwrap_or(own.fade_in_ms),
-                        fade_out_ms: own.fade_out_ms,
+                        fade_in_ms: run.overrides.fade_in.unwrap_or(own.fade_in),
+                        fade_out_ms: own.fade_out,
                     });
                 }
                 if !goes_on {
@@ -253,9 +263,10 @@ impl Runner {
                 if values.is_empty() && scene.palettes.is_empty() {
                     return self.stop(id);
                 }
+                let fade_in = overrides.fade_in.unwrap_or(functions[&id].speed.fade_in);
                 self.changes.push(FaderChange::Start {
                     function: id,
-                    fade_in_ms: overrides.fade_in_ms.unwrap_or(functions[&id].speed.fade_in_ms),
+                    fade_in_ms: self.beats.fade_in_ms(fade_in, functions[&id].tempo),
                     blend_from: from.map(|from| self.scene_values(functions, from).clone()),
                     values,
                 });
@@ -265,8 +276,8 @@ impl Runner {
                 let Function { speed, kind: FunctionKind::Efx(efx), .. } = &functions[&id] else {
                     unreachable!()
                 };
-                let fade_in_ms = run.overrides.fade_in_ms.unwrap_or(speed.fade_in_ms);
-                match progress.advance(efx, fade_in_ms, speed.duration_ms, elapsed_ms) {
+                let fade_in = run.overrides.fade_in.unwrap_or(speed.fade_in);
+                match progress.advance(efx, fade_in, speed.duration, elapsed_ms) {
                     Some(moves) => self.changes.push(FaderChange::Move { efx: id, moves }),
                     None => self.stop(id),
                 }
@@ -295,10 +306,11 @@ impl Runner {
         match std::mem::take(&mut run.state) {
             State::Idle => {}
             State::Scene | State::Matrix(_) => {
-                let fade_out_ms = run.overrides.fade_out_ms;
+                let Function { speed, tempo, .. } = &functions[&id];
+                let fade_out = run.overrides.fade_out.unwrap_or(speed.fade_out);
                 self.changes.push(FaderChange::Stop {
                     function: id,
-                    fade_out_ms: fade_out_ms.unwrap_or(functions[&id].speed.fade_out_ms),
+                    fade_out_ms: self.beats.to_ms(fade_out, *tempo),
                 });
             }
             State::Efx(_) => {
@@ -312,8 +324,8 @@ impl Runner {
             State::Steps(steps) => {
                 if let Some(step) = steps.current {
                     let list = StepList::of(&functions[&id]).expect("has steps");
-                    let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out_ms;
-                    self.run(step.function).overrides.fade_out_ms = fade_out;
+                    let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out;
+                    self.run(step.function).overrides.fade_out = fade_out;
                     self.stop_from(step.function, Source::Function(id));
                 }
             }
@@ -338,13 +350,26 @@ impl Runner {
         if list.len() == 0 {
             return false;
         }
-        let mut late_ms = 0;
+        let is_first = steps.position.is_none();
+        let position = match &mut steps.position {
+            Some(position) => {
+                position.tick(&self.beats, elapsed_ms);
+                *position
+            }
+            None => *steps.position.insert(Position::start(&self.beats)),
+        };
+        let (mut late_ms, mut end) = (0, None);
         if let Some(step) = &mut steps.current {
-            if step.duration_ms == FOREVER || step.elapsed_ms < step.duration_ms {
+            let is_done = match functions[&id].tempo {
+                Tempo::Time => step.elapsed_ms >= step.duration,
+                Tempo::Beats => position.now() - step.start >= i64::from(step.duration),
+            };
+            if step.duration == FOREVER || !is_done {
                 step.elapsed_ms = step.elapsed_ms.saturating_add(elapsed_ms);
                 return true;
             }
-            late_ms = step.elapsed_ms.checked_rem(step.duration_ms).unwrap_or(0);
+            late_ms = step.elapsed_ms.checked_rem(step.duration).unwrap_or(0);
+            end = Some(step.start + i64::from(step.duration));
             let is_scene = functions[&step.function].scene().is_some();
             steps.last_scene = is_scene.then_some(step.function);
             self.stop_from(step.function, Source::Function(id));
@@ -367,13 +392,15 @@ impl Runner {
             self.replaced.insert(function, values);
         }
         let speed = list.speed(index, self.runs[&id].overrides);
+        let duration = speed.duration.unwrap_or(0);
         steps.current = Some(Step {
             index,
             function,
-            duration_ms: speed.duration_ms.unwrap_or(0),
+            duration,
+            start: position.step_start(duration, end, is_first),
             elapsed_ms: elapsed_ms.saturating_add(late_ms),
         });
-        let overrides = Overrides { duration_ms: None, ..speed };
+        let overrides = Overrides { duration: None, ..speed };
         self.start_from(function, Source::Function(id), overrides);
         true
     }
@@ -451,6 +478,7 @@ impl Runner {
 
     /// Adapts everything that runs to an edited show.
     pub fn change_plan(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+        self.beats.set(plan.beats);
         self.load_matrices(old, plan, scripts);
         let new = &plan.functions;
         let same_kind = |id: &FunctionId| match (old.get(id), new.get(id)) {
@@ -494,8 +522,8 @@ impl Runner {
                     if let Some(step) = steps.current.take() {
                         if step.index < list.len() && list.function(step.index) == step.function {
                             let speed = list.speed(step.index, run.overrides);
-                            let duration_ms = speed.duration_ms.unwrap_or(0);
-                            steps.current = Some(Step { duration_ms, ..step });
+                            let duration = speed.duration.unwrap_or(0);
+                            steps.current = Some(Step { duration, ..step });
                         } else {
                             orphans.push((step.function, id));
                         }
@@ -578,16 +606,16 @@ impl<'a> StepList<'a> {
             SpeedSource::Step => Some(step),
         };
         Overrides {
-            fade_in_ms: overrides
-                .fade_in_ms
-                .or_else(|| choose(timing.fade_in, self.speed.fade_in_ms, step.fade_in_ms)),
-            fade_out_ms: overrides
-                .fade_out_ms
-                .or_else(|| choose(timing.fade_out, self.speed.fade_out_ms, step.fade_out_ms)),
-            duration_ms: overrides
-                .duration_ms
-                .or_else(|| choose(timing.duration, self.speed.duration_ms, step.duration_ms))
-                .or(Some(self.speed.duration_ms)),
+            fade_in: overrides
+                .fade_in
+                .or_else(|| choose(timing.fade_in, self.speed.fade_in, step.fade_in)),
+            fade_out: overrides
+                .fade_out
+                .or_else(|| choose(timing.fade_out, self.speed.fade_out, step.fade_out)),
+            duration: overrides
+                .duration
+                .or_else(|| choose(timing.duration, self.speed.duration, step.duration))
+                .or(Some(self.speed.duration)),
         }
     }
 }

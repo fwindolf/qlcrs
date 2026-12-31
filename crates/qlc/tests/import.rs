@@ -1,3 +1,4 @@
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +32,7 @@ fn reads_fixtures_and_scenes() {
 
     let scene = &show.functions[&FunctionId(3)];
     assert_eq!(
-        (scene.name.as_str(), scene.speed.fade_in_ms, scene.speed.fade_out_ms),
+        (scene.name.as_str(), scene.speed.fade_in, scene.speed.fade_out),
         ("Warm", 500, 1000)
     );
     let values: Vec<_> =
@@ -44,7 +45,10 @@ fn reads_chasers() {
     let show = read_project(SHOW, &library()).unwrap().show;
     let function = &show.functions[&FunctionId(6)];
     let FunctionKind::Chaser(chaser) = &function.kind else { panic!("not a chaser") };
-    assert_eq!(function.speed, Speed { fade_in_ms: 100, fade_out_ms: 0, duration_ms: 900 });
+    assert_eq!(function.speed, Speed { fade_in: 100, fade_out: 0, duration: 900 });
+    assert_eq!(function.tempo, Tempo::Beats);
+    let bpm = NonZeroU16::new(97).unwrap();
+    assert_eq!(show.beats, Beats { source: BeatSource::Internal, bpm });
     let timing = Timing {
         order: RunOrder::PingPong,
         backward: true,
@@ -53,7 +57,7 @@ fn reads_chasers() {
         duration: SpeedSource::Step,
     };
     assert_eq!(chaser.timing, timing);
-    let durations: Vec<_> = chaser.steps.iter().map(|step| step.speed.duration_ms).collect();
+    let durations: Vec<_> = chaser.steps.iter().map(|step| step.speed.duration).collect();
     assert_eq!(durations, [250, FOREVER], "the step with a missing function is gone");
     assert_eq!(chaser.steps[1].note, "wait");
 }
@@ -83,7 +87,7 @@ fn reads_matrices() {
     };
     assert_eq!(function.kind, FunctionKind::Matrix(matrix));
     assert_eq!(function.blend, Blend::Mask);
-    assert_eq!(function.speed, Speed { fade_in_ms: 10, fade_out_ms: 20, duration_ms: 300 });
+    assert_eq!(function.speed, Speed { fade_in: 10, fade_out: 20, duration: 300 });
 }
 
 #[test]
@@ -124,7 +128,7 @@ fn reads_sequences_that_come_before_their_scene() {
 fn reads_effects() {
     let show = read_project(SHOW, &library()).unwrap().show;
     let function = &show.functions[&FunctionId(11)];
-    assert_eq!(function.speed.duration_ms, 3000);
+    assert_eq!(function.speed.duration, 3000);
     let entry = |drives, backward, start_offset| EfxFixture {
         fixture: FixtureId(0),
         head: 0,
@@ -192,6 +196,7 @@ fn reports_everything_it_leaves_out() {
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         unsupported("Function/Show", 1),
+        unsupported("InputOutputMap", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
         unsupported("VirtualConsole", 1),

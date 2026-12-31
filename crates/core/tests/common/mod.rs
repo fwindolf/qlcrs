@@ -56,15 +56,21 @@ pub fn values(values: &[(FixtureId, u16, u8)]) -> Values {
 }
 
 pub fn function(kind: FunctionKind) -> Function {
-    Function { name: "Function".into(), speed: Speed::default(), blend: Blend::Normal, kind }
+    Function {
+        name: "Function".into(),
+        speed: Speed::default(),
+        tempo: Tempo::Time,
+        blend: Blend::Normal,
+        kind,
+    }
 }
 
 pub fn scene(list: &[(FixtureId, u16, u8)]) -> Function {
     function(FunctionKind::Scene(Scene { values: values(list), ..Scene::default() }))
 }
 
-pub fn with_fades(fade_in_ms: u32, fade_out_ms: u32, function: Function) -> Function {
-    Function { speed: Speed { fade_in_ms, fade_out_ms, duration_ms: 0 }, ..function }
+pub fn with_fades(fade_in: u32, fade_out: u32, function: Function) -> Function {
+    Function { speed: Speed { fade_in, fade_out, duration: 0 }, ..function }
 }
 
 /// Two pars, at addresses 0 and 10.

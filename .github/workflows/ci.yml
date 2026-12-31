@@ -60,4 +60,7 @@ jobs:
             libftdi1-dev libmad0-dev libsndfile1-dev libudev-dev libusb-1.0-0-dev ${{ matrix.packages }}
       - run: tools/reference/build.sh ${{ matrix.version }} ~/qlcplus
       - run: tools/reference/fetch-shows.sh ~/shows
-      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows
+      - name: Vary the projects that count beats
+        if: ${{ !matrix.options }}
+        run: tools/reference/vary-beats.py ~/shows ~/shows-beats
+      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ${{ !matrix.options && '~/shows-beats' || '' }}

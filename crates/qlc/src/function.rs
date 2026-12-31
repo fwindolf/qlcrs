@@ -4,7 +4,7 @@ use std::sync::Arc;
 use qlcrs_core::{
     Axis, Blend, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder,
-    Scene, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Timing, Values,
+    Scene, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, Timing, Values,
 };
 use roxmltree::Node;
 
@@ -114,14 +114,18 @@ impl Functions {
                 _ => 0,
             };
             let speed =
-                child_speed(node).unwrap_or(Speed { duration_ms: default_ms, ..Speed::default() });
+                child_speed(node).unwrap_or(Speed { duration: default_ms, ..Speed::default() });
             let blend = match node.attribute("BlendMode") {
                 Some("Mask") => Blend::Mask,
                 Some("Additive") => Blend::Add,
                 Some("Subtractive") => Blend::Subtract,
                 _ => Blend::Normal,
             };
-            self.read.insert(id, Function { name, speed, blend, kind });
+            let tempo = match child_text(node, "Tempo") {
+                Some("Beats") => Tempo::Beats,
+                _ => Tempo::Time,
+            };
+            self.read.insert(id, Function { name, speed, tempo, blend, kind });
             if lost > 0 {
                 self.lost_values.insert(id, lost);
             }
@@ -268,7 +272,6 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
         match child.tag_name().name() {
             // Projects of QLC+ 3 keep their times in shared buses.
             "Bus" => uses.insert("Bus"),
-            "Tempo" if text(child) == "Beats" => uses.insert("Beats"),
             "Algorithm" => match child.attribute("Type") {
                 Some("Text") => uses.insert("text matrix"),
                 Some("Image") => uses.insert("image matrix"),
@@ -566,7 +569,7 @@ fn read_steps<T>(node: Node, mut read: impl FnMut(Node, Speed, String) -> T) -> 
         if let Some(hold) = step.attribute("Hold").map(number) {
             // Values this high stand for "forever".
             let endless = hold > i32::MAX as u32;
-            speed.duration_ms = if endless { hold } else { speed.fade_in_ms.wrapping_add(hold) };
+            speed.duration = if endless { hold } else { speed.fade_in.wrapping_add(hold) };
         }
         let note = step.attribute("Note").unwrap_or_default().to_owned();
         let at = step.attribute("Number").map_or(0, number) as usize;
@@ -577,11 +580,7 @@ fn read_steps<T>(node: Node, mut read: impl FnMut(Node, Speed, String) -> T) -> 
 
 fn read_speed(node: Node) -> Speed {
     let field = |name| node.attribute(name).map_or(0, number);
-    Speed {
-        fade_in_ms: field("FadeIn"),
-        fade_out_ms: field("FadeOut"),
-        duration_ms: field("Duration"),
-    }
+    Speed { fade_in: field("FadeIn"), fade_out: field("FadeOut"), duration: field("Duration") }
 }
 
 fn child_speed(node: Node) -> Option<Speed> {

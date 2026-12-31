@@ -15,8 +15,8 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    Function, FunctionId, FunctionKind, LiveAction, Matrix, MatrixDrives, PatternRef, Plan,
-    Playback, RunOrder, Scene, Show, Speed, UNIVERSE_SIZE,
+    BeatSource, Function, FunctionId, FunctionKind, LiveAction, Matrix, MatrixDrives, PatternRef,
+    Plan, Playback, RunOrder, Scene, Show, Speed, Tempo, UNIVERSE_SIZE,
 };
 use qlcrs_qlc::{Library, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -149,11 +149,13 @@ fn main() -> Result<ExitCode, Error> {
 }
 
 fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
-    let import = read_project(&String::from_utf8_lossy(&fs::read(path)?), &setup.library)?;
+    let mut import = read_project(&String::from_utf8_lossy(&fs::read(path)?), &setup.library)?;
     let partly = |skipped: &Skipped| matches!(skipped, Skipped::Unsupported { what, .. } if what.starts_with("Fixture/"));
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
+    // The reference has a steady beat in every project.
+    import.show.beats.source = BeatSource::Internal;
     let functions = choose_functions(&import.show, setup.qlc4);
     if functions.is_empty() {
         return Ok(Outcome::Nothing);
@@ -247,6 +249,10 @@ fn is_random(function: &Function) -> bool {
 
 /// Whether QLCrs does not copy what QLC+ does here.
 fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
+    // QLC+ 4 reads beats as milliseconds.
+    if qlc4 && function.tempo == Tempo::Beats {
+        return true;
+    }
     let efx = match &function.kind {
         FunctionKind::Efx(efx) => efx,
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
@@ -257,7 +263,7 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
     // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as
     // long as the effect made it stand still, and the dimmer could not follow.
     let speed = function.speed;
-    if qlc4 && (efx.relative || speed.fade_in_ms >= speed.duration_ms || efx.dimmer_follows) {
+    if qlc4 && (efx.relative || speed.fade_in >= speed.duration || efx.dimmer_follows) {
         return true;
     }
     // QLC+ writes wrong values to 16-bit fixtures when another fixture in the same universe has
@@ -280,9 +286,9 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
 fn is_changed(show: &Show, function: &Function, matrix: &Matrix) -> bool {
     // QLC+ 4 starts the fades again in each step, even to the same value. A pixel that is dark from
     // the start also fades out what other functions left there.
-    let Speed { fade_in_ms, fade_out_ms, duration_ms } = function.speed;
-    let restarts = fade_in_ms > 0 && fade_in_ms + TICK.as_millis() as u32 > duration_ms;
-    if restarts || fade_out_ms > 0 {
+    let Speed { fade_in, fade_out, duration } = function.speed;
+    let restarts = fade_in > 0 && fade_in + TICK.as_millis() as u32 > duration;
+    if restarts || fade_out > 0 {
         return true;
     }
     // It replaces colours that are not set by the ones the script suggests.

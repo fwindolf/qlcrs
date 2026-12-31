@@ -66,7 +66,7 @@ fn rig_with(efx: Efx) -> (History, Playback) {
         mode: "4ch".into(),
         ..fixture(address)
     };
-    let speed = Speed { duration_ms: 4000, ..Speed::default() };
+    let speed = Speed { duration: 4000, ..Speed::default() };
     let commands = vec![
         Command::PutDefinition(Arc::new(moving_head())),
         Command::PutFixture(HEAD, head(100)),
@@ -134,7 +134,7 @@ fn an_edit_keeps_the_position() {
     playback.act(Start(EFX));
     assert_eq!(tilt(&mut playback, 1), [126]);
     let efx = Efx { height: 50, ..line() };
-    let speed = Speed { duration_ms: 8000, ..Speed::default() };
+    let speed = Speed { duration: 8000, ..Speed::default() };
     let edited = Function { speed, ..function(FunctionKind::Efx(efx)) };
     history.apply("test", "Edit", vec![Command::PutFunction(EFX, edited)]).unwrap();
     playback.set_plan(Arc::new(Plan::new(history.show())));

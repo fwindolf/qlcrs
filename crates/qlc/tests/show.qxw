@@ -6,6 +6,9 @@
   <Version>4.14.3</Version>
  </Creator>
  <Engine>
+  <InputOutputMap>
+   <BeatGenerator BeatType="Internal" BPM="97"/>
+  </InputOutputMap>
   <Fixture>
    <Manufacturer>Generic</Manufacturer>
    <Model>Generic RGBW</Model>
@@ -103,6 +106,7 @@
    <Algorithm Type="Text"/>
   </Function>
   <Function ID="6" Type="Chaser" Name="Loop">
+   <Tempo>Beats</Tempo>
    <Speed FadeIn="100" FadeOut="0" Duration="900"/>
    <Direction>Backward</Direction>
    <RunOrder>PingPong</RunOrder>

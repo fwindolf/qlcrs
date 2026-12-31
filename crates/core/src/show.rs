@@ -4,7 +4,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier, Palette, PaletteId,
+    Beats, ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier, Palette,
+    PaletteId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -61,8 +62,20 @@ pub struct Function {
     #[serde(default)]
     pub speed: Speed,
     #[serde(default)]
+    pub tempo: Tempo,
+    #[serde(default)]
     pub blend: Blend,
     pub kind: FunctionKind,
+}
+
+/// What the speeds of a function count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tempo {
+    /// Milliseconds.
+    #[default]
+    Time,
+    /// Thousandths of a beat. Collections and effects ignore this.
+    Beats,
 }
 
 /// How a function combines its values with the ones of the functions that started before it.
@@ -77,12 +90,13 @@ pub enum Blend {
     Subtract,
 }
 
+/// In milliseconds or beats, see [`Tempo`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Speed {
-    pub fade_in_ms: u32,
-    pub fade_out_ms: u32,
+    pub fade_in: u32,
+    pub fade_out: u32,
     /// How long a step lasts, including its fade in. Can be [`FOREVER`].
-    pub duration_ms: u32,
+    pub duration: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +263,8 @@ pub struct Show {
     #[serde(default)]
     pub palettes: BTreeMap<PaletteId, Palette>,
     pub functions: BTreeMap<FunctionId, Function>,
+    #[serde(default)]
+    pub beats: Beats,
 }
 
 impl Show {

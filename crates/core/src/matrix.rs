@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FixtureId, Function, RunOrder};
+use crate::beat::BeatClock;
+use crate::{FixtureId, Function, RunOrder, Tempo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GroupId(pub u32);
@@ -174,6 +175,8 @@ impl LoadedMatrix {
             colour,
             backward: matrix.backward,
             elapsed_ms: 0,
+            step_ms: 0,
+            beats: 0,
             repaint: true,
         }
     }
@@ -198,6 +201,10 @@ pub(crate) struct MatrixRun {
     colour: Rgb,
     backward: bool,
     elapsed_ms: u32,
+    /// The duration of the step, which only changes with the next step when it counts beats.
+    step_ms: u32,
+    /// Beats since the last step that began on one, in thousandths.
+    beats: u32,
     repaint: bool,
 }
 
@@ -216,6 +223,7 @@ impl MatrixRun {
 
     pub fn rewind(&mut self) {
         self.elapsed_ms = 0;
+        self.beats = 0;
     }
 
     /// Returns the pixels when they change, and whether the matrix goes on.
@@ -224,12 +232,16 @@ impl MatrixRun {
         function: &Function,
         matrix: &Matrix,
         loaded: &mut LoadedMatrix,
+        clock: &BeatClock,
         tick_ms: u32,
     ) -> (Option<Pixels>, bool) {
-        let duration_ms = function.speed.duration_ms;
-        let Some(pattern) = loaded.pattern.as_mut().filter(|_| duration_ms > 0) else {
+        let duration = function.speed.duration;
+        let Some(pattern) = loaded.pattern.as_mut().filter(|_| duration > 0) else {
             return (None, true);
         };
+        if function.tempo == Tempo::Time || self.elapsed_ms < tick_ms {
+            self.step_ms = clock.to_ms(duration, function.tempo);
+        }
         let mut pixels = None;
         if self.elapsed_ms < tick_ms || self.repaint {
             self.repaint = false;
@@ -243,9 +255,19 @@ impl MatrixRun {
         }
         self.elapsed_ms = self.elapsed_ms.saturating_add(tick_ms);
         let mut goes_on = true;
-        if self.elapsed_ms >= duration_ms {
-            goes_on = self.next_step(matrix, loaded.fades_colour);
-            self.elapsed_ms %= duration_ms;
+        if function.tempo == Tempo::Beats && clock.is_beat() {
+            self.beats = self.beats.wrapping_add(1000);
+            if self.beats.is_multiple_of(duration) {
+                goes_on = self.next_step(matrix, loaded.fades_colour);
+                self.rewind();
+            }
+        } else if self.elapsed_ms >= self.step_ms {
+            // If a beat is about to come, the step waits for it.
+            let next_beat_ms = clock.next_beat_ms().filter(|_| function.tempo == Tempo::Beats);
+            if next_beat_ms.is_none_or(|next_ms| next_ms > self.step_ms / 16) {
+                goes_on = self.next_step(matrix, loaded.fades_colour);
+                self.elapsed_ms = self.elapsed_ms.checked_rem(self.step_ms).unwrap_or(0);
+            }
         }
         (pixels, goes_on)
     }

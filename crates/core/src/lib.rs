@@ -2,6 +2,7 @@
 //!
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
+mod beat;
 mod command;
 mod efx;
 mod fixture;
@@ -12,6 +13,7 @@ mod playback;
 mod runner;
 mod show;
 
+pub use beat::{BeatSource, Beats};
 pub use command::{Command, CommandError};
 pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
 pub use fixture::{
@@ -26,6 +28,6 @@ pub use palette::{Look, Palette, PaletteId};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
 pub use show::{
     Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
-    FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing,
+    FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
     UNIVERSE_SIZE, Values,
 };

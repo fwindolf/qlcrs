@@ -5,8 +5,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
-    GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show, UNIVERSE_SIZE, Values,
+    Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
+    FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
+    UNIVERSE_SIZE, Values,
 };
 
 /// The only way to change a [`Show`].
@@ -35,6 +36,7 @@ pub enum Command {
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
     RemoveFunction(FunctionId),
+    SetBeats(Beats),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -262,6 +264,9 @@ impl Command {
                 }
                 let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
                 Ok(vec![Self::PutFunction(*id, old)])
+            }
+            Self::SetBeats(beats) => {
+                Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

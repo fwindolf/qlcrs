@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
-    FixtureMode, FunctionId, GroupHead, GroupId, Merge, Show, UNIVERSE_SIZE,
+    BeatSource, Beats, ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureGroup,
+    FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Show, UNIVERSE_SIZE,
 };
 use roxmltree::Node;
 
@@ -63,6 +64,13 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 for node in elements(part) {
                     match node.tag_name().name() {
                         "Fixture" | "FixtureGroup" | "Palette" => {}
+                        "InputOutputMap" => {
+                            if let Some(node) = child(node, "BeatGenerator") {
+                                import.show.beats = read_beats(node);
+                            }
+                            // The devices.
+                            skip("InputOutputMap".into());
+                        }
                         "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
                     }
@@ -76,6 +84,18 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
         unsupported.into_iter().map(|(what, count)| Skipped::Unsupported { what, count });
     import.skipped.extend(unsupported);
     Ok(import)
+}
+
+fn read_beats(node: Node) -> Beats {
+    let source = match node.attribute("BeatType") {
+        Some("Internal") => BeatSource::Internal,
+        Some("Plugin") => BeatSource::Input,
+        Some("Audio") => BeatSource::Audio,
+        // QLC+ ignores the BPM too.
+        _ => return Beats::default(),
+    };
+    let bpm = node.attribute("BPM").and_then(|bpm| bpm.trim().parse::<NonZeroU16>().ok());
+    Beats { source, bpm: bpm.unwrap_or(Beats::default().bpm) }
 }
 
 impl Import {

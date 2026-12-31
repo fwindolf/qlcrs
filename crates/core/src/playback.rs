@@ -9,8 +9,9 @@ use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::palette_values;
 use crate::runner::Runner;
 use crate::{
-    Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head, Matrix,
-    MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE, Values, gradient,
+    Beats, Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head,
+    Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE, Values,
+    gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -26,6 +27,7 @@ pub struct Plan {
     efx: BTreeMap<FunctionId, PlannedEfx>,
     /// What the palettes of scenes add below their own values.
     palettes: BTreeMap<FunctionId, Values>,
+    pub(crate) beats: Beats,
     pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
@@ -301,8 +303,18 @@ impl Plan {
             Some((id, palette_values(show, scene)))
         });
         let palettes = palettes.collect();
-        let functions = show.functions.clone();
-        Self { universes, slots, fixtures, functions, efx, palettes, canvases, matrices, curves }
+        Self {
+            universes,
+            slots,
+            fixtures,
+            functions: show.functions.clone(),
+            efx,
+            palettes,
+            beats: show.beats,
+            canvases,
+            matrices,
+            curves,
+        }
     }
 
     fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {

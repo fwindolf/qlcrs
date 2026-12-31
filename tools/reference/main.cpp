@@ -1,5 +1,6 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
 // reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | gm:VALUE@TICK]...
+#include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
 #include <QDirIterator>
@@ -75,6 +76,13 @@ int main(int argc, char** argv)
         }
     }
     MasterTimer* timer = doc.masterTimer();
+    // The beats of input devices and of music are missing here, so every project gets a steady beat.
+    doc.inputOutputMap()->setBeatGeneratorType(InputOutputMap::Internal);
+    // The devices are not loaded, so the speed of the beat has to be read here.
+    f.seek(0);
+    static const QRegularExpression beats("<BeatGenerator BeatType=\"(?!Disabled)\\w+\" BPM=\"(\\d+)\"");
+    if (const int bpm = beats.match(QString::fromUtf8(f.readAll())).captured(1).toInt())
+        doc.inputOutputMap()->setBpmNumber(bpm);
     const auto universes = doc.inputOutputMap()->universes();
     // Universe threads would process the faders a second time, at random moments. Keep them asleep.
     for (Universe* u : universes) QObject::disconnect(timer, nullptr, u, nullptr);
