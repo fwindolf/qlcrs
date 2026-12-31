@@ -155,10 +155,17 @@ fn old(path: &Path) -> PathBuf {
     path.with_extension("old")
 }
 
+/// One spelling for each project. On Windows, the same file can come with `..` and either slash.
+/// Upper and lower case still count as different.
+pub fn same_spelling(project: &Path) -> PathBuf {
+    // Only fails for an empty path.
+    std::path::absolute(project).unwrap_or_else(|_| project.into())
+}
+
 /// The file for a project, next to the one that keeps what is running.
 fn path_for(state: &Path, project: &Path) -> PathBuf {
     let mut hasher = DefaultHasher::new();
-    project.hash(&mut hasher);
+    same_spelling(project).hash(&mut hasher);
     let name = state.file_stem().unwrap_or_default().to_string_lossy();
     state.with_file_name(format!("{name}-{:016x}.edits", hasher.finish()))
 }
@@ -214,7 +221,8 @@ impl Unsaved {
         }
         kept.good = good as u64;
         // Another project can have the same hash.
-        let is_other = kept.header.as_ref().is_some_and(|header| header.project != project);
+        let is_other =
+            kept.header.as_ref().is_some_and(|header| header.project != same_spelling(project));
         Self((!is_other).then_some(kept))
     }
 }
@@ -265,7 +273,7 @@ impl Journal {
     pub fn new(state: &Path, project: &Path, file: Fingerprint) -> Self {
         Self {
             path: path_for(state, project),
-            project: project.into(),
+            project: same_spelling(project),
             file,
             count: 0,
             is_started: false,

@@ -22,7 +22,8 @@ manual and change logs of QLC+ 4.14.3 and 5.4.0. The interface may look differen
 | [web.md](web.md) | web page and remote control |
 
 One row is one story. **ID** is how tests, designs and commits refer to it, and never changes. **Version** says which
-QLC+ has it: `4` is 4.14.3, `5` is 5.4.0. Where both have it and differ, version 4 counts.
+QLC+ has it: `4` is 4.14.3, `5` is 5.4.0. Where both have it and differ, version 4 counts. `own` is a wish of a user
+that QLC+ does not have, which the source of both versions has to show. What it does still has to end up in a `.qxw` that QLC+ 4 plays the same.
 
 ## Different steps
 

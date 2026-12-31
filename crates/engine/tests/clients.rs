@@ -125,15 +125,20 @@ impl Program {
 
     /// The engine removes the file when it opens the show, and writes it again soon after.
     fn wait_for_state(&self) {
-        self.wait_for_file("json");
+        self.wait_for_file("json", "");
     }
 
-    fn wait_for_file(&self, extension: &str) {
+    /// Until there is such a file with this text.
+    fn wait_for_file(&self, extension: &str, text: &str) {
         let folders = ["qlcrs", "QLCrs", "Library/Application Support/QLCrs"];
         let folders = folders.map(|folder| self.folder.join(folder));
         let is_there = || {
             let files = folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok());
-            files.flatten().any(|file| file.unwrap().path().extension() == Some(extension.as_ref()))
+            files.flatten().any(|file| {
+                let path = file.unwrap().path();
+                path.extension() == Some(extension.as_ref())
+                    && std::fs::read_to_string(path).is_ok_and(|content| content.contains(text))
+            })
         };
         let until = Instant::now() + Duration::from_secs(20);
         while !is_there() {
@@ -224,7 +229,7 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     anna.open_show();
     let last = *anna.mirror.now.show.functions.keys().last().unwrap();
     anna.ask(remove(last.0)).unwrap();
-    program.wait_for_file("edits");
+    program.wait_for_file("edits", "Remove");
     program.crash();
 
     // Both find an engine without a project, and ask for the one they knew.
@@ -243,13 +248,17 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     assert!(anna.mirror.now.show.functions.contains_key(&last));
     anna.ask(Request::Redo).unwrap();
 
-    program.wait_for_state();
+    // The edits before it are on the disk earlier.
+    anna.ask(Request::Act(LiveAction::GrandMaster(77))).unwrap();
+    program.wait_for_file("json", "\"grand_master\":77");
+    // With another spelling of the path on Windows, where the program removes the `..`.
     program.crash_with(&show_file());
     let mut anna = program.join();
     if anna.mirror.now.project.is_none() {
         anna.wait(|_, mirror| mirror.now.project.is_some().then_some(()));
     }
     assert!(!anna.mirror.now.show.functions.contains_key(&last));
+    assert_eq!(anna.mirror.now.live.grand_master, 77);
 }
 
 #[test]

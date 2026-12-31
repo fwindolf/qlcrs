@@ -18,7 +18,7 @@ use qlcrs_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::journal::{Edit, Fingerprint, Journal, Recovered, Step, Unsaved};
+use crate::journal::{Edit, Fingerprint, Journal, Recovered, Step, Unsaved, same_spelling};
 use crate::save::Saved;
 
 /// The shortest time between two writes.
@@ -332,7 +332,10 @@ impl Keeper {
         let before = self.memory.journal.take().and_then(Journal::remove);
         self.outbox.put(Batch { steps: before.into_iter().collect(), content: None }, false);
 
-        let found = self.found.take().filter(|found| Some(found.project.as_path()) == project);
+        let is_same = |found: &Found| {
+            project.is_some_and(|it| same_spelling(it) == same_spelling(&found.project))
+        };
+        let found = self.found.take().filter(is_same);
         // If restoring it ends the engine, the next one starts without.
         let _ = fs::remove_file(&self.path);
 
@@ -341,7 +344,7 @@ impl Keeper {
             .map(|(project, file)| Journal::new(&self.path, project, file));
         let recovered = match (&mut journal, project) {
             (Some(journal), Some(project)) => {
-                let is_first = self.own.insert(project.into());
+                let is_first = self.own.insert(same_spelling(project));
                 let unsaved = if is_first { unsaved } else { Unsaved::default() };
                 let file = journal.position().map(|(file, _)| file);
                 let edits = found.as_ref().filter(|it| it.show == file).map(|it| it.edits);
@@ -378,7 +381,7 @@ impl Keeper {
         };
         steps.extend(before.filter(|before| !stays(before)).and_then(Journal::remove));
         self.outbox.put(Batch { steps, content: None }, false);
-        self.own.insert(saved.path.clone());
+        self.own.insert(same_spelling(&saved.path));
         self.memory.project = Some(saved.path.clone());
         (self.memory.touched, self.memory.known) = (true, None);
     }

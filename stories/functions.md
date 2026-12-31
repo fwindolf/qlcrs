@@ -39,6 +39,8 @@ In QLC+ 5: `FunctionManager.qml`, `RightPanel.qml`, `UsageList.qml`, `stagewizar
 | pick-function | 4 | picks a function for a button, chaser or collection from a tree with types and folders | it is connected |
 | pick-several-functions | 4 5 | picks several at once | they are added in the order they were selected |
 | pick-filter-types | 4 | ticks which types the list shows | only these are shown, and the selection stays |
+| pick-remembers-types | 4 | opens the picker again | it shows the types from last time, also after a restart |
+| pick-remembers | own | opens the picker again | it starts in the folder from last time |
 | pick-running-only | 4 | shows only what runs | the list has exactly the running functions |
 | pick-no-function | 4 | picks "no function" | the connection is removed |
 | new-function-while-picking | 4 | makes a new function in the picker | it is connected without leaving it |
