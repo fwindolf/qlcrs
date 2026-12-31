@@ -8,6 +8,7 @@ mod efx;
 mod form;
 mod matrix;
 mod order;
+mod patterns;
 mod player;
 mod scene;
 mod speeds;
@@ -29,7 +30,7 @@ use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
 
 use self::editor::Editor;
-use self::edits::New;
+use self::edits::{FIRST_PATTERN, New};
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
@@ -317,7 +318,43 @@ impl Functions {
             Some(folder) => folder.id.split_once('/').map_or("", |(_, folder)| folder).to_owned(),
             None => beside.map_or(String::new(), |function| function.folder.clone()),
         };
-        let (commands, id) = edits::new(&self.rows.show, folder, new);
+        let lacks_pattern = !self.rows.show.scripts.contains_key(FIRST_PATTERN);
+        if new == New::Matrix && lacks_pattern {
+            self.new_matrix(folder, cx);
+        } else {
+            self.make(new, folder, None, cx);
+        }
+    }
+
+    /// Gets the first pattern of a matrix from the library.
+    fn new_matrix(&mut self, folder: String, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let opened = self.opened;
+        let names = patterns::names(&session, cx);
+        cx.spawn(async move |this, cx| {
+            let Some(names) = names.await else { return };
+            let pattern = match names.iter().any(|name| name == FIRST_PATTERN) {
+                true => patterns::script(&session, FIRST_PATTERN, cx).await,
+                false => None,
+            };
+            // The window may be closed by now, or show another project.
+            _ = this.update(cx, |this, cx| {
+                if this.opened == opened {
+                    this.make(New::Matrix, folder, pattern, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn make(
+        &mut self,
+        new: New,
+        folder: String,
+        pattern: Option<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) {
+        let (commands, id) = edits::new(&self.rows.show, folder, new, pattern);
         self.awaited = BTreeSet::from([id]);
         self.edit(new.look().3.into(), commands, cx);
     }

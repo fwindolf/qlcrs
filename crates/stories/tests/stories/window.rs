@@ -13,7 +13,7 @@ use gpui_kit::{
 use qlcrs_api::Request;
 use qlcrs_core::{
     ChannelGroup, Colour, Command, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupId,
-    LiveAction, Merge, Modifier, Scene,
+    LiveAction, Merge, Modifier, PatternRef, Scene,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::{Screen, open, own_library};
@@ -513,6 +513,13 @@ fn new_function() {
             screen.wait(cx, |session| count(session) == before + 2);
             before += 2;
         }
+        // As in QLC+, a matrix starts with a pattern from the library.
+        let stripes = PatternRef::Script("Stripes".into());
+        let draws = |function: &Function| matches!(&function.kind, FunctionKind::Matrix(matrix) if matrix.pattern == stripes);
+        screen.session.read_with(cx, |session, _| {
+            let functions = session.now().show.functions.values();
+            assert_eq!(functions.filter(|function| draws(function)).count(), 2);
+        });
     });
 }
 

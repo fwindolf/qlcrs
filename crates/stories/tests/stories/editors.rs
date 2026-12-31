@@ -47,7 +47,7 @@ pub fn tests() -> Vec<Test> {
         sequence_new_step_copies,
         sequence_channels,
         matrix_group,
-        matrix_pattern but "only plain colour and the scripts of the project",
+        matrix_pattern but "text, image and audio are missing",
         matrix_colours,
         matrix_reset_colour,
         matrix_pattern_options,
@@ -637,6 +637,17 @@ fn matrix_pattern() {
         screen.click("pattern", cx);
         screen.press(&["up", "enter"], cx);
         wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
+        // What comes with QLC+ is there too, also when no matrix of the show uses it yet.
+        let has = |session: &Session| session.now().show.scripts.contains_key("Rows");
+        assert!(!screen.session.read_with(cx, |session, _| has(session)));
+        choose(screen, "pattern", 2, cx);
+        let rows = PatternRef::Script("Rows".into());
+        wait_for_matrix(screen, |matrix| matrix.pattern == rows, cx);
+        assert!(screen.session.read_with(cx, |session, _| has(session)));
+        assert!(is_there(screen, key("Speed"), cx), "the options are those of the new pattern");
+        screen.click("undo", cx);
+        wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
+        assert!(!screen.session.read_with(cx, |session, _| has(session)));
     });
 }
 

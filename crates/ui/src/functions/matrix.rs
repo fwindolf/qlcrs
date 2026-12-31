@@ -22,6 +22,7 @@ use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
 use super::form::{group, label, run_order};
+use super::patterns;
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -35,6 +36,8 @@ use crate::theme::sizes;
 const REST: Duration = Duration::from_millis(250);
 /// In a smaller window, the options stand below the preview.
 const NARROW: Rems = rems(64.0);
+/// Cuts a row of the open list, which shows that there are more.
+const PATTERNS: Rems = rems(18.5);
 const PLAIN: &str = "Plain Color";
 
 const DRIVES: [(MatrixDrives, &str); 6] = [
@@ -62,6 +65,9 @@ pub struct MatrixEditor {
     /// The page is the one in front.
     is_shown: bool,
     scripts: JavaScript,
+    /// The names of all patterns that come with QLC+. `None` until the engine has answered.
+    library: Option<Vec<String>>,
+    asking: Option<Task<()>>,
     /// What the fields show.
     show: Arc<Show>,
     function: Option<Function>,
@@ -114,8 +120,8 @@ impl MatrixEditor {
             this.change("Change the fixture group", cx, |_, matrix| matrix.group = group);
         });
         let (pattern, on_pattern) =
-            choices(Vec::new(), window, cx, |this: &mut Self, new, _, cx| {
-                this.use_pattern(new, cx);
+            choices(Vec::new(), window, cx, |this: &mut Self, new, window, cx| {
+                this.use_pattern(new, window, cx);
             });
         let (drives, on_drives) =
             choices(named(&DRIVES), window, cx, |this: &mut Self, drives, _, cx| {
@@ -154,6 +160,8 @@ impl MatrixEditor {
             preview: cx.new(|_| Preview::default()),
             is_shown,
             scripts: JavaScript::new(),
+            library: None,
+            asking: None,
             show: Arc::default(),
             function: None,
             group,
@@ -173,6 +181,40 @@ impl MatrixEditor {
         this
     }
 
+    /// Asks again until there is an answer, because the engine may be away.
+    fn read_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.library.is_some() || self.asking.is_some() {
+            return;
+        }
+        let names = patterns::names(&self.session, cx);
+        self.asking = Some(cx.spawn_in(window, async move |this, cx| {
+            let names = names.await;
+            // The editor may be closed by now.
+            _ = this.update_in(cx, |this, window, cx| {
+                this.asking = None;
+                if names.is_some() {
+                    this.library = names;
+                    this.list_patterns(window, cx);
+                }
+            });
+        }));
+    }
+
+    fn list_patterns(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let plain = Choice { value: PatternRef::Plain, title: PLAIN.into() };
+        let names: BTreeSet<_> =
+            self.show.scripts.keys().chain(self.library.iter().flatten()).collect();
+        let script = |name: &String| Choice {
+            value: PatternRef::Script(name.clone()),
+            title: name.clone().into(),
+        };
+        let patterns = std::iter::once(plain).chain(names.into_iter().map(script)).collect();
+        self.pattern.update(cx, |field, cx| field.set_items(patterns, window, cx));
+        if let Some(matrix) = self.matrix() {
+            show(&self.pattern, &matrix.pattern, window, cx);
+        }
+    }
+
     fn matrix(&self) -> Option<&Matrix> {
         matrix_of(self.function.as_ref()?)
     }
@@ -186,6 +228,7 @@ impl MatrixEditor {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_library(window, cx);
         let session = self.session.read(cx);
         let now = session.now().show.clone();
         let function = session.draft(self.id).cloned();
@@ -208,13 +251,7 @@ impl MatrixEditor {
             self.group.update(cx, |field, cx| field.set_items(groups, window, cx));
         }
         if !before.scripts.keys().eq(now.scripts.keys()) || old.is_none() {
-            let plain = Choice { value: PatternRef::Plain, title: PLAIN.into() };
-            let script = |name: &String| Choice {
-                value: PatternRef::Script(name.clone()),
-                title: name.clone().into(),
-            };
-            let patterns = std::iter::once(plain).chain(now.scripts.keys().map(script)).collect();
-            self.pattern.update(cx, |field, cx| field.set_items(patterns, window, cx));
+            self.list_patterns(window, cx);
         }
         show(&self.group, &matrix.group, window, cx);
         show(&self.pattern, &matrix.pattern, window, cx);
@@ -233,6 +270,13 @@ impl MatrixEditor {
         self.speeds.update(cx, |speeds, cx| {
             speeds.show(|part| Time::Is(part.of(function.speed)), function.tempo, window, cx);
         });
+        // The script comes with the answer to the edit.
+        if let PatternRef::Script(name) = &matrix.pattern
+            && !now.scripts.contains_key(name)
+            && self.library.iter().flatten().any(|known| known == name)
+        {
+            return;
+        }
         let reads = |matrix: &Matrix| (matrix.pattern.clone(), matrix.properties.clone());
         if shown.map(reads) != Some(reads(matrix)) || before.scripts != now.scripts {
             self.read_script(window, cx);
@@ -263,21 +307,21 @@ impl MatrixEditor {
 
     fn describe(
         &self,
-        pattern: &PatternRef,
+        script: Option<Arc<str>>,
         properties: BTreeMap<String, String>,
         cx: &App,
     ) -> Task<Option<Description>> {
-        let source = match pattern {
-            PatternRef::Plain => None,
-            PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
-        };
         let scripts = self.scripts.clone();
-        cx.background_spawn(async move { scripts.describe(&source?, &properties) })
+        cx.background_spawn(async move { scripts.describe(&script?, &properties) })
     }
 
     fn read_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(matrix) = self.matrix() else { return };
-        let read = self.describe(&matrix.pattern, matrix.properties.clone(), cx);
+        let script = match &matrix.pattern {
+            PatternRef::Plain => None,
+            PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
+        };
+        let read = self.describe(script, matrix.properties.clone(), cx);
         self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let description = read.await;
             // The editor may be closed by now.
@@ -313,38 +357,71 @@ impl MatrixEditor {
     }
 
     /// Reads the script first, because the colours have to fit it.
-    fn use_pattern(&mut self, pattern: PatternRef, cx: &mut Context<Self>) {
+    fn use_pattern(&mut self, pattern: PatternRef, window: &mut Window, cx: &mut Context<Self>) {
         self.take_typed(cx);
-        let Some(matrix) = self.matrix() else { return };
-        let read = self.describe(&pattern, matrix.properties.clone(), cx);
-        self.changing = Some(cx.spawn(async move |this, cx| {
+        let session = self.session.clone();
+        let known = match &pattern {
+            PatternRef::Plain => None,
+            PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
+        };
+        self.changing = Some(cx.spawn_in(window, async move |this, cx| {
+            let (script, new) = match (&pattern, known) {
+                (PatternRef::Script(name), None) => {
+                    let Some(script) = patterns::script(&session, name, cx).await else {
+                        _ = this.update_in(cx, |this, window, cx| this.list_patterns(window, cx));
+                        return;
+                    };
+                    let new = Command::PutScript(name.clone(), script.clone());
+                    (Some(script), Some(new))
+                }
+                (_, known) => (known, None),
+            };
+            let read = this.update(cx, |this, cx| {
+                let properties = this.matrix().map(|matrix| matrix.properties.clone());
+                this.describe(script, properties.unwrap_or_default(), cx)
+            });
+            // The editor may be closed by now.
+            let Ok(read) = read else { return };
             let script = read.await;
             let accepted = match pattern {
                 PatternRef::Plain => 1,
                 PatternRef::Script(_) => script.as_ref().map_or(0, |script| script.colours),
             };
-            let _ = this.update(cx, |this, cx| {
-                this.change("Change the pattern", cx, |blend, matrix| {
-                    matrix.pattern = pattern;
-                    if let Some(script) = script {
-                        matrix.properties.retain(|name, _| {
-                            script.properties.iter().any(|property| property.name == *name)
-                        });
-                    }
-                    fit_colours(matrix, *blend, accepted);
-                });
+            let use_it = |function: &mut Function| {
+                let FunctionKind::Matrix(matrix) = &mut function.kind else { return };
+                matrix.pattern = pattern;
+                if let Some(script) = script {
+                    matrix.properties.retain(|name, _| {
+                        script.properties.iter().any(|property| property.name == *name)
+                    });
+                }
+                fit_colours(matrix, function.blend, accepted);
+            };
+            _ = this.update(cx, |this, cx| {
+                this.edit_after(new.into_iter().collect(), "Change the pattern", cx, use_it);
             });
         }));
     }
 
     fn edit(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Function)) {
+        self.edit_after(Vec::new(), what, cx, change);
+    }
+
+    /// The first commands are part of the same edit.
+    fn edit_after(
+        &mut self,
+        mut commands: Vec<Command>,
+        what: &str,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Function),
+    ) {
         let Some(old) = self.session.read(cx).draft(self.id) else { return };
         let mut new = old.clone();
         change(&mut new);
         if new != *old {
-            let (label, command) =
-                (format!("{what} of {}", new.name), Command::PutFunction(self.id, new));
-            self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
+            let label = format!("{what} of {}", new.name);
+            commands.push(Command::PutFunction(self.id, new));
+            self.session.update(cx, |session, cx| session.edit(label, commands, cx));
         }
     }
 
@@ -528,12 +605,9 @@ impl MatrixEditor {
         let blend = Select::new(&self.blend).accessibility_label("Blend mode");
         let has_colours = self.accepted() > 0;
         let pattern = group("Pattern")
-            .child(
-                div()
-                    .id("pattern")
-                    .test_support()
-                    .child(Select::new(&self.pattern).accessibility_label("Pattern")),
-            )
+            .child(div().id("pattern").test_support().child(
+                Select::new(&self.pattern).accessibility_label("Pattern").menu_max_h(PATTERNS),
+            ))
             .child(line("Control mode".into(), drives, cx))
             .when(has_colours, |group| group.child(line("Blend mode".into(), blend, cx)));
         let settings: Vec<_> = (self.settings.iter())
@@ -730,8 +804,10 @@ mod tests {
     };
 
     use super::{matrix_of, rgb_of};
+    use crate::session::Status;
     use crate::testing::{Screen, open};
 
+    const LOOP: FunctionId = FunctionId(6);
     const COLUMNS: FunctionId = FunctionId(900);
     const DIMMERS: GroupId = GroupId(90);
     const GREY: u32 = 0x80_8080;
@@ -806,6 +882,20 @@ mod tests {
         // Its button is there once the script is read.
         screen.click("reset-color-2", cx);
         wait_for(&screen, |matrix| matrix.colours == [Some(GREY), None], cx);
+
+        // The library is there, too, if the engine was away when the editor opened.
+        screen.click(("function", LOOP.0 as usize), cx);
+        screen.session.update(cx, |session, cx| session.reconnect(cx));
+        screen.click(("function", COLUMNS.0 as usize), cx);
+        screen.wait(cx, |session| matches!(session.status, Status::Connected));
+        screen.settle(cx);
+        // The patterns are Plain Color, Column, Rows and Stripes.
+        screen.click("pattern", cx);
+        screen.press(&["down", "enter"], cx);
+        let rows = PatternRef::Script("Rows".into());
+        wait_for(&screen, |matrix| matrix.pattern == rows, cx);
+        screen.click("undo", cx);
+        wait_for(&screen, |matrix| matrix.pattern != rows, cx);
 
         screen.click("test", cx);
         screen.wait(cx, |session| session.is_active(COLUMNS));

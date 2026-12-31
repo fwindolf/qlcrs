@@ -1,6 +1,7 @@
 //! Edits of functions, as the commands that the engine applies in one step.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use qlcrs_core::{
     Chaser, Command, Efx, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
@@ -121,10 +122,16 @@ impl New {
 }
 
 /// The pattern of new matrices, as in QLC+.
-const FIRST_PATTERN: &str = "Stripes";
+pub const FIRST_PATTERN: &str = "Stripes";
 
-/// Makes a function and names it as QLC+ does.
-pub fn new(show: &Show, folder: String, new: New) -> (Vec<Command>, FunctionId) {
+/// Makes a function and names it as QLC+ does. A matrix takes the script of [`FIRST_PATTERN`] into the
+/// show, unless it is there or there is none.
+pub fn new(
+    show: &Show,
+    folder: String,
+    new: New,
+    first: Option<Arc<str>>,
+) -> (Vec<Command>, FunctionId) {
     let mut id = show.next_function_id();
     let mut commands = Vec::new();
     let mut speed = Speed::default();
@@ -148,9 +155,11 @@ pub fn new(show: &Show, folder: String, new: New) -> (Vec<Command>, FunctionId) 
         }
         New::Matrix => {
             speed.duration = 500;
+            let put = |script: &Arc<str>| Command::PutScript(FIRST_PATTERN.into(), script.clone());
+            commands.extend(first.as_ref().map(put));
             FunctionKind::Matrix(Matrix {
                 group: None,
-                pattern: match show.scripts.contains_key(FIRST_PATTERN) {
+                pattern: match first.is_some() || show.scripts.contains_key(FIRST_PATTERN) {
                     true => PatternRef::Script(FIRST_PATTERN.into()),
                     false => PatternRef::Plain,
                 },
@@ -225,6 +234,15 @@ mod tests {
 
     fn ids(ids: &[u32]) -> BTreeSet<FunctionId> {
         ids.iter().copied().map(FunctionId).collect()
+    }
+
+    #[test]
+    fn a_new_matrix_without_a_script_is_plain() {
+        let mut show = show([]);
+        let (commands, id) = new(&show, String::new(), New::Matrix, None);
+        show.apply(&commands).unwrap();
+        let FunctionKind::Matrix(matrix) = &show.functions[&id].kind else { panic!() };
+        assert_eq!(matrix.pattern, PatternRef::Plain);
     }
 
     #[test]

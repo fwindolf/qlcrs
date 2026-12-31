@@ -27,6 +27,23 @@ pub fn own_library(socket: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{socket}-library"))
 }
 
+/// Switches the whole grid on and off. Has an option of its own.
+const FLASH: &str = r#"(function () {
+    var algo = new Object;
+    algo.apiVersion = 2;
+    algo.name = "Flash";
+    algo.acceptColors = 1;
+    algo.speed = 1;
+    algo.properties = ["name:speed|type:range|display:Speed|values:1,9|write:setSpeed|read:getSpeed"];
+    algo.setSpeed = function (speed) { algo.speed = speed; };
+    algo.getSpeed = function () { return algo.speed; };
+    algo.rgbMapStepCount = function (width, height) { return 2; };
+    algo.rgbMap = function (width, height, rgb, step) {
+        return Array(height).fill(Array(width).fill(step ? 0 : rgb));
+    };
+    return algo;
+})()"#;
+
 /// "Spot" and "Wash" have a small and a large mode, "Generic RGB" one for each order of colours.
 fn library(socket: &str) -> Library {
     let mut library = Library::default();
@@ -57,6 +74,9 @@ fn library(socket: &str) -> Library {
         library.add_modifier(Modifier { name: name.into(), points });
     }
     library.keep_own_in(own_library(socket));
+    for name in ["Rows", "Stripes"] {
+        library.add_script(&FLASH.replace("Flash", name));
+    }
     library
 }
 
