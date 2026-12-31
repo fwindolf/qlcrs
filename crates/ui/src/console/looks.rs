@@ -1,7 +1,6 @@
 //! The windows that ask how widgets look and what they are called.
 
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::path::Path;
 
 use gpui_kit::component::h_flex;
@@ -16,14 +15,12 @@ use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog::ask;
 use crate::shared::font::QtFont;
 use crate::shared::font_dialog::pick_font;
-use crate::shared::number_field::NumberField;
+use crate::shared::form::Form;
 use crate::shared::picture_file::{for_project, pick_picture};
 use crate::theme::colours;
 
 /// The width of these windows.
 const WIDTH: Pixels = px(420.0);
-/// How wide the labels are.
-pub const LABEL: Rems = rems(10.0);
 
 impl Console {
     /// What the user sees of a widget: its background and its font.
@@ -198,37 +195,7 @@ impl Console {
     }
 }
 
-/// A line of a window of the console.
-pub fn number(
-    label: &'static str,
-    value: u32,
-    range: RangeInclusive<u32>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<NumberField> {
-    cx.new(|cx| NumberField::new(label, label, value, range, window, cx).aligned_to(LABEL))
-}
-
 /// Red, green and blue in one number.
 fn code(colour: Rgba) -> u32 {
     u32::from(colour) >> 8
-}
-
-type Draw = dyn Fn(&mut Window, &mut App) -> AnyElement;
-
-/// The content of a window that is drawn from what the caller keeps.
-pub struct Form {
-    draw: Box<Draw>,
-}
-
-impl Form {
-    pub fn new(draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
-        Self { draw: Box::new(draw) }
-    }
-}
-
-impl Render for Form {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        (self.draw)(window, cx)
-    }
 }

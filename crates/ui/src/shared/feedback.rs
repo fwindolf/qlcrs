@@ -6,9 +6,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Feedback, InputProfile, InputProtocol, PadLights, Signal};
 
-use super::looks::{LABEL, number};
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
+use crate::shared::form::{LABEL, number};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::focus_ring;
 use crate::theme::colours;

@@ -391,6 +391,11 @@ impl Show {
         GroupId(self.groups.keys().last().map_or(0, |id| id.0 + 1))
     }
 
+    pub fn next_channels_group_id(&self) -> ChannelsGroupId {
+        let ids = self.channels_groups.iter().map(|(id, _)| id.0 + 1);
+        ChannelsGroupId(ids.max().unwrap_or(0))
+    }
+
     /// At least one, also for a fixture without a definition.
     pub fn head_count(&self, fixture: &Fixture) -> u16 {
         let mode = self.definitions.get(&fixture.def).and_then(|def| def.mode(&fixture.mode));

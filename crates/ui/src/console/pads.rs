@@ -9,12 +9,12 @@ use gpui_kit::*;
 use qlcrs_core::{Command, PadLights, Show, Widget, WidgetId, WidgetKind};
 
 use super::Console;
-use super::button::group;
 use super::editing::names;
-use super::feedback::{LightFields, States, kinds_of_light};
-use super::trigger::{names_of, profile_of};
 use crate::shared::choice::Choice;
 use crate::shared::dialog::ask;
+use crate::shared::feedback::{LightFields, States, kinds_of_light};
+use crate::shared::form::group;
+use crate::shared::trigger::{names_of, profile_of};
 use crate::theme::colours;
 
 /// The buttons with a pad whose lights are not the usual ones.

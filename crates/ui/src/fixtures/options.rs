@@ -134,6 +134,14 @@ pub fn on_same_type(show: &Show, (id, channel): Channel) -> Vec<Channel> {
     .collect()
 }
 
+/// The same on fixtures in the same mode only.
+pub fn on_same_mode(show: &Show, channel: Channel) -> Vec<Channel> {
+    let mode = |id| show.fixtures.get(&id).map(|fixture| &fixture.mode);
+    let mut channels = on_same_type(show, channel);
+    channels.retain(|&(id, _)| mode(id) == mode(channel.0));
+    channels
+}
+
 #[cfg(test)]
 mod tests {
     use qlcrs_core::{ChannelGroup, DefKey, Fixture, FixtureDef, FixtureMode};

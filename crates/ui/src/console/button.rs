@@ -9,22 +9,22 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Button, ButtonAction, FunctionId, PadLights, Show, Widget, WidgetId, WidgetKind};
 
 use super::Console;
 use super::editing::names;
-use super::feedback::{LightFields, LightsChanged, States, kinds_of_light};
-use super::looks::{Form, LABEL, number};
-use super::trigger::{TriggerChanged, TriggerField, profile_of};
 use crate::session::Session;
 use crate::settings::{change, settings};
 use crate::shared::dialog::ask;
 use crate::shared::duration;
+use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light};
+use crate::shared::form::{Form, LABEL, group, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::NumberField;
+use crate::shared::trigger::{TriggerChanged, TriggerField, profile_of};
 use crate::theme::colours;
 
 /// What a press does, without what belongs to it.
@@ -294,11 +294,6 @@ impl ButtonForm {
                     })),
             )
     }
-}
-
-/// A part of the window with a name.
-pub fn group(name: &'static str) -> Div {
-    v_flex().pb_2().gap_2().child(div().text_sm().font_semibold().child(name))
 }
 
 impl Render for ButtonForm {

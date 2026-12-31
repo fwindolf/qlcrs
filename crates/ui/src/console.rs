@@ -7,9 +7,7 @@ mod dial;
 mod dial_form;
 mod editing;
 mod edits;
-mod feedback;
 mod frame;
-mod keys;
 mod looks;
 mod matrix;
 mod pads;
@@ -17,7 +15,6 @@ mod slider;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod trigger;
 mod widgets;
 
 use std::cell::RefCell;
@@ -39,6 +36,7 @@ use self::editing::Editing;
 pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use crate::session::{Session, Status};
+use crate::shared::keys;
 
 /// With Shift, a slider moves this many times slower than the hand.
 const FINE: f32 = 8.0;

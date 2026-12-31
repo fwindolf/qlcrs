@@ -1,4 +1,4 @@
-//! Connects a widget with a control of a controller and with a key.
+//! Connects something with a control of a controller and with a key.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,13 +11,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Control, Feedback, InputProfile, PadLights, Show, Trigger};
 
-use super::button::group;
-use super::feedback::{States, ask_for_feedback};
-use super::keys;
-use super::looks::{Form, LABEL, number};
 use crate::session::{ControlUsed, Session};
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
+use crate::shared::feedback::{States, ask_for_feedback};
+use crate::shared::form::{Form, LABEL, group, number};
+use crate::shared::keys;
 use crate::shared::number_field::NumberField;
 use crate::shared::parts::universe_name;
 use crate::theme::colours;
@@ -33,6 +32,7 @@ pub struct TriggerField {
     trigger: Trigger,
     states: States,
     has_key: bool,
+    has_feedback: bool,
     /// Waits for a control to be used, which is the one then.
     detects: bool,
     /// Gets the keys while it waits.
@@ -99,6 +99,7 @@ impl TriggerField {
             trigger,
             states,
             has_key: true,
+            has_feedback: true,
             detects: false,
             focus: cx.focus_handle(),
         }
@@ -107,6 +108,11 @@ impl TriggerField {
     /// For what no key can do, such as moving a slider.
     pub fn hide_key(&mut self) {
         self.has_key = false;
+    }
+
+    /// For what a controller does not show.
+    pub fn hide_feedback(&mut self) {
+        self.has_feedback = false;
     }
 
     /// Shows another trigger.
@@ -218,6 +224,11 @@ impl Render for TriggerField {
         let clear = |what: &str, name: &'static str, enabled: bool| {
             Button::new(id(what)).ghost().icon(IconName::X).tooltip(name).disabled(!enabled)
         };
+        let feedback = Button::new(id("feedback"))
+            .outline()
+            .label("Custom Feedback…")
+            .disabled(control.is_none())
+            .on_click(cx.listener(|this, _, window, cx| this.customize(window, cx)));
         let controls = h_flex()
             .gap_2()
             .flex_wrap()
@@ -240,13 +251,7 @@ impl Render for TriggerField {
                     .label("Choose…")
                     .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
             )
-            .child(
-                Button::new(id("feedback"))
-                    .outline()
-                    .label("Custom Feedback…")
-                    .disabled(control.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.customize(window, cx))),
-            )
+            .children(self.has_feedback.then_some(feedback))
             .child(clear("no-control", "Disconnect", control.is_some()).on_click(cx.listener(
                 |this, _, _, cx| {
                     (this.trigger.control, this.detects) = (None, false);

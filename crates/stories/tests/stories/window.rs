@@ -15,9 +15,9 @@ use gpui_kit::{
 use qlcrs_api::Request;
 use qlcrs_core::{
     ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureId, Function,
-    FunctionId, FunctionKind, GroupId, LiveAction, Merge, Modifier, PatternRef, Scene,
+    FunctionId, FunctionKind, GroupId, GroupInput, LiveAction, Merge, Modifier, PatternRef, Scene,
 };
-use qlcrs_ui::session::Session;
+use qlcrs_ui::session::{ControlUsed, Session};
 use qlcrs_ui::testing::{Screen, open, own_library};
 
 use crate::{Test, tests};
@@ -100,6 +100,11 @@ pub fn tests() -> Vec<Test> {
         fixture_group_size,
         arrange_heads,
         fill_row_or_column,
+        add_channel_group,
+        channel_group_same_type,
+        channel_group_input,
+        order_channel_groups,
+        delete_channel_group,
     ];
     all.extend(console::tests());
     all
@@ -1555,5 +1560,202 @@ fn fill_row_or_column() {
             cells(session, GROUP, DIMMERS) == [(0, 1, 2), (1, 1, 1), (2, 1, 0)]
         });
         assert!(screen.session.read_with(cx, |session, _| session.notice.is_some()));
+    });
+}
+
+/// Opens the list of channel groups.
+fn in_channel_groups(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    in_fixtures(name, |screen, cx| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.within("fixture-lists").click(1_usize, cx);
+        })
+        .unwrap();
+        story(screen, cx);
+    });
+}
+
+fn channel_groups(session: &Session) -> Vec<ChannelsGroup> {
+    session.now().show.channels_groups.iter().map(|(_, group)| group.clone()).collect()
+}
+
+/// Two groups with the first channel of the dimmers.
+/// Where the faders of these groups are.
+const LEVEL: u8 = 99;
+
+fn add_two_groups(screen: &Screen, cx: &mut TestAppContext) {
+    let commands = ["Reds", "Blues"].into_iter().enumerate().map(|(id, name)| {
+        let group = ChannelsGroup {
+            name: name.into(),
+            channels: vec![(DIMMERS, 0)],
+            level: LEVEL,
+            ..ChannelsGroup::default()
+        };
+        Command::PutChannelsGroup(ChannelsGroupId(id as u32), group)
+    });
+    apply(screen, commands.collect(), cx);
+    screen.wait(cx, |session| channel_groups(session).len() == 2);
+}
+
+fn add_channel_group() {
+    in_channel_groups("story-channel-group", |screen, cx| {
+        add_two_groups(screen, cx);
+        screen.click("add-fixture", cx);
+        screen.write("Dim", cx);
+        screen.click("expand-all", cx);
+        click(screen, "in-group-1-0", cx);
+        click(screen, "in-group-1-1", cx);
+        click(screen, "in-group-1-0", cx);
+        screen.click("take", cx);
+        let names = |session: &Session| -> Vec<_> {
+            channel_groups(session).into_iter().map(|group| group.name).collect()
+        };
+        screen.wait(cx, |session| names(session) == ["Reds", "Blues", "Dim"]);
+        let group = screen.session.read_with(cx, |session, _| channel_groups(session).remove(2));
+        assert_eq!(group.channels, [(DIMMERS, 1)]);
+        // It is selected, so that it can be changed at once.
+        screen.click("properties", cx);
+        type_into(screen, "channel-group-name", "Dimmers", cx);
+        click(screen, "in-group-1-0", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let group = &channel_groups(session)[2];
+            group.name == "Dimmers" && group.channels == [(DIMMERS, 0), (DIMMERS, 1)]
+        });
+        // The position of its fader is no part of the window.
+        click(screen, "channel-group #0", cx);
+        screen.click("properties", cx);
+        type_into(screen, "channel-group-name", "Warm", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| names(session) == ["Warm", "Blues", "Dimmers"]);
+        let level = screen.session.read_with(cx, |session, _| channel_groups(session)[0].level);
+        assert_eq!(level, LEVEL);
+    });
+}
+
+fn channel_group_same_type() {
+    in_channel_groups("story-channel-group-type", |screen, cx| {
+        add_twin(screen, cx);
+        // The same lamp in another mode, where QLC+ does not tick anything either.
+        let commands = screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let mut other = show.fixtures[&FRONT].clone();
+            let mut def = (*show.definitions[&other.def]).clone();
+            let mut mode = def.mode(&other.mode).unwrap().clone();
+            mode.name = "Other".into();
+            other.mode.clone_from(&mode.name);
+            other.address = 300;
+            def.modes.push(mode);
+            vec![
+                Command::PutDefinition(Arc::new(def)),
+                Command::PutFixture(FixtureId(TWIN.0 + 1), other),
+            ]
+        });
+        apply(screen, commands, cx);
+        screen.settle(cx);
+        for (name, channel, key) in [("Fronts", 1, None), ("Again", 0, Some("space"))] {
+            screen.click("add-fixture", cx);
+            screen.write(name, cx);
+            if key.is_none() {
+                // The next window still has it.
+                screen.click("for-type", cx);
+            }
+            screen.click("expand-all", cx);
+            match key {
+                None => click(screen, "in-group-0-1", cx),
+                Some(key) => {
+                    click(screen, "channel 0 0", cx);
+                    screen.press(&[key], cx);
+                }
+            }
+            screen.click("take", cx);
+            screen.wait(cx, |session| {
+                let groups = channel_groups(session);
+                let group = groups.iter().find(|group| group.name == name);
+                group.is_some_and(|it| it.channels == [(FRONT, channel), (TWIN, channel)])
+            });
+        }
+    });
+}
+
+fn channel_group_input() {
+    in_channel_groups("story-channel-group-input", |screen, cx| {
+        let used = |value, cx: &mut TestAppContext| {
+            let used = ControlUsed { universe: 1, channel: 7, value };
+            screen.session.update(cx, |_, cx| cx.emit(used));
+            cx.run_until_parked();
+        };
+        let input = |session: &Session| channel_groups(session)[0].input;
+        let reds = ChannelsGroup {
+            name: "Reds".into(),
+            channels: vec![(FRONT, 1)],
+            ..ChannelsGroup::default()
+        };
+        apply(screen, vec![Command::PutChannelsGroup(ChannelsGroupId(0), reds)], cx);
+        screen.wait(cx, |session| !channel_groups(session).is_empty());
+        click(screen, "channel-group #0", cx);
+        screen.click("properties", cx);
+        screen.click("group-input-detect", cx);
+        used(99, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| input(session) == Some(GroupInput { universe: 1, channel: 7 }));
+        screen.click("Functions", cx);
+        screen.click(row(PALETTES), cx);
+        view(screen, 0, cx);
+        screen.click(("scene-group", 0_usize), cx);
+        screen.wait(cx, |session| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            !scene.channels_groups.is_empty()
+        });
+        view(screen, 1, cx);
+        used(120, cx);
+        // The value is taken when the fader rests.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(120));
+        screen.click("Fixtures", cx);
+        click(screen, "channel-group #0", cx);
+        screen.click("properties", cx);
+        screen.click("group-input-no-control", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| input(session).is_none());
+    });
+}
+
+fn order_channel_groups() {
+    in_channel_groups("story-channel-group-order", |screen, cx| {
+        add_two_groups(screen, cx);
+        let is_first = |session: &Session, name| channel_groups(session)[0].name == name;
+        click(screen, "channel-group #1", cx);
+        screen.click("up", cx);
+        screen.wait(cx, |session| is_first(session, "Blues"));
+        // It stays selected.
+        screen.click("down", cx);
+        screen.wait(cx, |session| is_first(session, "Reds"));
+    });
+}
+
+fn delete_channel_group() {
+    in_channel_groups("story-delete-channel-group", |screen, cx| {
+        add_two_groups(screen, cx);
+        click(screen, "channel-group #0", cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| channel_groups(session).len() == 1);
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.now().show.fixtures.contains_key(&DIMMERS));
+            assert_eq!(channel_groups(session)[0].name, "Blues");
+        });
+        // What is selected later stays, even after a window that changed nothing.
+        add_two_groups(screen, cx);
+        click(screen, "channel-group #0", cx);
+        screen.click("properties", cx);
+        screen.click("take", cx);
+        screen.settle(cx);
+        click(screen, "channel-group #1", cx);
+        screen.click("up", cx);
+        screen.settle(cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| channel_groups(session).len() == 1);
+        let left = screen.session.read_with(cx, |session, _| channel_groups(session).remove(0));
+        assert_eq!(left.name, "Reds");
     });
 }

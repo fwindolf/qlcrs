@@ -15,16 +15,16 @@ use qlcrs_core::{
 };
 
 use super::Console;
-use super::button::{PROPERTIES, function_line, group, name_line, tab_page};
+use super::button::{PROPERTIES, function_line, name_line, tab_page};
 use super::channel_ticks::{ChannelTicks, RangeChosen};
 use super::editing::names;
-use super::feedback::States;
-use super::looks::{LABEL, number};
-use super::trigger::TriggerField;
 use crate::session::Session;
 use crate::shared::dialog::ask;
+use crate::shared::feedback::States;
+use crate::shared::form::{LABEL, group, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::number_field::{Chosen, NumberField};
+use crate::shared::trigger::TriggerField;
 use crate::theme::colours;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

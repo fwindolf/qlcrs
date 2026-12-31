@@ -18,6 +18,8 @@ pub struct Settings {
     /// Whether the name of a function becomes the label of the button that it is attached to.
     /// Nothing until the user chooses. As in QLC+, it replaces the first label only so far.
     pub takes_function_name: Option<bool>,
+    /// Whether a tick for a channel group is for all fixtures of the same type and mode.
+    pub groups_same_type: bool,
 }
 
 struct Kept {

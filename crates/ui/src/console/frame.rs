@@ -8,17 +8,17 @@ use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Frame, Page, Pages, Solo, Trigger, Widget, WidgetId};
 
-use super::button::{PROPERTIES, group, name_line, tab_page};
+use super::button::{PROPERTIES, name_line, tab_page};
 use super::edits::{MOST, change_frame, clones, count_behind};
-use super::feedback::States;
-use super::looks::{LABEL, number};
-use super::trigger::{TriggerChanged, TriggerField};
 use super::{Console, editing::names};
 use crate::session::Session;
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
+use crate::shared::feedback::States;
+use crate::shared::form::{LABEL, group, number};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::count;
+use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::colours;
 
 const MOST_PAGES: u32 = 100;

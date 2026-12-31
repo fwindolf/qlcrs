@@ -16,19 +16,19 @@ use qlcrs_core::{
 };
 
 use super::Console;
-use super::button::{PROPERTIES, group, name_line, tab_page};
+use super::button::{PROPERTIES, name_line, tab_page};
 use super::editing::names;
-use super::feedback::States;
-use super::looks::LABEL;
-use super::trigger::{TriggerChanged, TriggerField};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::dialog::ask;
 use crate::shared::duration;
+use crate::shared::feedback::States;
+use crate::shared::form::{LABEL, group};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::parts::{focus_ring, number, tool};
+use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
 const TABS: [&str; 5] = ["Functions", "Input", "Appearance", "Multiplier", "Presets"];

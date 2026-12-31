@@ -1,6 +1,9 @@
 //! The fixtures by universe and by group, with the details of what is selected beside them. A group
 //! opens as its grid.
 
+mod channel_group_form;
+mod channel_groups;
+mod channel_list;
 mod channels;
 mod curve;
 mod curve_editor;
@@ -21,6 +24,7 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
 use gpui_kit::component::{SelectionChange, h_flex, v_flex};
@@ -28,6 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Show};
 
+use self::channel_groups::ChannelGroups;
 use self::channels::ask_for_channels;
 use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
 use self::group::GroupEditor;
@@ -62,6 +67,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", ClearSelection, list),
     ];
     keys.extend(group::bindings());
+    keys.extend(channel_list::bindings());
     keys
 }
 
@@ -86,6 +92,9 @@ pub struct Fixtures {
     /// Scroll to the selected row when the page is drawn next.
     reveal: bool,
     beside: Beside,
+    /// The list of channel groups is open instead of that of the fixtures.
+    in_channels: bool,
+    channel_groups: Entity<ChannelGroups>,
     /// The rows that this list selected itself after it was made again, which the user did not.
     listed: Option<Vec<usize>>,
     /// [`Session::opened`] of the project in the list.
@@ -133,7 +142,11 @@ impl Fixtures {
             this.select(window, cx);
         })
         .detach();
+        let channel_groups = cx.new(|cx| ChannelGroups::new(session.clone(), window, cx));
+        cx.observe(&channel_groups, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
+            in_channels: false,
+            channel_groups,
             session,
             show: Arc::default(),
             looks: BTreeMap::new(),
@@ -288,7 +301,10 @@ impl Fixtures {
 
     /// Where the keyboard is when the page opens.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+        match self.in_channels {
+            true => self.channel_groups.update(cx, |it, cx| it.focus(window, cx)),
+            false => self.tree.update(cx, |tree, cx| tree.focus(window, cx)),
+        }
     }
 
     /// What commands are for: the selected rows that the search does not hide.
@@ -457,43 +473,53 @@ impl Fixtures {
     fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_edit = self.can_edit(cx);
         let targets = self.targets();
+        // As in QLC+, the tools are the same for both lists, and rest where they mean nothing.
+        let here = can_edit && !self.in_channels;
+        let groups = self.channel_groups.read(cx);
+        let there = can_edit && self.in_channels;
         let fixtures = targets.iter().any(|row| row.fixture().is_some());
-        let groups = targets.iter().any(|row| matches!(row, Row::Group(_)));
+        let any_group = targets.iter().any(|row| matches!(row, Row::Group(_)));
         let grouped = targets.iter().any(|row| matches!(row, Row::Member(..)));
         let any = !self.show.fixtures.is_empty();
+        let can_delete = (here && (fixtures || any_group)) || (there && groups.has_selection());
+        let can_change =
+            (here && self.one_fixture().is_some()) || (there && groups.one().is_some());
+        let [can_rise, can_sink] = [false, true].map(|down| there && groups.can_move(down));
         let this = cx.entity();
         let name = |name: &'static str| if can_edit { name } else { "Not in operate mode" };
+        let add = if self.in_channels { "Add channel group" } else { "Add fixture" };
+        let shift = |id, icon, text, enabled, down, cx: &mut Context<Self>| {
+            tool(id, icon, name(text), enabled).on_click(cx.listener(move |this, _, _, cx| {
+                this.channel_groups.update(cx, |groups, cx| groups.shift(down, cx));
+            }))
+        };
         toolbar(cx)
             .child(
-                tool("add-fixture", QlcIcon::Add, name("Add fixture"), can_edit)
-                    .on_click(cx.listener(|this, _, window, cx| this.add_fixture(window, cx))),
+                tool("add-fixture", QlcIcon::Add, name(add), here || (there && any))
+                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool("add-panel", QlcIcon::Panel, name("Add RGB panel"), can_edit)
+                tool("add-panel", QlcIcon::Panel, name("Add RGB panel"), here)
                     .on_click(cx.listener(|this, _, window, cx| this.add_panel(window, cx))),
             )
             .child(
-                tool("delete", QlcIcon::Remove, name("Delete"), can_edit && (fixtures || groups))
-                    .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+                tool("delete", QlcIcon::Remove, name("Delete"), can_delete)
+                    .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
             )
             .child(
-                tool(
-                    "properties",
-                    QlcIcon::Maintenance,
-                    name("Properties"),
-                    can_edit && self.one_fixture().is_some(),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.change_fixture(window, cx))),
+                tool("properties", QlcIcon::Maintenance, name("Properties"), can_change)
+                    .on_click(cx.listener(|this, _, window, cx| this.change(window, cx))),
             )
             .child(
-                tool("channels", QlcIcon::Fade, name("Channel properties"), can_edit && any)
-                    .on_click(cx.listener(|this, _, window, cx| {
+                tool("channels", QlcIcon::Fade, name("Channel properties"), here && any).on_click(
+                    cx.listener(|this, _, window, cx| {
                         ask_for_channels(this.session.clone(), window, cx);
-                    })),
+                    }),
+                ),
             )
             .child(divider(cx))
             .child(
-                tool("group", QlcIcon::Group, name("Add fixture to group"), can_edit && fixtures)
+                tool("group", QlcIcon::Group, name("Add fixture to group"), here && fixtures)
                     .dropdown_menu(move |menu, _, cx| group_menu(&this, menu, cx)),
             )
             .child(
@@ -501,10 +527,34 @@ impl Fixtures {
                     "ungroup",
                     QlcIcon::Ungroup,
                     name("Remove fixture from group"),
-                    can_edit && grouped,
+                    here && grouped,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.remove_from_groups(cx))),
             )
+            .child(divider(cx))
+            .child(shift("up", QlcIcon::Up, "Move channel group up", can_rise, false, cx))
+            .child(shift("down", QlcIcon::Down, "Move channel group down", can_sink, true, cx))
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.in_channels {
+            true => self.channel_groups.update(cx, |it, cx| it.open_form(true, window, cx)),
+            false => self.add_fixture(window, cx),
+        }
+    }
+
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        match self.in_channels {
+            true => self.channel_groups.update(cx, |it, cx| it.delete_selected(cx)),
+            false => self.delete_selected(cx),
+        }
+    }
+
+    fn change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.in_channels {
+            true => self.channel_groups.update(cx, |it, cx| it.open_form(false, window, cx)),
+            false => self.change_fixture(window, cx),
+        }
     }
 
     fn row(&self, entry: &TreeEntry, has_lamps: bool, cx: &App) -> impl IntoElement + use<> {
@@ -748,10 +798,28 @@ impl Render for Fixtures {
             });
         }
         let width = (window.viewport_size().width * 0.5).min(px(640.0));
-        let list = self.list_view(window, cx).into_any_element();
+        let [list, beside] = match self.in_channels {
+            true => ChannelGroups::views(&self.channel_groups, window, cx),
+            false => [self.list_view(window, cx).into_any_element(), self.beside_view(cx)],
+        };
+        let tabs = TabBar::new("fixture-lists")
+            .segmented()
+            .selected_index(usize::from(self.in_channels))
+            .children(["Fixture groups", "Channel groups"])
+            .on_click(cx.listener(|this, &tab: &usize, window, cx| {
+                this.finish_typing(cx);
+                this.in_channels = tab == 1;
+                this.focus(window, cx);
+                cx.notify();
+            }));
+        let list = v_flex()
+            .size_full()
+            .bg(colours(cx).surface)
+            .child(h_flex().px_2().pt_2().child(tabs))
+            .child(div().flex_1().min_h_0().child(list));
         let content = h_resizable("fixtures-beside")
             .child(resizable_panel().size(width).child(list))
-            .child(resizable_panel().child(self.beside_view(cx)));
+            .child(resizable_panel().child(beside));
         v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))
     }
 }

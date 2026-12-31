@@ -13,9 +13,9 @@ use qlcrs_core::FunctionId;
 
 use super::Console;
 use super::edits::{MOST, Matrix};
-use super::looks::{Form, number};
 use crate::session::Session;
 use crate::shared::dialog::ask;
+use crate::shared::form::{Form, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::NumberField;
