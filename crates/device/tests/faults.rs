@@ -105,6 +105,8 @@ fn a_restart_by_hand_brings_back_everything() {
     adapter.light(LINE, 5, Light { value: 77, variant: 0 });
     let lit = Event::Input { line: LINE, channel: 5, value: 77 };
     wait_for(&events, |event| *event == lit);
+    adapter.has_moved(LINE, 5, Light { value: 78, variant: 0 });
+    let lit = Event::Input { line: LINE, channel: 5, value: 78 };
     adapter.restart();
     wait_for(&events, stopped);
     // Without another request from the engine.

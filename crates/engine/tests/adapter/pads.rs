@@ -1,4 +1,5 @@
-//! An adapter for tests: a controller whose pad 5 is pressed whenever it is connected.
+//! An adapter for tests: a controller whose pad 5 is pressed and whose fader 60 is
+//! moved whenever it is connected.
 
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ impl Driver for Pads {
                 for value in [127, 0] {
                     replies.send(Reply::Input { line, channel: 5, value });
                 }
+                replies.send(Reply::Input { line, channel: 60, value: 99 });
             }
             // The only way to tell the test what arrived.
             Request::Light { line, channel, light } => {

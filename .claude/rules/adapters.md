@@ -3,12 +3,15 @@ paths:
   - "crates/device/**/*.rs"
   - "crates/artnet/**/*.rs"
   - "crates/hid/**/*.rs"
+  - "crates/loopback/**/*.rs"
   - "crates/midi/**/*.rs"
   - "crates/audio/**/*.rs"
   - "crates/net/**/*.rs"
+  - "crates/os2l/**/*.rs"
   - "crates/osc/**/*.rs"
   - "crates/sacn/**/*.rs"
   - "crates/usbdmx/**/*.rs"
+  - "crates/wing/**/*.rs"
 ---
 # Device adapters
 
@@ -30,3 +33,6 @@ goes on.
 - An input begins with what arrives after it was opened. Nothing that waited in a socket or port from before counts.
 - An adapter translates between the engine and one protocol and decides nothing about the show.
 - What the protocol or a well-known device expects (a rate, a start-up message, a size) is stated with its source.
+- After a restart, everything comes again: lines, frames and lights. None of it may look like somebody moved a control.
+- Every message that an adapter relies on is one that the engine really sends, which a test of the engine or the core
+  shows.

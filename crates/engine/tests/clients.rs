@@ -768,6 +768,38 @@ fn a_controller_operates_the_console() {
 }
 
 #[test]
+fn a_restarted_adapter_knows_where_the_faders_stand() {
+    let (socket, _) = start("faders");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    let mut fader = anna.mirror.now.show.console[&id].clone();
+    let control = Control { universe: 0, channel: 60, feedback: Feedback::default() };
+    fader.kind = WidgetKind::Slider(Slider {
+        drives: SliderDrives::Submaster { value: 0 },
+        trigger: Trigger { control: Some(control), key: None },
+        knob: false,
+        inverted: false,
+        percent: false,
+        catch: false,
+    });
+    let options = std::collections::BTreeMap::new();
+    let pads = Patch { adapter: "Pads".into(), device: DeviceRef::default(), options };
+    let universe =
+        Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
+    anna.edit(vec![Command::PutWidget(id, fader), Command::PutUniverse(0, universe)]).unwrap();
+    anna.wait(|_, mirror| {
+        let state = mirror.now.desk.get(&id);
+        matches!(state, Some(WidgetState::Slider { value: 99, .. })).then_some(())
+    });
+    // The program that is running has not been told, because the fader is there already.
+    anna.ask(Request::RestartAdapter("Pads".into())).unwrap();
+    // The highest channel is the last one that is told.
+    let light = (Connection::Feedback(0), ConnectionState::Failed("60 shows 99 0".into()));
+    anna.wait(|_, mirror| mirror.now.devices.connections.contains(&light).then_some(()));
+}
+
+#[test]
 fn a_flash_ends_with_the_client_that_holds_it() {
     let (socket, _) = start("flash");
     let mut anna = Peer::join(&socket, "Anna");

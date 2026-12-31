@@ -293,6 +293,9 @@ pub(crate) struct Desk {
     /// What the controllers show. A widget can have several controls, which are counted.
     #[serde(skip)]
     lights: BTreeMap<(WidgetId, usize), DeskLight>,
+    /// The faders of controllers that were moved by hand since the last [`Self::take_moved`].
+    #[serde(skip)]
+    by_hand: BTreeMap<(u16, u32), Signal>,
     /// The widgets whose lights may have to change.
     #[serde(skip)]
     stale: BTreeSet<WidgetId>,
@@ -811,6 +814,12 @@ impl Desk {
         changed
     }
 
+    /// Where faders of controllers stand that were moved by hand since the last call.
+    pub fn take_moved(&mut self) -> Vec<DeskLight> {
+        let light = |((universe, channel), signal)| DeskLight { universe, channel, signal };
+        std::mem::take(&mut self.by_hand).into_iter().map(light).collect()
+    }
+
     /// Sends all lights of the universe again, for example because its controller is a new one.
     pub fn forget_lights(&mut self, universe: u16) {
         let forgotten = self.lights.extract_if(.., |_, light| light.universe == universe);
@@ -847,7 +856,19 @@ impl Desk {
                 let pages = pages.enumerate().map(|(number, shortcut)| {
                     light(1 + number, &shortcut.open, &on_off(number == usize::from(page)))
                 });
-                std::iter::once(light(0, &frame.enable, &on_off(enabled))).chain(pages).collect()
+                let mut lights = vec![light(0, &frame.enable, &on_off(enabled))];
+                lights.extend(pages);
+                if let Some(pages) = &frame.pages {
+                    // Controllers with a display show the number.
+                    let number = |Control { feedback, .. }: &Control| Signal {
+                        value: u8::try_from(page).unwrap_or(u8::MAX),
+                        variant: feedback.on.variant,
+                    };
+                    let first = 1 + pages.pages.len();
+                    lights.push(light(first, &pages.next, &number));
+                    lights.push(light(first + 1, &pages.previous, &number));
+                }
+                lights
             }
             (WidgetKind::Button(button), WidgetState::Button(state)) => {
                 vec![light(0, &button.trigger, &|Control { feedback, .. }| match state {
@@ -1450,15 +1471,16 @@ impl Desk {
         playback: &mut Playback,
         id: WidgetId,
         list: &CueList,
-        is_used: &dyn Fn(&Trigger) -> bool,
+        source: (u16, u32),
         value: u8,
     ) {
+        let is_used = |trigger: &Trigger| is_control(trigger, source);
         let Some(number) = cue_buttons(list).iter().position(|(trigger, _)| is_used(trigger))
         else {
             if list.side_fader != SideFader::None {
                 let position = scale(value, 0, list.side_fader.top());
                 self.cue(console, playback, id, CueAction::Fade(position));
-                self.is_there_already(console, id);
+                self.is_there_already(console, id, (source, value));
             }
             return;
         };
@@ -1635,14 +1657,28 @@ impl Desk {
     }
 
     /// The fader of the controller is where the widget is, so it does not have to be told.
-    fn is_there_already(&mut self, console: &Console, id: WidgetId) {
-        self.are_there_already(console, id, 0..1);
+    fn is_there_already(&mut self, console: &Console, id: WidgetId, moved: ((u16, u32), u8)) {
+        self.are_there_already(console, id, 0..1, moved);
     }
 
-    fn are_there_already(&mut self, console: &Console, id: WidgetId, faders: Range<usize>) {
-        let lights = self.lights_of(console, id).into_iter();
-        let own = lights.filter(|(part, _)| faders.contains(part));
-        self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+    /// `moved` is the control that was used, with its value.
+    fn are_there_already(
+        &mut self,
+        console: &Console,
+        id: WidgetId,
+        faders: Range<usize>,
+        (source, value): ((u16, u32), u8),
+    ) {
+        for (part, light) in self.lights_of(console, id) {
+            if !faders.contains(&part) {
+                continue;
+            }
+            self.lights.insert((id, part), light);
+            if (light.universe, light.channel) == source {
+                // The widget may have rounded it.
+                self.by_hand.insert(source, Signal { value, ..light.signal });
+            }
+        }
     }
 
     fn use_pad<T: Default>(
@@ -1877,7 +1913,7 @@ impl Desk {
                 }
             }
             WidgetKind::CueList(list) => {
-                self.cue_input(console, playback, id, list, &is_used, value);
+                self.cue_input(console, playback, id, list, source, value);
             }
             WidgetKind::Clock(clock) => {
                 for (number, (trigger, action)) in clock_buttons(clock).into_iter().enumerate() {
@@ -1889,7 +1925,7 @@ impl Desk {
             WidgetKind::AudioTriggers(triggers) => {
                 if is_used(&triggers.volume) {
                     self.set_input_volume(id, scale(value, 0, 100));
-                    self.is_there_already(console, id);
+                    self.is_there_already(console, id, (source, value));
                 } else if self.is_press(id, 0, value) {
                     self.toggle_listening(console, playback, id);
                 }
@@ -1898,7 +1934,7 @@ impl Desk {
                 let is_fader = self
                     .use_pad(console, id, |own, pad| own.input(id, pad, playback, &is_used, value));
                 if is_fader {
-                    self.are_there_already(console, id, 0..2);
+                    self.are_there_already(console, id, 0..2, (source, value));
                 } else if value > 0
                     && let Some(number) =
                         pad.presets.iter().position(|preset| is_used(&preset.trigger))
@@ -1921,7 +1957,7 @@ impl Desk {
                 }
                 let (low, high) = slider.range();
                 self.slide(console, playback, id, scale(part, low, high));
-                self.is_there_already(console, id);
+                self.is_there_already(console, id, (source, value));
             }
             WidgetKind::Slider(_) => self.operate_slider(console, playback, id, value > 0),
             WidgetKind::SpeedDial(dial) if is_used(&dial.fader) && !is_used(&dial.tap) => {
@@ -1929,7 +1965,7 @@ impl Desk {
                 let span = f64::from(to) - f64::from(from);
                 let time = (f64::from(value) * span / 255.0 + f64::from(from)) as u32;
                 self.dial(console, playback, id, DialAction::Time(time));
-                self.is_there_already(console, id);
+                self.is_there_already(console, id, (source, value));
             }
             // Like in QLC+, a control only does the first thing of a dial that it is for, and
             // a key does all of them.

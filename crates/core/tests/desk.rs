@@ -264,6 +264,9 @@ fn a_slider_starts_its_function_and_follows_its_level() {
     assert_eq!(rig.input(1, 51)[DIMMER], 40);
     assert_eq!(rig.button(B), ButtonState::Elsewhere);
     assert_eq!(rig.lights(), [], "the fader of the controller is there already");
+    let moved = rig.playback.take_moved_faders();
+    let moved: Vec<_> = moved.iter().map(|it| (it.channel, it.signal.value)).collect();
+    assert_eq!((moved, rig.playback.take_moved_faders()), (vec![(1, 51)], vec![]));
     rig.playback.act(LiveAction::Level(LOOK, 1.0));
     assert_eq!(rig.output()[DIMMER], 200);
     assert_eq!((rig.slider(A), rig.lights()), (255, vec![(1, 255)]));
@@ -358,7 +361,7 @@ fn only_the_open_page_reacts() {
         first: 0,
         wrap: true,
         next: control(8),
-        previous: Trigger { key: Some("Left".into()), control: None },
+        previous: Trigger { key: Some("Left".into()), ..control(9) },
         pages: vec![
             Page { name: "1".into(), open: control(5) },
             Page { name: "2".into(), open: control(6) },
@@ -369,12 +372,12 @@ fn only_the_open_page_reacts() {
         (A, on_page(0, button_for(DESK, toggle(LOOK), control(1)))),
         (B, on_page(1, button_for(DESK, toggle(OTHER), control(1)))),
     ]);
-    assert_eq!(rig.lights(), [(5, 2), (6, 1), (1, 1)]);
+    assert_eq!(rig.lights(), [(5, 2), (6, 1), (8, 0), (9, 0), (1, 1)]);
     let output = rig.input(1, 127);
     assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 0));
     rig.lights();
     rig.input(8, 127);
-    assert_eq!(rig.lights(), [(5, 1), (6, 2), (1, 1)]);
+    assert_eq!(rig.lights(), [(5, 1), (6, 2), (8, 1), (9, 1), (1, 1)]);
     assert_eq!(rig.input(1, 127)[DIMMER_2], 100);
     let page = |rig: &Rig| match rig.playback.desk()[&DESK] {
         WidgetState::Frame { page, .. } => page,

@@ -45,13 +45,19 @@ pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
 use sounds::Sounds;
 
+/// How many reports of adapters count between two ticks. More than all real devices send.
+const MOST_REPORTS: usize = 4096;
+
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 7] = [
+const ADAPTERS: [(&str, &str); 10] = [
     ("ArtNet", "qlcrs-artnet"),
     ("DMX USB", "qlcrs-usbdmx"),
     ("E1.31", "qlcrs-sacn"),
+    ("ENTTEC Wing", "qlcrs-wing"),
     ("HID", "qlcrs-hid"),
+    ("Loopback", "qlcrs-loopback"),
     ("MIDI", "qlcrs-midi"),
+    ("OS2L", "qlcrs-os2l"),
     ("OSC", "qlcrs-osc"),
     (sounds::ADAPTER, "qlcrs-audio"),
 ];
@@ -593,7 +599,9 @@ impl Engine {
 
     /// What happened since the last call.
     pub fn events(&mut self) -> Vec<Event> {
-        while let Ok((adapter, at, report)) = self.reports.try_recv() {
+        // A flood from a device must not stop the show.
+        for (adapter, at, report) in self.reports.try_iter().take(MOST_REPORTS).collect::<Vec<_>>()
+        {
             self.take_report(adapter, at, report);
         }
         if self.devices != self.told_devices {
@@ -752,13 +760,19 @@ impl Engine {
 
     /// Lets the controllers show what the console shows.
     fn light_up(&mut self) {
-        for DeskLight { universe, channel, signal } in self.playback.take_lights() {
+        let moved = self.playback.take_moved_faders().into_iter().map(|light| (light, true));
+        let changed = self.playback.take_lights().into_iter().map(|light| (light, false));
+        for (DeskLight { universe, channel, signal }, is_there) in moved.chain(changed) {
             let line = line_of(Connection::Feedback(universe));
             let settings = self.lines.get(&line);
             if let Some(adapter) = settings.and_then(|line| self.adapters.get(&line.patch.adapter))
             {
                 let light = Light { value: signal.value, variant: signal.variant.unwrap_or(0) };
-                adapter.light(line, channel, light);
+                if is_there {
+                    adapter.has_moved(line, channel, light);
+                } else {
+                    adapter.light(line, channel, light);
+                }
             }
         }
     }

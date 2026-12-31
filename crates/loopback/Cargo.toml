@@ -1,0 +1,15 @@
+[package]
+name = "qlcrs-loopback"
+description = "Device adapter that leads the output of a universe back as an input."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true

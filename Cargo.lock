@@ -6240,6 +6240,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-loopback"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "qlcrs-device",
+]
+
+[[package]]
 name = "qlcrs-midi"
 version = "0.1.0"
 dependencies = [
@@ -6257,6 +6265,16 @@ dependencies = [
  "qlcrs-core",
  "qlcrs-device",
  "socket2",
+]
+
+[[package]]
+name = "qlcrs-os2l"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "qlcrs-device",
+ "qlcrs-net",
+ "serde_json",
 ]
 
 [[package]]
@@ -6334,6 +6352,15 @@ dependencies = [
  "qlcrs-device",
  "rustix",
  "serialport",
+]
+
+[[package]]
+name = "qlcrs-wing"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "qlcrs-device",
+ "qlcrs-net",
 ]
 
 [[package]]

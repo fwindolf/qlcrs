@@ -128,6 +128,20 @@ QLCrs differs on purpose here:
 | Two joysticks of one name and one USB adapter differ by position. | They differ by the number that Linux gave them, after the USB port. |
 | On Windows, an axis that a joystick leaves out can hide the one after it. | The axes follow each other. |
 
+## Loopback, OS2L and ENTTEC wings
+
+Their tests expect what is in the sources and unit tests of QLC+ 4.14.3. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| Only one universe gets OS2L. | Every universe that is patched to it. |
+| Half a message of one OS2L program mixes with those of others. | Each program has its own messages. |
+| A wing that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| Wings are in the list of outputs, too, and do nothing there. | They are not, and a project that uses one is told so. |
+| After a page change, only the button that was used shows the number of the page. | Both buttons for pages show it. |
+| A button that is down when a wing is first heard counts once it is pressed again. | It counts at once. |
+| Only the last universe that opened a loop as input gets it. | All of them. |
+
 ## Saved projects
 
 With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the

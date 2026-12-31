@@ -1425,6 +1425,12 @@ impl Playback {
         self.desk.take_lights(&self.plan.layout.console)
     }
 
+    /// Where faders of controllers stand that were moved by hand since the last call. They do not
+    /// have to be told, unless they forget it. Older than what [`Self::take_lights`] returns next.
+    pub fn take_moved_faders(&mut self) -> Vec<DeskLight> {
+        self.desk.take_moved()
+    }
+
     /// Returns all lights of the universe again with the next [`Self::take_lights`].
     pub fn forget_lights(&mut self, universe: u16) {
         self.desk.forget_lights(universe);

@@ -224,6 +224,13 @@ impl Adapter {
         }
     }
 
+    /// A control already shows this, because somebody has moved it. Only a new program has to be told.
+    pub fn has_moved(&self, line: LineId, channel: u32, light: Light) {
+        if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+            open.lights.insert(channel, light);
+        }
+    }
+
     pub fn play(&self, sound: SoundId, settings: SoundSettings) {
         let mut state = self.shared.lock();
         state.sounds.insert(sound, Sound { settings, at: Instant::now() });

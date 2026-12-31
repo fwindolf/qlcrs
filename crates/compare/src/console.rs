@@ -491,6 +491,13 @@ impl<'a> Lights<'a> {
                     uses.remove(&(control.universe, control.channel));
                 }
             }
+            // QLC+ tells the number of the page only to the button that was used.
+            if let WidgetKind::Frame(Frame { pages: Some(pages), .. }) = &widget.kind {
+                let turns = [&pages.next, &pages.previous];
+                for control in turns.into_iter().filter_map(|trigger| trigger.control) {
+                    uses.remove(&(control.universe, control.channel));
+                }
+            }
             // The lights of the tap button and of the fader follow timers in QLC+.
             if let WidgetKind::SpeedDial(dial) = &widget.kind {
                 for control in [&dial.fader, &dial.tap].into_iter().filter_map(|t| t.control) {
