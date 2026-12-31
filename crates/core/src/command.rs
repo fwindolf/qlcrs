@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::console::{PadLights, check_widget};
 use crate::{
     Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene,
-    Show, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Place,
+    Scene, Show, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -25,8 +25,13 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every function, group and slider.
+    /// Also removes the fixture from the stage and from every function, group and slider.
     RemoveFixture(FixtureId),
+    /// Choosing the view of a flat plan also moves the places to where they are then.
+    SetStagePlan(StagePlan),
+    /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
+    /// it is not on the stage.
+    PutPlaces(FixtureId, Vec<Place>),
     /// Adds a script for matrices or replaces the one with the same name.
     PutScript(String, Arc<str>),
     RemoveScript(String),
@@ -117,6 +122,11 @@ pub enum CommandError {
     UnknownMidiTemplate(String),
     UnknownProfile(String),
     ModifierInUse(String),
+    /// A side of the stage is 0 or too long.
+    InvalidStage,
+    /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
+    /// missing, or a value is not possible.
+    InvalidPlace(FixtureId),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
     AddressTaken {
@@ -172,6 +182,10 @@ impl fmt::Display for CommandError {
             Self::UnknownProfile(name) => write!(f, "input profile {name} is not in the show"),
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
+            Self::InvalidStage => {
+                write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
+            }
+            Self::InvalidPlace(id) => write!(f, "fixture {} cannot stand there", id.0),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
             }
@@ -250,6 +264,7 @@ impl Command {
             Self::RemoveFixture(id) => {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
                 let mut undo = vec![Self::PutFixture(*id, old)];
+                undo.extend(show.places.remove(id).map(|places| Self::PutPlaces(*id, places)));
                 for (group_id, group) in &mut show.groups {
                     if group.heads.iter().any(|head| head.fixture == *id) {
                         undo.push(Self::PutGroup(*group_id, group.clone()));
@@ -269,6 +284,41 @@ impl Command {
                     }
                 }
                 Ok(undo)
+            }
+            Self::SetStagePlan(plan) => {
+                if !plan.is_valid() {
+                    return Err(CommandError::InvalidStage);
+                }
+                let old = std::mem::replace(&mut show.stage, plan.clone());
+                let is_unfolded = old.view == StageView::Flat && plan.view != StageView::Flat;
+                let mut undo = vec![Self::SetStagePlan(old)];
+                if is_unfolded {
+                    for (id, places) in &mut show.places {
+                        undo.push(Self::PutPlaces(*id, places.clone()));
+                        for at in places {
+                            at.position = plan.unfold(at.position);
+                        }
+                    }
+                }
+                Ok(undo)
+            }
+            Self::PutPlaces(id, places) => {
+                if !show.fixtures.contains_key(id) {
+                    return Err(CommandError::UnknownFixture(*id));
+                }
+                let mut known = BTreeSet::new();
+                let is_valid =
+                    places.iter().all(|at| at.is_valid() && known.insert((at.head, at.copy)));
+                if !is_valid || !places.is_empty() && !known.contains(&(0, 0)) {
+                    return Err(CommandError::InvalidPlace(*id));
+                }
+                let mut places = places.clone();
+                places.sort_by_key(|at| (at.head, at.copy));
+                let old = match places.is_empty() {
+                    true => show.places.remove(id),
+                    false => show.places.insert(*id, places),
+                };
+                Ok(vec![Self::PutPlaces(*id, old.unwrap_or_default())])
             }
             Self::PutScript(name, source) => {
                 Ok(vec![match show.scripts.insert(name.clone(), source.clone()) {

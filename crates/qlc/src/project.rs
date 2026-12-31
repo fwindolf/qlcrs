@@ -12,6 +12,7 @@ use roxmltree::Node;
 
 use crate::console::read_console;
 use crate::function::Functions;
+use crate::stage::read_stage;
 use crate::write::{Element, Original, Part, Parts};
 use crate::xml::{child, child_name, child_text, elements, number, numbers, parse, text};
 use crate::{Companion, Error, Library};
@@ -57,6 +58,8 @@ pub enum Skipped {
     Startup { id: FunctionId },
     /// The function was left out or does not exist, so the button or slider does nothing.
     WidgetFunction { widget: String, id: FunctionId },
+    /// The stage has places for fixtures that do not exist. QLC+ does not show them either.
+    Places { count: usize },
     /// The slider controls channels of fixtures that do not exist. QLC+ ignores them too.
     WidgetChannels { widget: String, count: usize },
 }
@@ -98,6 +101,9 @@ impl fmt::Display for Skipped {
             }
             Self::Values { name, count, .. } => {
                 write!(f, "{name}: {count} values for channels that do not exist")
+            }
+            Self::Places { count } => {
+                write!(f, "stage: {count} places of fixtures that do not exist")
             }
             Self::WidgetFunction { widget, id } => {
                 write!(f, "{widget}: does nothing, because function {} is missing", id.0)
@@ -151,6 +157,7 @@ pub fn read_project_with(
                 for node in elements(part) {
                     match node.tag_name().name() {
                         "Fixture" | "FixtureGroup" | "Palette" => {}
+                        "Monitor" => read_stage(&mut import, node, &mut skip),
                         "InputOutputMap" => {
                             if let Some(node) = child(node, "BeatGenerator") {
                                 import.show.beats = read_beats(node);
@@ -187,6 +194,8 @@ pub fn read_project_with(
         file.attributes.insert(0, ("xmlns".into(), namespace.into()));
     }
     import.original = Original::new(file, import.show.clone());
+    // The original does not have it, so the next file gets it again.
+    companion.complete(&mut import.show, &import.original.places_from_qlc4());
     Ok(import)
 }
 

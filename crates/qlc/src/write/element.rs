@@ -14,6 +14,8 @@ pub(crate) enum Part {
     Palette(PaletteId),
     Function(FunctionId),
     Widget(WidgetId),
+    /// With the head and the copy.
+    Place(FixtureId, u16, u16),
 }
 
 pub(crate) type Parts = HashMap<NodeId, Part>;

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix,
-    Merge, Modifier, Palette, PaletteId, Universe,
+    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Universe,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -296,6 +296,11 @@ pub struct Show {
     pub profiles: BTreeMap<String, Arc<InputProfile>>,
     #[serde(default)]
     pub console: Console,
+    #[serde(default)]
+    pub stage: StagePlan,
+    /// In the order of heads and copies. Fixtures without a place are not on the stage.
+    #[serde(default)]
+    pub places: BTreeMap<FixtureId, Vec<Place>>,
 }
 
 impl Show {

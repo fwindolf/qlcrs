@@ -19,6 +19,7 @@ mod playback;
 mod profile;
 mod runner;
 mod show;
+mod stage;
 
 pub use beat::{BeatSource, Beats};
 pub use command::{Command, CommandError};
@@ -51,3 +52,4 @@ pub use show::{
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
     UNIVERSE_SIZE, Values,
 };
+pub use stage::{Place, StagePlan, StageView};

@@ -56,6 +56,8 @@ these edits in it.
 Beside a saved `show.qxw` is a `show.qxw.qlcrs`, which QLC+ ignores. It keeps the fixture types as they were, so a
 show still means the same channels when the library changes. QLC+ always takes the types of its library. Delete the
 file to do the same in QLCrs. Whoever copies or renames a show takes both files.
+It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when it saves: the third coordinate, two
+of the three rotations, the fixed zoom and the lock.
 
 ## Virtual console
 

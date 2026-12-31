@@ -53,7 +53,7 @@ impl Saving {
             Arc::make_mut(&mut original).leave(&from);
         }
         let file = original.write(&self.show);
-        let companion = Companion::new(&self.show);
+        let companion = original.companion(&self.show);
         let beside = companion.write();
         // As it will be read, too.
         let read = Companion::read(&beside).and_then(|companion| {

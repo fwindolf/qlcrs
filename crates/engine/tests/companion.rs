@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{env, fs};
 
-use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Show};
+use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Place, Show};
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
-use qlcrs_qlc::{Companion, Import, Library, read_fixture};
+use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture};
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
  <Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Small</Mode>
@@ -133,7 +133,7 @@ fn a_show_keeps_its_fixture_types_when_the_library_changes() {
 fn only_has_types_that_come_from_a_file() {
     let folder = Folder::new("types");
     let show = folder.open("old.qxw", &library("Dimmer", &["Small"])).show;
-    let companion = Companion::new(&show);
+    let companion = Original::default().companion(&show);
     assert_eq!(companion.definitions.keys().collect::<Vec<_>>(), [&DefKey("Acme/Spot".into())]);
     assert_eq!(Companion::read(&companion.write()), Ok(companion));
     // Nobody knows the spot here.
@@ -167,7 +167,7 @@ fn a_fixture_added_in_qlc_does_not_change_the_others() {
         assert_eq!(show.channels(&show.fixtures[&FixtureId(5)]).unwrap()[0].name, new);
         let told: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
         assert_eq!(told, expected);
-        let companion = Companion::new(show);
+        let companion = Original::default().companion(show);
         assert_eq!(Companion::read(&companion.write()), Ok(companion));
     }
 }
@@ -247,10 +247,69 @@ fn edits_come_back_although_the_library_is_another() {
     assert_eq!(engine.engine.show().fixtures.len(), 3);
 }
 
-/// Files of this version exist from now on. When this fails, raise the version and keep reading it.
+/// QLC+ 4 saved the show in between, and what it forgot came from the companion.
 #[test]
-fn reads_version_1() {
-    let file = r#"{"version": 1, "fixtures": ["<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Spot</Model></FixtureDefinition>"]}"#;
-    let companion = Companion::read(file).unwrap();
-    assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
+fn edits_of_a_completed_place_come_back() {
+    let folder = Folder::new("places");
+    let library = library("Dimmer", &["Small"]);
+    let place = |x| Place { position: [x, 2.0, 3500.0], is_locked: true, ..Place::default() };
+    let put = |x| vec![Command::PutPlaces(FixtureId(0), vec![place(x)])];
+    let mut running = folder.engine("old.qxw", &library);
+    running.engine.apply("Test", "Place", put(1.0)).unwrap();
+    running.save("new.qxw", &library).unwrap();
+    let file = folder.read("new.qxw");
+    assert!(file.contains(r#" ZPos="3500""#) && file.contains(r#" Locked="True""#), "{file}");
+    let file = file.replace(r#" ZPos="3500""#, "").replace(r#" Locked="True""#, "");
+    folder.write("new.qxw", &file);
+
+    let mut running = folder.engine("new.qxw", &library);
+    assert_eq!(running.engine.show().places[&FixtureId(0)], [place(1.0)]);
+    running.engine.apply("Test", "Move", put(9.0)).unwrap();
+    running.engine.tick(Duration::from_millis(20));
+    running.engine.end();
+    let mut running = folder.engine("new.qxw", &library);
+    assert_eq!(running.engine.show().places[&FixtureId(0)], [place(9.0)]);
+    assert!(running.save("last.qxw", &library).unwrap().changed.is_empty());
+    assert_eq!(folder.open("last.qxw", &library).show.places[&FixtureId(0)], [place(9.0)]);
+}
+
+/// New fixtures can have other numbers in the file, and the companion belongs to the file.
+#[test]
+fn the_companion_has_the_numbers_of_the_file() {
+    let folder = Folder::new("numbers");
+    let library = library("Dimmer", &["Small"]);
+    // The place of a fixture that is gone has the number.
+    let plan = r#"<Monitor DisplayMode="1"><FxItem ID="7" XPos="0" YPos="0"/></Monitor></Engine>"#;
+    folder.write("old.qxw", &PROJECT.replace("</Engine>", plan));
+    let mut running = folder.engine("old.qxw", &library);
+    running.add_type("Wash");
+    let place = Place { position: [1.0, 2.0, 3500.0], ..Place::default() };
+    let command = Command::PutPlaces(FixtureId(7), vec![place]);
+    running.engine.apply("Test", "Place", vec![command]).unwrap();
+    running.save("new.qxw", &library).unwrap();
+    folder.write("new.qxw", &folder.read("new.qxw").replace(r#" ZPos="3500""#, ""));
+    let show = folder.open("new.qxw", &library).show;
+    let (id, _) = show.fixtures.iter().find(|(_, lamp)| lamp.address == 100).unwrap();
+    assert_ne!(*id, FixtureId(7));
+    assert_eq!(show.places[id][0].position[2], 3500.0);
+}
+
+/// Files of these versions exist. When this fails, raise the version and keep reading them.
+#[test]
+fn reads_all_versions() {
+    let fixtures = r#""fixtures": ["<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Spot</Model></FixtureDefinition>"]"#;
+    let places = r#""places": [{"fixture": 0, "def": "Acme/Spot", "name": "Left", "head": 0, "copy": 0, "z": 1.5,
+        "rotation_x": 0.0, "rotation_z": 9.0, "zoom": 20, "is_locked": true}]"#;
+    for file in [
+        format!(r#"{{"version": 1, {fixtures}}}"#),
+        format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
+    ] {
+        let companion = Companion::read(&file).unwrap();
+        assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
+        let as_json = |file: &str| serde_json::from_str::<serde_json::Value>(file).unwrap();
+        assert_eq!(
+            as_json(&companion.write())["places"].as_array().unwrap().len(),
+            file.matches("rotation_x").count()
+        );
+    }
 }

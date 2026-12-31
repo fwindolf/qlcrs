@@ -103,7 +103,7 @@ fn read_capability(node: Node) -> Capability {
 }
 
 /// `#rrggbb` or `#rgb`. QLC+ also knows the names of colours, but never writes them.
-fn rgb(text: &str) -> Option<u32> {
+pub(crate) fn rgb(text: &str) -> Option<u32> {
     let digits = text.strip_prefix('#')?;
     let value = u32::from_str_radix(digits, 16).ok()?;
     match digits.len() {
@@ -114,7 +114,7 @@ fn rgb(text: &str) -> Option<u32> {
 }
 
 /// A number can be too large for the smaller type.
-fn finite(value: f32) -> f32 {
+pub(crate) fn finite(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 

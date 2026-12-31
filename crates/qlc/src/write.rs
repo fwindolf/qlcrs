@@ -8,6 +8,7 @@ mod element;
 mod fixture;
 mod function;
 mod merge;
+mod stage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -24,6 +25,7 @@ use crate::{Companion, Error, Library, read_project_with};
 pub(crate) use element::{Element, Part, Parts};
 pub use fixture::write_fixture;
 use merge::merge;
+pub(crate) use stage::PlaceId;
 
 /// The order that QLC+ writes.
 const FILE: &[&str] = &["Creator", "Engine", "VirtualConsole", "SimpleDesk"];
@@ -155,6 +157,8 @@ impl Original {
             writer(new).function(id, item)
         });
 
+        stage::write_stage(engine, before, after);
+
         let known = file.children.iter().position(|child| child.name == "VirtualConsole");
         let console = known.map(|at| file.children.remove(at));
         if console.is_some() || !show.console.is_empty() {
@@ -166,6 +170,12 @@ impl Original {
             relocate(&mut file, folder);
         }
         file.to_file()
+    }
+
+    /// What belongs beside the file that [`Self::write`] returns.
+    pub fn companion(&self, show: &Show) -> Companion {
+        let ids = Ids::new(&self.file, &self.show, show);
+        Companion::new(show, |id| FixtureId(ids.fixture(id)))
     }
 
     /// Reads `file`, which was written for `show`, the way it will be read when it is opened.
@@ -219,6 +229,7 @@ impl Original {
         if again.startup != show.startup.map(|id| FunctionId(ids.function(id))) {
             names.push("function that starts with the show".into());
         }
+        names.extend(stage::differences(show, &again, |id| ids.fixture(id)));
         names.extend(console::differences(wanted, found, self.folder.as_deref()));
         Ok(ReadBack { show: again, is_renumbered, changed: names })
     }

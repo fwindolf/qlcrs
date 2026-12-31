@@ -11,6 +11,7 @@ mod midi_template;
 mod modifier;
 mod profile;
 mod project;
+mod stage;
 mod write;
 mod xml;
 
