@@ -15,8 +15,10 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR, channel: 1, value: Some(0) }],
         vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR_2, channel: 1, value: None }],
         vec![Command::PutFixture(PAR, fixture(100))],
-        vec![Command::PutUniverse(0, Universe { name: "Stage".into(), outputs: vec![] })],
+        vec![Command::PutUniverse(0, Universe { name: "Stage".into(), ..Universe::default() })],
         vec![Command::RemoveUniverse(0)],
+        vec![Command::PutMidiTemplate("Pads".into(), vec![0xf0, 0xf7])],
+        vec![Command::RemoveMidiTemplate("Pads".into())],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
         vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveFunction(SCENE)],
     ];

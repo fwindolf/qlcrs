@@ -8,6 +8,6 @@ mod protocol;
 mod serve;
 mod supervisor;
 
-pub use protocol::{Frame, LineId, LineState, Reply, Request};
+pub use protocol::{Frame, Light, LineId, LineState, Reply, Request, Role};
 pub use serve::{Driver, Replies, serve};
-pub use supervisor::{Adapter, Event};
+pub use supervisor::{Adapter, Event, LineSettings};

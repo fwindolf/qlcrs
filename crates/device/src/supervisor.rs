@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::Patch;
 
-use crate::{Frame, LineId, LineState, Reply, Request};
+use crate::{Frame, Light, LineId, LineState, Reply, Request, Role};
 
 const PING_INTERVAL: Duration = Duration::from_millis(100);
 /// An adapter that takes longer to answer hangs.
@@ -33,12 +33,17 @@ pub enum Event {
         line: LineId,
         state: LineState,
     },
+    Input {
+        line: LineId,
+        channel: u32,
+        value: u8,
+    },
 }
 
 /// An adapter program that is kept running.
 ///
 /// No method waits for the program. What the program has to know after a restart is kept here:
-/// the open lines and the last frame of each.
+/// the open lines with the last frame, the lights and the device of each.
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<Shared>,
@@ -74,6 +79,7 @@ struct State {
     to_open: BTreeSet<LineId>,
     to_close: BTreeSet<LineId>,
     to_send: BTreeSet<LineId>,
+    to_light: BTreeSet<(LineId, u32)>,
     ping: Option<u64>,
     /// Ends the thread that writes to the program.
     ended: bool,
@@ -81,9 +87,18 @@ struct State {
 
 #[derive(Debug)]
 struct Line {
-    universe: u16,
-    patch: Patch,
+    settings: LineSettings,
     frame: Option<Frame>,
+    lights: BTreeMap<u32, Light>,
+}
+
+/// See [`Request::Open`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineSettings {
+    pub universe: u16,
+    pub role: Role,
+    pub patch: Patch,
+    pub init: Option<Vec<u8>>,
 }
 
 impl Adapter {
@@ -103,9 +118,11 @@ impl Adapter {
     }
 
     /// Also replaces the line if it is open already.
-    pub fn open(&self, line: LineId, universe: u16, patch: Patch) {
+    pub fn open(&self, line: LineId, settings: LineSettings) {
         let mut state = self.shared.lock();
-        state.lines.insert(line, Line { universe, patch, frame: None });
+        state.lines.insert(line, Line { settings, frame: None, lights: BTreeMap::new() });
+        state.to_send.remove(&line);
+        state.to_light.retain(|(id, _)| *id != line);
         state.to_open.insert(line);
         self.shared.changed.notify_all();
     }
@@ -115,6 +132,7 @@ impl Adapter {
         if state.lines.remove(&line).is_some() {
             state.to_open.remove(&line);
             state.to_send.remove(&line);
+            state.to_light.retain(|(id, _)| *id != line);
             state.to_close.insert(line);
             self.shared.changed.notify_all();
         }
@@ -125,6 +143,15 @@ impl Adapter {
         if let Some(open) = state.lines.get_mut(&line) {
             open.frame = Some(frame);
             state.to_send.insert(line);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    pub fn light(&self, line: LineId, channel: u32, light: Light) {
+        let mut state = self.shared.lock();
+        if let Some(open) = state.lines.get_mut(&line) {
+            open.lights.insert(channel, light);
+            state.to_light.insert((line, channel));
             self.shared.changed.notify_all();
         }
     }
@@ -154,14 +181,15 @@ impl State {
     /// A new program knows nothing.
     fn forget_program(&mut self) {
         self.to_open = self.lines.keys().copied().collect();
-        self.to_send = self.with_frame().collect();
+        let with_frame = self.lines.iter().filter(|(_, line)| line.frame.is_some());
+        self.to_send = with_frame.map(|(&id, _)| id).collect();
+        let lights = |(&id, line): (&LineId, &Line)| {
+            line.lights.keys().map(|&channel| (id, channel)).collect::<Vec<_>>()
+        };
+        self.to_light = self.lines.iter().flat_map(lights).collect();
         self.to_close.clear();
         self.ping = None;
         self.ended = false;
-    }
-
-    fn with_frame(&self) -> impl Iterator<Item = LineId> {
-        self.lines.iter().filter(|(_, line)| line.frame.is_some()).map(|(&id, _)| id)
     }
 
     fn take_requests(&mut self) -> Vec<Request> {
@@ -169,13 +197,17 @@ impl State {
         let closed = std::mem::take(&mut self.to_close).into_iter();
         requests.extend(closed.map(|line| Request::Close { line }));
         for id in std::mem::take(&mut self.to_open) {
-            let Line { universe, ref patch, .. } = self.lines[&id];
-            requests.push(Request::Open { line: id, universe, patch: patch.clone() });
+            let LineSettings { universe, role, patch, init } = self.lines[&id].settings.clone();
+            requests.push(Request::Open { line: id, universe, role, patch, init });
         }
         for id in std::mem::take(&mut self.to_send) {
             if let Some(frame) = self.lines[&id].frame.clone() {
                 requests.push(Request::Frame { line: id, frame });
             }
+        }
+        for (id, channel) in std::mem::take(&mut self.to_light) {
+            let light = self.lines[&id].lights[&channel];
+            requests.push(Request::Light { line: id, channel, light });
         }
         requests.extend(self.ping.take().map(|number| Request::Ping { number }));
         requests
@@ -290,6 +322,14 @@ impl<R: Fn(Event)> Supervisor<R> {
                 }
                 Ok(Signal::Reply(Reply::Line { line, state })) => {
                     (self.report)(Event::Line { line, state });
+                }
+                Ok(Signal::Reply(Reply::Found { line, device })) => {
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+                        open.settings.patch.device = device;
+                    }
+                }
+                Ok(Signal::Reply(Reply::Input { line, channel, value })) => {
+                    (self.report)(Event::Input { line, channel, value });
                 }
                 // The reason follows from how the program ended.
                 Ok(Signal::Closed) => return Outcome::Failed(String::new()),

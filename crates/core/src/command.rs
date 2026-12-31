@@ -41,6 +41,9 @@ pub enum Command {
     PutUniverse(u16, Universe),
     /// Only removes the connections. The fixtures in the universe stay.
     RemoveUniverse(u16),
+    PutMidiTemplate(String, Vec<u8>),
+    /// A patch that still refers to it works without the message.
+    RemoveMidiTemplate(String),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -76,6 +79,7 @@ pub enum CommandError {
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
+    UnknownMidiTemplate(String),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
@@ -112,6 +116,9 @@ impl fmt::Display for CommandError {
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
+            Self::UnknownMidiTemplate(name) => {
+                write!(f, "MIDI template {name} is not in the show")
+            }
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
@@ -283,6 +290,17 @@ impl Command {
             Self::RemoveUniverse(id) => {
                 let old = show.universes.remove(id).ok_or(CommandError::UnknownUniverse(*id))?;
                 Ok(vec![Self::PutUniverse(*id, old)])
+            }
+            Self::PutMidiTemplate(name, message) => {
+                Ok(vec![match show.midi_templates.insert(name.clone(), message.clone()) {
+                    Some(old) => Self::PutMidiTemplate(name.clone(), old),
+                    None => Self::RemoveMidiTemplate(name.clone()),
+                }])
+            }
+            Self::RemoveMidiTemplate(name) => {
+                let old = show.midi_templates.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownMidiTemplate(name.clone()))?;
+                Ok(vec![Self::PutMidiTemplate(name.clone(), old)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

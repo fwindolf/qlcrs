@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use qlcrs_core::{Command, CommandError, History, LiveAction, Patch, Plan, Playback, Show};
-use qlcrs_device::{Adapter, Event, Frame, LineId, LineState};
+use qlcrs_core::{Command, CommandError, History, LiveAction, Plan, Playback, Show};
+use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_script::JavaScript;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 1] = [("ArtNet", "qlcrs-artnet")];
+const ADAPTERS: [(&str, &str); 2] = [("ArtNet", "qlcrs-artnet"), ("MIDI", "qlcrs-midi")];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceEvent {
@@ -21,14 +21,27 @@ pub enum DeviceEvent {
         adapter: String,
         reason: String,
     },
-    /// The state of one connection of a universe, counted from 0.
-    Output {
-        universe: u16,
-        index: usize,
+    Connection {
+        connection: Connection,
         state: LineState,
+    },
+    /// A fader or button was used.
+    Input {
+        universe: u16,
+        channel: u32,
+        value: u8,
     },
     /// There is no adapter for this kind of device yet.
     Unsupported(String),
+}
+
+/// One connection between a universe and a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    /// The outputs of a universe are counted from 0.
+    Output(u16, u16),
+    Input(u16),
+    Feedback(u16),
 }
 
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
@@ -39,7 +52,7 @@ pub struct Engine {
     playback: Playback,
     find_adapter: FindAdapter,
     adapters: BTreeMap<String, Adapter>,
-    outputs: BTreeMap<LineId, (u16, Patch)>,
+    lines: BTreeMap<LineId, LineSettings>,
     events: Receiver<DeviceEvent>,
     event_sender: Sender<DeviceEvent>,
 }
@@ -51,8 +64,57 @@ pub fn installed_adapter(name: &str) -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name(program))
 }
 
-fn line_id(universe: u16, index: usize) -> LineId {
-    LineId(u32::from(universe) << 16 | index as u32)
+const INPUT: u16 = u16::MAX;
+const FEEDBACK: u16 = u16::MAX - 1;
+
+impl Connection {
+    fn line(self) -> LineId {
+        let (universe, index) = match self {
+            Self::Output(universe, index) => (universe, index),
+            Self::Input(universe) => (universe, INPUT),
+            Self::Feedback(universe) => (universe, FEEDBACK),
+        };
+        LineId(u32::from(universe) << 16 | u32::from(index))
+    }
+
+    fn of(LineId(id): LineId) -> Self {
+        let universe = (id >> 16) as u16;
+        match id as u16 {
+            INPUT => Self::Input(universe),
+            FEEDBACK => Self::Feedback(universe),
+            index => Self::Output(universe, index),
+        }
+    }
+
+    fn role(self) -> Role {
+        match self {
+            Self::Output(..) => Role::Output,
+            Self::Input(_) => Role::Input,
+            Self::Feedback(_) => Role::Feedback,
+        }
+    }
+}
+
+/// Every connection that the show wants.
+fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
+    let mut lines = BTreeMap::new();
+    for (&id, universe) in &show.universes {
+        let outputs = universe.outputs.iter().zip(0..);
+        let outputs = outputs.map(|(patch, index)| (Connection::Output(id, index), patch));
+        let input = universe.input.iter().map(|patch| (Connection::Input(id), patch));
+        let feedback = universe.feedback.iter().map(|patch| (Connection::Feedback(id), patch));
+        for (connection, patch) in outputs.chain(input).chain(feedback) {
+            let template = patch.options.get("initmessage");
+            let settings = LineSettings {
+                universe: id,
+                role: connection.role(),
+                init: template.and_then(|name| show.midi_templates.get(name)).cloned(),
+                patch: patch.clone(),
+            };
+            lines.insert(connection.line(), settings);
+        }
+    }
+    lines
 }
 
 impl Engine {
@@ -65,7 +127,7 @@ impl Engine {
             playback: Playback::default().with_scripts(Box::new(JavaScript::new())),
             find_adapter: Box::new(find_adapter),
             adapters: BTreeMap::new(),
-            outputs: BTreeMap::new(),
+            lines: BTreeMap::new(),
             events,
             event_sender,
         };
@@ -108,7 +170,8 @@ impl Engine {
     /// Advances the show and sends the result to the devices. Never waits for a device.
     pub fn tick(&mut self, elapsed: Duration) {
         let frames = self.playback.tick(elapsed);
-        for (&line, (universe, patch)) in &self.outputs {
+        let outputs = self.lines.iter().filter(|(_, line)| line.role == Role::Output);
+        for (&line, LineSettings { universe, patch, .. }) in outputs {
             let Some(adapter) = self.adapters.get(&patch.adapter) else { continue };
             // A universe without fixtures is sent too, as zeros.
             let values =
@@ -118,35 +181,38 @@ impl Engine {
         }
     }
 
+    /// Sets a light on the controller of a universe.
+    pub fn light(&self, universe: u16, channel: u32, light: Light) {
+        let line = Connection::Feedback(universe).line();
+        let settings = self.lines.get(&line);
+        if let Some(adapter) = settings.and_then(|line| self.adapters.get(&line.patch.adapter)) {
+            adapter.light(line, channel, light);
+        }
+    }
+
     fn show_changed(&mut self) {
         self.plan = Arc::new(Plan::new(self.history.show()));
         self.playback.set_plan(self.plan.clone());
 
-        let universes = self.history.show().universes.iter();
-        let wanted: BTreeMap<_, _> = universes
-            .flat_map(|(&id, universe)| {
-                let patches = universe.outputs.iter().enumerate();
-                patches.map(move |(index, patch)| (line_id(id, index), (id, patch.clone())))
-            })
-            .collect();
-        for (&line, (_, patch)) in &self.outputs {
-            let stays = wanted.get(&line).is_some_and(|(_, new)| new.adapter == patch.adapter);
+        let wanted = wanted_lines(self.history.show());
+        for (&line, LineSettings { patch, .. }) in &self.lines {
+            let stays =
+                wanted.get(&line).is_some_and(|settings| settings.patch.adapter == patch.adapter);
             if let Some(adapter) = self.adapters.get(&patch.adapter).filter(|_| !stays) {
                 adapter.close(line);
             }
         }
-        for (&line, output) in &wanted {
-            if self.outputs.get(&line) != Some(output) {
-                let (universe, patch) = output;
-                self.start_adapter(&patch.adapter);
-                if let Some(adapter) = self.adapters.get(&patch.adapter) {
-                    adapter.open(line, *universe, patch.clone());
+        for (&line, settings) in &wanted {
+            if self.lines.get(&line) != Some(settings) {
+                self.start_adapter(&settings.patch.adapter);
+                if let Some(adapter) = self.adapters.get(&settings.patch.adapter) {
+                    adapter.open(line, settings.clone());
                 }
             }
         }
-        self.outputs = wanted;
-        let outputs = &self.outputs;
-        self.adapters.retain(|name, _| outputs.values().any(|(_, patch)| patch.adapter == *name));
+        self.lines = wanted;
+        let lines = &self.lines;
+        self.adapters.retain(|name, _| lines.values().any(|line| line.patch.adapter == *name));
     }
 
     fn start_adapter(&mut self, name: &str) {
@@ -166,11 +232,12 @@ impl Engine {
                 Event::Stopped { reason } => {
                     DeviceEvent::Stopped { adapter: adapter.clone(), reason }
                 }
-                Event::Line { line: LineId(id), state } => DeviceEvent::Output {
-                    universe: (id >> 16) as u16,
-                    index: (id & 0xffff) as usize,
-                    state,
-                },
+                Event::Line { line, state } => {
+                    DeviceEvent::Connection { connection: Connection::of(line), state }
+                }
+                Event::Input { line, channel, value } => {
+                    DeviceEvent::Input { universe: (line.0 >> 16) as u16, channel, value }
+                }
             });
         };
         self.adapters.insert(name.to_owned(), Adapter::start(program, report));

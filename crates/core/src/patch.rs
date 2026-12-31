@@ -9,6 +9,15 @@ pub struct Universe {
     pub name: String,
     #[serde(default)]
     pub outputs: Vec<Patch>,
+    /// A controller whose faders and buttons belong to this universe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Patch>,
+    /// The input profile, which names the faders and buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Where the lights of the controller are, usually the controller itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<Patch>,
 }
 
 /// A connection to a device.

@@ -74,7 +74,7 @@ fn show() -> Show {
     show.definitions.insert(DefKey::of(&def), Arc::new(def));
     show.fixtures.insert(FixtureId(1), fixture);
     show.functions.insert(FADE, fade);
-    show.universes.insert(0, Universe { name: "Stage".into(), outputs: vec![output] });
+    show.universes.insert(0, Universe { outputs: vec![output], ..Universe::default() });
     show
 }
 

@@ -23,7 +23,8 @@ const REFRESH: Duration = Duration::from_secs(2);
 const LOOK_AROUND: Duration = Duration::from_secs(1);
 
 fn main() -> io::Result<()> {
-    serve(ArtNet { socket: open_socket()?, lines: BTreeMap::new(), looked: None })
+    serve(ArtNet { socket: open_socket()?, lines: BTreeMap::new(), looked: None });
+    Ok(())
 }
 
 /// Art-Net expects both sides to use its port. The port is shared, so that other lighting
@@ -63,9 +64,9 @@ struct Line {
 impl Driver for ArtNet {
     const INTERVAL: Duration = Duration::from_millis(100);
 
-    fn handle(&mut self, request: Request, replies: &mut Replies) {
+    fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line: id, universe, patch } => {
+            Request::Open { line: id, universe, patch, .. } => {
                 let target = find_target(universe, &patch, &interfaces());
                 let mut line = Line {
                     universe,
@@ -90,11 +91,11 @@ impl Driver for ArtNet {
                     }
                 }
             }
-            Request::Ping { .. } => {}
+            Request::Light { .. } | Request::Ping { .. } => {}
         }
     }
 
-    fn idle(&mut self, replies: &mut Replies) {
+    fn idle(&mut self, replies: &Replies) {
         if self.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AROUND) {
             self.looked = Some(Instant::now());
             self.look_around(&interfaces(), replies);
@@ -108,7 +109,7 @@ impl Driver for ArtNet {
 }
 
 impl ArtNet {
-    fn look_around(&mut self, interfaces: &[Interface], replies: &mut Replies) {
+    fn look_around(&mut self, interfaces: &[Interface], replies: &Replies) {
         for (&id, line) in &mut self.lines {
             let target = find_target(line.universe, &line.patch, interfaces);
             if target != line.target {
@@ -123,12 +124,12 @@ impl ArtNet {
 }
 
 impl Line {
-    fn report_target(&mut self, id: LineId, replies: &mut Replies) {
+    fn report_target(&mut self, id: LineId, replies: &Replies) {
         let state = self.target.as_ref().err().cloned().unwrap_or(LineState::Connected);
         self.report(state, id, replies);
     }
 
-    fn report(&mut self, state: LineState, id: LineId, replies: &mut Replies) {
+    fn report(&mut self, state: LineState, id: LineId, replies: &Replies) {
         if self.state.as_ref() != Some(&state) {
             replies.line(id, state.clone());
             self.state = Some(state);
@@ -146,7 +147,7 @@ impl Line {
             || self.sent.as_ref().map(|(values, _)| values.as_slice()) != self.values()
     }
 
-    fn send(&mut self, socket: &UdpSocket, id: LineId, replies: &mut Replies) {
+    fn send(&mut self, socket: &UdpSocket, id: LineId, replies: &Replies) {
         let (Ok(target), Some(values)) = (&self.target, self.values()) else { return };
         let (address, universe, values) = (target.address, target.universe, values.to_vec());
         let mut result = Ok(0);

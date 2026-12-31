@@ -29,6 +29,8 @@ pub enum Skipped {
     UnknownFixtureType { fixture: String, def: DefKey },
     /// The response curve was not found, so the channel responds directly.
     UnknownModifier { fixture: String, modifier: String },
+    /// The message was not found, so the controller may not light up.
+    UnknownMidiTemplate { template: String },
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
@@ -69,7 +71,7 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                             if let Some(node) = child(node, "BeatGenerator") {
                                 import.show.beats = read_beats(node);
                             }
-                            import.read_universes(node, &mut skip);
+                            import.read_universes(node, library, &mut skip);
                         }
                         "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
@@ -115,20 +117,34 @@ fn read_patch(node: Node) -> Option<Patch> {
 }
 
 impl Import {
-    fn read_universes(&mut self, node: Node, skip: &mut impl FnMut(String)) {
+    fn read_universes(&mut self, node: Node, library: &Library, skip: &mut impl FnMut(String)) {
         let universes = elements(node).filter(|node| node.tag_name().name() == "Universe");
         for (index, node) in universes.enumerate() {
             let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
             let name = node.attribute("Name").unwrap_or_default().to_owned();
-            let mut universe = Universe { name, outputs: Vec::new() };
+            let mut universe = Universe { name, ..Universe::default() };
             for part in elements(node) {
                 match part.tag_name().name() {
                     "Output" => universe.outputs.extend(read_patch(part)),
+                    "Feedback" => universe.feedback = read_patch(part),
+                    "Input" => {
+                        universe.input = read_patch(part);
+                        let profile = part.attribute("Profile").filter(|name| *name != "None");
+                        universe.profile = profile.map(Into::into);
+                    }
                     name => skip(format!("Universe/{name}")),
                 }
             }
             if node.attribute("Passthrough").is_some_and(|mode| !matches!(mode, "False" | "0")) {
                 skip("Universe/Passthrough".into());
+            }
+            for patch in [&universe.input, &universe.feedback].into_iter().flatten() {
+                let Some(name) = patch.options.get("initmessage") else { continue };
+                if let Some(message) = library.midi_template(name) {
+                    self.show.midi_templates.insert(name.clone(), message.clone());
+                } else {
+                    self.skipped.push(Skipped::UnknownMidiTemplate { template: name.clone() });
+                }
             }
             self.show.universes.insert(id.unwrap_or(index as u16), universe);
         }

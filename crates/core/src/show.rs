@@ -267,6 +267,9 @@ pub struct Show {
     pub beats: Beats,
     #[serde(default)]
     pub universes: BTreeMap<u16, Universe>,
+    /// Messages that prepare a controller for use, by the name that patches refer to.
+    #[serde(default)]
+    pub midi_templates: BTreeMap<String, Vec<u8>>,
 }
 
 impl Show {

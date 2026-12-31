@@ -9,13 +9,20 @@
   <InputOutputMap>
    <BeatGenerator BeatType="Internal" BPM="97"/>
    <Universe Name="Stage" ID="1">
-    <Input Plugin="MIDI" UID="Pad" Line="2"/>
+    <Input Plugin="MIDI" UID="Pad" Line="2" Profile="Test Pad"/>
+    <Feedback Plugin="MIDI" UID="Pad" Line="3">
+     <PluginParameters initmessage="Pad mode" mode="Note Velocity"/>
+    </Feedback>
     <Output Plugin="ArtNet" UID="192.0.2.7" Line="4">
      <PluginParameters outputIP="192.0.2.9" outputUni="3" transmitMode="Partial"/>
     </Output>
     <Output Plugin="None" Line="1"/>
    </Universe>
    <Universe Name="Old" ID="2">
+    <Input Plugin="None" Line="0" Profile="None"/>
+    <Feedback Plugin="MIDI" UID="None" Line="0">
+     <PluginParameters initmessage="Not installed"/>
+    </Feedback>
     <Output Plugin="ArtNet" UID="None" Line="5"/>
    </Universe>
   </InputOutputMap>

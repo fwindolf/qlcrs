@@ -1,0 +1,64 @@
+//! Runs the real adapter program.
+
+use std::collections::BTreeMap;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use qlcrs_core::{DeviceRef, Patch};
+use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState, Role};
+
+const LINE: LineId = LineId(0);
+
+fn start(name: &str) -> (Adapter, Receiver<Event>) {
+    let (sender, events) = mpsc::channel();
+    let adapter = Adapter::start(env!("CARGO_BIN_EXE_qlcrs-midi").into(), move |event| {
+        let _ = sender.send(event);
+    });
+    let device = DeviceRef { id: None, name: Some(name.into()), line: None };
+    let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
+    adapter.open(LINE, LineSettings { universe: 0, role: Role::Input, patch, init: None });
+    (adapter, events)
+}
+
+fn wait_for(events: &Receiver<Event>, wanted: &Event) {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let event = events.recv_timeout(left).unwrap_or_else(|_| panic!("no {wanted:?}"));
+        if event == *wanted {
+            return;
+        }
+    }
+}
+
+fn line(state: LineState) -> Event {
+    Event::Line { line: LINE, state }
+}
+
+#[test]
+fn a_computer_without_controllers_is_no_problem() {
+    let (_adapter, events) = start("Not there");
+    wait_for(&events, &line(LineState::Missing));
+}
+
+/// Uses the MIDI system of the computer with a virtual controller. Windows has no such thing, and
+/// Linux only with a sound driver, which build servers lack.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_real_port_can_come_and_go() {
+    use midir::MidiOutput;
+    use midir::ext::VirtualOutput;
+
+    const NAME: &str = "Test pad";
+    let plug_in = || MidiOutput::new("Test").unwrap().create_virtual(NAME).unwrap();
+    let (_adapter, events) = start(NAME);
+    wait_for(&events, &line(LineState::Missing));
+    for _ in 0..2 {
+        let mut pad = plug_in();
+        wait_for(&events, &line(LineState::Connected));
+        pad.send(&[0x90, 5, 127]).unwrap();
+        wait_for(&events, &Event::Input { line: LINE, channel: 133, value: 255 });
+        drop(pad);
+        wait_for(&events, &line(LineState::Missing));
+    }
+}

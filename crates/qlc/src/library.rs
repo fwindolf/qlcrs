@@ -5,18 +5,20 @@ use std::{fs, io};
 
 use qlcrs_core::{DefKey, FixtureDef, Modifier};
 
-use crate::{Error, read_fixture, read_modifier};
+use crate::{Error, read_fixture, read_midi_template, read_modifier};
 
-/// Fixture definitions, response curves and matrix scripts that projects refer to by name.
+/// Fixture definitions, response curves, matrix scripts and MIDI templates that projects refer to by
+/// name.
 #[derive(Clone, Debug, Default)]
 pub struct Library {
     definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
     modifiers: BTreeMap<String, Arc<Modifier>>,
     scripts: BTreeMap<String, Arc<str>>,
+    midi_templates: BTreeMap<String, Vec<u8>>,
 }
 
 impl Library {
-    /// Reads every `.qxf`, `.qxmt` and `.js` file below a folder. Also returns the files that could not be read.
+    /// Reads every `.qxf`, `.qxmt`, `.qxm` and `.js` file below a folder. Also returns the files that could not be read.
     pub fn read_folder(folder: &Path) -> io::Result<(Self, Vec<(PathBuf, Error)>)> {
         let mut library = Self::default();
         let mut failed = Vec::new();
@@ -42,6 +44,8 @@ impl Library {
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
             Some("qxf") => read_fixture(&text()?).map(|def| self.add(def)),
             Some("qxmt") => read_modifier(&text()?).map(|modifier| self.add_modifier(modifier)),
+            Some("qxm") => read_midi_template(&text()?)
+                .map(|(name, message)| self.add_midi_template(name, message)),
             Some("js") => {
                 self.add_script(&text()?);
                 Ok(())
@@ -69,6 +73,14 @@ impl Library {
         if let Some(name) = name {
             self.scripts.insert(name, source.into());
         }
+    }
+
+    pub fn add_midi_template(&mut self, name: String, message: Vec<u8>) {
+        self.midi_templates.entry(name).or_insert(message);
+    }
+
+    pub fn midi_template(&self, name: &str) -> Option<&Vec<u8>> {
+        self.midi_templates.get(name)
     }
 
     pub fn script(&self, name: &str) -> Option<&Arc<str>> {

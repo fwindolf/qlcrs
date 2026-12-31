@@ -5,12 +5,14 @@
 mod fixture;
 mod function;
 mod library;
+mod midi_template;
 mod modifier;
 mod project;
 mod xml;
 
 pub use fixture::read_fixture;
 pub use library::Library;
+pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;
 pub use project::{Import, Skipped, read_project};
 pub use xml::Error;

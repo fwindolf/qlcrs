@@ -1,0 +1,326 @@
+//! Plugs simulated controllers in and out.
+
+use std::sync::mpsc::Receiver;
+
+use qlcrs_core::Patch;
+use qlcrs_device::Frame;
+
+use super::*;
+use crate::ports::Listener;
+
+/// The devices of a simulated computer, and what they received.
+#[derive(Clone, Default)]
+struct Desk(Arc<Mutex<World>>);
+
+#[derive(Default)]
+struct World {
+    devices: Vec<Device>,
+    /// By the ID of the device.
+    received: BTreeMap<String, Vec<Vec<u8>>>,
+    listeners: BTreeMap<String, Listener>,
+    broken: bool,
+}
+
+struct FakeOutput(Desk, String);
+
+impl Ports for Desk {
+    type Input = ();
+    type Output = FakeOutput;
+
+    fn inputs(&self) -> Vec<Device> {
+        self.0.lock().unwrap().devices.clone()
+    }
+
+    fn outputs(&self) -> Vec<Device> {
+        self.inputs()
+    }
+
+    fn open_input(&self, id: &str, listener: Listener) -> Result<(), String> {
+        self.0.lock().unwrap().listeners.insert(id.into(), listener);
+        Ok(())
+    }
+
+    fn open_output(&self, id: &str) -> Result<FakeOutput, String> {
+        Ok(FakeOutput(self.clone(), id.into()))
+    }
+
+    fn send(FakeOutput(desk, id): &mut FakeOutput, message: &[u8]) -> Result<(), String> {
+        let mut world = desk.0.lock().unwrap();
+        if world.broken {
+            return Err("broken".into());
+        }
+        world.received.entry(id.clone()).or_default().push(message.to_vec());
+        Ok(())
+    }
+}
+
+impl Desk {
+    fn plug_in(&self, id: &str, name: &str) {
+        self.0.lock().unwrap().devices.push(Device { id: id.into(), name: name.into() });
+    }
+
+    fn unplug(&self, id: &str) {
+        self.0.lock().unwrap().devices.retain(|device| device.id != id);
+    }
+
+    /// What arrived since the last call.
+    fn received(&self, id: &str) -> Vec<Vec<u8>> {
+        self.0.lock().unwrap().received.remove(id).unwrap_or_default()
+    }
+
+    fn press(&self, id: &str, note: u8) {
+        let mut world = self.0.lock().unwrap();
+        world.listeners.get_mut(id).expect("somebody listens")(&[0x90, note, 127]);
+    }
+}
+
+struct Rig {
+    desk: Desk,
+    midi: Midi<Desk>,
+    replies: Replies,
+    receiver: Receiver<Reply>,
+}
+
+const SETUP: [u8; 3] = [0xf0, 0x47, 0xf7];
+
+impl Rig {
+    fn new() -> Self {
+        let desk = Desk::default();
+        let (replies, receiver) = Replies::channel();
+        Self { midi: Midi::new(desk.clone()), desk, replies, receiver }
+    }
+
+    fn open(&mut self, line: u32, role: Role, device: DeviceRef) {
+        let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
+        let init = (role == Role::Feedback).then(|| SETUP.to_vec());
+        let request = Request::Open { line: LineId(line), universe: 0, role, patch, init };
+        self.midi.handle(request, &self.replies);
+    }
+
+    fn light(&mut self, line: u32, channel: u32, value: u8) {
+        let light = Light { value, variant: 0 };
+        let request = Request::Light { line: LineId(line), channel, light };
+        self.midi.handle(request, &self.replies);
+    }
+
+    /// Looks around once and returns everything the engine hears.
+    fn look(&mut self) -> Vec<Reply> {
+        self.midi.idle(&self.replies);
+        self.receiver.try_iter().collect()
+    }
+
+    /// Looks around once and returns the new states of the lines.
+    fn states(&mut self) -> Vec<(u32, LineState)> {
+        let states = self.look().into_iter().filter_map(|reply| match reply {
+            Reply::Line { line, state } => Some((line.0, state)),
+            _ => None,
+        });
+        states.collect()
+    }
+}
+
+/// As QLC+ 4 writes it.
+fn named(name: &str, line: u32) -> DeviceRef {
+    DeviceRef { id: Some(name.into()), name: None, line: Some(line) }
+}
+
+use LineState::{Connected, Missing};
+
+#[test]
+fn a_controller_that_returns_is_set_up_again() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("usb-1", "Pad");
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.open(1, Role::Feedback, named("Pad", 0));
+    assert_eq!(rig.states(), [(0, Connected), (1, Connected)]);
+    rig.light(1, 133, 255);
+    rig.light(1, 134, 255);
+    rig.light(1, 134, 0);
+    let lit = vec![vec![0x90, 5, 127], vec![0x90, 6, 127], vec![0x80, 6, 0]];
+    assert_eq!(rig.desk.received("usb-1"), [vec![SETUP.to_vec()], lit].concat());
+
+    rig.desk.unplug("usb-1");
+    assert_eq!(rig.states(), [(0, Missing), (1, Missing)]);
+    assert_eq!(rig.states(), [], "says it once");
+    // Goes on while the controller is away.
+    rig.light(1, 135, 255);
+    rig.desk.plug_in("usb-1", "Pad");
+    assert_eq!(rig.states(), [(0, Connected), (1, Connected)]);
+    let lit = vec![vec![0x90, 5, 127], vec![0x80, 6, 0], vec![0x90, 7, 127]];
+    assert_eq!(rig.desk.received("usb-1"), [vec![SETUP.to_vec()], lit].concat());
+
+    rig.desk.press("usb-1", 9);
+    let pressed = Reply::Input { line: LineId(0), channel: 137, value: 255 };
+    assert_eq!(rig.look(), [pressed]);
+}
+
+/// Four identical controllers, as one project names them.
+fn four_pads() -> Rig {
+    let mut rig = Rig::new();
+    for index in 0..4 {
+        rig.desk.plug_in(&format!("usb-{index}"), "Pad");
+        rig.open(index, Role::Input, named("Pad", index));
+    }
+    assert_eq!(rig.states().len(), 4);
+    rig
+}
+
+fn lines(rig: &Rig) -> Vec<Option<&str>> {
+    rig.midi.lines.values().map(|line| line.device.as_deref()).collect()
+}
+
+const ALL: [Option<&str>; 4] = [Some("usb-0"), Some("usb-1"), Some("usb-2"), Some("usb-3")];
+
+#[test]
+fn identical_controllers_are_never_mixed_up() {
+    let mut rig = four_pads();
+    assert_eq!(lines(&rig), ALL);
+    // They return in another order, at other positions of the list.
+    for id in ["usb-0", "usb-2", "usb-3"] {
+        rig.desk.unplug(id);
+    }
+    rig.look();
+    assert_eq!(lines(&rig), [None, Some("usb-1"), None, None]);
+    for (id, expected) in [
+        ("usb-3", [None, Some("usb-1"), None, Some("usb-3")]),
+        ("usb-0", [Some("usb-0"), Some("usb-1"), None, Some("usb-3")]),
+        ("usb-2", ALL),
+    ] {
+        rig.desk.plug_in(id, "Pad");
+        rig.look();
+        assert_eq!(lines(&rig), expected);
+    }
+}
+
+#[test]
+fn a_controller_may_move_to_another_usb_port() {
+    let mut rig = four_pads();
+    rig.desk.unplug("usb-2");
+    rig.look();
+    // Windows numbers it now.
+    rig.desk.plug_in("usb-9", "5- Pad");
+    assert_eq!(rig.states(), [(2, Connected)]);
+    assert_eq!(lines(&rig)[2], Some("usb-9"));
+}
+
+#[test]
+fn two_that_moved_are_not_guessed() {
+    let mut rig = four_pads();
+    rig.desk.unplug("usb-1");
+    rig.desk.unplug("usb-2");
+    rig.desk.plug_in("usb-8", "Pad");
+    rig.desk.plug_in("usb-9", "Pad");
+    let choices = LineState::Ambiguous(vec!["Pad".into(), "Pad".into()]);
+    assert_eq!(rig.states(), [(1, choices.clone()), (2, choices)]);
+}
+
+#[test]
+fn a_restarted_adapter_finds_the_same_controllers() {
+    let before = four_pads();
+    // The engine passes on what the adapter found.
+    let found: Vec<_> = before.midi.lines.values().map(|line| line.wanted.clone()).collect();
+    before.desk.0.lock().unwrap().devices.reverse();
+    let mut rig = Rig::new();
+    rig.midi = Midi::new(before.desk.clone());
+    for (device, line) in found.into_iter().zip(0..) {
+        rig.open(line, Role::Input, device);
+    }
+    rig.look();
+    assert_eq!(lines(&rig), ALL);
+}
+
+#[test]
+fn positions_wait_until_all_controllers_are_there() {
+    let mut rig = Rig::new();
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.open(1, Role::Input, named("Pad", 1));
+    rig.desk.plug_in("usb-1", "Pad");
+    // This could be either of them.
+    let choice = LineState::Ambiguous(vec!["Pad".into()]);
+    assert_eq!(rig.states(), [(0, choice.clone()), (1, choice)]);
+    rig.desk.plug_in("usb-2", "Pad");
+    assert_eq!(rig.states(), [(0, Connected), (1, Connected)]);
+}
+
+#[test]
+fn numbered_names_of_windows_are_told_apart() {
+    let mut rig = Rig::new();
+    for (id, name) in [("a", "3- Pad"), ("b", "Pad"), ("c", "2- Pad")] {
+        rig.desk.plug_in(id, name);
+    }
+    for (line, name) in [(0, "Pad"), (1, "2- Pad"), (2, "3- Pad")] {
+        rig.open(line, Role::Input, named(name, line));
+    }
+    rig.look();
+    assert_eq!(lines(&rig), [Some("b"), Some("c"), Some("a")]);
+}
+
+#[test]
+fn a_position_is_enough_if_nothing_else_is_known() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Synth");
+    rig.desk.plug_in("b", "Pad");
+    rig.open(0, Role::Input, DeviceRef { line: Some(1), ..DeviceRef::default() });
+    rig.open(1, Role::Input, DeviceRef { line: Some(7), ..DeviceRef::default() });
+    assert_eq!(rig.states(), [(0, Connected), (1, Missing)]);
+    // From now on it is known.
+    rig.desk.unplug("a");
+    assert_eq!(rig.states(), []);
+    assert_eq!(lines(&rig), [Some("b"), None]);
+}
+
+#[test]
+fn the_usb_port_of_a_qlc_project_is_recognised() {
+    let mut rig = Rig::new();
+    let interface =
+        |port| format!(r"\\?\usb#vid_09e8&pid_004f#5&{port}#{{6994ad04-93ef}}\global|Pad");
+    rig.desk.plug_in(&interface("1a&0&2"), "Pad");
+    rig.desk.plug_in(&interface("1a&0&3"), "Pad");
+    let id = Some(r"USB\VID_09E8:PID_004F\5:1A:0:3".into());
+    rig.open(0, Role::Input, DeviceRef { id, name: Some("Pad".into()), line: Some(0) });
+    rig.look();
+    assert_eq!(lines(&rig), [Some(interface("1a&0&3").as_str())]);
+}
+
+#[test]
+fn two_universes_can_share_a_controller() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Pad");
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.open(1, Role::Input, named("Pad", 0));
+    rig.look();
+    rig.desk.press("a", 0);
+    let pressed = |line| Reply::Input { line: LineId(line), channel: 128, value: 255 };
+    assert_eq!(rig.look(), [pressed(0), pressed(1)]);
+}
+
+#[test]
+fn a_device_that_refuses_a_message_is_opened_again() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Pad");
+    rig.open(0, Role::Feedback, named("Pad", 0));
+    rig.look();
+    rig.desk.0.lock().unwrap().broken = true;
+    rig.light(0, 128, 255);
+    assert_eq!(rig.states(), [(0, LineState::Failed("broken".into()))]);
+    rig.desk.received("a");
+    rig.desk.0.lock().unwrap().broken = false;
+    assert_eq!(rig.states(), [(0, Connected)]);
+    assert_eq!(rig.desk.received("a"), [SETUP.to_vec(), vec![0x90, 0, 127]]);
+}
+
+#[test]
+fn dmx_values_are_only_sent_when_they_change() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Synth");
+    rig.open(0, Role::Output, named("Synth", 0));
+    rig.look();
+    let mut send = |values: [u8; 3]| {
+        let frame = Frame { values: values.to_vec(), used: 3 };
+        rig.midi.handle(Request::Frame { line: LineId(0), frame }, &rig.replies);
+        rig.desk.received("a")
+    };
+    assert_eq!(send([0, 255, 0]), [[0xb0, 0, 0], [0xb0, 1, 127], [0xb0, 2, 0]]);
+    assert!(send([0, 255, 0]).is_empty());
+    assert_eq!(send([0, 255, 9]), [[0xb0, 2, 4]]);
+}

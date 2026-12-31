@@ -9,7 +9,9 @@ Status: early development, not ready for shows.
 
     cargo test
 
-Play functions of a project on its Art-Net outputs, with the resources folder of QLC+:
+Linux needs the headers of ALSA for MIDI (`libasound2-dev` on Debian and Ubuntu).
+
+Play functions of a project on its Art-Net and MIDI devices, with the resources folder of QLC+:
 
     cargo build --workspace
     target/debug/qlcrs-engine <QLC+ resources> <project.qxw> [function ID]...

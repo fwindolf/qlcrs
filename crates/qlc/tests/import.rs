@@ -11,6 +11,9 @@ const SHOW: &str = include_str!("show.qxw");
 const CURVE: &str = r#"<ChannelModifier><Name>Half</Name>
     <Handler Original="0" Modified="0"/><Handler Original="255" Modified="127"/></ChannelModifier>"#;
 
+const TEMPLATE: &str =
+    "<MidiTemplate><Name>Pad mode</Name><InitMessage>F0 47 F7</InitMessage></MidiTemplate>";
+
 const SCRIPT: &str = "algo.name = \"Test pattern\";\n";
 
 fn library() -> Library {
@@ -19,6 +22,8 @@ fn library() -> Library {
     assert!(failed.is_empty(), "{failed:?}");
     library.add_modifier(read_modifier(CURVE).unwrap());
     library.add_script(SCRIPT);
+    let (name, message) = read_midi_template(TEMPLATE).unwrap();
+    library.add_midi_template(name, message);
     library
 }
 
@@ -176,6 +181,7 @@ fn reports_everything_it_leaves_out() {
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
         Skipped::UnknownFixtureType { fixture: "Laser".into(), def: DefKey("Acme/Laser".into()) },
         Skipped::Overlapping { fixture: "On top".into() },
+        Skipped::UnknownMidiTemplate { template: "Not installed".into() },
         Skipped::Function { id: FunctionId(4), name: "Old".into(), uses: "Bus".into() },
         left_out(7, "All"),
         left_out(8, "Moving"),
@@ -199,10 +205,22 @@ fn reports_everything_it_leaves_out() {
         unsupported("Function/Show", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
-        unsupported("Universe/Input", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);
+}
+
+#[test]
+fn controllers_keep_their_template() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let device = |line| DeviceRef { id: Some("Pad".into()), name: None, line: Some(line) };
+    let stage = &show.universes[&1];
+    assert_eq!(stage.input.as_ref().unwrap().device, device(2));
+    assert_eq!(stage.profile.as_deref(), Some("Test Pad"));
+    let feedback = stage.feedback.as_ref().unwrap();
+    assert_eq!(feedback.device, device(3));
+    assert_eq!(show.midi_templates[&feedback.options["initmessage"]], [0xf0, 0x47, 0xf7]);
+    assert_eq!((&show.universes[&2].input, &show.universes[&2].profile), (&None, &None));
 }
 
 #[test]
@@ -222,7 +240,10 @@ fn outputs_keep_the_device_and_its_settings() {
         ]),
         ..art_net(Some("192.0.2.7"), 4)
     };
-    assert_eq!(show.universes[&1], Universe { name: "Stage".into(), outputs: vec![stage] });
+    assert_eq!(
+        (show.universes[&1].name.as_str(), &show.universes[&1].outputs),
+        ("Stage", &vec![stage])
+    );
     assert_eq!(show.universes[&2].outputs, [art_net(None, 5)]);
 }
 

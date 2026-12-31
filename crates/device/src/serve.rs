@@ -1,5 +1,5 @@
 use std::io::{self, BufRead, Write};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,28 +8,39 @@ use crate::{LineId, LineState, Reply, Request};
 /// What an adapter does with its devices.
 pub trait Driver {
     /// Never called with [`Request::Ping`].
-    fn handle(&mut self, request: Request, replies: &mut Replies);
+    fn handle(&mut self, request: Request, replies: &Replies);
 
     /// Called about every [`Self::INTERVAL`], also while requests arrive.
-    fn idle(&mut self, replies: &mut Replies);
+    fn idle(&mut self, replies: &Replies);
 
     const INTERVAL: Duration;
 }
 
-/// The way back to the engine.
-#[derive(Debug, Default)]
-pub struct Replies(Vec<Reply>);
+/// The way back to the engine. It can be cloned and used from any thread.
+#[derive(Clone, Debug)]
+pub struct Replies(Sender<Reply>);
 
 impl Replies {
-    pub fn line(&mut self, line: LineId, state: LineState) {
-        self.0.push(Reply::Line { line, state });
+    /// For tests, without an engine.
+    pub fn channel() -> (Self, Receiver<Reply>) {
+        let (sender, receiver) = mpsc::channel();
+        (Self(sender), receiver)
+    }
+
+    pub fn send(&self, reply: Reply) {
+        // Fails when the adapter is about to end.
+        let _ = self.0.send(reply);
+    }
+
+    pub fn line(&self, line: LineId, state: LineState) {
+        self.send(Reply::Line { line, state });
     }
 }
 
 /// Runs an adapter until the engine closes the connection.
 ///
 /// Pings are answered between calls to the driver, so a driver that hangs is noticed.
-pub fn serve<D: Driver>(mut driver: D) -> io::Result<()> {
+pub fn serve<D: Driver>(mut driver: D) {
     let (sender, requests) = mpsc::channel();
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
@@ -45,32 +56,34 @@ pub fn serve<D: Driver>(mut driver: D) -> io::Result<()> {
         }
     });
 
-    let mut replies = Replies::default();
+    let (replies, outgoing) = Replies::channel();
+    thread::spawn(move || {
+        // Fails when the engine is gone, and then the requests end too.
+        let _ = write_replies(&outgoing);
+    });
+
     let mut next_idle = Instant::now();
     loop {
         let now = Instant::now();
         if now >= next_idle {
-            driver.idle(&mut replies);
+            driver.idle(&replies);
             next_idle = now + D::INTERVAL;
         }
-        send(&mut replies)?;
         match requests.recv_timeout(next_idle.saturating_duration_since(Instant::now())) {
-            Ok(Request::Ping { number }) => replies.0.push(Reply::Pong { number }),
-            Ok(request) => driver.handle(request, &mut replies),
+            Ok(Request::Ping { number }) => replies.send(Reply::Pong { number }),
+            Ok(request) => driver.handle(request, &replies),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
 
-fn send(replies: &mut Replies) -> io::Result<()> {
-    if replies.0.is_empty() {
-        return Ok(());
-    }
+fn write_replies(replies: &Receiver<Reply>) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    for reply in replies.0.drain(..) {
+    for reply in replies {
         serde_json::to_writer(&mut out, &reply)?;
         out.write_all(b"\n")?;
+        out.flush()?;
     }
-    out.flush()
+    Ok(())
 }
