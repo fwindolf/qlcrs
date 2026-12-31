@@ -1,48 +1,29 @@
-//! Runs a show: playback, and the adapters that carry it to the devices.
+//! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
+
+mod server;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::Duration;
 
-use qlcrs_core::{Command, CommandError, History, LiveAction, Plan, Playback, Show};
-use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState, Role};
+use qlcrs_api::{
+    AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, RevisionInfo,
+    Snapshot,
+};
+use qlcrs_core::{
+    Command, CommandError, History, LiveAction, LiveState, Plan, Playback, Revision, Show,
+    UNIVERSE_SIZE,
+};
+use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_script::JavaScript;
+
+pub use server::{Clients, Server, serve};
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
 const ADAPTERS: [(&str, &str); 2] = [("ArtNet", "qlcrs-artnet"), ("MIDI", "qlcrs-midi")];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeviceEvent {
-    /// The adapter answers, or it stopped and is started again.
-    Running(String),
-    Stopped {
-        adapter: String,
-        reason: String,
-    },
-    Connection {
-        connection: Connection,
-        state: LineState,
-    },
-    /// A fader or button was used.
-    Input {
-        universe: u16,
-        channel: u32,
-        value: u8,
-    },
-    /// There is no adapter for this kind of device yet.
-    Unsupported(String),
-}
-
-/// One connection between a universe and a device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Connection {
-    /// The outputs of a universe are counted from 0.
-    Output(u16, u16),
-    Input(u16),
-    Feedback(u16),
-}
 
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
@@ -53,8 +34,17 @@ pub struct Engine {
     find_adapter: FindAdapter,
     adapters: BTreeMap<String, Adapter>,
     lines: BTreeMap<LineId, LineSettings>,
-    events: Receiver<DeviceEvent>,
-    event_sender: Sender<DeviceEvent>,
+    devices: Devices,
+    /// Together with the kind of device.
+    reports: Receiver<(String, device::Event)>,
+    report_sender: Sender<(String, device::Event)>,
+    project: Option<PathBuf>,
+    /// Counts the changes of the show.
+    number: u64,
+    /// The state that clients know.
+    live: LiveState,
+    /// What clients do not know yet.
+    events: Vec<Event>,
 }
 
 /// Looks for the adapter next to the running program.
@@ -67,31 +57,29 @@ pub fn installed_adapter(name: &str) -> Option<PathBuf> {
 const INPUT: u16 = u16::MAX;
 const FEEDBACK: u16 = u16::MAX - 1;
 
-impl Connection {
-    fn line(self) -> LineId {
-        let (universe, index) = match self {
-            Self::Output(universe, index) => (universe, index),
-            Self::Input(universe) => (universe, INPUT),
-            Self::Feedback(universe) => (universe, FEEDBACK),
-        };
-        LineId(u32::from(universe) << 16 | u32::from(index))
-    }
+fn line_of(connection: Connection) -> LineId {
+    let (universe, index) = match connection {
+        Connection::Output(universe, index) => (universe, index),
+        Connection::Input(universe) => (universe, INPUT),
+        Connection::Feedback(universe) => (universe, FEEDBACK),
+    };
+    LineId(u32::from(universe) << 16 | u32::from(index))
+}
 
-    fn of(LineId(id): LineId) -> Self {
-        let universe = (id >> 16) as u16;
-        match id as u16 {
-            INPUT => Self::Input(universe),
-            FEEDBACK => Self::Feedback(universe),
-            index => Self::Output(universe, index),
-        }
+fn connection_of(LineId(id): LineId) -> Connection {
+    let universe = (id >> 16) as u16;
+    match id as u16 {
+        INPUT => Connection::Input(universe),
+        FEEDBACK => Connection::Feedback(universe),
+        index => Connection::Output(universe, index),
     }
+}
 
-    fn role(self) -> Role {
-        match self {
-            Self::Output(..) => Role::Output,
-            Self::Input(_) => Role::Input,
-            Self::Feedback(_) => Role::Feedback,
-        }
+fn role_of(connection: Connection) -> Role {
+    match connection {
+        Connection::Output(..) => Role::Output,
+        Connection::Input(_) => Role::Input,
+        Connection::Feedback(_) => Role::Feedback,
     }
 }
 
@@ -107,11 +95,11 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
             let template = patch.options.get("initmessage");
             let settings = LineSettings {
                 universe: id,
-                role: connection.role(),
+                role: role_of(connection),
                 init: template.and_then(|name| show.midi_templates.get(name)).cloned(),
                 patch: patch.clone(),
             };
-            lines.insert(connection.line(), settings);
+            lines.insert(line_of(connection), settings);
         }
     }
     lines
@@ -120,7 +108,7 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
 impl Engine {
     /// `find_adapter` returns the program for a kind of device.
     pub fn new(show: Show, find_adapter: impl Fn(&str) -> Option<PathBuf> + 'static) -> Self {
-        let (event_sender, events) = mpsc::channel();
+        let (report_sender, reports) = mpsc::channel();
         let mut engine = Self {
             history: History::new(show),
             plan: Arc::default(),
@@ -128,8 +116,13 @@ impl Engine {
             find_adapter: Box::new(find_adapter),
             adapters: BTreeMap::new(),
             lines: BTreeMap::new(),
-            events,
-            event_sender,
+            devices: Devices::default(),
+            reports,
+            report_sender,
+            project: None,
+            number: 0,
+            live: LiveState::default(),
+            events: Vec::new(),
         };
         engine.show_changed();
         engine
@@ -139,6 +132,33 @@ impl Engine {
         self.history.show()
     }
 
+    /// Everything that a new client has to know. Whatever is waiting in [`Self::events`] is
+    /// included, so those events must be taken before.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            project: self.project.clone(),
+            show: Arc::new(self.show().clone()),
+            number: self.number,
+            history: self.history_state(),
+            live: self.live.clone(),
+            devices: self.devices.clone(),
+        }
+    }
+
+    /// Replaces the show and stops everything that runs.
+    pub fn open(&mut self, project: Option<PathBuf>, show: Show) {
+        self.project = project;
+        self.history = History::new(show);
+        self.number += 1;
+        self.playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
+        self.live = LiveState::default();
+        self.show_changed();
+        // The snapshot is newer than all of them.
+        self.events.clear();
+        let snapshot = Box::new(self.snapshot());
+        self.events.push(Event::Opened(snapshot));
+    }
+
     /// Applies all commands as one edit, or none of them.
     pub fn apply(
         &mut self,
@@ -146,18 +166,105 @@ impl Engine {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
+        if commands.is_empty() {
+            return Ok(());
+        }
         self.history.apply(author, label, commands)?;
-        self.show_changed();
+        let commands = self.history.done().last().map(Revision::redo_commands);
+        self.changed(commands.unwrap_or_default().to_vec());
         Ok(())
+    }
+
+    /// Undoes the latest edit, whoever made it. Returns false if there is none.
+    pub fn undo(&mut self) -> bool {
+        let commands = self.history.undo().map(|revision| revision.undo_commands().to_vec());
+        commands.map(|commands| self.changed(commands)).is_some()
+    }
+
+    /// Repeats the latest undone edit. Returns false if there is none.
+    pub fn redo(&mut self) -> bool {
+        let commands = self.history.redo().map(|revision| revision.redo_commands().to_vec());
+        commands.map(|commands| self.changed(commands)).is_some()
+    }
+
+    /// The edits that can be undone, oldest first.
+    pub fn revisions(&self) -> Vec<RevisionInfo> {
+        let info = |revision: &Revision| RevisionInfo {
+            label: revision.label.clone(),
+            author: revision.author.clone(),
+        };
+        self.history.done().iter().map(info).collect()
+    }
+
+    fn history_state(&self) -> HistoryState {
+        let label = |list: &[Revision]| list.last().map(|revision| revision.label.clone());
+        HistoryState { undo: label(self.history.done()), redo: label(self.history.undone()) }
+    }
+
+    fn changed(&mut self, commands: Vec<Command>) {
+        self.number += 1;
+        let history = self.history_state();
+        self.events.push(Event::Changed(Change { number: self.number, commands, history }));
+        self.show_changed();
     }
 
     pub fn act(&mut self, action: LiveAction) {
         self.playback.act(action);
     }
 
-    /// What happened to the devices since the last call.
-    pub fn events(&self) -> impl Iterator<Item = DeviceEvent> {
-        self.events.try_iter()
+    /// What happened since the last call.
+    pub fn events(&mut self) -> Vec<Event> {
+        let live = self.playback.state();
+        if live != self.live {
+            self.live = live.clone();
+            self.events.push(Event::Live(live));
+        }
+        let before = self.devices.clone();
+        while let Ok((adapter, report)) = self.reports.try_recv() {
+            self.take_report(adapter, report);
+        }
+        if self.devices != before {
+            self.events.push(Event::Devices(self.devices.clone()));
+        }
+        std::mem::take(&mut self.events)
+    }
+
+    fn take_report(&mut self, adapter: String, report: device::Event) {
+        // The adapter may be gone by now.
+        let Some(known) = self.devices.adapters.get_mut(&adapter) else { return };
+        match report {
+            device::Event::Running => *known = AdapterState::Running,
+            device::Event::Stopped { reason } => {
+                *known = AdapterState::Restarting { reason };
+                for (connection, state) in &mut self.devices.connections {
+                    let line = self.lines.get(&line_of(*connection));
+                    if line.is_some_and(|line| line.patch.adapter == adapter) {
+                        *state = ConnectionState::Missing;
+                    }
+                }
+            }
+            device::Event::Line { line, state } => {
+                let connection = connection_of(line);
+                let mut connections = self.devices.connections.iter_mut();
+                if let Some((_, known)) = connections.find(|(other, _)| *other == connection) {
+                    *known = match state {
+                        LineState::Connected => ConnectionState::Connected,
+                        LineState::Missing => ConnectionState::Missing,
+                        LineState::Ambiguous(names) => ConnectionState::Ambiguous(names),
+                        LineState::Failed(reason) => ConnectionState::Failed(reason),
+                    };
+                }
+            }
+            device::Event::Input { line, channel, value } => {
+                let universe = (line.0 >> 16) as u16;
+                self.events.push(Event::Input { universe, channel, value });
+            }
+        }
+    }
+
+    /// The DMX values of all universes after the last tick.
+    pub fn frames(&self) -> &[[u8; UNIVERSE_SIZE]] {
+        self.playback.output()
     }
 
     /// Restarts one adapter. Everything else goes on.
@@ -183,7 +290,7 @@ impl Engine {
 
     /// Sets a light on the controller of a universe.
     pub fn light(&self, universe: u16, channel: u32, light: Light) {
-        let line = Connection::Feedback(universe).line();
+        let line = line_of(Connection::Feedback(universe));
         let settings = self.lines.get(&line);
         if let Some(adapter) = settings.and_then(|line| self.adapters.get(&line.patch.adapter)) {
             adapter.light(line, channel, light);
@@ -191,6 +298,7 @@ impl Engine {
     }
 
     fn show_changed(&mut self) {
+        let devices = self.devices.clone();
         self.plan = Arc::new(Plan::new(self.history.show()));
         self.playback.set_plan(self.plan.clone());
 
@@ -212,33 +320,39 @@ impl Engine {
         }
         self.lines = wanted;
         let lines = &self.lines;
-        self.adapters.retain(|name, _| lines.values().any(|line| line.patch.adapter == *name));
+        let unused = |name: &String| !lines.values().any(|line| line.patch.adapter == *name);
+        for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
+            // Waits for the program to end, and the show must not.
+            thread::spawn(move || drop(adapter));
+        }
+        self.devices.adapters.retain(|name, _| !unused(name));
+
+        let known = std::mem::take(&mut self.devices.connections);
+        let state = |connection| {
+            let known = known.iter().find(|(other, _)| *other == connection);
+            known.map_or(ConnectionState::Missing, |(_, state)| state.clone())
+        };
+        let connections = self.lines.keys().map(|&line| connection_of(line));
+        self.devices.connections =
+            connections.map(|connection| (connection, state(connection))).collect();
+        if self.devices != devices {
+            self.events.push(Event::Devices(self.devices.clone()));
+        }
     }
 
     fn start_adapter(&mut self, name: &str) {
         if self.adapters.contains_key(name) {
             return;
         }
-        let events = self.event_sender.clone();
         let Some(program) = (self.find_adapter)(name) else {
-            let _ = events.send(DeviceEvent::Unsupported(name.to_owned()));
+            self.devices.adapters.insert(name.to_owned(), AdapterState::Unsupported);
             return;
         };
-        let adapter = name.to_owned();
+        self.devices.adapters.insert(name.to_owned(), AdapterState::Starting);
+        let (reports, adapter) = (self.report_sender.clone(), name.to_owned());
         let report = move |event| {
             // Fails when the engine is gone, and then nobody wants to know.
-            let _ = events.send(match event {
-                Event::Running => DeviceEvent::Running(adapter.clone()),
-                Event::Stopped { reason } => {
-                    DeviceEvent::Stopped { adapter: adapter.clone(), reason }
-                }
-                Event::Line { line, state } => {
-                    DeviceEvent::Connection { connection: Connection::of(line), state }
-                }
-                Event::Input { line, channel, value } => {
-                    DeviceEvent::Input { universe: (line.0 >> 16) as u16, channel, value }
-                }
-            });
+            let _ = reports.send((adapter.clone(), event));
         };
         self.adapters.insert(name.to_owned(), Adapter::start(program, report));
     }

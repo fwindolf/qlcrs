@@ -1,0 +1,342 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+use interprocess::local_socket::prelude::*;
+use interprocess::local_socket::{Listener, ListenerOptions, Stream};
+use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
+use qlcrs_core::Show;
+use qlcrs_qlc::{Library, read_project};
+
+use crate::Engine;
+
+const TICK: Duration = Duration::from_millis(20);
+/// A client that is this far behind does not read any more, and is disconnected.
+const LONGEST_QUEUE: usize = 10_000;
+
+type ClientId = u64;
+
+/// From the thread of a client to the engine.
+enum Incoming {
+    Joined {
+        client: ClientId,
+        name: String,
+        outbox: Arc<Outbox>,
+    },
+    Left(ClientId),
+    Ask {
+        client: ClientId,
+        id: u64,
+        request: Request,
+    },
+    /// A project was read, on the thread of the client so that the show goes on meanwhile.
+    Loaded {
+        client: ClientId,
+        id: u64,
+        path: PathBuf,
+        show: Box<Show>,
+        skipped: Vec<String>,
+    },
+}
+
+/// Accepts clients.
+pub struct Server {
+    incoming: Receiver<Incoming>,
+}
+
+impl Server {
+    /// Fails if another engine uses the socket.
+    pub fn listen(socket: &str, library: Library) -> io::Result<Self> {
+        let options = || Ok::<_, io::Error>(ListenerOptions::new().name(socket_name(socket)?));
+        let listener = match options()?.create_sync() {
+            // An engine that crashed leaves its socket behind on some systems.
+            Err(error)
+                if error.kind() == io::ErrorKind::AddrInUse
+                    && Stream::connect(socket_name(socket)?).is_err() =>
+            {
+                options()?.try_overwrite(true).create_sync()
+            }
+            result => result,
+        }?;
+        let (sender, incoming) = mpsc::channel();
+        let library = Arc::new(library);
+        thread::spawn(move || accept(&listener, &sender, &library));
+        Ok(Self { incoming })
+    }
+}
+
+fn accept(listener: &Listener, sender: &Sender<Incoming>, library: &Arc<Library>) {
+    for (client, stream) in (0..).zip(listener.incoming()) {
+        match stream {
+            Ok(stream) => {
+                let (sender, library) = (sender.clone(), library.clone());
+                thread::spawn(move || {
+                    // An error ends the connection, just like a client that leaves.
+                    let _ = listen_to(client, &Arc::new(stream), &sender, &library);
+                    let _ = sender.send(Incoming::Left(client));
+                });
+            }
+            Err(error) => eprintln!("a client could not connect: {error}"),
+        }
+    }
+}
+
+fn listen_to(
+    client: ClientId,
+    stream: &Arc<Stream>,
+    sender: &Sender<Incoming>,
+    library: &Library,
+) -> io::Result<()> {
+    let mut lines = BufReader::new(&**stream).lines();
+    let Some(first) = lines.next() else { return Ok(()) };
+    let name = match serde_json::from_str(&first?) {
+        Ok(ToEngine::Hello { version: VERSION, name }) => name,
+        Ok(ToEngine::Hello { version, .. }) => {
+            let reason =
+                format!("the engine needs version {VERSION}, but the client has {version}");
+            return write_message(&mut &**stream, &FromEngine::Refused(reason));
+        }
+        // Not a client of ours.
+        _ => return Ok(()),
+    };
+
+    let outbox = Arc::<Outbox>::default();
+    let (sending, output) = (outbox.clone(), stream.clone());
+    thread::spawn(move || {
+        let _ = send_all(&sending, BufWriter::new(&*output));
+        sending.close();
+    });
+    let send = |message| sender.send(message).map_err(|_| io::ErrorKind::BrokenPipe);
+    send(Incoming::Joined { client, name, outbox: outbox.clone() })?;
+
+    for line in lines {
+        match serde_json::from_str(&line?) {
+            Ok(ToEngine::Ask { id, request: Request::Open(path) }) => match load(&path, library) {
+                Ok((show, skipped)) => {
+                    let show = Box::new(show);
+                    send(Incoming::Loaded { client, id, path, show, skipped })?;
+                }
+                Err(error) => outbox.push(FromEngine::Answer { id, result: Err(error) }),
+            },
+            Ok(ToEngine::Ask { id, request }) => send(Incoming::Ask { client, id, request })?,
+            Ok(ToEngine::Hello { .. }) => {}
+            Ok(ToEngine::Bye) => break,
+            Err(error) => {
+                eprintln!("message of client {client} not understood: {error}");
+                break;
+            }
+        }
+    }
+    outbox.close();
+    Ok(())
+}
+
+fn load(path: &PathBuf, library: &Library) -> Result<(Show, Vec<String>), String> {
+    let error = |error: &dyn std::fmt::Display| format!("cannot open {}: {error}", path.display());
+    let file = fs::read(path).map_err(|e| error(&e))?;
+    let import = read_project(&String::from_utf8_lossy(&file), library).map_err(|e| error(&e))?;
+    let skipped = import.skipped.iter().map(ToString::to_string).collect();
+    Ok((import.show, skipped))
+}
+
+/// What a client still has to receive. The engine never waits for a client.
+#[derive(Default)]
+struct Outbox {
+    state: Mutex<OutboxState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct OutboxState {
+    queue: VecDeque<FromEngine>,
+    /// Only the latest is worth sending.
+    frames: Option<Vec<Vec<u8>>>,
+    closed: bool,
+}
+
+impl Outbox {
+    fn lock(&self) -> MutexGuard<'_, OutboxState> {
+        self.state.lock().expect("no thread panics while it holds the lock")
+    }
+
+    fn push(&self, message: FromEngine) {
+        let mut state = self.lock();
+        if state.closed {
+            return;
+        }
+        if state.queue.len() < LONGEST_QUEUE {
+            state.queue.push_back(message);
+        } else {
+            state.queue.clear();
+            state.queue.push_back(FromEngine::Refused("the client does not keep up".into()));
+            state.closed = true;
+        }
+        self.changed.notify_all();
+    }
+
+    fn set_frames(&self, frames: Vec<Vec<u8>>) {
+        self.lock().frames = Some(frames);
+        self.changed.notify_all();
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+        self.changed.notify_all();
+    }
+
+    /// Waits for the next message. Returns `None` at the end.
+    fn next(&self) -> Option<FromEngine> {
+        let mut state = self.lock();
+        loop {
+            if let Some(message) = state.queue.pop_front() {
+                return Some(message);
+            }
+            if state.closed {
+                return None;
+            }
+            if let Some(frames) = state.frames.take() {
+                return Some(FromEngine::Event(Event::Frames(frames)));
+            }
+            state = self.changed.wait(state).expect("no thread panics while it holds the lock");
+        }
+    }
+}
+
+fn send_all(outbox: &Outbox, mut output: impl Write) -> io::Result<()> {
+    while let Some(message) = outbox.next() {
+        write_message(&mut output, &message)?;
+    }
+    Ok(())
+}
+
+fn write_message(output: &mut impl Write, message: &FromEngine) -> io::Result<()> {
+    serde_json::to_writer(&mut *output, message)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+struct Client {
+    name: String,
+    outbox: Arc<Outbox>,
+    watches_frames: bool,
+}
+
+/// The clients that are connected right now.
+#[derive(Default)]
+pub struct Clients(BTreeMap<ClientId, Client>);
+
+impl Clients {
+    /// Returns false when the engine shall end.
+    fn take(&mut self, engine: &mut Engine, incoming: Incoming) -> bool {
+        match incoming {
+            Incoming::Joined { client, name, outbox } => {
+                // The snapshot contains them, so the new client must not get them.
+                self.tell(engine);
+                outbox.push(FromEngine::Welcome(Box::new(engine.snapshot())));
+                self.0.insert(client, Client { name, outbox, watches_frames: false });
+            }
+            Incoming::Left(client) => {
+                self.0.remove(&client);
+            }
+            Incoming::Loaded { client, id, path, show, skipped } => {
+                engine.open(Some(path), *show);
+                self.tell(engine);
+                self.answer(client, id, Ok(Answer::Opened { skipped }));
+            }
+            Incoming::Ask { id, request: Request::Shutdown, client } => {
+                self.answer(client, id, Ok(Answer::Done));
+                return false;
+            }
+            Incoming::Ask { client, id, request } => {
+                let result = self.handle(engine, client, request);
+                // Whoever gets the answer knows the result already.
+                self.tell(engine);
+                self.answer(client, id, result);
+            }
+        }
+        true
+    }
+
+    fn handle(
+        &mut self,
+        engine: &mut Engine,
+        client: ClientId,
+        request: Request,
+    ) -> Result<Answer, String> {
+        let client = self.0.get_mut(&client).ok_or("the client is gone")?;
+        match request {
+            Request::Apply { label, commands } => {
+                engine.apply(&client.name, &label, commands).map_err(|error| error.to_string())?
+            }
+            Request::Undo if !engine.undo() => return Err("there is nothing to undo".into()),
+            Request::Redo if !engine.redo() => return Err("there is nothing to redo".into()),
+            Request::Undo | Request::Redo => {}
+            Request::Act(action) => engine.act(action),
+            Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
+            Request::RestartAdapter(name) => engine.restart(&name),
+            Request::WatchFrames(watch) => client.watches_frames = watch,
+            Request::Open(_) | Request::Shutdown => unreachable!("handled before"),
+        }
+        Ok(Answer::Done)
+    }
+
+    fn answer(&self, client: ClientId, id: u64, result: Result<Answer, String>) {
+        if let Some(client) = self.0.get(&client) {
+            client.outbox.push(FromEngine::Answer { id, result });
+        }
+    }
+
+    fn tell(&self, engine: &mut Engine) {
+        for event in engine.events() {
+            for client in self.0.values() {
+                client.outbox.push(FromEngine::Event(event.clone()));
+            }
+        }
+    }
+
+    fn tell_frames(&self, engine: &Engine) {
+        for client in self.0.values().filter(|client| client.watches_frames) {
+            client.outbox.set_frames(engine.frames().iter().map(|frame| frame.to_vec()).collect());
+        }
+    }
+}
+
+/// Runs the show until a client ends the engine.
+pub fn serve(engine: &mut Engine, server: &Server) {
+    let mut clients = Clients::default();
+    let mut last = Instant::now();
+    let mut next = last;
+    loop {
+        // The show follows the clock, even if a tick comes late.
+        let now = Instant::now();
+        let elapsed = Duration::from_millis((now - last).as_millis() as u64);
+        last += elapsed;
+        engine.tick(elapsed);
+        clients.tell(engine);
+        clients.tell_frames(engine);
+
+        next = (next + TICK).max(now);
+        loop {
+            let pause = next.saturating_duration_since(Instant::now());
+            match server.incoming.recv_timeout(pause) {
+                Ok(incoming) => {
+                    if !clients.take(engine, incoming) {
+                        // So that the last answer still gets out.
+                        thread::sleep(TICK);
+                        return;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            // Many requests in a row must not hold up the show.
+            if Instant::now() >= next {
+                break;
+            }
+        }
+    }
+}

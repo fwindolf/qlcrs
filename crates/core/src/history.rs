@@ -10,6 +10,25 @@ pub struct Revision {
     undo: Vec<Command>,
 }
 
+impl Revision {
+    /// What changes the show from before the edit to after it.
+    pub fn redo_commands(&self) -> &[Command] {
+        &self.redo
+    }
+
+    /// What changes it back.
+    pub fn undo_commands(&self) -> &[Command] {
+        &self.undo
+    }
+}
+
+impl Show {
+    /// Applies all commands or none, without a history.
+    pub fn apply(&mut self, commands: &[Command]) -> Result<(), CommandError> {
+        run(self, commands).map(drop)
+    }
+}
+
 /// A show together with the edits that led to it.
 #[derive(Clone, Debug, Default)]
 pub struct History {
@@ -61,20 +80,25 @@ impl History {
         Ok(())
     }
 
-    /// Undoes the latest edit and returns its label.
-    pub fn undo(&mut self) -> Option<&str> {
+    /// The edits that can be repeated, the next one last.
+    pub fn undone(&self) -> &[Revision] {
+        &self.undone
+    }
+
+    /// Undoes the latest edit and returns it.
+    pub fn undo(&mut self) -> Option<&Revision> {
         let revision = self.done.pop()?;
         run(&mut self.show, &revision.undo).expect("undo restores a state that was valid");
         self.undone.push(revision);
-        self.undone.last().map(|revision| revision.label.as_str())
+        self.undone.last()
     }
 
-    /// Repeats the latest undone edit and returns its label.
-    pub fn redo(&mut self) -> Option<&str> {
+    /// Repeats the latest undone edit and returns it.
+    pub fn redo(&mut self) -> Option<&Revision> {
         let revision = self.undone.pop()?;
         run(&mut self.show, &revision.redo).expect("redo restores a state that was valid");
         self.done.push(revision);
-        self.done.last().map(|revision| revision.label.as_str())
+        self.done.last()
     }
 }
 

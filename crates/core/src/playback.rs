@@ -630,6 +630,11 @@ impl Playback {
         }
     }
 
+    /// The result of the last tick.
+    pub fn output(&self) -> &[[u8; UNIVERSE_SIZE]] {
+        &self.output
+    }
+
     /// Switches to an edited show. Running functions go on with their new values.
     pub fn set_plan(&mut self, plan: Arc<Plan>) {
         // Never drop a universe, so that its fixtures go dark instead of keeping their last frame.

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
@@ -40,6 +41,35 @@ pub enum Skipped {
     /// The function has values for fixtures or channels that do not exist. QLC+ 4.14 may send
     /// them to the fixture at the next addresses, QLC+ 5 ignores them too.
     Values { id: FunctionId, name: String, count: usize },
+}
+
+impl fmt::Display for Skipped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported { what, count } => write!(f, "not supported yet: {what} ({count})"),
+            Self::UnknownFixtureType { fixture, def } => {
+                write!(f, "{fixture}: no definition for {}, so it works as plain dimmers", def.0)
+            }
+            Self::UnknownModifier { fixture, modifier } => {
+                write!(f, "{fixture}: response curve {modifier} not found")
+            }
+            Self::UnknownMidiTemplate { template } => {
+                write!(f, "MIDI template {template} not found")
+            }
+            Self::UnknownScript { name, script, .. } => {
+                write!(f, "{name}: left out, because script {script} was not found")
+            }
+            Self::Overlapping { fixture } => {
+                write!(f, "{fixture}: left out, because its addresses are taken")
+            }
+            Self::Function { name, uses, .. } => {
+                write!(f, "{name}: left out, because {uses} is not supported yet")
+            }
+            Self::Values { name, count, .. } => {
+                write!(f, "{name}: {count} values for channels that do not exist")
+            }
+        }
+    }
 }
 
 /// Reads a `.qxw` file.

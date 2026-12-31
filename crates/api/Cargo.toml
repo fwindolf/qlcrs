@@ -1,0 +1,17 @@
+[package]
+name = "qlcrs-api"
+description = "The interface between the engine and its clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+interprocess = "2.4"
+qlcrs-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

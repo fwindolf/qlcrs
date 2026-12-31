@@ -16,6 +16,9 @@ Play functions of a project on its Art-Net and MIDI devices, with the resources 
     cargo build --workspace
     target/debug/qlcrs-engine <QLC+ resources> <project.qxw> [function ID]...
 
+The engine keeps playing without a client. Clients such as the user interface connect to it through
+`crates/api`.
+
 Every kind of device has its own adapter program, which the engine restarts when it fails.
 
 QLC+ decides what is correct: [tools/reference](tools/reference/README.md) compares the DMX output of

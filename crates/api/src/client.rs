@@ -1,0 +1,89 @@
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use interprocess::local_socket::prelude::*;
+use interprocess::local_socket::{GenericNamespaced, Name, Stream};
+
+use crate::{FromEngine, Request, Snapshot, ToEngine, VERSION};
+
+pub const DEFAULT_SOCKET: &str = "qlcrs";
+
+/// The name of a local socket, in the way of the operating system.
+pub fn socket_name(name: &str) -> io::Result<Name<'static>> {
+    format!("{name}.sock").to_ns_name::<GenericNamespaced>().map(Name::into_owned)
+}
+
+/// A connection to the engine. It ends when this is dropped.
+#[derive(Debug)]
+pub struct Client {
+    stream: Arc<Stream>,
+    last_id: u64,
+}
+
+impl Client {
+    /// Waits until the engine accepts the client. All further messages arrive at the receiver,
+    /// which closes when the engine is gone.
+    pub fn connect(socket: &str, name: &str) -> io::Result<(Self, Snapshot, Receiver<FromEngine>)> {
+        let stream = Arc::new(Stream::connect(socket_name(socket)?)?);
+        let mut client = Self { stream: stream.clone(), last_id: 0 };
+        client.send(&ToEngine::Hello { version: VERSION, name: name.into() })?;
+
+        let mut lines = BufReader::new(ArcStream(stream)).lines();
+        let first = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
+        let snapshot = match serde_json::from_str(&first)? {
+            FromEngine::Welcome(snapshot) => *snapshot,
+            FromEngine::Refused(reason) => return Err(io::Error::other(reason)),
+            other => return Err(io::Error::other(format!("unexpected greeting: {other:?}"))),
+        };
+        let (forward, messages) = mpsc::channel();
+        thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                match serde_json::from_str(&line) {
+                    Ok(message) => {
+                        let last = matches!(message, FromEngine::Refused(_));
+                        if forward.send(message).is_err() || last {
+                            return;
+                        }
+                    }
+                    // Going on without it would leave the client with a wrong picture.
+                    Err(error) => {
+                        eprintln!("message of the engine not understood: {error}");
+                        return;
+                    }
+                }
+            }
+        });
+        Ok((client, snapshot, messages))
+    }
+
+    /// Returns the ID that the answer will have.
+    pub fn ask(&mut self, request: Request) -> io::Result<u64> {
+        self.last_id += 1;
+        self.send(&ToEngine::Ask { id: self.last_id, request })?;
+        Ok(self.last_id)
+    }
+
+    fn send(&mut self, message: &ToEngine) -> io::Result<()> {
+        let mut line = serde_json::to_vec(message)?;
+        line.push(b'\n');
+        (&*self.stream).write_all(&line)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // The thread that reads would keep the connection open otherwise.
+        let _ = self.send(&ToEngine::Bye);
+    }
+}
+
+/// Reads from a stream that is shared with the writing side.
+struct ArcStream(Arc<Stream>);
+
+impl Read for ArcStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buffer)
+    }
+}

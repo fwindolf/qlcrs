@@ -1,0 +1,153 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use qlcrs_core::{Command, LiveAction, LiveState, Show};
+use serde::{Deserialize, Serialize};
+
+/// Changes with every change of the messages that older programs do not understand.
+pub const VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToEngine {
+    /// Always first. The name appears as the author of edits.
+    Hello { version: u32, name: String },
+    /// Is answered with the same ID.
+    Ask { id: u64, request: Request },
+    /// The client leaves.
+    Bye,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    /// Replaces the show with a project of QLC+.
+    Open(PathBuf),
+    /// Applies all commands as one edit, or none of them.
+    Apply {
+        label: String,
+        commands: Vec<Command>,
+    },
+    Undo,
+    Redo,
+    Act(LiveAction),
+    /// The edits that can be undone, oldest first.
+    Revisions,
+    /// Restarts the adapter for one kind of device.
+    RestartAdapter(String),
+    /// Whether to send [`Event::Frames`].
+    WatchFrames(bool),
+    /// Ends the engine, and with it all output.
+    Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FromEngine {
+    /// The client is accepted and knows everything now.
+    Welcome(Box<Snapshot>),
+    /// The connection ends. Also sent to a client that no longer reads its messages.
+    Refused(String),
+    Answer {
+        id: u64,
+        result: Result<Answer, String>,
+    },
+    Event(Event),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Answer {
+    Done,
+    /// What the project contains but QLCrs does not support yet.
+    Opened {
+        skipped: Vec<String>,
+    },
+    Revisions(Vec<RevisionInfo>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionInfo {
+    pub label: String,
+    pub author: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Event {
+    /// Another project was opened.
+    Opened(Box<Snapshot>),
+    Changed(Change),
+    /// Functions started or ended, or the grand master moved.
+    Live(LiveState),
+    Devices(Devices),
+    /// A fader or button of a controller was used.
+    Input {
+        universe: u16,
+        channel: u32,
+        value: u8,
+    },
+    /// The DMX values of all universes. A client that is slow gets the latest only.
+    Frames(Vec<Vec<u8>>),
+}
+
+/// Everything there is to know.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub project: Option<PathBuf>,
+    pub show: Arc<Show>,
+    /// Counts the changes of the show, including undo and redo.
+    pub number: u64,
+    pub history: HistoryState,
+    pub live: LiveState,
+    pub devices: Devices,
+}
+
+/// An edit of the show, or its undo or redo. Applying the commands gives the new show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub number: u64,
+    pub commands: Vec<Command>,
+    pub history: HistoryState,
+}
+
+/// The labels of the edits that undo and redo would affect.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryState {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    /// By the kind of device, as QLC+ names it.
+    pub adapters: BTreeMap<String, AdapterState>,
+    pub connections: Vec<(Connection, ConnectionState)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AdapterState {
+    Starting,
+    Running,
+    /// It failed and is started again.
+    Restarting {
+        reason: String,
+    },
+    /// QLCrs has no adapter for this kind of device yet.
+    Unsupported,
+}
+
+/// One connection between a universe and a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Connection {
+    /// The outputs of a universe are counted from 0.
+    Output(u16, u16),
+    Input(u16),
+    Feedback(u16),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConnectionState {
+    Connected,
+    /// The device is not there. It connects as soon as it is.
+    Missing,
+    /// Several devices fit equally well, by name. Somebody has to choose.
+    Ambiguous(Vec<String>),
+    Failed(String),
+}

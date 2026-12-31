@@ -11,7 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+interprocess = "2.4"
+qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 qlcrs-qlc.workspace = true
 qlcrs-script.workspace = true
+serde_json.workspace = true

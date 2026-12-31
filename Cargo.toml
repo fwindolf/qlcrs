@@ -10,6 +10,7 @@ repository = "https://github.com/fwindolf/qlcrs"
 publish = false
 
 [workspace.dependencies]
+qlcrs-api = { path = "crates/api" }
 qlcrs-core = { path = "crates/core" }
 qlcrs-device = { path = "crates/device" }
 qlcrs-engine = { path = "crates/engine" }

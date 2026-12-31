@@ -1,51 +1,45 @@
-//! Plays functions of a QLC+ project on the devices of the project, without a user interface.
+//! Plays a show and serves its clients. Without a client it keeps playing.
 
 use std::path::PathBuf;
-use std::thread;
-use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use qlcrs_core::{FunctionId, LiveAction};
-use qlcrs_engine::{Engine, installed_adapter};
+use qlcrs_api::DEFAULT_SOCKET;
+use qlcrs_core::{FunctionId, LiveAction, Show};
+use qlcrs_engine::{Engine, Server, installed_adapter, serve};
 use qlcrs_qlc::{Library, read_project};
 
-const TICK: Duration = Duration::from_millis(20);
-const USAGE: &str = "usage: qlcrs-engine <QLC+ resources> <project.qxw> [function ID]...";
+const USAGE: &str =
+    "usage: qlcrs-engine [--socket <name>] <QLC+ resources> [<project.qxw> [function ID]...]";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
-    let (Some(resources), Some(project)) = (args.next(), args.next().map(PathBuf::from)) else {
-        return Err(USAGE.into());
+    let mut args = env::args_os().skip(1).peekable();
+    let socket = match args.next_if(|arg| arg == "--socket") {
+        Some(_) => args.next().and_then(|name| name.into_string().ok()).ok_or(USAGE)?,
+        None => DEFAULT_SOCKET.into(),
     };
+    let resources = args.next().map(PathBuf::from).ok_or(USAGE)?;
+    let project = args.next().map(PathBuf::from);
     let functions = args
         .map(|id| id.to_str().and_then(|id| id.parse().ok()).map(FunctionId).ok_or(USAGE))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let (library, failed) = Library::read_folder(resources.as_ref())?;
+    let (library, failed) = Library::read_folder(&resources)?;
     for (path, error) in failed {
         eprintln!("cannot read {}: {error}", path.display());
     }
-    let import = read_project(&String::from_utf8_lossy(&fs::read(&project)?), &library)?;
-    for skipped in &import.skipped {
-        eprintln!("not supported yet: {skipped:?}");
+    let mut engine = Engine::new(Show::default(), installed_adapter);
+    if let Some(project) = project {
+        let import = read_project(&String::from_utf8_lossy(&fs::read(&project)?), &library)?;
+        for skipped in &import.skipped {
+            eprintln!("{skipped}");
+        }
+        engine.open(Some(project), import.show);
     }
-
-    let mut engine = Engine::new(import.show, installed_adapter);
     for id in functions {
         engine.act(LiveAction::Start(id));
     }
-    let mut last = Instant::now();
-    let mut next = last;
-    loop {
-        // The show follows the clock, even if a tick comes late.
-        let now = Instant::now();
-        let elapsed = Duration::from_millis((now - last).as_millis() as u64);
-        last += elapsed;
-        engine.tick(elapsed);
-        for event in engine.events() {
-            println!("{event:?}");
-        }
-        next = (next + TICK).max(now);
-        thread::sleep(next.saturating_duration_since(Instant::now()));
-    }
+    let server = Server::listen(&socket, library)?;
+    println!("ready on socket {socket}");
+    serve(&mut engine, &server);
+    Ok(())
 }
