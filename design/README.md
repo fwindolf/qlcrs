@@ -11,6 +11,7 @@ QLCrs is used next to a stage, often in the dark, by someone who looks at the li
 3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
 4. **The screen and the pad agree.** A console button looks like the pad on the controller: dim when off, bright when on, pulsing when something else started it.
 5. **Nothing surprises during a show.** Live controls keep their place and size. Nothing that appears pushes a live control away, and no dialog covers one unasked.
+6. **A QLC+ user does not relearn.** A thing is where it is in QLC+ 4, under the same name. Every step they know still works: the same click, menu and shortcut. What QLCrs adds stands beside the known way and never replaces it, and no option is dropped.
 
 ## States
 
@@ -69,22 +70,27 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 
 ## Layout
 
-- **Sidebar**, `sidebar` wide, can be resized and folded away: the project, quick find, the pages, and under them the tree of the current page (folders of functions, groups and universes of fixtures). Always icon and word.
-- **Top bar**: breadcrumb, undo and redo on the left. Grand master, blackout and stop all on the right. It never scrolls, moves or hides, and nothing covers it.
-- **Middle**: the objects, as a grid when they have a look (functions, console) and as a table when they have numbers (fixtures, channels).
-- **Inspector**, `inspector` wide, on the right: the settings of the selection. It opens beside the objects, not over them.
-- **Selection bar**, floating at the bottom of the middle while something is selected: how many, and what can be done with all of them. The list ends with enough space to scroll past it.
-- **Notices** along the bottom edge. The page above gets shorter, so no control moves.
-- Everything works at 860 by 520, the smallest window. When it gets narrow, first the inspector folds away, then the sidebar.
+The arrangement is that of QLC+ 4.
+
+- **Tabs along the bottom**: Fixtures, Functions, Shows, Virtual Console, Simple Desk, Inputs/Outputs. Icon and word.
+- **Toolbar on top**: file, undo and redo, Monitor, Address tool and full screen on the left. Dump DMX, Live edit, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides.
+- **Second toolbar**: what the current tab can add or do. In Functions one button per type, in Virtual Console one per widget type.
+- **Functions**: a tree by type, then folder. The scene editor opens below it, the other editors on the right.
+- **Virtual Console**: the grand master as a vertical fader on the left. Double-click or the context menu opens the properties of a widget in a window.
+- **Fixtures**: groups and universes in the tree on the left, details or the grid of the group on the right.
+- **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
+- Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end.
+
+The page previews in `components/` that show a sidebar, a selection bar, or Play, Edit and Map come from an earlier version. Take their colours and states, not their arrangement.
 
 ## Nested things
 
 Functions are in folders, collections and chasers contain functions, fixtures are in groups and universes, widgets are in frames and pages.
 
 - A tree is only for real containment. It indents by 16px, shows how many things are inside, and keeps what was folded open.
-- A folder shows its subfolders first, then its content. The breadcrumb leads back up, and each part of it takes drops.
+- A folder shows its subfolders first, then its content.
 - Something playing inside a closed folder, frame or page shows the play icon on it.
-- "Used by" lists where a function or fixture is used: before deleting, in the inspector.
+- "Used by" lists where a function or fixture is used: before deleting, and in its context menu.
 
 ## Search and filter
 
@@ -96,9 +102,10 @@ Functions are in folders, collections and chasers contain functions, fixtures ar
 ## Selecting
 
 - A click selects one, Ctrl or Cmd adds, Shift takes the range, dragging over empty space draws a frame around several. Ctrl A takes all that the filter shows. Escape clears.
-- The arrow keys move the selection, Space starts or stops, Enter or a double-click opens, F2 renames, Delete deletes.
+- One click on a function also opens its editor. Test in the editor starts it.
+- The arrow keys move the selection, F2 renames, Delete deletes.
 - An action on several items is one step for undo.
-- Selecting never starts anything. On the console, this is what Play and Edit are for.
+- Selecting never starts anything. On the console, widgets are selected in Design and work in Operate.
 
 ## Drag and drop
 
@@ -106,7 +113,7 @@ Everything that can be dragged can also be done with a menu or the keyboard.
 
 | Drag | Onto | Result |
 | --- | --- | --- |
-| functions, folders | a folder in the tree, a part of the breadcrumb | moves them |
+| functions, folders | a folder in the tree | moves them |
 | functions | empty space on the console | one button each, with name and colour |
 | functions | a button or fader of the console | links it |
 | functions | a chaser, collection or track of a show | adds them at the line |
@@ -117,7 +124,7 @@ Everything that can be dragged can also be done with a menu or the keyboard.
 - Dragging one of several selected items drags all of them, and the count is shown at the pointer.
 - The place it will go is shown before the drop: a 2px `edit-ink` line between items, or a 2px `edit-ink` border around what takes it. What cannot take it stays as it is.
 - Holding over a closed folder or another page for half a second opens it. Near an edge the list scrolls. Escape cancels.
-- Nothing can be dragged while the console is in Play.
+- Nothing can be dragged in Operate.
 
 ## Editing the console and mapping controllers
 
@@ -125,16 +132,16 @@ What works in QLC+, and its form here:
 
 | QLC+ today | Why it works | Here |
 | --- | --- | --- |
-| Design and operate mode | no accident during a show | Play, Edit and Map controls. The show goes on in all of them |
-| Auto-detect: press the control instead of typing its number | nobody knows the numbers | "Map controls" shows all numbers at once and goes to the next widget after each press |
-| Widget matrix | eight buttons are one task | dragging several functions makes a row of buttons |
-| Function tree next to the console (version 5) | what is needed is in reach | the same tree in the sidebar on every page |
-| Solo frames | one colour at a time without thinking | "One at a time" in the header of the frame |
-| Monitoring colour and custom feedback | the pad tells the truth | feedback chosen as dim, bright or pulse, seen on the pad at once |
+| Design and operate mode | no accident during a show | the same switch for the whole program |
+| Auto-detect: press the control instead of typing its number | nobody knows the numbers | the same button, and choosing the input by hand |
+| Widget matrix | eight buttons are one task | the same, and dragging several functions makes a row of buttons |
+| Properties window of a widget | every option in one place | the same window, options and order |
+| Solo frames | one colour at a time without thinking | the same, "Solo frame" in the header |
+| Monitoring colour and custom feedback | the pad tells the truth | dim, bright or blink to choose from, and value, colour and MIDI channel for each state under Custom |
 | Input profiles with names and colours for controls | "Pad 3" instead of "channel 131" | a picture of the controller with what each control does |
 | Values taken over only when the fader passes them | light does not jump | the default, with a line on the fader that shows where |
 
-A dialog for one widget at a time is what does not work well. The inspector replaces it.
+Opening one window per widget is slow for eight buttons. With several widgets selected, the window changes all of them.
 
 ## Motion and flashing
 
@@ -145,7 +152,7 @@ A dialog for one widget at a time is what does not work well. The inspector repl
 
 ## Icons
 
-Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls and the sidebar, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |
@@ -176,7 +183,7 @@ These follow what audio software already taught its users.
 
 - Name things as QLC+ does: scene, chaser, collection, universe, virtual console, solo frame. Its users know them.
 - An action that asks for more before it happens ends with "…".
-- Buttons are verbs: "Open", "Add fixture", "Stop all". The button that confirms repeats the verb, never "OK".
+- Buttons are verbs: "Open", "Add fixture", "Stop all". The button that confirms repeats the verb. Properties windows keep OK and Cancel, as in QLC+.
 - A state names itself in a word or two: "Connected", "Not plugged in". What happens next is not explained when it is what everyone expects: no "It connects as soon as it is", no "The show goes on".
 - A sentence is for the unexpected, or for what the user has to do: "Two controllers fit. Choose one."
 - Addresses and universes count from 1.
@@ -206,7 +213,7 @@ A screen passes when every answer is yes.
 
 - Layout, spacing, pointers, words and commands on the desktop: [GPUI Kit design guides](https://gpui-kit.com/docs/design-guides/) (CC BY 4.0, adapted).
 - Practices for desktop apps in Rust: [gpui-starter](https://gpui-starter.freeoxide.com/blog/rust-gui-best-practices-2026/).
-- Nested pages in a sidebar that take drops, and quick find: [Notion](https://www.notion.com/help/navigate-with-the-sidebar).
+- Nested lists that take drops, and quick find: [Notion](https://www.notion.com/help/navigate-with-the-sidebar).
 - Clicking a parameter and moving a control to map it, and taking over values: [Live manual](https://www.ableton.com/en/manual/midi-and-key-remote-control/).
 - Drag and drop with the keyboard, and no handles in trees: [Clarity](https://uxdesign.cc/drag-and-drop-for-design-systems-8d40502eb26d).
 - Pads that show the clip's colour and pulse while it plays, and light and dark themes that follow the system: [Ableton Push manual](https://www.ableton.com/en/manual/using-push-2/), [Live 12 manual](https://www.ableton.com/en/live-manual/12/first-steps/).
