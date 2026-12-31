@@ -12,7 +12,7 @@ costs the user something is part of that finding as well.
 | T3 | The usual violet or indigo accent, gradients, glow, blur or glass that nobody gave a reason for |
 | T4 | Pills and badges for things that are no status or filter; counters nobody acts on |
 | T5 | Middle dots, dashes, arrows or bullets that join facts in one line, or emoji |
-| T6 | A sentence under a heading that repeats it, a text that explains what the control shows, "Easily manage your...", exclamation marks |
+| T6 | A sentence under a heading that repeats it, a text that explains what the control shows or that things work as expected, "Easily manage your...", exclamation marks |
 | T7 | A welcome page, a dashboard or tiles with totals that no task needs |
 | T8 | Wide margins and centred blocks as on a web page, in a tool where space is work |
 | T9 | Everything has the same weight: equal sizes, equal gaps, all text grey or all bold |

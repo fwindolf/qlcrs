@@ -14,7 +14,7 @@ second look. The audience sees every mistake.
 | S7 | Does nothing get in the way? | While a show runs, a dialog or notice takes the focus, a page is rebuilt or a list jumps. A question is only right before something that cannot be undone |
 | S8 | Does it act at once, on press? | A flash or a cue waits for the release, a second click or an animation. The press itself is not visible within 0.1 seconds |
 | S9 | Is building kept apart from running? | It is not clear at a glance whether a click plays, selects or edits; editing happens by accident; the mode shows only in one corner |
-| S10 | Is a problem seen and understood? | A lost device or engine is only a dot or a log line; the text does not say what still works; it comes back as new notices, or stays after it is solved |
+| S10 | Is a problem seen and understood? | A lost device or engine is only a dot or a log line; something stopped that the user would not expect to, or they have to act, and the text does not say so; it comes back as new notices, or stays after it is solved |
 | S11 | Does strong colour mean something? | Red, or the brightest thing on screen, is something normal; colours of functions or of light compete with warnings; colour alone carries a state |
 | S12 | Is it kind to eyes in the dark? | Large bright areas in the dark theme, a white flash when something opens, or animation without meaning. Anything that flashes more than three times a second, a preview of a strobe included |
 | S13 | Can it be hit in a hurry? | A control used during a show is smaller than the design system's size for that, or touches its neighbour. Anything smaller than 24 by 24 pixels |
