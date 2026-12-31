@@ -65,6 +65,7 @@ pub struct Console {
     scrolled: Option<Instant>,
     /// Which of [`Layers::pages`] is open.
     page: Option<WidgetId>,
+    focus: FocusHandle,
     /// How far the handle of each slider can go.
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
     operating: bool,
@@ -158,6 +159,7 @@ impl Console {
             under: None,
             scrolled: None,
             page: None,
+            focus: cx.focus_handle(),
             lengths: Rc::default(),
             operating: false,
             editing: Editing::default(),
@@ -306,12 +308,34 @@ impl Console {
     }
 
     fn send_key(&mut self, names: Vec<String>, down: bool, cx: &mut Context<Self>) {
+        // With one page, widgets beside it react as well.
+        let page = self.page.filter(|_| self.layers.pages.len() > 1);
         for key in names {
-            self.operate(DeskAction::Key { key, down, page: None }, cx);
+            self.operate(DeskAction::Key { key, down, page }, cx);
         }
     }
 
-    pub fn key_down(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+    /// In QLC+ 5, the key that enables other frames opens a page of the console.
+    fn page_with_key(&self, names: &[String], cx: &App) -> Option<WidgetId> {
+        let console = &self.session.read(cx).now().show.console;
+        let has_key = |page: &&WidgetId| {
+            let frame = console.get(page).and_then(Widget::frame);
+            let key = frame.and_then(|frame| frame.enable.key.as_ref());
+            key.is_some_and(|key| names.contains(key))
+        };
+        self.layers.pages.iter().find(has_key).copied()
+    }
+
+    fn open(&mut self, page: WidgetId, cx: &mut Context<Self>) {
+        if self.page == Some(page) {
+            return;
+        }
+        self.end_hold(cx);
+        self.page = Some(page);
+        self.deselect_hidden(cx);
+    }
+
+    pub fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.operating {
             return;
         }
@@ -321,11 +345,18 @@ impl Console {
             return;
         }
         cx.stop_propagation();
-        if !event.is_held {
-            let shift = window.modifiers().shift;
-            self.keys.insert(event.keystroke.key.clone(), HeldKey { names: names.clone(), shift });
-            self.send_key(names, true, cx);
+        if event.is_held {
+            return;
         }
+        if let Some(page) = self.page_with_key(&names, cx) {
+            self.open(page, cx);
+            // Not on the tab that was clicked last, which would look open.
+            self.focus.focus(window, cx);
+            return;
+        }
+        let shift = window.modifiers().shift;
+        self.keys.insert(event.keystroke.key.clone(), HeldKey { names: names.clone(), shift });
+        self.send_key(names, true, cx);
     }
 
     pub fn key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
@@ -431,17 +462,22 @@ impl Render for Console {
             }))
             .child(board);
         let this = cx.entity();
-        v_flex().size_full().children(tools).children(self.page_tabs(cx)).child(
-            div()
-                .id("console-area")
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .child(scrolled)
-                // Before the scroll bars, so that they get their clicks first.
-                .child(self.follow_pointer(cx))
-                .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
-                .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
-        )
+        v_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .children(tools)
+            .children(self.page_tabs(cx))
+            .child(
+                div()
+                    .id("console-area")
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(scrolled)
+                    // Before the scroll bars, so that they get their clicks first.
+                    .child(self.follow_pointer(cx))
+                    .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
+                    .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
+            )
     }
 }

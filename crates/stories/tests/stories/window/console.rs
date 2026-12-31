@@ -226,8 +226,41 @@ fn stopped(id: FunctionId) -> impl Fn(&Session) -> bool {
     move |session| !session.is_active(id)
 }
 
+/// Like a project of QLC+ 5 with a button on each page, for [`WARM`] and [`PALETTES`].
+fn keys_of_pages() {
+    in_window("story-console-page-keys", |screen, cx| {
+        let page = |key: &str| {
+            let enable = Trigger { key: Some(key.into()), control: None };
+            let frame = Frame { enable, show_header: false, ..plain() };
+            let area = place(0, 0, 1920, 1080);
+            Widget { parent: None, ..widget(area, WidgetKind::Frame(frame)) }
+        };
+        let second = Widget { parent: Some(INNER), ..toggle(10, PALETTES) };
+        let widgets =
+            [(FRAME, page("Ctrl+K")), (INNER, page("Ctrl+L")), (A, toggle(10, WARM)), (B, second)];
+        let commands = widgets.map(|(id, widget)| Command::PutWidget(id, widget));
+        apply(screen, commands.into(), cx);
+        screen.wait(cx, |session| session.now().show.console.contains_key(&INNER));
+        screen.click("Virtual Console", cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        for (page, opened, other) in [("main-l", PALETTES, WARM), ("main-k", WARM, PALETTES)] {
+            screen.press(&[page], cx);
+            let shown = [A, B].map(|id| is_there(screen, on(id), cx));
+            assert_eq!(shown, [opened == WARM, opened == PALETTES]);
+            screen.press(&["main-j"], cx);
+            screen.wait(cx, running(opened));
+            screen.settle(cx);
+            screen.session.read_with(cx, |session, _| assert!(!session.is_active(other)));
+            screen.press(&["main-j"], cx);
+            screen.wait(cx, stopped(opened));
+        }
+    });
+}
+
 fn input_key() {
     editing::properties::set_key();
+    keys_of_pages();
     on_console("story-console-key", plain(), vec![(A, toggle(10, WARM))], |screen, cx| {
         screen.press(&["j"], cx);
         screen.settle(cx);

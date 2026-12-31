@@ -261,6 +261,7 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
 | A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
 | A key that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
+| The control of a page of the console opens it, and other controls only count on the open page. | It turns the page off and on, and controls count on all pages, because the engine does not know which page is open. Keys do the same as in QLC+ 5. |
 | The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
 | A bar of audio triggers can move a slider beyond its limits. | The limits count, like in QLC+ 4. |
 | A control that turns audio triggers on only does so while it is held. | Every press changes it. |

@@ -7,7 +7,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, point,
+    MouseDownEvent, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, point,
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, LiveAction,
@@ -123,6 +123,51 @@ fn a_key_that_is_held_ends_with_the_page(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.is_active(WARM));
     screen.click("Fixtures", cx);
     screen.wait(cx, |session| !session.is_active(WARM));
+}
+
+#[gpui_kit::test]
+fn the_key_of_a_page_only_opens_it(cx: &mut TestAppContext) {
+    let page = |key: &str| {
+        let enable = Trigger { key: Some(key.into()), control: None };
+        let frame = Frame { show_header: false, enable, ..Frame::default() };
+        let area = Area { x: 0, y: 0, width: 1920, height: 1080 };
+        Widget { area, ..widget((0, 0), 50, WidgetKind::Frame(frame)) }
+    };
+    let inside = Widget { parent: Some(A), ..widget((20, 20), 51, flash("F9")) };
+    let button = WidgetId(102);
+    let widgets = vec![(A, page("F7")), (B, page("F8")), (button, inside)];
+    let screen = on_console("page-key", widgets, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("console-pages").click(2_usize, cx);
+    })
+    .unwrap();
+    key(&screen, "f7", true, cx);
+    // Nor does the tab that was clicked take the next key.
+    for down in [true, false] {
+        key(&screen, "space", down, cx);
+    }
+    let position = cx
+        .update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(button)).bounds().center()
+        })
+        .unwrap();
+    send(&screen, MouseDownEvent { position, click_count: 1, ..Default::default() }, cx);
+    let is_on = |session: &Session| {
+        session.now().desk.get(&button) == Some(&WidgetState::Button(ButtonState::On))
+    };
+    screen.wait(cx, is_on);
+    let repeat = |key| KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    key(&screen, "f7", true, cx);
+    // Of a key that was pressed before.
+    send(&screen, repeat("f8"), cx);
+    screen.settle(cx);
+    assert!(screen.session.read_with(cx, |session, _| is_on(session)));
 }
 
 #[gpui_kit::test]

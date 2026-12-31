@@ -740,9 +740,9 @@ impl Console {
         (pages.len() > 1).then(|| {
             TabBar::new("console-pages").selected_index(open).children(names).on_click(cx.listener(
                 |this, index: &usize, _, cx| {
-                    this.end_hold(cx);
-                    this.page = this.layers.pages.get(*index).copied();
-                    this.deselect_hidden(cx);
+                    if let Some(page) = this.layers.pages.get(*index) {
+                        this.open(*page, cx);
+                    }
                 },
             ))
         })
