@@ -3,9 +3,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ChannelDef, ChannelGroup, Colour, DefKey, DeviceRef, Fixture,
-    FixtureDef, FixtureGroup, FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Patch,
-    Show, UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, Bpm, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour,
+    DefKey, DeviceRef, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, FunctionId,
+    GroupHead, GroupId, GroupInput, Merge, Patch, Show, UNIVERSE_SIZE, Universe,
 };
 use roxmltree::Node;
 
@@ -59,6 +59,8 @@ pub enum Skipped {
     WidgetFunction { widget: String, id: FunctionId },
     /// The stage has places for fixtures that do not exist. QLC+ does not show them either.
     Places { count: usize },
+    /// The channels group has channels that do not exist. QLC+ ignores them too.
+    ChannelsGroup { name: String, count: usize },
     /// The slider controls channels of fixtures that do not exist. QLC+ ignores them too.
     WidgetChannels { widget: String, count: usize },
 }
@@ -107,6 +109,9 @@ impl fmt::Display for Skipped {
             Self::WidgetFunction { widget, id } => {
                 write!(f, "{widget}: does nothing, because function {} is missing", id.0)
             }
+            Self::ChannelsGroup { name, count } => {
+                write!(f, "{name}: {count} channels that do not exist")
+            }
             Self::WidgetChannels { widget, count } => {
                 write!(f, "{widget}: {count} channels that do not exist")
             }
@@ -149,13 +154,17 @@ pub fn read_project_with(
                 for node in elements(part).filter(|node| node.tag_name().name() == "FixtureGroup") {
                     import.read_group(node);
                 }
+                for node in elements(part).filter(|node| node.tag_name().name() == "ChannelsGroup")
+                {
+                    import.read_channels_group(node, &mut skip);
+                }
                 let mut functions = Functions::default();
                 for node in elements(part).filter(|node| node.tag_name().name() == "Palette") {
                     functions.read_palette(&mut import.show, node, &mut skip);
                 }
                 for node in elements(part) {
                     match node.tag_name().name() {
-                        "Fixture" | "FixtureGroup" | "Palette" => {}
+                        "Fixture" | "FixtureGroup" | "ChannelsGroup" | "Palette" => {}
                         "Monitor" => read_stage(&mut import, node, &mut skip),
                         "InputOutputMap" => {
                             if let Some(node) = child(node, "BeatGenerator") {
@@ -349,6 +358,46 @@ impl Import {
         group.heads = heads.filter(|at| self.show.fixtures.contains_key(&at.fixture)).collect();
         self.show.groups.insert(GroupId(id), group);
         self.parts.insert(node.id(), Part::Group(GroupId(id)));
+    }
+
+    /// Leaves out channels that do not exist, as QLC+ does.
+    fn read_channels_group(&mut self, node: Node, skip: &mut impl FnMut(String)) {
+        let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
+        let Some(id) = id.filter(|id| *id != u32::MAX).map(ChannelsGroupId) else {
+            return skip("ChannelsGroup without a number".into());
+        };
+        let field = |name| node.attribute(name).map(number);
+        let mut group = ChannelsGroup {
+            name: node.attribute("Name").unwrap_or_default().to_owned(),
+            level: field("Value").unwrap_or(0) as u8,
+            input: match (field("InputUniverse"), field("InputChannel")) {
+                (Some(universe), Some(channel)) if universe < u32::from(u16::MAX) => {
+                    Some(GroupInput { universe: universe as u16, channel })
+                }
+                _ => None,
+            },
+            channels: Vec::new(),
+        };
+        let mut count = 0;
+        for pair in numbers(text(node)).chunks(2) {
+            let &[fixture, channel] = pair else { continue };
+            let known = self.show.fixtures.get(&FixtureId(fixture));
+            if known.is_some_and(|known| (channel as usize) < self.show.channel_count(known)) {
+                group.channels.push((FixtureId(fixture), channel as u16));
+            } else {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            let name = group.name.clone();
+            self.skipped.push(Skipped::ChannelsGroup { name, count });
+        }
+        // QLC+ takes the last one of the same number, at the place of the first.
+        match self.show.channels_groups.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, known)) => *known = group,
+            None => self.show.channels_groups.push((id, group)),
+        }
+        self.parts.insert(node.id(), Part::ChannelsGroup(id));
     }
 
     fn read_fixture(

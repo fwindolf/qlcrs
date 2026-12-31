@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Audio, Axis, Blend, Bpm, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function,
-    FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
-    RunOrder, Scene, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo,
-    Timeline, TimelineItem, Timing, Track, Values,
+    Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture,
+    FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette,
+    PaletteId, PatternRef, RunOrder, Scene, Sequence, SequenceStep, Shape, Show, Speed,
+    SpeedSource, Spread, Tempo, Timeline, TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
@@ -404,9 +404,23 @@ fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
                     scene.palette_groups.push(id);
                 }
             }
+            "ChannelGroupsVal" => {
+                let ids = numbers(text(child));
+                let (groups, _) = ids.as_chunks::<2>();
+                scene
+                    .channels_groups
+                    .extend(groups.iter().map(|&[id, level]| (ChannelsGroupId(id), level as u8)));
+            }
+            // Written by old versions.
+            "ChannelGroups" => {
+                let ids = numbers(text(child)).into_iter();
+                scene.channels_groups.extend(ids.map(|id| (ChannelsGroupId(id), 0)));
+            }
             _ => {}
         }
     }
+    let is_known = |id| show.channels_groups.iter().any(|(known, _)| *known == id);
+    scene.channels_groups.retain(|(id, _)| is_known(*id));
     if scene.palettes.is_empty() {
         scene.palette_fixtures.clear();
         scene.palette_groups.clear();

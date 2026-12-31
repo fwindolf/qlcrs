@@ -97,7 +97,8 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Fixture(_)
         | Part::Stage
         | Part::Places(_)
-        | Part::Group(_) => Right::EditFixtures,
+        | Part::Group(_)
+        | Part::ChannelsGroup(_) => Right::EditFixtures,
         Part::Widget(_) => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };

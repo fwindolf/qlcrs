@@ -139,6 +139,11 @@ impl Writer<'_> {
     }
 
     fn scene(&self, element: &mut Element, scene: &Scene) {
+        if !scene.channels_groups.is_empty() {
+            let groups = scene.channels_groups.iter();
+            let groups: Vec<_> = groups.map(|(id, level)| format!("{},{level}", id.0)).collect();
+            element.field("ChannelGroupsVal", groups.join(","));
+        }
         // The palettes follow the order of the fixtures.
         let mut fixtures = scene.palette_fixtures.clone();
         fixtures.extend(scene.values.keys().filter(|id| !scene.palette_fixtures.contains(id)));

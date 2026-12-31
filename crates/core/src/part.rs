@@ -3,7 +3,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, DefKey, FixtureId, FunctionId, GroupId, PaletteId, WidgetId};
+use crate::{
+    ChannelsGroupId, Command, DefKey, FixtureId, FunctionId, GroupId, PaletteId, WidgetId,
+};
 
 /// What an edit can change as a whole. Two edits of different parts do not overwrite each other.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -16,6 +18,7 @@ pub enum Part {
     Places(FixtureId),
     Script(String),
     Group(GroupId),
+    ChannelsGroup(ChannelsGroupId),
     Palette(PaletteId),
     Function(FunctionId),
     Startup,
@@ -37,6 +40,7 @@ impl fmt::Display for Part {
             Self::Places(id) => write!(f, "the place of fixture {}", id.0),
             Self::Script(name) => write!(f, "script {name}"),
             Self::Group(id) => write!(f, "fixture group {}", id.0),
+            Self::ChannelsGroup(id) => write!(f, "channels group {}", id.0),
             Self::Palette(id) => write!(f, "palette {}", id.0),
             Self::Function(id) => write!(f, "function {}", id.0),
             Self::Startup => write!(f, "the startup function"),
@@ -63,6 +67,9 @@ impl Command {
             Self::PutPlaces(id, _) => Part::Places(*id),
             Self::PutScript(name, _) | Self::RemoveScript(name) => Part::Script(name.clone()),
             Self::PutGroup(id, _) | Self::RemoveGroup(id) => Part::Group(*id),
+            Self::PutChannelsGroup(id, _)
+            | Self::InsertChannelsGroup { id, .. }
+            | Self::RemoveChannelsGroup(id) => Part::ChannelsGroup(*id),
             Self::PutPalette(id, _) | Self::RemovePalette(id) => Part::Palette(*id),
             Self::PutFunction(id, _)
             | Self::RemoveFunction(id)
@@ -87,6 +94,9 @@ impl Command {
     pub(crate) fn uses_fixture(&self, id: FixtureId) -> bool {
         match self {
             Self::PutFunction(_, function) => function.uses(id),
+            Self::PutChannelsGroup(_, group) | Self::InsertChannelsGroup { group, .. } => {
+                group.uses(id)
+            }
             Self::PutWidget(_, widget) => widget.uses_fixture(id),
             Self::SetSceneChannel { fixture, .. } => *fixture == id,
             _ => false,

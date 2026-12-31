@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::channels_group;
 use crate::console::{PadLights, check_widget};
 use crate::{
-    Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Place,
-    Scene, Show, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    Beats, ChannelsGroup, ChannelsGroupId, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
+    Function, FunctionId, FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette,
+    PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView, UNIVERSE_SIZE, Universe,
+    Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -37,6 +39,17 @@ pub enum Command {
     RemoveScript(String),
     PutGroup(GroupId, FixtureGroup),
     RemoveGroup(GroupId),
+    /// Adds a group of channels as the last one, or replaces the one with the same ID.
+    PutChannelsGroup(ChannelsGroupId, ChannelsGroup),
+    /// The same, and moves it in front of another group. It becomes the last one if there is no such
+    /// group.
+    InsertChannelsGroup {
+        id: ChannelsGroupId,
+        group: ChannelsGroup,
+        before: Option<ChannelsGroupId>,
+    },
+    /// Also removes it from every scene. Their values stay.
+    RemoveChannelsGroup(ChannelsGroupId),
     PutPalette(PaletteId, Palette),
     RemovePalette(PaletteId),
     /// Adds a function or replaces the one with the same ID.
@@ -101,6 +114,7 @@ pub enum CommandError {
     ScriptInUse(String),
     UnknownGroup(GroupId),
     GroupInUse(GroupId),
+    UnknownChannelsGroup(ChannelsGroupId),
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
@@ -163,6 +177,9 @@ impl fmt::Display for CommandError {
             Self::ScriptInUse(name) => write!(f, "script {name} is still in use"),
             Self::UnknownGroup(id) => write!(f, "fixture group {} does not exist", id.0),
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
+            Self::UnknownChannelsGroup(id) => {
+                write!(f, "channels group {} does not exist", id.0)
+            }
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
@@ -274,6 +291,12 @@ impl Command {
                         group.heads.retain(|head| head.fixture != *id);
                     }
                 }
+                for (group_id, group) in &mut show.channels_groups {
+                    if group.uses(*id) {
+                        undo.push(Self::PutChannelsGroup(*group_id, group.clone()));
+                        group.channels.retain(|(fixture, _)| fixture != id);
+                    }
+                }
                 for (function_id, function) in &mut show.functions {
                     if function.uses(*id) {
                         undo.push(Self::PutFunction(*function_id, function.clone()));
@@ -363,6 +386,11 @@ impl Command {
                 }
                 let old = show.groups.remove(id).ok_or(CommandError::UnknownGroup(*id))?;
                 Ok(vec![Self::PutGroup(*id, old)])
+            }
+            Self::PutChannelsGroup(id, group) => channels_group::put(show, *id, group),
+            Self::RemoveChannelsGroup(id) => channels_group::remove(show, *id),
+            Self::InsertChannelsGroup { id, group, before } => {
+                channels_group::insert(show, *id, group, *before)
             }
             Self::PutPalette(id, palette) => {
                 Ok(vec![match show.palettes.insert(*id, palette.clone()) {
@@ -544,12 +572,13 @@ fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// The functions and sliders that use a fixture must find their channels.
+/// The functions, groups and sliders that use a fixture must find their channels.
 fn check_uses(show: &Show, id: FixtureId, channels: u16) -> Result<(), CommandError> {
     for function in show.functions.values() {
         check_values(id, channels, function)?;
     }
-    let mut used = show.console.values().flat_map(Widget::channels);
+    let groups = show.channels_groups.iter().flat_map(|(_, group)| &group.channels);
+    let mut used = show.console.values().flat_map(Widget::channels).chain(groups);
     match used.find(|(fixture, channel)| *fixture == id && *channel >= channels) {
         Some(&(fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
         None => Ok(()),
@@ -614,6 +643,10 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
         }
         if let Some(&id) = scene.palette_groups.iter().find(|id| !show.groups.contains_key(id)) {
             return Err(CommandError::UnknownGroup(id));
+        }
+        let groups = |id| show.channels_groups.iter().any(|(known, _)| *known == id);
+        if let Some(&(id, _)) = scene.channels_groups.iter().find(|(id, _)| !groups(*id)) {
+            return Err(CommandError::UnknownChannelsGroup(id));
         }
         if let Some(&id) = scene.palettes.iter().find(|id| !show.palettes.contains_key(id)) {
             return Err(CommandError::UnknownPalette(id));

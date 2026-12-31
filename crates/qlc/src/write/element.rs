@@ -2,7 +2,7 @@ use std::fmt::{self, Write};
 
 use std::collections::HashMap;
 
-use qlcrs_core::{FixtureId, FunctionId, GroupId, PaletteId, WidgetId};
+use qlcrs_core::{ChannelsGroupId, FixtureId, FunctionId, GroupId, PaletteId, WidgetId};
 use roxmltree::{Node, NodeId};
 
 /// What an element of the original file is in the show.
@@ -11,6 +11,7 @@ pub(crate) enum Part {
     Universe(u16),
     Fixture(FixtureId),
     Group(GroupId),
+    ChannelsGroup(ChannelsGroupId),
     Palette(PaletteId),
     Function(FunctionId),
     Widget(WidgetId),

@@ -15,8 +15,8 @@ use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
 use qlcrs_core::{
-    BeatSource, Beats, Fixture, FixtureId, FunctionId, GroupId, Merge, PaletteId, Patch, Show,
-    UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, ChannelsGroup, ChannelsGroupId, Fixture, FixtureId, FunctionId, GroupId,
+    Merge, PaletteId, Patch, Show, UNIVERSE_SIZE, Universe,
 };
 
 use crate::xml::number;
@@ -129,6 +129,7 @@ impl Original {
         update(engine, "FixtureGroup", ENGINE, groups, id, |new, id, item| {
             writer(new).group(id, item)
         });
+        write_channels_groups(engine, before, after);
         let id = |part| if let Part::Palette(id) = part { Some(id) } else { None };
         let palettes = (&self.show.palettes, &show.palettes);
         update(engine, "Palette", ENGINE, palettes, id, |new, id, item| {
@@ -220,6 +221,13 @@ impl Original {
         compare!(groups, GroupId, group, "fixture group");
         compare!(palettes, PaletteId, palette, "palette");
         compare!(functions, FunctionId, function, "function");
+        let groups = |writer: &Writer| -> Vec<Element> {
+            let groups = writer.show.channels_groups.iter();
+            groups.map(|(id, group)| writer.channels_group(*id, group)).collect()
+        };
+        if groups(wanted) != groups(found) {
+            names.push("channels groups".into());
+        }
         for (id, universe) in &show.universes {
             if again.universes.get(id) != Some(universe) {
                 names.push(format!("universe {}", universe.name));
@@ -479,6 +487,24 @@ impl Writer<'_> {
         element
     }
 
+    fn channels_group(
+        &self,
+        ChannelsGroupId(id): ChannelsGroupId,
+        group: &ChannelsGroup,
+    ) -> Element {
+        let mut element = Element::new("ChannelsGroup")
+            .with("ID", id)
+            .with("Name", &group.name)
+            .with("Value", group.level);
+        if let Some(input) = group.input {
+            element.set("InputUniverse", input.universe);
+            element.set("InputChannel", input.channel);
+        }
+        let channels = group.channels.iter();
+        let channels = channels.map(|(id, channel)| format!("{},{channel}", self.ids.fixture(*id)));
+        element.containing(channels.collect::<Vec<_>>().join(","))
+    }
+
     /// The names of a type that QLCrs has no definition for. `model` is the manufacturer and the
     /// model in one.
     fn unknown_type(&self, model: &str, channels: usize) -> Option<(&str, &str, &str)> {
@@ -492,6 +518,39 @@ impl Writer<'_> {
             is_same.then_some(names)
         })
     }
+}
+
+/// Their order in the file is the order that QLC+ shows them in.
+fn write_channels_groups(engine: &mut Element, before: &Writer, after: &Writer) {
+    let (old, new) = (&before.show.channels_groups, &after.show.channels_groups);
+    if old == new {
+        return;
+    }
+    let mut known = BTreeMap::new();
+    let mut place = None;
+    let children = std::mem::take(&mut engine.children);
+    for child in children {
+        if let Some(Part::ChannelsGroup(id)) = child.part {
+            place.get_or_insert(engine.children.len());
+            known.insert(id, child);
+        } else {
+            engine.children.push(child);
+        }
+    }
+    let groups = new.iter().map(|(id, group)| {
+        let element = after.channels_group(*id, group);
+        let original = known.remove(id).zip(old.iter().find(|(old, _)| old == id));
+        match original {
+            Some((mut original, (_, old))) => {
+                merge(&mut original, &before.channels_group(*id, old), &element);
+                original
+            }
+            None => element,
+        }
+    });
+    let groups: Vec<_> = groups.collect();
+    let at = place.unwrap_or_else(|| engine.place_for("ChannelsGroup", ENGINE));
+    engine.children.splice(at..at, groups);
 }
 
 fn write_beats(beats: Beats) -> Element {

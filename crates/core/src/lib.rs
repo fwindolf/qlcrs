@@ -3,6 +3,7 @@
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
 mod beat;
+mod channels_group;
 mod command;
 mod console;
 mod cue;
@@ -26,6 +27,7 @@ mod stage;
 mod timeline;
 
 pub use beat::{BeatSource, Beats, Bpm};
+pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
 pub use command::{Command, CommandError};
 pub use console::{
     Area, Button, ButtonAction, ClickAndGo, Console, Control, CueList, DialFunction, DialPart,

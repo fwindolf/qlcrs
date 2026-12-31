@@ -4,8 +4,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix,
-    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline, Universe, WidgetId,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, Efx, FixtureDef, FixtureGroup,
+    GroupId, InputProfile, Matrix, Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline,
+    Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -134,6 +135,15 @@ pub struct Scene {
     pub palette_fixtures: Vec<FixtureId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette_groups: Vec<GroupId>,
+    /// Those that the scene editor has a fader for, and where it stands. The values are what plays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels_groups: Vec<(ChannelsGroupId, u8)>,
+}
+
+impl Scene {
+    pub(crate) fn has_channels_group(&self, id: ChannelsGroupId) -> bool {
+        self.channels_groups.iter().any(|(known, _)| *known == id)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +317,9 @@ pub struct Show {
     pub groups: BTreeMap<GroupId, FixtureGroup>,
     #[serde(default)]
     pub palettes: BTreeMap<PaletteId, Palette>,
+    /// In the order that the user gave them.
+    #[serde(default)]
+    pub channels_groups: Vec<(ChannelsGroupId, ChannelsGroup)>,
     pub functions: BTreeMap<FunctionId, Function>,
     /// Starts by itself when somebody starts to operate the show.
     #[serde(default)]

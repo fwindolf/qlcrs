@@ -281,6 +281,10 @@ fn edit(show: &mut Show, with_all: bool) {
             FunctionKind::Audio(_) => {}
         }
     }
+    for (_, group) in &mut show.channels_groups {
+        group.name.push_str(" edited");
+    }
+    show.channels_groups.reverse();
     let is_edited = |widget: &&mut Widget| {
         with_all
             || !matches!(

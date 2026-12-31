@@ -452,6 +452,10 @@ fn new_ids_are_only_given_once() {
     anna.edit(vec![Command::PutFunction(FunctionId(last + 10), scene)]).unwrap();
     assert_eq!(new(&mut bot, IdKind::Function, 1), last + 11);
 
+    let group = Command::PutChannelsGroup(ChannelsGroupId(5), ChannelsGroup::default());
+    anna.edit(vec![group]).unwrap();
+    assert_eq!(new(&mut bot, IdKind::ChannelsGroup, 1), 6);
+
     // Somebody takes a number without asking.
     let id = FunctionId(last + 11);
     let put = |peer: &mut Peer, name: &str| {

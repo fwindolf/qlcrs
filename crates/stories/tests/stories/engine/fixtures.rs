@@ -23,6 +23,9 @@ pub fn tests() -> Vec<Test> {
         rename_fixture_group,
         fixture_group_size,
         arrange_heads,
+        add_channel_group,
+        order_channel_groups,
+        delete_channel_group,
     ]
 }
 
@@ -198,4 +201,51 @@ fn arrange_heads() {
     stage.stop(IT);
     stage.play(0, 1);
     assert_eq!(first_column(&mut stage), (0, 255), "they changed places");
+}
+
+const REDS: ChannelsGroupId = ChannelsGroupId(1);
+const HEADS: ChannelsGroupId = ChannelsGroupId(2);
+
+fn put_channels(id: ChannelsGroupId, name: &str, channels: &[(FixtureId, u16)]) -> Command {
+    let group =
+        ChannelsGroup { name: name.into(), channels: channels.into(), ..ChannelsGroup::default() };
+    Command::PutChannelsGroup(id, group)
+}
+
+fn with_channel_groups() -> Stage {
+    let mut stage = Stage::new();
+    stage.edit(vec![put_channels(REDS, "Reds", &[(PAR, 1), (PAR_2, 1)])]);
+    stage.edit(vec![put_channels(HEADS, "Heads", &[(HEAD, 0), (HEAD_2, 0)])]);
+    stage
+}
+
+fn channel_group_names(stage: &Stage) -> Vec<String> {
+    let groups = stage.engine.show().channels_groups.iter();
+    groups.map(|(_, group)| group.name.clone()).collect()
+}
+
+fn add_channel_group() {
+    let mut stage = with_channel_groups();
+    assert_eq!(channel_group_names(&stage), ["Reds", "Heads"]);
+    let error = stage.refuses(put_channels(REDS, "Reds", &[(PAR, 99)]));
+    assert_eq!(error, CommandError::UnknownChannel { fixture: PAR, channel: 99 });
+    stage.edit(vec![Command::RemoveFixture(PAR)]);
+    assert_eq!(stage.engine.show().channels_groups[0].1.channels, [(PAR_2, 1)]);
+    stage.edit(vec![put_channels(REDS, "Changed", &[(PAR_2, 2)])]);
+    assert_eq!(channel_group_names(&stage), ["Changed", "Heads"], "it keeps its place");
+}
+
+fn order_channel_groups() {
+    let mut stage = with_channel_groups();
+    let (_, group) = stage.engine.show().channels_groups[1].clone();
+    let before = Some(REDS);
+    stage.edit(vec![Command::InsertChannelsGroup { id: HEADS, group, before }]);
+    assert_eq!(channel_group_names(&stage), ["Heads", "Reds"]);
+}
+
+fn delete_channel_group() {
+    let mut stage = with_channel_groups();
+    stage.edit(vec![Command::RemoveChannelsGroup(REDS)]);
+    assert_eq!(channel_group_names(&stage), ["Heads"]);
+    assert_eq!(stage.engine.show().fixtures.len(), 4);
 }

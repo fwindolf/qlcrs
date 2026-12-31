@@ -295,6 +295,9 @@ fn names_what_the_file_cannot_hold() {
     let bpm = Bpm::whole(97).unwrap();
     import.show.beats = Beats { source: BeatSource::Off, bpm };
     assert_eq!(differences(&import), ["function Loop", "tempo"]);
+    let group = ChannelsGroup { name: "\u{1}".into(), ..ChannelsGroup::default() };
+    import.show.channels_groups.push((ChannelsGroupId(0), group));
+    assert_eq!(differences(&import), ["function Loop", "channels groups", "tempo"]);
 }
 
 #[test]
@@ -507,6 +510,8 @@ fn nothing_new_takes_the_number_of_something_missing() {
     let show = &mut import.show;
     let dimmers = Fixture { address: 100, ..show.fixtures[&FixtureId(0)].clone() };
     show.fixtures.insert(FixtureId(9), dimmers);
+    let group = ChannelsGroup { channels: vec![(FixtureId(9), 1)], ..ChannelsGroup::default() };
+    show.channels_groups.push((ChannelsGroupId(1), group));
     let look = Function { name: "New".into(), ..show.functions[&FunctionId(1)].clone() };
     show.functions.insert(FunctionId(7), look);
     let file = import.original.write(&import.show);
@@ -515,6 +520,8 @@ fn nothing_new_takes_the_number_of_something_missing() {
     assert_eq!(read.changed, [""; 0]);
     assert!(read.is_renumbered);
     assert_eq!((read.show.fixtures.len(), read.show.startup), (2, None));
+    let added = *read.show.fixtures.keys().last().unwrap();
+    assert_eq!(read.show.channels_groups[0].1.channels, [(added, 1)]);
     let FunctionKind::Scene(scene) = &read.show.functions[&FunctionId(1)].kind else {
         panic!("not a scene")
     };
@@ -563,4 +570,74 @@ fn a_fixture_without_values_stays_in_its_scene() {
     assert_eq!(values(&import.show), empty);
     import.show.functions.get_mut(&FunctionId(2)).unwrap().name = "Changed".into();
     assert_eq!(values(&open(&import.original.write(&import.show)).show), empty);
+}
+
+const CHANNELS_GROUPS: &str = "\
+    <ChannelsGroup ID=\"4\" Name=\"Both\" Value=\"100\" InputUniverse=\"1\" InputChannel=\"20\">0,0,0,1</ChannelsGroup>\
+    <ChannelsGroup ID=\"0\" Name=\"Gone\" Value=\"0\">0,1,9,3</ChannelsGroup>\
+    <ChannelsGroup ID=\"7\" Name=\"Empty\" Value=\"0\"/>";
+
+#[test]
+fn channels_groups_keep_their_order_and_change_alone() {
+    let project = project(&format!("{DIMMERS}{CHANNELS_GROUPS}"), "");
+    let mut import = open(&project);
+    let (both, gone, empty) = (ChannelsGroupId(4), ChannelsGroupId(0), ChannelsGroupId(7));
+    let group = ChannelsGroup {
+        name: "Both".into(),
+        channels: vec![(FixtureId(0), 0), (FixtureId(0), 1)],
+        level: 100,
+        input: Some(GroupInput { universe: 1, channel: 20 }),
+    };
+    assert_eq!(import.show.channels_groups[0], (both, group));
+    assert_eq!(import.show.channels_groups[1].1.channels, [(FixtureId(0), 1)]);
+    let skipped = Skipped::ChannelsGroup { name: "Gone".into(), count: 1 };
+    assert_eq!(import.skipped, [skipped]);
+    assert_eq!(outline(&import.original.write(&import.show)), outline(&project));
+
+    import.show.channels_groups.rotate_left(1);
+    import.show.channels_groups[2].1.name = "New".into();
+    import.show.channels_groups[2].1.input = None;
+    import.show.channels_groups[1].1.input = Some(GroupInput { universe: 2, channel: 131 });
+    let new = ChannelsGroup { level: 7, ..import.show.channels_groups[1].1.clone() };
+    import.show.channels_groups.push((ChannelsGroupId(8), new));
+    let file = import.original.write(&import.show);
+    let again = open(&file).show;
+    assert_eq!(again.channels_groups, import.show.channels_groups);
+    assert_eq!(
+        again.channels_groups.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [gone, empty, both, ChannelsGroupId(8)]
+    );
+    assert!(file.contains(">0,1,9,3<"), "what was not edited stays: {file}");
+}
+
+#[test]
+fn of_channels_groups_with_one_number_the_last_counts() {
+    let twice = "<ChannelsGroup ID=\"4\" Name=\"First\"/><ChannelsGroup ID=\"5\" Name=\"Other\"/>\
+        <ChannelsGroup ID=\"4\" Name=\"Last\"/>";
+    let mut import = open(&project(twice, ""));
+    let names = |show: &Show| -> Vec<String> {
+        show.channels_groups.iter().map(|(_, group)| group.name.clone()).collect()
+    };
+    assert_eq!(names(&import.show), ["Last", "Other"]);
+    import.show.channels_groups.remove(0);
+    assert_eq!(names(&open(&import.original.write(&import.show)).show), ["Other"]);
+}
+
+#[test]
+fn scenes_keep_their_channels_groups() {
+    let scenes = "<Function ID=\"1\" Type=\"Scene\" Name=\"\"><ChannelGroupsVal>7,200,9,1,4,0</ChannelGroupsVal></Function>\
+        <Function ID=\"2\" Type=\"Scene\" Name=\"\"><ChannelGroups>4,7</ChannelGroups></Function>";
+    let mut import = open(&project(&format!("{DIMMERS}{CHANNELS_GROUPS}{scenes}"), ""));
+    let groups =
+        |show: &Show, id| show.functions[&FunctionId(id)].scene().unwrap().channels_groups.clone();
+    let (both, empty) = (ChannelsGroupId(4), ChannelsGroupId(7));
+    assert_eq!(groups(&import.show, 1), [(empty, 200), (both, 0)], "9 does not exist");
+    assert_eq!(groups(&import.show, 2), [(both, 0), (empty, 0)]);
+    for id in [1, 2] {
+        let function = import.show.functions.get_mut(&FunctionId(id)).unwrap();
+        let FunctionKind::Scene(scene) = &mut function.kind else { panic!("not a scene") };
+        scene.channels_groups = vec![(empty, 5)];
+    }
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.functions, import.show.functions);
 }

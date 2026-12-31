@@ -7,6 +7,16 @@ use qlcrs_core::*;
 
 const SCENE: FunctionId = FunctionId(1);
 
+fn channels_group(id: u32, channels: &[(FixtureId, u16)]) -> Command {
+    let group = ChannelsGroup { channels: channels.into(), ..ChannelsGroup::default() };
+    Command::PutChannelsGroup(ChannelsGroupId(id), group)
+}
+
+fn with_channels_groups(ids: &[u32]) -> Function {
+    let channels_groups = ids.iter().map(|id| (ChannelsGroupId(*id), 9)).collect();
+    function(FunctionKind::Scene(Scene { channels_groups, ..Scene::default() }))
+}
+
 #[test]
 fn every_edit_can_be_undone_and_repeated() {
     let mut history = rig();
@@ -34,6 +44,15 @@ fn every_edit_can_be_undone_and_repeated() {
             vec![Place { position: [1.0, 2.0, 3.0], ..Place::default() }],
         )],
         vec![Command::SetStagePlan(StagePlan::default())],
+        vec![channels_group(1, &[(PAR, 0)]), channels_group(2, &[(PAR_2, 0), (PAR, 1)])],
+        vec![channels_group(3, &[]), channels_group(1, &[(PAR, 2)])],
+        vec![Command::PutFunction(SCENE, with_channels_groups(&[1, 3]))],
+        vec![Command::InsertChannelsGroup {
+            id: ChannelsGroupId(3),
+            group: ChannelsGroup::default(),
+            before: Some(ChannelsGroupId(1)),
+        }],
+        vec![Command::RemoveChannelsGroup(ChannelsGroupId(1))],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
         vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveFunction(SCENE)],
     ];
@@ -208,4 +227,47 @@ fn an_edit_that_later_ones_need_is_not_undone_alone() {
     assert_eq!(history.undo_alone(added), built_on(Part::Profile(profile.name())));
     assert_eq!(history.undo_alone(changed), built_on(Part::Fixture(PAR)));
     history.undo_alone(moved).unwrap();
+}
+
+#[test]
+fn deleted_channels_groups_come_back_one_by_one() {
+    let mut history = rig();
+    let add = (1..=3).map(|id| channels_group(id, &[])).collect();
+    history.apply("test", "Add", add).unwrap();
+    let ids = |history: &History| -> Vec<u32> {
+        history.show().channels_groups.iter().map(|(id, _)| id.0).collect()
+    };
+    for id in [1, 2] {
+        let remove = Command::RemoveChannelsGroup(ChannelsGroupId(id));
+        history.apply("test", "Delete", vec![remove]).unwrap();
+    }
+    let deleted = history.done().iter().filter(|revision| revision.label == "Delete");
+    let deleted: Vec<_> = deleted.map(|revision| revision.id).collect();
+    let undo = history.undo_alone(deleted[0]).unwrap();
+    history.apply("test", "Undo", undo).unwrap();
+    // The one it was in front of is gone.
+    assert_eq!(ids(&history), [3, 1]);
+    let undo = history.undo_alone(deleted[1]).unwrap();
+    history.apply("test", "Undo", undo).unwrap();
+    assert_eq!(ids(&history), [2, 3, 1]);
+}
+
+#[test]
+fn a_channels_group_keeps_its_channels() {
+    let mut history = rig();
+    let narrow = Fixture { mode: "1ch".into(), ..fixture(100) };
+    let moved = vec![Command::PutFixture(PAR, fixture(100))];
+    history.apply("test", "Move", moved).unwrap();
+    let moved = history.done()[history.done().len() - 1].id;
+    history.apply("test", "Add", vec![channels_group(1, &[(PAR, 2)])]).unwrap();
+    history.undo_alone(moved).unwrap();
+    let missing = CommandError::UnknownChannel { fixture: PAR, channel: 2 };
+    let mut refuse = |command| history.apply("test", "Edit", vec![command]).unwrap_err();
+    assert_eq!(refuse(Command::PutFixture(PAR, narrow)), missing);
+    let mut short = par();
+    short.modes[0].channels.pop();
+    assert_eq!(refuse(Command::PutDefinition(Arc::new(short))), missing);
+    let unknown = CommandError::UnknownChannelsGroup(ChannelsGroupId(5));
+    assert_eq!(refuse(Command::PutFunction(SCENE, with_channels_groups(&[5]))), unknown);
+    assert_eq!(refuse(Command::RemoveChannelsGroup(ChannelsGroupId(5))), unknown);
 }

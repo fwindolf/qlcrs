@@ -20,6 +20,7 @@ fn key_of(name: &str) -> Option<&'static str> {
 fn older_names(name: &str) -> &'static [&'static str] {
     match name {
         "Color" => &["MonoColor", "EndColor"],
+        "ChannelGroupsVal" => &["ChannelGroups"],
         "ControlMode" => &["DimmerControl"],
         "FixtureVal" => &["Value"],
         _ => &[],

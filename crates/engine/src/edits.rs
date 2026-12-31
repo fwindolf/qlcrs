@@ -79,6 +79,7 @@ impl Ids {
             IdKind::Fixture => show.fixtures.keys().last().map(|id| id.0),
             IdKind::Function => show.functions.keys().last().map(|id| id.0),
             IdKind::Group => show.groups.keys().last().map(|id| id.0),
+            IdKind::ChannelsGroup => show.channels_groups.iter().map(|(id, _)| id.0).max(),
             IdKind::Palette => show.palettes.keys().last().map(|id| id.0),
             IdKind::Widget => show.console.keys().last().map(|id| id.0),
         };
@@ -118,6 +119,9 @@ fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
         Command::PutFixture(id, _) => Some((IdKind::Fixture, id.0)),
         Command::PutFunction(id, _) => Some((IdKind::Function, id.0)),
         Command::PutGroup(id, _) => Some((IdKind::Group, id.0)),
+        Command::PutChannelsGroup(id, _) | Command::InsertChannelsGroup { id, .. } => {
+            Some((IdKind::ChannelsGroup, id.0))
+        }
         Command::PutPalette(id, _) => Some((IdKind::Palette, id.0)),
         Command::PutWidget(id, _) => Some((IdKind::Widget, id.0)),
         _ => None,
