@@ -57,6 +57,7 @@ pub enum WidgetKind {
     Button(Button),
     Slider(Slider),
     SpeedDial(SpeedDial),
+    CueList(CueList),
     /// Only shows its caption.
     Label,
 }
@@ -279,6 +280,55 @@ pub enum DialPart {
     Apply,
 }
 
+/// Plays the steps of a chaser as cues, one after the other or by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CueList {
+    /// A chaser or sequence.
+    pub function: Option<FunctionId>,
+    pub buttons: PlayButtons,
+    pub skip: SkipWhenStopped,
+    pub side_fader: SideFader,
+    pub play: Trigger,
+    pub stop: Trigger,
+    pub next: Trigger,
+    pub previous: Trigger,
+    /// Only its control counts.
+    pub fader: Trigger,
+}
+
+/// What the two buttons of a cue list do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayButtons {
+    /// Play and pause, and stop.
+    #[default]
+    PlayPause,
+    /// Play and stop, and pause.
+    PlayStop,
+}
+
+/// What the next and the previous button of a cue list do while it does not run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkipWhenStopped {
+    /// Next starts with the first cue, and previous with the last one.
+    #[default]
+    PlayFirst,
+    /// Starts with the cue after or before the selected one.
+    PlayNext,
+    /// Selects the cue after or before the selected one.
+    Select,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SideFader {
+    #[default]
+    None,
+    /// Fades from the current cue to the next one.
+    Crossfade,
+    /// Each position belongs to a cue. The first one is at the top.
+    Steps,
+}
+
 /// What the button above a level slider offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickAndGo {
@@ -312,6 +362,7 @@ impl Widget {
             WidgetKind::Slider(Slider {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function,
+            WidgetKind::CueList(list) => list.function,
             _ => None,
         }
     }
@@ -343,6 +394,7 @@ impl Widget {
             WidgetKind::Slider(Slider {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function = None,
+            WidgetKind::CueList(list) => list.function = None,
             _ => {}
         }
     }

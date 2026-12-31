@@ -2,7 +2,9 @@
 // reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
+//  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
 //  | dial:ID:tap|double|halve|reset|apply|time:MS|preset:INDEX@TICK | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
+#include <algorithm>
 #include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
@@ -18,6 +20,7 @@
 #include "mastertimer.h"
 #include "universe.h"
 #include "chaser.h"
+#include "collection.h"
 #include "chaserrunner.h"
 #include "qlcinputsource.h"
 #undef private
@@ -33,11 +36,13 @@
 #ifdef CONSOLE
 #include <QApplication>
 #include <QTimer>
+#include <QTreeWidget>
 #define private public
 #define protected public
 #include "virtualconsole.h"
 #include "vcbutton.h"
 #include "vcframe.h"
+#include "vccuelist.h"
 #include "vclabel.h"
 #include "vcslider.h"
 #include "vcspeeddial.h"
@@ -48,6 +53,8 @@
 
 static int g_tick = -1;
 static bool g_silent = false;
+// Chasers that a cue list sends to a step.
+static QSet<quint32> g_cued;
 // Takes the place of the one in QLC+'s engine, which would need a device.
 bool InputOutputMap::sendFeedBack(quint32 universe, quint32 channel, uchar value, const QVariant& params)
 {
@@ -64,6 +71,10 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         for (VCSpeedDial* dial : console.findChildren<VCSpeedDial*>())
             if (dial->m_currentFactor > 0) dial->m_factoredValue = dial->m_dial->value() * dial->m_currentFactor;
             else dial->m_factoredValue = dial->m_dial->value() / -dial->m_currentFactor;
+        for (VCCueList* cues : console.findChildren<VCCueList*>())
+            for (const auto& source : cues->m_inputs)
+                if (cues->acceptsInput() && source && source->universe() == universe && (source->channel() & 0xffff) == channel)
+                    g_cued.insert(cues->chaserID());
         emit map->inputValueChanged(universe, channel, uchar(c[3].toUInt()));
         // QLC+ ignores the value that a slider had before. QLCrs takes it.
         for (VCSlider* slider : console.findChildren<VCSlider*>())
@@ -124,6 +135,24 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         // Otherwise the lights of the presets would wait for a timer.
         dial->m_updateTimer->stop();
         dial->slotUpdate();
+    }
+    else if (auto* cues = qobject_cast<VCCueList*>(widget))
+    {
+        Chaser* chaser = cues->chaser();
+        // At the tick after its last step, a chaser would ignore that it is started. QLCrs starts it.
+        if (chaser && chaser->isRunning() && chaser->stopped())
+        {
+            chaser->postRun(chaser->doc()->masterTimer(), map->universes());
+            chaser->doc()->masterTimer()->m_functionList.removeAll(chaser);
+        }
+        g_cued.insert(cues->chaserID());
+        if (c[2] == "play" && c.size() > 3) cues->playCueAtIndex(c[3].toInt());
+        else if (c[2] == "play") cues->slotPlayback();
+        else if (c[2] == "stop") cues->slotStop();
+        else if (c[2] == "next") cues->slotNextCue();
+        else if (c[2] == "previous") cues->slotPreviousCue();
+        else if (c[2] == "select") cues->m_tree->setCurrentItem(cues->m_tree->topLevelItem(c[3].toInt()));
+        else if (cues->sideFaderMode() != VCCueList::None) cues->m_sideFader->setValue(c[3].toInt());
     }
     else if (auto* slider = qobject_cast<VCSlider*>(widget))
     {
@@ -208,12 +237,15 @@ int main(int argc, char** argv)
     for (VCWidget* widget : console.findChildren<VCWidget*>())
         if (!qobject_cast<VCFrame*>(widget) && !qobject_cast<VCButton*>(widget) &&
             !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCSpeedDial*>(widget) &&
-            !qobject_cast<VCLabel*>(widget))
+            !qobject_cast<VCCueList*>(widget) && !qobject_cast<VCLabel*>(widget))
         {
             console.m_widgetsMap.remove(console.m_widgetsMap.key(widget));
             for (VCFrame* frame : console.findChildren<VCFrame*>()) frame->m_pagesMap.remove(widget);
             delete widget;
         }
+    // Until its timer fires, a cue list ignores the steps of its chaser.
+    for (VCCueList* cues : console.findChildren<VCCueList*>())
+        if (cues->m_updateTimer->isActive()) { cues->m_updateTimer->stop(); cues->slotUpdateStepList(); }
     // QLCrs does not start functions with the show yet.
     doc.setStartupFunction(Function::invalidId());
     for (VCWidget* widget : console.findChildren<VCWidget*>())
@@ -268,16 +300,106 @@ int main(int argc, char** argv)
         // again. QLCrs treats all starts the same.
         for (Function* fn : doc.functions())
         {
+            // What was paused when it is stopped would never fade out. In QLCrs, it does.
+            if (fn->type() == Function::SceneType && fn->stopped() && fn->isPaused()) fn->setPause(false);
             auto* chaser = qobject_cast<Chaser*>(fn);
             if (!chaser) continue;
+            const auto hold = [&](bool on) {
+                for (const ChaserStep& step : chaser->steps())
+                    for (Universe* u : universes)
+                        for (auto& fader : u->m_faders)
+                            if (fader->m_fadeOut && fader->parentFunctionID() == step.fid) fader->setPaused(on);
+            };
+            const auto goOn = [&] {
+                // A chaser inside would only let its steps go on in the next tick, but it stops now.
+                for (ChaserRunnerStep* step : chaser->m_runner->m_runnerSteps)
+                    if (auto* inner = qobject_cast<Chaser*>(step->m_function); inner && inner->m_runner)
+                        inner->m_runner->setPause(false, universes);
+            };
+            if (chaser->stopped() && chaser->isPaused()) { hold(false); if (chaser->m_runner) goOn(); }
+            ChaserAction& startup = chaser->m_startupAction;
+            if (startup.m_action == ChaserPauseRequest && chaser->m_runner)
+            {
+                // A pause gives the next steps the level that the first one had. QLCrs does not.
+                ChaserAction& pending = chaser->m_runner->m_pendingAction;
+                startup.m_masterIntensity = pending.m_masterIntensity;
+                startup.m_stepIntensity = pending.m_stepIntensity;
+                // It also only holds the step before, not the others that still fade out.
+                hold(startup.m_fadeMode);
+                // QLC+ loses the cue that was chosen during the pause. QLCrs goes on with it.
+                if (!chaser->isPaused() && pending.m_action == ChaserSetStepIndex)
+                {
+                    startup.m_action = ChaserNoAction;
+                    chaser->m_runner->setPause(false, universes);
+                    goOn();
+                }
+            }
+            // A chaser that something else starts would get the level of the side fader.
+            if (!chaser->m_runner && startup.m_action == ChaserNoAction)
+            {
+                startup.m_masterIntensity = chaser->getAttributeValue(Function::Intensity);
+                startup.m_stepIntensity = 1;
+            }
             ChaserAction& action = chaser->m_runner ? chaser->m_runner->m_pendingAction : chaser->m_startupAction;
-            if (action.m_action != ChaserSetStepIndex) continue;
+            if (action.m_action != ChaserSetStepIndex) { g_cued.remove(chaser->id()); continue; }
+            if (g_cued.contains(chaser->id())) continue;
             action.m_action = ChaserNoAction;
             action.m_masterIntensity = chaser->getAttributeValue(Function::Intensity);
+            action.m_stepIntensity = 1;
         }
 #endif
         g_ns += 20000000LL;
+#ifdef CONSOLE
+        // A new speed makes a cue list forget which cue is selected. In QLCrs, it does not.
+        for (VCCueList* cues : console.findChildren<VCCueList*>())
+            if (cues->m_updateTimer->isActive())
+            {
+                const int selected = cues->m_tree->indexOfTopLevelItem(cues->m_tree->currentItem());
+                cues->m_updateTimer->stop();
+                cues->slotUpdateStepList();
+                if (selected >= 0) cues->m_tree->setCurrentItem(cues->m_tree->topLevelItem(selected));
+            }
+#endif
         timer->timerTick();
+        // A function that a chaser starts twice in a row loses the level of its chaser. In QLCrs, it keeps it.
+        // All of them are found first, because QLC+ gives the same ids out again.
+        QList<QPair<Chaser*, ChaserRunnerStep*>> lost;
+        for (Function* fn : timer->m_functionList)
+        {
+            auto* chaser = qobject_cast<Chaser*>(fn);
+            if (!chaser || !chaser->m_runner) continue;
+            for (ChaserRunnerStep* step : chaser->m_runner->m_runnerSteps)
+                if (step->m_function && step->m_function->isRunning() &&
+                    !step->m_function->m_overrideMap.contains(step->m_intensityOverrideId))
+                    lost.append({chaser, step});
+        }
+        // If several chasers play one function, the level of the step that started last counts.
+        std::stable_sort(lost.begin(), lost.end(),
+                         [](const auto& a, const auto& b) { return a.second->m_elapsed > b.second->m_elapsed; });
+        for (const auto& [chaser, step] : lost)
+        {
+            const qreal level = chaser->getAttributeValue(Function::Intensity);
+            // A crossfader can hold the step below that.
+            const qreal part = chaser->m_runner->m_pendingAction.m_stepIntensity;
+            auto* scene = qobject_cast<Scene*>(step->m_function);
+            step->m_intensityOverrideId =
+                step->m_function->requestAttributeOverride(Function::Intensity, scene ? part : level * part);
+            if (scene) step->m_pIntensityOverrideId = scene->requestAttributeOverride(Scene::ParentIntensity, level);
+        }
+        // The same goes for what a collection plays.
+        for (Function* fn : timer->m_functionList)
+        {
+            auto* collection = qobject_cast<Collection*>(fn);
+            if (!collection) continue;
+            for (int i = 0; i < collection->m_intensityOverrideIds.count(); i++)
+            {
+                Function* played = doc.function(collection->m_functions.at(i));
+                int& id = collection->m_intensityOverrideIds[i];
+                if (played && played->isRunning() && !played->m_overrideMap.contains(id))
+                    id = played->requestAttributeOverride(
+                        Function::Intensity, collection->getAttributeValue(Function::Intensity));
+            }
+        }
         // QLC+ keeps the level of a sequence on its scene after the sequence has ended, so the scene
         // stays dimmed when something else starts it. QLCrs does not copy that.
         QSet<quint32> held;

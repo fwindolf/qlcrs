@@ -114,6 +114,7 @@ impl Found {
                 playback.act(LiveAction::Start(id));
             }
         }
+        playback.restore_cues(&self.desk);
     }
 }
 

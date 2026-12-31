@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Button, ButtonAction, Control, DeskAction, DeskLight, DialAction, DialFunction, FOREVER, Frame,
-    Function, FunctionId, FunctionKind, Show, Signal, Slider, SliderDrives, Trigger, Widget,
-    WidgetId, WidgetKind,
+    Button, ButtonAction, Chaser, Control, CueAction, CueList, DeskAction, DeskLight, DialAction,
+    DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, PlayButtons, RunOrder, Show,
+    SideFader, Signal, Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
 };
 
 use crate::{Error, Step, Timed, any, is_comparable};
@@ -110,6 +110,60 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                     add([2, 7, 30][random.below(3)], DeskAction::Dial(id, action));
                 }
             }
+            WidgetKind::CueList(list) => {
+                let crossfades = list.side_fader == SideFader::Crossfade;
+                // In QLC+, the crossfader starts cues while the list pauses, and a cue that is skipped
+                // to in the middle of a crossfade shows at full.
+                let controls = if crossfades { vec![&list.fader] } else { triggers(widget) };
+                let controls: Vec<_> = controls
+                    .into_iter()
+                    .filter_map(|trigger| trigger.control)
+                    .filter(can_send)
+                    .filter(|_| !crossfades || !cannot_fade(show, list))
+                    .collect();
+                if !controls.is_empty() && random.below(3) == 0 {
+                    let Control { universe, channel, .. } = controls[random.below(controls.len())];
+                    let value = [127, 255, random.below(256) as u8][random.below(3)];
+                    add(0, DeskAction::Input { universe, channel, value });
+                    add(HOLD, DeskAction::Input { universe, channel, value: 0 });
+                    continue;
+                }
+                let count = steps_of(show, list).map_or(0, |(count, _)| count);
+                let cue = random.below(count.max(1)) as u32;
+                let top = usize::from(list.side_fader.top());
+                let action = match random.below(12) {
+                    0..2 => CueAction::Play,
+                    2 => CueAction::Stop,
+                    3..5 => CueAction::Next,
+                    5 => CueAction::Previous,
+                    6 => CueAction::Select(cue),
+                    7 => CueAction::Cue(cue),
+                    8 => CueAction::Fade([0, top as u8][random.below(2)]),
+                    _ => CueAction::Fade(random.below(top + 1) as u8),
+                };
+                let action = match (action, list.buttons) {
+                    (CueAction::Play, PlayButtons::PlayPause) if crossfades => CueAction::Cue(cue),
+                    (CueAction::Stop, PlayButtons::PlayStop) if crossfades => CueAction::Play,
+                    (CueAction::Fade(_), _) if crossfades && cannot_fade(show, list) => {
+                        CueAction::Next
+                    }
+                    _ => action,
+                };
+                let skips = matches!(
+                    action,
+                    CueAction::Next
+                        | CueAction::Previous
+                        | CueAction::Cue(_)
+                        | CueAction::Select(_)
+                );
+                if skips && crossfades && !cannot_fade(show, list) {
+                    let end = [0, top as u8][random.below(2)];
+                    add(0, DeskAction::Cue(id, CueAction::Fade(end)));
+                    add(2, DeskAction::Cue(id, action));
+                } else {
+                    add(0, DeskAction::Cue(id, action));
+                }
+            }
             WidgetKind::Slider(_) => {
                 let value = [0, 255, random.below(256) as u8][random.below(3)];
                 add(0, input(value).unwrap_or(DeskAction::Move(id, value)));
@@ -136,6 +190,23 @@ fn unique_ids(file: &str) -> BTreeSet<WidgetId> {
     ids.into_iter().filter(|(_, count)| *count == 1).map(|(id, _)| id).collect()
 }
 
+/// Whether QLC+ cannot crossfade the cues: some that follow each other are the same function, or
+/// one is a collection, which it does not dim.
+fn cannot_fade(show: &Show, list: &CueList) -> bool {
+    match list.function.and_then(|id| show.functions.get(&id)).map(|function| &function.kind) {
+        Some(FunctionKind::Chaser(Chaser { steps, .. })) => {
+            let next = steps.iter().cycle().skip(1);
+            let is_collection = |id| {
+                let kind = show.functions.get(&id).map(|function| &function.kind);
+                matches!(kind, Some(FunctionKind::Collection(_)))
+            };
+            steps.iter().zip(next).any(|(step, next)| step.function == next.function)
+                || steps.iter().any(|step| is_collection(step.function))
+        }
+        _ => true,
+    }
+}
+
 fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
     let function = widget.function();
     match &widget.kind {
@@ -151,6 +222,16 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                 is_comparable(show, entry.function, qlc4)
                     && !(qlc4 && any(show, entry.function, &is_changed))
             })
+        }
+        WidgetKind::CueList(list) => {
+            // Without a next cue, the crossfader of QLC+ dims the current one twice.
+            let steps = steps_of(show, list);
+            // A chaser without steps runs for one tick in QLC+.
+            let has_steps = steps.is_some_and(|(count, _)| count > 0);
+            let ends = steps.is_some_and(|(_, order)| order == RunOrder::Once);
+            has_steps
+                && function.is_some_and(|id| is_comparable(show, id, qlc4))
+                && !(ends && list.side_fader == SideFader::Crossfade)
         }
         WidgetKind::Frame(_) => !shares_functions(show, id),
         WidgetKind::Button(Button { action, .. }) => match action {
@@ -189,6 +270,14 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                     && !widget.parent.is_some_and(|frame| shares_functions(show, frame))
             }
         },
+    }
+}
+
+fn steps_of(show: &Show, list: &CueList) -> Option<(usize, RunOrder)> {
+    match &show.functions.get(&list.function?)?.kind {
+        FunctionKind::Chaser(chaser) => Some((chaser.steps.len(), chaser.timing.order)),
+        FunctionKind::Sequence(sequence) => Some((sequence.steps.len(), sequence.timing.order)),
+        _ => None,
     }
 }
 
@@ -265,6 +354,15 @@ pub fn argument(action: &DeskAction) -> Result<String, Error> {
             DialAction::Apply => format!("dial:{}:apply", id.0),
             DialAction::Preset(number) => format!("dial:{}:preset:{number}", id.0),
         },
+        DeskAction::Cue(id, action) => match action {
+            CueAction::Play => format!("cue:{}:play", id.0),
+            CueAction::Stop => format!("cue:{}:stop", id.0),
+            CueAction::Next => format!("cue:{}:next", id.0),
+            CueAction::Previous => format!("cue:{}:previous", id.0),
+            CueAction::Cue(cue) => format!("cue:{}:play:{cue}", id.0),
+            CueAction::Select(cue) => format!("cue:{}:select:{cue}", id.0),
+            CueAction::Fade(value) => format!("cue:{}:fade:{value}", id.0),
+        },
         DeskAction::Input { universe, channel, value } => {
             format!("input:{universe}:{channel}:{value}")
         }
@@ -313,6 +411,21 @@ impl<'a> Lights<'a> {
             {
                 uses.remove(&(control.universe, control.channel));
             }
+            // QLC+ does not tell the controller when a cue moves the side fader.
+            if let WidgetKind::CueList(CueList { side_fader: SideFader::Steps, fader, .. }) =
+                &widget.kind
+                && let Some(control) = fader.control
+            {
+                uses.remove(&(control.universe, control.channel));
+            }
+            // It also ignores which values were chosen for the light of the play button.
+            if let WidgetKind::CueList(CueList {
+                play: Trigger { control: Some(control), .. }, ..
+            }) = &widget.kind
+                && (control.feedback.off.value, control.feedback.on.value) != (0, 255)
+            {
+                uses.remove(&(control.universe, control.channel));
+            }
             // The lights of the tap button and of the fader follow timers in QLC+.
             if let WidgetKind::SpeedDial(dial) = &widget.kind {
                 for control in [&dial.fader, &dial.tap].into_iter().filter_map(|t| t.control) {
@@ -328,7 +441,9 @@ impl<'a> Lights<'a> {
                 uses.remove(&(control.universe, control.channel));
             }
         }
-        let is_slider = |widget: &&Widget| matches!(widget.kind, WidgetKind::Slider(_));
+        let is_slider = |widget: &&Widget| {
+            matches!(widget.kind, WidgetKind::Slider(_) | WidgetKind::CueList(_))
+        };
         let faders = show.console.values().filter(is_slider).filter_map(trigger);
         let faders = faders.filter_map(|trigger| trigger.control);
         let controls = uses.into_iter().filter(|(_, count)| *count == 1);
@@ -385,6 +500,7 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
     match &widget.kind {
         WidgetKind::Button(button) => Some(&button.trigger),
         WidgetKind::Slider(slider) => Some(&slider.trigger),
+        WidgetKind::CueList(list) => Some(&list.fader),
         WidgetKind::Frame(_) | WidgetKind::SpeedDial(_) | WidgetKind::Label => None,
     }
 }
@@ -408,6 +524,9 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
             triggers.extend([&dial.fader, &dial.tap, &dial.double, &dial.halve]);
             triggers.extend([&dial.reset, &dial.apply]);
             triggers.extend(dial.presets.iter().map(|preset| &preset.trigger));
+        }
+        WidgetKind::CueList(list) => {
+            triggers.extend([&list.next, &list.previous, &list.play, &list.stop]);
         }
         WidgetKind::Button(_) | WidgetKind::Label => {}
     }

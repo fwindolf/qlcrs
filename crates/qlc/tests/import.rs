@@ -411,6 +411,69 @@ fn reads_speed_dials_of_old_files() {
     assert_eq!((endless.time, endless.trigger.key.as_deref()), (FOREVER, Some("I")));
 }
 
+/// Widget 1 of a project with the scene 3 and the chaser 4.
+fn cue_list(version: &str, content: &str) -> (CueList, Show) {
+    let file = format!(
+        r#"<Workspace><Creator><Version>{version}</Version></Creator><Engine>
+        <Function ID="3" Type="Scene" Name="Look"/><Function ID="4" Type="Chaser" Name="Cues"/>
+        </Engine><VirtualConsole><Frame><WindowState/><CueList ID="1" Caption="Play"><WindowState/>
+        {content}</CueList></Frame></VirtualConsole></Workspace>"#
+    );
+    let show = read_project(&file, &library()).unwrap().show;
+    let WidgetKind::CueList(list) = &show.console[&WidgetId(1)].kind else { panic!() };
+    (list.clone(), show)
+}
+
+#[test]
+fn reads_cue_lists() {
+    let (list, _) = cue_list(
+        "4.14.3",
+        r#"<Chaser>4</Chaser><PlaybackLayout>1</PlaybackLayout>
+        <NextPrevBehavior>2</NextPrevBehavior><SlidersMode>Crossfade</SlidersMode>
+        <Next><Key>N</Key></Next><Previous><Key>P</Key></Previous>
+        <Playback><Key>Space</Key></Playback><Stop><Key>S</Key></Stop>
+        <CrossLeft><Input Universe="0" Channel="7"/></CrossLeft>"#,
+    );
+    let key = |key: &str| Trigger { control: None, key: Some(key.into()) };
+    assert_eq!(list.fader.control.map(|control| control.channel), Some(7));
+    let expected = CueList {
+        function: Some(FunctionId(4)),
+        buttons: PlayButtons::PlayStop,
+        skip: SkipWhenStopped::Select,
+        side_fader: SideFader::Crossfade,
+        play: key("Space"),
+        stop: key("S"),
+        next: key("N"),
+        previous: key("P"),
+        fader: list.fader.clone(),
+    };
+    assert_eq!(list, expected);
+    let (list, _) = cue_list("4.14.3", "<Chaser>3</Chaser>");
+    assert_eq!(list.function, None, "a scene has no cues");
+}
+
+#[test]
+fn reads_cue_lists_of_qlc_5() {
+    let (list, _) = cue_list(
+        "5.4.0",
+        r#"<Chaser>4</Chaser><Input ID="0" Universe="0" Channel="5" Key="N"/>
+        <Input ID="4" Universe="0" Channel="6"/>"#,
+    );
+    let channel = |trigger: &Trigger| trigger.control.unwrap().channel;
+    assert_eq!((channel(&list.next), channel(&list.fader)), (5, 6));
+    assert_eq!(list.next.key.as_deref(), Some("N"));
+}
+
+#[test]
+fn makes_a_chaser_of_the_cues_of_old_files() {
+    let (list, show) =
+        cue_list("3.1.0", "<Key>N</Key><Function>3</Function><Function>3</Function>");
+    assert_eq!((list.function, list.next.key.as_deref()), (Some(FunctionId(5)), Some("N")));
+    let function = &show.functions[&FunctionId(5)];
+    assert_eq!((function.name.as_str(), function.speed.duration), ("Play", FOREVER));
+    assert_eq!(function.children(), [FunctionId(3), FunctionId(3)]);
+}
+
 #[test]
 fn reads_dials_and_sliders_of_qlc_5() {
     let file = r#"<Workspace><Creator><Version>5.4.0</Version></Creator>

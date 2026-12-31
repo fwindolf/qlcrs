@@ -8,7 +8,7 @@ use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::{over_palettes, palette_values};
-use crate::runner::Runner;
+use crate::runner::{Runner, StepRequest};
 use crate::{
     Beats, Blend, ChannelGroup, Colour, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind,
     Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, Speed,
@@ -633,6 +633,9 @@ struct Fader {
     level: f64,
     parent_level: f64,
     stopping: bool,
+    /// Its fades stand still.
+    #[serde(default)]
+    paused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -692,16 +695,49 @@ pub struct Playback {
 pub(crate) enum RunEvent {
     Started(FunctionId),
     Ended(FunctionId),
+    /// A function with steps has got to this one.
+    Step(FunctionId, usize),
 }
 
 /// What running functions ask for. See [`Runner::tick`].
 #[derive(Debug)]
 pub(crate) enum FaderChange {
-    Start { function: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
-    Move { efx: FunctionId, moves: Vec<Move> },
-    Paint { matrix: FunctionId, pixels: Pixels, fade_in_ms: u32, fade_out_ms: u32 },
-    Level { function: FunctionId, level: f64, parent_level: f64 },
-    Stop { function: FunctionId, fade_out_ms: u32 },
+    Start {
+        function: FunctionId,
+        fade_in_ms: u32,
+        blend_from: Option<Values>,
+        values: Values,
+    },
+    Move {
+        efx: FunctionId,
+        moves: Vec<Move>,
+    },
+    Paint {
+        matrix: FunctionId,
+        pixels: Pixels,
+        fade_in_ms: u32,
+        fade_out_ms: u32,
+    },
+    Level {
+        function: FunctionId,
+        level: f64,
+        parent_level: f64,
+    },
+    Stop {
+        function: FunctionId,
+        fade_out_ms: u32,
+    },
+    /// The values no longer start at those of the scene before.
+    Unblend(FunctionId),
+    Pause {
+        function: FunctionId,
+        on: bool,
+    },
+    /// Only for what still fades out.
+    PauseEnd {
+        function: FunctionId,
+        on: bool,
+    },
 }
 
 impl Default for Playback {
@@ -827,6 +863,10 @@ impl Playback {
                 other => other.is_some(),
             }
         });
+        for fader in self.faders.iter_mut().filter(|fader| fader.stopping && fader.paused) {
+            let function = fader.owner.function();
+            fader.paused = function.is_some_and(|id| self.runner.holds(&plan.functions, id));
+        }
         for fader in &mut self.faders {
             if let Owner::Slider(id) = fader.owner {
                 // The fixtures may have moved.
@@ -881,9 +921,14 @@ impl Playback {
         }
         let old = std::mem::replace(&mut self.plan, plan);
         let (old, new) = (old.layout.clone(), self.plan.layout.clone());
-        if old.console != new.console {
-            self.with_desk(|desk, playback| desk.change(&old.console, &new.console, playback));
-        }
+        self.with_desk(|desk, playback| {
+            if old.console != new.console {
+                desk.change(&old.console, &new.console, playback);
+            }
+            // The cues may have moved, and the next action comes before the next tick.
+            desk.after_tick(&new, playback);
+            desk.fit_cues(&new, playback);
+        });
     }
 
     /// Keeps the speeds that were set by hand, except those that the show has changed.
@@ -952,6 +997,12 @@ impl Playback {
         self.with_desk(|desk, playback| desk.take_over(&layout.console, playback, saved));
     }
 
+    /// Cue lists go on with the cue that they had, if their functions were just started.
+    pub fn restore_cues(&mut self, saved: &DeskState) {
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.go_on(&layout.console, playback, saved));
+    }
+
     pub fn desk(&self) -> &DeskState {
         self.desk.state()
     }
@@ -985,6 +1036,59 @@ impl Playback {
 
     pub(crate) fn is_running(&self, function: FunctionId) -> bool {
         self.runner.is_running(function)
+    }
+
+    /// The number of steps of a chaser or sequence, and whether it goes backwards. `None` for other
+    /// functions.
+    pub(crate) fn steps(&self, function: FunctionId) -> Option<(usize, bool)> {
+        self.plan.functions.get(&function)?.steps()
+    }
+
+    pub(crate) fn current_step(&self, function: FunctionId) -> Option<usize> {
+        self.runner.current_step(function)
+    }
+
+    pub(crate) fn running_steps(&self, function: FunctionId) -> usize {
+        self.runner.running_steps(function)
+    }
+
+    pub(crate) fn step_after(&self, function: FunctionId, index: usize) -> Option<usize> {
+        self.runner.step_after(&self.plan.functions, function, index)
+    }
+
+    pub(crate) fn go_to_step(&mut self, function: FunctionId, request: StepRequest) {
+        self.runner.go_to(function, request);
+    }
+
+    pub(crate) fn fade_step(
+        &mut self,
+        function: FunctionId,
+        index: usize,
+        level: f64,
+        instant: bool,
+    ) {
+        self.runner.fade_step(&self.plan.functions, function, index, level, instant);
+        self.apply_changes();
+    }
+
+    /// Returns the step that is left.
+    pub(crate) fn stop_step(&mut self, function: FunctionId, index: usize) -> Option<usize> {
+        self.runner.stop_step(&self.plan.functions, function, index)
+    }
+
+    pub(crate) fn is_paused(&self, function: FunctionId) -> bool {
+        self.runner.is_paused(function)
+    }
+
+    pub(crate) fn pause(&mut self, function: FunctionId, on: bool) {
+        self.runner.pause(&self.plan.functions, function, on);
+        self.apply_changes();
+    }
+
+    fn apply_changes(&mut self) {
+        for change in self.runner.take_changes() {
+            self.change_fader(change);
+        }
     }
 
     pub(crate) fn is_started_by_function(&self, function: FunctionId) -> bool {
@@ -1092,9 +1196,7 @@ impl Playback {
             LiveAction::Level(id, level) => {
                 if self.plan.functions.contains_key(&id) {
                     self.runner.set_level(&self.plan.functions, id, level.clamp(0.0, 1.0));
-                    for change in self.runner.take_changes() {
-                        self.change_fader(change);
-                    }
+                    self.apply_changes();
                 }
             }
             LiveAction::StopAll { fade_out } => self.runner.stop_all(fade_out),
@@ -1105,6 +1207,7 @@ impl Playback {
                     return;
                 }
                 self.operating = on;
+                self.desk.deselect_cues();
                 match self.plan.startup.filter(|_| on) {
                     Some(id) => self.runner.start(id),
                     None if on => {}
@@ -1171,6 +1274,25 @@ impl Playback {
                     (fader.level, fader.parent_level) = (level, parent_level);
                 }
             }
+            FaderChange::Pause { function, on } => {
+                for fader in &mut self.faders {
+                    if fader.owner == Owner::Function(function) {
+                        fader.paused = on;
+                    }
+                }
+            }
+            FaderChange::PauseEnd { function, on } => {
+                let owner = Owner::Function(function);
+                let ends = |fader: &&mut Fader| fader.owner == owner && fader.stopping;
+                self.faders.iter_mut().filter(ends).for_each(|fader| fader.paused = on);
+            }
+            FaderChange::Unblend(function) => {
+                let owner = Owner::Function(function);
+                let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
+                for fader in self.faders.iter_mut().filter(holds) {
+                    fader.fades.iter_mut().for_each(|fade| fade.crossfade = false);
+                }
+            }
             FaderChange::Stop { function, fade_out_ms } => {
                 self.stop_fader(Owner::Function(function), fade_out_ms);
             }
@@ -1217,6 +1339,7 @@ impl Playback {
                 level: 1.0,
                 parent_level: 1.0,
                 stopping: false,
+                paused: false,
             },
         );
         index
@@ -1245,14 +1368,16 @@ impl Playback {
             if first_on_top == Some(index) {
                 self.below.clone_from(values);
             }
-            let Fader { stopping, blend, level, parent_level, .. } = *fader;
+            let Fader { stopping, paused, blend, level, parent_level, .. } = *fader;
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
                 if fade.end == FadeEnd::FindTarget {
                     fade.target = fade.read(values);
                     fade.end = FadeEnd::Release;
                 }
-                fade.advance(elapsed_ms);
+                if !paused {
+                    fade.advance(elapsed_ms);
+                }
                 fade.write(fade.at_level(level, parent_level), values, slots, blend);
                 let htp = slots[fade.index].is_some_and(|slot| slot.merge == Merge::Htp);
                 if fade.force {

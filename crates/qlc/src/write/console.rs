@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Colour, Control, Frame, Level, Signal, Slider,
-    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    Area, Button, ButtonAction, ClickAndGo, Colour, Control, CueList, Frame, Level, PlayButtons,
+    SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
+    WidgetId, WidgetKind,
 };
 
 use super::element::{Element, Part};
@@ -120,8 +121,8 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
             let is_in_place = widget.parent.is_none() || widget.parent == other.parent;
             is_in_place && found.widget(id, other) == element
         });
-        // QLCrs does not write all that this version has for a dial.
-        let is_partly = matches!(widget.kind, WidgetKind::SpeedDial(_))
+        // QLCrs does not write all that this version has for these.
+        let is_partly = matches!(widget.kind, WidgetKind::SpeedDial(_) | WidgetKind::CueList(_))
             && wanted.is_qlc5()
             && wanted.original.console.get(&id).is_some_and(|original| original != widget);
         if !is_same || is_partly {
@@ -180,7 +181,11 @@ impl Assembly<'_> {
             match (self.originals.widgets.remove(&id), self.before.show.console.get(&id)) {
                 (Some(mut original), Some(old)) if original.name == after.name => {
                     let mut before = self.before.widget(id, old);
-                    for name in replaced(&old.kind, &widget.kind) {
+                    // The chaser that was made of the cues of an old file is written like the others.
+                    let has_cues = matches!(old.kind, WidgetKind::CueList(_))
+                        && original.child("Function").is_some();
+                    let cues: &[&str] = if has_cues { &["Function", "Chaser"] } else { &[] };
+                    for name in cues.iter().chain(replaced(&old.kind, &widget.kind)) {
                         // What the original says here was not in use, so it must not come back.
                         for element in [&mut original, &mut before] {
                             element.children.retain(|child| child.name != *name);
@@ -220,6 +225,9 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
         (WidgetKind::SpeedDial(before), WidgetKind::SpeedDial(after)) if before != after => {
             &["Visibility", "Function", "Preset", "Infinite", "InfiniteKey"]
         }
+        (WidgetKind::CueList(before), WidgetKind::CueList(after)) if before != after => {
+            &["Key", "Next"]
+        }
         _ => &[],
     }
 }
@@ -233,6 +241,7 @@ impl Writer<'_> {
             WidgetKind::Button(_) => "Button",
             WidgetKind::Slider(_) => "Slider",
             WidgetKind::SpeedDial(_) => "SpeedDial",
+            WidgetKind::CueList(_) => "CueList",
             WidgetKind::Label => "Label",
         };
         let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
@@ -267,6 +276,10 @@ impl Writer<'_> {
             WidgetKind::SpeedDial(dial) => {
                 element.children.extend([area(widget.area), style(&widget.style, "None")]);
                 self.speed_dial(&mut element, widget, dial);
+            }
+            WidgetKind::CueList(list) => {
+                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                self.cue_list(&mut element, widget, list);
             }
         }
         element
@@ -401,6 +414,36 @@ impl Writer<'_> {
                 own.field("Key", key);
             }
             element.children.push(own);
+        }
+    }
+
+    fn cue_list(&self, element: &mut Element, widget: &Widget, list: &CueList) {
+        element.field("Chaser", list.function.map_or(NONE, |id| self.ids.function(id)));
+        if list.buttons == PlayButtons::PlayStop {
+            element.field("PlaybackLayout", 1);
+        }
+        let skip = match list.skip {
+            SkipWhenStopped::PlayFirst => 0,
+            SkipWhenStopped::PlayNext => 1,
+            SkipWhenStopped::Select => 2,
+            SkipWhenStopped::Nothing => 3,
+        };
+        element.field("NextPrevBehavior", skip);
+        for (name, source) in [
+            ("Next", &list.next),
+            ("Previous", &list.previous),
+            ("Playback", &list.play),
+            ("Stop", &list.stop),
+        ] {
+            element.children.push(trigger(name, widget, source));
+        }
+        match list.side_fader {
+            SideFader::None => {}
+            SideFader::Crossfade => element.field("SlidersMode", "Crossfade"),
+            SideFader::Steps => element.field("SlidersMode", "Steps"),
+        }
+        if list.fader != Trigger::default() {
+            element.children.push(trigger("CrossLeft", widget, &list.fader));
         }
     }
 

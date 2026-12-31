@@ -43,6 +43,14 @@ pub fn tests() -> Vec<Test> {
         dial_apply,
         dial_endless,
         dial_by_controller,
+        cue_play_stop,
+        cue_pause,
+        cue_button_layout,
+        cue_next_previous,
+        cue_next_when_stopped,
+        cue_jump,
+        cue_crossfade,
+        cue_steps_fader,
     ]
 }
 
@@ -578,4 +586,109 @@ fn dial_by_controller() {
         assert_dial(&mut stage, time, 0);
     }
     assert_eq!(step_length(&mut stage), 8);
+}
+
+/// A list with the cues 10, 20 and 30, which stay until somebody goes on.
+fn cues(change: impl FnOnce(&mut CueList)) -> Stage {
+    let mut list = CueList { function: Some(IT), ..CueList::default() };
+    change(&mut list);
+    let mut stage = console(plain(), vec![]);
+    let steps = chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false);
+    stage.put(timed(0, 0, FOREVER, steps));
+    stage.edit(vec![Command::PutWidget(A, widget(Some(FRAME), WidgetKind::CueList(list)))]);
+    stage
+}
+
+/// The dimmer after each of these.
+fn use_cues(stage: &mut Stage, actions: &[(CueAction, u8)]) {
+    for &(action, dimmer) in actions {
+        stage.operate(Cue(A, action));
+        assert_eq!(stage.play(0, 2), [dimmer; 2], "{action:?}");
+    }
+}
+
+fn cue_play_stop() {
+    let mut stage = cues(|_| {});
+    let actions = [(CueAction::Select(1), 0), (CueAction::Play, 20), (CueAction::Stop, 0)];
+    use_cues(&mut stage, &actions);
+    let ways: [(Trigger, DeskAction); 2] =
+        [(key("P"), Key { key: "P".into(), down: true }), (control(5), input(5, 127))];
+    for (play, action) in ways {
+        let mut stage = cues(|list| list.play = play);
+        stage.operate(action);
+        assert_eq!(stage.play(0, 1), [10]);
+    }
+}
+
+fn cue_pause() {
+    let mut stage = cues(|_| {});
+    stage.put(timed(0, 0, 1000, chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false)));
+    stage.operate(Cue(A, CueAction::Play));
+    stage.play(0, 4);
+    stage.operate(Cue(A, CueAction::Play));
+    assert_eq!(stage.play(0, 30), [10; 30]);
+    stage.operate(Cue(A, CueAction::Play));
+    let dimmer = stage.play(0, 10);
+    assert!(dimmer.starts_with(&[10]) && dimmer.ends_with(&[20]), "{dimmer:?}");
+}
+
+fn cue_button_layout() {
+    let mut stage = cues(|list| list.buttons = PlayButtons::PlayStop);
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Stop, 10),
+        (CueAction::Stop, 10),
+        (CueAction::Next, 20),
+        (CueAction::Play, 0),
+    ];
+    use_cues(&mut stage, &actions);
+}
+
+fn cue_next_previous() {
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Next, 20),
+        (CueAction::Next, 30),
+        (CueAction::Next, 10),
+        (CueAction::Previous, 30),
+    ];
+    use_cues(&mut cues(|_| {}), &actions);
+}
+
+fn cue_next_when_stopped() {
+    for (skip, next, previous) in [
+        (SkipWhenStopped::PlayFirst, 10, 30),
+        (SkipWhenStopped::PlayNext, 30, 10),
+        (SkipWhenStopped::Select, 0, 0),
+        (SkipWhenStopped::Nothing, 0, 0),
+    ] {
+        for (action, dimmer) in [(CueAction::Next, next), (CueAction::Previous, previous)] {
+            let mut stage = cues(|list| list.skip = skip);
+            use_cues(&mut stage, &[(CueAction::Select(1), 0), (action, dimmer)]);
+        }
+    }
+    let mut stage = cues(|list| list.skip = SkipWhenStopped::Select);
+    use_cues(&mut stage, &[(CueAction::Next, 0), (CueAction::Play, 20)]);
+}
+
+fn cue_jump() {
+    use_cues(&mut cues(|_| {}), &[(CueAction::Cue(2), 30), (CueAction::Cue(1), 20)]);
+}
+
+fn cue_crossfade() {
+    let mut stage = cues(|list| list.side_fader = SideFader::Crossfade);
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Fade(50), 15),
+        (CueAction::Fade(0), 20),
+        (CueAction::Fade(50), 25),
+        (CueAction::Fade(100), 30),
+    ];
+    use_cues(&mut stage, &actions);
+}
+
+fn cue_steps_fader() {
+    let mut stage = cues(|list| list.side_fader = SideFader::Steps);
+    let actions = [(CueAction::Play, 10), (CueAction::Fade(0), 30), (CueAction::Fade(128), 20)];
+    use_cues(&mut stage, &actions);
 }

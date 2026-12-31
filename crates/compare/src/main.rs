@@ -28,8 +28,8 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
-    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, Speed,
-    Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
+    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, SideFader,
+    SkipWhenStopped, Speed, Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
 };
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -201,7 +201,7 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     }
     let mut original = Original::default();
     if setup.edited {
-        // Dials of QLC+ 5 are not saved completely, and saving says so.
+        // Dials and cue lists of QLC+ 5 are not saved completely, and saving says so.
         edit(&mut import.show, !file.contains("<Version>5."));
         original = import.original;
         let file = original.write(&import.show);
@@ -241,7 +241,7 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
 }
 
 /// Changes something about everything that has a light to show.
-fn edit(show: &mut Show, with_dials: bool) {
+fn edit(show: &mut Show, with_all: bool) {
     let invert = |values: &mut Values| {
         for value in values.values_mut().flat_map(BTreeMap::values_mut) {
             *value = 255 - *value;
@@ -272,8 +272,9 @@ fn edit(show: &mut Show, with_dials: bool) {
             }
         }
     }
-    let is_edited =
-        |widget: &&mut Widget| with_dials || !matches!(widget.kind, WidgetKind::SpeedDial(_));
+    let is_edited = |widget: &&mut Widget| {
+        with_all || !matches!(widget.kind, WidgetKind::SpeedDial(_) | WidgetKind::CueList(_))
+    };
     for widget in show.console.values_mut().filter(is_edited) {
         widget.caption.push_str(" edited");
         match &mut widget.kind {
@@ -285,6 +286,10 @@ fn edit(show: &mut Show, with_dials: bool) {
                 dial.time = 700;
                 dial.functions.reverse();
                 dial.presets.reverse();
+            }
+            WidgetKind::CueList(list) => {
+                list.skip = SkipWhenStopped::PlayNext;
+                list.side_fader = SideFader::Crossfade;
             }
             _ => {}
         }

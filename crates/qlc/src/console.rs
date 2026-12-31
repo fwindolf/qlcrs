@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Control, DialFunction, DialPart, DialPreset, FOREVER,
-    Feedback, FixtureId, Frame, FunctionId, Level, Page, Pages, Signal, Slider, SliderDrives, Solo,
-    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    Area, Blend, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Control, CueList,
+    DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
+    FunctionKind, Level, Page, Pages, PlayButtons, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
+    WidgetId, WidgetKind,
 };
 use roxmltree::Node;
 
@@ -63,6 +65,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "Button" => WidgetKind::Button(self.read_button(node)),
             "Slider" => WidgetKind::Slider(self.read_slider(node)),
             "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
+            "CueList" => WidgetKind::CueList(self.read_cue_list(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -229,6 +232,78 @@ impl<F: FnMut(String)> Reader<'_, F> {
             resets_factor: is_true(node, "ResetFactorOnDialChange"),
             parts: parts.collect(),
         }
+    }
+
+    fn read_cue_list(&mut self, node: Node) -> CueList {
+        let function = child_text(node, "Chaser").and_then(|id| self.function(node, id));
+        let has_steps = |id: &FunctionId| {
+            let kind = &self.import.show.functions[id].kind;
+            matches!(kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_))
+        };
+        // QLC+ 5 has them all in one list, by number.
+        let trigger = |name, id| {
+            let (own, part) =
+                (child(node, name).map(read_trigger).unwrap_or_default(), read_part(node, id));
+            Trigger { control: own.control.or(part.control), key: own.key.or(part.key) }
+        };
+        let mut list = CueList {
+            function: function.filter(has_steps),
+            buttons: match child_text(node, "PlaybackLayout").map(number) {
+                Some(1) => PlayButtons::PlayStop,
+                _ => PlayButtons::PlayPause,
+            },
+            skip: match child_text(node, "NextPrevBehavior").map(number) {
+                Some(1) => SkipWhenStopped::PlayNext,
+                Some(2) => SkipWhenStopped::Select,
+                Some(3) => SkipWhenStopped::Nothing,
+                _ => SkipWhenStopped::PlayFirst,
+            },
+            side_fader: match child_text(node, "SlidersMode") {
+                Some("Crossfade") => SideFader::Crossfade,
+                Some("Steps") => SideFader::Steps,
+                _ => SideFader::None,
+            },
+            next: trigger("Next", 0),
+            previous: trigger("Previous", 1),
+            play: trigger("Playback", 2),
+            stop: trigger("Stop", 3),
+            fader: trigger("CrossLeft", 4),
+        };
+        // Old files have a key for the next cue, and the functions of the cues instead of a chaser.
+        if let Some(key) = child_text(node, "Key").filter(|key| !key.is_empty()) {
+            list.next.key.get_or_insert_with(|| key.into());
+        }
+        let steps = elements(node).filter(|node| node.tag_name().name() == "Function");
+        let steps: Vec<_> = steps.filter_map(|step| self.function(node, text(step))).collect();
+        if !steps.is_empty() {
+            list.function = Some(self.add_chaser(node, steps));
+        }
+        list
+    }
+
+    /// Each step lasts until somebody goes on. QLC+ means to do the same, but its steps have no
+    /// duration at all.
+    fn add_chaser(&mut self, widget: Node, functions: Vec<FunctionId>) -> FunctionId {
+        let steps = functions
+            .into_iter()
+            .map(|function| ChaserStep { function, speed: Speed::default(), note: String::new() })
+            .collect();
+        let timing = Timing { duration: SpeedSource::Common, ..Timing::default() };
+        let all = &mut self.import.show.functions;
+        let id = FunctionId(all.last_key_value().map_or(0, |(id, _)| id.0.saturating_add(1)));
+        all.insert(
+            id,
+            Function {
+                name: widget.attribute("Caption").unwrap_or_default().into(),
+                folder: String::new(),
+                hidden: false,
+                speed: Speed { duration: FOREVER, ..Speed::default() },
+                tempo: Tempo::Time,
+                blend: Blend::Normal,
+                kind: FunctionKind::Chaser(Chaser { steps, timing }),
+            },
+        );
+        id
     }
 
     fn read_slider(&mut self, node: Node) -> Slider {

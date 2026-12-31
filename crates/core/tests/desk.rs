@@ -397,6 +397,13 @@ fn a_fader_can_have_to_catch_the_slider_first() {
         rig.input(1, input);
         assert_eq!(rig.slider(A), expected);
     }
+    // While the frame was off, nobody knew where the fader went.
+    rig.after(DeskAction::Enable(DESK, false));
+    rig.after(DeskAction::Enable(DESK, true));
+    for (input, expected) in [(200, 30), (10, 10)] {
+        rig.input(1, input);
+        assert_eq!(rig.slider(A), expected);
+    }
 }
 
 #[test]

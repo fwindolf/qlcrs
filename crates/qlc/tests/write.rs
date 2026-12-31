@@ -226,6 +226,19 @@ fn a_slider_with_another_use_gets_its_own_limits() {
 }
 
 #[test]
+fn a_zero_in_a_step_is_saved_where_the_scene_has_no_value() {
+    let functions = "<Function ID=\"2\" Type=\"Scene\" Name=\"\"><FixtureVal ID=\"0\">0,0</FixtureVal></Function>\
+        <Function ID=\"1\" Type=\"Sequence\" Name=\"\" BoundScene=\"2\">\
+        <Step Number=\"0\" Values=\"1\">0:0,7</Step></Function>";
+    let mut import = open(&project(&format!("{DIMMERS}{functions}"), ""));
+    let function = import.show.functions.get_mut(&FunctionId(1)).unwrap();
+    let FunctionKind::Sequence(sequence) = &mut function.kind else { panic!("not a sequence") };
+    sequence.steps[0].values.insert(FixtureId(0), [(0, 0), (1, 0)].into());
+    let file = import.original.write(&import.show);
+    assert!(file.contains(">0:1,0</Step>"), "{file}");
+}
+
+#[test]
 fn the_empty_scene_of_a_sequence_is_filled_when_its_steps_change() {
     let sequence = "<Function ID=\"1\" Type=\"Sequence\" Name=\"\" BoundScene=\"2\">\
         <Step Number=\"0\" Values=\"2\">0:0,7,1,8</Step><Step Number=\"1\" Values=\"2\"/></Function>\
@@ -359,6 +372,46 @@ fn speed_dials_and_the_start_function_survive_an_edit() {
             let again = open(&original.write(&import.show)).show;
             assert_eq!(again.console[&WidgetId(1)].kind, import.show.console[&WidgetId(1)].kind);
             assert_eq!(again.startup, import.show.startup);
+        }
+    }
+}
+
+#[test]
+fn cue_lists_survive_an_edit() {
+    let new = "<Chaser>2</Chaser><NextPrevBehavior>0</NextPrevBehavior><Next><Key>N</Key></Next>\
+        <SlidersMode>Steps</SlidersMode><CrossLeft><Input Universe=\"0\" Channel=\"2\"/></CrossLeft>";
+    let old = "<Key>N</Key><Function>1</Function><Function>1</Function>";
+    let functions = "<Function ID=\"1\" Type=\"Scene\" Name=\"A\"/>\
+        <Function ID=\"2\" Type=\"Chaser\" Name=\"B\"><Step Number=\"0\">1</Step></Function>";
+    for list in [new, old] {
+        let list = format!("<CueList Caption=\"\" ID=\"1\">{PLACE}{list}</CueList>");
+        let mut import = open(&project(functions, &list));
+        let known = import.show.clone();
+        assert_eq!(open(&import.original.write(&known)).show, known);
+
+        let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+        let WidgetKind::CueList(list) = &mut widget.kind else { panic!("not a cue list") };
+        let next = std::mem::take(&mut list.next);
+        let changed = CueList {
+            buttons: PlayButtons::PlayStop,
+            skip: SkipWhenStopped::Nothing,
+            side_fader: SideFader::Crossfade,
+            previous: next.clone(),
+            play: next,
+            fader: Trigger::default(),
+            ..list.clone()
+        };
+        let without_function = CueList { function: None, ..changed.clone() };
+        for list in [changed, without_function] {
+            import.show.console.get_mut(&WidgetId(1)).unwrap().kind = WidgetKind::CueList(list);
+            for original in [&import.original, &Original::default()] {
+                let again = open(&original.write(&import.show)).show;
+                assert_eq!(again.functions, import.show.functions);
+                assert_eq!(
+                    again.console[&WidgetId(1)].kind,
+                    import.show.console[&WidgetId(1)].kind
+                );
+            }
         }
     }
 }

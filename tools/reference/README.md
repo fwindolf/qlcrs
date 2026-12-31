@@ -21,7 +21,9 @@ devices and no music here. `vary-beats.py` makes copies of these projects with o
 speeds, because real ones mostly count whole beats.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
-dimmed after the sequence has ended. QLCrs does not, so the reference program corrects that.
+dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
+list plays again, loses the level of the chaser and shows at full. QLCrs does neither, so the
+reference program corrects both.
 
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
@@ -48,11 +50,13 @@ It presses buttons, moves sliders, turns pages, switches frames off and on, and 
 controllers. The DMX values and the lights that controllers get have to be the same. `--shrink`
 prints the fewest steps that still make a difference, for single projects.
 
-Frames, buttons, sliders, speed dials and labels are compared. The reference program deletes other
+Frames, buttons, sliders, speed dials, cue lists and labels are compared. The reference program deletes other
 widgets, because QLCrs does not have them yet, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
 because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
-fader are not compared either, because QLC+ sends them from timers.
+fader are not compared either, because QLC+ sends them from timers. Neither are the lights of a cue
+list's fader in steps mode, and of its play button if it has light values of its own, because QLC+
+leaves both out. The crossfader is not moved while a cue list pauses.
 
 QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+:
 
@@ -69,6 +73,13 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | A submaster keeps the hidden limits that it had as a level slider. | It goes from 0 to 255. |
 | A slider moves with a function that it had before, though it does something else now. | It does not. |
 | Applying a speed dial that nobody has turned yet sets all times to 0. | It sends the time that the dial shows. |
+| A cue list forgets the cue that was chosen while it paused. | It goes on with that cue. |
+| Pausing a cue list only holds the running cue and the one before. | It also holds older cues that still fade out. |
+| A cue list that is stopped while it pauses leaves its lights on. | They fade out. |
+| A pause sets the cues after it to the level that the first one had. | They get the level of now. |
+| The position of the crossfader also dims the chaser when something else starts it. | It only counts for the cue list. |
+| A cue list ignores the button that starts it again right after its last cue. | It starts. |
+| After a new speed, a cue list forgets which cue is selected. | It does not. |
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 
@@ -82,4 +93,9 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | A speed dial that stops being endless sends the time that its number fields show before the new one. | It only sends the new one. |
 | After a pause of 30 s, tapping starts over, but the taps from before still count for the average. | They do not. |
 | A speed dial changes the functions of the show, so its times are saved with it. | They count until the show is closed or somebody edits the speed. |
+| Skipping to another cue in the middle of a crossfade shows it at full. | It gets the level of the crossfader. |
+| A crossfade between two cues with the same scene goes dark. | The scene stays on. |
+| A crossfade between two steps of a sequence goes dark. | The next step comes at the end of the fader. |
+| The cues of old files become a chaser whose steps last no time. | Each cue lasts until somebody goes on. |
+| The crossfader and submasters do not dim cues that are collections. | They do. |
 | An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |

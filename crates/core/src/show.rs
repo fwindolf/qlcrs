@@ -198,6 +198,18 @@ impl Function {
         }
     }
 
+    /// The number of steps, and whether the function goes through them backwards. `None` for
+    /// functions without steps.
+    pub(crate) fn steps(&self) -> Option<(usize, bool)> {
+        match &self.kind {
+            FunctionKind::Chaser(chaser) => Some((chaser.steps.len(), chaser.timing.backward)),
+            FunctionKind::Sequence(sequence) => {
+                Some((sequence.steps.len(), sequence.timing.backward))
+            }
+            _ => None,
+        }
+    }
+
     /// The functions that this one starts.
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {

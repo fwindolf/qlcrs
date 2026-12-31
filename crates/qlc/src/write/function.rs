@@ -103,13 +103,13 @@ impl Writer<'_> {
         }
     }
 
-    /// QLC+ takes what is missing from the scene, so a 0 counts only where the scene has none.
+    /// QLC+ takes what is missing from the scene, so a 0 can only be left out where the scene has it too.
     fn step_values(&self, values: &Values, scene: Option<&Scene>) -> String {
         let mut fixtures = Vec::new();
         for (id, channels) in values {
             let scene = scene.and_then(|scene| scene.values.get(id));
             let is_needed = |channel: &u16, value: u8| {
-                value != 0 || scene.and_then(|scene| scene.get(channel)).is_some_and(|v| *v != 0)
+                value != 0 || scene.and_then(|scene| scene.get(channel)) != Some(&0)
             };
             let channels: Vec<_> = channels
                 .iter()

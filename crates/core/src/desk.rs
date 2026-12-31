@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
 use crate::playback::{Playback, RunEvent};
 use crate::{
-    Button, ButtonAction, ClickAndGo, Colour, Console, Control, DialAction, FOREVER, FixtureId,
-    Frame, FunctionId, Level, LiveAction, Signal, Slider, SliderDrives, SpeedDial, Trigger, Widget,
-    WidgetId, WidgetKind,
+    Button, ButtonAction, ClickAndGo, Colour, Console, Control, CueAction, CueList, DialAction,
+    FOREVER, FixtureId, Frame, FunctionId, Level, LiveAction, SideFader, Signal, Slider,
+    SliderDrives, SpeedDial, Trigger, Widget, WidgetId, WidgetKind,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -29,6 +30,8 @@ pub enum DeskAction {
     Turn(WidgetId, u16),
     /// Uses a speed dial.
     Dial(WidgetId, DialAction),
+    /// Uses a cue list.
+    Cue(WidgetId, CueAction),
     /// A button or fader of a controller was used.
     Input {
         universe: u16,
@@ -65,6 +68,7 @@ pub enum WidgetState {
         /// Its functions have got its time. Until then, the dial only shows it.
         applied: bool,
     },
+    CueList(CueState),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +105,7 @@ pub(crate) struct Layout {
     blackouts: Vec<WidgetId>,
     /// Speed dials that a controller taps, so its button has to blink.
     blinking: Vec<WidgetId>,
+    all_cue_lists: Vec<WidgetId>,
 }
 
 impl Layout {
@@ -115,6 +120,9 @@ impl Layout {
             }
             if let WidgetKind::Button(Button { action: ButtonAction::Blackout, .. }) = widget.kind {
                 layout.blackouts.push(id);
+            }
+            if let WidgetKind::CueList(_) = widget.kind {
+                layout.all_cue_lists.push(id);
             }
             if let WidgetKind::SpeedDial(SpeedDial {
                 tap: Trigger { control: Some(_), .. }, ..
@@ -135,6 +143,10 @@ impl Layout {
 
     fn sliders(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
         self.users(function, |kind| matches!(kind, WidgetKind::Slider(_)))
+    }
+
+    fn cue_lists(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
+        self.users(function, |kind| matches!(kind, WidgetKind::CueList(_)))
     }
 
     fn users(
@@ -166,6 +178,9 @@ pub(crate) struct Desk {
     /// The values of the channels that a slider follows.
     followed: BTreeMap<WidgetId, u8>,
     dials: BTreeMap<WidgetId, Dial>,
+    /// What the controls for the buttons of cue lists sent last, see [`Self::cue_input`].
+    #[serde(default)]
+    pressed: BTreeMap<WidgetId, [u8; 4]>,
     /// The speed dials whose tap button is lit.
     #[serde(skip)]
     lit: BTreeSet<WidgetId>,
@@ -208,6 +223,7 @@ impl Desk {
             | DeskAction::Pick(id, _)
             | DeskAction::LetGo(id)
             | DeskAction::Dial(id, _)
+            | DeskAction::Cue(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
             DeskAction::Move(id, value) => self.slide(console, playback, id, value),
@@ -222,6 +238,7 @@ impl Desk {
             }
             DeskAction::LetGo(id) => self.let_go(playback, id),
             DeskAction::Dial(id, action) => self.dial(console, playback, id, action),
+            DeskAction::Cue(id, action) => self.cue(console, playback, id, action),
         }
     }
 
@@ -237,6 +254,18 @@ impl Desk {
     pub fn after_tick(&mut self, layout: &Layout, playback: &mut Playback) {
         let console = &layout.console;
         for event in playback.take_run_events() {
+            let playing = match event {
+                RunEvent::Started(function) => Some((function, Playing::Running)),
+                RunEvent::Ended(function) => Some((function, Playing::Stopped)),
+                RunEvent::Step(..) => None,
+            };
+            if let Some((function, playing)) = playing {
+                for id in layout.cue_lists(function) {
+                    if let Some(&WidgetState::CueList(state)) = self.state.get(&id) {
+                        self.set(id, WidgetState::CueList(CueState { playing, ..state }));
+                    }
+                }
+            }
             match event {
                 RunEvent::Started(function) => {
                     for id in layout.toggles(function) {
@@ -254,6 +283,16 @@ impl Desk {
                         if !self.moved.contains(&id) {
                             self.set_value(id, 0);
                             self.seen.remove(&id);
+                        }
+                    }
+                }
+                RunEvent::Step(function, step) => {
+                    for id in layout.cue_lists(function) {
+                        if let Some(list) = cue_list(console, id)
+                            && let Some(&WidgetState::CueList(mut state)) = self.state.get(&id)
+                        {
+                            state.step_changed(list, playback, step as u32);
+                            self.set(id, WidgetState::CueList(state));
                         }
                     }
                 }
@@ -295,6 +334,17 @@ impl Desk {
                 self.stale.insert(id);
             }
         }
+        for &id in &layout.all_cue_lists {
+            // Another cue list may have paused the function.
+            if let Some(&WidgetState::CueList(mut state)) = self.state.get(&id)
+                && state.playing != Playing::Stopped
+                && let Some(function) = console[&id].function()
+            {
+                let is_paused = playback.is_paused(function);
+                state.playing = if is_paused { Playing::Paused } else { Playing::Running };
+                self.set(id, WidgetState::CueList(state));
+            }
+        }
         for &id in &layout.blackouts {
             let on = playback.is_blackout();
             self.set_button(id, if on { ButtonState::On } else { ButtonState::Off });
@@ -321,6 +371,7 @@ impl Desk {
         self.last_input.retain(|id, _| is_same(id));
         self.followed.retain(|id, _| is_same(id));
         self.dials.retain(|id, _| is_same(id));
+        self.pressed.retain(|id, _| is_same(id));
         self.lights.retain(|(id, _), _| is_same(id));
         self.changed.retain(|id| new.contains_key(id));
         for (&id, widget) in new {
@@ -376,6 +427,23 @@ impl Desk {
                         own.applied = false;
                     }
                     own.state()
+                }
+                WidgetKind::CueList(list) => {
+                    let had = cue_list(old, id);
+                    let is_same = had.is_some_and(|had| {
+                        had.function == list.function && had.side_fader == list.side_fader
+                    });
+                    let mut state = match self.state.get(&id) {
+                        Some(WidgetState::CueList(state)) if is_same => *state,
+                        _ => CueState::new(list),
+                    };
+                    if !is_same
+                        && let Some(function) = list.function
+                        && let Some(step) = playback.current_step(function)
+                    {
+                        state.step_changed(list, playback, step as u32);
+                    }
+                    WidgetState::CueList(state)
                 }
             };
             self.set(id, state);
@@ -444,6 +512,9 @@ impl Desk {
 
     /// Nobody holds anything any more, and no controller shows anything.
     pub fn restarted(&mut self, console: &Console, playback: &mut Playback) {
+        // Otherwise the next press would not count. A fader that rests above 0 and is used as a button
+        // counts as pressed once more instead.
+        self.pressed.clear();
         // The controllers do not know what they showed before.
         self.stale.extend(console.keys());
         for (&id, widget) in console {
@@ -451,6 +522,21 @@ impl Desk {
                 if matches!(button.action, ButtonAction::Flash { .. }));
             if is_flash || self.before_flash.contains_key(&id) {
                 self.release(console, playback, id);
+            }
+        }
+    }
+
+    /// Cue lists go on with the cue that they had. Their functions are about to start.
+    pub fn go_on(&self, console: &Console, playback: &mut Playback, saved: &DeskState) {
+        for (&id, state) in saved {
+            if let WidgetState::CueList(CueState {
+                playing: Playing::Running | Playing::Paused,
+                ..
+            }) = state
+                && let Some(list) = cue_list(console, id)
+                && let Some(WidgetState::CueList(state)) = self.state.get(&id)
+            {
+                state.go_on(list, playback);
             }
         }
     }
@@ -472,6 +558,15 @@ impl Desk {
             }
         }
         for (&id, state) in saved {
+            if let WidgetState::CueList(saved) = state
+                && let Some(list) = cue_list(console, id)
+                && let Some(&WidgetState::CueList(mut state)) = self.state.get(&id)
+            {
+                (state.selected, state.current) = (saved.selected, saved.current);
+                (state.fader, state.current_on_top) = (saved.fader, saved.current_on_top);
+                state.fit(list, playback);
+                self.set(id, WidgetState::CueList(state));
+            }
             if let WidgetState::SpeedDial { time, doublings, applied: true } = *state
                 && let Some(dial) = self.dials.get_mut(&id)
             {
@@ -585,6 +680,12 @@ impl Desk {
                 });
                 let own = [light(0, &dial.fader, &raw(place)), light(1, &dial.tap, &raw(tapped))];
                 own.into_iter().chain(presets).collect()
+            }
+            (WidgetKind::CueList(list), WidgetState::CueList(state)) => {
+                let part = u32::from(state.fader) * 255 / u32::from(list.side_fader.top());
+                let fader = |_: &Control| Signal { value: part as u8, variant: None };
+                let runs = state.playing != Playing::Stopped;
+                vec![light(0, &list.fader, &fader), light(1, &list.play, &on_off(runs))]
             }
             (WidgetKind::Slider(slider), WidgetState::Slider { value: position, holds, .. }) => {
                 let (low, high) = range(slider);
@@ -786,6 +887,12 @@ impl Desk {
             WidgetKind::Button(_) if self.button(id) == ButtonState::On => {
                 self.pass_level_on(console, playback, id);
             }
+            WidgetKind::CueList(CueList { function: Some(function), .. })
+                if playback.is_running(*function) =>
+            {
+                let level = self.submaster_level(console, id);
+                playback.act(LiveAction::Level(*function, level));
+            }
             WidgetKind::Slider(slider) => match slider.drives {
                 SliderDrives::Level(_) => {
                     playback.dim_slider(id, self.submaster_level(console, id));
@@ -848,6 +955,7 @@ impl Desk {
                         playback.act(LiveAction::Stop(other));
                     }
                 }
+                WidgetKind::CueList(_) => playback.act(LiveAction::Stop(other)),
                 WidgetKind::Slider(_) if self.value(id) > rest => {
                     self.set_value(id, rest);
                     self.moved.remove(&id);
@@ -914,6 +1022,7 @@ impl Desk {
             }
             self.stale.insert(id);
         }
+        self.forget_faders(console);
         if on {
             // The submasters may have moved in the meantime.
             self.reach(console, vec![id]);
@@ -927,6 +1036,7 @@ impl Desk {
         if let Some(&WidgetState::Frame { enabled, .. }) = self.state.get(&id).filter(|_| exists) {
             self.set(id, WidgetState::Frame { enabled, page: new });
             self.stale.extend(below(console, id));
+            self.forget_faders(console);
         }
     }
 
@@ -1087,6 +1197,81 @@ impl Desk {
         }
     }
 
+    fn cue(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, action: CueAction) {
+        let (Some(list), Some(&WidgetState::CueList(mut state))) =
+            (cue_list(console, id), self.state.get(&id))
+        else {
+            return;
+        };
+        let level = self.submaster_level(console, id);
+        let has_started = state.act(list, playback, level, action);
+        self.set(id, WidgetState::CueList(state));
+        if let Some(function) = list.function.filter(|_| has_started) {
+            self.starting(console, playback, id, function, 1.0);
+        }
+    }
+
+    /// A control of a cue list was used. The buttons may be faders on the controller. Then they
+    /// count as pressed when they leave 0, and as released when they are back from further up.
+    fn cue_input(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        list: &CueList,
+        is_used: &dyn Fn(&Trigger) -> bool,
+        value: u8,
+    ) {
+        const NOISE: u8 = 3;
+        let Some(number) = cue_buttons(list).iter().position(|(trigger, _)| is_used(trigger))
+        else {
+            if list.side_fader != SideFader::None {
+                let position = scale(value, 0, list.side_fader.top());
+                self.cue(console, playback, id, CueAction::Fade(position));
+                self.is_there_already(console, id);
+            }
+            return;
+        };
+        let last = &mut self.pressed.entry(id).or_default()[number];
+        let is_press = *last == 0 && value > 0;
+        if value > NOISE || is_press || *last > NOISE && value == 0 {
+            *last = value;
+        }
+        if is_press {
+            self.cue(console, playback, id, cue_buttons(list)[number].1);
+        }
+    }
+
+    /// The fader of the controller is where the widget is, so it does not have to be told.
+    fn is_there_already(&mut self, console: &Console, id: WidgetId) {
+        let mut lights = self.lights_of(console, id).into_iter();
+        let own = lights.find(|(part, _)| *part == 0);
+        self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+    }
+
+    /// The chasers of cue lists may have other steps now.
+    pub fn fit_cues(&mut self, layout: &Layout, playback: &Playback) {
+        for &id in &layout.all_cue_lists {
+            if let Some(list) = cue_list(&layout.console, id)
+                && let Some(&WidgetState::CueList(mut state)) = self.state.get(&id)
+            {
+                state.fit(list, playback);
+                self.set(id, WidgetState::CueList(state));
+            }
+        }
+    }
+
+    /// Leaves design or operate mode, after which every list starts from the beginning.
+    pub fn deselect_cues(&mut self) {
+        let lists = self.state.iter().filter_map(|(&id, state)| match state {
+            WidgetState::CueList(state) => Some((id, CueState { selected: None, ..*state })),
+            _ => None,
+        });
+        for (id, state) in Vec::from_iter(lists) {
+            self.set(id, WidgetState::CueList(state));
+        }
+    }
+
     /// The widgets that react to a control or key right now. One that only appears because of it,
     /// on another page, does not.
     fn listeners<'a>(
@@ -1103,6 +1288,11 @@ impl Desk {
                     [&dial.fader, &dial.tap, &dial.double, &dial.halve, &dial.reset, &dial.apply];
                 let presets = dial.presets.iter().map(|preset| &preset.trigger);
                 own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
+            }
+            WidgetKind::CueList(list) => {
+                (is_used(&list.fader)
+                    || cue_buttons(list).iter().any(|(trigger, _)| is_used(trigger)))
+                    && self.is_usable(console, id)
             }
             WidgetKind::Slider(slider) => {
                 let extra = match &slider.drives {
@@ -1133,6 +1323,9 @@ impl Desk {
                         self.operate_frame(console, playback, id, frame, &is_used);
                     }
                 }
+                WidgetKind::CueList(list) => {
+                    self.cue_input(console, playback, id, list, &is_used, value);
+                }
                 WidgetKind::Button(_) if value > 0 => self.press(console, playback, id),
                 WidgetKind::Button(_) => {
                     self.release(console, playback, id);
@@ -1147,10 +1340,7 @@ impl Desk {
                     }
                     let (low, high) = range(slider);
                     self.slide(console, playback, id, scale(part, low, high));
-                    // The fader of the controller is there already.
-                    let mut lights = self.lights_of(console, id).into_iter();
-                    let own = lights.find(|(part, _)| *part == 0);
-                    self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+                    self.is_there_already(console, id);
                 }
                 WidgetKind::Slider(_) => self.operate_slider(console, playback, id, value > 0),
                 WidgetKind::SpeedDial(dial) if is_used(&dial.fader) && !is_used(&dial.tap) => {
@@ -1158,10 +1348,7 @@ impl Desk {
                     let span = f64::from(to) - f64::from(from);
                     let time = (f64::from(value) * span / 255.0 + f64::from(from)) as u32;
                     self.dial(console, playback, id, DialAction::Time(time));
-                    // The fader of the controller is there already.
-                    let mut lights = self.lights_of(console, id).into_iter();
-                    let own = lights.find(|(part, _)| *part == 0);
-                    self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+                    self.is_there_already(console, id);
                 }
                 // Like in QLC+, a control only does the first thing of a dial that it is for, and
                 // a key does all of them.
@@ -1200,6 +1387,13 @@ impl Desk {
         }
     }
 
+    /// A slider that was out of reach has to be caught again.
+    fn forget_faders(&mut self, console: &Console) {
+        let mut last = std::mem::take(&mut self.last_input);
+        last.retain(|&id, _| self.is_usable(console, id));
+        self.last_input = last;
+    }
+
     /// Whether the fader of the controller has reached or passed the slider.
     fn catches(&mut self, id: WidgetId, new: u8) -> bool {
         let distance = |value: u8| i16::from(value) - i16::from(self.value(id));
@@ -1220,6 +1414,13 @@ impl Desk {
                 WidgetKind::Frame(frame) => {
                     if down {
                         self.operate_frame(console, playback, id, frame, &is_used);
+                    }
+                }
+                WidgetKind::CueList(list) => {
+                    let mut buttons = cue_buttons(list).into_iter();
+                    if let Some((_, action)) = buttons.find(|(trigger, _)| down && is_used(trigger))
+                    {
+                        self.cue(console, playback, id, action);
                     }
                 }
                 WidgetKind::Button(_) if down => self.press(console, playback, id),
@@ -1267,6 +1468,23 @@ fn speed_dial(widget: &Widget) -> Option<&SpeedDial> {
         WidgetKind::SpeedDial(dial) => Some(dial),
         _ => None,
     }
+}
+
+fn cue_list(console: &Console, id: WidgetId) -> Option<&CueList> {
+    match &console.get(&id)?.kind {
+        WidgetKind::CueList(list) => Some(list),
+        _ => None,
+    }
+}
+
+/// If two of them have the same control or key, only the first one counts, like in QLC+.
+fn cue_buttons(list: &CueList) -> [(&Trigger, CueAction); 4] {
+    [
+        (&list.next, CueAction::Next),
+        (&list.previous, CueAction::Previous),
+        (&list.play, CueAction::Play),
+        (&list.stop, CueAction::Stop),
+    ]
 }
 
 /// The buttons that toggle or flash a function.
