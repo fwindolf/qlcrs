@@ -79,7 +79,10 @@ fn plays_the_files_beside_the_project() {
             seen.extend(song.map(|song| song.position_ms));
         }
     }
-    assert!(seen.len() > 3 && seen.is_sorted() && seen.last() > Some(&700), "{seen:?}");
+    // A sound device can need half a second to begin. Until then the engine can only guess, and it
+    // goes back once when it hears where the sound really is.
+    let went_back = seen.windows(2).filter(|pair| pair[1] < pair[0]).count();
+    assert!(seen.len() > 3 && went_back <= 1 && seen.last() > Some(&700), "{seen:?}");
     assert_eq!(mirror.now.positions, []);
 }
 
