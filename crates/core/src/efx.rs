@@ -206,13 +206,14 @@ pub(crate) struct Move {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct EfxRun {
     elapsed_ms: u32,
-    loop_ms: u32,
     entries: Vec<Entry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Entry {
     elapsed_ms: u32,
+    /// Where on the shape it is, in radians.
+    angle: f32,
     /// On the way back in ping-pong order.
     turned: bool,
     started: bool,
@@ -224,14 +225,40 @@ fn loop_ms(fade_in_ms: u32, duration_ms: u32) -> u32 {
     if fade_in_ms >= duration_ms { duration_ms } else { duration_ms - fade_in_ms }
 }
 
+/// How much later each fixture is than the one before it.
+fn delay_ms(efx: &Efx, loop_ms: u32) -> u32 {
+    match efx.spread {
+        Spread::Parallel => 0,
+        Spread::Serial | Spread::Asymmetric => loop_ms / (efx.fixtures.len() as u32 + 1),
+    }
+}
+
 impl EfxRun {
     pub fn new(efx: &Efx) -> Self {
-        Self { elapsed_ms: 0, loop_ms: 0, entries: vec![Entry::default(); efx.fixtures.len()] }
+        Self { elapsed_ms: 0, entries: vec![Entry::default(); efx.fixtures.len()] }
     }
 
     /// Goes on from the same point after an edit.
     pub fn adapt(&mut self, efx: &Efx) {
         self.entries.resize(efx.fixtures.len(), Entry::default());
+    }
+
+    /// Goes on from the same point of the shape with a new duration.
+    pub fn change_duration(&mut self, efx: &Efx, fade_in_ms: u32, duration_ms: u32) {
+        let loop_ms = loop_ms(fade_in_ms, duration_ms);
+        let delay_ms = delay_ms(efx, loop_ms);
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            if entry.elapsed_ms == 0 {
+                continue;
+            }
+            entry.elapsed_ms = (entry.angle * loop_ms as f32 / (PI * 2.0) as f32) as u32;
+            let delay_ms = delay_ms * index as u32;
+            // The sum would be too large if the duration is endless.
+            entry.elapsed_ms = match entry.elapsed_ms.checked_sub(delay_ms) {
+                Some(elapsed_ms) => elapsed_ms,
+                None => entry.elapsed_ms + (loop_ms - delay_ms),
+            };
+        }
     }
 
     /// Returns `None` when every fixture has finished.
@@ -243,13 +270,6 @@ impl EfxRun {
         tick_ms: u32,
     ) -> Option<Vec<Move>> {
         let loop_ms = loop_ms(fade_in_ms, duration_ms);
-        if self.loop_ms != loop_ms {
-            for entry in &mut self.entries {
-                let part = f64::from(entry.elapsed_ms) / f64::from(self.loop_ms.max(1));
-                entry.elapsed_ms = (part * f64::from(loop_ms)) as u32;
-            }
-            self.loop_ms = loop_ms;
-        }
         let scale = if fade_in_ms > 0 && self.elapsed_ms <= fade_in_ms {
             self.elapsed_ms as f32 / fade_in_ms as f32
         } else {
@@ -263,10 +283,7 @@ impl EfxRun {
         if loop_ms == 0 {
             return Some(Vec::new());
         }
-        let delay_ms = match efx.spread {
-            Spread::Parallel => 0,
-            Spread::Serial | Spread::Asymmetric => loop_ms / (efx.fixtures.len() as u32 + 1),
-        };
+        let delay_ms = delay_ms(efx, loop_ms);
         let mut moves = Vec::new();
         for (index, (entry, fixture)) in self.entries.iter_mut().zip(&efx.fixtures).enumerate() {
             if entry.done {
@@ -289,6 +306,7 @@ impl EfxRun {
 
             let position = entry.elapsed_ms.wrapping_add(delay_ms) % loop_ms;
             let angle = position as f32 * (PI * 2.0) as f32 / loop_ms as f32;
+            entry.angle = angle;
             let same_way = (fixture.backward != entry.turned) == efx.backward;
             let (x, y) = efx.point(fixture, same_way, angle, scale);
             moves.push(Move { entry: index, x, y, level: level(fixture, angle) });

@@ -39,10 +39,11 @@ It presses buttons, moves sliders, turns pages, switches frames off and on, and 
 controllers. The DMX values and the lights that controllers get have to be the same. `--shrink`
 prints the fewest steps that still make a difference, for single projects.
 
-Frames, buttons, sliders and labels are compared. The reference program deletes other widgets and
-starts no function with the show, because QLCrs cannot do that yet. Buttons that stop everything
-are not used. The lights of function sliders under a submaster are not compared,
-because those sliders jump to the dimmed level only sometimes.
+Frames, buttons, sliders, speed dials and labels are compared. The reference program deletes other
+widgets, because QLCrs does not have them yet, and starts no function with the show. Buttons that
+stop everything are not used. The lights of function sliders under a submaster are not compared,
+because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
+fader are not compared either, because QLC+ sends them from timers.
 
 QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+:
 
@@ -58,6 +59,7 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | Files can lack the page in the channel of a control, and then the widget ignores the controller. | The page is not needed. |
 | A submaster keeps the hidden limits that it had as a level slider. | It goes from 0 to 255. |
 | A slider moves with a function that it had before, though it does something else now. | It does not. |
+| Applying a speed dial that nobody has turned yet sets all times to 0. | It sends the time that the dial shows. |
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 
@@ -66,3 +68,8 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | Flashing a scene that runs already does nothing, and then the scene starts anew. | The flash adds to the scene, which goes on. |
 | Of several submasters in a frame and the frames in it, moving one forgets the others or dims twice. | All of them multiply. |
 | Turning on or dimming a frame gives a function the level of a slider in it, even if the slider is at 0 and another widget started the function. | Only widgets that are in use count. |
+| A slider changes the level of a chaser after the steps of the same tick, so a step that just ended keeps the old level while it fades out. | The level comes first. |
+| Doubling or halving an endless speed dial gives other times. | It stays endless. |
+| A speed dial that stops being endless sends the time that its number fields show before the new one. | It only sends the new one. |
+| After a pause of 30 s, tapping starts over, but the taps from before still count for the average. | They do not. |
+| A speed dial changes the functions of the show, so its times are saved with it. | They count until the show is closed or somebody edits the speed. |

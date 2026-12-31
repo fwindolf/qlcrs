@@ -98,6 +98,10 @@ struct Steps {
     backward: bool,
     /// `None` before the first tick.
     position: Option<Position>,
+    /// The next tick goes to the next step.
+    tapped: bool,
+    /// The speed has changed, which the function of the step does not know yet.
+    new_speed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -106,6 +110,8 @@ struct Step {
     function: FunctionId,
     duration: u32,
     elapsed_ms: u32,
+    /// Since the step began, without the time that the one before it was late.
+    age_ms: u32,
     /// In beats, see [`Position`].
     start: i64,
 }
@@ -244,6 +250,56 @@ impl Runner {
         }
     }
 
+    /// Adapts a running function to its new speed.
+    pub fn change_speed(&mut self, functions: &Functions, id: FunctionId, new_duration: bool) {
+        let Some(run) = self.runs.get_mut(&id) else { return };
+        let Function { speed, kind, .. } = &functions[&id];
+        match &mut run.state {
+            State::Steps(steps) => {
+                let list = StepList::of(&functions[&id]).expect("has steps");
+                steps.new_speed = true;
+                if let Some(step) = &mut steps.current {
+                    let speed = list.speed(step.index, run.overrides);
+                    step.duration = speed.duration.unwrap_or(0);
+                }
+            }
+            State::Efx(progress) if new_duration => {
+                if let FunctionKind::Efx(efx) = kind {
+                    let fade_in = run.overrides.fade_in.unwrap_or(speed.fade_in);
+                    progress.change_duration(efx, fade_in, speed.duration);
+                }
+            }
+            // The others look at their speed when they need it.
+            _ => {}
+        }
+    }
+
+    /// Somebody taps the beat, so a function with steps goes to the next one.
+    pub fn tap(&mut self, functions: &Functions, id: FunctionId) {
+        let Some(run) = self.runs.get_mut(&id).filter(|run| !run.stop) else { return };
+        let Function { speed, kind, .. } = &functions[&id];
+        match &mut run.state {
+            State::Steps(steps) => {
+                let list = StepList::of(&functions[&id]).expect("has steps");
+                // Taps that are too close to each other do not count.
+                let counts = |step: Step| step.age_ms >= step.duration / 4;
+                if list.timing().duration == SpeedSource::Common
+                    && steps.current.is_some_and(counts)
+                {
+                    steps.tapped = true;
+                }
+            }
+            State::Matrix(progress) => {
+                if let (FunctionKind::Matrix(matrix), Some(loaded)) = (kind, self.matrices.get(&id))
+                    && !progress.tap(speed.duration, matrix, loaded)
+                {
+                    self.stop(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn take_changes(&mut self) -> Vec<FaderChange> {
         std::mem::take(&mut self.changes)
     }
@@ -318,6 +374,8 @@ impl Runner {
                     order: self.shuffled(list.len()),
                     backward: list.timing().backward,
                     position: None,
+                    tapped: false,
+                    new_speed: false,
                 })
             }
         };
@@ -485,17 +543,28 @@ impl Runner {
             None => *steps.position.insert(Position::start(&self.beats)),
         };
         let (mut late_ms, mut end) = (0, None);
+        let tapped = std::mem::take(&mut steps.tapped);
         if let Some(step) = &mut steps.current {
             let is_done = match functions[&id].tempo {
                 Tempo::Time => step.elapsed_ms >= step.duration,
                 Tempo::Beats => position.now() - step.start >= i64::from(step.duration),
             };
-            if step.duration == FOREVER || !is_done {
+            let speed = list.speed(step.index, self.runs[&id].overrides);
+            if tapped {
+                self.run(step.function).overrides.fade_out = speed.fade_out;
+            } else if step.duration == FOREVER || !is_done {
                 step.elapsed_ms = step.elapsed_ms.saturating_add(elapsed_ms);
+                step.age_ms = step.age_ms.saturating_add(elapsed_ms);
+                if std::mem::take(&mut steps.new_speed) {
+                    let run = self.run(step.function);
+                    (run.overrides.fade_in, run.overrides.fade_out) =
+                        (speed.fade_in, speed.fade_out);
+                }
                 return true;
+            } else {
+                late_ms = step.elapsed_ms.checked_rem(step.duration).unwrap_or(0);
+                end = Some(step.start + i64::from(step.duration));
             }
-            late_ms = step.elapsed_ms.checked_rem(step.duration).unwrap_or(0);
-            end = Some(step.start + i64::from(step.duration));
             let is_scene = functions[&step.function].scene().is_some();
             steps.last_scene = is_scene.then_some(step.function);
             let keep_levels = matches!(list.kind, StepKind::Sequence(_));
@@ -526,6 +595,7 @@ impl Runner {
             duration,
             start: position.step_start(duration, end, is_first),
             elapsed_ms: elapsed_ms.saturating_add(late_ms),
+            age_ms: 0,
         });
         let level = self.level(id);
         if functions[&function].scene().is_some() {
@@ -640,8 +710,13 @@ impl Runner {
             match &mut run.state {
                 State::Idle | State::Scene | State::Matrix(_) => {}
                 State::Efx(progress) => {
+                    let speed = new[&id].speed;
                     if let FunctionKind::Efx(efx) = &new[&id].kind {
                         progress.adapt(efx);
+                        if old[&id].speed != speed {
+                            let fade_in = run.overrides.fade_in.unwrap_or(speed.fade_in);
+                            progress.change_duration(efx, fade_in, speed.duration);
+                        }
                     }
                 }
                 State::Collection { active, .. } => {

@@ -141,6 +141,17 @@ fn an_edited_show_starts_its_functions_again() {
 }
 
 #[test]
+fn a_state_from_before_the_startup_function_is_read() {
+    let mut playback = Playback::default();
+    playback.set_plan(Plan::new(&show()).into());
+    let content = Memory { project: Some("show.qxw".into()), ..Memory::default() };
+    let content = content.content(&playback, false).unwrap();
+    let mut old: Value = serde_json::from_slice(&content).unwrap();
+    old.as_object_mut().unwrap().remove("operating").unwrap();
+    assert!(!Found::deserialize(&old).unwrap().operating);
+}
+
+#[test]
 fn edits_count_as_the_project_once_they_are_saved() {
     let show = show();
     let path = std::env::temp_dir().join(format!("qlcrs-saved-{}.json", std::process::id()));

@@ -334,6 +334,7 @@ pub fn serve(engine: &mut Engine, server: &Server) {
         let now = Instant::now();
         let elapsed = Duration::from_millis((now - last).as_millis() as u64);
         last += elapsed;
+        engine.tick_at(last);
         engine.tick(elapsed);
         clients.tell(engine);
         clients.tell_frames(engine);

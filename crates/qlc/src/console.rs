@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Control, Feedback, FixtureId, Frame, FunctionId, Level,
-    Page, Pages, Signal, Slider, SliderDrives, Solo, Style, Trigger, Widget, WidgetId, WidgetKind,
+    Area, Button, ButtonAction, ClickAndGo, Control, DialFunction, DialPart, DialPreset, FOREVER,
+    Feedback, FixtureId, Frame, FunctionId, Level, Page, Pages, Signal, Slider, SliderDrives, Solo,
+    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
 };
 use roxmltree::Node;
 
@@ -12,7 +13,11 @@ use crate::xml::{child, child_text, elements, number, text};
 /// QLC+ 4 has one frame around everything, and QLC+ 5 has one for each page of the console.
 pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMut(String)) {
     let ids = node.descendants().filter(is_widget).filter_map(id_of).collect();
-    let mut reader = Reader { ids, next: 0, import, skip };
+    let root = node.document().root_element();
+    let version = child(root, "Creator").and_then(|node| child_text(node, "Version"));
+    let major = version.and_then(|version| version.trim().split('.').next()?.parse().ok());
+    let is_qlc5 = major.is_some_and(|major: u32| major >= 5);
+    let mut reader = Reader { ids, next: 0, import, skip, is_qlc5 };
     for node in elements(node) {
         match node.tag_name().name() {
             "Properties" => {
@@ -33,6 +38,8 @@ struct Reader<'a, F> {
     ids: BTreeSet<u32>,
     /// Where to look for a free ID.
     next: u32,
+    /// QLC+ 5 uses other numbers in some places.
+    is_qlc5: bool,
 }
 
 fn is_widget(node: &Node) -> bool {
@@ -54,6 +61,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "Frame" | "SoloFrame" => WidgetKind::Frame(read_frame(node)),
             "Button" => WidgetKind::Button(self.read_button(node)),
             "Slider" => WidgetKind::Slider(self.read_slider(node)),
+            "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -130,6 +138,97 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
     }
 
+    fn read_speed_dial(&mut self, node: Node) -> SpeedDial {
+        // Old files have the same factors for all functions.
+        let types = node.attribute("SpeedTypes").map_or(4, number);
+        let factor = |entry: Node, name: &str, type_: u32| {
+            let default = if types & type_ != 0 { 6 } else { 0 };
+            let index = entry.attribute(name).map_or(default, number) as usize;
+            // The first one is for times that are left alone.
+            (index > 0).then(|| DIAL_FACTORS.get(index).copied().unwrap_or(0))
+        };
+        let mut functions = Vec::new();
+        for entry in elements(node).filter(|node| node.tag_name().name() == "Function") {
+            if let Some(function) = self.function(node, text(entry)) {
+                functions.push(DialFunction {
+                    function,
+                    fade_in: factor(entry, "FadeIn", 1),
+                    fade_out: factor(entry, "FadeOut", 2),
+                    duration: factor(entry, "Duration", 4),
+                });
+            }
+        }
+        if child_text(node, "ControlBPM") == Some("True") {
+            (self.skip)("VirtualConsole/SpeedDial/ControlBPM".into());
+        }
+        let mut presets: Vec<_> = elements(node)
+            .filter(|node| node.tag_name().name() == "Preset")
+            .map(|node| {
+                let time = child_text(node, "Value").map(|value| value.trim().parse().unwrap_or(0));
+                let preset = DialPreset {
+                    name: child_text(node, "Name").unwrap_or_default().into(),
+                    time: dial_time(time.unwrap_or(1000)),
+                    trigger: read_trigger(node),
+                };
+                (node.attribute("ID").map_or(0, number), preset)
+            })
+            .collect();
+        presets.sort_by_key(|(id, _)| *id);
+        let mut presets: Vec<_> = presets.into_iter().map(|(_, preset)| preset).collect();
+        let seen = child_text(node, "Visibility").map(number);
+        // Old files have a checkbox instead of a preset.
+        let checkbox = child(node, "Infinite");
+        let checkbox_key = child_text(node, "InfiniteKey");
+        if presets.is_empty()
+            && (checkbox.is_some()
+                || checkbox_key.is_some()
+                || seen.is_some_and(|seen| !self.is_qlc5 && seen & 0x80 != 0))
+        {
+            let control = checkbox.map(read_trigger).unwrap_or_default().control;
+            let trigger = Trigger { control, key: checkbox_key.map(Into::into) };
+            presets.push(DialPreset { name: "∞".into(), time: FOREVER, trigger });
+        }
+        let mut seen = seen.unwrap_or(0xff);
+        if self.is_qlc5 {
+            if seen & 1 << 9 != 0 {
+                (self.skip)("VirtualConsole/SpeedDial/Beats".into());
+            }
+            if seen & 1 << 10 != 0 {
+                (self.skip)("VirtualConsole/SpeedDial/XPad".into());
+            }
+            if (6..14).any(|id| read_part(node, id) != Trigger::default()) {
+                (self.skip)("VirtualConsole/SpeedDial/Factor".into());
+            }
+            // The factor and the button for sending the time have other places there.
+            seen = seen & 0x7f | (seen >> 7 & 3) << 16;
+        }
+        let parts = DIAL_PARTS.iter().filter(|(bit, _)| seen & bit != 0).map(|(_, part)| *part);
+        let fader = child(node, "AbsoluteValue");
+        let limit = |name| fader.and_then(|node| node.attribute(name)).map(number);
+        // QLC+ 5 has them all in one list, by number.
+        let trigger = |name, id| {
+            let part = read_part(node, id);
+            let control = child(node, name).map(read_trigger).unwrap_or_default().control;
+            let key = if name == "Tap" { "Key".to_owned() } else { format!("{name}Key") };
+            let key = child_text(node, &key).filter(|key| !key.is_empty()).map(Into::into);
+            Trigger { control: control.or(part.control), key: key.or(part.key) }
+        };
+        SpeedDial {
+            time: child_text(node, "Time").and_then(|time| time.trim().parse().ok()).unwrap_or(0),
+            functions,
+            presets,
+            range: limit("Minimum").zip(limit("Maximum")).unwrap_or((0, 10_000)),
+            fader: fader.map(read_trigger).unwrap_or_default(),
+            tap: trigger("Tap", 1),
+            double: trigger("Mult", 2),
+            halve: trigger("Div", 3),
+            reset: trigger("MultDivReset", 4),
+            apply: trigger("Apply", 5),
+            resets_factor: is_true(node, "ResetFactorOnDialChange"),
+            parts: parts.collect(),
+        }
+    }
+
     fn read_slider(&mut self, node: Node) -> Slider {
         let mode = child(node, "SliderMode");
         let mode_is = |name, value| mode.and_then(|node| node.attribute(name)) == Some(value);
@@ -154,7 +253,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
                     let widget = name_of(node);
                     self.import.skipped.push(Skipped::WidgetChannels { widget, count });
                 }
-                let reset = child(node, "Reset").map(read_trigger).unwrap_or_default();
+                let reset = child(node, "Reset").map_or_else(|| read_part(node, 1), read_trigger);
                 SliderDrives::Level(Level {
                     // QLC+ sorts them and drops duplicates too.
                     channels: BTreeSet::from_iter(all.into_iter().flatten()).into_iter().collect(),
@@ -176,7 +275,12 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 let function = playback.and_then(|node| child_text(node, "Function"));
                 SliderDrives::Function {
                     function: function.and_then(|id| self.function(node, id)),
-                    flash: playback.and_then(|node| child(node, "Flash")).map(read_trigger),
+                    flash: match playback.and_then(|node| child(node, "Flash")) {
+                        Some(node) => Some(read_trigger(node)),
+                        None => {
+                            Some(read_part(node, 2)).filter(|flash| *flash != Trigger::default())
+                        }
+                    },
                 }
             }
             Some("Submaster") => SliderDrives::Submaster { value: limit("Value", 0) },
@@ -185,15 +289,36 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 SliderDrives::Function { function: None, flash: None }
             }
         };
+        let is_numbered = child(node, "Input").is_some_and(|input| input.has_attribute("ID"));
         Slider {
             drives,
-            trigger: read_trigger(node),
+            trigger: if is_numbered { read_part(node, 0) } else { read_trigger(node) },
             knob: node.attribute("WidgetStyle") == Some("Knob"),
             inverted: node.attribute("InvertedAppearance") == Some("true"),
             percent: mode_is("ValueDisplayStyle", "Percentage"),
             catch: node.has_attribute("CatchValues"),
         }
     }
+}
+
+/// In thousandths, as QLC+ rounds them.
+const DIAL_FACTORS: [u32; 11] = [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
+
+const DIAL_PARTS: [(u32, DialPart); 9] = [
+    (1, DialPart::PlusMinus),
+    (1 << 1, DialPart::Dial),
+    (1 << 2, DialPart::Tap),
+    (1 << 3, DialPart::Hours),
+    (1 << 4, DialPart::Minutes),
+    (1 << 5, DialPart::Seconds),
+    (1 << 6, DialPart::Milliseconds),
+    (1 << 16, DialPart::Factor),
+    (1 << 17, DialPart::Apply),
+];
+
+/// QLC+ writes -2 for endless.
+fn dial_time(time: i32) -> u32 {
+    if time == -2 { FOREVER } else { time.max(0) as u32 }
 }
 
 /// For messages to the user.
@@ -271,9 +396,22 @@ fn read_style(node: Node) -> Style {
 fn read_trigger(node: Node) -> Trigger {
     // Of several inputs, QLC+ keeps the last.
     let input = elements(node).filter(|node| node.tag_name().name() == "Input").last();
+    let key = child_text(node, "Key").or_else(|| input?.attribute("Key"));
     Trigger {
         control: input.and_then(read_control),
-        key: child_text(node, "Key").filter(|key| !key.is_empty()).map(Into::into),
+        key: key.filter(|key| !key.is_empty()).map(Into::into),
+    }
+}
+
+/// One of the numbered inputs of a widget from QLC+ 5.
+fn read_part(node: Node, id: u32) -> Trigger {
+    let inputs = elements(node).filter(|node| {
+        node.tag_name().name() == "Input" && node.attribute("ID").map(number) == Some(id)
+    });
+    let inputs = Vec::from_iter(inputs);
+    Trigger {
+        control: inputs.iter().rev().find_map(|node| read_control(*node)),
+        key: inputs.iter().find_map(|node| node.attribute("Key")).map(Into::into),
     }
 }
 

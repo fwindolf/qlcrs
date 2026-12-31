@@ -2,10 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dial::Dial;
 use crate::playback::{Playback, RunEvent};
 use crate::{
-    Button, ButtonAction, ClickAndGo, Colour, Console, Control, FixtureId, Frame, FunctionId,
-    Level, LiveAction, Signal, Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
+    Button, ButtonAction, ClickAndGo, Colour, Console, Control, DialAction, FOREVER, FixtureId,
+    Frame, FunctionId, Level, LiveAction, Signal, Slider, SliderDrives, SpeedDial, Trigger, Widget,
+    WidgetId, WidgetKind,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -25,6 +27,8 @@ pub enum DeskAction {
     Enable(WidgetId, bool),
     /// Opens a page of a frame.
     Turn(WidgetId, u16),
+    /// Uses a speed dial.
+    Dial(WidgetId, DialAction),
     /// A button or fader of a controller was used.
     Input {
         universe: u16,
@@ -52,6 +56,14 @@ pub enum WidgetState {
         holds: bool,
         /// The colour that was picked, 0xRRGGBB.
         colour: Option<u32>,
+    },
+    SpeedDial {
+        /// In milliseconds. Can be [`FOREVER`](crate::FOREVER).
+        time: u32,
+        /// How often the time is doubled, or halved if it is negative.
+        doublings: i8,
+        /// Its functions have got its time. Until then, the dial only shows it.
+        applied: bool,
     },
 }
 
@@ -87,6 +99,8 @@ pub(crate) struct Layout {
     /// Sliders that follow their channels.
     followers: Vec<WidgetId>,
     blackouts: Vec<WidgetId>,
+    /// Speed dials that a controller taps, so its button has to blink.
+    blinking: Vec<WidgetId>,
 }
 
 impl Layout {
@@ -101,6 +115,12 @@ impl Layout {
             }
             if let WidgetKind::Button(Button { action: ButtonAction::Blackout, .. }) = widget.kind {
                 layout.blackouts.push(id);
+            }
+            if let WidgetKind::SpeedDial(SpeedDial {
+                tap: Trigger { control: Some(_), .. }, ..
+            }) = widget.kind
+            {
+                layout.blinking.push(id);
             }
         }
         layout
@@ -145,6 +165,10 @@ pub(crate) struct Desk {
     last_input: BTreeMap<WidgetId, u8>,
     /// The values of the channels that a slider follows.
     followed: BTreeMap<WidgetId, u8>,
+    dials: BTreeMap<WidgetId, Dial>,
+    /// The speed dials whose tap button is lit.
+    #[serde(skip)]
+    lit: BTreeSet<WidgetId>,
     /// What the controllers show. A widget can have several controls, which are counted.
     #[serde(skip)]
     lights: BTreeMap<(WidgetId, usize), DeskLight>,
@@ -183,6 +207,7 @@ impl Desk {
             | DeskAction::Move(id, _)
             | DeskAction::Pick(id, _)
             | DeskAction::LetGo(id)
+            | DeskAction::Dial(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
             DeskAction::Move(id, value) => self.slide(console, playback, id, value),
@@ -196,6 +221,7 @@ impl Desk {
                 }
             }
             DeskAction::LetGo(id) => self.let_go(playback, id),
+            DeskAction::Dial(id, action) => self.dial(console, playback, id, action),
         }
     }
 
@@ -258,6 +284,17 @@ impl Desk {
             }
         }
         self.follow(layout, playback);
+        for &id in &layout.blinking {
+            let is_lit = self.dials.get(&id).is_some_and(|dial| dial.blinks(playback.now()));
+            if is_lit != self.lit.contains(&id) {
+                if is_lit {
+                    self.lit.insert(id)
+                } else {
+                    self.lit.remove(&id)
+                };
+                self.stale.insert(id);
+            }
+        }
         for &id in &layout.blackouts {
             let on = playback.is_blackout();
             self.set_button(id, if on { ButtonState::On } else { ButtonState::Off });
@@ -283,6 +320,7 @@ impl Desk {
         self.before_flash.retain(|id, _| is_same(id));
         self.last_input.retain(|id, _| is_same(id));
         self.followed.retain(|id, _| is_same(id));
+        self.dials.retain(|id, _| is_same(id));
         self.lights.retain(|(id, _), _| is_same(id));
         self.changed.retain(|id| new.contains_key(id));
         for (&id, widget) in new {
@@ -328,6 +366,16 @@ impl Desk {
                         }
                         _ => WidgetState::Slider { value: first, holds: false, colour: None },
                     }
+                }
+                WidgetKind::SpeedDial(dial) => {
+                    let now = playback.now();
+                    let had = old.get(&id).and_then(speed_dial).map(|old| old.time);
+                    let own = self.dials.entry(id).or_insert_with(|| Dial::new(dial.time, now));
+                    if had.is_some_and(|had| had != dial.time) {
+                        own.set(dial.time, now);
+                        own.applied = false;
+                    }
+                    own.state()
                 }
             };
             self.set(id, state);
@@ -424,6 +472,13 @@ impl Desk {
             }
         }
         for (&id, state) in saved {
+            if let WidgetState::SpeedDial { time, doublings, applied: true } = *state
+                && let Some(dial) = self.dials.get_mut(&id)
+            {
+                dial.set(time, playback.now());
+                dial.doublings = doublings;
+                self.apply_dial(console, playback, id);
+            }
             let WidgetState::Slider { value, holds, colour } = *state else { continue };
             let Some(WidgetKind::Slider(slider)) = console.get(&id).map(|widget| &widget.kind)
             else {
@@ -513,12 +568,30 @@ impl Desk {
                     ButtonState::Elsewhere => feedback.elsewhere,
                 })]
             }
+            (WidgetKind::SpeedDial(dial), WidgetState::SpeedDial { time, .. }) => {
+                let raw = |value| {
+                    move |Control { feedback, .. }: &Control| Signal {
+                        value,
+                        variant: feedback.on.variant,
+                    }
+                };
+                let (from, to) = dial.range;
+                let place = u64::from(time.saturating_sub(from)) * 255;
+                let place = place.checked_div(u64::from(to.saturating_sub(from))).unwrap_or(0);
+                let place = if time == FOREVER { 0 } else { place.min(255) as u8 };
+                let tapped = if self.lit.contains(&id) { 255 } else { 0 };
+                let presets = dial.presets.iter().enumerate().map(|(number, preset)| {
+                    light(2 + number, &preset.trigger, &on_off(preset.time == time))
+                });
+                let own = [light(0, &dial.fader, &raw(place)), light(1, &dial.tap, &raw(tapped))];
+                own.into_iter().chain(presets).collect()
+            }
             (WidgetKind::Slider(slider), WidgetState::Slider { value: position, holds, .. }) => {
                 let (low, high) = range(slider);
-                let part = u32::from(position - low) * 255;
+                let from_start = if slider.inverted { high - position } else { position - low };
+                let part = u32::from(from_start) * 255;
                 let part = part.checked_div(u32::from(high - low)).unwrap_or(0) as u8;
-                let value = if slider.inverted { 255 - part } else { part };
-                let own = light(0, &slider.trigger, &|_| Signal { value, variant: None });
+                let own = light(0, &slider.trigger, &|_| Signal { value: part, variant: None });
                 let reset = match &slider.drives {
                     SliderDrives::Level(level) => level.follows.as_ref(),
                     _ => None,
@@ -896,6 +969,124 @@ impl Desk {
         }
     }
 
+    fn dial(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        action: DialAction,
+    ) {
+        let (Some(widget), Some(state)) =
+            (console.get(&id).and_then(speed_dial), self.dials.get_mut(&id))
+        else {
+            return;
+        };
+        let now = playback.now();
+        let doublings = state.doublings;
+        let is_new = match action {
+            DialAction::Time(time) => {
+                state.set(time, now);
+                true
+            }
+            DialAction::Preset(number) => {
+                let Some(preset) = widget.presets.get(usize::from(number)) else { return };
+                let back = preset.time == FOREVER && state.forever;
+                state.set(if back { state.time } else { preset.time }, now);
+                true
+            }
+            DialAction::Tap => {
+                if !state.tap(now) {
+                    return;
+                }
+                true
+            }
+            DialAction::Double => {
+                state.double();
+                false
+            }
+            DialAction::Halve => {
+                state.halve();
+                false
+            }
+            DialAction::Reset => {
+                state.doublings = 0;
+                false
+            }
+            DialAction::Apply => false,
+        };
+        if is_new && widget.resets_factor {
+            state.doublings = 0;
+        }
+        if !is_new && action != DialAction::Apply && state.doublings == doublings {
+            return;
+        }
+        self.apply_dial(console, playback, id);
+        if action == DialAction::Tap {
+            for entry in widget.functions.iter().filter(|entry| entry.duration.is_some()) {
+                playback.tap(entry.function);
+            }
+        }
+    }
+
+    /// Sends the time to the functions.
+    fn apply_dial(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        let (Some(widget), Some(dial)) =
+            (console.get(&id).and_then(speed_dial), self.dials.get_mut(&id))
+        else {
+            return;
+        };
+        for entry in &widget.functions {
+            if let Some(old) = playback.speed(entry.function) {
+                let new = dial.speed(entry, old);
+                playback.set_speed(entry.function, new, entry.duration.is_some());
+            }
+        }
+        dial.applied = true;
+        let state = dial.state();
+        self.set(id, state);
+    }
+
+    /// What a key does with a speed dial, or a control that is pressed.
+    fn use_dial(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        dial: &SpeedDial,
+        is_used: &dyn Fn(&Trigger) -> bool,
+        only_first: bool,
+    ) {
+        let actions = [
+            (&dial.tap, DialAction::Tap),
+            (&dial.double, DialAction::Double),
+            (&dial.halve, DialAction::Halve),
+            (&dial.reset, DialAction::Reset),
+            (&dial.apply, DialAction::Apply),
+        ];
+        for (_, action) in actions.into_iter().filter(|(trigger, _)| is_used(trigger)) {
+            self.dial(console, playback, id, action);
+            if only_first {
+                return;
+            }
+        }
+        self.use_presets(console, playback, id, dial, is_used);
+    }
+
+    fn use_presets(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        dial: &SpeedDial,
+        is_used: &dyn Fn(&Trigger) -> bool,
+    ) {
+        for (number, preset) in dial.presets.iter().enumerate() {
+            if is_used(&preset.trigger) {
+                self.dial(console, playback, id, DialAction::Preset(number as u16));
+            }
+        }
+    }
+
     /// The widgets that react to a control or key right now. One that only appears because of it,
     /// on another page, does not.
     fn listeners<'a>(
@@ -907,6 +1098,12 @@ impl Desk {
             WidgetKind::Label => false,
             WidgetKind::Frame(_) => self.is_reachable(console, id),
             WidgetKind::Button(button) => is_used(&button.trigger) && self.is_usable(console, id),
+            WidgetKind::SpeedDial(dial) => {
+                let own =
+                    [&dial.fader, &dial.tap, &dial.double, &dial.halve, &dial.reset, &dial.apply];
+                let presets = dial.presets.iter().map(|preset| &preset.trigger);
+                own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
+            }
             WidgetKind::Slider(slider) => {
                 let extra = match &slider.drives {
                     SliderDrives::Level(level) => level.follows.as_ref(),
@@ -956,6 +1153,30 @@ impl Desk {
                     self.lights.extend(own.map(|(part, light)| ((id, part), light)));
                 }
                 WidgetKind::Slider(_) => self.operate_slider(console, playback, id, value > 0),
+                WidgetKind::SpeedDial(dial) if is_used(&dial.fader) && !is_used(&dial.tap) => {
+                    let (from, to) = dial.range;
+                    let span = f64::from(to) - f64::from(from);
+                    let time = (f64::from(value) * span / 255.0 + f64::from(from)) as u32;
+                    self.dial(console, playback, id, DialAction::Time(time));
+                    // The fader of the controller is there already.
+                    let mut lights = self.lights_of(console, id).into_iter();
+                    let own = lights.find(|(part, _)| *part == 0);
+                    self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+                }
+                // Like in QLC+, a control only does the first thing of a dial that it is for, and
+                // a key does all of them.
+                WidgetKind::SpeedDial(dial) if value > 0 => {
+                    self.use_dial(console, playback, id, dial, &is_used, true);
+                }
+                WidgetKind::SpeedDial(dial)
+                    if [&dial.tap, &dial.double, &dial.halve, &dial.reset, &dial.apply]
+                        .into_iter()
+                        .any(is_used) => {}
+                // Like in QLC+, letting go of a preset counts too, so one that stops everything
+                // only does so while it is held.
+                WidgetKind::SpeedDial(dial) => {
+                    self.use_presets(console, playback, id, dial, &is_used);
+                }
             }
         }
     }
@@ -1004,6 +1225,11 @@ impl Desk {
                 WidgetKind::Button(_) if down => self.press(console, playback, id),
                 WidgetKind::Button(_) => self.release(console, playback, id),
                 WidgetKind::Slider(_) => self.operate_slider(console, playback, id, down),
+                WidgetKind::SpeedDial(dial) => {
+                    if down {
+                        self.use_dial(console, playback, id, dial, &is_used, false);
+                    }
+                }
             }
         }
     }
@@ -1032,6 +1258,13 @@ fn solo_above(console: &Console, id: WidgetId) -> Option<(WidgetId, bool)> {
 fn level_of(console: &Console, id: WidgetId) -> Option<&Level> {
     match &console.get(&id)?.kind {
         WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => Some(level),
+        _ => None,
+    }
+}
+
+fn speed_dial(widget: &Widget) -> Option<&SpeedDial> {
+    match &widget.kind {
+        WidgetKind::SpeedDial(dial) => Some(dial),
         _ => None,
     }
 }

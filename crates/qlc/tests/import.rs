@@ -356,6 +356,104 @@ fn reads_sliders() {
     assert_eq!(slider(9).drives, SliderDrives::Submaster { value: 100 });
 }
 
+/// The only widget in a project with the function 3.
+fn speed_dial(attributes: &str, content: &str) -> SpeedDial {
+    let file = format!(
+        r#"<Workspace><Creator><Version>4.14.3</Version></Creator><Engine><Function ID="3" Type="Scene" Name="Look"/></Engine>
+        <VirtualConsole><Frame><WindowState/><SpeedDial ID="1" {attributes}><WindowState/>{content}
+        </SpeedDial></Frame></VirtualConsole></Workspace>"#
+    );
+    let mut console = read_project(&file, &library()).unwrap().show.console;
+    match console.remove(&WidgetId(1)).unwrap().kind {
+        WidgetKind::SpeedDial(dial) => dial,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reads_speed_dials() {
+    let dial = speed_dial(
+        "",
+        r#"<Visibility>131076</Visibility><AbsoluteValue Minimum="500" Maximum="3000">
+        <Input Universe="0" Channel="1"/></AbsoluteValue><Tap><Input Universe="0" Channel="2"/></Tap>
+        <Key>T</Key><MultKey>M</MultKey><DivKey>D</DivKey><MultDivResetKey>R</MultDivResetKey>
+        <ApplyKey>A</ApplyKey><Time>1200</Time>
+        <ResetFactorOnDialChange>True</ResetFactorOnDialChange>
+        <Function FadeIn="0" FadeOut="1" Duration="5">3</Function><Function>9</Function>
+        <Preset ID="17"><Name>Hold</Name><Value>-2</Value></Preset>
+        <Preset ID="16"><Name>Fast</Name><Value>250</Value><Key>F</Key></Preset>"#,
+    );
+    let key = |key: &str| Trigger { control: None, key: Some(key.into()) };
+    let preset = |name: &str, time, trigger| DialPreset { name: name.into(), time, trigger };
+    let function = DialFunction {
+        function: FunctionId(3),
+        fade_in: None,
+        fade_out: Some(0),
+        duration: Some(500),
+    };
+    let channel = |trigger: &Trigger| trigger.control.unwrap().channel;
+    assert_eq!((channel(&dial.fader), channel(&dial.tap)), (1, 2));
+    let expected = SpeedDial {
+        time: 1200,
+        functions: vec![function],
+        presets: vec![preset("Fast", 250, key("F")), preset("Hold", FOREVER, Trigger::default())],
+        range: (500, 3000),
+        fader: dial.fader.clone(),
+        tap: Trigger { control: dial.tap.control, ..key("T") },
+        double: key("M"),
+        halve: key("D"),
+        reset: key("R"),
+        apply: key("A"),
+        resets_factor: true,
+        parts: [DialPart::Tap, DialPart::Apply].into(),
+    };
+    assert_eq!(dial, expected);
+}
+
+#[test]
+fn reads_speed_dials_of_old_files() {
+    let dial = speed_dial(
+        r#"SpeedTypes="3""#,
+        "<Infinite/><InfiniteKey>I</InfiniteKey><Function>3</Function>",
+    );
+    let function = DialFunction {
+        function: FunctionId(3),
+        fade_in: Some(1000),
+        fade_out: Some(1000),
+        duration: None,
+    };
+    assert_eq!(dial.functions, [function]);
+    assert_eq!((dial.time, dial.range), (0, (0, 10_000)));
+    let [endless] = &dial.presets[..] else { panic!("{:?}", dial.presets) };
+    assert_eq!((endless.time, endless.trigger.key.as_deref()), (FOREVER, Some("I")));
+}
+
+#[test]
+fn reads_dials_and_sliders_of_qlc_5() {
+    let file = r#"<Workspace><Creator><Version>5.4.0</Version></Creator>
+        <VirtualConsole><Frame><WindowState/><SpeedDial ID="1"><WindowState/>
+        <Visibility>900</Visibility><Input ID="1" Universe="0" Channel="4" Key="T"/>
+        <Input ID="2" Universe="0" Channel="5"/><Input ID="9" Universe="0" Channel="6"/>
+        </SpeedDial><Slider ID="2"><WindowState/><SliderMode Monitor="true">Level</SliderMode>
+        <Input ID="0" Universe="0" Channel="7"/><Input ID="1" Universe="0" Channel="8"/>
+        </Slider></Frame></VirtualConsole></Workspace>"#;
+    let import = read_project(file, &library()).unwrap();
+    let channel = |trigger: &Trigger| trigger.control.unwrap().channel;
+    let WidgetKind::SpeedDial(dial) = &import.show.console[&WidgetId(1)].kind else { panic!() };
+    assert_eq!((channel(&dial.tap), channel(&dial.double)), (4, 5));
+    assert_eq!(dial.tap.key.as_deref(), Some("T"));
+    assert_eq!(dial.parts, [DialPart::Tap, DialPart::Factor, DialPart::Apply].into());
+    assert!(dial.presets.is_empty());
+    let unsupported = |what: &str| Skipped::Unsupported { what: what.into(), count: 1 };
+    let expected = ["Beats", "Factor"].map(|part| format!("VirtualConsole/SpeedDial/{part}"));
+    assert_eq!(import.skipped, expected.map(|what| unsupported(&what)));
+
+    let WidgetKind::Slider(slider) = &import.show.console[&WidgetId(2)].kind else { panic!() };
+    let SliderDrives::Level(level) = &slider.drives else { panic!("{slider:?}") };
+    let reset = level.follows.as_ref().unwrap();
+    assert_eq!((channel(&slider.trigger), channel(reset)), (7, 8));
+}
+
 #[test]
 fn widgets_without_a_usable_id_get_a_free_one() {
     let button = |id: &str| format!(r#"<Button {id}><WindowState/></Button>"#);
@@ -409,7 +507,8 @@ fn reads_the_function_that_starts_with_the_show() {
         let import = read_project(&file, &library()).unwrap();
         (import.show.startup, import.skipped)
     };
-    assert_eq!(read("3"), (Some(FunctionId(3)), vec![]));
+    let not_yet = Skipped::Unsupported { what: "Engine/Autostart".into(), count: 1 };
+    assert_eq!(read("3"), (Some(FunctionId(3)), vec![not_yet]));
     assert_eq!(read("4"), (None, vec![Skipped::Startup { id: FunctionId(4) }]));
     assert_eq!(read("4294967295"), (None, vec![]));
 }

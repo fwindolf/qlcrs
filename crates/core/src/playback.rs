@@ -11,8 +11,8 @@ use crate::palette::{over_palettes, palette_values};
 use crate::runner::Runner;
 use crate::{
     Beats, Blend, ChannelGroup, Colour, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind,
-    Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE,
-    Values, Widget, WidgetId, gradient,
+    Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, Speed,
+    UNIVERSE_SIZE, Values, Widget, WidgetId, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -406,7 +406,8 @@ pub enum LiveAction {
     GrandMaster(u8),
     Blackout(bool),
     /// Switches between operating the show, which starts its startup function, and designing it,
-    /// which stops everything like [`LiveAction::StopAll`].
+    /// which stops everything like [`LiveAction::StopAll`]. That is how QLC+ 4 does it. QLC+ 5
+    /// starts the function as soon as the show is opened.
     Operate(bool),
 }
 
@@ -584,6 +585,14 @@ impl Fade {
 /// chasers and beats advance by one step per tick at most.
 const CATCH_UP_TICK: Duration = Duration::from_millis(20);
 
+/// A speed that somebody set by hand.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct LiveSpeed {
+    /// The one in the show.
+    edited: Speed,
+    live: Speed,
+}
+
 /// Everything that a restart must not lose, see [`Playback::saved`].
 #[derive(Debug, Serialize)]
 pub struct SavedPlayback<'a> {
@@ -592,6 +601,8 @@ pub struct SavedPlayback<'a> {
     grand_master: u8,
     blackout: bool,
     operating: bool,
+    speeds: &'a BTreeMap<FunctionId, LiveSpeed>,
+    now_ms: i64,
     values: &'a [u8],
     below: &'a [u8],
     desk: &'a Desk,
@@ -605,6 +616,8 @@ pub struct RestoredPlayback {
     grand_master: u8,
     blackout: bool,
     operating: bool,
+    speeds: BTreeMap<FunctionId, LiveSpeed>,
+    now_ms: i64,
     values: Vec<u8>,
     below: Vec<u8>,
     desk: Desk,
@@ -660,6 +673,12 @@ pub struct Playback {
     grand_master: u8,
     blackout: bool,
     operating: bool,
+    /// The speeds that were set by hand, until somebody edits them.
+    speeds: BTreeMap<FunctionId, LiveSpeed>,
+    /// How long it plays already.
+    now_ms: i64,
+    /// Where between two ticks the current action is.
+    offset_ms: i64,
     /// Values before grand master and blackout. Latest-value channels keep theirs between ticks.
     values: Vec<u8>,
     output: Vec<[u8; UNIVERSE_SIZE]>,
@@ -695,6 +714,9 @@ impl Default for Playback {
             grand_master: 255,
             blackout: false,
             operating: false,
+            speeds: BTreeMap::new(),
+            now_ms: 0,
+            offset_ms: 0,
             values: Vec::new(),
             output: Vec::new(),
             below: Vec::new(),
@@ -726,6 +748,8 @@ impl Playback {
             grand_master: self.grand_master,
             blackout: self.blackout,
             operating: self.operating,
+            speeds: &self.speeds,
+            now_ms: self.now_ms,
             values: &self.values,
             below: &self.below,
             desk: &self.desk,
@@ -741,6 +765,8 @@ impl Playback {
             grand_master,
             blackout,
             operating,
+            speeds,
+            now_ms,
             values,
             below,
             desk,
@@ -753,7 +779,8 @@ impl Playback {
         (self.grand_master, self.blackout) = (grand_master, blackout);
         self.operating = operating;
         (self.values, self.below) = (values, below);
-        self.plan = plan;
+        (self.speeds, self.now_ms) = (speeds, now_ms);
+        self.plan = self.with_live_speeds(plan);
         self.runner.restore(&self.plan, self.scripts.as_mut());
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.restarted(&layout.console, playback));
@@ -779,6 +806,7 @@ impl Playback {
 
     /// Switches to an edited show. Running functions go on with their new values.
     pub fn set_plan(&mut self, plan: Arc<Plan>) {
+        let plan = self.with_live_speeds(plan);
         // Never drop a universe, so that its fixtures go dark instead of keeping their last frame.
         let universes = plan.universes.max(self.output.len());
         self.values.resize(universes * UNIVERSE_SIZE, 0);
@@ -858,6 +886,42 @@ impl Playback {
         }
     }
 
+    /// Keeps the speeds that were set by hand, except those that the show has changed.
+    fn with_live_speeds(&mut self, mut plan: Arc<Plan>) -> Arc<Plan> {
+        self.speeds.retain(|id, speed| {
+            plan.functions.get(id).is_some_and(|function| function.speed == speed.edited)
+        });
+        for (id, speed) in &self.speeds {
+            if let Some(function) = Arc::make_mut(&mut plan).functions.get_mut(id) {
+                function.speed = speed.live;
+            }
+        }
+        plan
+    }
+
+    pub(crate) fn speed(&self, function: FunctionId) -> Option<Speed> {
+        Some(self.plan.functions.get(&function)?.speed)
+    }
+
+    /// Changes the speed of a function without an edit. Whatever runs adapts to it.
+    pub(crate) fn set_speed(&mut self, function: FunctionId, live: Speed, new_duration: bool) {
+        let plan = Arc::make_mut(&mut self.plan);
+        let Some(Function { speed, .. }) = plan.functions.get_mut(&function) else { return };
+        let edited = *speed;
+        self.speeds.entry(function).or_insert(LiveSpeed { edited, live }).live = live;
+        *speed = live;
+        self.runner.change_speed(&plan.functions, function, new_duration);
+    }
+
+    pub(crate) fn tap(&mut self, function: FunctionId) {
+        self.runner.tap(&self.plan.functions, function);
+    }
+
+    /// The time in milliseconds, for what is counted between ticks too.
+    pub(crate) fn now(&self) -> i64 {
+        self.now_ms + self.offset_ms
+    }
+
     /// The desk lives in here, but it operates the playback like a user does.
     fn with_desk<T>(&mut self, act: impl FnOnce(&mut Desk, &mut Self) -> T) -> T {
         let mut desk = std::mem::take(&mut self.desk);
@@ -868,8 +932,16 @@ impl Playback {
 
     /// Uses the console.
     pub fn operate(&mut self, action: DeskAction) {
+        self.operate_at(action, 0);
+    }
+
+    /// Uses the console so many milliseconds after the last tick, or before it if negative. That
+    /// makes taps more precise than ticks.
+    pub fn operate_at(&mut self, action: DeskAction, offset_ms: i64) {
+        self.offset_ms = offset_ms;
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
+        self.offset_ms = 0;
     }
 
     /// Goes back to operating, without starting the startup function, and puts the console where it
@@ -1153,6 +1225,7 @@ impl Playback {
     /// Advances all fades by `elapsed` and returns one frame per universe.
     pub fn tick(&mut self, elapsed: Duration) -> &[[u8; UNIVERSE_SIZE]] {
         let elapsed_ms = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        self.now_ms += i64::from(elapsed_ms);
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.before_tick(&layout.console, playback));
         for change in self.runner.tick(&self.plan.functions, elapsed_ms) {

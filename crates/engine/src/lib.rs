@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qlcrs_api::{
     AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, RevisionInfo,
@@ -39,9 +39,11 @@ pub struct Engine {
     adapters: BTreeMap<String, Adapter>,
     lines: BTreeMap<LineId, LineSettings>,
     devices: Devices,
-    /// Together with the kind of device.
-    reports: Receiver<(String, device::Event)>,
-    report_sender: Sender<(String, device::Event)>,
+    /// When the last tick was due. `None` if the ticks do not follow the clock.
+    ticked: Option<Instant>,
+    /// Together with the kind of device, and when it came.
+    reports: Receiver<(String, Instant, device::Event)>,
+    report_sender: Sender<(String, Instant, device::Event)>,
     project: Option<PathBuf>,
     keeper: Option<Keeper>,
     /// Counts the changes of the show.
@@ -122,6 +124,7 @@ impl Engine {
             adapters: BTreeMap::new(),
             lines: BTreeMap::new(),
             devices: Devices::default(),
+            ticked: None,
             reports,
             report_sender,
             project: None,
@@ -246,8 +249,22 @@ impl Engine {
 
     /// Uses the virtual console, like the mouse and controllers do.
     pub fn operate(&mut self, action: DeskAction) {
+        self.operate_at(action, Instant::now());
+    }
+
+    fn operate_at(&mut self, action: DeskAction, at: Instant) {
         self.touched();
-        self.playback.operate(action);
+        let offset = self.ticked.map_or(0, |ticked| {
+            let millis = |time: Duration| time.as_millis() as i64;
+            millis(at.saturating_duration_since(ticked))
+                - millis(ticked.saturating_duration_since(at))
+        });
+        self.playback.operate_at(action, offset);
+    }
+
+    /// Tells when the next tick is due, so that taps between ticks are precise.
+    pub fn tick_at(&mut self, now: Instant) {
+        self.ticked = Some(now);
     }
 
     /// To be called when the project file holds the show with all edits.
@@ -266,8 +283,8 @@ impl Engine {
     /// What happened since the last call.
     pub fn events(&mut self) -> Vec<Event> {
         let before = self.devices.clone();
-        while let Ok((adapter, report)) = self.reports.try_recv() {
-            self.take_report(adapter, report);
+        while let Ok((adapter, at, report)) = self.reports.try_recv() {
+            self.take_report(adapter, at, report);
         }
         if self.devices != before {
             self.events.push(Event::Devices(self.devices.clone()));
@@ -285,7 +302,7 @@ impl Engine {
         std::mem::take(&mut self.events)
     }
 
-    fn take_report(&mut self, adapter: String, report: device::Event) {
+    fn take_report(&mut self, adapter: String, at: Instant, report: device::Event) {
         // The adapter may be gone by now.
         let Some(known) = self.devices.adapters.get_mut(&adapter) else { return };
         match report {
@@ -314,7 +331,7 @@ impl Engine {
             device::Event::Input { line, channel, value } => {
                 let universe = (line.0 >> 16) as u16;
                 self.events.push(Event::Input { universe, channel, value });
-                self.operate(DeskAction::Input { universe, channel, value });
+                self.operate_at(DeskAction::Input { universe, channel, value }, at);
             }
         }
     }
@@ -420,7 +437,7 @@ impl Engine {
         let (reports, adapter) = (self.report_sender.clone(), name.to_owned());
         let report = move |event| {
             // Fails when the engine is gone, and then nobody wants to know.
-            let _ = reports.send((adapter.clone(), event));
+            let _ = reports.send((adapter.clone(), Instant::now(), event));
         };
         self.adapters.insert(name.to_owned(), Adapter::start(program, report));
     }

@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Button, ButtonAction, DeskAction, DeskLight, Frame, FunctionId, Show, Signal, Slider,
-    SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
+    Button, ButtonAction, Control, DeskAction, DeskLight, DialAction, DialFunction, FOREVER, Frame,
+    Function, FunctionId, FunctionKind, Show, Signal, Slider, SliderDrives, Trigger, Widget,
+    WidgetId, WidgetKind,
 };
 
-use crate::{Error, Step, Timed, is_comparable};
+use crate::{Error, Step, Timed, any, is_comparable};
 
 /// How many widgets are used per project.
 const USES: usize = 150;
@@ -34,7 +35,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
         let at = (use_ + 1) * PAUSE;
         let (&id, widget) = widgets[random.below(widgets.len())];
         let mut add = |after, action| steps.push((at + after, Step::Desk(action)));
-        let control = trigger(widget).and_then(|trigger| trigger.control).filter(|control| {
+        let can_send = |control: &Control| {
             // Everything that listens to it has to be comparable.
             show.console.iter().all(|(other, widget)| {
                 let listens = triggers(widget).iter().any(|trigger| {
@@ -44,7 +45,8 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 });
                 !listens || widgets.iter().any(|(id, _)| *id == other)
             })
-        });
+        };
+        let control = trigger(widget).and_then(|trigger| trigger.control).filter(can_send);
         let input = |value| {
             let control = control?;
             let (universe, channel) = (control.universe, control.channel);
@@ -72,6 +74,40 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 add(HOLD, input(0).unwrap_or(DeskAction::Release(id)));
                 if button.action == ButtonAction::Blackout {
                     add(2 * HOLD + 1, DeskAction::Press(id));
+                }
+            }
+            WidgetKind::SpeedDial(dial) => {
+                // Doubling an endless time gives nonsense in QLC+.
+                let is_endless = dial.presets.iter().any(|preset| preset.time == FOREVER);
+                let factors = [&dial.double, &dial.halve];
+                let mut controls = triggers(widget);
+                controls.retain(|trigger| !is_endless || !factors.contains(trigger));
+                let controls: Vec<_> = controls
+                    .iter()
+                    .filter_map(|trigger| trigger.control)
+                    .filter(can_send)
+                    .collect();
+                if !controls.is_empty() && random.below(3) == 0 {
+                    let Control { universe, channel, .. } = controls[random.below(controls.len())];
+                    let value = [127, 255, random.below(256) as u8][random.below(3)];
+                    add(0, DeskAction::Input { universe, channel, value });
+                    add(HOLD, DeskAction::Input { universe, channel, value: 0 });
+                    continue;
+                }
+                let presets = dial.presets.len();
+                let action = match random.below(10) {
+                    0 if !is_endless => DialAction::Double,
+                    1 if !is_endless => DialAction::Halve,
+                    2 => DialAction::Reset,
+                    3 => DialAction::Apply,
+                    4 | 5 if presets > 0 => DialAction::Preset(random.below(presets) as u16),
+                    6..8 => DialAction::Tap,
+                    _ => DialAction::Time([0, 40, 100, 500, 2000][random.below(5)]),
+                };
+                add(0, DeskAction::Dial(id, action));
+                if action == DialAction::Tap {
+                    // The next one comes soon, so that both count.
+                    add([2, 7, 30][random.below(3)], DeskAction::Dial(id, action));
                 }
             }
             WidgetKind::Slider(_) => {
@@ -104,6 +140,18 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
     let function = widget.function();
     match &widget.kind {
         WidgetKind::Label => false,
+        WidgetKind::SpeedDial(dial) => {
+            // QLC+ 4 differs in effects and matrices with fades, see `differs_on_purpose`.
+            let fades = |entry: &DialFunction| entry.fade_in.is_some() || entry.fade_out.is_some();
+            dial.functions.iter().all(|entry| {
+                let is_changed = |Function { speed, kind, .. }: &Function| {
+                    matches!(kind, FunctionKind::Efx(_) | FunctionKind::Matrix(_))
+                        && (fades(entry) || speed.fade_in > 0 || speed.fade_out > 0)
+                };
+                is_comparable(show, entry.function, qlc4)
+                    && !(qlc4 && any(show, entry.function, &is_changed))
+            })
+        }
         WidgetKind::Frame(_) => !shares_functions(show, id),
         WidgetKind::Button(Button { action, .. }) => match action {
             // The reference would wait for its own ticks.
@@ -116,8 +164,22 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
             }
         },
         WidgetKind::Slider(slider) => match &slider.drives {
+            // QLC+ sets the level after the steps of the same tick, which shows when a dial makes
+            // steps short.
             SliderDrives::Function { .. } => {
-                function.is_some_and(|id| is_comparable(show, id, qlc4))
+                let has_steps = |function: &Function| {
+                    matches!(function.kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_))
+                };
+                let has_dial = |id| {
+                    any(show, id, &has_steps)
+                        && show.console.values().any(|widget| match &widget.kind {
+                            WidgetKind::SpeedDial(dial) => {
+                                dial.functions.iter().any(|entry| entry.function == id)
+                            }
+                            _ => false,
+                        })
+                };
+                function.is_some_and(|id| is_comparable(show, id, qlc4) && !has_dial(id))
             }
             SliderDrives::Level(_) => true,
             SliderDrives::Submaster { .. } => {
@@ -192,6 +254,15 @@ pub fn argument(action: &DeskAction) -> Result<String, Error> {
         DeskAction::Move(id, value) => format!("slide:{}:{value}", id.0),
         DeskAction::Enable(id, on) => format!("enable:{}:{}", id.0, u8::from(*on)),
         DeskAction::Turn(id, page) => format!("page:{}:{page}", id.0),
+        DeskAction::Dial(id, action) => match action {
+            DialAction::Time(time) => format!("dial:{}:time:{time}", id.0),
+            DialAction::Tap => format!("dial:{}:tap", id.0),
+            DialAction::Double => format!("dial:{}:double", id.0),
+            DialAction::Halve => format!("dial:{}:halve", id.0),
+            DialAction::Reset => format!("dial:{}:reset", id.0),
+            DialAction::Apply => format!("dial:{}:apply", id.0),
+            DialAction::Preset(number) => format!("dial:{}:preset:{number}", id.0),
+        },
         DeskAction::Input { universe, channel, value } => {
             format!("input:{universe}:{channel}:{value}")
         }
@@ -239,6 +310,12 @@ impl<'a> Lights<'a> {
                 && let Some(control) = trigger(widget).and_then(|trigger| trigger.control)
             {
                 uses.remove(&(control.universe, control.channel));
+            }
+            // The lights of the tap button and of the fader follow timers in QLC+.
+            if let WidgetKind::SpeedDial(dial) = &widget.kind {
+                for control in [&dial.fader, &dial.tap].into_iter().filter_map(|t| t.control) {
+                    uses.remove(&(control.universe, control.channel));
+                }
             }
             // The reference does not let sliders follow before they are used.
             if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
@@ -306,7 +383,7 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
     match &widget.kind {
         WidgetKind::Button(button) => Some(&button.trigger),
         WidgetKind::Slider(slider) => Some(&slider.trigger),
-        WidgetKind::Frame(_) | WidgetKind::Label => None,
+        WidgetKind::Frame(_) | WidgetKind::SpeedDial(_) | WidgetKind::Label => None,
     }
 }
 
@@ -325,6 +402,11 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
             SliderDrives::Function { flash, .. } => triggers.extend(flash),
             SliderDrives::Submaster { .. } => {}
         },
+        WidgetKind::SpeedDial(dial) => {
+            triggers.extend([&dial.fader, &dial.tap, &dial.double, &dial.halve]);
+            triggers.extend([&dial.reset, &dial.apply]);
+            triggers.extend(dial.presets.iter().map(|preset| &preset.trigger));
+        }
         WidgetKind::Button(_) | WidgetKind::Label => {}
     }
     triggers

@@ -400,6 +400,20 @@ fn a_fader_can_have_to_catch_the_slider_first() {
 }
 
 #[test]
+fn an_inverted_slider_lights_up_the_other_way_round() {
+    let mut fader = slider(DESK, &[(PAR, 0)]);
+    let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+    (slider.inverted, slider.trigger) = (true, control(1));
+    let SliderDrives::Level(level) = &mut slider.drives else { unreachable!() };
+    (level.low, level.high, level.value) = (8, 134, 8);
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+    for (value, light) in [(134, 0), (8, 255), (95, 78)] {
+        rig.after(DeskAction::Move(A, value));
+        assert_eq!(rig.lights().last(), Some(&(1, light)));
+    }
+}
+
+#[test]
 fn blackout_and_stop_all_have_buttons() {
     let stop = ButtonAction::StopAll { fade_out: 200 };
     let mut rig = Rig::new(vec![

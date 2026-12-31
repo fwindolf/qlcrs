@@ -35,6 +35,14 @@ pub fn tests() -> Vec<Test> {
         slider_click_and_go but "only colours are tested",
         slider_monitor,
         slider_override,
+        dial_functions,
+        dial_turn_type,
+        dial_tap,
+        dial_factor,
+        dial_presets,
+        dial_apply,
+        dial_endless,
+        dial_by_controller,
     ]
 }
 
@@ -439,4 +447,135 @@ fn slider_override() {
         assert_eq!(reds(&mut stage), [200, 0], "{reset:?}");
         assert_slider(&mut stage, A, 200);
     }
+}
+
+/// A dial for a running chaser that goes from 10 to 20 to 30, with steps of 1 s.
+fn dial(change: impl FnOnce(&mut SpeedDial)) -> Stage {
+    let function =
+        DialFunction { function: IT, fade_in: None, fade_out: None, duration: Some(1000) };
+    let mut dial = SpeedDial { time: 1000, functions: vec![function], ..SpeedDial::default() };
+    change(&mut dial);
+    let mut stage = console(plain(), vec![]);
+    let steps = chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false);
+    stage.put(timed(0, 0, 1000, steps));
+    stage.edit(vec![Command::PutWidget(A, widget(Some(FRAME), WidgetKind::SpeedDial(dial)))]);
+    stage.start(IT);
+    stage
+}
+
+/// How many ticks of 100 ms the second step takes from now on, after the first one has ended.
+fn step_length(stage: &mut Stage) -> usize {
+    let dimmer = stage.play(0, 100);
+    dimmer.iter().skip_while(|value| **value != 20).take_while(|value| **value == 20).count()
+}
+
+fn assert_dial(stage: &mut Stage, time: u32, doublings: i8) {
+    let state = stage.state(A);
+    let WidgetState::SpeedDial { time: now, doublings: factor, .. } = state else {
+        panic!("{state:?}")
+    };
+    assert_eq!((now, factor), (time, doublings));
+}
+
+fn dial_functions() {
+    let mut stage = dial(|dial| dial.functions[0].duration = Some(500));
+    stage.operate(Dial(A, DialAction::Time(800)));
+    assert_eq!(step_length(&mut stage), 4);
+    let mut stage = dial(|dial| dial.functions[0].duration = None);
+    stage.operate(Dial(A, DialAction::Time(800)));
+    assert_eq!(step_length(&mut stage), 10);
+}
+
+fn dial_turn_type() {
+    let mut stage = dial(|_| {});
+    assert_dial(&mut stage, 1000, 0);
+    stage.operate(Dial(A, DialAction::Time(300)));
+    assert_dial(&mut stage, 300, 0);
+    assert_eq!(step_length(&mut stage), 3);
+}
+
+fn dial_tap() {
+    let taps: [(Trigger, DeskAction); 3] = [
+        (Trigger::default(), Dial(A, DialAction::Tap)),
+        (key("T"), Key { key: "T".into(), down: true }),
+        (control(5), input(5, 127)),
+    ];
+    for (tap, action) in taps {
+        let mut stage = dial(|dial| dial.tap = tap);
+        stage.operate(action.clone());
+        assert_dial(&mut stage, 1000, 0);
+        assert_eq!(stage.play(0, 3), [10; 3]);
+        // 5 ticks after the first tap.
+        stage.engine.operate(action);
+        assert_eq!(stage.play(0, 5), [20; 5], "the tap starts the next step");
+        assert_dial(&mut stage, 500, 0);
+        assert_eq!(stage.play(0, 1), [30]);
+    }
+}
+
+fn dial_factor() {
+    let mut stage = dial(|_| {});
+    let steps = [
+        (DialAction::Halve, -1, 5),
+        (DialAction::Double, 0, 10),
+        (DialAction::Double, 1, 20),
+        (DialAction::Reset, 0, 10),
+    ];
+    for (action, doublings, ticks) in steps {
+        stage.operate(Dial(A, action));
+        assert_dial(&mut stage, 1000, doublings);
+        stage.stop(IT);
+        stage.play(0, 1);
+        stage.start(IT);
+        assert_eq!(step_length(&mut stage), ticks, "{action:?}");
+    }
+    let mut stage = dial(|dial| dial.resets_factor = true);
+    stage.operate(Dial(A, DialAction::Double));
+    stage.operate(Dial(A, DialAction::Time(700)));
+    assert_dial(&mut stage, 700, 0);
+}
+
+fn dial_presets() {
+    let preset = |time, trigger| DialPreset { name: "Fast".into(), time, trigger };
+    let presets = vec![preset(200, key("F")), preset(600, control(5))];
+    let actions = [
+        (Dial(A, DialAction::Preset(0)), 200),
+        (input(5, 127), 600),
+        (Key { key: "F".into(), down: true }, 200),
+    ];
+    let mut stage = dial(|dial| dial.presets = presets);
+    for (action, time) in actions {
+        stage.operate(action);
+        assert_dial(&mut stage, time, 0);
+    }
+    assert_eq!(step_length(&mut stage), 2);
+}
+
+fn dial_apply() {
+    let mut stage = dial(|dial| dial.time = 400);
+    // The dial only shows its time until then.
+    assert_eq!(step_length(&mut stage), 10);
+    stage.operate(Dial(A, DialAction::Apply));
+    assert_eq!(step_length(&mut stage), 4);
+}
+
+fn dial_endless() {
+    let endless = DialPreset { name: "∞".into(), time: FOREVER, trigger: Trigger::default() };
+    let mut stage = dial(|dial| dial.presets = vec![endless]);
+    stage.operate(Dial(A, DialAction::Preset(0)));
+    assert_dial(&mut stage, FOREVER, 0);
+    assert_eq!(stage.play(0, 100), [10; 100]);
+    // Pressing it again brings the time back.
+    stage.operate(Dial(A, DialAction::Preset(0)));
+    assert_dial(&mut stage, 1000, 0);
+    assert_eq!(stage.play(0, 1), [20]);
+}
+
+fn dial_by_controller() {
+    let mut stage = dial(|dial| (dial.fader, dial.range) = (control(5), (500, 3050)));
+    for (value, time) in [(255, 3050), (0, 500), (30, 800)] {
+        stage.operate(input(5, value));
+        assert_dial(&mut stage, time, 0);
+    }
+    assert_eq!(step_length(&mut stage), 8);
 }

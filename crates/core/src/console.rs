@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +56,7 @@ pub enum WidgetKind {
     Frame(Frame),
     Button(Button),
     Slider(Slider),
+    SpeedDial(SpeedDial),
     /// Only shows its caption.
     Label,
 }
@@ -221,6 +222,63 @@ pub struct Level {
     pub colour: ClickAndGo,
 }
 
+/// Sets the speeds of functions, by hand or by tapping the beat.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeedDial {
+    /// In milliseconds. Can be [`FOREVER`](crate::FOREVER).
+    pub time: u32,
+    pub functions: Vec<DialFunction>,
+    pub presets: Vec<DialPreset>,
+    /// The time at both ends of the fader of a controller.
+    pub range: (u32, u32),
+    /// Only its control counts.
+    pub fader: Trigger,
+    pub tap: Trigger,
+    pub double: Trigger,
+    pub halve: Trigger,
+    /// Takes back doubling and halving.
+    pub reset: Trigger,
+    /// Sends the time to the functions again.
+    pub apply: Trigger,
+    /// A new time takes back doubling and halving.
+    pub resets_factor: bool,
+    /// What can be seen of the dial.
+    pub parts: BTreeSet<DialPart>,
+}
+
+/// What a function gets from a speed dial. `None` leaves the time as it is.
+///
+/// The factors are in thousandths, and like in QLC+, 62 is a sixteenth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialFunction {
+    pub function: FunctionId,
+    pub fade_in: Option<u32>,
+    pub fade_out: Option<u32>,
+    pub duration: Option<u32>,
+}
+
+/// A button that sets a time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialPreset {
+    pub name: String,
+    /// For [`FOREVER`](crate::FOREVER), the second press brings the time before it back.
+    pub time: u32,
+    pub trigger: Trigger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DialPart {
+    PlusMinus,
+    Dial,
+    Tap,
+    Hours,
+    Minutes,
+    Seconds,
+    Milliseconds,
+    Factor,
+    Apply,
+}
+
 /// What the button above a level slider offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickAndGo {
@@ -258,8 +316,23 @@ impl Widget {
         }
     }
 
-    /// Leaves the widget without a function, as QLC+ does when the function is deleted.
-    pub(crate) fn remove_function(&mut self) {
+    /// Every function that the widget has to do with.
+    pub(crate) fn functions(&self) -> impl Iterator<Item = FunctionId> {
+        let dial = match &self.kind {
+            WidgetKind::SpeedDial(dial) => &dial.functions[..],
+            _ => &[],
+        };
+        self.function().into_iter().chain(dial.iter().map(|entry| entry.function))
+    }
+
+    /// Leaves the widget without the function, as QLC+ does when the function is deleted.
+    pub(crate) fn remove_function(&mut self, id: FunctionId) {
+        if let WidgetKind::SpeedDial(dial) = &mut self.kind {
+            dial.functions.retain(|entry| entry.function != id);
+        }
+        if self.function() != Some(id) {
+            return;
+        }
         match &mut self.kind {
             WidgetKind::Button(button) => match &mut button.action {
                 ButtonAction::Toggle { function, .. } | ButtonAction::Flash { function, .. } => {
@@ -319,7 +392,7 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     {
         return Err(CommandError::UnknownPage { frame: id, page: pages.first });
     }
-    if let Some(function) = widget.function().filter(|id| !show.functions.contains_key(id)) {
+    if let Some(function) = widget.functions().find(|id| !show.functions.contains_key(id)) {
         return Err(CommandError::UnknownFunction(function));
     }
     for &(id, channel) in widget.channels() {

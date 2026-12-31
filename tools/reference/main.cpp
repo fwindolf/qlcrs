@@ -2,7 +2,7 @@
 // reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
-//  | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
+//  | dial:ID:tap|double|halve|reset|apply|time:MS|preset:INDEX@TICK | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
 #include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
@@ -32,6 +32,7 @@
 #include "qlcmodifierscache.h"
 #ifdef CONSOLE
 #include <QApplication>
+#include <QTimer>
 #define private public
 #define protected public
 #include "virtualconsole.h"
@@ -39,6 +40,9 @@
 #include "vcframe.h"
 #include "vclabel.h"
 #include "vcslider.h"
+#include "vcspeeddial.h"
+#include "vcspeeddialpreset.h"
+#include "speeddial.h"
 #undef private
 #undef protected
 
@@ -53,14 +57,26 @@ bool InputOutputMap::sendFeedBack(quint32 universe, quint32 channel, uchar value
 
 static void operate(VirtualConsole& console, InputOutputMap* map, const QStringList& c)
 {
-    // A slider that followed its function does not take the value it had before. QLCrs takes it.
-    for (VCSlider* slider : console.findChildren<VCSlider*>())
+    if (c[0] == "input")
     {
-        const Function* function = slider->sliderMode() == VCSlider::Playback ? slider->m_doc->function(slider->playbackFunction()) : nullptr;
-        if (function && qAbs(function->getAttributeValue(Function::Intensity) * 255 - slider->m_playbackValue * slider->intensity()) > 1)
-            slider->m_playbackValue = uchar(slider->m_slider->value());
+        const quint32 universe = c[1].toUInt(), channel = c[2].toUInt();
+        // Before the first change, a dial would send 0 instead of the time that it shows. QLCrs does not.
+        for (VCSpeedDial* dial : console.findChildren<VCSpeedDial*>())
+            if (dial->m_currentFactor > 0) dial->m_factoredValue = dial->m_dial->value() * dial->m_currentFactor;
+            else dial->m_factoredValue = dial->m_dial->value() / -dial->m_currentFactor;
+        emit map->inputValueChanged(universe, channel, uchar(c[3].toUInt()));
+        // QLC+ ignores the value that a slider had before. QLCrs takes it.
+        for (VCSlider* slider : console.findChildren<VCSlider*>())
+        {
+            const auto source = slider->inputSource();
+            if (slider->sliderMode() == VCSlider::Playback && slider->acceptsInput() && !slider->catchValues() && source &&
+                source->universe() == universe && (source->channel() & 0xffff) == channel)
+                slider->m_playbackChangeCounter = 5;
+        }
+        for (VCSpeedDial* dial : console.findChildren<VCSpeedDial*>())
+            if (dial->m_updateTimer->isActive()) { dial->m_updateTimer->stop(); dial->slotUpdate(); }
+        return;
     }
-    if (c[0] == "input") { emit map->inputValueChanged(c[1].toUInt(), c[2].toUInt(), uchar(c[3].toUInt())); return; }
     VCWidget* widget = console.widget(c[1].toUInt());
     if (auto* frame = qobject_cast<VCFrame*>(widget))
     {
@@ -91,6 +107,24 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
     {
         if (c[0] == "press") button->pressFunction(); else button->releaseFunction();
     }
+    else if (auto* dial = qobject_cast<VCSpeedDial*>(widget))
+    {
+        if (c[2] == "tap") dial->tap();
+        else if (c[2] == "double") dial->slotMult();
+        else if (c[2] == "halve") dial->slotDiv();
+        else if (c[2] == "reset") dial->slotMultDivReset();
+        // Before the first change, QLC+ would send 0 instead of the time that the dial shows. QLCrs does not.
+        else if (c[2] == "apply") dial->slotMultDivChanged();
+        else
+        {
+            const int time = c[2] == "time" ? c[3].toInt() : dial->presets().at(c[3].toInt())->m_value;
+            if (time == int(Function::infiniteSpeed())) dial->m_dial->toggleInfinite();
+            else dial->m_dial->setValue(time, true);
+        }
+        // Otherwise the lights of the presets would wait for a timer.
+        dial->m_updateTimer->stop();
+        dial->slotUpdate();
+    }
     else if (auto* slider = qobject_cast<VCSlider*>(widget))
     {
         // What a controller does, see VCSlider::slotInputValueChanged, but in the slider's own range.
@@ -101,6 +135,8 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         }
         const int value = qBound(slider->m_slider->minimum(), c[2].toInt(), slider->m_slider->maximum());
         slider->setSliderValue(uchar(value), false, true);
+        // QLC+ ignores the value that the slider had before. QLCrs takes it.
+        if (slider->sliderMode() == VCSlider::Playback) slider->m_playbackChangeCounter = 5;
         slider->updateFeedback();
     }
 }
@@ -171,7 +207,8 @@ int main(int argc, char** argv)
     // QLCrs does not have the others yet.
     for (VCWidget* widget : console.findChildren<VCWidget*>())
         if (!qobject_cast<VCFrame*>(widget) && !qobject_cast<VCButton*>(widget) &&
-            !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCLabel*>(widget))
+            !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCSpeedDial*>(widget) &&
+            !qobject_cast<VCLabel*>(widget))
         {
             console.m_widgetsMap.remove(console.m_widgetsMap.key(widget));
             for (VCFrame* frame : console.findChildren<VCFrame*>()) frame->m_pagesMap.remove(widget);

@@ -178,6 +178,7 @@ impl LoadedMatrix {
             step_ms: 0,
             beats: 0,
             repaint: true,
+            age_ms: None,
         }
     }
 }
@@ -206,6 +207,8 @@ pub(crate) struct MatrixRun {
     /// Beats since the last step that began on one, in thousandths.
     beats: u32,
     repaint: bool,
+    /// Since the step began, also if that was between beats. `None` before the first tick.
+    age_ms: Option<u32>,
 }
 
 impl MatrixRun {
@@ -235,6 +238,7 @@ impl MatrixRun {
         clock: &BeatClock,
         tick_ms: u32,
     ) -> (Option<Pixels>, bool) {
+        self.age_ms = Some(self.age_ms.map_or(0, |age| age.saturating_add(tick_ms)));
         let duration = function.speed.duration;
         let Some(pattern) = loaded.pattern.as_mut().filter(|_| duration > 0) else {
             return (None, true);
@@ -272,6 +276,16 @@ impl MatrixRun {
         (pixels, goes_on)
     }
 
+    /// Goes to the next step, unless the last tap was only just now. Returns whether the matrix goes on.
+    pub fn tap(&mut self, duration: u32, matrix: &Matrix, loaded: &LoadedMatrix) -> bool {
+        if self.age_ms.unwrap_or(0) < duration / 4 {
+            return true;
+        }
+        let goes_on = self.next_step(matrix, loaded.fades_colour);
+        self.rewind();
+        goes_on
+    }
+
     fn update_colour(&mut self, matrix: &Matrix, fades_colour: bool) {
         let (start, end) = colours(matrix);
         if self.steps == 1 {
@@ -286,6 +300,7 @@ impl MatrixRun {
 
     /// Returns false after the last step.
     fn next_step(&mut self, matrix: &Matrix, fades_colour: bool) -> bool {
+        self.age_ms = Some(0);
         let (start, end) = colours(matrix);
         let last = self.steps - 1;
         let at_end = if self.backward { self.step <= 0 } else { self.step >= last };

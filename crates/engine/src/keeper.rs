@@ -58,6 +58,8 @@ pub struct Found {
     started: Started,
     grand_master: u8,
     blackout: bool,
+    /// Older versions do not write it.
+    #[serde(default)]
     operating: bool,
     desk: DeskState,
     /// Another version of the program may not be able to read it.

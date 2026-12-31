@@ -314,9 +314,9 @@ impl Command {
                     undo.push(Self::SetStartup(Some(*id)));
                 }
                 for (widget_id, widget) in &mut show.console {
-                    if widget.function() == Some(*id) {
+                    if widget.functions().any(|function| function == *id) {
                         undo.push(Self::PutWidget(*widget_id, widget.clone()));
-                        widget.remove_function();
+                        widget.remove_function(*id);
                     }
                 }
                 Ok(undo)
