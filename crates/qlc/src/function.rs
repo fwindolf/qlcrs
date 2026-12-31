@@ -88,6 +88,10 @@ impl Functions {
         };
 
         let name = node.attribute("Name").unwrap_or_default().to_owned();
+        // A quirk of QLC+: it removes the type and its slash wherever they are, not only in front.
+        let path = node.attribute("Path").unwrap_or_default();
+        let folder = path.replace(&format!("{}/", node.attribute("Type").unwrap_or_default()), "");
+        let hidden = node.has_attribute("Hidden");
         let mut uses = unsupported_parts(node);
         let is_scene = matches!(kind, FunctionKind::Scene(_));
         for palette in elements(node).filter(|node| is_scene && node.tag_name().name() == "Palette")
@@ -125,7 +129,7 @@ impl Functions {
                 Some("Beats") => Tempo::Beats,
                 _ => Tempo::Time,
             };
-            self.read.insert(id, Function { name, speed, tempo, blend, kind });
+            self.read.insert(id, Function { name, folder, hidden, speed, tempo, blend, kind });
             if lost > 0 {
                 self.lost_values.insert(id, lost);
             }

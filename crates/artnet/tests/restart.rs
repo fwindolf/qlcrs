@@ -57,6 +57,8 @@ fn show() -> Show {
     let values = Values::from([(FixtureId(1), BTreeMap::from([(0, 255)]))]);
     let fade = Function {
         name: "Fade".into(),
+        folder: String::new(),
+        hidden: false,
         speed: Speed { fade_in: 5_000, ..Speed::default() },
         tempo: Tempo::Time,
         blend: Blend::Normal,

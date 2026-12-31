@@ -58,6 +58,8 @@ pub fn values(values: &[(FixtureId, u16, u8)]) -> Values {
 pub fn function(kind: FunctionKind) -> Function {
     Function {
         name: "Function".into(),
+        folder: String::new(),
+        hidden: false,
         speed: Speed::default(),
         tempo: Tempo::Time,
         blend: Blend::Normal,

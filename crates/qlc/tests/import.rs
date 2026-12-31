@@ -41,6 +41,7 @@ fn reads_fixtures_and_scenes() {
         (scene.name.as_str(), scene.speed.fade_in, scene.speed.fade_out),
         ("Warm", 500, 1000)
     );
+    assert_eq!((scene.folder.as_str(), scene.hidden), ("Big Left", true));
     let values: Vec<_> =
         scene.scene().unwrap().values[&FixtureId(0)].iter().map(|(c, v)| (*c, *v)).collect();
     assert_eq!(values, [(0, 255), (1, 0), (4, 200)], "0 is kept, and channel 9 does not exist");

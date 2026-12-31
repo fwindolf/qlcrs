@@ -59,6 +59,12 @@ pub type Values = BTreeMap<FixtureId, BTreeMap<u16, u8>>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
+    /// Where it is in the list of functions, like "Church/Left". Empty at the top.
+    #[serde(default)]
+    pub folder: String,
+    /// Not in the list of functions, for example because a show made it for itself.
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub speed: Speed,
     #[serde(default)]

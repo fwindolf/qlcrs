@@ -205,6 +205,8 @@ mod tests {
     fn function(kind: FunctionKind) -> Function {
         Function {
             name: String::new(),
+            folder: String::new(),
+            hidden: false,
             speed: Default::default(),
             tempo: Default::default(),
             blend: Default::default(),
