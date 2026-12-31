@@ -15,9 +15,11 @@ In QLC+ 4: `ui/src/app.cpp`, `main/main.cpp`. In QLC+ 5: `qmlui/app.cpp`, `Actio
 | save-project | 4 5 | saves the project | the file opens again with the same content |
 | save-project-as | 4 5 | saves the project with a new name | the new file has the changes, the old one is as before |
 | saved-file-opens-in-qlc4 | 4 | opens a project saved here in QLC+ 4.14.3 | QLC+ reads it without errors and sends the same DMX values |
+| go-back-to-qlc4 | 4 | edits a show from QLC+ 4.14.3 here, saves it and goes on in QLC+ 4.14.3 | nothing is lost, the edits are there, and it plays the same |
 | saved-file-opens-in-qlc5 | 5 | opens a project saved here in QLC+ 5.4.0 | QLC+ reads it without errors and sends the same DMX values |
 | unknown-content-survives | 4 5 | saves a project with content QLCrs does not use | that content is still in the file |
 | ask-before-losing-changes | 4 5 | opens, starts a new project or quits with unsaved changes | the program asks whether to save, and cancelling keeps everything |
+| autosave | 5 | works on without saving | 30 seconds after a change a copy is next to the project, `.autosave.qxw`, until it is saved or closed |
 | unsaved-mark | 4 5 | changes something | the window shows that there are unsaved changes, until they are saved |
 | import-from-project | 5 | picks fixtures and functions of another project to import | they are added with new IDs and still refer to each other |
 | undo-redo | 5 | undoes and redoes edits | each edit goes away and comes back as a whole |

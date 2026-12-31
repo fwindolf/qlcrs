@@ -23,3 +23,28 @@ manual and change logs of QLC+ 4.14.3 and 5.4.0. The interface may look differen
 
 One row is one story. **ID** is how tests, designs and commits refer to it, and never changes. **Version** says which
 QLC+ has it: `4` is 4.14.3, `5` is 5.4.0. Where both have it and differ, version 4 counts.
+
+## Different steps
+
+Users of QLC+ get a better QLC+, not a program they have to learn, and they can always go back to QLC+ with their
+show. So a story takes the same steps as in QLC+ 4, unless this table gives a reason.
+
+| Story | In QLC+ 4 | Here | Reason |
+| --- | --- | --- | --- |
+| `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
+| `edit-function-from-list` | a click on a function selects it | a click starts or stops it | none, it goes once there are editors |
+
+## Tests
+
+`cargo test -p qlcrs-stories` runs the stories against QLCrs and ends with a table of how many work, by area. A story
+
+- **works** when a test does it through the real window, with clicks and keys,
+- works **partly** when that test names something the story promises and QLCrs does not do,
+- is **engine only** when just the engine can do it, so a client could, but nobody at the window,
+- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as Art-Net and replugging.
+
+Only a test that fails makes the run fail. All that does not work yet is listed as ignored, and
+`cargo test -p qlcrs-stories -- --ignored --list` prints it. A name or a part of it runs single stories.
+
+To add a test, write a function with the ID of the story as its name, `_` for `-`, and put it into the list of its
+file in `crates/stories/tests/stories/`.

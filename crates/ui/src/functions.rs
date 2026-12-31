@@ -244,11 +244,12 @@ impl Render for Functions {
             .gap_4()
             .child(
                 h_flex().justify_between().gap_4().child(title("Functions")).child(
-                    Input::new(&self.search)
-                        .prefix(Icon::new(IconName::Search).small())
-                        .cleanable(true)
-                        .bg(cx.theme().colors.list)
-                        .w(px(280.0)),
+                    div().id("search").test_support().w(px(280.0)).child(
+                        Input::new(&self.search)
+                            .prefix(Icon::new(IconName::Search).small())
+                            .cleanable(true)
+                            .bg(cx.theme().colors.list),
+                    ),
                 ),
             )
             .child(self.filters(cx))

@@ -358,6 +358,7 @@ impl App {
                 all.child(
                     v_flex()
                         .id("notice-details")
+                        .test_support()
                         .max_h(px(180.0))
                         .overflow_y_scroll()
                         .px_4()

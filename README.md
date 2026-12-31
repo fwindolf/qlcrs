@@ -28,3 +28,6 @@ Every kind of device has its own adapter program, which the engine restarts when
 
 QLC+ decides what is correct: [tools/reference](tools/reference/README.md) compares the DMX output of
 both programs on public projects.
+
+[stories](stories/README.md) lists everything a user can do with QLC+. `cargo test -p qlcrs-stories` shows how much
+of it works here.

@@ -20,3 +20,6 @@ A test proves one behaviour that somebody relies on, and fails when that behavio
 - A fixed bug leaves a test behind that fails without the fix.
 - Files for tests are made up or public with a fitting licence. A user's project is neither, also when it is
   shortened or renamed.
+- A feature that a user of QLC+ knows gets the test of its story in `stories/`, through the window once it is there.
+  A story that only works in part says what is missing instead of passing as done. One that takes other steps than
+  in QLC+ 4 needs a reason in `stories/README.md`.

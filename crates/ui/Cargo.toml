@@ -11,6 +11,10 @@ publish.workspace = true
 name = "qlcrs"
 path = "src/main.rs"
 
+[features]
+# Opens the window in the tests of other crates.
+test-support = ["dep:qlcrs-engine", "dep:qlcrs-qlc", "gpui-kit/test-support"]
+
 [lints]
 workspace = true
 
@@ -19,6 +23,8 @@ futures = "0.3"
 gpui-kit = "1.2"
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
+qlcrs-engine = { workspace = true, optional = true }
+qlcrs-qlc = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]

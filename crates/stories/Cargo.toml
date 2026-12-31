@@ -1,0 +1,23 @@
+[package]
+name = "qlcrs-stories"
+description = "Tests QLCrs against the list of everything a user can do with QLC+."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[test]]
+name = "stories"
+harness = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "1.2", features = ["test-support"] }
+libtest-mimic = "0.8"
+qlcrs-api.workspace = true
+qlcrs-core.workspace = true
+qlcrs-engine.workspace = true
+qlcrs-ui = { workspace = true, features = ["test-support"] }

@@ -17,6 +17,7 @@ qlcrs-device = { path = "crates/device" }
 qlcrs-engine = { path = "crates/engine" }
 qlcrs-qlc = { path = "crates/qlc" }
 qlcrs-script = { path = "crates/script" }
+qlcrs-ui = { path = "crates/ui" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 

@@ -1,0 +1,442 @@
+//! Using the virtual console.
+
+use qlcrs_core::DeskAction::*;
+use qlcrs_core::*;
+
+use super::stage::*;
+use crate::{Test, tests};
+
+pub fn tests() -> Vec<Test> {
+    tests![
+        input_key,
+        input_pages,
+        button_toggle,
+        button_flash,
+        button_flash_options,
+        button_blackout,
+        button_stop_all,
+        button_start_level,
+        button_started_elsewhere,
+        button_takes_over,
+        button_no_function,
+        frame_disable,
+        frame_pages,
+        frame_pages_wrap,
+        frame_page_names,
+        solo_one_at_a_time,
+        solo_started_by_chaser,
+        solo_mix_sliders,
+        slider_level,
+        slider_level_range,
+        slider_playback,
+        slider_playback_flash,
+        slider_submaster,
+        slider_catch_up,
+        slider_click_and_go but "only colours are tested",
+        slider_monitor,
+        slider_override,
+    ]
+}
+
+/// Red of the first par at 200, and red of the second one at 100.
+const LEFT: FunctionId = FunctionId(11);
+const RIGHT: FunctionId = FunctionId(12);
+
+const FRAME: WidgetId = WidgetId(1);
+const INNER: WidgetId = WidgetId(2);
+const A: WidgetId = WidgetId(3);
+const B: WidgetId = WidgetId(4);
+
+/// The widgets in [`FRAME`].
+fn console(frame: Frame, widgets: Vec<(WidgetId, Widget)>) -> Stage {
+    let mut stage = Stage::new();
+    let mut commands = vec![
+        Command::PutFunction(LEFT, scene(&[(PAR, 1, 200)])),
+        Command::PutFunction(RIGHT, scene(&[(PAR_2, 1, 100)])),
+        Command::PutWidget(FRAME, widget(None, WidgetKind::Frame(frame))),
+    ];
+    commands.extend(widgets.into_iter().map(|(id, widget)| Command::PutWidget(id, widget)));
+    stage.edit(commands);
+    stage
+}
+
+fn plain() -> Frame {
+    Frame {
+        solo: None,
+        enabled: true,
+        enable: Trigger::default(),
+        show_header: true,
+        show_enable_button: true,
+        collapsed: false,
+        pages: None,
+    }
+}
+
+fn solo(mixing: bool) -> Frame {
+    Frame { solo: Some(Solo { mixing }), ..plain() }
+}
+
+fn button(action: ButtonAction, trigger: Trigger) -> Widget {
+    widget(Some(FRAME), WidgetKind::Button(Button { action, trigger, icon: None }))
+}
+
+fn toggle(function: FunctionId) -> Widget {
+    toggle_by(function, Trigger::default())
+}
+
+fn toggle_by(function: FunctionId, trigger: Trigger) -> Widget {
+    button(ButtonAction::Toggle { function: Some(function), level: None }, trigger)
+}
+
+fn flash(function: FunctionId, force: bool, on_top: bool) -> Widget {
+    let action = ButtonAction::Flash { function: Some(function), level: None, force, on_top };
+    button(action, Trigger::default())
+}
+
+fn starts(function: FunctionId) -> Widget {
+    slider(Some(FRAME), SliderDrives::Function { function: Some(function), flash: None })
+}
+
+fn key(key: &str) -> Trigger {
+    Trigger { key: Some(key.into()), control: None }
+}
+
+/// A pad or fader of a controller in the first universe.
+fn control(channel: u32) -> Trigger {
+    let control = Control { universe: 0, channel, feedback: Feedback::default() };
+    Trigger { control: Some(control), key: None }
+}
+
+fn input(channel: u32, value: u8) -> DeskAction {
+    Input { universe: 0, channel, value }
+}
+
+/// Red of both pars.
+fn reds(stage: &mut Stage) -> [u8; 2] {
+    stage.play(0, 1);
+    [1, 11].map(|channel| stage.engine.frames()[0][channel])
+}
+
+#[track_caller]
+fn assert_slider(stage: &mut Stage, id: WidgetId, expected: u8) {
+    let state = stage.state(id);
+    assert!(matches!(state, WidgetState::Slider { value, .. } if value == expected), "{state:?}");
+}
+
+const OFF: WidgetState = WidgetState::Button(ButtonState::Off);
+const ON: WidgetState = WidgetState::Button(ButtonState::On);
+const ELSEWHERE: WidgetState = WidgetState::Button(ButtonState::Elsewhere);
+
+fn input_key() {
+    let mut stage = console(plain(), vec![(A, toggle_by(LEFT, key("Ctrl+A")))]);
+    for (pressed, expected) in [("A", 0), ("Ctrl+A", 200)] {
+        for down in [true, false] {
+            stage.operate(Key { key: pressed.into(), down });
+        }
+        assert_eq!(reds(&mut stage), [expected, 0], "{pressed}");
+    }
+}
+
+/// Two pages with a button each, for [`LEFT`] and [`RIGHT`], on the same pad. Pad 20 opens the
+/// second page, and 21 and 22 go to the next and the previous one.
+fn pages(wrap: bool) -> Stage {
+    let pages = Pages {
+        first: 0,
+        wrap,
+        next: control(21),
+        previous: control(22),
+        pages: vec![
+            Page { name: "Verse".into(), open: Trigger::default() },
+            Page { name: "Chorus".into(), open: control(20) },
+        ],
+    };
+    let second = Widget { page: 1, ..toggle_by(RIGHT, control(1)) };
+    let frame = Frame { pages: Some(pages), ..plain() };
+    console(frame, vec![(A, toggle_by(LEFT, control(1))), (B, second)])
+}
+
+fn page(stage: &mut Stage) -> u16 {
+    match stage.state(FRAME) {
+        WidgetState::Frame { page, .. } => page,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn input_pages() {
+    let mut stage = pages(true);
+    stage.operate(Turn(FRAME, 1));
+    stage.operate(input(1, 127));
+    assert_eq!(reds(&mut stage), [0, 100]);
+}
+
+fn button_toggle() {
+    let mut stage = console(plain(), vec![(A, toggle(LEFT))]);
+    for expected in [200, 0] {
+        stage.operate(Press(A));
+        stage.operate(Release(A));
+        assert_eq!(reds(&mut stage), [expected, 0]);
+    }
+}
+
+fn button_flash() {
+    let mut stage = console(plain(), vec![(A, flash(LEFT, false, false))]);
+    stage.operate(Press(A));
+    assert_eq!(reds(&mut stage), [200, 0]);
+    stage.operate(Release(A));
+    assert_eq!(reds(&mut stage), [0, 0]);
+}
+
+fn button_flash_options() {
+    // Dimmer at 10 against one at 30 that starts later.
+    for (force, on_top, expected) in [(false, false, 30), (true, true, 10)] {
+        let mut stage = console(plain(), vec![(A, flash(TEN, force, on_top))]);
+        stage.operate(Press(A));
+        stage.start(THIRTY);
+        assert_eq!(stage.play(0, 2)[1], expected, "force: {force}");
+    }
+}
+
+fn button_blackout() {
+    let blackout = button(ButtonAction::Blackout, Trigger::default());
+    let mut stage = console(plain(), vec![(A, blackout)]);
+    stage.start(LEFT);
+    for (state, red) in [(ON, 0), (OFF, 200)] {
+        stage.operate(Press(A));
+        assert_eq!((stage.state(A), reds(&mut stage)), (state, [red, 0]));
+    }
+}
+
+fn button_stop_all() {
+    for (fade_out, expected) in [(0, [0, 0]), (400, [150, 100])] {
+        let stop = button(ButtonAction::StopAll { fade_out }, Trigger::default());
+        let mut stage = console(plain(), vec![(A, stop)]);
+        stage.start(LEFT);
+        stage.play(1, 1);
+        stage.engine.operate(Press(A));
+        assert_eq!(stage.play(1, 2), expected, "{fade_out} ms");
+        stage.play(1, 2);
+        assert_eq!(stage.running(), []);
+    }
+}
+
+fn button_start_level() {
+    let half = ButtonAction::Toggle { function: Some(LEFT), level: Some(50) };
+    let mut stage = console(plain(), vec![(A, button(half, Trigger::default()))]);
+    stage.operate(Press(A));
+    assert_eq!(reds(&mut stage), [100, 0]);
+}
+
+/// A button for [`LEFT`], which a collection has started.
+fn started_by_collection(frame: Frame) -> Stage {
+    let mut stage = console(frame, vec![(A, toggle(LEFT)), (B, toggle(RIGHT))]);
+    stage.put(collection(&[LEFT, RIGHT]));
+    stage.start(IT);
+    stage.play(0, 1);
+    stage
+}
+
+fn button_started_elsewhere() {
+    let mut stage = started_by_collection(plain());
+    assert_eq!(stage.state(A), ELSEWHERE);
+    let mut stage = console(plain(), vec![(A, toggle(LEFT))]);
+    stage.operate(Press(A));
+    assert_eq!(stage.state(A), ON);
+}
+
+fn button_takes_over() {
+    let mut stage = started_by_collection(plain());
+    stage.operate(Press(A));
+    assert_eq!((stage.state(A), reds(&mut stage)), (ON, [200, 100]));
+    stage.operate(Press(A));
+    assert_eq!((stage.state(A), reds(&mut stage)), (OFF, [0, 100]));
+}
+
+fn button_no_function() {
+    let nothing = ButtonAction::Toggle { function: None, level: None };
+    let mut stage = console(plain(), vec![(A, button(nothing, Trigger::default()))]);
+    stage.operate(Press(A));
+    assert_eq!((stage.state(A), stage.running()), (OFF, vec![]));
+}
+
+fn frame_disable() {
+    let frame = Frame { enable: control(9), ..plain() };
+    let mut stage = console(frame, vec![(A, toggle_by(LEFT, control(1)))]);
+    stage.operate(input(9, 127));
+    // One at a time, because the second would undo the first.
+    for used in [input(1, 127), Press(A)] {
+        stage.operate(used.clone());
+        assert_eq!(reds(&mut stage), [0, 0], "{used:?}");
+    }
+    stage.operate(Enable(FRAME, true));
+    stage.operate(Press(A));
+    assert_eq!(reds(&mut stage), [200, 0]);
+}
+
+fn frame_pages() {
+    let mut stage = pages(false);
+    for (pad, expected) in [(21, 1), (22, 0)] {
+        stage.operate(input(pad, 127));
+        assert_eq!(page(&mut stage), expected);
+    }
+    stage.operate(input(1, 127));
+    assert_eq!(reds(&mut stage), [200, 0], "the other page does not react");
+}
+
+fn frame_pages_wrap() {
+    // Next on the last page, and previous on the first one.
+    for (wrap, first, pad, expected) in
+        [(true, 1, 21, 0), (false, 1, 21, 1), (true, 0, 22, 1), (false, 0, 22, 0)]
+    {
+        let mut stage = pages(wrap);
+        stage.operate(Turn(FRAME, first));
+        stage.operate(input(pad, 127));
+        assert_eq!(page(&mut stage), expected, "wrap: {wrap}, from page {first}");
+    }
+}
+
+fn frame_page_names() {
+    let mut stage = pages(false);
+    stage.operate(input(20, 127));
+    assert_eq!(page(&mut stage), 1);
+}
+
+fn solo_one_at_a_time() {
+    // The second button is in a frame of its own, inside of the solo frame.
+    let inner = widget(Some(FRAME), WidgetKind::Frame(plain()));
+    let second = Widget { parent: Some(INNER), ..toggle(RIGHT) };
+    let mut stage = console(solo(false), vec![(INNER, inner), (A, toggle(LEFT)), (B, second)]);
+    for (pressed, expected) in [(A, [200, 0]), (B, [0, 100]), (A, [200, 0])] {
+        stage.operate(Press(pressed));
+        assert_eq!(reds(&mut stage), expected);
+    }
+}
+
+fn solo_started_by_chaser() {
+    let mut stage = console(solo(false), vec![(A, toggle(LEFT)), (B, toggle(RIGHT))]);
+    stage.put(collection(&[LEFT]));
+    stage.operate(Press(B));
+    stage.start(IT);
+    assert_eq!(reds(&mut stage), [200, 100], "only buttons stop each other");
+    stage.operate(Press(A));
+    assert_eq!((stage.state(A), reds(&mut stage)), (ON, [200, 0]));
+    stage.stop(IT);
+    assert_eq!(reds(&mut stage), [200, 0], "it no longer belongs to the collection");
+}
+
+fn solo_mix_sliders() {
+    let mut stage = console(solo(true), vec![(A, starts(LEFT)), (B, starts(RIGHT))]);
+    // One fifth of the second takes one fifth from the first.
+    for (moved, value, expected) in [(A, 255, [200, 0]), (B, 51, [160, 20]), (B, 255, [0, 100])] {
+        stage.operate(Move(moved, value));
+        assert_eq!(reds(&mut stage), expected);
+    }
+}
+
+fn slider_level() {
+    let both = level_slider(Some(FRAME), &[(PAR, 1), (PAR_2, 1)]);
+    let mut stage = console(plain(), vec![(A, both)]);
+    stage.operate(Move(A, 77));
+    assert_eq!(reds(&mut stage), [77, 77]);
+}
+
+/// A slider for red of the first par with other settings.
+fn red_slider(change: impl FnOnce(&mut Level)) -> Widget {
+    let mut red = level_slider(Some(FRAME), &[(PAR, 1)]);
+    match &mut red.kind {
+        WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => change(level),
+        other => panic!("{other:?}"),
+    }
+    red
+}
+
+fn slider_level_range() {
+    let limited = red_slider(|level| (level.low, level.high, level.value) = (50, 100, 50));
+    let mut stage = console(plain(), vec![(A, limited)]);
+    for (value, expected) in [(0, 50), (70, 70), (255, 100)] {
+        stage.operate(Move(A, value));
+        assert_eq!(reds(&mut stage), [expected, 0]);
+    }
+}
+
+fn slider_playback() {
+    let mut stage = console(plain(), vec![(A, starts(LEFT))]);
+    stage.operate(Move(A, 51));
+    assert_eq!((reds(&mut stage), stage.running()), ([40, 0], vec![LEFT]));
+    stage.operate(Move(A, 0));
+    assert_eq!((reds(&mut stage), stage.running()), ([0, 0], vec![]));
+}
+
+fn slider_playback_flash() {
+    let flash = Some(control(5));
+    let drives = SliderDrives::Function { function: Some(LEFT), flash };
+    let mut stage = console(plain(), vec![(A, slider(Some(FRAME), drives))]);
+    stage.operate(Move(A, 51));
+    for (value, expected) in [(127, 200), (0, 40)] {
+        stage.operate(input(5, value));
+        assert_eq!(reds(&mut stage), [expected, 0]);
+    }
+}
+
+fn slider_submaster() {
+    let submaster = slider(Some(FRAME), SliderDrives::Submaster { value: 255 });
+    let widgets = vec![(A, submaster), (B, toggle(LEFT)), (INNER, toggle(RIGHT))];
+    let mut stage = console(plain(), widgets);
+    stage.operate(Press(B));
+    stage.operate(Move(A, 51));
+    assert_eq!(reds(&mut stage), [40, 0]);
+    stage.operate(Press(INNER));
+    assert_eq!(reds(&mut stage), [40, 20], "also what starts later");
+}
+
+fn slider_catch_up() {
+    let mut fader = level_slider(Some(FRAME), &[(PAR, 1)]);
+    let WidgetKind::Slider(slider) = &mut fader.kind else { panic!() };
+    (slider.catch, slider.trigger) = (true, control(1));
+    let mut stage = console(plain(), vec![(A, fader)]);
+    stage.operate(Move(A, 100));
+    // The fader comes from below and passes 100 on the way to 120.
+    for (value, expected) in [(0, 100), (50, 100), (120, 120), (30, 30)] {
+        stage.operate(input(1, value));
+        assert_eq!(reds(&mut stage), [expected, 0], "{value}");
+    }
+}
+
+fn slider_click_and_go() {
+    let mut colour = level_slider(Some(FRAME), &[(PAR, 1), (PAR, 2), (PAR, 3)]);
+    let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) = &mut colour.kind
+    else {
+        panic!()
+    };
+    level.colour = ClickAndGo::Rgb;
+    let mut stage = console(plain(), vec![(A, colour)]);
+    stage.operate(Pick(A, 0xff_8000));
+    assert_eq!(stage.look(1), [255, 128, 0]);
+    stage.operate(Move(A, 0));
+    assert_eq!(stage.look(1), [0, 0, 0]);
+    stage.operate(Move(A, 255));
+    assert_eq!(stage.look(1), [255, 255, 255]);
+}
+
+/// The slider follows red, on which [`LEFT`] is.
+fn following() -> Stage {
+    let follows = red_slider(|level| level.follows = Some(control(1)));
+    let mut stage = console(plain(), vec![(A, follows)]);
+    stage.start(LEFT);
+    stage.play(0, 2);
+    stage
+}
+
+fn slider_monitor() {
+    assert_slider(&mut following(), A, 200);
+}
+
+fn slider_override() {
+    let mut stage = following();
+    for reset in [LetGo(A), input(1, 127)] {
+        stage.operate(Move(A, 30));
+        assert_eq!(reds(&mut stage), [30, 0], "lower than the scene, but it wins");
+        stage.operate(reset.clone());
+        assert_eq!(reds(&mut stage), [200, 0], "{reset:?}");
+        assert_slider(&mut stage, A, 200);
+    }
+}

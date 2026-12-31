@@ -1,25 +1,14 @@
 //! The desktop user interface of QLCrs. It joins the engine or starts it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-mod devices;
-mod fixtures;
-mod functions;
-mod launch;
-mod look;
-mod parts;
-mod session;
-#[cfg(test)]
-mod tests;
-mod theme;
-
 use std::env;
 use std::path::{Path, PathBuf, absolute};
 
-use app::{Options, may_close};
 use gpui_kit::*;
-use launch::{Launch, has_fixtures, installed_resources};
-use session::Session;
+use qlcrs_ui::app::{self, Options, may_close};
+use qlcrs_ui::launch::{Launch, has_fixtures, installed_resources};
+use qlcrs_ui::session::Session;
+use qlcrs_ui::{init, theme};
 
 const USAGE: &str = "usage: qlcrs [--socket <name>] [--resources <QLC+ folder>] [<project.qxw>]";
 
@@ -80,22 +69,4 @@ fn main() {
         .detach();
         cx.activate(true);
     });
-}
-
-/// Command on a Mac, Ctrl elsewhere.
-macro_rules! main_key {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
-    };
-}
-
-fn init(cx: &mut App) {
-    gpui_kit::init(cx);
-    theme::init(cx);
-    cx.bind_keys([
-        KeyBinding::new(main_key!("o"), app::OpenProject, None),
-        KeyBinding::new(main_key!("z"), app::Undo, Some("QLCrs")),
-        KeyBinding::new(main_key!("shift-z"), app::Redo, Some("QLCrs")),
-        KeyBinding::new(main_key!("q"), app::Quit, None),
-    ]);
 }

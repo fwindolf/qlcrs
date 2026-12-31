@@ -33,7 +33,7 @@ In QLC+ 4: `ui/src/virtualconsole/vc*.cpp` and `vc*properties.ui`. In QLC+ 5: `q
 | frame-page-names | 4 5 | names pages and goes straight to one by list, key or control | it opens |
 | frame-clone-first-page | 4 5 | clones the first page to all others | each has the same widgets, also with the same controls |
 | solo-one-at-a-time | 4 5 | starts a function in a solo frame | the others in it stop, also in frames inside |
-| solo-started-by-chaser | 4 | presses a button in a solo frame whose function a chaser or collection started | the others stop and this one runs on its own |
+| solo-started-by-chaser | 4 | presses a button in a solo frame whose function a chaser or collection started | what other buttons in it started stops, and this one runs on its own |
 | solo-mix-sliders | 4 | lets sliders in a solo frame mix | one goes down as another goes up |
 | solo-ignore-monitored | 5 | excludes functions started elsewhere | they do not stop the others |
 
