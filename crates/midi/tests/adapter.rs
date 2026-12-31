@@ -8,6 +8,8 @@ use qlcrs_core::{DeviceRef, Patch};
 use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState, Role};
 
 const LINE: LineId = LineId(0);
+/// macOS starts its MIDI server for the first program that needs it, which can take 10 seconds.
+const LONGEST: Duration = Duration::from_secs(60);
 
 fn start(name: &str) -> (Adapter, Receiver<Event>) {
     let (sender, events) = mpsc::channel();
@@ -17,17 +19,21 @@ fn start(name: &str) -> (Adapter, Receiver<Event>) {
     let device = DeviceRef { id: None, name: Some(name.into()), line: None };
     let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
     adapter.open(LINE, LineSettings { universe: 0, role: Role::Input, patch, init: None });
+    // Also while the MIDI server of macOS is still starting. Otherwise the engine ends the adapter.
+    assert_eq!(events.recv_timeout(LONGEST), Ok(Event::Running));
     (adapter, events)
 }
 
 fn wait_for(events: &Receiver<Event>, wanted: &Event) {
-    let until = Instant::now() + Duration::from_secs(10);
+    let start = Instant::now();
+    let mut others = Vec::new();
     loop {
-        let left = until.saturating_duration_since(Instant::now());
-        let event = events.recv_timeout(left).unwrap_or_else(|_| panic!("no {wanted:?}"));
+        let left = LONGEST.saturating_sub(start.elapsed());
+        let Ok(event) = events.recv_timeout(left) else { panic!("no {wanted:?} in {others:?}") };
         if event == *wanted {
             return;
         }
+        others.push((start.elapsed(), event));
     }
 }
 
