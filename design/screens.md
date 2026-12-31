@@ -13,16 +13,16 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
-| [Main window](#main-window) | 10 | 1 | 2 | 7 | 5 |
-| [Fixtures](#fixtures) | 14 | 3 | 3 | 8 | 1 |
-| [Functions](#functions) | 19 | 3 | 9 | 7 | 3 |
+| [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 1 |
+| [Functions](#functions) | 19 | 5 | 8 | 6 | 3 |
 | [Shows](#shows) | 7 | 0 | 0 | 7 | 0 |
-| [Virtual Console](#virtual-console) | 39 | 7 | 7 | 25 | 1 |
-| [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 1 | 0 | 6 | 0 |
-| [Inputs/Outputs](#inputsoutputs) | 14 | 0 | 0 | 14 | 2 |
+| [Virtual Console](#virtual-console) | 39 | 18 | 8 | 13 | 1 |
+| [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
+| [Inputs/Outputs](#inputsoutputs) | 14 | 2 | 5 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 19 | 25 | 80 | 12 |
+| **All** | 124 | 42 | 32 | 50 | 12 |
 
 ## Main window
 
@@ -31,7 +31,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Window with six tabs | window | app | `switch-areas`, `detach-area`, `colours-of-interface`, `tooltips`, `language` | Window and toolbar, partly: without `detach-area`, `colours-of-interface`, `tooltips`, `language` | partly |
 | Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `open-recent`, `unsaved-mark`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | partly |
 | File dialogs for open and save as | dialog | app | `open-project`, `save-project-as` | Window and toolbar | partly |
-| Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | no | partly |
+| Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | partly |
 | Errors after opening | window | app | `open-reports-problems` | no | yes |
 | Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | no | no |
 | Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | no |
@@ -43,15 +43,15 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Tab Fixture Groups: tree by group and by universe, with details beside it | tab | fixturemanager<br>fixturetreewidget | `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `add-to-fixture-group`, `remove-from-fixture-group`, `delete-fixture-group`, `export-fixtures` | Fixtures: group grid, partly: without `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `delete-fixture-group`, `export-fixtures` | partly |
-| Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | no | no |
+| Tab Fixture Groups: tree by group and by universe, with details beside it | tab | fixturemanager<br>fixturetreewidget | `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `add-to-fixture-group`, `remove-from-fixture-group`, `delete-fixture-group`, `export-fixtures` | Fixtures: group grid, partly: without `fixture-details`, `totals-of-selection`, `delete-fixtures`, `delete-fixture-group`, `export-fixtures` | partly |
+| Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | Fixtures: channel groups | no |
 | Tab RDM | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
-| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches` | no |
+| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | no |
 | Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
-| Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | no | no |
-| Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties, partly: without `remove-channel-modifier` | no |
-| Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | no | no |
-| Add or edit a channel group | dialog | addchannelsgroup | `add-channel-group`, `channel-group-same-type`, `channel-group-input` | no | no |
+| Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | no |
+| Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | no |
+| Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | Fixtures: channel modifier editor | no |
+| Add or edit a channel group | dialog | addchannelsgroup | `add-channel-group`, `channel-group-same-type`, `channel-group-input` | Fixtures: channel groups | no |
 | Create a fixture group | dialog | createfixturegroup | `add-fixture-group` | Fixtures: group grid | no |
 | Fixture group editor (grid) | panel | fixturegroupeditor | `rename-fixture-group`, `fixture-group-size`, `arrange-heads`, `fill-row-or-column`, `add-to-fixture-group`, `remove-from-fixture-group` | Fixtures: group grid | no |
 | Fixture remapping | dialog | fixtureremap | `remap-fixtures`, `remap-channel`, `remap-automatically` | no | no |
@@ -73,8 +73,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | no |
 | Chaser editor | editor | chasereditor | `chaser-add-steps`, `chaser-remove-steps`, `chaser-move-steps`, `chaser-cut-copy-paste`, `chaser-shuffle`, `chaser-step-note`, `chaser-common-times`, `chaser-times-per-step`, `chaser-times-of-functions`, `chaser-type-times`, `chaser-hold-duration`, `chaser-several-steps-times`, `chaser-endless-step`, `chaser-speed-dial`, `chaser-run-order`, `chaser-direction`, `chaser-test-from-step`, `chaser-test-step-through`, `test-function` | Functions: chaser, partly: without `chaser-type-times`, `chaser-several-steps-times`, `chaser-endless-step` | no |
 | Sequence editor: steps, with the scene editor beside it | editor | chasereditor<br>sceneeditor | `sequence-create`, `sequence-step-values`, `sequence-new-step-copies`, `sequence-channels`, `sequence-play` | Functions: sequence, partly: without `sequence-create` | no |
-| Effect (EFX) editor, tab General | editor | efxeditor | `effect-add-heads`, `effect-remove-heads`, `effect-order-heads`, `effect-mode-per-head`, `effect-reverse-head`, `effect-offset-per-head`, `effect-fixture-order`, `effect-test` | no | no |
-| Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab, partly: without `effect-lissajous` | no |
+| Effect (EFX) editor, tab General | editor | efxeditor | `effect-add-heads`, `effect-remove-heads`, `effect-order-heads`, `effect-mode-per-head`, `effect-reverse-head`, `effect-offset-per-head`, `effect-fixture-order`, `effect-test` | Functions: EFX, General tab | no |
+| Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab | no |
 | Collection editor | editor | collectioneditor | `collection-add`, `collection-remove`, `collection-order`, `collection-not-itself`, `collection-test`, `test-function` | Functions: collection, partly: without `collection-not-itself` | no |
 | RGB matrix editor | editor | rgbmatrixeditor | `matrix-group`, `matrix-pattern`, `matrix-colours`, `matrix-reset-colour`, `matrix-pattern-options`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum`, `matrix-blend-mode`, `matrix-control-mode`, `matrix-dimmer-control`, `matrix-run-order`, `matrix-speed`, `matrix-preview`, `matrix-to-sequence`, `matrix-test`, `test-function` | Functions: RGB matrix, partly: without `matrix-reset-colour`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum` | no |
 | Script editor | editor | scripteditor | `script-write`, `script-check`, `script-functions`, `script-stop-on-exit`, `script-test` | no | no |
@@ -99,12 +99,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Console with its toolbar | tab | virtualconsole/virtualconsole<br>virtualconsole/vcwidget | `console-add-widget`, `console-add-by-key`, `console-select-several`, `console-move`, `console-resize`, `console-copy-paste`, `console-cut-paste`, `console-delete`, `console-stacking`, `console-rename`, `console-background`, `console-picture`, `console-text-colour`, `console-font`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | Virtual Console: design, partly: without `console-add-by-key`, `console-select-several`, `console-move`, `console-resize`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | no |
-| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: design, partly: without `console-context-menu` | no |
+| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | no |
 | Dialogs for colour, font, picture and name | dialog | virtualconsole/virtualconsole | `console-background`, `console-text-colour`, `console-font`, `console-picture`, `console-rename` | Virtual Console: design | no |
-| Grand master beside the console | panel | grandmasterslider<br>virtualconsole/vcdockarea | `grand-master`, `grand-master-hidden` | Window and toolbar, partly: without `grand-master-hidden` | partly |
-| Settings, tab General | dialog | virtualconsole/vcproperties | `console-size` | no | no |
-| Settings, tab Widgets | dialog | virtualconsole/vcproperties | `console-default-sizes`, `console-button-status-style` | no | no |
-| Settings, tab Grand Master | dialog | virtualconsole/vcproperties | `grand-master-limit`, `grand-master-all-channels`, `grand-master-by-controller`, `grand-master-inverted`, `grand-master-hidden` | no | no |
+| Grand master beside the console | panel | grandmasterslider<br>virtualconsole/vcdockarea | `grand-master`, `grand-master-hidden` | Window and toolbar | partly |
+| Settings, tab General | dialog | virtualconsole/vcproperties | `console-size` | Virtual Console: settings | no |
+| Settings, tab Widgets | dialog | virtualconsole/vcproperties | `console-default-sizes`, `console-button-status-style` | Virtual Console: settings | no |
+| Settings, tab Grand Master | dialog | virtualconsole/vcproperties | `grand-master-limit`, `grand-master-all-channels`, `grand-master-by-controller`, `grand-master-inverted`, `grand-master-hidden` | Virtual Console: settings | no |
 | Add a button matrix | dialog | virtualconsole/addvcbuttonmatrix | `console-add-button-matrix` | Virtual Console: design | no |
 | Add a slider matrix | dialog | virtualconsole/addvcslidermatrix | `console-add-slider-matrix` | Virtual Console: design | no |
 | External input and key, a part of all settings | panel | inputselectionwidget | `input-detect`, `input-choose`, `input-remove`, `input-key` | Virtual Console: button properties, partly: without `input-remove` | no |
@@ -115,20 +115,20 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Button in operation, with its menu | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-attributes`, `button-icon` | no | no |
 | Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | no |
 | Slider or knob in operation, with its click and go menu | widget | virtualconsole/vcslider<br>clickandgowidget | `slider-level`, `slider-playback`, `slider-playback-flash`, `slider-submaster`, `slider-click-and-go`, `slider-monitor`, `slider-override`, `slider-wheel`, `slider-catch-up` | no | no |
-| Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | no | no |
+| Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | Virtual Console: slider properties, other tabs | no |
 | Slider properties, tab Level | dialog | virtualconsole/vcsliderproperties | `slider-level`, `slider-level-channels`, `slider-level-range`, `slider-click-and-go`, `slider-monitor`, `slider-override` | Virtual Console: slider properties, Level tab, partly: without `slider-override` | no |
-| Slider properties, tab Playback | dialog | virtualconsole/vcsliderproperties | `slider-playback`, `slider-playback-flash` | no | no |
-| Slider properties, tab Submaster | dialog | virtualconsole/vcsliderproperties | `slider-submaster` | no | no |
-| Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | Virtual Console: frames in operation, partly: without `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | no |
-| Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `frame-disable` | no | no |
+| Slider properties, tab Playback | dialog | virtualconsole/vcsliderproperties | `slider-playback`, `slider-playback-flash` | Virtual Console: slider properties, other tabs | no |
+| Slider properties, tab Submaster | dialog | virtualconsole/vcsliderproperties | `slider-submaster` | Virtual Console: slider properties, other tabs | no |
+| Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | Virtual Console: frames in operation, partly: without `solo-one-at-a-time`, `solo-started-by-chaser` | no |
+| Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `frame-disable` | Virtual Console: frame properties, General tab, partly: without `solo-mix-sliders` | no |
 | Frame properties, tab Pages | dialog | virtualconsole/vcframeproperties | `frame-pages`, `frame-pages-wrap`, `frame-page-names`, `frame-clone-first-page` | Virtual Console: frame properties, Pages tab | no |
 | Cue list in operation | widget | virtualconsole/vccuelist | `cue-play-stop`, `cue-pause`, `cue-next-previous`, `cue-jump`, `cue-progress`, `cue-crossfade`, `cue-steps-fader`, `cue-edit-note`, `cue-columns` | no | no |
 | Cue list properties: Cue List, Playback, Next Cue, Previous Cue, Side Fader | dialog | virtualconsole/vccuelistproperties | `cue-chaser`, `cue-button-layout`, `cue-next-when-stopped`, `cue-play-stop`, `cue-next-previous`, `cue-crossfade`, `cue-steps-fader` | no | no |
-| Speed dial in operation | widget | virtualconsole/vcspeeddial<br>speeddial | `dial-turn-type`, `dial-tap`, `dial-factor`, `dial-presets`, `dial-apply`, `dial-endless`, `dial-by-controller` | no | no |
-| Speed dial properties: Functions, Input, Appearance, Multiplier, Presets | dialog | virtualconsole/vcspeeddialproperties | `dial-functions`, `dial-parts`, `dial-factor`, `dial-presets`, `dial-by-controller`, `dial-tap`, `dial-apply` | no | no |
-| XY pad in operation | widget | virtualconsole/vcxypad<br>virtualconsole/vcxypadarea | `pad-move`, `pad-by-controller`, `pad-window`, `pad-position-preset`, `pad-effect-preset`, `pad-scene-preset`, `pad-group-preset` | no | no |
-| XY pad properties: General, Fixtures, Presets | dialog | virtualconsole/vcxypadproperties | `pad-by-controller`, `pad-inverted`, `pad-fixtures`, `pad-position-preset`, `pad-effect-preset`, `pad-scene-preset`, `pad-group-preset` | no | no |
-| Range of a fixture on the XY pad | dialog | virtualconsole/vcxypadfixtureeditor | `pad-fixtures` | no | no |
+| Speed dial in operation | widget | virtualconsole/vcspeeddial<br>speeddial | `dial-turn-type`, `dial-tap`, `dial-factor`, `dial-presets`, `dial-apply`, `dial-endless`, `dial-by-controller` | Virtual Console: speed dial, partly: without `dial-turn-type`, `dial-endless` | no |
+| Speed dial properties: Functions, Input, Appearance, Multiplier, Presets | dialog | virtualconsole/vcspeeddialproperties | `dial-functions`, `dial-parts`, `dial-factor`, `dial-presets`, `dial-by-controller`, `dial-tap`, `dial-apply` | Virtual Console: speed dial | no |
+| XY pad in operation | widget | virtualconsole/vcxypad<br>virtualconsole/vcxypadarea | `pad-move`, `pad-by-controller`, `pad-window`, `pad-position-preset`, `pad-effect-preset`, `pad-scene-preset`, `pad-group-preset` | Virtual Console: XY pad, partly: without `pad-window` | no |
+| XY pad properties: General, Fixtures, Presets | dialog | virtualconsole/vcxypadproperties | `pad-by-controller`, `pad-inverted`, `pad-fixtures`, `pad-position-preset`, `pad-effect-preset`, `pad-scene-preset`, `pad-group-preset` | Virtual Console: XY pad | no |
+| Range of a fixture on the XY pad | dialog | virtualconsole/vcxypadfixtureeditor | `pad-fixtures` | Virtual Console: XY pad | no |
 | Animation in operation | widget | virtualconsole/vcmatrix | `animation-level`, `animation-colours`, `animation-pattern`, `animation-presets` | no | no |
 | Animation properties: General, Custom Controls | dialog | virtualconsole/vcmatrixproperties | `animation-presets`, `animation-at-once`, `animation-parts` | no | no |
 | Select an animation preset | dialog | virtualconsole/vcmatrixpresetselection | `animation-presets` | no | no |
@@ -142,26 +142,26 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Simple Desk: channel faders of a universe or by fixture | tab | simpledesk | `desk-channel`, `desk-reset-channel`, `desk-reset-universe`, `desk-universe-page`, `desk-by-fixture`, `desk-shows-output` | no | no |
-| Simple Desk, tab Cue Stack, with the playback faders | tab | simpledesk<br>playbackslider<br>cuestackmodel | `stack-record-cue`, `stack-edit-cue`, `stack-order`, `stack-play`, `stack-playback-fader`, `stack-flash`, `stack-clone` | no | no |
-| Simple Desk, tab Channel groups | tab | simpledesk<br>groupsconsole | `desk-channel-groups` | no | no |
+| Simple Desk: channel faders of a universe or by fixture | tab | simpledesk | `desk-channel`, `desk-reset-channel`, `desk-reset-universe`, `desk-universe-page`, `desk-by-fixture`, `desk-shows-output` | Simple Desk, partly: without `desk-reset-channel`, `desk-shows-output` | no |
+| Simple Desk, tab Cue Stack, with the playback faders | tab | simpledesk<br>playbackslider<br>cuestackmodel | `stack-record-cue`, `stack-edit-cue`, `stack-order`, `stack-play`, `stack-playback-fader`, `stack-flash`, `stack-clone` | Simple Desk, partly: without `stack-order` | no |
+| Simple Desk, tab Channel groups | tab | simpledesk<br>groupsconsole | `desk-channel-groups` | Simple Desk | no |
 | Monitor, DMX view | window | monitor/monitor<br>monitor/monitorfixture | `monitor-channels`, `monitor-numbering`, `monitor-units`, `monitor-universe`, `monitor-font` | Monitor: DMX view | no |
-| Monitor, 2D view | window | monitor/monitor<br>monitor/monitorgraphicsview | `stage-view`, `stage-view-fixtures`, `stage-view-place`, `stage-view-size`, `stage-view-labels` | no | no |
-| Properties of a fixture in the 2D view | panel | monitor/monitorfixturepropertieseditor | `stage-view-place`, `stage-view-gel` | no | no |
+| Monitor, 2D view | window | monitor/monitor<br>monitor/monitorgraphicsview | `stage-view`, `stage-view-fixtures`, `stage-view-place`, `stage-view-size`, `stage-view-labels` | Monitor: 2D view | no |
+| Properties of a fixture in the 2D view | panel | monitor/monitorfixturepropertieseditor | `stage-view-place`, `stage-view-gel` | Monitor: 2D view | no |
 | Background picture of the 2D view | dialog | monitor/monitorbackgroundselection | `stage-view-background`, `stage-view-background-function` | no | no |
 
 ## Inputs/Outputs
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | no | partly |
-| Tab Mapping: devices with input, output and feedback | tab | inputoutputpatcheditor | `universe-output`, `universe-input`, `universe-feedback`, `universe-disconnect`, `device-list`, `device-replug`, `device-missing`, `device-same-model`, `loopback` | no | partly |
-| Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own` | no | no |
-| Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | no | no |
-| Input profile editor: General, Input Mapping, Colors, MIDI Channels | dialog | inputprofileeditor | `profile-edit`, `profile-detect`, `profile-control-kind`, `profile-relative`, `profile-extra-press`, `profile-feedback-defaults`, `profile-colours` | no | no |
+| Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | Inputs/Outputs, partly: without `input-activity` | partly |
+| Tab Mapping: devices with input, output and feedback | tab | inputoutputpatcheditor | `universe-output`, `universe-input`, `universe-feedback`, `universe-disconnect`, `device-list`, `device-replug`, `device-missing`, `device-same-model`, `loopback` | Inputs/Outputs, partly: without `device-replug` | partly |
+| Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own` | Inputs/Outputs | no |
+| Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | Inputs/Outputs | no |
+| Input profile editor: General, Input Mapping, Colors, MIDI Channels | dialog | inputprofileeditor | `profile-edit`, `profile-detect`, `profile-control-kind`, `profile-relative`, `profile-extra-press`, `profile-feedback-defaults`, `profile-colours` | Inputs/Outputs: input profile editor, partly: without `profile-edit`, `profile-detect`, `profile-control-kind` | no |
 | A channel of an input profile | dialog | inputchanneleditor | `profile-edit`, `profile-control-kind` | no | no |
-| Configure Art-Net: Universes, Nodes Tree | dialog | plugins/artnet/src/configureartnet | `artnet-output`, `artnet-input`, `artnet-nodes` | no | no |
-| Configure MIDI | dialog | plugins/midi/src/common/configuremidiplugin | `midi-options`, `midi-clock` | no | no |
+| Configure Art-Net: Universes, Nodes Tree | dialog | plugins/artnet/src/configureartnet | `artnet-output`, `artnet-input`, `artnet-nodes` | Inputs/Outputs: Art-Net and MIDI, partly: without `artnet-input` | no |
+| Configure MIDI | dialog | plugins/midi/src/common/configuremidiplugin | `midi-options`, `midi-clock` | Inputs/Outputs: Art-Net and MIDI, partly: without `midi-clock` | no |
 | Configure E1.31 (sACN) | dialog | plugins/E1.31/configuree131 | `sacn` | no | no |
 | Configure OSC | dialog | plugins/osc/configureosc | `osc` | no | no |
 | Configure USB DMX | dialog | plugins/dmxusb/src/dmxusbconfig | `usb-dmx` | no | no |
