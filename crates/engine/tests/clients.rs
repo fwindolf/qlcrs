@@ -519,6 +519,7 @@ fn a_client_does_only_what_it_may() {
         (Right::EditFunctions, edit(vec![Command::PutFunction(LONG, scene.clone())])),
         (Right::EditShows, edit(vec![Command::RemoveFunction(LONG)])),
         (Right::EditConsole, edit(vec![Command::PutWidget(widget, face.clone())])),
+        (Right::EditConsole, edit(vec![Command::SetConsoleSize(ConsoleSize::default())])),
         (Right::EditDevices, edit(vec![Command::PutUniverse(0, Universe::default())])),
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
@@ -752,7 +753,7 @@ fn a_controller_operates_the_console() {
     label.kind = WidgetKind::Label;
     let commands = vec![Command::PutWidget(id, label)];
     anna.edit(commands).unwrap();
-    assert_eq!(Peer::join(&socket, "Later").mirror.now.desk, anna.mirror.now.desk);
+    assert_eq!(Peer::join(&socket, "Later").now().desk, anna.now().desk);
 }
 
 #[test]
@@ -774,7 +775,7 @@ fn a_flash_ends_with_the_client_that_holds_it() {
             (mirror.now.desk.get(&id) == Some(&WidgetState::Button(button))).then_some(())
         }
     };
-    let key = DeskAction::Key { key: "F".into(), down: true };
+    let key = DeskAction::Key { key: "F".into(), down: true, page: None };
     for hold in [DeskAction::Press(id), key] {
         let mut ben = Peer::join(&socket, "Ben");
         ben.ask(Request::Operate(hold.clone())).unwrap();

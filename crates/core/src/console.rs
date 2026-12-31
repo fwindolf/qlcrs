@@ -41,6 +41,28 @@ pub struct Area {
     pub height: u32,
 }
 
+/// The room for widgets in pixels. In shows from QLC+ 5, the [`Widget::area`] of each page counts
+/// instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for ConsoleSize {
+    fn default() -> Self {
+        Self { width: 1920, height: 1080 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Border {
+    #[default]
+    None,
+    Sunken,
+    Raised,
+}
+
 /// Colours are 0xRRGGBB. `None` leaves the choice to the program.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Style {
@@ -50,6 +72,8 @@ pub struct Style {
     pub picture: Option<String>,
     /// In the notation of Qt, such as `Arial,12,-1,5,50,0,0,0,0,0`.
     pub font: Option<String>,
+    #[serde(default)]
+    pub border: Border,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,8 +174,35 @@ pub struct Frame {
     pub show_header: bool,
     pub show_enable_button: bool,
     pub collapsed: bool,
+    /// The editor may add widgets to it.
+    #[serde(default = "yes")]
+    pub allows_widgets: bool,
+    /// The editor may change its size.
+    #[serde(default = "yes")]
+    pub allows_resizing: bool,
     /// `None` for a frame without pages.
     pub pages: Option<Pages>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A new frame of QLC+ 4.
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            solo: None,
+            enabled: true,
+            enable: Trigger::default(),
+            show_header: true,
+            show_enable_button: true,
+            collapsed: false,
+            allows_widgets: true,
+            allows_resizing: true,
+            pages: None,
+        }
+    }
 }
 
 /// Only one function in the frame runs at a time.

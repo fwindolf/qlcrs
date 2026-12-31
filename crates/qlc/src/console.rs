@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    Area, Blend, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry,
-    ClockKind, Control, CueList, DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId,
-    Frame, Function, FunctionId, FunctionKind, Level, PadAxis, PadHead, PadPoint, PadPreset,
-    PadRange, Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
-    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
-    WidgetId, WidgetKind, XyPad,
+    Area, Blend, Border, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry,
+    ClockKind, ConsoleSize, Control, CueList, DialFunction, DialPart, DialPreset, FOREVER,
+    Feedback, FixtureId, Frame, Function, FunctionId, FunctionKind, Level, PadAxis, PadHead,
+    PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, Show, SideFader, Signal,
+    SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo,
+    Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
@@ -25,6 +25,18 @@ pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMu
     for node in elements(node) {
         match node.tag_name().name() {
             "Properties" => {
+                if let Some(size) = child(node, "Size") {
+                    let side =
+                        |name| size.attribute(name).and_then(|side| side.trim().parse().ok());
+                    if let (Some(width), Some(height)) = (side("Width"), side("Height")) {
+                        let show = &mut reader.import.show;
+                        if !is_qlc5 {
+                            show.console_size = ConsoleSize { width, height };
+                        } else if let Some(page) = first_page(show) {
+                            (page.area.width, page.area.height) = (width, height);
+                        }
+                    }
+                }
                 let master = child(node, "GrandMaster").and_then(|node| child(node, "Input"));
                 if master.is_some() {
                     (reader.skip)("VirtualConsole/GrandMaster/Input".into());
@@ -44,6 +56,12 @@ struct Reader<'a, F> {
     next: u32,
     /// QLC+ 5 uses other numbers in some places.
     is_qlc5: bool,
+}
+
+/// QLC+ 5 takes the size of the console from older files for its first page.
+fn first_page(show: &mut Show) -> Option<&mut Widget> {
+    let pages = show.console.values_mut().filter(|widget| widget.parent.is_none());
+    pages.min_by_key(|page| page.layer)
 }
 
 fn is_widget(node: &Node) -> bool {
@@ -86,7 +104,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             layer: self.import.show.console.len() as u32,
             caption: node.attribute("Caption").unwrap_or_default().into(),
             area: read_area(node),
-            style: child(node, "Appearance").map(read_style).unwrap_or_default(),
+            style: read_style(node, &kind),
             kind,
         };
         let is_frame = widget.frame().is_some();
@@ -610,6 +628,8 @@ fn read_frame(node: Node) -> Frame {
         show_header: child_text(node, "ShowHeader") != Some("False"),
         show_enable_button: child_text(node, "ShowEnableButton") != Some("False"),
         collapsed: is_true(node, "Collapsed"),
+        allows_widgets: child_text(node, "AllowChildren") != Some("False"),
+        allows_resizing: child_text(node, "AllowResize") != Some("False"),
         pages,
     }
 }
@@ -625,8 +645,9 @@ fn read_area(node: Node) -> Area {
     }
 }
 
-fn read_style(node: Node) -> Style {
-    let set = |name, default| child_text(node, name).filter(|t| !t.is_empty() && *t != default);
+fn read_style(widget: Node, kind: &WidgetKind) -> Style {
+    let node = child(widget, "Appearance");
+    let set = |name, default| child_text(node?, name).filter(|t| !t.is_empty() && *t != default);
     let colour = |name| {
         // The first byte would be the opacity, but QLC+ ignores it.
         set(name, "Default").map(|colour| number(colour) & 0xff_ffff)
@@ -636,6 +657,15 @@ fn read_style(node: Node) -> Style {
         foreground: colour("ForegroundColor"),
         picture: set("BackgroundImage", "None").map(Into::into),
         font: set("Font", "Default").map(Into::into),
+        border: match set("FrameStyle", "") {
+            Some("Sunken") => Border::Sunken,
+            Some("Raised") => Border::Raised,
+            Some(_) => Border::None,
+            None => match kind {
+                WidgetKind::Button(_) | WidgetKind::Label | WidgetKind::Clock(_) => Border::None,
+                _ => Border::Sunken,
+            },
+        },
     }
 }
 

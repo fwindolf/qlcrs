@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::channels_group;
 use crate::console::{PadLights, check_widget};
 use crate::{
-    Beats, ChannelsGroup, ChannelsGroupId, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
-    Function, FunctionId, FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette,
-    PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView, UNIVERSE_SIZE, Universe,
-    Values, Widget, WidgetId,
+    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, DefKey, Fixture, FixtureDef, FixtureGroup,
+    FixtureId, Function, FunctionId, FunctionKind, GroupId, InputProfile, Matrix, Modifier,
+    Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView, UNIVERSE_SIZE,
+    Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -58,6 +58,7 @@ pub enum Command {
     RemoveFunction(FunctionId),
     /// Chooses the function that starts with the show.
     SetStartup(Option<FunctionId>),
+    SetConsoleSize(ConsoleSize),
     SetBeats(Beats),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
@@ -481,6 +482,9 @@ impl Command {
                     return Err(CommandError::UnknownFunction(id));
                 }
                 Ok(vec![Self::SetStartup(std::mem::replace(&mut show.startup, *startup))])
+            }
+            Self::SetConsoleSize(size) => {
+                Ok(vec![Self::SetConsoleSize(std::mem::replace(&mut show.console_size, *size))])
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])

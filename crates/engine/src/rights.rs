@@ -102,7 +102,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Places(_)
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,
-        Part::Widget(_) => Right::EditConsole,
+        Part::Widget(_) | Part::ConsoleSize => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };
     allow(rights, right)

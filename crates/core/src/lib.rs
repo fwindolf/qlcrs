@@ -32,11 +32,11 @@ pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
 pub use clock::{ClockAction, ClockState, DayTime};
 pub use command::{Command, CommandError};
 pub use console::{
-    Area, Button, ButtonAction, ClickAndGo, Clock, ClockEntry, ClockKind, Console, Control,
-    CueList, DialFunction, DialPart, DialPreset, Feedback, Frame, Level, PadAxis, PadHead,
-    PadLights, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader,
-    Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget,
-    WidgetId, WidgetKind, XyPad,
+    Area, Border, Button, ButtonAction, ClickAndGo, Clock, ClockEntry, ClockKind, Console,
+    ConsoleSize, Control, CueList, DialFunction, DialPart, DialPreset, Feedback, Frame, Level,
+    PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons,
+    PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style,
+    Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};

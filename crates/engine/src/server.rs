@@ -329,8 +329,8 @@ impl Client {
         match &action {
             DeskAction::Press(id) => drop(self.holds.insert(*id)),
             DeskAction::Release(id) => drop(self.holds.remove(id)),
-            DeskAction::Key { key, down: true } => drop(self.keys.insert(key.clone())),
-            DeskAction::Key { key, down: false } => drop(self.keys.remove(key)),
+            DeskAction::Key { key, down: true, .. } => drop(self.keys.insert(key.clone())),
+            DeskAction::Key { key, down: false, .. } => drop(self.keys.remove(key)),
             _ => {}
         }
         engine.operate(action);
@@ -342,7 +342,7 @@ impl Client {
             engine.operate(DeskAction::Release(id));
         }
         for key in std::mem::take(&mut self.keys) {
-            engine.operate(DeskAction::Key { key, down: false });
+            engine.operate(DeskAction::Key { key, down: false, page: None });
         }
     }
 }

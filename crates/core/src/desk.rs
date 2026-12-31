@@ -52,6 +52,9 @@ pub enum DeskAction {
     Key {
         key: String,
         down: bool,
+        /// The outermost frame that is shown, if there are several. Like in QLC+ 5, pressing the key
+        /// only counts there. Letting go ends what the key was pressed on.
+        page: Option<WidgetId>,
     },
 }
 
@@ -269,6 +272,9 @@ pub(crate) struct Desk {
     /// What the controls for the buttons of cue lists and clocks sent last, see [`Self::is_press`].
     #[serde(default)]
     pressed: BTreeMap<WidgetId, [u8; 4]>,
+    /// What each key that is down was pressed on, because the page can change meanwhile.
+    #[serde(default)]
+    held_keys: BTreeMap<String, BTreeSet<WidgetId>>,
     /// The encoders and relative controls that were used.
     #[serde(default)]
     turns: BTreeMap<WidgetId, Vec<Turn>>,
@@ -297,7 +303,13 @@ impl Desk {
             DeskAction::Input { universe, channel, value } => {
                 self.input(layout, playback, (universe, channel), value);
             }
-            DeskAction::Key { key, down } => self.key(console, playback, &key, down),
+            DeskAction::Key { key, down, page } => {
+                if down {
+                    self.press_key(console, playback, key, page);
+                } else {
+                    self.let_go_of_key(console, playback, &key);
+                }
+            }
             DeskAction::Enable(id, enabled) => {
                 if self.is_reachable(console, id) {
                     self.enable(console, playback, id, enabled);
@@ -1770,33 +1782,43 @@ impl Desk {
         caught
     }
 
-    fn key(&mut self, console: &Console, playback: &mut Playback, key: &str, down: bool) {
-        let is_used = |trigger: &Trigger| trigger.key.as_deref() == Some(key);
+    fn press_key(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        key: String,
+        page: Option<WidgetId>,
+    ) {
+        let is_used = |trigger: &Trigger| trigger.key.as_deref() == Some(&*key);
+        let mut held = BTreeSet::new();
+        let is_shown = |id: WidgetId| {
+            let top = frames_above(console, id).last().map_or(id, |(top, _)| top);
+            page.is_none_or(|page| page == top)
+        };
         for (id, kind) in self.listeners(console, &is_used) {
+            if !is_shown(id) {
+                continue;
+            }
             match kind {
                 WidgetKind::Label => {}
                 WidgetKind::Frame(frame) => {
-                    if down {
-                        self.operate_frame(console, playback, id, frame, &is_used);
-                    }
+                    self.operate_frame(console, playback, id, frame, &is_used);
                 }
                 WidgetKind::CueList(list) => {
                     let mut buttons = cue_buttons(list).into_iter();
-                    if let Some((_, action)) = buttons.find(|(trigger, _)| down && is_used(trigger))
-                    {
+                    if let Some((_, action)) = buttons.find(|(trigger, _)| is_used(trigger)) {
                         self.cue(console, playback, id, action);
                     }
                 }
                 WidgetKind::Clock(clock) => {
                     let mut buttons = clock_buttons(clock).into_iter();
-                    if let Some((_, action)) = buttons.find(|(trigger, _)| down && is_used(trigger))
-                    {
+                    if let Some((_, action)) = buttons.find(|(trigger, _)| is_used(trigger)) {
                         self.use_clock(console, playback, id, action);
                     }
                 }
                 WidgetKind::XyPad(pad) => {
                     for (number, preset) in pad.presets.iter().enumerate() {
-                        if down && is_used(&preset.trigger) {
+                        if is_used(&preset.trigger) {
                             let action = PadAction::Preset(number as u16);
                             self.use_pad(console, id, |own, pad| {
                                 own.act(id, pad, playback, action)
@@ -1804,14 +1826,30 @@ impl Desk {
                         }
                     }
                 }
-                WidgetKind::Button(_) if down => self.press(console, playback, id),
-                WidgetKind::Button(_) => self.release(console, playback, id),
-                WidgetKind::Slider(_) => self.operate_slider(console, playback, id, down),
-                WidgetKind::SpeedDial(dial) => {
-                    if down {
-                        self.use_dial(console, playback, id, dial, &is_used, false);
-                    }
+                WidgetKind::Button(_) => {
+                    held.insert(id);
+                    self.press(console, playback, id);
                 }
+                WidgetKind::Slider(_) => {
+                    held.insert(id);
+                    self.operate_slider(console, playback, id, true);
+                }
+                WidgetKind::SpeedDial(dial) => {
+                    self.use_dial(console, playback, id, dial, &is_used, false);
+                }
+            }
+        }
+        if !held.is_empty() {
+            self.held_keys.entry(key).or_default().extend(held);
+        }
+    }
+
+    fn let_go_of_key(&mut self, console: &Console, playback: &mut Playback, key: &str) {
+        for id in self.held_keys.remove(key).unwrap_or_default() {
+            match console.get(&id).map(|widget| &widget.kind) {
+                Some(WidgetKind::Button(_)) => self.release(console, playback, id),
+                Some(WidgetKind::Slider(_)) => self.operate_slider(console, playback, id, false),
+                _ => {}
             }
         }
     }

@@ -106,16 +106,7 @@ pub fn widget(parent: Option<WidgetId>, kind: WidgetKind) -> Widget {
 }
 
 pub fn frame(parent: Option<WidgetId>) -> Widget {
-    let frame = Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    };
-    widget(parent, WidgetKind::Frame(frame))
+    widget(parent, WidgetKind::Frame(Frame::default()))
 }
 
 pub fn button(parent: WidgetId, function: Option<FunctionId>) -> Widget {

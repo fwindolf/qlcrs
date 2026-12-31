@@ -159,15 +159,7 @@ fn the_wheel_does_not_move_what_it_scrolls_to(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn only_one_page_of_the_console_is_there(cx: &mut TestAppContext) {
     let page = |name: &str| {
-        let frame = Frame {
-            solo: None,
-            enabled: true,
-            enable: Trigger::default(),
-            show_header: false,
-            show_enable_button: true,
-            collapsed: false,
-            pages: None,
-        };
+        let frame = Frame { show_header: false, ..Frame::default() };
         let area = Area { x: 0, y: 0, width: 1920, height: 1080 };
         Widget { area, caption: name.into(), ..widget((0, 0), 50, WidgetKind::Frame(frame)) }
     };

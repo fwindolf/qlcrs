@@ -33,15 +33,7 @@ fn with(user: WidgetId, control: ProfileControl) -> Stage {
     let mut slider = level_slider(Some(FRAME), &[(PAR, 0)]);
     let WidgetKind::Slider(kind) = &mut slider.kind else { unreachable!() };
     kind.trigger = own(SLIDER);
-    let frame = Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    };
+    let frame = Frame::default();
     let profile = InputProfile {
         manufacturer: "Test".into(),
         model: "Controller".into(),

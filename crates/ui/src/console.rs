@@ -271,7 +271,7 @@ impl Console {
 
     fn send_key(&mut self, names: Vec<String>, down: bool, cx: &mut Context<Self>) {
         for key in names {
-            self.operate(DeskAction::Key { key, down }, cx);
+            self.operate(DeskAction::Key { key, down, page: None }, cx);
         }
     }
 

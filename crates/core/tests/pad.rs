@@ -359,7 +359,7 @@ fn keys_press_presets_unless_the_frame_is_off() {
     own.presets[usize::from(CENTRE)].trigger = Trigger { control: None, key: Some(key.clone()) };
     let mut playback = playing(&show(own));
     playback.operate(DeskAction::Enable(DESK, false));
-    let press = DeskAction::Key { key, down: true };
+    let press = DeskAction::Key { key, down: true, page: None };
     playback.operate(press.clone());
     assert_eq!(state(&playback).active, None);
     playback.operate(DeskAction::Enable(DESK, true));

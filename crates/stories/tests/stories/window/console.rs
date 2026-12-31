@@ -64,15 +64,7 @@ fn widget(area: Area, kind: WidgetKind) -> Widget {
 }
 
 fn plain() -> Frame {
-    Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    }
+    Frame::default()
 }
 
 fn button(x: i32, action: ButtonAction) -> Widget {

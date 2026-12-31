@@ -470,6 +470,71 @@ fn xy_pads_survive_an_edit() {
 }
 
 #[test]
+fn the_look_of_frames_and_the_size_of_the_console_survive_an_edit() {
+    let frame = |properties: &str, inside: &str| {
+        project("", &format!("<Frame Caption=\"\" ID=\"1\">{PLACE}{inside}</Frame>"))
+            .replace("</VirtualConsole>", &format!("{properties}</VirtualConsole>"))
+    };
+    let set = "<Appearance><FrameStyle>Raised</FrameStyle></Appearance>\
+        <AllowResize>False</AllowResize>";
+    let size = r#"<Properties><Size Width="800" Height="600"/></Properties>"#;
+    for (properties, inside, border, resizing, width) in
+        [("", "", Border::Sunken, true, 1920), (size, set, Border::Raised, false, 800)]
+    {
+        let mut import = open(&frame(properties, inside));
+        assert_eq!(import.show.console_size.width, width);
+        let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+        assert_eq!(widget.style.border, border);
+        widget.style.border = Border::None;
+        let WidgetKind::Frame(frame) = &mut widget.kind else { panic!("not a frame") };
+        assert_eq!((frame.allows_widgets, frame.allows_resizing), (true, resizing));
+        frame.allows_widgets = false;
+        frame.allows_resizing = true;
+        import.show.console_size = ConsoleSize { width: 3000, height: 2000 };
+        for original in [&import.original, &Original::default()] {
+            let file = original.write(&import.show);
+            let again = open(&file).show;
+            assert_eq!(again.console[&WidgetId(1)], import.show.console[&WidgetId(1)]);
+            assert_eq!(again.console_size, import.show.console_size, "{file}");
+            assert!(file.rfind("</Frame>") < file.find("<Properties>"), "{file}");
+        }
+    }
+}
+
+#[test]
+fn widgets_without_a_border_in_the_file_have_that_of_qlc_4() {
+    use Border::{None, Sunken};
+    for (name, expected) in [
+        ("Frame", Sunken),
+        ("Slider", Sunken),
+        ("SpeedDial", Sunken),
+        ("CueList", Sunken),
+        ("XYPad", Sunken),
+        ("Button", None),
+        ("Label", None),
+        ("Clock", None),
+    ] {
+        let show = open(&project("", &format!("<{name} ID=\"1\">{PLACE}</{name}>"))).show;
+        assert_eq!(show.console[&WidgetId(1)].style.border, expected, "{name}");
+    }
+}
+
+#[test]
+fn the_size_of_an_old_console_becomes_that_of_the_first_page_of_qlc_5() {
+    let file = format!(
+        "<Workspace><Creator><Version>5.4.0</Version></Creator><Engine/><VirtualConsole>\
+         <Frame Caption=\"\" ID=\"1\">{PLACE}</Frame><Frame Caption=\"\" ID=\"2\">{PLACE}</Frame>\
+         <Properties><Size Width=\"800\" Height=\"600\"/></Properties></VirtualConsole></Workspace>"
+    );
+    let mut import = open(&file);
+    let width = |show: &Show, id| show.console[&WidgetId(id)].area.width;
+    assert_eq!((width(&import.show, 1), width(&import.show, 2)), (800, 50));
+    import.show.console.get_mut(&WidgetId(1)).unwrap().area.width = 700;
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!((width(&again, 1), width(&again, 2)), (700, 50));
+}
+
+#[test]
 fn clocks_survive_an_edit() {
     let clock = |version: &str, clock: &str| {
         let function = r#"<Function ID="7" Type="Scene" Name="Look"/>"#;

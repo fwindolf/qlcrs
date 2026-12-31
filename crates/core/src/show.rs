@@ -4,9 +4,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, Efx, FixtureDef, FixtureGroup,
-    GroupId, InputProfile, Matrix, Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline,
-    Universe, WidgetId,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, Efx, FixtureDef,
+    FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette, PaletteId, Place,
+    StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -336,6 +336,8 @@ pub struct Show {
     pub profiles: BTreeMap<String, Arc<InputProfile>>,
     #[serde(default)]
     pub console: Console,
+    #[serde(default)]
+    pub console_size: ConsoleSize,
     #[serde(default)]
     pub stage: StagePlan,
     /// In the order of heads and copies. Fixtures without a place are not on the stage.

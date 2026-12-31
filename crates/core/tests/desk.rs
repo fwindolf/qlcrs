@@ -382,10 +382,52 @@ fn only_the_open_page_reacts() {
     };
     rig.input(8, 127);
     assert_eq!(page(&rig), 0, "after the last page comes the first");
-    rig.after(DeskAction::Key { key: "Left".into(), down: true });
+    rig.after(DeskAction::Key { key: "Left".into(), down: true, page: None });
     assert_eq!(page(&rig), 1);
     rig.input(5, 127);
     assert_eq!(page(&rig), 0);
+}
+
+#[test]
+fn a_key_only_counts_on_the_page_that_is_shown() {
+    let on_f = || Trigger { control: None, key: Some("F".into()) };
+    let flash =
+        ButtonAction::Flash { function: Some(LOOK), level: None, force: false, on_top: false };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, frame(Some(DESK))),
+        (B, button_for(A, flash, on_f())),
+        (C, frame(None)),
+    ]);
+    let mut key =
+        |down, page| rig.after(DeskAction::Key { key: "F".into(), down, page })[DIMMER] > 0;
+    assert!(!key(true, Some(C)));
+    assert!(key(true, Some(DESK)));
+    assert!(!key(false, Some(C)), "the page was changed while the key was held");
+    assert!(key(true, None));
+}
+
+#[test]
+fn letting_go_of_a_key_leaves_what_the_mouse_holds() {
+    let flash = |function| ButtonAction::Flash {
+        function: Some(function),
+        level: None,
+        force: false,
+        on_top: false,
+    };
+    let on_f = Trigger { control: None, key: Some("F".into()) };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, flash(LOOK), on_f.clone())),
+        (B, frame(None)),
+        (C, button_for(B, flash(OTHER), on_f)),
+    ]);
+    let key = |down| DeskAction::Key { key: "F".into(), down, page: Some(B) };
+    rig.after(DeskAction::Press(A));
+    let both = rig.after(key(true));
+    assert_eq!((both[DIMMER], both[DIMMER_2]), (200, 100));
+    let one = rig.after(key(false));
+    assert_eq!((one[DIMMER], one[DIMMER_2]), (200, 0));
 }
 
 #[test]

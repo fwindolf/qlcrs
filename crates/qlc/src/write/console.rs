@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Clock, ClockKind, Colour, Control, CueList, Frame,
-    Level, PadAxis, PadRange, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped,
-    Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Border, Button, ButtonAction, ClickAndGo, Clock, ClockKind, Colour, ConsoleSize, Control,
+    CueList, Frame, Level, PadAxis, PadRange, PlayButtons, PresetAction, SideFader, Signal,
+    SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    XyPad,
 };
 
 use super::element::{Element, Part};
@@ -102,6 +103,21 @@ pub(super) fn write(mut console: Element, before: &Writer, after: &Writer) -> El
     // QLC+ writes the widgets first and the properties last.
     let place = assembly.originals.places.get(&None).copied().unwrap_or(0);
     console.children.splice(place..place, widgets.into_iter().map(|(_, element)| element));
+    let mut size = after.show.console_size;
+    if has_pages {
+        // Only files from before QLC+ 5 have one, which counts for the first page.
+        let known = console.child("Properties").and_then(|properties| properties.child("Size"));
+        let Some(page) = top.first().filter(|_| known.is_some()) else { return console };
+        let Area { width, height, .. } = after.show.console[page].area;
+        size = ConsoleSize { width, height };
+    } else if size == before.show.console_size {
+        return console;
+    }
+    let element = console
+        .child_or_new("Properties", &["Frame", "SoloFrame", "Properties"])
+        .child_or_new("Size", &[]);
+    element.set("Width", size.width);
+    element.set("Height", size.height);
     console
 }
 
@@ -130,6 +146,9 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
         if !is_same || is_partly {
             names.push(name(&element));
         }
+    }
+    if !wanted.is_qlc5() && wanted.show.console_size != found.show.console_size {
+        names.push("size of the console".into());
     }
     for (&id, widget) in &found.show.console {
         // QLC+ 4 needs a frame around everything.
@@ -258,18 +277,18 @@ impl Writer<'_> {
         }
         match &widget.kind {
             WidgetKind::Frame(frame) => {
-                element.children.push(style(&widget.style, "Sunken"));
+                element.children.push(style(&widget.style));
                 if widget.parent.is_some() || widget.area != Area::default() {
                     element.children.push(area(widget.area));
                     self.frame(&mut element, widget, frame);
                 }
             }
             WidgetKind::Label => {
-                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
             }
             WidgetKind::Button(button) => {
                 element.set("Icon", button.icon.as_deref().unwrap_or_default());
-                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
                 self.button(&mut element, widget, button);
             }
             WidgetKind::Slider(slider) => {
@@ -278,11 +297,11 @@ impl Writer<'_> {
                 if slider.catch {
                     element.set("CatchValues", "true");
                 }
-                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
                 self.slider(&mut element, widget, slider);
             }
             WidgetKind::SpeedDial(dial) => {
-                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
                 self.speed_dial(&mut element, widget, dial);
             }
             WidgetKind::Clock(clock) => {
@@ -290,11 +309,11 @@ impl Writer<'_> {
             }
             WidgetKind::XyPad(pad) => {
                 element.set("InvertedAppearance", u8::from(pad.inverted));
-                element.children.extend([area(widget.area), style(&widget.style, "Sunken")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
                 self.xy_pad(&mut element, widget, pad);
             }
             WidgetKind::CueList(list) => {
-                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                element.children.extend([area(widget.area), style(&widget.style)]);
                 self.cue_list(&mut element, widget, list);
             }
         }
@@ -532,7 +551,7 @@ impl Writer<'_> {
                 element.set("Seconds", from % 60);
             }
         }
-        element.children.extend([area(widget.area), style(&widget.style, "None")]);
+        element.children.extend([area(widget.area), style(&widget.style)]);
         for entry in &clock.entries {
             let schedule =
                 Element::new("Schedule").with("Function", self.ids.function(entry.function));
@@ -616,8 +635,8 @@ impl Writer<'_> {
 
     fn frame(&self, element: &mut Element, widget: &Widget, frame: &Frame) {
         let flag = |on| if on { "True" } else { "False" };
-        element.field("AllowChildren", "True");
-        element.field("AllowResize", "True");
+        element.field("AllowChildren", flag(frame.allows_widgets));
+        element.field("AllowResize", flag(frame.allows_resizing));
         element.field("ShowHeader", flag(frame.show_header));
         element.field("ShowEnableButton", flag(frame.show_enable_button));
         if let Some(solo) = frame.solo {
@@ -649,13 +668,20 @@ fn area(Area { x, y, width, height }: Area) -> Element {
     state.with("Width", width).with("Height", height)
 }
 
-fn style(style: &Style, frame: &str) -> Element {
+fn style(style: &Style) -> Element {
     // The first byte is the opacity.
     let colour = |colour: Option<u32>| {
         colour.map_or("Default".to_owned(), |colour| (0xff00_0000 | colour).to_string())
     };
     let mut element = Element::new("Appearance");
-    element.field("FrameStyle", frame);
+    element.field(
+        "FrameStyle",
+        match style.border {
+            Border::None => "None",
+            Border::Sunken => "Sunken",
+            Border::Raised => "Raised",
+        },
+    );
     element.field("ForegroundColor", colour(style.foreground));
     element.field("BackgroundColor", colour(style.background));
     element.field("BackgroundImage", style.picture.as_deref().unwrap_or("None"));

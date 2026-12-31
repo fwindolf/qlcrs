@@ -88,15 +88,7 @@ fn console(frame: Frame, widgets: Vec<(WidgetId, Widget)>) -> Stage {
 }
 
 fn plain() -> Frame {
-    Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    }
+    Frame::default()
 }
 
 fn solo(mixing: bool) -> Frame {
@@ -158,7 +150,7 @@ fn input_key() {
     let mut stage = console(plain(), vec![(A, toggle_by(LEFT, key("Ctrl+A")))]);
     for (pressed, expected) in [("A", 0), ("Ctrl+A", 200)] {
         for down in [true, false] {
-            stage.operate(Key { key: pressed.into(), down });
+            stage.operate(Key { key: pressed.into(), down, page: None });
         }
         assert_eq!(reds(&mut stage), [expected, 0], "{pressed}");
     }
@@ -516,7 +508,7 @@ fn dial_turn_type() {
 fn dial_tap() {
     let taps: [(Trigger, DeskAction); 3] = [
         (Trigger::default(), Dial(A, DialAction::Tap)),
-        (key("T"), Key { key: "T".into(), down: true }),
+        (key("T"), Key { key: "T".into(), down: true, page: None }),
         (control(5), input(5, 127)),
     ];
     for (tap, action) in taps {
@@ -560,7 +552,7 @@ fn dial_presets() {
     let actions = [
         (Dial(A, DialAction::Preset(0)), 200),
         (input(5, 127), 600),
-        (Key { key: "F".into(), down: true }, 200),
+        (Key { key: "F".into(), down: true, page: None }, 200),
     ];
     let mut stage = dial(|dial| dial.presets = presets);
     for (action, time) in actions {
@@ -623,7 +615,7 @@ fn cue_play_stop() {
     let actions = [(CueAction::Select(1), 0), (CueAction::Play, 20), (CueAction::Stop, 0)];
     use_cues(&mut stage, &actions);
     let ways: [(Trigger, DeskAction); 2] =
-        [(key("P"), Key { key: "P".into(), down: true }), (control(5), input(5, 127))];
+        [(key("P"), Key { key: "P".into(), down: true, page: None }), (control(5), input(5, 127))];
     for (play, action) in ways {
         let mut stage = cues(|list| list.play = play);
         stage.operate(action);

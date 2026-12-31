@@ -176,7 +176,7 @@ fn a_control_only_does_the_first_thing_that_it_is_for() {
         playback.operate(DeskAction::Input { universe: 0, channel: 5, value });
         assert_eq!(time(&playback), 1000, "it only taps");
     }
-    playback.operate(DeskAction::Key { key: "P".into(), down: true });
+    playback.operate(DeskAction::Key { key: "P".into(), down: true, page: None });
     assert_eq!(time(&playback), 250, "a key does everything");
 }
 

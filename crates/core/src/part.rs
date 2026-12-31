@@ -24,6 +24,7 @@ pub enum Part {
     Startup,
     Beats,
     Widget(WidgetId),
+    ConsoleSize,
     /// The devices of a universe.
     Universe(u16),
     MidiTemplate(String),
@@ -46,6 +47,7 @@ impl fmt::Display for Part {
             Self::Startup => write!(f, "the startup function"),
             Self::Beats => write!(f, "the tempo"),
             Self::Widget(id) => write!(f, "widget {}", id.0),
+            Self::ConsoleSize => write!(f, "the size of the console"),
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
@@ -77,6 +79,7 @@ impl Command {
             Self::SetStartup(_) => Part::Startup,
             Self::SetBeats(_) => Part::Beats,
             Self::PutWidget(id, _) | Self::RemoveWidget(id) => Part::Widget(*id),
+            Self::SetConsoleSize(_) => Part::ConsoleSize,
             // It takes the buttons as they are.
             Self::ChangePadLights { .. } => return None,
             Self::PutUniverse(id, _) | Self::RemoveUniverse(id) => Part::Universe(*id),

@@ -184,15 +184,16 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
 
 Clocks also do what QLC+ 5 adds: planned functions can have days, an end and repeats, a countdown can start functions,
-and a control turns the plan on or off. These parts are different there:
+and a control turns the plan on or off. These and other parts of QLC+ 5 are different there:
 
 | QLC+ 5.4.0 | QLCrs |
 | --- | --- |
 | A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
 | A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
+| A key that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
 | A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
 
-QLC+ 4 drops these additions when it saves a show.
+QLC+ 4 drops what it does not know of a clock when it saves a show.
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 
