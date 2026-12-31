@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
 use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, Told, Worker};
 
-use crate::ask::{Answers, ask};
+use crate::ask::{ANSWER_WITHIN, Answers, ask};
 use crate::cable::Cable;
 use crate::find::{Found, Known, find};
 use crate::widget::{Mode, Protocol, Widget, needs_answers};
@@ -21,6 +21,7 @@ const MOST_TRIES: u32 = 3;
 
 pub struct UsbDmx {
     find: Box<dyn FnMut() -> Option<Vec<Cable>>>,
+    answer_within: Duration,
     cables: Vec<Plugged>,
     lines: BTreeMap<LineId, Line>,
     /// By the path of the cable.
@@ -121,12 +122,18 @@ impl UsbDmx {
     pub fn new(find: impl FnMut() -> Option<Vec<Cable>> + 'static) -> Self {
         Self {
             find: Box::new(find),
+            answer_within: ANSWER_WITHIN,
             cables: Vec::new(),
             lines: BTreeMap::new(),
             workers: BTreeMap::new(),
             told: None,
             looked: None,
         }
+    }
+
+    /// How long cables can take to answer.
+    pub fn with_patience(self, answer_within: Duration) -> Self {
+        Self { answer_within, ..self }
     }
 
     fn look_around(&mut self) {
@@ -136,7 +143,7 @@ impl UsbDmx {
             let same = before.iter().position(|plugged| plugged.cable == cable);
             let mut plugged = same.map_or_else(|| Plugged::new(cable), |at| before.swap_remove(at));
             if !self.workers.contains_key(&plugged.cable.path) {
-                plugged.ask_if_needed();
+                plugged.ask_if_needed(self.answer_within);
             }
             self.cables.push(plugged);
         }
@@ -292,7 +299,7 @@ impl Plugged {
 
     /// Asks again after a failure, because another program may have had the cable, and after
     /// silence, because it may have been starting.
-    fn ask_if_needed(&mut self) {
+    fn ask_if_needed(&mut self, answer_within: Duration) {
         let mut asked = self.asked();
         let is_wanted = match &asked.answers {
             None | Some(Err(_)) => true,
@@ -311,7 +318,7 @@ impl Plugged {
         let (cable, asked) = (self.cable.clone(), self.asked.clone());
         thread::spawn(move || {
             let name = cable.name.as_deref().unwrap_or(&cable.path);
-            let result = ask(&cable).map_err(|error| format!("{name}: {error}"));
+            let result = ask(&cable, answer_within).map_err(|error| format!("{name}: {error}"));
             *asked.lock().expect("nobody panics here") =
                 Asked { is_asking: false, answers: Some(result) };
         });

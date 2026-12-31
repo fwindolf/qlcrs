@@ -7,7 +7,7 @@ use crate::cable::{Cable, read};
 use crate::pro::{Reader, message};
 
 /// Cables with this protocol answer within a few milliseconds, and the chip hands it on after 16.
-const ANSWER_WITHIN: Duration = Duration::from_millis(200);
+pub const ANSWER_WITHIN: Duration = Duration::from_millis(200);
 
 const SERIAL: u8 = 10;
 const MAKER: u8 = 0x4d;
@@ -36,9 +36,9 @@ impl Answers {
 }
 
 /// Fails if the cable cannot be used at all. One that says nothing has another protocol.
-pub fn ask(cable: &Cable) -> io::Result<Answers> {
+pub fn ask(cable: &Cable, answer_within: Duration) -> io::Result<Answers> {
     let mut port = cable.open()?;
-    let mut ask = |label| question(&mut *port, label);
+    let mut ask = |label| question(&mut *port, label, answer_within);
     let serial = ask(SERIAL)?.and_then(|data| <[u8; 4]>::try_from(data).ok());
     let mut answers = Answers {
         serial: serial.map(|[d, c, b, a]| format!("{a:x}{b:02x}{c:02x}{d:02x}")),
@@ -65,9 +65,13 @@ pub fn ask(cable: &Cable) -> io::Result<Answers> {
     Ok(answers)
 }
 
-fn question(port: &mut dyn SerialPort, label: u8) -> io::Result<Option<Vec<u8>>> {
+fn question(
+    port: &mut dyn SerialPort,
+    label: u8,
+    answer_within: Duration,
+) -> io::Result<Option<Vec<u8>>> {
     port.write_all(&message(label, &[]))?;
-    let until = Instant::now() + ANSWER_WITHIN;
+    let until = Instant::now() + answer_within;
     let (mut reader, mut bytes) = (Reader::default(), [0; 256]);
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         let length = read(port, &mut bytes, left)?;

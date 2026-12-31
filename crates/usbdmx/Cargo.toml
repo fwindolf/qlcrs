@@ -25,3 +25,6 @@ qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 # Without `libudev`, Linux needs no library of the system.
 serialport = { version = "4.10", default-features = false, features = ["usbportinfo-interface"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["termios"] }

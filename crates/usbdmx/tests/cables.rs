@@ -64,6 +64,21 @@ impl Setup {
         }
     }
 
+    /// Starts a new program for the cable.
+    fn restart(&self, device: &Device) {
+        self.adapter.restart();
+        let until = Instant::now() + LONGEST;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let event = self.events.recv_timeout(left).expect("the old program ends");
+            if matches!(event, Event::Stopped { .. }) {
+                break;
+            }
+        }
+        // A real port is free as soon as nobody has it open. The test still has this one.
+        rustix::termios::ioctl_tiocnxcl(&device.other_end).unwrap();
+    }
+
     fn connected(&self, line: u32) {
         self.wait_for(line, |state| *state == LineState::Connected);
     }
@@ -102,7 +117,7 @@ struct Device {
     line: String,
     received: Vec<u8>,
     /// Keeps the port alive while the adapter has not opened it.
-    _other_end: File,
+    other_end: File,
 }
 
 impl Device {
@@ -113,8 +128,8 @@ impl Device {
         port.set_timeout(Duration::from_millis(20)).unwrap();
         let path = other_end.name().unwrap();
         // Unlike the port, it does not lock out the adapter.
-        let _other_end = File::options().read(true).write(true).open(&path).unwrap();
-        Self { port, line: format!("{path}|{about}"), received: Vec::new(), _other_end }
+        let other_end = File::options().read(true).write(true).open(&path).unwrap();
+        Self { port, line: format!("{path}|{about}"), received: Vec::new(), other_end }
     }
 
     fn receive(&mut self) {
@@ -171,7 +186,7 @@ fn an_open_cable_gets_the_plain_frame_again_and_again_and_never_a_dark_one() {
     let frame = [&[0], &universe(&[7, 8, 9])[..]].concat();
     device.expect(&frame);
     device.expect(&frame);
-    setup.adapter.restart();
+    setup.restart(&device);
     setup.connected(0);
     device.expect(&frame);
     // What the old program sent last can be cut off, but a light never goes out.
@@ -204,7 +219,7 @@ fn a_pro_sends_and_receives() {
     device.port.write_all(&received(&[9, 5, 4])).unwrap();
     assert_eq!(setup.inputs(1), [(1, 5)]);
 
-    setup.adapter.restart();
+    setup.restart(&device);
     device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
     setup.connected(1);
     device.expect(&pro_frame(6, &[255, 1]));

@@ -56,7 +56,8 @@ static QByteArray toBytes(const QStringList &words)
 // The plugins find this one before that of Qt.
 qint64 QUdpSocket::writeDatagram(const char *data, qint64 size, const QHostAddress &address, quint16 port)
 {
-    out << "sent " << address.toString() << ":" << port << " " << toText(QByteArray(data, int(size))) << "\n";
+    // A reply goes to the sender, whose address has the form of IPv6 where the computer has it.
+    out << "sent " << QHostAddress(address.toIPv4Address()).toString() << ":" << port << " " << toText(QByteArray(data, int(size))) << "\n";
     return size;
 }
 

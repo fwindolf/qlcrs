@@ -6332,6 +6332,7 @@ version = "0.1.0"
 dependencies = [
  "qlcrs-core",
  "qlcrs-device",
+ "rustix",
  "serialport",
 ]
 
