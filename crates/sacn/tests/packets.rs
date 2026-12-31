@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -38,8 +39,11 @@ fn local() -> UdpSocket {
     socket
 }
 
+/// No other test and no program that lets the system choose has the same one. An adapter shares its
+/// port, so two would take the packets of each other.
 fn free_port() -> u16 {
-    local().local_addr().unwrap().port()
+    static NEXT: AtomicU16 = AtomicU16::new(21100);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn wait_for(events: &Receiver<Event>, wanted: &Event) {

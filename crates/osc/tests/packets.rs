@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,13 @@ const LONGEST: Duration = Duration::from_secs(30);
 /// Numbers of lines are free, and a universe can have both.
 const FEEDBACK: u32 = 1000;
 
+/// No other test and no program that lets the system choose has the same one. An adapter shares its
+/// port, so two would take the packets of each other.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(21000);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 struct Rig {
     adapter: Adapter,
     events: Receiver<Event>,
@@ -31,9 +39,8 @@ impl Rig {
         let adapter = Adapter::start(env!("CARGO_BIN_EXE_qlcrs-osc").into(), move |event| {
             let _ = sender.send(event);
         });
-        let local = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let input_port = local().local_addr().unwrap().port();
-        let receiver = local();
+        let input_port = free_port();
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         receiver.set_read_timeout(Some(LONGEST)).unwrap();
         Self { adapter, events, receiver, input_port }
     }
@@ -83,6 +90,18 @@ impl Rig {
 
     fn send(&self, packet: &[u8]) {
         self.receiver.send_to(packet, (Ipv4Addr::LOCALHOST, self.input_port)).unwrap();
+    }
+
+    /// Uses a control as often as it takes, because a computer may drop a packet.
+    fn lit_by(&self, packet: &[u8]) -> Vec<u8> {
+        self.receiver.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut lit = [0; 1024];
+        let length = (0..LONGEST.as_secs()).find_map(|_| {
+            self.send(packet);
+            self.receiver.recv(&mut lit).ok()
+        });
+        self.receiver.set_read_timeout(Some(LONGEST)).unwrap();
+        lit[..length.expect("the light comes in time")].to_vec()
     }
 
     fn receive(&self) -> Vec<u8> {
@@ -161,8 +180,7 @@ fn a_restart_does_not_forget_the_paths_of_controls() {
     // The control is not known yet, so the light waits for it.
     let feedback = LineId(4 + FEEDBACK);
     rig.adapter.light(feedback, channel, Light { value: 255, variant: 0 });
-    rig.send(&bytes(&step.words));
-    assert_eq!(rig.receive(), LIT);
+    assert_eq!(rig.lit_by(&bytes(&step.words)), LIT);
     rig.values(1);
 
     // Somebody edits the connection, and then the adapter fails.
@@ -185,8 +203,7 @@ fn a_name_for_people_is_not_taken_for_a_path() {
     let settings = LineSettings { universe: 4, role: Role::Feedback, patch, init: None, names };
     rig.adapter.open(LineId(feedback), settings);
     rig.adapter.light(LineId(feedback), channel, Light { value: 255, variant: 0 });
-    rig.send(&bytes(&step.words));
-    assert_eq!(rig.receive(), LIT);
+    assert_eq!(rig.lit_by(&bytes(&step.words)), LIT);
 }
 
 /// QLC+ does not write the settings that it uses anyway, so each output has to find its own.
