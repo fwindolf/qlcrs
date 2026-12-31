@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::*;
-use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Recovery, Request, Snapshot};
+use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Request, Snapshot};
 use qlcrs_core::{FunctionId, LiveAction};
 
 use crate::launch::{Launch, LaunchError};
@@ -28,6 +28,8 @@ pub struct Session {
     pub mirror: Mirror,
     /// Something to tell the user, until it is dismissed.
     pub notice: Option<String>,
+    /// What [`Self::notice`] said about the show that is open.
+    told_recovery: Option<String>,
     /// What the project contains but QLCrs does not support yet, until it is dismissed.
     pub unsupported: Vec<String>,
     pub launch: Launch,
@@ -52,6 +54,7 @@ impl Session {
             status: Status::Connecting,
             mirror: Mirror::default(),
             notice: None,
+            told_recovery: None,
             unsupported: Vec::new(),
             launch,
             client: None,
@@ -181,9 +184,7 @@ impl Session {
     fn connected(&mut self, client: Client, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.status = Status::Connected;
         self.mirror = Mirror::new(snapshot);
-        if self.now().recovery != Recovery::default() {
-            self.tell_recovery();
-        }
+        self.tell_recovery();
         self.client = Some(client);
         if self.watching {
             self.ask(Request::WatchFrames(true), cx);
@@ -214,12 +215,16 @@ impl Session {
         }
     }
 
-    /// Every window tells it, whoever opened the show.
+    /// Every window tells it, whoever opened the show. Any other notice stays until somebody read
+    /// it.
     fn tell_recovery(&mut self) {
         let recovery = &self.now().recovery;
         let back = "The engine ended before the show was saved. Your edits are back.";
-        let is_back = || recovery.has_unsaved.then(|| back.into());
-        self.notice = recovery.problem.clone().or_else(is_back);
+        let now = recovery.problem.clone().or_else(|| recovery.has_unsaved.then(|| back.into()));
+        let before = std::mem::replace(&mut self.told_recovery, now.clone());
+        if now.is_some() || self.notice == before {
+            self.notice = now;
+        }
     }
 
     fn lost(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
@@ -280,4 +285,40 @@ fn connect(launch: &Launch) -> Result<(Client, Snapshot, Messages), LaunchError>
         messages.into_iter().try_for_each(|message| forward.unbounded_send(message))
     });
     Ok((client, snapshot, awaited))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext, TestAppContext};
+    use qlcrs_api::{Change, Event, FromEngine, HistoryState, Recovery, Snapshot};
+
+    use super::Session;
+    use crate::launch::Launch;
+
+    fn opened(has_unsaved: bool) -> FromEngine {
+        let recovery = Recovery { has_unsaved, problem: None };
+        FromEngine::Event(Event::Opened(Box::new(Snapshot { recovery, ..Snapshot::default() })))
+    }
+
+    #[gpui_kit::test]
+    fn a_notice_about_a_show_goes_away_with_it(cx: &mut TestAppContext) {
+        // Without an engine, and without the files to start one.
+        let launch = Launch { socket: "qlcrs-ui-no-engine".into(), resources: None };
+        let session = cx.new(|cx| Session::new(launch, None, cx));
+        session.update(cx, |session, cx| {
+            session.take(vec![opened(true)], cx).unwrap();
+            assert!(session.notice.is_some());
+            // An edit does not make the notice wrong yet.
+            let history = HistoryState::default();
+            let change = Change { number: 1, commands: Vec::new(), history };
+            session.take(vec![FromEngine::Event(Event::Changed(change))], cx).unwrap();
+            assert!(session.notice.is_some());
+            session.take(vec![opened(false)], cx).unwrap();
+            assert_eq!(session.notice, None);
+
+            session.tell("The disk is full.", cx);
+            session.take(vec![opened(false)], cx).unwrap();
+            assert_eq!(session.notice.as_deref(), Some("The disk is full."));
+        });
+    }
 }

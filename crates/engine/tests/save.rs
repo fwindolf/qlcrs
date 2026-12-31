@@ -544,6 +544,8 @@ fn a_new_show_comes_back_until_it_is_dropped_or_saved() {
         folder.open(&mut engine, "old/show.qxw");
         assert!(!has_edit(&engine));
         engine.end();
+        // Later than anybody expects the lights to go on.
+        fs::remove_file(folder.state()).unwrap();
         engine = bring_back();
         assert!(has_edit(&engine));
     }
@@ -562,7 +564,7 @@ fn a_new_show_comes_back_until_it_is_dropped_or_saved() {
 }
 
 #[test]
-fn a_new_show_that_is_back_does_not_stop_the_project_that_was_running() {
+fn a_new_show_waits_while_another_project_was_running() {
     let folder = Folder::new("both");
     let mut engine = folder.next_engine();
     add(&mut engine);
@@ -573,10 +575,43 @@ fn a_new_show_that_is_back_does_not_stop_the_project_that_was_running() {
     run(&mut engine, 75);
     engine.end();
 
+    // The second one ends before the project is open again.
+    for _ in 0..2 {
+        let mut engine = folder.next_engine();
+        engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
+        assert!(engine.show().midi_templates.is_empty(), "its outputs would go dark");
+        assert!(engine.snapshot().recovery.problem.is_some());
+        run(&mut engine, 60);
+        engine.end();
+    }
     let mut engine = folder.next_engine();
-    engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
-    run(&mut engine, 1);
     folder.open(&mut engine, "old/show.qxw");
+    assert_eq!(engine.snapshot().recovery, Recovery::default());
     run(&mut engine, 1);
     assert_eq!(engine.frames()[0][0], 200, "the second look goes on");
+    engine.end();
+
+    fs::remove_file(folder.state()).unwrap();
+    let mut engine = folder.next_engine();
+    engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
+    assert!(!engine.show().midi_templates.is_empty(), "it is still kept");
+}
+
+#[test]
+fn a_new_show_that_ran_well_is_not_given_up() {
+    let folder = Folder::new("new-proven");
+    let mut engine = folder.next_engine();
+    add(&mut engine);
+    engine.end();
+    for _ in 0..4 {
+        fs::remove_file(folder.state()).unwrap();
+        let mut engine = folder.next_engine();
+        engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
+        assert_eq!(engine.snapshot().recovery, Recovery { has_unsaved: true, problem: None });
+        // Long enough, but between two writes, which are a second apart.
+        engine.tick(Duration::from_millis(1_700));
+        run(&mut engine, 420);
+        folder.open(&mut engine, "old/show.qxw");
+        engine.end();
+    }
 }

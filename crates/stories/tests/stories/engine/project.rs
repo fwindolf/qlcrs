@@ -10,7 +10,7 @@ use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
-        new_project but "it does not come back after a crash until it is saved",
+        new_project,
         choose_startup_function,
         startup_function_runs,
         save_project but "only into a new file, not over the one that was opened",

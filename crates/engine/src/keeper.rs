@@ -300,7 +300,7 @@ impl Outbox {
 
 pub struct Keeper {
     path: PathBuf,
-    pub(crate) found: Option<Found>,
+    found: Option<Found>,
     /// The projects whose edits belong to this engine, and not to one before it.
     own: BTreeSet<PathBuf>,
     memory: Memory,
@@ -373,9 +373,9 @@ impl Keeper {
         }
     }
 
-    /// What was running with another project than the new show.
-    pub fn take_other_project(&mut self) -> Option<Found> {
-        self.found.take_if(|found| found.project != new_show())
+    /// Whether something else than a new show was running until a moment ago.
+    pub fn found_other_project(&self) -> bool {
+        self.found.as_ref().is_some_and(|found| found.project != new_show())
     }
 
     /// The project file is this one now. `is_newest` if nobody edited the show meanwhile.

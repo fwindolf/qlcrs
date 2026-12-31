@@ -505,9 +505,9 @@ impl Journal {
             return self.remove();
         }
         // It did not end the engine.
-        let is_tried = self.is_started && self.unproven.is_some();
         self.prove();
-        is_tried.then_some(Step::Append { path: self.path, lines: self.lines })
+        let has_proof = self.is_started && !self.lines.is_empty();
+        has_proof.then_some(Step::Append { path: self.path, lines: self.lines })
     }
 
     /// Nobody needs the edits any more.

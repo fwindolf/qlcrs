@@ -21,6 +21,9 @@ const LONGEST_QUEUE: usize = 10_000;
 
 /// How long the end of the engine waits for the disk.
 const LONGEST_SAVING: Duration = Duration::from_secs(10);
+/// How long the socket of an engine that crashed can stay in use. An adapter that was just being
+/// started has it until its own program runs.
+const LONGEST_LEFTOVER: Duration = Duration::from_secs(2);
 
 type ClientId = u64;
 
@@ -68,16 +71,22 @@ impl Server {
     /// see [`Engine::keep_state_in`].
     pub fn listen(socket: &str, library: Library, state: Option<PathBuf>) -> io::Result<Self> {
         let options = || Ok::<_, io::Error>(ListenerOptions::new().name(socket_name(socket)?));
-        let listener = match options()?.create_sync() {
-            // An engine that crashed leaves its socket behind on some systems.
-            Err(error)
-                if error.kind() == io::ErrorKind::AddrInUse
-                    && Stream::connect(socket_name(socket)?).is_err() =>
-            {
-                options()?.try_overwrite(true).create_sync()
+        let start = Instant::now();
+        let listener = loop {
+            match options()?.create_sync() {
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                    // An engine that crashed leaves its socket behind on some systems.
+                    if Stream::connect(socket_name(socket)?).is_err() {
+                        break options()?.try_overwrite(true).create_sync()?;
+                    }
+                    if start.elapsed() >= LONGEST_LEFTOVER {
+                        return Err(error);
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                result => break result?,
             }
-            result => result,
-        }?;
+        };
         let (sender, incoming) = mpsc::channel();
         let library = Arc::new(library);
         let (clients, definitions) = (sender.clone(), library.clone());
@@ -200,6 +209,10 @@ impl Outbox {
         let mut state = self.lock();
         if state.closed {
             return;
+        }
+        if matches!(message, FromEngine::Event(Event::Opened(_))) {
+            // They belong to the show before it, and would arrive after it.
+            state.frames = None;
         }
         if state.queue.len() < LONGEST_QUEUE {
             state.queue.push_back(message);
@@ -445,5 +458,33 @@ pub fn serve(engine: &mut Engine, server: &Server) {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_of_the_show_before_do_not_come_after_the_next_one() {
+        let outbox = Outbox::default();
+        outbox.set_frames(vec![vec![255]]);
+        outbox.push(FromEngine::Event(Event::Opened(Box::default())));
+        assert!(matches!(outbox.next(), Some(FromEngine::Event(Event::Opened(_)))));
+        assert!(outbox.lock().frames.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_that_a_crash_left_in_use_is_free_a_moment_later() {
+        let socket = format!("qlcrs-leftover-{}", std::process::id());
+        let name = || socket_name(&socket).unwrap();
+        let left = ListenerOptions::new().name(name()).create_sync().unwrap();
+        let ends = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            drop(left);
+        });
+        assert!(Server::listen(&socket, Library::default(), None).is_ok());
+        ends.join().unwrap();
     }
 }

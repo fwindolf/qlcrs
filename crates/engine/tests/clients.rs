@@ -493,8 +493,28 @@ fn a_show_without_a_file_comes_back_after_a_crash() {
     assert_eq!(anna.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
     let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
     assert!(matches!(answer, Answer::Opened { .. }), "{answer:?}");
+    program.wait_for_file("json", "show.qxw");
     program.crash();
-    assert!(is_back(&program.join()));
+    // Its outputs would replace the light of that project.
+    let anna = program.join();
+    assert!(!is_back(&anna) && anna.mirror.now.recovery.problem.is_some());
+}
+
+#[test]
+fn a_new_show_that_somebody_uses_does_not_give_way() {
+    let mut program = Program::start("used");
+    let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
+    program.join().ask(Request::Apply { label: "Add".into(), commands }).unwrap();
+    program.wait_for_file("edits", "Add");
+    let file = program.folder.join("used.qxw");
+    for request in [Request::Act(LiveAction::GrandMaster(77)), Request::Save(file)] {
+        program.crash();
+        let mut anna = program.join();
+        assert_eq!(anna.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
+        anna.ask(request).unwrap();
+        assert_eq!(anna.ask(Request::OpenAgain(show_file())), Ok(Answer::Done));
+        assert!(anna.mirror.now.show.midi_templates.contains_key("Pad"));
+    }
 }
 
 /// Clients that do not follow the rules.

@@ -239,20 +239,26 @@ impl Engine {
     /// Opens the new show that an engine before this one had, if it was never saved.
     ///
     /// Nobody asked for it yet. So it stays on the disk when another project is opened before it
-    /// is edited, and that project still goes on where it was.
+    /// is edited. If another project was running until a moment ago, the new show waits for a later
+    /// start: its outputs would replace the light that the devices still hold.
     pub fn bring_back_new_show(&mut self, unsaved: Unsaved) {
         if unsaved.is_empty() {
             return;
         }
-        let other = self.keeper.as_mut().and_then(Keeper::take_other_project);
-        self.open(None, Show::default(), Original::default(), unsaved);
-        if let Some(keeper) = &mut self.keeper {
-            keeper.found = other;
+        if self.keeper.as_ref().is_some_and(Keeper::found_other_project) {
+            self.recovery.problem = Some(
+                "A new show that was never saved is not open, because another project was running \
+                 in the last half hour. It opens when QLCrs starts without a project after that, \
+                 unless you begin another new show before."
+                    .into(),
+            );
+            return;
         }
+        self.open(None, Show::default(), Original::default(), unsaved);
         self.is_in_use = false;
     }
 
-    /// Whether somebody opened, created or edited a show.
+    /// Whether somebody opened, edited, saved or played a show.
     pub(crate) fn is_in_use(&self) -> bool {
         self.is_in_use
     }
@@ -373,6 +379,7 @@ impl Engine {
     /// `saved` is `None` if it failed.
     pub fn end_saving(&mut self, saved: Option<&Saved>) {
         self.is_saving = false;
+        self.is_in_use |= saved.is_some();
         // Another project may have been opened meanwhile.
         let Some(saved) = saved.filter(|saved| saved.number >= self.opened) else { return };
         self.own = Some(saved.content.clone());
@@ -386,6 +393,7 @@ impl Engine {
     }
 
     fn touched(&mut self) {
+        self.is_in_use = true;
         if let Some(keeper) = &mut self.keeper {
             keeper.touched();
         }
