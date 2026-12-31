@@ -10,6 +10,7 @@ use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
 const SCENE: FunctionId = FunctionId(3);
+const FOLLOWER: WidgetId = WidgetId(7);
 
 /// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`.
 fn start(test: &str) -> (String, JoinHandle<()>) {
@@ -45,6 +46,17 @@ impl Peer {
             if let Some(result) = wanted(&message, &self.mirror) {
                 return result;
             }
+        }
+    }
+
+    /// Until the slider that follows its channel shows the first tick after the show opened.
+    /// Before that, what clients know changes by itself.
+    fn settle(&mut self) {
+        let follows = |mirror: &Mirror| {
+            matches!(mirror.now.desk.get(&FOLLOWER), Some(WidgetState::Slider { value: 10, .. }))
+        };
+        if !follows(&self.mirror) {
+            self.wait(|_, mirror| follows(mirror).then_some(()));
         }
     }
 
@@ -187,6 +199,8 @@ fn all_clients_see_the_same_show() {
     let mut anna = Peer::join(&socket, "Anna");
     let mut bot = Peer::join(&socket, "Bot");
     let skipped = anna.open_show();
+    anna.settle();
+    bot.settle();
     assert!(skipped.iter().any(|line| line.contains("VirtualConsole")), "{skipped:?}");
 
     let first = *anna.mirror.now.show.functions.keys().last().unwrap();
@@ -213,6 +227,7 @@ fn a_failed_edit_changes_nothing_for_anybody() {
     let (socket, _) = start("failed");
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
+    anna.settle();
     let before = anna.mirror.now.clone();
     assert_eq!(anna.ask(remove(9999)), Err("function 9999 does not exist".into()));
     assert!(anna.ask(Request::Open("does-not-exist.qxw".into())).is_err());
