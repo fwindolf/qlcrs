@@ -137,10 +137,12 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
         engine.open(Some("show.qxw".into()), show());
         engine
     };
-    let play = |engine: &mut Engine, time| {
+    // Until enough has come, because a busy computer can be much slower than the ticks.
+    let play = |engine: &mut Engine, is_enough: &dyn Fn(&[u8]) -> bool| {
         let mut received = Vec::new();
         let started = Instant::now();
-        while started.elapsed() < Duration::from_millis(time) {
+        while !is_enough(&received) {
+            assert!(started.elapsed() < Duration::from_secs(30), "{received:?}");
             engine.tick(TICK);
             thread::sleep(TICK);
             let mut packet = [0; 1024];
@@ -152,8 +154,8 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     };
     let mut first = engine();
     first.act(LiveAction::Start(FADE));
-    let before = *play(&mut first, 2_000).last().unwrap();
-    assert!(before > 50, "{before}");
+    let received = play(&mut first, &|received| received.last().is_some_and(|last| *last > 80));
+    let before = *received.last().unwrap();
     // Like a crash: nothing is written at the end.
     drop(first);
     // What was still on its way.
@@ -161,8 +163,7 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     thread::sleep(Duration::from_millis(300));
     while socket.recv(&mut packet).is_ok() {}
 
-    let after = play(&mut engine(), 1_000);
+    let after = play(&mut engine(), &|received| received.len() > 20);
     std::fs::remove_dir_all(&folder).unwrap();
-    assert!(after.len() > 10, "{after:?}");
     assert!(after.iter().all(|&value| value + 5 >= before), "{before}, then {after:?}");
 }
