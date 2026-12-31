@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::Arc;
@@ -196,12 +197,33 @@ fn reports_everything_it_leaves_out() {
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         unsupported("Function/Show", 1),
-        unsupported("InputOutputMap", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
+        unsupported("Universe/Input", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);
+}
+
+#[test]
+fn outputs_keep_the_device_and_its_settings() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let option = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let art_net = |id: Option<&str>, line| Patch {
+        adapter: "ArtNet".into(),
+        device: DeviceRef { id: id.map(Into::into), name: None, line: Some(line) },
+        options: BTreeMap::new(),
+    };
+    let stage = Patch {
+        options: BTreeMap::from([
+            option("outputIP", "192.0.2.9"),
+            option("outputUni", "3"),
+            option("transmitMode", "Partial"),
+        ]),
+        ..art_net(Some("192.0.2.7"), 4)
+    };
+    assert_eq!(show.universes[&1], Universe { name: "Stage".into(), outputs: vec![stage] });
+    assert_eq!(show.universes[&2].outputs, [art_net(None, 5)]);
 }
 
 #[test]

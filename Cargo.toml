@@ -11,6 +11,8 @@ publish = false
 
 [workspace.dependencies]
 qlcrs-core = { path = "crates/core" }
+qlcrs-device = { path = "crates/device" }
+qlcrs-engine = { path = "crates/engine" }
 qlcrs-qlc = { path = "crates/qlc" }
 qlcrs-script = { path = "crates/script" }
 serde = { version = "1", features = ["derive", "rc"] }

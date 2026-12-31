@@ -1,0 +1,372 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use qlcrs_core::Patch;
+
+use crate::{Frame, LineId, LineState, Reply, Request};
+
+const PING_INTERVAL: Duration = Duration::from_millis(100);
+/// An adapter that takes longer to answer hangs.
+const ANSWER_WITHIN: Duration = Duration::from_millis(500);
+/// The first answer may take longer, because the program has to load.
+const START_WITHIN: Duration = Duration::from_secs(5);
+const EXIT_WITHIN: Duration = Duration::from_millis(500);
+const LONGEST_PAUSE: Duration = Duration::from_secs(5);
+/// After this long, a failure counts as the first one again.
+const STABLE_AFTER: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The adapter answers. Its lines report their own state.
+    Running,
+    /// The adapter failed or was told to restart. It is started again after a pause.
+    Stopped {
+        reason: String,
+    },
+    Line {
+        line: LineId,
+        state: LineState,
+    },
+}
+
+/// An adapter program that is kept running.
+///
+/// No method waits for the program. What the program has to know after a restart is kept here:
+/// the open lines and the last frame of each.
+#[derive(Debug)]
+pub struct Adapter {
+    shared: Arc<Shared>,
+    signals: Sender<Signal>,
+    supervisor: Option<JoinHandle<()>>,
+}
+
+#[derive(Debug)]
+enum Signal {
+    Reply(Reply),
+    /// The program closed its output, most likely because it ended.
+    Closed,
+    Restart,
+    Stop,
+}
+
+/// What a wait for the program led to.
+enum Outcome {
+    Stop,
+    Failed(String),
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    lines: BTreeMap<LineId, Line>,
+    /// What the running program does not know yet.
+    to_open: BTreeSet<LineId>,
+    to_close: BTreeSet<LineId>,
+    to_send: BTreeSet<LineId>,
+    ping: Option<u64>,
+    /// Ends the thread that writes to the program.
+    ended: bool,
+}
+
+#[derive(Debug)]
+struct Line {
+    universe: u16,
+    patch: Patch,
+    frame: Option<Frame>,
+}
+
+impl Adapter {
+    /// `report` is called from another thread and must not wait.
+    pub fn start(program: PathBuf, report: impl Fn(Event) + Send + 'static) -> Self {
+        let shared = Arc::<Shared>::default();
+        let (signals, received) = mpsc::channel();
+        let supervisor = Supervisor {
+            program,
+            shared: shared.clone(),
+            signals: signals.clone(),
+            received,
+            report,
+        };
+        let supervisor = thread::spawn(move || supervisor.run());
+        Self { shared, signals, supervisor: Some(supervisor) }
+    }
+
+    /// Also replaces the line if it is open already.
+    pub fn open(&self, line: LineId, universe: u16, patch: Patch) {
+        let mut state = self.shared.lock();
+        state.lines.insert(line, Line { universe, patch, frame: None });
+        state.to_open.insert(line);
+        self.shared.changed.notify_all();
+    }
+
+    pub fn close(&self, line: LineId) {
+        let mut state = self.shared.lock();
+        if state.lines.remove(&line).is_some() {
+            state.to_open.remove(&line);
+            state.to_send.remove(&line);
+            state.to_close.insert(line);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    pub fn send(&self, line: LineId, frame: Frame) {
+        let mut state = self.shared.lock();
+        if let Some(open) = state.lines.get_mut(&line) {
+            open.frame = Some(frame);
+            state.to_send.insert(line);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    pub fn restart(&self) {
+        // The supervisor only ends when this is dropped.
+        let _ = self.signals.send(Signal::Restart);
+    }
+}
+
+impl Drop for Adapter {
+    fn drop(&mut self) {
+        let _ = self.signals.send(Signal::Stop);
+        if let Some(supervisor) = self.supervisor.take() {
+            let _ = supervisor.join();
+        }
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().expect("no thread panics while it holds the lock")
+    }
+}
+
+impl State {
+    /// A new program knows nothing.
+    fn forget_program(&mut self) {
+        self.to_open = self.lines.keys().copied().collect();
+        self.to_send = self.with_frame().collect();
+        self.to_close.clear();
+        self.ping = None;
+        self.ended = false;
+    }
+
+    fn with_frame(&self) -> impl Iterator<Item = LineId> {
+        self.lines.iter().filter(|(_, line)| line.frame.is_some()).map(|(&id, _)| id)
+    }
+
+    fn take_requests(&mut self) -> Vec<Request> {
+        let mut requests = Vec::new();
+        let closed = std::mem::take(&mut self.to_close).into_iter();
+        requests.extend(closed.map(|line| Request::Close { line }));
+        for id in std::mem::take(&mut self.to_open) {
+            let Line { universe, ref patch, .. } = self.lines[&id];
+            requests.push(Request::Open { line: id, universe, patch: patch.clone() });
+        }
+        for id in std::mem::take(&mut self.to_send) {
+            if let Some(frame) = self.lines[&id].frame.clone() {
+                requests.push(Request::Frame { line: id, frame });
+            }
+        }
+        requests.extend(self.ping.take().map(|number| Request::Ping { number }));
+        requests
+    }
+}
+
+struct Supervisor<R> {
+    program: PathBuf,
+    shared: Arc<Shared>,
+    signals: Sender<Signal>,
+    received: Receiver<Signal>,
+    report: R,
+}
+
+impl<R: Fn(Event)> Supervisor<R> {
+    fn run(self) {
+        let mut failures = 0;
+        loop {
+            let started = Instant::now();
+            let reason = match self.run_once() {
+                Outcome::Stop => return,
+                Outcome::Failed(reason) => reason,
+            };
+            (self.report)(Event::Stopped { reason });
+            failures = if started.elapsed() >= STABLE_AFTER { 1 } else { failures + 1 };
+            if self.pause(pause_after(failures)) {
+                return;
+            }
+        }
+    }
+
+    /// Returns whether to stop for good.
+    fn pause(&self, pause: Duration) -> bool {
+        let until = Instant::now() + pause;
+        loop {
+            match self.received.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => return true,
+                Ok(Signal::Restart) | Err(RecvTimeoutError::Timeout) => return false,
+                Ok(Signal::Reply(_) | Signal::Closed) => {}
+            }
+        }
+    }
+
+    /// Starts the program and stays until it fails or is no longer needed.
+    fn run_once(&self) -> Outcome {
+        let mut command = Command::new(&self.program);
+        let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let program = self.program.display();
+                return Outcome::Failed(format!("{program} does not start: {error}"));
+            }
+        };
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            unreachable!("both are piped")
+        };
+
+        self.shared.lock().forget_program();
+        let shared = self.shared.clone();
+        let writer = thread::spawn(move || write_requests(&shared, input));
+        let signals = self.signals.clone();
+        let reader = thread::spawn(move || read_replies(BufReader::new(output), &signals));
+
+        let outcome = self.watch();
+
+        self.shared.lock().ended = true;
+        self.shared.changed.notify_all();
+        if matches!(outcome, Outcome::Failed(_)) {
+            // The writer may be stuck until the program is gone.
+            let _ = child.kill();
+        }
+        let status = wait(&mut child);
+        // Both end with the program.
+        let _ = writer.join();
+        let _ = reader.join();
+        // What the program still said must not count for the next one.
+        let mut stop = false;
+        while let Ok(signal) = self.received.try_recv() {
+            stop |= matches!(signal, Signal::Stop);
+        }
+        match (outcome, status) {
+            _ if stop => Outcome::Stop,
+            (Outcome::Failed(reason), Some(status)) if reason.is_empty() => {
+                Outcome::Failed(format!("the adapter ended ({status})"))
+            }
+            (outcome, _) => outcome,
+        }
+    }
+
+    fn watch(&self) -> Outcome {
+        let mut number = 0;
+        let mut running = false;
+        let mut asked = Instant::now();
+        let mut answered = true;
+        loop {
+            if answered && (number == 0 || asked.elapsed() >= PING_INTERVAL) {
+                number += 1;
+                asked = Instant::now();
+                answered = false;
+                self.shared.lock().ping = Some(number);
+                self.shared.changed.notify_all();
+            }
+            match self.received.recv_timeout(
+                PING_INTERVAL.saturating_sub(asked.elapsed()).max(Duration::from_millis(10)),
+            ) {
+                Ok(Signal::Reply(Reply::Pong { number: answer })) => {
+                    answered |= answer == number;
+                    if !running {
+                        running = true;
+                        (self.report)(Event::Running);
+                    }
+                }
+                Ok(Signal::Reply(Reply::Line { line, state })) => {
+                    (self.report)(Event::Line { line, state });
+                }
+                // The reason follows from how the program ended.
+                Ok(Signal::Closed) => return Outcome::Failed(String::new()),
+                Ok(Signal::Restart) => return Outcome::Failed("restarted by hand".into()),
+                Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => return Outcome::Stop,
+                // Only here, so that an answer that waits to be read is never overlooked.
+                Err(RecvTimeoutError::Timeout) => {
+                    let limit = if running { ANSWER_WITHIN } else { START_WITHIN };
+                    if !answered && asked.elapsed() >= limit {
+                        return Outcome::Failed("the adapter does not answer".into());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The first restart is immediate, so that a single failure is hardly noticed.
+fn pause_after(failures: u32) -> Duration {
+    match failures {
+        0 | 1 => Duration::ZERO,
+        _ => LONGEST_PAUSE.min(Duration::from_millis(100) * 2u32.saturating_pow(failures - 2)),
+    }
+}
+
+/// Gives the program time to end by itself, then ends it.
+fn wait(child: &mut Child) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + EXIT_WITHIN;
+    while Instant::now() < until {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let _ = child.kill();
+    child.wait().ok()
+}
+
+fn write_requests(shared: &Shared, input: ChildStdin) {
+    let mut input = BufWriter::new(input);
+    loop {
+        let mut state = shared.lock();
+        let requests = loop {
+            if state.ended {
+                return;
+            }
+            let requests = state.take_requests();
+            if !requests.is_empty() {
+                break requests;
+            }
+            state = shared.changed.wait(state).expect("no thread panics while it holds the lock");
+        };
+        drop(state);
+        // If this fails, the program is gone, which the reader notices.
+        if write_all(&mut input, &requests).is_err() {
+            return;
+        }
+    }
+}
+
+fn write_all(input: &mut impl Write, requests: &[Request]) -> io::Result<()> {
+    for request in requests {
+        serde_json::to_writer(&mut *input, request)?;
+        input.write_all(b"\n")?;
+    }
+    input.flush()
+}
+
+fn read_replies(output: impl BufRead, signals: &Sender<Signal>) {
+    for line in output.lines() {
+        let Ok(line) = line else { break };
+        match serde_json::from_str(&line) {
+            Ok(reply) => {
+                let _ = signals.send(Signal::Reply(reply));
+            }
+            Err(error) => eprintln!("reply of an adapter ignored: {error}"),
+        }
+    }
+    let _ = signals.send(Signal::Closed);
+}

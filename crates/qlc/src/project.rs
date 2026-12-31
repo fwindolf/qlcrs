@@ -3,8 +3,9 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureGroup,
-    FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Show, UNIVERSE_SIZE,
+    BeatSource, Beats, ChannelDef, ChannelGroup, Colour, DefKey, DeviceRef, Fixture, FixtureDef,
+    FixtureGroup, FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Patch, Show,
+    UNIVERSE_SIZE, Universe,
 };
 use roxmltree::Node;
 
@@ -68,8 +69,7 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                             if let Some(node) = child(node, "BeatGenerator") {
                                 import.show.beats = read_beats(node);
                             }
-                            // The devices.
-                            skip("InputOutputMap".into());
+                            import.read_universes(node, &mut skip);
                         }
                         "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
@@ -98,7 +98,42 @@ fn read_beats(node: Node) -> Beats {
     Beats { source, bpm: bpm.unwrap_or(Beats::default().bpm) }
 }
 
+fn read_patch(node: Node) -> Option<Patch> {
+    // QLC+ writes "None" when it did not find the device.
+    let field = |name| node.attribute(name).filter(|text| !text.is_empty() && *text != "None");
+    let device = DeviceRef {
+        id: field("UID").map(Into::into),
+        name: field("Name").map(Into::into),
+        line: field("Line").and_then(|line| line.trim().parse().ok()),
+    };
+    let options = child(node, "PluginParameters").map(|node| {
+        let options = node.attributes();
+        options.map(|option| (option.name().to_owned(), option.value().to_owned())).collect()
+    });
+    let adapter = field("Plugin")?.to_owned();
+    Some(Patch { adapter, device, options: options.unwrap_or_default() })
+}
+
 impl Import {
+    fn read_universes(&mut self, node: Node, skip: &mut impl FnMut(String)) {
+        let universes = elements(node).filter(|node| node.tag_name().name() == "Universe");
+        for (index, node) in universes.enumerate() {
+            let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
+            let name = node.attribute("Name").unwrap_or_default().to_owned();
+            let mut universe = Universe { name, outputs: Vec::new() };
+            for part in elements(node) {
+                match part.tag_name().name() {
+                    "Output" => universe.outputs.extend(read_patch(part)),
+                    name => skip(format!("Universe/{name}")),
+                }
+            }
+            if node.attribute("Passthrough").is_some_and(|mode| !matches!(mode, "False" | "0")) {
+                skip("Universe/Passthrough".into());
+            }
+            self.show.universes.insert(id.unwrap_or(index as u16), universe);
+        }
+    }
+
     /// Drops heads of fixtures that do not exist, because they have no effect.
     fn read_group(&mut self, node: Node) {
         let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };

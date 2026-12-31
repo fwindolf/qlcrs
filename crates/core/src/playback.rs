@@ -326,6 +326,12 @@ impl Plan {
         }
     }
 
+    /// How many channels of the universe are in use, up to and including the last fixture.
+    pub fn used_channels(&self, universe: u16) -> usize {
+        let slots = self.slots.chunks(UNIVERSE_SIZE).nth(universe as usize).unwrap_or_default();
+        slots.iter().rposition(Option::is_some).map_or(0, |last| last + 1)
+    }
+
     fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {
         let Some(palettes) = self.palettes.get(&scene) else { return values };
         let mut all = palettes.clone();

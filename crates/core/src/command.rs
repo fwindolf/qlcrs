@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
-    UNIVERSE_SIZE, Values,
+    UNIVERSE_SIZE, Universe, Values,
 };
 
 /// The only way to change a [`Show`].
@@ -37,6 +37,10 @@ pub enum Command {
     PutFunction(FunctionId, Function),
     RemoveFunction(FunctionId),
     SetBeats(Beats),
+    /// Connects a universe to devices, or replaces its connections.
+    PutUniverse(u16, Universe),
+    /// Only removes the connections. The fixtures in the universe stay.
+    RemoveUniverse(u16),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -71,6 +75,7 @@ pub enum CommandError {
     GroupInUse(GroupId),
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
+    UnknownUniverse(u16),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
@@ -106,6 +111,7 @@ impl fmt::Display for CommandError {
             Self::UnknownGroup(id) => write!(f, "fixture group {} does not exist", id.0),
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
+            Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
@@ -267,6 +273,16 @@ impl Command {
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
+            }
+            Self::PutUniverse(id, universe) => {
+                Ok(vec![match show.universes.insert(*id, universe.clone()) {
+                    Some(old) => Self::PutUniverse(*id, old),
+                    None => Self::RemoveUniverse(*id),
+                }])
+            }
+            Self::RemoveUniverse(id) => {
+                let old = show.universes.remove(id).ok_or(CommandError::UnknownUniverse(*id))?;
+                Ok(vec![Self::PutUniverse(*id, old)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

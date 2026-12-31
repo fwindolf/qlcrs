@@ -9,6 +9,7 @@ mod fixture;
 mod history;
 mod matrix;
 mod palette;
+mod patch;
 mod playback;
 mod runner;
 mod show;
@@ -25,6 +26,7 @@ pub use matrix::{
     ScriptEngine,
 };
 pub use palette::{Look, Palette, PaletteId};
+pub use patch::{DeviceRef, Patch, Universe};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
 pub use show::{
     Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,

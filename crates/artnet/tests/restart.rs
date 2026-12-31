@@ -1,0 +1,120 @@
+use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use qlcrs_core::*;
+use qlcrs_engine::Engine;
+use socket2::{Domain, Socket, Type};
+
+const TICK: Duration = Duration::from_millis(20);
+const FADE: FunctionId = FunctionId(1);
+
+/// Shares the port with the adapter. The more specific address gets the packets.
+fn receiver() -> UdpSocket {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+    socket.set_reuse_address(true).unwrap();
+    #[cfg(all(unix, not(target_os = "linux")))]
+    socket.set_reuse_port(true).unwrap();
+    socket.bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, 6454).into()).unwrap();
+    let socket = UdpSocket::from(socket);
+    socket.set_nonblocking(true).unwrap();
+    socket
+}
+
+/// One dimmer that takes 5 seconds to full.
+fn show() -> Show {
+    let dimmer = ChannelDef {
+        name: "Dimmer".into(),
+        group: ChannelGroup::Intensity,
+        colour: None,
+        fine: false,
+        default: 0,
+        capabilities: vec![],
+    };
+    let def = FixtureDef {
+        manufacturer: "Test".into(),
+        model: "Dimmer".into(),
+        kind: "Dimmer".into(),
+        channels: vec![dimmer],
+        modes: vec![FixtureMode {
+            name: "1ch".into(),
+            channels: vec![0],
+            ..FixtureMode::default()
+        }],
+    };
+    let fixture = Fixture {
+        name: "Dimmer".into(),
+        def: DefKey::of(&def),
+        mode: "1ch".into(),
+        universe: 0,
+        address: 0,
+        merge: BTreeMap::new(),
+        no_fade: Default::default(),
+        modifiers: BTreeMap::new(),
+    };
+    let values = Values::from([(FixtureId(1), BTreeMap::from([(0, 255)]))]);
+    let fade = Function {
+        name: "Fade".into(),
+        speed: Speed { fade_in: 5_000, ..Speed::default() },
+        tempo: Tempo::Time,
+        blend: Blend::Normal,
+        kind: FunctionKind::Scene(Scene { values, ..Scene::default() }),
+    };
+    let output = Patch {
+        adapter: "ArtNet".into(),
+        device: DeviceRef::default(),
+        options: BTreeMap::from([
+            ("outputIP".into(), "127.0.0.1".into()),
+            ("outputUni".into(), "3".into()),
+        ]),
+    };
+    let mut show = Show::default();
+    show.definitions.insert(DefKey::of(&def), Arc::new(def));
+    show.fixtures.insert(FixtureId(1), fixture);
+    show.functions.insert(FADE, fade);
+    show.universes.insert(0, Universe { name: "Stage".into(), outputs: vec![output] });
+    show
+}
+
+#[test]
+fn a_restart_during_a_fade_is_a_short_gap() {
+    let socket = receiver();
+    let adapter = env!("CARGO_BIN_EXE_qlcrs-artnet");
+    let mut engine = Engine::new(show(), move |_| Some(adapter.into()));
+    engine.act(LiveAction::Start(FADE));
+
+    let mut received: Vec<(Instant, u8, u8)> = Vec::new();
+    let mut restarted = None;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
+        engine.tick(TICK);
+        if restarted.is_none() && started.elapsed() > Duration::from_millis(1_500) {
+            restarted = Some(Instant::now());
+            engine.restart("ArtNet");
+        }
+        thread::sleep(TICK);
+        let mut packet = [0; 1024];
+        while let Ok(length) = socket.recv(&mut packet) {
+            assert_eq!(length, 18 + 512);
+            assert_eq!(packet[14..16], [3, 0], "the universe");
+            received.push((Instant::now(), packet[12], packet[18]));
+        }
+    }
+
+    let restarted = restarted.unwrap();
+    let before = received.iter().filter(|(at, ..)| *at < restarted).count();
+    let after = received.iter().filter(|(at, ..)| *at > restarted + Duration::from_millis(500));
+    assert!(before > 10 && after.count() > 10, "{received:?}");
+
+    let gap = received.windows(2).map(|pair| pair[1].0 - pair[0].0).max().unwrap();
+    println!("longest gap: {gap:?}");
+    assert!(gap < Duration::from_secs(1), "{gap:?}");
+
+    // The fade went on where it was, and a strict receiver takes the last packet of the restart.
+    assert!(received.windows(2).all(|pair| pair[0].2 <= pair[1].2), "{received:?}");
+    let start = received.iter().rposition(|&(_, number, _)| number == 1).unwrap();
+    let numbers: Vec<u8> = received[start..].iter().take(3).map(|&(_, number, _)| number).collect();
+    assert_eq!(numbers, [1, 86, 171]);
+}

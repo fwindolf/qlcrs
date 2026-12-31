@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Beats, ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier, Palette,
-    PaletteId,
+    PaletteId, Universe,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -265,6 +265,8 @@ pub struct Show {
     pub functions: BTreeMap<FunctionId, Function>,
     #[serde(default)]
     pub beats: Beats,
+    #[serde(default)]
+    pub universes: BTreeMap<u16, Universe>,
 }
 
 impl Show {

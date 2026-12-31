@@ -1,0 +1,17 @@
+[package]
+name = "qlcrs-engine"
+description = "Runs a show and its device adapters."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+qlcrs-qlc.workspace = true
+qlcrs-script.workspace = true

@@ -1,0 +1,13 @@
+//! Device adapters are small programs of their own, so that one can fail or restart without
+//! touching the show or any other device.
+//!
+//! The engine runs each of them through an [`Adapter`]. The program itself is a [`Driver`] that is
+//! handed to [`serve`]. They exchange one JSON message per line over standard input and output.
+
+mod protocol;
+mod serve;
+mod supervisor;
+
+pub use protocol::{Frame, LineId, LineState, Reply, Request};
+pub use serve::{Driver, Replies, serve};
+pub use supervisor::{Adapter, Event};
