@@ -269,6 +269,9 @@ pub struct Show {
     #[serde(default)]
     pub palettes: BTreeMap<PaletteId, Palette>,
     pub functions: BTreeMap<FunctionId, Function>,
+    /// Starts by itself when somebody starts to operate the show.
+    #[serde(default)]
+    pub startup: Option<FunctionId>,
     #[serde(default)]
     pub beats: Beats,
     #[serde(default)]

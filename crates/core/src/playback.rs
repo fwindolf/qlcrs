@@ -25,6 +25,7 @@ pub struct Plan {
     slots: Vec<Option<Slot>>,
     fixtures: BTreeMap<FixtureId, PlannedFixture>,
     pub(crate) functions: BTreeMap<FunctionId, Function>,
+    startup: Option<FunctionId>,
     efx: BTreeMap<FunctionId, PlannedEfx>,
     /// What the palettes of scenes add below their own values.
     palettes: BTreeMap<FunctionId, Values>,
@@ -321,6 +322,7 @@ impl Plan {
             slots,
             fixtures,
             functions: show.functions.clone(),
+            startup: show.startup,
             efx,
             palettes,
             beats: show.beats,
@@ -403,6 +405,9 @@ pub enum LiveAction {
     },
     GrandMaster(u8),
     Blackout(bool),
+    /// Switches between operating the show, which starts its startup function, and designing it,
+    /// which stops everything like [`LiveAction::StopAll`].
+    Operate(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,11 +416,13 @@ pub struct LiveState {
     pub active: Vec<FunctionId>,
     pub grand_master: u8,
     pub blackout: bool,
+    /// The show is operated and not designed.
+    pub operating: bool,
 }
 
 impl Default for LiveState {
     fn default() -> Self {
-        Self { active: Vec::new(), grand_master: 255, blackout: false }
+        Self { active: Vec::new(), grand_master: 255, blackout: false, operating: false }
     }
 }
 
@@ -584,6 +591,7 @@ pub struct SavedPlayback<'a> {
     faders: &'a [Fader],
     grand_master: u8,
     blackout: bool,
+    operating: bool,
     values: &'a [u8],
     below: &'a [u8],
     desk: &'a Desk,
@@ -596,6 +604,7 @@ pub struct RestoredPlayback {
     faders: Vec<Fader>,
     grand_master: u8,
     blackout: bool,
+    operating: bool,
     values: Vec<u8>,
     below: Vec<u8>,
     desk: Desk,
@@ -650,6 +659,7 @@ pub struct Playback {
     faders: Vec<Fader>,
     grand_master: u8,
     blackout: bool,
+    operating: bool,
     /// Values before grand master and blackout. Latest-value channels keep theirs between ticks.
     values: Vec<u8>,
     output: Vec<[u8; UNIVERSE_SIZE]>,
@@ -684,6 +694,7 @@ impl Default for Playback {
             faders: Vec::new(),
             grand_master: 255,
             blackout: false,
+            operating: false,
             values: Vec::new(),
             output: Vec::new(),
             below: Vec::new(),
@@ -714,6 +725,7 @@ impl Playback {
             faders: &self.faders,
             grand_master: self.grand_master,
             blackout: self.blackout,
+            operating: self.operating,
             values: &self.values,
             below: &self.below,
             desk: &self.desk,
@@ -723,14 +735,23 @@ impl Playback {
     /// Goes on where the saved playback was, and `later` than that, which takes a while if it is
     /// long. The plan has to be of the same show. Returns false if it cannot be, and then nothing has changed.
     pub fn restore(&mut self, plan: Arc<Plan>, saved: RestoredPlayback, later: Duration) -> bool {
-        let RestoredPlayback { runner, faders, grand_master, blackout, values, below, desk } =
-            saved;
+        let RestoredPlayback {
+            runner,
+            faders,
+            grand_master,
+            blackout,
+            operating,
+            values,
+            below,
+            desk,
+        } = saved;
         if values.len() != plan.universes * UNIVERSE_SIZE || below.len() > values.len() {
             return false;
         }
         self.output = vec![[0; UNIVERSE_SIZE]; plan.universes];
         (self.runner, self.faders, self.desk) = (runner, faders, desk);
         (self.grand_master, self.blackout) = (grand_master, blackout);
+        self.operating = operating;
         (self.values, self.below) = (values, below);
         self.plan = plan;
         self.runner.restore(&self.plan, self.scripts.as_mut());
@@ -747,6 +768,7 @@ impl Playback {
             active: self.runner.active(),
             grand_master: self.grand_master,
             blackout: self.blackout,
+            operating: self.operating,
         }
     }
 
@@ -850,8 +872,10 @@ impl Playback {
         self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
     }
 
-    /// Puts the console where it was in another version of the show.
-    pub fn restore_desk(&mut self, saved: &DeskState) {
+    /// Goes back to operating, without starting the startup function, and puts the console where it
+    /// was in another version of the show.
+    pub fn restore_desk(&mut self, operating: bool, saved: &DeskState) {
+        self.operating = operating;
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.take_over(&layout.console, playback, saved));
     }
@@ -1004,6 +1028,17 @@ impl Playback {
             LiveAction::StopAll { fade_out } => self.runner.stop_all(fade_out),
             LiveAction::GrandMaster(value) => self.grand_master = value,
             LiveAction::Blackout(on) => self.blackout = on,
+            LiveAction::Operate(on) => {
+                if self.operating == on {
+                    return;
+                }
+                self.operating = on;
+                match self.plan.startup.filter(|_| on) {
+                    Some(id) => self.runner.start(id),
+                    None if on => {}
+                    None => self.runner.stop_all(0),
+                }
+            }
         }
     }
 

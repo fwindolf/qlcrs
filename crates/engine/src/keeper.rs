@@ -41,6 +41,7 @@ struct Kept<'a> {
     started: &'a Started,
     grand_master: u8,
     blackout: bool,
+    operating: bool,
     desk: &'a DeskState,
     playback: SavedPlayback<'a>,
 }
@@ -57,6 +58,7 @@ pub struct Found {
     started: Started,
     grand_master: u8,
     blackout: bool,
+    operating: bool,
     desk: DeskState,
     /// Another version of the program may not be able to read it.
     playback: Value,
@@ -98,7 +100,7 @@ impl Found {
         playback.set_plan(Plan::new(show).into());
         playback.act(LiveAction::GrandMaster(self.grand_master));
         playback.act(LiveAction::Blackout(self.blackout));
-        playback.restore_desk(&self.desk);
+        playback.restore_desk(self.operating, &self.desk);
         for (id, level) in self.started {
             if show.functions.contains_key(&id) {
                 if let Some(level) = level {
@@ -116,7 +118,7 @@ struct Memory {
     project: Option<PathBuf>,
     show: Option<u64>,
     touched: bool,
-    known: Option<(Started, u8, bool, DeskState)>,
+    known: Option<(Started, u8, bool, bool, DeskState)>,
     /// Since the last look, which is at least `pause` ago when something is written.
     since: Duration,
     pause: Duration,
@@ -141,7 +143,8 @@ impl Memory {
             return None;
         }
         let live = playback.state();
-        let now = (started, live.grand_master, live.blackout, playback.desk().clone());
+        let now =
+            (started, live.grand_master, live.blackout, live.operating, playback.desk().clone());
         if self.known.as_ref() == Some(&now) && !is_time {
             return None;
         }
@@ -163,6 +166,7 @@ impl Memory {
             started: &playback.started(),
             grand_master: live.grand_master,
             blackout: live.blackout,
+            operating: live.operating,
             desk: playback.desk(),
             playback: playback.saved(),
         };

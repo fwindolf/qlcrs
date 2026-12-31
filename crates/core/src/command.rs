@@ -36,8 +36,10 @@ pub enum Command {
     RemovePalette(PaletteId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
-    /// Widgets that start the function stay, but do nothing.
+    /// Widgets that start the function stay, but do nothing. It no longer starts with the show.
     RemoveFunction(FunctionId),
+    /// Chooses the function that starts with the show.
+    SetStartup(Option<FunctionId>),
     SetBeats(Beats),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
@@ -307,6 +309,10 @@ impl Command {
                 }
                 let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
                 let mut undo = vec![Self::PutFunction(*id, old)];
+                if show.startup == Some(*id) {
+                    show.startup = None;
+                    undo.push(Self::SetStartup(Some(*id)));
+                }
                 for (widget_id, widget) in &mut show.console {
                     if widget.function() == Some(*id) {
                         undo.push(Self::PutWidget(*widget_id, widget.clone()));
@@ -336,6 +342,12 @@ impl Command {
                     }
                 }
                 Ok(undo)
+            }
+            Self::SetStartup(startup) => {
+                if let Some(id) = startup.filter(|id| !show.functions.contains_key(id)) {
+                    return Err(CommandError::UnknownFunction(id));
+                }
+                Ok(vec![Self::SetStartup(std::mem::replace(&mut show.startup, *startup))])
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])

@@ -4,7 +4,51 @@ use super::stage::*;
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![undo_redo, stop_all, stop_all_fading, blackout, grand_master, live_edit_function,]
+    tests![
+        choose_startup_function,
+        startup_function_runs,
+        undo_redo,
+        stop_all,
+        stop_all_fading,
+        blackout,
+        grand_master,
+        live_edit_function,
+    ]
+}
+
+fn choose_startup_function() {
+    let mut stage = Stage::new();
+    stage.edit(vec![Command::SetStartup(Some(TEN))]);
+    assert_eq!(stage.engine.show().startup, Some(TEN));
+    let missing = CommandError::UnknownFunction(IT);
+    assert_eq!(stage.refuses(Command::SetStartup(Some(IT))), missing);
+
+    stage.edit(vec![Command::RemoveFunction(TEN)]);
+    assert_eq!(stage.engine.show().startup, None);
+    assert!(stage.engine.undo());
+    assert_eq!(stage.engine.show().startup, Some(TEN));
+    stage.edit(vec![Command::SetStartup(None)]);
+    assert_eq!(stage.engine.show().startup, None);
+}
+
+fn startup_function_runs() {
+    let mut stage = Stage::new();
+    stage.edit(vec![Command::SetStartup(Some(TEN))]);
+    stage.start(TWENTY);
+    assert_eq!(stage.running(), [TWENTY], "not while designing");
+    stage.engine.act(LiveAction::Operate(true));
+    assert_eq!(stage.play(0, 1), [20]);
+    assert_eq!(stage.running(), [TWENTY, TEN]);
+
+    // Somebody else switches there too.
+    stage.engine.act(LiveAction::Stop(TEN));
+    stage.engine.act(LiveAction::Operate(true));
+    stage.play(0, 1);
+    assert_eq!(stage.running(), [TWENTY]);
+
+    stage.engine.act(LiveAction::Operate(false));
+    assert_eq!(stage.play(0, 1), [0]);
+    assert_eq!(stage.running(), []);
 }
 
 fn undo_redo() {

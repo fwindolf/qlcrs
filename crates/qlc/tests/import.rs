@@ -401,9 +401,15 @@ fn a_widget_listens_to_its_last_input() {
 }
 
 #[test]
-fn reports_that_the_show_would_start_a_function() {
-    let file = r#"<Workspace><Engine Autostart="3"/></Workspace>"#;
-    let skipped = read_project(file, &library()).unwrap().skipped;
-    let expected = Skipped::Unsupported { what: "Engine/Autostart".into(), count: 1 };
-    assert_eq!(skipped, [expected]);
+fn reads_the_function_that_starts_with_the_show() {
+    let read = |id: &str| {
+        let function = r#"<Function ID="3" Type="Scene" Name="Look"/>"#;
+        let file =
+            format!(r#"<Workspace><Engine Autostart="{id}">{function}</Engine></Workspace>"#);
+        let import = read_project(&file, &library()).unwrap();
+        (import.show.startup, import.skipped)
+    };
+    assert_eq!(read("3"), (Some(FunctionId(3)), vec![]));
+    assert_eq!(read("4"), (None, vec![Skipped::Startup { id: FunctionId(4) }]));
+    assert_eq!(read("4294967295"), (None, vec![]));
 }

@@ -183,7 +183,7 @@ fn an_edited_show_keeps_frames_and_sliders() {
 
     let mut restored = Playback::default();
     restored.set_plan(plan(&show));
-    restored.restore_desk(playback.desk());
+    restored.restore_desk(false, playback.desk());
     assert_eq!(restored.tick(TICK).to_vec(), lit);
     assert_eq!(restored.desk(), playback.desk());
 }

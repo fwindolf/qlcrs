@@ -115,6 +115,7 @@ fn an_edited_show_starts_its_functions_again() {
     playback.set_plan(Plan::new(&show).into());
     playback.act(LiveAction::Level(LOOK, 0.5));
     playback.act(LiveAction::Start(LOOK));
+    playback.act(LiveAction::Operate(true));
     playback.act(LiveAction::GrandMaster(99));
     playback.operate(DeskAction::Move(MASTER, 42));
     playback.tick(TICK);

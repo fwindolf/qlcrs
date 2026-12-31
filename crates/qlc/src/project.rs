@@ -42,6 +42,8 @@ pub enum Skipped {
     /// The function has values for fixtures or channels that do not exist. QLC+ 4.14 may send
     /// them to the fixture at the next addresses, QLC+ 5 ignores them too.
     Values { id: FunctionId, name: String, count: usize },
+    /// The function that starts with the show was left out or does not exist.
+    Startup { id: FunctionId },
     /// The function was left out or does not exist, so the button or slider does nothing.
     WidgetFunction { widget: String, id: FunctionId },
     /// The slider controls channels of fixtures that do not exist. QLC+ ignores them too.
@@ -66,6 +68,9 @@ impl fmt::Display for Skipped {
             }
             Self::Overlapping { fixture } => {
                 write!(f, "{fixture}: left out, because its addresses are taken")
+            }
+            Self::Startup { id } => {
+                write!(f, "function {} does not start with the show, because it is missing", id.0)
             }
             Self::Function { name, uses, .. } => {
                 write!(f, "{name}: left out, because {uses} is not supported yet")
@@ -94,9 +99,6 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
         match part.tag_name().name() {
             "Creator" => {}
             "Engine" => {
-                if part.has_attribute("Autostart") {
-                    skip("Engine/Autostart".to_owned());
-                }
                 // Scenes refer to fixtures, so all fixtures come first.
                 for node in elements(part).filter(|node| node.tag_name().name() == "Fixture") {
                     import.read_fixture(node, library, &mut skip);
@@ -122,6 +124,14 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                     }
                 }
                 import.skipped.extend(functions.finish(&mut import.show));
+                let startup = part.attribute("Autostart").and_then(|id| id.parse().ok());
+                // QLC+ writes the highest number for none.
+                if let Some(id) = startup.filter(|id| *id != u32::MAX).map(FunctionId) {
+                    match import.show.functions.contains_key(&id) {
+                        true => import.show.startup = Some(id),
+                        false => import.skipped.push(Skipped::Startup { id }),
+                    }
+                }
             }
             "VirtualConsole" => read_console(&mut import, part, &mut skip),
             name => skip(name.to_owned()),
