@@ -8,7 +8,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{
@@ -19,7 +19,7 @@ use qlcrs_core::{
 use super::Console;
 use super::font::QtFont;
 use crate::icons::QlcIcon;
-use crate::shared::parts::number;
+use crate::shared::parts::{number, play_sign};
 use crate::theme::{Colours, colours, sizes};
 
 /// What QLC+ makes of a collapsed frame.
@@ -762,10 +762,6 @@ fn caption_within(widget: &Widget, own: &Around, other: Pixels) -> Div {
     let room = widget.area.height as f32 - f32::from(other);
     let lines = (room / (size * LINE_HEIGHT)).floor().max(1.0);
     caption(widget).line_clamp(lines as usize).text_ellipsis()
-}
-
-fn play_sign(colours: &'static Colours) -> Icon {
-    Icon::new(IconName::Play).xsmall().text_color(colours.ok_ink)
 }
 
 /// The state of a button. A dark line inside keeps it visible on any colour.

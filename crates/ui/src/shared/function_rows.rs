@@ -13,10 +13,10 @@ use qlcrs_core::{FunctionId, Show};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::function_tree::{Folder, kind_of, name_of};
-use crate::shared::look::{Light, Look, colours_of};
-use crate::shared::parts::number;
+use crate::shared::look::{Hint, Light, Look, hint_of};
+use crate::shared::parts::{number, play_sign};
 use crate::shared::tree::{folder_sign, id_of, item_of};
-use crate::theme::{colours, sizes};
+use crate::theme::{Colours, colours, sizes};
 
 const INDENT: f32 = 1.25;
 
@@ -26,7 +26,7 @@ pub struct FunctionRows {
     pub show: Arc<Show>,
     /// The types and folders that are listed, by the ID of their row.
     pub folders: BTreeMap<SharedString, FolderRow>,
-    colours: BTreeMap<FunctionId, Vec<Light>>,
+    hints: BTreeMap<FunctionId, Hint>,
 }
 
 pub struct FolderRow {
@@ -39,15 +39,31 @@ pub fn function_of(item: &str) -> Option<FunctionId> {
     id_of(item).map(FunctionId)
 }
 
+/// As wide without a hint, so that the names stand in one line.
+fn hint_sign(hint: &Hint, colours: &Colours) -> Div {
+    let sign = h_flex().w_6().h_4().flex_shrink_0().justify_center();
+    match hint {
+        Hint::Colours(shown) if !shown.is_empty() => {
+            let part = |&[r, g, b]: &Light| div().h_full().flex_1().bg(Rgba { r, g, b, a: 1.0 });
+            sign.overflow_hidden()
+                .rounded(sizes().radius_sm)
+                .border_1()
+                .border_color(colours.edge)
+                .children(shown.iter().map(part))
+        }
+        Hint::Position => sign.child(QlcIcon::XyPad.image()),
+        Hint::Colours(_) | Hint::Mixed => sign,
+    }
+}
+
 impl FunctionRows {
     /// Without any folder yet.
     pub fn new(show: Arc<Show>) -> Self {
         let looks = (show.fixtures.iter())
             .map(|(&id, fixture)| (id, Look::new(&show, fixture)))
             .collect::<BTreeMap<_, _>>();
-        let colours =
-            show.functions.keys().map(|&id| (id, colours_of(&show, &looks, id))).collect();
-        Self { show, folders: BTreeMap::new(), colours }
+        let hints = show.functions.keys().map(|&id| (id, hint_of(&show, &looks, id))).collect();
+        Self { show, folders: BTreeMap::new(), hints }
     }
 
     /// Lists these types and nothing else from now on.
@@ -84,25 +100,22 @@ impl FunctionRows {
     pub fn row(&self, entry: &TreeEntry, session: &Session, cx: &App) -> AnyElement {
         let colours = colours(cx);
         let item = entry.item();
-        let runs = QlcIcon::Play.image().size_4();
+        let runs = play_sign(colours);
         let label = item.label.clone();
-        let line = |id: ElementId| {
+        let line = |id: ElementId, label: SharedString| {
             h_flex()
                 .id(id)
                 .test_support()
                 .w_full()
                 .gap_2()
                 .pl(rems(INDENT * entry.depth() as f32))
-                .tooltip({
-                    let label = label.clone();
-                    move |window, cx| Tooltip::new(label.clone()).build(window, cx)
-                })
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         };
         let name = div().min_w_0().truncate().child(item.label.clone());
         if let Some(folder) = self.folders.get(&item.id) {
             let runs_inside =
                 !entry.is_expanded() && folder.all.iter().any(|&id| session.is_active(id));
-            return line(item.id.clone().into())
+            return line(item.id.clone().into(), label)
                 .child(folder_sign(entry, cx))
                 .child(folder.icon.image())
                 .child(name)
@@ -112,33 +125,22 @@ impl FunctionRows {
         }
         let id = function_of(&item.id).unwrap_or(FunctionId(u32::MAX));
         let active = session.is_active(id);
-        let shown = self.colours.get(&id).map_or(&[][..], Vec::as_slice);
+        let hint = self.hints.get(&id).unwrap_or(&Hint::Mixed);
+        let words = match hint {
+            Hint::Colours(_) => format!("{label} (only colour)"),
+            Hint::Position => format!("{label} (only pan and tilt)"),
+            Hint::Mixed => label.to_string(),
+        };
+        let words = SharedString::from(words);
         let icon = self.show.functions.get(&id).map(|function| kind_of(&function.kind).icon);
-        line(("function", id.0 as usize).into())
-            .aria_label(item.label.clone())
+        line(("function", id.0 as usize).into(), words.clone())
+            .aria_label(words)
             .role(Role::Group)
             .aria_toggled(if active { Toggled::True } else { Toggled::False })
             // In line with the icons of the folders beside it.
             .child(div().size_3p5().flex_shrink_0())
             .children(icon.map(QlcIcon::image))
-            .when(!shown.is_empty(), |row| {
-                row.child(
-                    h_flex()
-                        .w_6()
-                        .h_4()
-                        .flex_shrink_0()
-                        .items_stretch()
-                        .overflow_hidden()
-                        .rounded(sizes().radius_sm)
-                        .border_1()
-                        .border_color(colours.edge)
-                        .children(
-                            shown
-                                .iter()
-                                .map(|&[r, g, b]| div().flex_1().bg(Rgba { r, g, b, a: 1.0 })),
-                        ),
-                )
-            })
+            .child(hint_sign(hint, colours))
             .child(name)
             .when(self.show.startup == Some(id), |row| row.child(QlcIcon::Startup.image().size_4()))
             .when(active, |row| row.child(runs))

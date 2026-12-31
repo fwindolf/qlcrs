@@ -1,14 +1,17 @@
 //! Small pieces that several views share.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use qlcrs_core::{Fixture, Show};
 
 use crate::icons::QlcIcon;
-use crate::theme::{colours, sizes, tabular};
+use crate::theme::{Colours, colours, sizes, tabular};
 
 pub fn title(text: &'static str) -> Div {
     div().text_xl().font_semibold().child(text)
@@ -29,6 +32,11 @@ pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
 /// A number that changes or stands in a column.
 pub fn number(text: impl Into<SharedString>) -> Div {
     div().font_features(tabular()).child(text.into())
+}
+
+/// Beside what is running.
+pub fn play_sign(colours: &Colours) -> Icon {
+    Icon::new(IconName::Play).xsmall().text_color(colours.ok_ink)
 }
 
 pub fn count(number: usize, what: &str) -> String {

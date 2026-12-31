@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qlcrs_core::{Fixture, FixtureId, FunctionId, FunctionKind, Show};
+use qlcrs_core::{
+    Capability, ChannelDef, ChannelGroup, Drives, Efx, Fixture, FixtureId, FunctionId,
+    FunctionKind, Show, Shows,
+};
 
 /// The channels of a head that make its light, as positions in the fixture.
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,6 +26,18 @@ pub struct Look {
     universe: usize,
     address: usize,
     heads: Vec<HeadLight>,
+    channels: Vec<Sets>,
+}
+
+/// What a channel sets, as far as a [`Hint`] is concerned.
+#[derive(Clone, Debug)]
+enum Sets {
+    /// Red, green, blue and the like.
+    Mix,
+    /// A wheel, or a channel that picks colours and programs.
+    Wheel(Vec<Capability>),
+    Position,
+    Other,
 }
 
 /// Red, green and blue from 0 to 1.
@@ -37,6 +52,13 @@ const UV: Light = [0.35, 0.0, 0.8];
 
 impl Look {
     pub fn new(show: &Show, fixture: &Fixture) -> Self {
+        let sets = |channel: &ChannelDef| match channel.group {
+            _ if channel.colour.is_some() => Sets::Mix,
+            ChannelGroup::Colour => Sets::Wheel(channel.capabilities.clone()),
+            ChannelGroup::Pan | ChannelGroup::Tilt => Sets::Position,
+            _ => Sets::Other,
+        };
+        let channels = show.channels(fixture).unwrap_or_default();
         let def = show.definitions.get(&fixture.def);
         let def = def.filter(|def| !DARK_KINDS.contains(&def.kind.as_str()));
         let head = |head| def?.head(&fixture.mode, head);
@@ -52,6 +74,7 @@ impl Look {
             universe: fixture.universe.into(),
             address: fixture.address.into(),
             heads: heads.filter(HeadLight::is_light).collect(),
+            channels: channels.into_iter().map(sets).collect(),
         }
     }
 
@@ -70,6 +93,10 @@ impl Look {
         self.heads.iter().filter(coloured).map(full).collect()
     }
 
+    fn can_mix(&self) -> bool {
+        self.heads.iter().any(HeadLight::has_colour)
+    }
+
     /// One light for each head. Fog machines have none.
     pub fn lights(&self, frames: &[Vec<u8>]) -> Vec<Light> {
         let frame = frames.get(self.universe).map_or(&[][..], Vec::as_slice);
@@ -81,34 +108,88 @@ impl Look {
     }
 }
 
-const SHOWN: usize = 4;
+const SHOWN: usize = 2;
 
-/// The first few different colours that a function sends, in its order.
-pub fn colours_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -> Vec<Light> {
+/// What stands beside a function in a list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Hint {
+    /// It sets nothing but colours. The first few different ones, in its order.
+    Colours(Vec<Light>),
+    /// It sets nothing but pan and tilt.
+    Position,
+    /// Colours would hide that it does more than that. Matrices and sounds never get a hint.
+    #[default]
+    Mixed,
+}
+
+pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -> Hint {
     let mut found: Vec<Light> = Vec::new();
+    let (mut sets_colour, mut sets_position) = (false, false);
     let mut seen = BTreeSet::new();
     let mut waiting = vec![id];
     while let Some(id) = waiting.pop() {
         let Some(function) = show.functions.get(&id).filter(|_| seen.insert(id)) else { continue };
         for values in show.sent_values(function) {
-            let look = |(id, values)| looks.get(id).map(|look: &Look| look.colours(values));
-            for light in values.iter().filter_map(look).flatten() {
-                let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
-                let dark = light.iter().all(|&part| part < 0.05);
-                if !dark && !found.iter().any(same) {
-                    found.push(light);
+            for (id, values) in values.iter() {
+                let Some(look) = looks.get(id) else { continue };
+                let mut lights = look.colours(values);
+                for (&at, &value) in values {
+                    match look.channels.get(usize::from(at)) {
+                        Some(Sets::Mix) => sets_colour = true,
+                        Some(Sets::Position) => sets_position = true,
+                        // At 0 the colour is mixed, if the fixture can do that.
+                        Some(Sets::Wheel(_)) if value == 0 && look.can_mix() => {}
+                        Some(Sets::Wheel(ranges)) => {
+                            let Some(picked) = picked(ranges, value) else { return Hint::Mixed };
+                            sets_colour = true;
+                            lights.extend(picked);
+                        }
+                        Some(Sets::Other) => return Hint::Mixed,
+                        // The fixture no longer has this channel, so it is not sent either.
+                        None => {}
+                    }
                 }
-                if found.len() == SHOWN {
-                    return found;
+                for light in lights {
+                    let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
+                    let dark = light.iter().all(|&part| part < 0.05);
+                    if !dark && found.len() < SHOWN && !found.iter().any(same) {
+                        found.push(light);
+                    }
                 }
             }
         }
-        // The steps of a sequence hold its values, not the scene that it belongs to.
-        if !matches!(function.kind, FunctionKind::Sequence(_)) {
-            waiting.extend(function.children().into_iter().rev());
+        match &function.kind {
+            // The steps of a sequence hold its values, not the scene that it belongs to.
+            FunctionKind::Scene(_) | FunctionKind::Sequence(_) => {}
+            FunctionKind::Collection(_) | FunctionKind::Chaser(_) | FunctionKind::Timeline(_) => {
+                waiting.extend(function.children().into_iter().rev());
+            }
+            FunctionKind::Efx(efx) if only_moves(efx) => sets_position = true,
+            FunctionKind::Efx(_) | FunctionKind::Matrix(_) | FunctionKind::Audio(_) => {
+                return Hint::Mixed;
+            }
         }
     }
-    found
+    match (sets_colour, sets_position) {
+        (true, false) => Hint::Colours(found),
+        (false, true) => Hint::Position,
+        _ => Hint::Mixed,
+    }
+}
+
+/// One colour of a wheel, or two if it stands between them. `None` for a program or an unknown range.
+fn picked(ranges: &[Capability], value: u8) -> Option<impl Iterator<Item = Light> + use<>> {
+    let range = ranges.iter().find(|range| (range.min..=range.max).contains(&value))?;
+    let Some(Shows::Colour(first, second)) = range.shows else { return None };
+    let light = |colour: u32| {
+        let [_, rgb @ ..] = colour.to_be_bytes();
+        rgb.map(|part| f32::from(part) / 255.0)
+    };
+    Some([Some(first), second].into_iter().flatten().map(light))
+}
+
+fn only_moves(efx: &Efx) -> bool {
+    !efx.dimmer_follows && efx.fixtures.iter().all(|fixture| fixture.drives == Drives::Position)
 }
 
 impl HeadLight {
@@ -144,12 +225,15 @@ impl HeadLight {
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{Function, Scene, Sequence, SequenceStep, Values};
+    use qlcrs_core::{
+        Colour, DefKey, FixtureDef, FixtureMode, Function, Scene, Sequence, SequenceStep, Timeline,
+        TimelineItem, Track, Values,
+    };
 
     use super::*;
 
     fn head(light: HeadLight, frame: &[u8]) -> Light {
-        let look = Look { universe: 1, address: 2, heads: vec![light] };
+        let look = Look { universe: 1, address: 2, heads: vec![light], channels: vec![] };
         look.lights(&[vec![], [&[9, 9], frame].concat()])[0]
     }
 
@@ -178,7 +262,12 @@ mod tests {
             adds: [Some(1), Some(2), Some(3)],
             ..Default::default()
         };
-        let look = Look { universe: 0, address: 0, heads: vec![light, HeadLight::default()] };
+        let look = Look {
+            universe: 0,
+            address: 0,
+            heads: vec![light, HeadLight::default()],
+            channels: vec![],
+        };
         let values = BTreeMap::from([(0, 0), (1, 255)]);
         assert_eq!(look.colours(&values), [[1.0, 0.0, 0.0]]);
     }
@@ -197,9 +286,42 @@ mod tests {
     }
 
     /// A fixture with red, green and blue on its first channels.
-    fn rgb() -> Look {
-        let light = HeadLight { adds: [Some(0), Some(1), Some(2)], ..Default::default() };
-        Look { universe: 0, address: 0, heads: vec![light] }
+    /// A show whose fixture has red, green, blue, pan, tilt, a dimmer and colours to pick from.
+    fn show(functions: impl IntoIterator<Item = Function>) -> Show {
+        let channel = |group, colour| ChannelDef { group, colour, ..Default::default() };
+        let light = |colour| channel(ChannelGroup::Intensity, colour);
+        let picks = channel(ChannelGroup::Colour, None);
+        let range = |min, max, shows| Capability { min, max, shows, ..Default::default() };
+        let open = range(0, 9, None);
+        let green = range(10, 199, Some(Shows::Colour(0x00FF00, None)));
+        let fades = range(200, 255, None);
+        let channels = vec![
+            light(Some(Colour::Red)),
+            light(Some(Colour::Green)),
+            light(Some(Colour::Blue)),
+            channel(ChannelGroup::Pan, None),
+            channel(ChannelGroup::Tilt, None),
+            light(None),
+            ChannelDef { capabilities: vec![open, green, fades], ..picks },
+        ];
+        let mode = FixtureMode { channels: (0..channels.len()).collect(), ..Default::default() };
+        let def = FixtureDef { channels, modes: vec![mode], ..Default::default() };
+        let fixture = Fixture {
+            name: String::new(),
+            def: DefKey::of(&def),
+            mode: String::new(),
+            universe: 0,
+            address: 0,
+            merge: Default::default(),
+            no_fade: Default::default(),
+            modifiers: Default::default(),
+        };
+        Show {
+            fixtures: BTreeMap::from([(FixtureId(1), fixture)]),
+            definitions: BTreeMap::from([(DefKey::of(&def), def.into())]),
+            functions: (0..).map(FunctionId).zip(functions).collect(),
+            ..Default::default()
+        }
     }
 
     fn function(kind: FunctionKind) -> Function {
@@ -222,10 +344,21 @@ mod tests {
         function(FunctionKind::Scene(Scene { values: values(rgb), ..Default::default() }))
     }
 
-    fn colours(functions: impl IntoIterator<Item = Function>) -> Vec<Light> {
-        let functions = (0..).map(FunctionId).zip(functions).collect();
-        let show = Show { functions, ..Default::default() };
-        colours_of(&show, &BTreeMap::from([(FixtureId(1), rgb())]), FunctionId(0))
+    fn hint(functions: impl IntoIterator<Item = Function>) -> Hint {
+        let show = show(functions);
+        let look = Look::new(&show, &show.fixtures[&FixtureId(1)]);
+        hint_of(&show, &BTreeMap::from([(FixtureId(1), look)]), FunctionId(0))
+    }
+
+    fn sets(channels: &[u16]) -> Function {
+        let channels = channels.iter().map(|&channel| (channel, 255)).collect();
+        let values = Values::from([(FixtureId(1), channels)]);
+        function(FunctionKind::Scene(Scene { values, ..Default::default() }))
+    }
+
+    fn collection(members: &[u32]) -> Function {
+        let members = members.iter().copied().map(FunctionId).collect();
+        function(FunctionKind::Collection(members))
     }
 
     const RED: Light = [1.0, 0.0, 0.0];
@@ -233,9 +366,6 @@ mod tests {
 
     #[test]
     fn a_collection_shows_what_its_members_send() {
-        let collection = |members: &[u32]| {
-            function(FunctionKind::Collection(members.iter().copied().map(FunctionId).collect()))
-        };
         // Black is no colour, and a colour counts once.
         let nested = [
             collection(&[1, 5]),
@@ -246,12 +376,13 @@ mod tests {
             scene([0, 0, 0]),
             scene([0, 255, 0]),
         ];
-        assert_eq!(colours(nested), [RED, GREEN]);
-        assert_eq!(colours([collection(&[0, 1]), scene([255, 0, 0])]), [RED]);
+        assert_eq!(hint(nested), Hint::Colours(vec![RED, GREEN]));
+        let itself = [collection(&[0, 1]), scene([255, 0, 0])];
+        assert_eq!(hint(itself), Hint::Colours(vec![RED]));
     }
 
     #[test]
-    fn the_first_four_colours_are_enough() {
+    fn the_first_two_colours_are_enough() {
         let step = |rgb| SequenceStep { values: values(rgb), ..Default::default() };
         let all = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255]];
         let sequence = FunctionKind::Sequence(Sequence {
@@ -259,8 +390,42 @@ mod tests {
             steps: all.map(step).into(),
             timing: Default::default(),
         });
-        let shown = colours([function(sequence), scene([255, 255, 255])]);
-        assert_eq!(shown, [RED, GREEN, [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]]);
+        let shown = hint([function(sequence), scene([255, 255, 255])]);
+        assert_eq!(shown, Hint::Colours(vec![RED, GREEN]));
+    }
+
+    #[test]
+    fn only_a_function_that_sets_nothing_else_shows_colours_or_a_position() {
+        assert_eq!(hint([sets(&[0])]), Hint::Colours(vec![RED]));
+        assert_eq!(hint([sets(&[3, 4])]), Hint::Position);
+        assert_eq!(hint([sets(&[0, 3])]), Hint::Mixed);
+        assert_eq!(hint([sets(&[0, 5])]), Hint::Mixed);
+        assert_eq!(hint([collection(&[1, 2]), sets(&[0]), sets(&[4])]), Hint::Mixed);
+        assert_eq!(hint([sets(&[])]), Hint::Mixed);
+        let item = TimelineItem {
+            function: FunctionId(1),
+            start: 0,
+            duration: None,
+            colour: None,
+            is_locked: false,
+        };
+        let track = Track { items: vec![item], ..Default::default() };
+        let timeline = Timeline { tracks: vec![track], ..Default::default() };
+        let timeline = function(FunctionKind::Timeline(timeline));
+        assert_eq!(hint([timeline, sets(&[0])]), Hint::Colours(vec![RED]));
+        let moves = Efx::default();
+        let dims = Efx { dimmer_follows: true, ..Default::default() };
+        assert_eq!(hint([function(FunctionKind::Efx(moves))]), Hint::Position);
+        assert_eq!(hint([function(FunctionKind::Efx(dims))]), Hint::Mixed);
+        let picks = |value| {
+            let values = Values::from([(FixtureId(1), BTreeMap::from([(0, 255), (6, value)]))]);
+            function(FunctionKind::Scene(Scene { values, ..Default::default() }))
+        };
+        assert_eq!(hint([picks(0)]), Hint::Colours(vec![RED]));
+        assert_eq!(hint([picks(10)]), Hint::Colours(vec![RED, GREEN]));
+        assert_eq!(hint([picks(200)]), Hint::Mixed);
+        // The fixture no longer has the last channel.
+        assert_eq!(hint([sets(&[0, 99])]), Hint::Colours(vec![RED]));
     }
 
     #[test]
@@ -270,7 +435,7 @@ mod tests {
             takes: [Some(1), Some(2), Some(3)],
             ..Default::default()
         };
-        let look = Look { universe: 0, address: 0, heads: vec![light] };
+        let look = Look { universe: 0, address: 0, heads: vec![light], channels: vec![] };
         assert_eq!(look.colours(&BTreeMap::from([(7, 100)])), [] as [Light; 0]);
         let off = [(0, 0), (1, 0), (2, 0), (3, 0)];
         assert_eq!(look.colours(&BTreeMap::from(off)), [] as [Light; 0]);
