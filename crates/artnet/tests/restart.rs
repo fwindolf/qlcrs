@@ -163,7 +163,8 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     thread::sleep(Duration::from_millis(300));
     while socket.recv(&mut packet).is_ok() {}
 
-    let after = play(&mut engine(), &|received| received.len() > 20);
+    // If the fade has ended by then, a packet only comes every few seconds.
+    let after = play(&mut engine(), &|received| received.len() >= 5);
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(after.iter().all(|&value| value + 5 >= before), "{before}, then {after:?}");
 }
