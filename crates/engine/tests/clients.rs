@@ -230,8 +230,7 @@ fn the_lights_come_back_after_a_crash_and_after_a_restart() {
             |message: &FromEngine| matches!(message, FromEngine::Event(Event::Frames(_)));
         let first = anna.wait(|message, mirror| is_frame(message).then(|| values(mirror)));
         assert_eq!(first, lit, "crashed: {crashes}");
-        let live =
-            LiveState { active: vec![SCENE], grand_master: 180, blackout: false, operating: false };
+        let live = LiveState { active: vec![SCENE], grand_master: 180, ..LiveState::default() };
         assert_eq!(anna.mirror.now.live, live);
         program.wait_for_state();
     }

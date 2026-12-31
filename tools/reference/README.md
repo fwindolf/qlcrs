@@ -27,6 +27,9 @@ dimmed after the sequence has ended. A function that a chaser starts twice in a 
 list plays again, loses the level of the chaser and shows at full. QLCrs does neither, so the
 reference program corrects both.
 
+The test of a chaser in random order starts at the step that is selected in the editor. QLC+ starts at another one. The
+function also keeps its level, which QLC+ sets to full for the test.
+
 Shows, which are `Timeline` in the code, play from the beginning, and with 5.4.0 also from the start of some items.
 Sound is not compared. The reference program ignores the end of a sound, because
 4.14.3 crashes there without the file. `qlcrs-audio` plays sounds, and differs from QLC+ on purpose:

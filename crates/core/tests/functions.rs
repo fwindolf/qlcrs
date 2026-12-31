@@ -100,6 +100,48 @@ fn random_order_plays_every_step_and_never_repeats_one() {
 }
 
 #[test]
+fn a_chaser_starts_at_any_step_and_can_be_stepped_through() {
+    let steps = [(A, 500), (B, 500), (C, 500)];
+    let (_, mut playback) = rig_with(chaser(RunOrder::Loop, &steps));
+    playback.act(NextStep(PARENT));
+    playback.act(StartAt(PARENT, 3));
+    playback.act(StartAt(A, 0));
+    assert_eq!(dimmer(&mut playback, 1), [0], "there is nothing to start");
+    playback.act(StartAt(PARENT, 1));
+    assert_eq!(dimmer(&mut playback, 5), [20, 20, 20, 20, 30]);
+    let mut then = |action, value, step| {
+        playback.act(action);
+        assert_eq!(dimmer(&mut playback, 2), [value; 2], "{action:?}");
+        assert_eq!(playback.state().steps, [(PARENT, step)].into());
+    };
+    then(NextStep(PARENT), 10, 0);
+    then(PreviousStep(PARENT), 30, 2);
+    then(PreviousStep(PARENT), 20, 1);
+    then(StartAt(PARENT, 0), 10, 0);
+    playback.act(Stop(PARENT));
+    dimmer(&mut playback, 1);
+    assert!(playback.state().steps.is_empty());
+
+    // All in one tick.
+    for start in [Start(PARENT), StartFrom(PARENT, 0)] {
+        playback.act(Start(PARENT));
+        dimmer(&mut playback, 1);
+        playback.act(StartAt(PARENT, 2));
+        playback.act(Stop(PARENT));
+        playback.act(start);
+        assert_eq!(dimmer(&mut playback, 1), [10], "{start:?}");
+        playback.act(Stop(PARENT));
+        dimmer(&mut playback, 1);
+    }
+
+    for step in 0..3 {
+        let (_, mut playback) = rig_with(chaser(RunOrder::Random, &steps));
+        playback.act(StartAt(PARENT, step));
+        assert_eq!(dimmer(&mut playback, 1), [(step as u8 + 1) * 10]);
+    }
+}
+
+#[test]
 fn a_step_can_last_forever() {
     let (_, mut playback) = rig_with(chaser(RunOrder::Loop, &[(A, FOREVER), (B, 100)]));
     playback.act(Start(PARENT));

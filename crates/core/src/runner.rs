@@ -360,6 +360,8 @@ impl Runner {
         if run.sources.is_empty() {
             run.stop = true;
             run.keep_levels = keep_levels;
+            // Only a request for the next start counts, and that comes later.
+            run.request = None;
         }
     }
 

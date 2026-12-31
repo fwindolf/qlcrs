@@ -8,7 +8,7 @@ use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::{over_palettes, palette_values};
-use crate::runner::{Runner, StepRequest};
+use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::{
     Beats, Blend, ChannelGroup, Colour, Drives, Efx, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels, PresetAction,
@@ -485,6 +485,12 @@ pub enum LiveAction {
     Start(FunctionId),
     /// Starts a function as if it had started this many milliseconds ago, also when it runs.
     StartFrom(FunctionId, u32),
+    /// Starts a chaser or sequence at a step, or goes there if it runs. Counted as the steps are in
+    /// the show, also in random order.
+    StartAt(FunctionId, u32),
+    /// Goes to the next step of a running chaser or sequence, or to the one before.
+    NextStep(FunctionId),
+    PreviousStep(FunctionId),
     Stop(FunctionId),
     /// Holds a running function and everything that it runs, with its light, or lets it go on.
     Pause(FunctionId, bool),
@@ -507,6 +513,8 @@ pub enum LiveAction {
 pub struct LiveState {
     /// Running functions, including the ones started by other functions. The latest is last.
     pub active: Vec<FunctionId>,
+    /// The current step of the chasers and sequences among them, once the first one has begun.
+    pub steps: BTreeMap<FunctionId, u32>,
     pub grand_master: u8,
     pub blackout: bool,
     /// The show is operated and not designed.
@@ -523,7 +531,13 @@ pub struct Position {
 
 impl Default for LiveState {
     fn default() -> Self {
-        Self { active: Vec::new(), grand_master: 255, blackout: false, operating: false }
+        Self {
+            active: Vec::new(),
+            steps: BTreeMap::new(),
+            grand_master: 255,
+            blackout: false,
+            operating: false,
+        }
     }
 }
 
@@ -939,8 +953,11 @@ impl Playback {
     }
 
     pub fn state(&self) -> LiveState {
+        let active = self.runner.active();
+        let step = |&id: &FunctionId| Some((id, self.runner.current_step(id)? as u32));
         LiveState {
-            active: self.runner.active(),
+            steps: active.iter().filter_map(step).collect(),
+            active,
             grand_master: self.grand_master,
             blackout: self.blackout,
             operating: self.operating,
@@ -1439,6 +1456,16 @@ impl Playback {
         }
     }
 
+    fn move_to(&mut self, id: FunctionId, to: StepTarget) {
+        self.go_to_step(id, StepRequest { to, level: 1.0, instant: false, begun_ms: None });
+    }
+
+    fn move_running(&mut self, id: FunctionId, to: StepTarget) {
+        if self.runner.is_running(id) && self.steps(id).is_some() {
+            self.move_to(id, to);
+        }
+    }
+
     pub fn act(&mut self, action: LiveAction) {
         match action {
             LiveAction::Start(id) => {
@@ -1456,6 +1483,14 @@ impl Playback {
                     self.runner.start_at(id, start_ms);
                 }
             }
+            LiveAction::StartAt(id, step) => {
+                if self.steps(id).is_some_and(|(count, _)| (step as usize) < count) {
+                    self.move_to(id, StepTarget::Exactly(step as usize));
+                    self.runner.start(id);
+                }
+            }
+            LiveAction::NextStep(id) => self.move_running(id, StepTarget::Next),
+            LiveAction::PreviousStep(id) => self.move_running(id, StepTarget::Previous),
             LiveAction::Stop(id) => self.runner.stop(id),
             LiveAction::Pause(id, on) => self.pause(id, on),
             LiveAction::Level(id, level) => {
