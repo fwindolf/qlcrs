@@ -118,23 +118,6 @@ fn row(id: FunctionId) -> (&'static str, usize) {
     ("function", id.0 as usize)
 }
 
-fn press(screen: &Screen, key: &str, cx: &mut TestAppContext) {
-    let main = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.press(&key.replace("main", main), cx);
-    })
-    .unwrap();
-}
-
-fn write(screen: &Screen, text: &str, cx: &mut TestAppContext) {
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.input(text, cx);
-    })
-    .unwrap();
-}
-
 fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
@@ -272,9 +255,9 @@ fn undo_redo() {
             session.edit("Remove".into(), commands, cx);
         });
         screen.wait(cx, |session| !is_there(session));
-        press(screen, "main-z", cx);
+        screen.press(&["main-z"], cx);
         screen.wait(cx, is_there);
-        press(screen, "main-shift-z", cx);
+        screen.press(&["main-shift-z"], cx);
         screen.wait(cx, |session| !is_there(session));
     });
 }
@@ -289,7 +272,7 @@ fn stop_all() {
         screen.click("stop-all", cx);
         screen.wait(cx, |session| session.now().live.active.is_empty());
         start(cx);
-        press(screen, "main-shift-escape", cx);
+        screen.press(&["main-shift-escape"], cx);
         screen.wait(cx, |session| session.now().live.active.is_empty());
     });
 }
@@ -360,7 +343,7 @@ fn save_project_as() {
         // Now it is a file of its own, which is replaced without a question.
         apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
         screen.wait(cx, |session| session.has_unsaved());
-        press(screen, "main-s", cx);
+        screen.press(&["main-s"], cx);
         screen.wait(cx, |session| !session.has_unsaved());
         assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
         std::fs::remove_dir_all(folder).unwrap();
@@ -396,7 +379,7 @@ fn ask_before_losing_changes() {
 
 fn operate_mode() {
     in_window("story-operate", |screen, cx| {
-        press(screen, "main-f12", cx);
+        screen.press(&["main-f12"], cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click("mode", cx);
         screen.wait(cx, |session| !session.now().live.operating);
@@ -435,7 +418,7 @@ fn stop_all_fading() {
         screen.wait(cx, |session| session.is_active(LOOP));
         screen.click("stop-fading", cx);
         for key in ["down", "enter"] {
-            press(screen, key, cx);
+            screen.press(&[key], cx);
         }
         screen.wait(cx, |session| session.now().live.active.is_empty());
     });
@@ -478,8 +461,8 @@ fn new_function() {
         let before = screen.session.read_with(cx, |session, _| scenes(session));
         screen.click("new-scene", cx);
         screen.wait(cx, |session| scenes(session) == before + 1);
-        assert!(is_there(screen, "function-name", cx));
-        press(screen, "main-1", cx);
+        assert!(is_there(screen, "name", cx));
+        screen.press(&["main-1"], cx);
         screen.wait(cx, |session| scenes(session) == before + 2);
     });
 }
@@ -500,19 +483,19 @@ fn edit_function_from_list() {
 fn rename_function() {
     in_window("story-rename", |screen, cx| {
         screen.click(row(LOOP), cx);
-        press(screen, "f2", cx);
-        press(screen, "main-a", cx);
-        write(screen, "Circle", cx);
-        press(screen, "enter", cx);
+        screen.press(&["f2"], cx);
+        screen.press(&["main-a"], cx);
+        screen.write("Circle", cx);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Circle");
     });
 }
 
 fn scene_name() {
     in_editor("story-scene-name", |screen, cx| {
-        screen.click("function-name", cx);
-        press(screen, "main-a", cx);
-        write(screen, "Mixed", cx);
+        screen.click("name", cx);
+        screen.press(&["main-a"], cx);
+        screen.write("Mixed", cx);
         // Leaving the field is enough.
         screen.click("search", cx);
         screen.wait(cx, |session| session.now().show.functions[&PALETTES].name == "Mixed");
@@ -522,7 +505,7 @@ fn scene_name() {
 fn clone_functions() {
     in_window("story-clone", |screen, cx| {
         screen.click(row(PALETTES), cx);
-        press(screen, "main-c", cx);
+        screen.press(&["main-c"], cx);
         screen.wait(cx, |session| {
             let functions = &session.now().show.functions;
             let copy = functions.values().find(|function| function.name == "Palettes (Copy)");
@@ -542,7 +525,7 @@ fn select_several_functions() {
             window.click_with_modifiers(row(LOOP), CTRL, cx);
         })
         .unwrap();
-        press(screen, "delete", cx);
+        screen.press(&["delete"], cx);
         screen.wait(cx, |session| {
             let functions = &session.now().show.functions;
             [BLANK, PALETTES, LOOP].iter().all(|id| !functions.contains_key(id))
@@ -554,13 +537,13 @@ fn delete_functions() {
     in_window("story-delete", |screen, cx| {
         add_collection(screen, cx);
         screen.click(row(LOOP), cx);
-        press(screen, "delete", cx);
+        screen.press(&["delete"], cx);
         screen.wait(cx, |session| {
             let functions = &session.now().show.functions;
             // The collection had it as a member.
             !functions.contains_key(&LOOP) && functions.contains_key(&COLLECTION)
         });
-        press(screen, "main-z", cx);
+        screen.press(&["main-z"], cx);
         screen.wait(cx, |session| session.now().show.functions.contains_key(&LOOP));
     });
 }
@@ -582,7 +565,7 @@ fn scene_add_fixtures() {
         view(screen, 0, cx);
         screen.click("add-fixtures", cx);
         screen.click(SharedString::from("#0"), cx);
-        press(screen, "enter", cx);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| {
             let scene = session.now().show.functions[&BLANK].scene().unwrap();
             scene.values.contains_key(&FRONT)
@@ -668,7 +651,7 @@ fn scene_fader() {
         .unwrap();
         // Half of the track is a bit more than half of the values, because of the cap.
         screen.wait(cx, |session| value(session, (FRONT, 1)).is_some_and(|value| value > 120));
-        press(screen, "main-z", cx);
+        screen.press(&["main-z"], cx);
         screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(9));
     });
 }
@@ -676,12 +659,12 @@ fn scene_fader() {
 fn scene_type_value() {
     in_editor("story-type", |screen, cx| {
         click_with(screen, channel("value", (FRONT, 1)), Modifiers::none(), cx);
-        write(screen, "200", cx);
-        press(screen, "tab", cx);
-        write(screen, "30", cx);
-        press(screen, "shift-tab", cx);
-        write(screen, "201", cx);
-        press(screen, "enter", cx);
+        screen.write("200", cx);
+        screen.press(&["tab"], cx);
+        screen.write("30", cx);
+        screen.press(&["shift-tab"], cx);
+        screen.write("201", cx);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| {
             value(session, (FRONT, 1)) == Some(201) && value(session, (FRONT, 2)) == Some(30)
         });
@@ -732,8 +715,8 @@ fn scene_several_fixtures() {
         })
         .unwrap();
         click_with(screen, channel("value", (FRONT, 3)), Modifiers::none(), cx);
-        write(screen, "77", cx);
-        press(screen, "enter", cx);
+        screen.write("77", cx);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| {
             [FRONT, TWIN].iter().all(|&id| value(session, (id, 3)) == Some(77))
         });
@@ -804,8 +787,8 @@ fn live_edit_scene_blind() {
 
 fn type_value(screen: &Screen, at: (FixtureId, u16), text: &str, cx: &mut TestAppContext) {
     click_with(screen, channel("value", at), Modifiers::none(), cx);
-    write(screen, text, cx);
-    press(screen, "enter", cx);
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
 }
 
 fn clone_sequence() {
@@ -826,7 +809,7 @@ fn clone_sequence() {
 fn delete_sequence_with_scene() {
     in_window("story-delete-sequence", |screen, cx| {
         screen.click(row(SEQUENCE), cx);
-        press(screen, "delete", cx);
+        screen.press(&["delete"], cx);
         screen.wait(cx, |session| {
             let functions = &session.now().show.functions;
             !functions.contains_key(&SEQUENCE) && !functions.contains_key(&BOUND)

@@ -1,5 +1,9 @@
 //! Sets which channels of its fixtures a scene controls, and to which value.
 
+mod channels;
+#[cfg(test)]
+mod tests;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -20,18 +24,31 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Show, Values};
 
-use crate::channels::{self, Aspect, Channel, Copied, Mark, Ticked};
-use crate::fixture_picker::pick_fixtures;
+use self::channels::{Aspect, Channel, Copied, Mark, Ticked};
 use crate::icons::QlcIcon;
-use crate::name_field::NameField;
-use crate::parts::{address_of, count, divider, empty, focus_ring, number, switch, tool, toolbar};
 use crate::session::Session;
+use crate::shared::fixture_picker::pick_fixtures;
+use crate::shared::name_field::{NameField, Named};
+use crate::shared::parts::{
+    address_of, count, divider, empty, focus_ring, number, switch, tool, toolbar,
+};
 use crate::theme::{colours, sizes};
 
 actions!(scene_editor, [NextValue, PreviousValue, CancelValue]);
 
 /// Where the keys work while a value is typed.
-pub const VALUE: &str = "ChannelValue";
+const VALUE: &str = "ChannelValue";
+
+pub fn bindings() -> [KeyBinding; 3] {
+    // The kit takes Tab for the next control. This is the same place, and what comes later wins.
+    let place = format!("{VALUE} > Input");
+    let place = Some(place.as_str());
+    [
+        KeyBinding::new("tab", NextValue, place),
+        KeyBinding::new("shift-tab", PreviousValue, place),
+        KeyBinding::new("escape", CancelValue, place),
+    ]
+}
 
 // In rems, so that everything grows with the text.
 const COLUMN: f32 = 3.25;
@@ -117,7 +134,9 @@ impl SceneEditor {
         })
         .detach();
         let operating = session.read(cx).now().live.operating;
-        let name = cx.new(|cx| NameField::new(session.clone(), scene, "Scene name", window, cx));
+        let name = cx.new(|cx| {
+            NameField::new(session.clone(), Named::Function(scene), "Scene name", window, cx)
+        });
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {

@@ -1,6 +1,10 @@
 //! The window, arranged as QLC+ 4: what affects the whole show on top, the areas as tabs at the
 //! bottom.
 
+mod saving;
+#[cfg(test)]
+mod tests;
+
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
@@ -16,15 +20,15 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
+use self::saving::{ask_to_save, may_close, save};
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewScene};
 use crate::icons::QlcIcon;
-use crate::parts::{divider, empty, focus_ring, number, tool};
-use crate::saving::{ask_to_save, may_close, save};
 use crate::session::{Losses, Session, Status};
+use crate::shared::parts::{divider, empty, focus_ring, number, tool};
 use crate::theme::{colours, sizes};
-use crate::{launch, theme};
+use crate::{launch, main_key, theme};
 
 actions!(
     qlcrs,
@@ -40,6 +44,22 @@ actions!(
         Quit
     ]
 );
+
+/// The shortcuts that work on every page.
+pub fn bindings() -> Vec<KeyBinding> {
+    let everywhere = Some("QLCrs");
+    vec![
+        KeyBinding::new(main_key!("o"), OpenProject, None),
+        KeyBinding::new(main_key!("s"), SaveProject, everywhere),
+        KeyBinding::new(main_key!("shift-s"), SaveProjectAs, everywhere),
+        KeyBinding::new(main_key!("z"), Undo, everywhere),
+        KeyBinding::new(main_key!("shift-z"), Redo, everywhere),
+        KeyBinding::new(main_key!("f12"), SwitchMode, everywhere),
+        KeyBinding::new(main_key!("f11"), SwitchFullScreen, everywhere),
+        KeyBinding::new(main_key!("shift-escape"), StopAll, everywhere),
+        KeyBinding::new(main_key!("q"), Quit, None),
+    ]
+}
 
 /// Below this width, the top bar has no room for the words "Grand master".
 const ROOMY: Pixels = px(1040.0);

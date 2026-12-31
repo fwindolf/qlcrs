@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use qlcrs_core::{Command, Function, FunctionId, FunctionKind, Scene, Show};
 
-use crate::function_tree::name_of;
+use crate::shared::function_tree::name_of;
 
 /// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
 /// the hidden scene of a sequence goes with the last sequence that uses it.

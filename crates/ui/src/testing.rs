@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
-use qlcrs_core::Show;
+use qlcrs_core::{LiveAction, Show};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
@@ -73,5 +73,32 @@ impl Screen {
             window.click(id, cx);
         })
         .unwrap();
+    }
+
+    /// Presses keys such as `main-c`, where `main` is Command on a Mac and Ctrl elsewhere.
+    pub fn press(&self, keys: &[&str], cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            for key in keys {
+                window.render_frame(cx);
+                let main = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+                window.press(&key.replace("main", main), cx);
+            }
+        })
+        .unwrap();
+    }
+
+    pub fn write(&self, text: &str, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(text, cx);
+        })
+        .unwrap();
+    }
+
+    /// Waits until the engine has done everything that was asked before.
+    pub fn settle(&self, cx: &mut TestAppContext) {
+        let on = self.session.read_with(cx, |session, _| session.now().live.blackout);
+        self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(!on), cx));
+        self.wait(cx, |session| session.now().live.blackout != on);
     }
 }

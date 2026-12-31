@@ -6,11 +6,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, LiveAction, Show};
 
-use crate::function_tree::{kind_of, name_of};
 use crate::icons::QlcIcon;
-use crate::name_field::NameField;
-use crate::parts::{count, number, tool, toolbar};
 use crate::session::Session;
+use crate::shared::function_tree::{kind_of, name_of};
+use crate::shared::name_field::{NameField, Named};
+use crate::shared::parts::{count, number, tool, toolbar};
 use crate::theme::{colours, sizes};
 
 pub struct Player {
@@ -41,7 +41,8 @@ impl Player {
         let kind =
             show.functions.get(&id).map_or("Function", |function| kind_of(&function.kind).name);
         let label = format!("{kind} name");
-        let name = cx.new(|cx| NameField::new(session.clone(), id, label, window, cx));
+        let name =
+            cx.new(|cx| NameField::new(session.clone(), Named::Function(id), label, window, cx));
         cx.on_release(|this, cx| {
             if this.test != Test::No {
                 this.session.update(cx, |session, cx| {

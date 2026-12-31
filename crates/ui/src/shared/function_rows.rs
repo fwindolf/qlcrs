@@ -1,0 +1,147 @@
+//! The rows of a tree of functions, wherever one is shown.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use gpui_kit::component::h_flex;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEntry, TreeItem};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{FunctionId, Show};
+
+use crate::icons::QlcIcon;
+use crate::session::Session;
+use crate::shared::function_tree::{Folder, kind_of, name_of};
+use crate::shared::look::{Light, Look, colours_of};
+use crate::shared::parts::number;
+use crate::shared::tree::{folder_sign, id_of, item_of};
+use crate::theme::{colours, sizes};
+
+const INDENT: f32 = 1.25;
+
+#[derive(Default)]
+pub struct FunctionRows {
+    /// What the rows were made from.
+    pub show: Arc<Show>,
+    /// The types and folders that are listed, by the ID of their row.
+    pub folders: BTreeMap<SharedString, FolderRow>,
+    colours: BTreeMap<FunctionId, Vec<Light>>,
+}
+
+pub struct FolderRow {
+    icon: QlcIcon,
+    pub all: Vec<FunctionId>,
+}
+
+/// Nothing for a folder.
+pub fn function_of(item: &str) -> Option<FunctionId> {
+    id_of(item).map(FunctionId)
+}
+
+impl FunctionRows {
+    /// Without any folder yet.
+    pub fn new(show: Arc<Show>) -> Self {
+        let looks = (show.fixtures.iter())
+            .map(|(&id, fixture)| (id, Look::new(&show, fixture)))
+            .collect::<BTreeMap<_, _>>();
+        let colours =
+            show.functions.keys().map(|&id| (id, colours_of(&show, &looks, id))).collect();
+        Self { show, folders: BTreeMap::new(), colours }
+    }
+
+    /// Lists these types and nothing else from now on.
+    pub fn list(&mut self, kinds: &[Folder], is_open: impl Fn(&str) -> bool) -> Vec<TreeItem> {
+        self.folders.clear();
+        kinds.iter().map(|kind| self.item(kind, None, &is_open)).collect()
+    }
+
+    fn item(
+        &mut self,
+        folder: &Folder,
+        icon: Option<QlcIcon>,
+        is_open: &impl Fn(&str) -> bool,
+    ) -> TreeItem {
+        let all = folder.all();
+        let first = all.first().and_then(|id| self.show.functions.get(id));
+        let icon = icon
+            .or_else(|| first.map(|function| kind_of(&function.kind).icon))
+            .unwrap_or(QlcIcon::Folder);
+        let path = SharedString::from(folder.path.clone());
+        self.folders.insert(path.clone(), FolderRow { icon, all });
+        let inner = folder.folders.iter();
+        let folders: Vec<_> =
+            inner.map(|folder| self.item(folder, Some(QlcIcon::Folder), is_open)).collect();
+        let functions = folder.functions.iter().filter_map(|&id| {
+            Some(TreeItem::new(item_of(id.0), name_of(id, self.show.functions.get(&id)?)))
+        });
+        TreeItem::new(path.clone(), folder.name.clone())
+            .expanded(is_open(&path))
+            .children(folders)
+            .children(functions)
+    }
+
+    pub fn row(&self, entry: &TreeEntry, session: &Session, cx: &App) -> AnyElement {
+        let colours = colours(cx);
+        let item = entry.item();
+        let runs = QlcIcon::Play.image().size_4();
+        let label = item.label.clone();
+        let line = |id: ElementId| {
+            h_flex()
+                .id(id)
+                .test_support()
+                .w_full()
+                .gap_2()
+                .pl(rems(INDENT * entry.depth() as f32))
+                .tooltip({
+                    let label = label.clone();
+                    move |window, cx| Tooltip::new(label.clone()).build(window, cx)
+                })
+        };
+        let name = div().min_w_0().truncate().child(item.label.clone());
+        if let Some(folder) = self.folders.get(&item.id) {
+            let runs_inside =
+                !entry.is_expanded() && folder.all.iter().any(|&id| session.is_active(id));
+            return line(item.id.clone().into())
+                .child(folder_sign(entry, cx))
+                .child(folder.icon.image())
+                .child(name)
+                .child(number(folder.all.len().to_string()).text_xs().text_color(colours.ink_muted))
+                .when(runs_inside, |row| row.child(runs))
+                .into_any_element();
+        }
+        let id = function_of(&item.id).unwrap_or(FunctionId(u32::MAX));
+        let active = session.is_active(id);
+        let shown = self.colours.get(&id).map_or(&[][..], Vec::as_slice);
+        let icon = self.show.functions.get(&id).map(|function| kind_of(&function.kind).icon);
+        line(("function", id.0 as usize).into())
+            .aria_label(item.label.clone())
+            .role(Role::Group)
+            .aria_toggled(if active { Toggled::True } else { Toggled::False })
+            // In line with the icons of the folders beside it.
+            .child(div().size_3p5().flex_shrink_0())
+            .children(icon.map(QlcIcon::image))
+            .when(!shown.is_empty(), |row| {
+                row.child(
+                    h_flex()
+                        .w_6()
+                        .h_4()
+                        .flex_shrink_0()
+                        .items_stretch()
+                        .overflow_hidden()
+                        .rounded(sizes().radius_sm)
+                        .border_1()
+                        .border_color(colours.edge)
+                        .children(
+                            shown
+                                .iter()
+                                .map(|&[r, g, b]| div().flex_1().bg(Rgba { r, g, b, a: 1.0 })),
+                        ),
+                )
+            })
+            .child(name)
+            .when(self.show.startup == Some(id), |row| row.child(QlcIcon::Startup.image().size_4()))
+            .when(active, |row| row.child(runs))
+            .into_any_element()
+    }
+}

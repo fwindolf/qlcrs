@@ -7,8 +7,8 @@ use gpui_kit::*;
 use qlcrs_api::{AdapterState, Connection, ConnectionState, Request, Snapshot};
 use qlcrs_core::Patch;
 
-use crate::parts::{empty, panel, title, universe_name};
 use crate::session::Session;
+use crate::shared::parts::{empty, panel, title, universe_name};
 use crate::theme::{colours, sizes};
 
 pub struct Devices {

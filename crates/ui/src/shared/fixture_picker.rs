@@ -1,20 +1,18 @@
 //! The window that chooses fixtures, by universe.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Show};
 
 use crate::icons::QlcIcon;
-use crate::parts::{address_of, empty, number, tree_row, universe_name};
+use crate::shared::dialog::ask;
+use crate::shared::parts::{address_of, empty, number, universe_name};
+use crate::shared::tree::{folder_sign, id_of, item_of, search_field, tree_row};
 use crate::theme::colours;
 
 pub struct FixturePicker {
@@ -28,12 +26,8 @@ pub struct FixturePicker {
     hidden: BTreeSet<FixtureId>,
 }
 
-fn item_of(id: FixtureId) -> SharedString {
-    format!("#{}", id.0).into()
-}
-
 fn fixture_of(item: &str) -> Option<FixtureId> {
-    item.strip_prefix('#')?.parse().ok().map(FixtureId)
+    id_of(item).map(FixtureId)
 }
 
 impl FixturePicker {
@@ -75,7 +69,7 @@ impl FixturePicker {
                 fixtures.sort_by_key(|(address, id, _)| (*address, *id));
                 let fixtures = fixtures
                     .into_iter()
-                    .map(|(_, id, fixture)| TreeItem::new(item_of(id), fixture.name.clone()));
+                    .map(|(_, id, fixture)| TreeItem::new(item_of(id.0), fixture.name.clone()));
                 TreeItem::new(format!("universe {universe}"), universe_name(&self.show, universe))
                     .expanded(true)
                     .children(fixtures)
@@ -118,10 +112,6 @@ impl Render for FixturePicker {
             let colours = colours(cx);
             let fixture = fixture_of(&entry.item().id);
             let address = fixture.and_then(|id| show.fixtures.get(&id)).map(address_of);
-            let sign = match entry.is_expanded() {
-                true => IconName::ChevronDown,
-                false => IconName::ChevronRight,
-            };
             let line = h_flex()
                 .id(entry.item().id.clone())
                 .test_support()
@@ -129,7 +119,7 @@ impl Render for FixturePicker {
                 .gap_2()
                 .child(match fixture {
                     Some(_) => QlcIcon::Fixture.image().ml_5().into_any_element(),
-                    None => Icon::new(sign).small().into_any_element(),
+                    None => folder_sign(entry, cx).into_any_element(),
                 })
                 .child(div().flex_1().min_w_0().truncate().child(entry.item().label.clone()))
                 .children(
@@ -137,18 +127,10 @@ impl Render for FixturePicker {
                 );
             tree_row(row).child(line)
         });
-        v_flex()
-            .h_96()
-            .gap_2()
-            .child(
-                Input::new(&self.search)
-                    .prefix(Icon::new(IconName::Search).small())
-                    .cleanable(true),
-            )
-            .child(match self.is_empty {
-                true => empty("No fixtures", None, cx).into_any_element(),
-                false => div().flex_1().min_h_0().child(list).into_any_element(),
-            })
+        v_flex().h_96().gap_2().child(search_field(&self.search)).child(match self.is_empty {
+            true => empty("No fixtures", None, cx).into_any_element(),
+            false => div().flex_1().min_h_0().child(list).into_any_element(),
+        })
     }
 }
 
@@ -161,28 +143,14 @@ pub fn pick_fixtures(
     then: impl Fn(Vec<FixtureId>, &mut App) + 'static,
 ) {
     let picker = cx.new(|cx| FixturePicker::new(show, without, window, cx));
-    let then = Rc::new(then);
     let shown = picker.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let (picker, then) = (shown.clone(), then.clone());
-        let take = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let chosen = picker.read(cx).chosen(cx);
-            let any = !chosen.is_empty();
-            if any {
-                then(chosen, cx);
-            }
-            any
-        };
-        let footer = DialogFooter::new()
-            .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))
-            .child(
-                div().child(DialogAction::new().child(Button::new("add").primary().label("Add"))),
-            );
-        dialog
-            .title("Add fixtures")
-            .child(shown.clone())
-            .button_props(DialogButtonProps::default().on_ok(take))
-            .footer(footer)
+    ask("Add fixtures", picker.clone(), "Add", window, cx, move |_, cx| {
+        let chosen = shown.read(cx).chosen(cx);
+        let any = !chosen.is_empty();
+        if any {
+            then(chosen, cx);
+        }
+        any
     });
     picker.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));
 }

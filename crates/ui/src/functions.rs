@@ -1,46 +1,58 @@
 //! The functions as a tree by type and folder. The one that is selected opens in its editor: a
 //! scene below the tree and everything else beside it, as in QLC+.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+mod editor;
+mod edits;
+mod player;
+mod scene;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{Icon, SelectionChange, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
+use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FunctionId, FunctionKind, Show};
+use qlcrs_core::{Command, FunctionId};
 
-use crate::edits;
-use crate::function_tree::{Folder, functions_by_type, kind_of, name_of};
+use self::editor::Editor;
 use crate::icons::QlcIcon;
-use crate::look::{Light, Look, colours_of};
-use crate::name_field::NameField;
-use crate::parts::{count, divider, empty, number, switch, tool, toolbar, tree_row};
-use crate::player::Player;
-use crate::scene_editor::SceneEditor;
+use crate::main_key;
 use crate::session::Session;
-use crate::theme::{colours, sizes};
+use crate::shared::function_rows::{FunctionRows, function_of};
+use crate::shared::function_tree::{functions_by_type, name_of};
+use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
+use crate::shared::tree::{item_of, search_field, tree_row};
+use crate::theme::colours;
 
 actions!(functions, [NewScene, CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection]);
 
 /// Where the shortcuts for the selected functions work.
-pub const LIST: &str = "FunctionList";
+const LIST: &str = "FunctionList";
 
-const INDENT: f32 = 1.25;
+/// The shortcuts of this page.
+pub fn bindings() -> Vec<KeyBinding> {
+    let list = Some(LIST);
+    let mut keys = vec![
+        KeyBinding::new(main_key!("1"), NewScene, Some("QLCrs")),
+        KeyBinding::new(main_key!("c"), CloneFunctions, list),
+        KeyBinding::new("delete", DeleteFunctions, list),
+        KeyBinding::new("f2", RenameFunction, list),
+        KeyBinding::new("escape", ClearSelection, list),
+    ];
+    keys.extend(scene::bindings());
+    keys
+}
 
 pub struct Functions {
     session: Entity<Session>,
     search: Entity<InputState>,
-    /// What the tree and the colours were made from.
-    show: Arc<Show>,
-    folders: Rc<BTreeMap<SharedString, FolderRow>>,
-    colours: BTreeMap<FunctionId, Vec<Light>>,
+    rows: FunctionRows,
     tree: Entity<TreeState>,
     /// The folders the user opened. A search opens the others only as long as it lasts.
     open: BTreeSet<SharedString>,
@@ -58,34 +70,6 @@ pub struct Functions {
     reveal: bool,
 }
 
-#[derive(PartialEq)]
-struct FolderRow {
-    icon: QlcIcon,
-    all: Vec<FunctionId>,
-}
-
-enum Editor {
-    Scene(Entity<SceneEditor>),
-    Other(Entity<Player>),
-}
-
-impl Editor {
-    fn name(&self, cx: &App) -> Entity<NameField> {
-        match self {
-            Self::Scene(editor) => editor.read(cx).name.clone(),
-            Self::Other(player) => player.read(cx).name.clone(),
-        }
-    }
-}
-
-fn item_of(id: FunctionId) -> SharedString {
-    format!("#{}", id.0).into()
-}
-
-fn function_of(item: &str) -> Option<FunctionId> {
-    item.strip_prefix('#')?.parse().ok().map(FunctionId)
-}
-
 impl Functions {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search functions"));
@@ -96,7 +80,7 @@ impl Functions {
         })
         .detach();
         cx.observe_in(&session, window, |this, session, window, cx| {
-            if !Arc::ptr_eq(&this.show, &session.read(cx).now().show) {
+            if !Arc::ptr_eq(&this.rows.show, &session.read(cx).now().show) {
                 this.load(window, cx);
             }
             cx.notify();
@@ -120,9 +104,7 @@ impl Functions {
         let mut this = Self {
             session,
             search,
-            show: Arc::default(),
-            folders: Rc::default(),
-            colours: BTreeMap::new(),
+            rows: FunctionRows::default(),
             tree,
             open: BTreeSet::new(),
             selected: BTreeSet::new(),
@@ -145,30 +127,25 @@ impl Functions {
             self.selected.clear();
             self.awaited.clear();
             self.open.clear();
-            self.folders = Rc::default();
+            self.rows = FunctionRows::default();
             self.editor = None;
         }
-        self.show = session.now().show.clone();
-        let show = &self.show.clone();
-        let looks = (show.fixtures.iter())
-            .map(|(&id, fixture)| (id, Look::new(show, fixture)))
-            .collect::<BTreeMap<_, _>>();
-        self.colours =
-            show.functions.keys().map(|&id| (id, colours_of(show, &looks, id))).collect();
+        // Which types were there before.
+        let known =
+            std::mem::replace(&mut self.rows, FunctionRows::new(session.now().show.clone()));
+        let show = self.rows.show.clone();
         self.selected.retain(|id| show.functions.contains_key(id));
         let fits = |(id, editor): &(FunctionId, Editor)| {
-            show.functions.get(id).is_some_and(|function| {
-                function.scene().is_some() == matches!(editor, Editor::Scene(_))
-            })
+            show.functions.get(id).is_some_and(|function| editor.fits(function))
         };
         if !self.editor.as_ref().is_some_and(fits) {
             self.editor = None;
             self.open_editor(window, cx);
         }
         // A type starts open.
-        let known = &self.folders;
-        let new = functions_by_type(show, "").into_iter().map(|kind| SharedString::from(kind.path));
-        self.open.extend(new.filter(|path| !known.contains_key(path)));
+        let new =
+            functions_by_type(&show, "").into_iter().map(|kind| SharedString::from(kind.path));
+        self.open.extend(new.filter(|path| !known.folders.contains_key(path)));
         if self.awaited.iter().any(|id| show.functions.contains_key(id)) {
             self.selected = std::mem::take(&mut self.awaited);
             self.open_editor(window, cx);
@@ -180,13 +157,11 @@ impl Functions {
     fn list(&mut self, cx: &mut Context<Self>) {
         let search = self.search.read(cx).value();
         let searching = !search.trim().is_empty();
-        let kinds = functions_by_type(&self.show, &search);
-        let mut folders = BTreeMap::new();
-        let items: Vec<_> =
-            kinds.iter().map(|kind| self.item(kind, None, searching, &mut folders)).collect();
-        self.folders = Rc::new(folders);
+        let kinds = functions_by_type(&self.rows.show, &search);
+        let open = &self.open;
+        let items = self.rows.list(&kinds, |path| searching || open.contains(path));
         let selected = &self.selected;
-        let folders = self.folders.clone();
+        let folders = &self.rows.folders;
         let rows = self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             let rows: Vec<_> = (0..)
@@ -211,34 +186,6 @@ impl Functions {
         cx.notify();
     }
 
-    fn item(
-        &self,
-        folder: &Folder,
-        icon: Option<QlcIcon>,
-        searching: bool,
-        rows: &mut BTreeMap<SharedString, FolderRow>,
-    ) -> TreeItem {
-        let all = folder.all();
-        let first = all.first().and_then(|id| self.show.functions.get(id));
-        let own_icon = icon
-            .or_else(|| first.map(|function| kind_of(&function.kind).icon))
-            .unwrap_or(QlcIcon::Folder);
-        let path = SharedString::from(folder.path.clone());
-        rows.insert(path.clone(), FolderRow { icon: own_icon, all });
-        let folders = folder
-            .folders
-            .iter()
-            .map(|folder| self.item(folder, Some(QlcIcon::Folder), searching, rows));
-        let folders: Vec<_> = folders.collect();
-        let functions = folder.functions.iter().filter_map(|&id| {
-            Some(TreeItem::new(item_of(id), name_of(id, self.show.functions.get(&id)?)))
-        });
-        TreeItem::new(path.clone(), folder.name.clone())
-            .expanded(searching || self.open.contains(&path))
-            .children(folders)
-            .children(functions)
-    }
-
     /// Follows the selection of the tree. One folder alone selects no function. With other rows,
     /// a closed folder stands for its content, because Delete takes what is marked.
     fn select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,7 +196,7 @@ impl Functions {
         }
         let several = rows.len() > 1;
         let functions = rows.iter().filter_map(|&row| tree.entry(row)).flat_map(|entry| {
-            match (function_of(&entry.item().id), self.folders.get(&entry.item().id)) {
+            match (function_of(&entry.item().id), self.rows.folders.get(&entry.item().id)) {
                 (Some(id), _) => vec![id],
                 (None, Some(folder)) if several && !entry.is_expanded() => folder.all.clone(),
                 _ => Vec::new(),
@@ -270,7 +217,7 @@ impl Functions {
     /// What commands are for: the selected functions that the search does not hide.
     fn targets(&self) -> BTreeSet<FunctionId> {
         let listed: BTreeSet<_> =
-            self.folders.values().flat_map(|folder| folder.all.iter().copied()).collect();
+            self.rows.folders.values().flat_map(|folder| folder.all.iter().copied()).collect();
         self.selected.intersection(&listed).copied().collect()
     }
 
@@ -281,28 +228,22 @@ impl Functions {
 
     /// Ends what the editor shows on stage without a function.
     pub fn go_blind(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, Editor::Scene(editor))) = &self.editor {
-            editor.update(cx, |editor, cx| editor.go_blind(cx));
+        if let Some((_, editor)) = &self.editor {
+            editor.go_blind(cx);
         }
     }
 
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
-        match &self.editor {
-            Some((_, Editor::Scene(editor))) => {
-                editor.update(cx, |editor, cx| editor.finish_typing(cx));
-            }
-            Some((_, Editor::Other(player))) => {
-                player.read(cx).name.clone().update(cx, |name, cx| name.finish(cx));
-            }
-            None => {}
+        if let Some((_, editor)) = &self.editor {
+            editor.finish_typing(cx);
         }
     }
 
     /// The scene in the editor is only on stage as long as somebody sees the editor.
     pub fn show_on_stage(&mut self, is_shown: bool, cx: &mut Context<Self>) {
         self.is_shown = is_shown;
-        if let Some((_, Editor::Scene(editor))) = &self.editor {
-            editor.update(cx, |editor, cx| editor.show_on_stage(is_shown, cx));
+        if let Some((_, editor)) = &self.editor {
+            editor.show_on_stage(is_shown, cx);
         }
     }
 
@@ -316,18 +257,10 @@ impl Functions {
         }
         self.finish_typing(cx);
         self.reveal = one.is_some();
-        let function = one.and_then(|id| Some((id, self.show.functions.get(&id)?)));
-        let session = self.session.clone();
-        self.editor = function.map(|(id, function)| {
-            let editor = match function.kind {
-                FunctionKind::Scene(_) => {
-                    let is_shown = self.is_shown;
-                    Editor::Scene(cx.new(|cx| SceneEditor::new(session, id, is_shown, window, cx)))
-                }
-                _ => Editor::Other(cx.new(|cx| Player::new(session, id, window, cx))),
-            };
-            (id, editor)
-        });
+        let function = one.and_then(|id| Some((id, self.rows.show.functions.get(&id)?)));
+        let (session, is_shown) = (self.session.clone(), self.is_shown);
+        self.editor = function
+            .map(|(id, function)| (id, Editor::open(session, id, function, is_shown, window, cx)));
     }
 
     /// Where the keyboard is when the page opens.
@@ -342,7 +275,7 @@ impl Functions {
     /// Such as `Delete Warm` or `Delete 3 functions`.
     fn label(&self, what: &str, ids: &BTreeSet<FunctionId>) -> String {
         let one = ids.first().filter(|_| ids.len() == 1);
-        match one.and_then(|id| Some((id, self.show.functions.get(id)?))) {
+        match one.and_then(|id| Some((id, self.rows.show.functions.get(id)?))) {
             Some((&id, function)) => format!("{what} {}", name_of(id, function)),
             None => format!("{what} {}", count(ids.len(), "function")),
         }
@@ -356,19 +289,19 @@ impl Functions {
         }
         // Beside what is selected. The first part of a path is the type.
         let tree = self.tree.read(cx);
-        let beside = self.selected.first().and_then(|id| self.show.functions.get(id));
+        let beside = self.selected.first().and_then(|id| self.rows.show.functions.get(id));
         let folder = match tree.selected_item().filter(|item| function_of(&item.id).is_none()) {
             Some(folder) => folder.id.split_once('/').map_or("", |(_, folder)| folder).to_owned(),
             None => beside.map_or(String::new(), |function| function.folder.clone()),
         };
-        let (command, id) = edits::new_scene(&self.show, folder);
+        let (command, id) = edits::new_scene(&self.rows.show, folder);
         self.awaited = BTreeSet::from([id]);
         self.edit("Add scene".into(), vec![command], cx);
     }
 
     fn clone_selected(&mut self, cx: &mut Context<Self>) {
         let targets = self.targets();
-        let (commands, copies) = edits::clone(&self.show, &targets);
+        let (commands, copies) = edits::clone(&self.rows.show, &targets);
         if !copies.is_empty() {
             self.awaited = copies.into_iter().collect();
             self.edit(self.label("Clone", &targets), commands, cx);
@@ -380,8 +313,8 @@ impl Functions {
         if !self.can_delete(cx) {
             return;
         }
-        if let Some((scene, user)) = edits::needed_by_sequence(&self.show, &targets) {
-            let name = |id| name_of(id, &self.show.functions[&id]);
+        if let Some((scene, user)) = edits::needed_by_sequence(&self.rows.show, &targets) {
+            let name = |id| name_of(id, &self.rows.show.functions[&id]);
             let why = format!(
                 "\u{201c}{}\u{201d} cannot be deleted, because the sequence \u{201c}{}\u{201d} uses it.",
                 name(scene),
@@ -389,7 +322,7 @@ impl Functions {
             );
             self.session.update(cx, |session, cx| session.tell(why, cx));
         } else {
-            self.edit(self.label("Delete", &targets), edits::delete(&self.show, &targets), cx);
+            self.edit(self.label("Delete", &targets), edits::delete(&self.rows.show, &targets), cx);
         }
     }
 
@@ -401,7 +334,7 @@ impl Functions {
 
     /// The function that starts with the show. Choosing it again takes it back.
     fn switch_startup(&mut self, id: FunctionId, cx: &mut Context<Self>) {
-        let (label, startup) = match self.show.startup == Some(id) {
+        let (label, startup) = match self.rows.show.startup == Some(id) {
             true => ("Clear startup function", None),
             false => ("Choose startup function", Some(id)),
         };
@@ -413,7 +346,7 @@ impl Functions {
         let none = targets.is_empty();
         let operating = self.session.read(cx).now().live.operating;
         let one = targets.first().copied().filter(|_| targets.len() == 1);
-        let is_startup = one.is_some() && self.show.startup == one;
+        let is_startup = one.is_some() && self.rows.show.startup == one;
         toolbar(cx)
             .child(
                 tool("new-scene", QlcIcon::Scene, "New scene", true)
@@ -456,85 +389,17 @@ impl Functions {
             )
     }
 
-    fn row(&self, entry: &TreeEntry, cx: &App) -> AnyElement {
-        let colours = colours(cx);
-        let session = self.session.read(cx);
-        let item = entry.item();
-        let runs = QlcIcon::Play.image().size_4();
-        let label = item.label.clone();
-        let line = |id: ElementId| {
-            h_flex()
-                .id(id)
-                .test_support()
-                .w_full()
-                .gap_2()
-                .pl(rems(INDENT * entry.depth() as f32))
-                .tooltip({
-                    let label = label.clone();
-                    move |window, cx| Tooltip::new(label.clone()).build(window, cx)
-                })
-        };
-        let name = div().min_w_0().truncate().child(item.label.clone());
-        if let Some(folder) = self.folders.get(&item.id) {
-            let sign = match entry.is_expanded() {
-                true => IconName::ChevronDown,
-                false => IconName::ChevronRight,
-            };
-            let runs_inside =
-                !entry.is_expanded() && folder.all.iter().any(|&id| session.is_active(id));
-            return line(item.id.clone().into())
-                .child(Icon::new(sign).small().text_color(colours.ink_muted))
-                .child(folder.icon.image())
-                .child(name)
-                .child(number(folder.all.len().to_string()).text_xs().text_color(colours.ink_muted))
-                .when(runs_inside, |row| row.child(runs))
-                .into_any_element();
-        }
-        let id = function_of(&item.id).unwrap_or(FunctionId(u32::MAX));
-        let active = session.is_active(id);
-        let shown = self.colours.get(&id).map_or(&[][..], Vec::as_slice);
-        let icon = self.show.functions.get(&id).map(|function| kind_of(&function.kind).icon);
-        line(("function", id.0 as usize).into())
-            .aria_label(item.label.clone())
-            .role(Role::Group)
-            .aria_toggled(if active { Toggled::True } else { Toggled::False })
-            // In line with the icons of the folders beside it.
-            .child(div().size_3p5().flex_shrink_0())
-            .children(icon.map(QlcIcon::image))
-            .when(!shown.is_empty(), |row| {
-                row.child(
-                    h_flex()
-                        .w_6()
-                        .h_4()
-                        .flex_shrink_0()
-                        .items_stretch()
-                        .overflow_hidden()
-                        .rounded(sizes().radius_sm)
-                        .border_1()
-                        .border_color(colours.edge)
-                        .children(
-                            shown
-                                .iter()
-                                .map(|&[r, g, b]| div().flex_1().bg(Rgba { r, g, b, a: 1.0 })),
-                        ),
-                )
-            })
-            .child(name)
-            .when(self.show.startup == Some(id), |row| row.child(QlcIcon::Startup.image().size_4()))
-            .when(active, |row| row.child(runs))
-            .into_any_element()
-    }
-
     fn list_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let nothing = match () {
-            _ if self.show.functions.is_empty() => Some("No functions"),
-            _ if self.folders.is_empty() => Some("No function fits"),
+            _ if self.rows.show.functions.is_empty() => Some("No functions"),
+            _ if self.rows.folders.is_empty() => Some("No function fits"),
             _ => None,
         };
         let this = cx.entity();
         let menu_of = this.clone();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            let line = this.read(cx).row(entry, cx);
+            let page = this.read(cx);
+            let line = page.rows.row(entry, page.session.read(cx), cx);
             tree_row(row).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
@@ -546,7 +411,7 @@ impl Functions {
                     this.update(cx, |this, cx| act(this, window, cx))
                 })
             };
-            let is_startup = menu_of.read(cx).show.startup == Some(id);
+            let is_startup = menu_of.read(cx).rows.show.startup == Some(id);
             let startup = {
                 let this = menu_of.clone();
                 PopupMenuItem::new("Startup function").checked(is_startup).on_click(
@@ -574,11 +439,12 @@ impl Functions {
                     .p_2()
                     .gap_3()
                     .child(
-                        div().id("search").test_support().flex_1().max_w_96().child(
-                            Input::new(&self.search)
-                                .prefix(Icon::new(IconName::Search).small())
-                                .cleanable(true),
-                        ),
+                        div()
+                            .id("search")
+                            .test_support()
+                            .flex_1()
+                            .max_w_96()
+                            .child(search_field(&self.search)),
                     )
                     .when(targets > 1, |line| {
                         let text = div().text_sm().text_color(colours(cx).ink_muted);
@@ -623,7 +489,7 @@ impl Render for Functions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(&id) = self.selected.first().filter(|_| std::mem::take(&mut self.reveal)) {
             self.tree.update(cx, |tree, _| {
-                if let Some(row) = tree.index_of(&item_of(id)) {
+                if let Some(row) = tree.index_of(&item_of(id.0)) {
                     tree.scroll_to_item(row, ScrollStrategy::Nearest);
                 }
             });
@@ -635,13 +501,13 @@ impl Render for Functions {
         let tree = if height < rem(40.0) { rem(6.0) } else { (height * 0.28).min(rem(16.0)) };
         let content = match &self.editor {
             None => list.into_any_element(),
-            Some((_, Editor::Scene(editor))) => v_resizable("scene-below")
+            Some((_, editor)) if editor.is_below() => v_resizable("editor-below")
                 .child(resizable_panel().size(tree).size_range(px(80.0)..Pixels::MAX).child(list))
-                .child(resizable_panel().child(editor.clone()))
+                .child(resizable_panel().child(editor.view()))
                 .into_any_element(),
-            Some((_, Editor::Other(player))) => h_resizable("editor-beside")
+            Some((_, editor)) => h_resizable("editor-beside")
                 .child(resizable_panel().size(px(480.0)).child(list))
-                .child(resizable_panel().child(player.clone()))
+                .child(resizable_panel().child(editor.view()))
                 .into_any_element(),
         };
         v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))

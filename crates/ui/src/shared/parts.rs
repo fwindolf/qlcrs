@@ -1,7 +1,6 @@
 //! Small pieces that several views share.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -83,10 +82,6 @@ pub fn toolbar(cx: &App) -> Div {
 /// Between groups of a toolbar.
 pub fn divider(cx: &App) -> Div {
     div().w(px(1.0)).h_6().mx_1().flex_shrink_0().bg(colours(cx).line)
-}
-
-pub fn tree_row(row: usize) -> ListItem {
-    ListItem::new(row).h(sizes().row_sm).px_2().py_0()
 }
 
 /// What stands in place of a list without entries. The text is for what the user has to do.

@@ -7,9 +7,9 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Fixture, Show};
 
-use crate::look::{Light, Look};
-use crate::parts::{count, empty, number, panel, title, universe_name};
 use crate::session::Session;
+use crate::shared::look::{Light, Look};
+use crate::shared::parts::{count, empty, number, panel, title, universe_name};
 use crate::theme::{Colours, colours, sizes, tabular};
 
 /// A bar with many heads shows the first ones only.

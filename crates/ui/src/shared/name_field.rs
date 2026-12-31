@@ -1,16 +1,40 @@
-//! The name of a function in its editor.
+//! The name of something in the show, where it can be changed.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
-use qlcrs_core::{Command, Function, FunctionId};
+use qlcrs_core::{Command, Function, FunctionId, Show};
 
 use crate::session::Session;
 use crate::theme::colours;
 
+/// What is named.
+#[derive(Clone, Copy)]
+pub enum Named {
+    Function(FunctionId),
+}
+
+impl Named {
+    /// Nothing once it is gone.
+    fn name(self, show: &Show) -> Option<&str> {
+        match self {
+            Self::Function(id) => show.functions.get(&id).map(|function| function.name.as_str()),
+        }
+    }
+
+    fn rename(self, show: &Show, name: String) -> Option<Command> {
+        match self {
+            Self::Function(id) => {
+                let function = Function { name, ..show.functions.get(&id)?.clone() };
+                Some(Command::PutFunction(id, function))
+            }
+        }
+    }
+}
+
 pub struct NameField {
     session: Entity<Session>,
-    function: FunctionId,
+    named: Named,
     label: SharedString,
     input: Entity<InputState>,
     /// The text that was put into the field. Only another one is an edit.
@@ -20,7 +44,7 @@ pub struct NameField {
 impl NameField {
     pub fn new(
         session: Entity<Session>,
-        function: FunctionId,
+        named: Named,
         label: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -33,14 +57,13 @@ impl NameField {
         })
         .detach();
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
-        let mut this = Self { session, function, label: label.into(), input, shown: String::new() };
+        let mut this = Self { session, named, label: label.into(), input, shown: String::new() };
         this.follow(window, cx);
         this
     }
 
     fn name(&self, cx: &App) -> Option<String> {
-        let show = &self.session.read(cx).now().show;
-        show.functions.get(&self.function).map(|function| function.name.clone())
+        self.named.name(&self.session.read(cx).now().show).map(str::to_owned)
     }
 
     /// Shows the name that others gave, but never while one is typed.
@@ -63,10 +86,10 @@ impl NameField {
         }
         self.shown = name.clone();
         self.session.update(cx, |session, cx| {
-            let function = session.now().show.functions.get(&self.function);
-            if let Some(function) = function.filter(|function| function.name != name) {
-                let renamed = Function { name: name.clone(), ..function.clone() };
-                let command = Command::PutFunction(self.function, renamed);
+            let show = &session.now().show;
+            if self.named.name(show).is_some_and(|before| before != name)
+                && let Some(command) = self.named.rename(show, name.clone())
+            {
                 session.edit(format!("Rename to {name}"), vec![command], cx);
             }
         });
@@ -96,7 +119,7 @@ impl Render for NameField {
             )
             .child(
                 div()
-                    .id("function-name")
+                    .id("name")
                     .test_support()
                     .flex_1()
                     .child(Input::new(&self.input).aria_label(self.label.clone())),
