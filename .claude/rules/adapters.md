@@ -1,0 +1,24 @@
+---
+paths:
+  - "crates/device/**/*.rs"
+  - "crates/artnet/**/*.rs"
+  - "crates/midi/**/*.rs"
+---
+# Device adapters
+
+An adapter is a small program for one kind of device. It may crash, hang or be restarted at any time, and the show
+goes on.
+
+- The engine holds everything an adapter needs to continue: the open lines, the last frame, the lights of
+  controllers, the identity of each device. An adapter keeps nothing that would be missed after a restart.
+- From failure to working again takes less than a second. A restart sends the last frame first, and never a frame
+  of zeros or a message that ends the stream: receivers would go dark.
+- A device that disappears is a normal state, not a failure of the adapter. It is reported and used again as soon
+  as it is back, without anything the user has to do.
+- A device is recognised by its identity, never by its position in a list. If several fit equally well, or a
+  different one is in its place, the adapter reports that and does not pick one: a wrong guess moves the wrong
+  light.
+- An adapter answers the engine while a device or the network blocks. A call that can hang runs on its own thread
+  or with a time limit.
+- An adapter translates between the engine and one protocol and decides nothing about the show.
+- What the protocol or a well-known device expects (a rate, a start-up message, a size) is stated with its source.
