@@ -1,0 +1,679 @@
+//! The window that adds fixtures, or changes one: its type, name and address.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::group_box::GroupBox;
+use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
+use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_api::{Answer, FixtureType, LibraryItem, LibraryKey, Request};
+use qlcrs_core::{
+    DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle, Show,
+    UNIVERSE_SIZE, change_fixture,
+};
+
+use crate::icons::QlcIcon;
+use crate::session::Session;
+use crate::shared::dialog::ask_when;
+use crate::shared::number_field::{FORM_LABEL, NumberField};
+use crate::shared::parts::{count, empty, number, universe_name};
+use crate::shared::tree::{folder_sign, search_field, tree_row};
+use crate::theme::colours;
+
+/// In rems.
+const WIDTH: f32 = 56.0;
+const HEIGHT: f32 = 34.0;
+const HEAD_AND_FOOT: f32 = 13.0;
+
+/// QLC+ starts with so many universes.
+const UNIVERSES: u16 = 4;
+
+/// The dimmers of QLC+, which have as many channels as the user wants.
+const GENERIC: &str = "Generic";
+
+type Then = Rc<dyn Fn(FixtureId, Remembered, &mut App)>;
+
+type Choice = SelectState<Vec<SharedString>>;
+
+#[derive(Clone, Copy)]
+pub enum Purpose {
+    /// Adds fixtures, also to this group.
+    Add(Option<GroupId>),
+    Change(FixtureId),
+}
+
+/// What the next form starts with.
+#[derive(Clone, Default)]
+pub struct Remembered {
+    universe: u16,
+    /// The makers that are open.
+    makers: BTreeSet<SharedString>,
+}
+
+pub struct FixtureForm {
+    session: Entity<Session>,
+    show: Arc<Show>,
+    /// [`Session::opened`] of the project that the fixture is for.
+    opened: u64,
+    purpose: Purpose,
+    /// Gets the fixture to select.
+    then: Then,
+    /// By maker, with the generic ones last, as in QLC+.
+    types: Vec<(String, Vec<String>)>,
+    search: Entity<InputState>,
+    tree: Entity<TreeState>,
+    /// The makers that are open without a search.
+    open: BTreeSet<SharedString>,
+    /// How many types fit the search.
+    found: usize,
+    /// The type that is selected, as soon as its definition is here.
+    def: Option<Arc<FixtureDef>>,
+    /// The type whose definition was asked for last.
+    wanted: Option<DefKey>,
+    name: Entity<InputState>,
+    /// The user gave the name. Otherwise it is that of the type.
+    is_named: bool,
+    mode: Entity<Choice>,
+    universe: Entity<Choice>,
+    address: Entity<NumberField>,
+    /// Of a dimmer.
+    channels: Entity<NumberField>,
+    amount: Entity<NumberField>,
+    gap: Entity<NumberField>,
+    _waits: Task<()>,
+}
+
+fn item_of(key: &DefKey) -> SharedString {
+    format!("type {}", key.0).into()
+}
+
+fn type_of(item: &str) -> Option<DefKey> {
+    item.strip_prefix("type ").map(|key| DefKey(key.to_owned()))
+}
+
+fn dimmers(channels: usize) -> Arc<FixtureDef> {
+    let mut def = Arc::new(FixtureDef::generic(GENERIC, GENERIC));
+    GenericMode::dimmers(channels).add_to(&mut def);
+    def
+}
+
+fn is_dimmer(def: &FixtureDef) -> bool {
+    def.manufacturer == GENERIC && def.model == GENERIC
+}
+
+/// Everything in the library and in the show, by maker.
+fn by_maker(library: &[FixtureType], show: &Show) -> Vec<(String, Vec<String>)> {
+    let mut makers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let of_show = show.definitions.values().map(|def| (&*def.manufacturer, &*def.model));
+    // Those are made for a panel, or for a fixture whose type is not known.
+    let of_show = of_show.filter(|&it| it != (GENERIC, "RGBPanel") && it.0 != "Unknown");
+    let of_library = library.iter().map(|it| (&*it.manufacturer, &*it.model));
+    for (maker, model) in of_show.chain(of_library).chain([(GENERIC, GENERIC)]) {
+        makers.entry(maker).or_default().insert(model);
+    }
+    let mut makers: Vec<_> = makers
+        .into_iter()
+        .map(|(maker, models)| (maker.to_owned(), models.into_iter().map(str::to_owned).collect()))
+        .collect();
+    let by_name = |name: &String| name.to_lowercase();
+    makers.sort_by_key(|(maker, _): &(String, Vec<String>)| (maker == GENERIC, by_name(maker)));
+    for (_, models) in &mut makers {
+        models.sort_by_key(by_name);
+    }
+    makers
+}
+
+impl FixtureForm {
+    fn new(
+        session: Entity<Session>,
+        purpose: Purpose,
+        remembered: Remembered,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Quick search"));
+        cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.list(window, cx);
+            }
+        })
+        .detach();
+        let tree = cx.new(|cx| TreeState::new(cx));
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+            if this.search.read(cx).value().trim().is_empty() {
+                match event {
+                    TreeEvent::Expanded(maker) => this.open.insert(maker.clone()),
+                    TreeEvent::Collapsed(maker) => this.open.remove(maker),
+                };
+            }
+        })
+        .detach();
+        cx.observe_in(&tree, window, |this, tree, window, cx| {
+            let Some(item) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            match type_of(&item) {
+                Some(key) => this.want(key, window, cx),
+                None => this.forget(window, cx),
+            }
+        })
+        .detach();
+        let show = session.read(cx).now().show.clone();
+        let before = match purpose {
+            Purpose::Add(_) => None,
+            Purpose::Change(id) => show.fixtures.get(&id).cloned(),
+        };
+        cx.observe(&session, |this, session, cx| {
+            let session = session.read(cx);
+            // Another project has other fixtures. Then nothing fits any more.
+            if this.opened == session.opened {
+                this.show = session.now().show.clone();
+            }
+            cx.notify();
+        })
+        .detach();
+
+        let name = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe(&name, |this, name, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.is_named = !name.read(cx).value().is_empty();
+            }
+        })
+        .detach();
+        let used = show.universes.keys().copied();
+        let used = used.chain(show.fixtures.values().map(|fixture| fixture.universe)).max();
+        // The first one with room, if the last one that was used is full.
+        let at = match &before {
+            Some(fixture) => fixture.universe,
+            None => {
+                let last = Some(remembered.universe).filter(|&it| Some(it) <= used);
+                let last = last.filter(|&it| show.free_address_in(it, 1, None).is_some());
+                last.or_else(|| Some(show.free_address(1)?.0)).unwrap_or(0)
+            }
+        };
+        let universes = used.max(Some(at)).map_or(0, |last| last.saturating_add(1)).max(UNIVERSES);
+        let universes: Vec<SharedString> =
+            (0..universes).map(|universe| universe_name(&show, universe).into()).collect();
+        let at = Some(IndexPath::default().row(at.into()));
+        let universe = cx.new(|cx| SelectState::new(universes, at, window, cx));
+        cx.subscribe_in(&universe, window, |this, _, _: &SelectEvent<Vec<SharedString>>, w, cx| {
+            this.take_address(w, cx);
+        })
+        .detach();
+        let mode = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        cx.subscribe(&mode, |_, _, _: &SelectEvent<Vec<SharedString>>, cx| cx.notify()).detach();
+        let last = UNIVERSE_SIZE as u32;
+        let mut field = |id, label, value, range| {
+            let field =
+                cx.new(|cx| NumberField::new(id, label, value, range, window, cx).aligned());
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            field
+        };
+        let address = before.as_ref().map_or(1, |fixture| u32::from(fixture.address) + 1);
+        let channels = before.as_ref().map_or(1, |fixture| show.channel_count(fixture) as u32);
+        let mut this = Self {
+            address: field("address", "Address", address, 1..=last),
+            channels: field("dimmer-channels", "Channels", channels, 1..=last),
+            amount: field("quantity", "Quantity", 1, 1..=last),
+            gap: field("gap", "Address gap", 0, 0..=last - 1),
+            opened: session.read(cx).opened,
+            session,
+            purpose,
+            then,
+            types: Vec::new(),
+            search,
+            tree,
+            open: remembered.makers,
+            found: 0,
+            def: None,
+            wanted: None,
+            name,
+            is_named: before.is_some(),
+            mode,
+            universe,
+            _waits: Task::ready(()),
+            show,
+        };
+        this.types = by_maker(&[], &this.show);
+        this.ask_for_library(window, cx);
+        match before.and_then(|it| Some((this.show.definitions.get(&it.def)?.clone(), it))) {
+            Some((def, before)) => {
+                this.open.insert(def.manufacturer.clone().into());
+                this.name.update(cx, |name, cx| name.set_value(before.name, window, cx));
+                this.take(def, Some(&before.mode), window, cx);
+            }
+            None => {
+                this.open.insert(GENERIC.into());
+                this.take(dimmers(1), None, window, cx);
+                this.take_free_address(window, cx);
+            }
+        }
+        this.list(window, cx);
+        this
+    }
+
+    fn ask_for_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = self.session.update(cx, |session, cx| session.question(Request::Library, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Answer::Library(library)) = answer.await {
+                // The window may be closed by now.
+                _ = this.update_in(cx, |this, window, cx| {
+                    this.types = by_maker(&library.fixtures, &this.show);
+                    this.list(window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = self.search.read(cx).value().to_lowercase();
+        let searching = !search.trim().is_empty();
+        let fits = |maker: &str, model: &str| {
+            let name = format!("{maker} {model}").to_lowercase();
+            search.split_whitespace().all(|word| name.contains(word))
+        };
+        self.found = 0;
+        let mut items = Vec::new();
+        for (maker, models) in &self.types {
+            let models: Vec<_> = models.iter().filter(|model| fits(maker, model)).collect();
+            if models.is_empty() {
+                continue;
+            }
+            self.found += models.len();
+            let is_open = searching || self.open.contains(maker.as_str());
+            let models = models
+                .into_iter()
+                .map(|model| TreeItem::new(item_of(&DefKey::new(maker, model)), model.clone()));
+            let item = TreeItem::new(maker.clone(), maker.clone());
+            items.push(item.expanded(is_open).children(models));
+        }
+        let selected = self.wanted.as_ref().map(item_of);
+        let is_listed = self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            let row = selected.and_then(|item| tree.index_of(&item));
+            tree.set_selected_index(row, cx);
+            tree.scroll_to_item(row.unwrap_or(0), ScrollStrategy::Center);
+            row.is_some()
+        });
+        // Nobody adds what the search hides. An empty list has nothing to scroll to.
+        if !is_listed {
+            self.forget(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// No type is selected any more. A fixture that is changed keeps the one it has.
+    fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes().is_some() || self.wanted.is_none() {
+            return;
+        }
+        (self.wanted, self.def, self._waits) = (None, None, Task::ready(()));
+        if !self.is_named {
+            self.name.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.mode.update(cx, |field, cx| {
+            field.set_items(Vec::new(), window, cx);
+            field.set_selected_index(None, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Gets the definition of a type that was selected.
+    fn want(&mut self, key: DefKey, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wanted.as_ref() == Some(&key) {
+            return;
+        }
+        self.wanted = Some(key.clone());
+        if key == DefKey::new(GENERIC, GENERIC) {
+            self.take(dimmers(1), None, window, cx);
+            self.take_address(window, cx);
+            return;
+        }
+        // Until then nothing can be added, or it would be of the type before.
+        self.def = None;
+        let request = Request::LibraryItem(LibraryKey::Definition(key.clone()));
+        // The library may not have it any more.
+        let known = self.show.definitions.get(&key).cloned();
+        let answer = known
+            .is_none()
+            .then(|| self.session.update(cx, |session, cx| session.question(request, cx)));
+        self._waits = cx.spawn_in(window, async move |this, cx| {
+            let def = match (known, answer) {
+                (Some(known), _) => known,
+                (None, Some(answer)) => {
+                    let Ok(Answer::LibraryItem(LibraryItem::Definition(def))) = answer.await else {
+                        // The user was told, and can try the same one again.
+                        _ = this.update(cx, |this, _| this.wanted = None);
+                        return;
+                    };
+                    def
+                }
+                (None, None) => return,
+            };
+            _ = this.update_in(cx, |this, window, cx| {
+                this.take(def, None, window, cx);
+                this.take_address(window, cx);
+            });
+        });
+        cx.notify();
+    }
+
+    /// Fills the form for a type.
+    fn take(
+        &mut self,
+        def: Arc<FixtureDef>,
+        mode: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.wanted = Some(DefKey::of(&def));
+        if !self.is_named {
+            let name = if is_dimmer(&def) { "Dimmers".to_owned() } else { def.model.clone() };
+            self.name.update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+        let modes: Vec<SharedString> =
+            def.modes.iter().map(|mode| mode.name.clone().into()).collect();
+        let at = mode.and_then(|mode| modes.iter().position(|it| it == mode)).unwrap_or(0);
+        self.mode.update(cx, |field, cx| {
+            field.set_items(modes, window, cx);
+            field.set_selected_index(Some(IndexPath::default().row(at)), window, cx);
+        });
+        self.def = Some(def);
+        cx.notify();
+    }
+
+    /// After another type or universe was chosen. A lamp that hangs already keeps its address if it
+    /// can.
+    fn take_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fits = |new| self.obstacle(&new).is_none();
+        if self.changes().is_none() || !self.fixtures(cx).is_some_and(fits) {
+            self.take_free_address(window, cx);
+        }
+    }
+
+    fn take_free_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(address) = self.fixtures(cx).and_then(|new| self.free_address(&new)) {
+            let address = u32::from(address) + 1;
+            self.address.update(cx, |field, cx| field.set(address, window, cx));
+        }
+    }
+
+    fn free_address(&self, new: &NewFixtures) -> Option<u16> {
+        let step = new.channels() + usize::from(new.gap);
+        let all = step * usize::from(new.amount) - usize::from(new.gap);
+        // Rather one of them than none.
+        let free = |channels| self.show.free_address_in(new.universe, channels, self.changes());
+        free(all).or_else(|| free(new.channels()))
+    }
+
+    /// What the form says. Nothing without a type.
+    fn fixtures(&self, cx: &App) -> Option<NewFixtures> {
+        let def = self.def.as_ref()?;
+        let def = match is_dimmer(def) {
+            true => dimmers(self.channels.read(cx).value(cx) as usize),
+            false => def.clone(),
+        };
+        let row =
+            |field: &Entity<Choice>| field.read(cx).selected_index(cx).map_or(0, |index| index.row);
+        let mode = if is_dimmer(&def) { 0 } else { row(&self.mode) };
+        let typed = self.name.read(cx).value().trim().to_owned();
+        let name = match typed.as_str() {
+            "" if is_dimmer(&def) => "Generic Dimmer".to_owned(),
+            "" => def.model.clone(),
+            _ => typed,
+        };
+        let number = |field: &Entity<NumberField>| field.read(cx).value(cx) as u16;
+        Some(NewFixtures {
+            mode: def.modes.get(mode)?.name.clone(),
+            def,
+            name,
+            universe: row(&self.universe) as u16,
+            address: number(&self.address).saturating_sub(1),
+            amount: if self.changes().is_some() { 1 } else { number(&self.amount) },
+            gap: number(&self.gap),
+        })
+    }
+
+    fn changes(&self) -> Option<FixtureId> {
+        match self.purpose {
+            Purpose::Add(_) => None,
+            Purpose::Change(id) => Some(id),
+        }
+    }
+
+    fn obstacle(&self, new: &NewFixtures) -> Option<Obstacle> {
+        new.obstacle(&self.show, self.changes())
+    }
+
+    fn is_ready(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        if session.now().live.operating || session.opened != self.opened {
+            return false;
+        }
+        self.fixtures(cx).is_some_and(|new| self.obstacle(&new).is_none())
+    }
+}
+
+/// Whether the form was complete.
+fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
+    let this = form.read(cx);
+    let Some(new) = this.fixtures(cx).filter(|_| this.is_ready(cx)) else { return false };
+    let (label, id, commands) = match this.purpose {
+        Purpose::Add(group) => {
+            let (last, commands) = new.commands(&this.show, group);
+            let label = match new.amount {
+                1 => format!("Add {}", new.name),
+                many => format!("Add {}", count(many.into(), "fixture")),
+            };
+            (label, last, commands)
+        }
+        Purpose::Change(id) => {
+            let Some(before) = this.show.fixtures.get(&id) else { return false };
+            let after = Fixture {
+                name: new.name,
+                mode: new.mode,
+                universe: new.universe,
+                address: new.address,
+                ..before.clone()
+            };
+            let label = format!("Change {}", before.name);
+            (label, id, change_fixture(&this.show, id, after, &new.def))
+        }
+    };
+    let (session, then) = (this.session.clone(), this.then.clone());
+    let remembered = Remembered { universe: new.universe, makers: this.open.clone() };
+    session.update(cx, |session, cx| session.edit(label, commands, cx));
+    then(id, remembered, cx);
+    true
+}
+
+/// A label and a field beside it.
+fn line(label_text: &'static str, field: impl IntoElement, cx: &App) -> impl IntoElement {
+    let label = div().w(FORM_LABEL).flex_shrink_0().text_sm();
+    let label = label.text_color(colours(cx).ink_muted).child(label_text);
+    h_flex().gap_2().child(label).child(div().flex_1().min_w_0().child(field))
+}
+
+impl Render for FixtureForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rem = window.rem_size();
+        let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(rem);
+        let is_small = room < rems(HEIGHT).to_pixels(rem);
+        let height = room.min(rems(HEIGHT).to_pixels(rem));
+        let look = colours(cx);
+        let this = cx.entity();
+        let new = self.fixtures(cx);
+        let is_dimmer = self.def.as_ref().is_some_and(|def| is_dimmer(def));
+        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+            let this = this.clone();
+            let is_type = !entry.is_folder();
+            let line =
+                h_flex().id(entry.item().id.clone()).test_support().w_full().gap_2().on_click(
+                    move |event, window, cx| {
+                        if is_type && event.click_count() == 2 && accept(&this, cx) {
+                            window.defer(cx, |window, cx| window.close_dialog(cx));
+                        }
+                    },
+                );
+            let name = entry.item().label.clone();
+            let name = div()
+                .id("name")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(name.clone())
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
+            tree_row(row).child(match entry.is_folder() {
+                true => {
+                    let models = number(entry.item().children.len().to_string());
+                    line.child(folder_sign(entry, cx))
+                        .child(name)
+                        .child(models.text_sm().text_color(colours(cx).ink_muted))
+                }
+                false => line.pl_6().child(QlcIcon::Fixture.image()).child(name),
+            })
+        });
+        let types = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap_2()
+            .child(
+                div()
+                    .id("search-types")
+                    .test_support()
+                    .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                        cx.stop_propagation();
+                        this.tree.update(cx, |tree, cx| tree.focus(window, cx));
+                    }))
+                    .child(search_field(&self.search)),
+            )
+            .child(match self.found {
+                0 => empty("No fixture fits", None, cx).into_any_element(),
+                _ => div().flex_1().min_h_0().child(list).into_any_element(),
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(look.ink_muted)
+                    .child(format!("{} found", count(self.found, "fixture"))),
+            );
+        let channels = new.as_ref().and_then(|new| new.def.mode_channels(&new.mode));
+        let channels: Vec<SharedString> = channels
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(at, channel)| format!("{}: {}", at + 1, channel.name).into())
+            .collect();
+        let many = channels.len();
+        let channel_list =
+            uniform_list("type-channels", many, move |range: std::ops::Range<usize>, _, _| {
+                range
+                    .map(|at| div().px_2().text_sm().child(channels[at].clone()))
+                    .collect::<Vec<_>>()
+            });
+        let problem =
+            new.as_ref().and_then(|new| self.obstacle(new)).map(|obstacle| match obstacle {
+                Obstacle::Fixture => "Address already used".to_owned(),
+                Obstacle::End(0) => format!("Goes past channel {UNIVERSE_SIZE}"),
+                Obstacle::End(fit) => format!("Only {fit} fit before the end of the universe"),
+            });
+        let has_room = new.as_ref().is_some_and(|new| self.free_address(new).is_some());
+        let is_change = self.changes().is_some();
+        let channel_rows = match (is_small, is_change) {
+            (true, _) => 3.0,
+            (false, true) => 20.0,
+            (false, false) => 9.0,
+        };
+        let name = div().id("fixture-name").test_support();
+        let properties = v_flex()
+            .gap_2()
+            .child(line("Name", name.child(Input::new(&self.name).aria_label("Name")), cx))
+            .when(!is_dimmer, |form| {
+                let mode = Select::new(&self.mode).id("fixture-mode").accessibility_label("Mode");
+                form.child(line("Mode", mode, cx))
+            })
+            .child(line(
+                "Universe",
+                Select::new(&self.universe).id("fixture-universe").accessibility_label("Universe"),
+                cx,
+            ))
+            .child(
+                h_flex().gap_2().child(self.address.clone()).child(
+                    Button::new("next-free")
+                        .label("Next free")
+                        .disabled(!has_room)
+                        .when(new.is_some() && !has_room, |button| {
+                            button.tooltip("No room in this universe")
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.take_free_address(window, cx)),
+                        ),
+                ),
+            )
+            // Always there, so that nothing moves away from the pointer.
+            .child(div().h_5().text_sm().text_color(look.danger_ink).children(
+                problem.map(|problem| div().id("address-used").test_support().child(problem)),
+            ))
+            .map(|form| match is_dimmer {
+                true => form.child(self.channels.clone()),
+                false => form.child(line("Channels", number(many.to_string()), cx)),
+            })
+            .child(channel_list.h(rems(channel_rows)));
+        let names = new.as_ref().filter(|new| new.amount > 1).map(|new| {
+            let names = new.names();
+            let more = if names.len() > 3 { " …" } else { "" };
+            format!("{}{more}", names[..names.len().min(3)].join(", "))
+        });
+        let several = v_flex()
+            .gap_2()
+            .child(h_flex().flex_wrap().gap_3().child(self.amount.clone()).child(self.gap.clone()))
+            .children(names.map(|names| number(names).text_sm().text_color(look.ink_muted)));
+        let form = v_flex()
+            .id("fixture-form")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .gap_4()
+            .child(properties)
+            .when(!is_change, |form| {
+                form.child(GroupBox::new().title("Multiple fixtures").child(several))
+            });
+        h_flex().h(height).items_start().gap_4().child(types).child(form)
+    }
+}
+
+/// Asks for new fixtures, which also go into the `group`, or for changes of one. `then` gets the
+/// fixture to select, and what to start with the next time.
+pub fn ask_for_fixture(
+    session: Entity<Session>,
+    purpose: Purpose,
+    remembered: Remembered,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl Fn(FixtureId, Remembered, &mut App) + 'static,
+) {
+    let form =
+        cx.new(|cx| FixtureForm::new(session, purpose, remembered, Rc::new(then), window, cx));
+    let (asked, filled) = (form.clone(), form.clone());
+    let width = rems(WIDTH).to_pixels(window.rem_size());
+    let ready = move |cx: &App| filled.read(cx).is_ready(cx);
+    let title = match purpose {
+        Purpose::Add(_) => "Add fixture",
+        Purpose::Change(_) => "Fixture properties",
+    };
+    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
+        accept(&asked, cx)
+    });
+    form.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));
+}

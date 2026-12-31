@@ -9,5 +9,6 @@ pub mod function_rows;
 pub mod function_tree;
 pub mod look;
 pub mod name_field;
+pub mod number_field;
 pub mod parts;
 pub mod tree;

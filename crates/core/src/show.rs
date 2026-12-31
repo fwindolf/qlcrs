@@ -289,7 +289,7 @@ impl Function {
         }
     }
 
-    fn values_mut(&mut self) -> Vec<&mut Values> {
+    pub(crate) fn values_mut(&mut self) -> Vec<&mut Values> {
         match &mut self.kind {
             FunctionKind::Scene(scene) => vec![&mut scene.values],
             FunctionKind::Sequence(sequence) => {
@@ -394,24 +394,7 @@ impl Show {
             return None;
         }
         (0..=u16::MAX).find_map(|universe| {
-            let mut used: Vec<(usize, usize)> = self
-                .fixtures
-                .values()
-                .filter(|fixture| fixture.universe == universe)
-                .map(|fixture| {
-                    let start = fixture.address as usize;
-                    (start, start + self.channel_count(fixture))
-                })
-                .collect();
-            used.sort_unstable();
-            let mut free = 0;
-            for (start, end) in used {
-                if start >= free + channels {
-                    break;
-                }
-                free = free.max(end);
-            }
-            (free + channels <= UNIVERSE_SIZE).then_some((universe, free as u16))
+            self.free_address_in(universe, channels, None).map(|address| (universe, address))
         })
     }
 }

@@ -757,6 +757,14 @@ impl Widget {
         }
     }
 
+    pub(crate) fn retain_channels(&mut self, stays: impl Fn(&(FixtureId, u16)) -> bool) {
+        if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
+            &mut self.kind
+        {
+            level.channels.retain(stays);
+        }
+    }
+
     pub(crate) fn uses_fixture(&self, fixture: FixtureId) -> bool {
         let WidgetKind::XyPad(pad) = &self.kind else {
             return self.channels().iter().any(|(id, _)| *id == fixture);

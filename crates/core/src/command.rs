@@ -601,31 +601,20 @@ fn check_fixture(show: &Show, id: FixtureId, fixture: &Fixture) -> Result<(), Co
         def: fixture.def.clone(),
         mode: fixture.mode.clone(),
     })?;
-    let range = |fixture: &Fixture, channels: usize| {
-        let start = fixture.address as usize;
-        start..start + channels
-    };
-    let wanted = range(fixture, mode.channels.len());
-    if wanted.end > UNIVERSE_SIZE {
+    let channels = mode.channels.len();
+    if usize::from(fixture.address) + channels > UNIVERSE_SIZE {
         return Err(CommandError::AddressOutOfRange(id));
     }
     let mut settings = fixture.merge.keys().chain(&fixture.no_fade).chain(fixture.modifiers.keys());
-    if let Some(channel) = settings.find(|&&channel| channel as usize >= mode.channels.len()) {
+    if let Some(channel) = settings.find(|&&channel| channel as usize >= channels) {
         return Err(CommandError::UnknownChannel { fixture: id, channel: *channel });
     }
     if let Some(name) = fixture.modifiers.values().find(|&name| !show.modifiers.contains_key(name))
     {
         return Err(CommandError::UnknownModifier(name.clone()));
     }
-    let taken = show.fixtures.iter().find(|(other_id, other)| {
-        let used = range(other, show.channel_count(other));
-        **other_id != id
-            && other.universe == fixture.universe
-            && wanted.start < used.end
-            && used.start < wanted.end
-    });
-    match taken {
-        Some((by, _)) => Err(CommandError::AddressTaken { fixture: id, by: *by }),
+    match show.taken_by(fixture.universe, fixture.address, channels, Some(id)) {
+        Some(by) => Err(CommandError::AddressTaken { fixture: id, by }),
         None => Ok(()),
     }
 }

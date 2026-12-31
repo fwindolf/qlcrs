@@ -3,9 +3,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour,
-    DefKey, DeviceRef, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, FunctionId,
-    GroupHead, GroupId, GroupInput, Merge, Patch, Show, UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, Bpm, ChannelsGroup, ChannelsGroupId, DefKey, DeviceRef, Fixture, FixtureDef,
+    FixtureGroup, FixtureId, FunctionId, GenericMode, GroupHead, GroupId, GroupInput, Merge, Patch,
+    Show, UNIVERSE_SIZE, Universe,
 };
 use roxmltree::Node;
 
@@ -225,37 +225,11 @@ fn own_definitions<'a>(
     for (manufacturer, model, mode) in fixtures.map(fixture_type) {
         let key = DefKey(format!("{manufacturer}/{model}"));
         let Some(def) = own.get_mut(&key).filter(|def| def.mode(mode).is_none()) else { continue };
-        if let Some(other) = library.get(&key)
-            && let Some(mode) = other.mode(mode)
-        {
-            take_mode(Arc::make_mut(def), other, mode);
+        if let Some(other) = library.get(&key) {
+            Arc::make_mut(def).take_mode(other, mode);
         }
     }
     own
-}
-
-/// Adds a mode of another definition, with the channels as they are there.
-fn take_mode(def: &mut FixtureDef, other: &FixtureDef, mode: &FixtureMode) {
-    let mut channels = Vec::new();
-    for channel in mode.channels.iter().filter_map(|&index| other.channels.get(index)) {
-        let known = def.channels.iter().position(|known| known == channel);
-        channels.push(known.unwrap_or_else(|| {
-            let mut channel = channel.clone();
-            // Files refer to channels by their names.
-            let is_taken = |name: &str| def.channels.iter().any(|known| known.name == name);
-            let mut names = (2..).map(|number| format!("{} ({number})", channel.name));
-            if is_taken(&channel.name) {
-                channel.name = names.find(|name| !is_taken(name)).expect("there is no last number");
-            }
-            def.channels.push(channel);
-            def.channels.len() - 1
-        }));
-    }
-    let mut physical = mode.physical.clone();
-    if physical.is_none() && other.physical != def.physical {
-        physical = Some(other.physical.clone());
-    }
-    def.modes.push(FixtureMode { channels, physical, ..mode.clone() });
 }
 
 fn read_beats(node: Node) -> Beats {
@@ -423,8 +397,8 @@ impl Import {
         let key = DefKey(format!("{manufacturer}/{model}"));
         let known = own.get(&key).or_else(|| library.get(&key));
         let (def, mode) = match model {
-            "Generic" => self.add_mode("Generic", "Generic", dimmers(count)),
-            "RGBPanel" => self.add_mode("Generic", "RGBPanel", rgb_panel(mode, count)),
+            "Generic" => self.add_mode("Generic", "Generic", GenericMode::dimmers(count)),
+            "RGBPanel" => self.add_mode("Generic", "RGBPanel", GenericMode::pixels_in(mode, count)),
             _ => match known.filter(|def| def.mode(mode).is_some()) {
                 Some(def) => {
                     self.show.definitions.entry(key.clone()).or_insert_with(|| def.clone());
@@ -433,7 +407,11 @@ impl Import {
                 None => {
                     self.skipped
                         .push(Skipped::UnknownFixtureType { fixture: name.clone(), def: key });
-                    self.add_mode("Unknown", &format!("{manufacturer} {model}"), dimmers(count))
+                    self.add_mode(
+                        "Unknown",
+                        &format!("{manufacturer} {model}"),
+                        GenericMode::dimmers(count),
+                    )
                 }
             },
         };
@@ -493,74 +471,13 @@ impl Import {
             })
     }
 
-    /// Adds a mode with its own channels, split into heads of the same size, to a definition that is not in the library.
-    fn add_mode(
-        &mut self,
-        manufacturer: &str,
-        model: &str,
-        (name, channels, head_size): (String, Vec<ChannelDef>, usize),
-    ) -> (DefKey, String) {
-        let key = DefKey(format!("{manufacturer}/{model}"));
-        let def = self.show.definitions.entry(key.clone()).or_insert_with(|| {
-            Arc::new(FixtureDef {
-                manufacturer: manufacturer.into(),
-                model: model.into(),
-                kind: "Dimmer".into(),
-                ..FixtureDef::default()
-            })
-        });
-        if def.mode(&name).is_none() {
-            let def = Arc::make_mut(def);
-            let first = def.channels.len();
-            let heads: Vec<u16> = (0..channels.len() as u16).collect();
-            let heads = heads.chunks(head_size).map(<[u16]>::to_vec).collect();
-            def.channels.extend(channels);
-            let channels = (first..def.channels.len()).collect();
-            def.modes.push(FixtureMode {
-                name: name.clone(),
-                channels,
-                heads,
-                ..FixtureMode::default()
-            });
-        }
+    /// For a fixture that has no definition in the library.
+    fn add_mode(&mut self, manufacturer: &str, model: &str, mode: GenericMode) -> (DefKey, String) {
+        let key = DefKey::new(manufacturer, model);
+        let def = self.show.definitions.entry(key.clone());
+        let def = def.or_insert_with(|| Arc::new(FixtureDef::generic(manufacturer, model)));
+        let name = mode.name.clone();
+        mode.add_to(def);
         (key, name)
     }
-}
-
-fn intensity(name: String, colour: Option<Colour>, fine: bool) -> ChannelDef {
-    let group = ChannelGroup::Intensity;
-    ChannelDef { name, group, colour, fine, ..ChannelDef::default() }
-}
-
-fn dimmers(count: usize) -> (String, Vec<ChannelDef>, usize) {
-    let channels =
-        (1..=count).map(|number| intensity(format!("Dimmer {number}"), None, false)).collect();
-    (format!("{count} channels"), channels, 1)
-}
-
-/// `mode` is the order of the colours, such as `RGB`, `GRB` or `RGBW 16bit`.
-fn rgb_panel(mode: &str, count: usize) -> (String, Vec<ChannelDef>, usize) {
-    let (order, bits) = mode.split_once(' ').unwrap_or((mode, ""));
-    let order = match order {
-        "BGR" | "BRG" | "GBR" | "GRB" | "RBG" | "RGBW" => order,
-        _ => "RGB",
-    };
-    let bytes: &[bool] = if bits == "16bit" { &[false, true] } else { &[false] };
-    let pixels = count / (order.len() * bytes.len());
-    let mut channels = Vec::new();
-    for pixel in 1..=pixels {
-        for letter in order.chars() {
-            let (name, colour) = match letter {
-                'R' => ("Red", Colour::Red),
-                'G' => ("Green", Colour::Green),
-                'B' => ("Blue", Colour::Blue),
-                _ => ("White", Colour::White),
-            };
-            for &fine in bytes {
-                let suffix = if fine { " fine" } else { "" };
-                channels.push(intensity(format!("{name}{suffix} {pixel}"), Some(colour), fine));
-            }
-        }
-    }
-    (format!("{mode}, {pixels} pixels"), channels, order.len() * bytes.len())
 }

@@ -1,6 +1,7 @@
 //! The grid of a fixture group, where matrices find the heads.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -11,12 +12,12 @@ use qlcrs_core::{Cell, Command, Direction, FixtureGroup, FixtureId, GroupHead, G
 
 use super::details::Totals;
 use super::rows::members;
-use super::size_field::{Chosen, SizeField};
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
 use crate::shared::fixture_picker::pick_heads;
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, focus_ring, number, tool, toolbar};
 use crate::theme::{colours, sizes};
 
@@ -48,6 +49,9 @@ const CELL_WIDTH: f32 = 7.0;
 const CELL_HEIGHT: f32 = 5.5;
 const GAP: f32 = 0.25;
 
+/// As many columns or rows as QLC+ allows.
+pub const SIDES: RangeInclusive<u32> = 1..=999;
+
 const FILLS: [(&str, QlcIcon, &str, Direction); 4] = [
     (
         "fill-right",
@@ -64,8 +68,8 @@ pub struct GroupEditor {
     session: Entity<Session>,
     group: GroupId,
     name: Entity<NameField>,
-    columns: Entity<SizeField>,
-    rows: Entity<SizeField>,
+    columns: Entity<NumberField>,
+    rows: Entity<NumberField>,
     /// What `cells` was made from.
     show: Arc<Show>,
     cells: BTreeMap<(u32, u32), GroupHead>,
@@ -124,8 +128,8 @@ impl GroupEditor {
         let name = cx.new(|cx| {
             NameField::new(session.clone(), Named::Group(id), "Fixture group name", window, cx)
         });
-        let columns = cx.new(|cx| SizeField::new("columns", "Width", size.0, window, cx));
-        let rows = cx.new(|cx| SizeField::new("rows", "Height", size.1, window, cx));
+        let columns = cx.new(|cx| NumberField::new("columns", "Width", size.0, SIDES, window, cx));
+        let rows = cx.new(|cx| NumberField::new("rows", "Height", size.1, SIDES, window, cx));
         cx.subscribe(&columns, |this, _, Chosen(width), cx| {
             this.edit("Resize", cx, |group| group.width = *width);
         })

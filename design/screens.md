@@ -14,7 +14,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 5 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 6 |
 | [Functions](#functions) | 19 | 7 | 11 | 1 | 3 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 6 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 21 |
+| **All** | 124 | 52 | 40 | 32 | 22 |
 
 ## Main window
 
@@ -46,7 +46,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Tab Fixture Groups: tree by group and by universe, with details beside it | tab | fixturemanager<br>fixturetreewidget | `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `add-to-fixture-group`, `remove-from-fixture-group`, `delete-fixture-group`, `export-fixtures` | Fixtures: group grid, partly: without `fixture-details`, `totals-of-selection`, `delete-fixtures`, `delete-fixture-group`, `export-fixtures` | partly |
 | Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | Fixtures: channel groups | no |
 | Tab RDM | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
-| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | no |
+| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | partly |
 | Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
 | Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | no |
 | Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | partly |

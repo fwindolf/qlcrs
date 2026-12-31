@@ -10,7 +10,7 @@ use gpui_kit::*;
 use qlcrs_core::{FixtureId, Show};
 
 use crate::icons::QlcIcon;
-use crate::shared::dialog::ask;
+use crate::shared::dialog::ask_when;
 use crate::shared::parts::{address_of, count, empty, number, universe_name};
 use crate::shared::tree::{folder_sign, id_of, item_of, search_field, tree_row};
 use crate::theme::colours;
@@ -228,9 +228,10 @@ fn pick(
     cx: &mut App,
     then: impl Fn(Vec<Head>, &mut App) + 'static,
 ) {
-    let shown = picker.clone();
+    let (shown, asked) = (picker.clone(), picker.clone());
+    let ready = move |cx: &App| !asked.read(cx).chosen(cx).is_empty();
     let width = rems(28.0).to_pixels(window.rem_size());
-    ask(title, picker.clone(), "Add", width, window, cx, move |_, cx| {
+    ask_when(title, picker.clone(), ("Add", ready), width, window, cx, move |_, cx| {
         let chosen = shown.read(cx).chosen(cx);
         let any = !chosen.is_empty();
         if any {

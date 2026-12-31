@@ -1,13 +1,14 @@
 //! Opens the real window with a real engine, but without a screen and without devices.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
-use qlcrs_core::{LiveAction, Show};
+use qlcrs_core::{ChannelDef, FixtureDef, FixtureMode, GenericMode, LiveAction, Show};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
@@ -21,8 +22,36 @@ pub struct Screen {
     pub session: Entity<Session>,
 }
 
+/// "Spot" and "Wash" have a small and a large mode, "Generic RGB" one for each order of colours.
+fn library() -> Library {
+    let mut library = Library::default();
+    for model in ["Spot", "Wash"] {
+        let mut def = FixtureDef {
+            manufacturer: "Maker".into(),
+            model: model.into(),
+            ..FixtureDef::default()
+        };
+        for name in ["Dimmer", "Pan", "Tilt", "Gobo", "Prism"] {
+            def.channels.push(ChannelDef { name: name.into(), ..ChannelDef::default() });
+        }
+        for (name, channels) in [("Small", 3), ("Large", 5)] {
+            let channels = (0..channels).collect();
+            def.modes.push(FixtureMode { name: name.into(), channels, ..FixtureMode::default() });
+        }
+        library.add(def);
+    }
+    let mut rgb = Arc::new(FixtureDef::generic("Generic", "Generic RGB"));
+    for order in ["RGB", "GRB"] {
+        let mut mode = GenericMode::pixels(order, 1);
+        mode.name = order.into();
+        mode.add_to(&mut rgb);
+    }
+    library.add(Arc::unwrap_or_clone(rgb));
+    library
+}
+
 pub(crate) fn start_engine(socket: &str) {
-    let server = Server::listen(socket, Library::default(), None).unwrap();
+    let server = Server::listen(socket, library(), None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
 }
 

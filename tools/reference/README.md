@@ -152,6 +152,12 @@ The arrows in the editor of a fixture group put fixtures into a row or column of
   matrix reaches them.
 - it also replaces what is in the top left cell. QLC+ takes that cell for "no cell chosen" and uses the first free one.
 
+## Fixtures
+
+A fixture that is changed to a mode with fewer channels loses the values of the channels it no longer has, in scenes,
+sequences, sliders and channel groups. QLC+ 4 keeps them in scenes and sends them to the addresses behind the fixture,
+where they move another one.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:

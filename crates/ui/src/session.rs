@@ -62,6 +62,8 @@ pub struct Session {
     saving: Option<(u64, oneshot::Sender<()>)>,
     /// Edits that the engine has not answered yet.
     edits: BTreeMap<u64, Vec<Command>>,
+    /// Who waits for the answer to a question.
+    questions: BTreeMap<u64, oneshot::Sender<Answer>>,
     /// Who shows values on stage before they are saved, and which.
     preview: Option<(EntityId, Values)>,
     /// Counts the projects that were opened.
@@ -92,6 +94,7 @@ impl Session {
             opens_again: false,
             saving: None,
             edits: BTreeMap::new(),
+            questions: BTreeMap::new(),
             preview: None,
             opened: 0,
             own: None,
@@ -130,6 +133,19 @@ impl Session {
         let asked = self.client.as_mut()?.ask(request);
         // A broken connection is noticed by the side that reads.
         asked.inspect_err(|error| self.tell(format!("The engine is gone: {error}"), cx)).ok()
+    }
+
+    /// Asks for something that is no edit. Without an answer it is dropped, and the user was told.
+    pub fn question(
+        &mut self,
+        request: Request,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Answer> {
+        let (answer, wait) = oneshot::channel();
+        if let Some(id) = self.ask(request, cx) {
+            self.questions.insert(id, answer);
+        }
+        wait
     }
 
     pub fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
@@ -347,6 +363,7 @@ impl Session {
         self.opening = None;
         self.saving = None;
         self.edits.clear();
+        self.questions.clear();
         self.preview = None;
         self.own = None;
         self.reopen = self.now().project.clone();
@@ -387,6 +404,7 @@ impl Session {
 
     fn answered(&mut self, id: u64, result: Result<Answer, String>, cx: &mut Context<Self>) {
         self.edits.remove(&id);
+        let question = self.questions.remove(&id);
         let opened = self.opening == Some(id);
         if opened {
             self.opening = None;
@@ -407,7 +425,12 @@ impl Session {
                     self.losses = (!skipped.is_empty()).then_some(Losses::Opened(skipped));
                 }
             }
-            Ok(_) => {}
+            Ok(answer) => {
+                if let Some(question) = question {
+                    // Nobody has to wait for it.
+                    let _ = question.send(answer);
+                }
+            }
             Err(error) => self.tell(error, cx),
         }
     }

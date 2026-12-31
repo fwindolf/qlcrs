@@ -254,6 +254,33 @@ impl FixtureDef {
         self.modes.iter().find(|mode| mode.name == name)
     }
 
+    /// Adds a mode of another definition, with the channels as they are there. Nothing changes if the
+    /// other one does not have it either.
+    pub fn take_mode(&mut self, other: &Self, name: &str) {
+        let Some(mode) = other.mode(name) else { return };
+        let mut channels = Vec::new();
+        for channel in mode.channels.iter().filter_map(|&index| other.channels.get(index)) {
+            let known = self.channels.iter().position(|known| known == channel);
+            channels.push(known.unwrap_or_else(|| {
+                let mut channel = channel.clone();
+                // Files refer to channels by their names.
+                let is_taken = |name: &str| self.channels.iter().any(|known| known.name == name);
+                let mut names = (2..).map(|number| format!("{} ({number})", channel.name));
+                if is_taken(&channel.name) {
+                    channel.name =
+                        names.find(|name| !is_taken(name)).expect("there is no last number");
+                }
+                self.channels.push(channel);
+                self.channels.len() - 1
+            }));
+        }
+        let mut physical = mode.physical.clone();
+        if physical.is_none() && other.physical != self.physical {
+            physical = Some(other.physical.clone());
+        }
+        self.modes.push(FixtureMode { channels, physical, ..mode.clone() });
+    }
+
     pub fn physical(&self, mode: &str) -> &Physical {
         self.mode(mode).and_then(|mode| mode.physical.as_ref()).unwrap_or(&self.physical)
     }

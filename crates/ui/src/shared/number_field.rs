@@ -1,4 +1,6 @@
-//! A number of columns or rows.
+//! A whole number that is typed or stepped.
+
+use std::ops::RangeInclusive;
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::h_flex;
@@ -9,28 +11,31 @@ use gpui_kit::*;
 
 use crate::theme::colours;
 
-/// The most that QLC+ allows.
-const MOST: u32 = 999;
+/// How wide the labels before the fields of a form are.
+pub const FORM_LABEL: Rems = rems(5.0);
 
 /// The user is done with choosing this number.
 pub struct Chosen(pub u32);
 
-pub struct SizeField {
+pub struct NumberField {
     id: &'static str,
     label: &'static str,
     input: Entity<InputState>,
+    range: RangeInclusive<u32>,
     /// The number in the show. A project can have one that nobody could type here.
     shown: u32,
     disabled: bool,
+    aligned: bool,
 }
 
-impl EventEmitter<Chosen> for SizeField {}
+impl EventEmitter<Chosen> for NumberField {}
 
-impl SizeField {
+impl NumberField {
     pub fn new(
         id: &'static str,
         label: &'static str,
         value: u32,
+        range: RangeInclusive<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -45,6 +50,9 @@ impl SizeField {
                 // Also forgets the typing, so that undo is for the show again.
                 this.put(this.value(cx), window, cx);
             }
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe_in(&input, window, |this, _, event: &NumberInputEvent, window, cx| {
@@ -53,11 +61,21 @@ impl SizeField {
                 StepAction::Increment => this.value(cx).saturating_add(1),
                 StepAction::Decrement => this.value(cx).saturating_sub(1),
             };
-            this.put(value.clamp(1, MOST), window, cx);
+            this.put(this.clamp(value), window, cx);
             this.finish(cx);
         })
         .detach();
-        Self { id, label, input, shown: value, disabled: false }
+        Self { id, label, input, range, shown: value, disabled: false, aligned: false }
+    }
+
+    /// Below other lines of a form, with labels as wide as [`FORM_LABEL`].
+    pub fn aligned(mut self) -> Self {
+        self.aligned = true;
+        self
+    }
+
+    fn clamp(&self, value: u32) -> u32 {
+        value.clamp(*self.range.start(), *self.range.end())
     }
 
     /// What is typed, or the number before if that is none.
@@ -65,8 +83,15 @@ impl SizeField {
         let typed = self.input.read(cx).value().trim().parse::<u32>();
         typed.map_or(self.shown, |value| match value == self.shown {
             true => value,
-            false => value.clamp(1, MOST),
+            false => self.clamp(value),
         })
+    }
+
+    /// Another number that nobody typed.
+    pub fn set(&mut self, value: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = value;
+        self.put(value, window, cx);
+        cx.notify();
     }
 
     fn put(&mut self, value: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,9 +129,10 @@ impl SizeField {
     }
 }
 
-impl Render for SizeField {
+impl Render for NumberField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted);
+        let label = if self.aligned { label.w(FORM_LABEL) } else { label };
         h_flex().flex_shrink_0().gap_2().child(label.child(self.label)).child(
             div().id(self.id).test_support().w(rems(8.0)).child(
                 NumberInput::new(&self.input)

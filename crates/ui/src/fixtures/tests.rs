@@ -1,8 +1,15 @@
 //! The list of fixtures and what its commands do.
 
+use std::sync::Arc;
+
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, SharedString, TestAppContext};
-use qlcrs_core::{Cell, Command, FixtureGroup, FixtureId, GroupId, LiveAction};
+use qlcrs_core::{
+    Cell, Command, Fixture, FixtureDef, FixtureGroup, FixtureId, GenericMode, GroupId, LiveAction,
+    NewFixtures,
+};
+
+use crate::session::Session;
 
 use crate::testing::{Screen, open};
 
@@ -200,4 +207,159 @@ fn a_size_that_is_typed_is_taken_when_the_field_is_left(cx: &mut TestAppContext)
     screen.click("search-fixtures", cx);
     screen.settle(cx);
     assert_eq!(group(&screen, cx).width, 3);
+}
+
+fn new_fixtures(screen: &Screen, cx: &mut TestAppContext) -> Vec<Fixture> {
+    screen.session.read_with(cx, |session, _| {
+        let fixtures = session.now().show.fixtures.iter();
+        fixtures.filter(|(id, _)| id.0 > 2).map(|(_, fixture)| fixture.clone()).collect()
+    })
+}
+
+fn type_into(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+    screen.click(field, cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+}
+
+/// Opens the window for new fixtures and selects a type there.
+fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestAppContext) {
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write(search, cx);
+    click(screen, item, cx);
+    screen.settle(cx);
+}
+
+#[gpui_kit::test]
+fn several_fixtures_are_added_from_the_library(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-add", cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.fixtures.len());
+    choose_type(&screen, "mak spo", "type Maker/Spot", cx);
+    type_into(&screen, "quantity", "2", cx);
+    type_into(&screen, "gap", "4", cx);
+    screen.click("next-free", cx);
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.len() == before + 2);
+    let fixtures = new_fixtures(&screen, cx);
+    let [first, second] = &fixtures[fixtures.len() - 2..] else { panic!("two were added") };
+    assert_eq!((first.name.as_str(), second.name.as_str()), ("Spot #1", "Spot #2"));
+    assert_eq!((first.mode.as_str(), second.address), ("Small", first.address + 7));
+    // The last one is selected.
+    screen.settle(cx);
+    assert!(is_there(&screen, "fixture-details", cx));
+}
+
+#[gpui_kit::test]
+fn a_fixture_cannot_be_added_where_another_one_is(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-taken", cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    choose_type(&screen, "wash", "type Maker/Wash", cx);
+    let taken = before.fixtures.values().find(|it| it.universe == 0).unwrap().address + 1;
+    type_into(&screen, "address", &taken.to_string(), cx);
+    assert!(is_there(&screen, "address-used", cx));
+    screen.press(&["enter"], cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.fixtures, before.fixtures);
+    });
+}
+
+#[gpui_kit::test]
+fn dimmers_have_as_many_channels_as_the_user_wants(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-dimmers", cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.fixtures.len());
+    screen.click("add-fixture", cx);
+    type_into(&screen, "dimmer-channels", "7", cx);
+    screen.click("next-free", cx);
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.len() == before + 1);
+    screen.session.read_with(cx, |session, _| {
+        let show = &session.now().show;
+        let (_, added) = show.fixtures.last_key_value().unwrap();
+        assert_eq!((added.name.as_str(), show.channel_count(added)), ("Dimmers", 7));
+    });
+}
+
+#[gpui_kit::test]
+fn a_fixture_gets_another_type_name_and_address(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-change", cx);
+    click(&screen, "fixture 1", cx);
+    screen.click("properties", cx);
+    screen.settle(cx);
+    type_into(&screen, "fixture-name", "Moved", cx);
+    screen.click("search-types", cx);
+    screen.write("spot", cx);
+    click(&screen, "type Maker/Spot", cx);
+    screen.settle(cx);
+    type_into(&screen, "address", "301", cx);
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures[&DIMMERS].name == "Moved");
+    screen.session.read_with(cx, |session, _| {
+        let fixture = &session.now().show.fixtures[&DIMMERS];
+        assert_eq!((fixture.def.0.as_str(), fixture.address), ("Maker/Spot", 300));
+    });
+}
+
+#[gpui_kit::test]
+fn what_the_search_hides_is_not_added(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-hidden", cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    // The generic dimmer is selected at first.
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write("spot", cx);
+    screen.press(&["enter"], cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert!(is_there(&screen, "search-types", cx), "the form is still open");
+    // Neither is a maker.
+    click(&screen, "Maker", cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.fixtures, before.fixtures);
+    });
+}
+
+#[gpui_kit::test]
+fn new_fixtures_go_into_the_group_that_is_selected(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-into-group", cx);
+    let heads = |session: &Session| session.now().show.groups[&GROUP].heads.clone();
+    let before = screen.session.read_with(cx, |session, _| heads(session));
+    click(&screen, "group 4", cx);
+    choose_type(&screen, "spot", "type Maker/Spot", cx);
+    screen.click("take", cx);
+    screen.wait(cx, |session| heads(session).len() == before.len() + 1);
+    screen.session.read_with(cx, |session, _| {
+        let (&last, _) = session.now().show.fixtures.last_key_value().unwrap();
+        assert!(heads(session).iter().any(|head| head.fixture == last));
+    });
+}
+
+#[gpui_kit::test]
+fn a_full_universe_is_skipped(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-full", cx);
+    screen.session.update(cx, |session, cx| {
+        let show = session.now().show.clone();
+        let remove = show.fixtures.iter().filter(|(_, it)| it.universe == 0);
+        let mut commands: Vec<_> = remove.map(|(&id, _)| Command::RemoveFixture(id)).collect();
+        let mut def = Arc::new(FixtureDef::generic("Generic", "Full"));
+        GenericMode::dimmers(512).add_to(&mut def);
+        let mode = def.modes[0].name.clone();
+        let name = "Full".into();
+        let full = NewFixtures { def, mode, name, universe: 0, address: 0, amount: 1, gap: 0 };
+        commands.extend(full.commands(&show, None).1);
+        session.edit("Fill".into(), commands, cx);
+    });
+    screen.wait(cx, |session| session.now().show.fixtures.values().any(|it| it.name == "Full"));
+    screen.settle(cx);
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    assert!(!is_there(&screen, "address-used", cx));
+    screen.click("take", cx);
+    screen.wait(cx, |session| {
+        session.now().show.fixtures.values().any(|it| it.name == "Dimmers" && it.universe == 1)
+    });
 }

@@ -12,6 +12,7 @@ mod desk;
 mod dial;
 mod efx;
 mod fixture;
+mod generic;
 mod group;
 mod history;
 mod matrix;
@@ -21,6 +22,7 @@ mod part;
 mod patch;
 mod playback;
 mod profile;
+mod rig;
 mod runner;
 mod show;
 mod sound;
@@ -46,6 +48,7 @@ pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,
 };
+pub use generic::GenericMode;
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
 pub use matrix::{Matrix, MatrixDrives, Pattern, PatternRef, Pixels, ScriptEngine};
@@ -57,6 +60,7 @@ pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
 };
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
+pub use rig::{NewFixtures, Obstacle, change_fixture};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,

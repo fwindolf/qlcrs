@@ -11,7 +11,8 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    Command, FixtureId, Function, FunctionId, FunctionKind, GroupId, LiveAction, Merge, Scene,
+    ChannelGroup, Colour, Command, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupId,
+    LiveAction, Merge, Scene,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::{Screen, open};
@@ -65,6 +66,15 @@ pub fn tests() -> Vec<Test> {
         delete_sequence_with_scene,
         test_function,
         fixtures_by_universe,
+        add_fixture,
+        find_fixture_type,
+        add_several_fixtures,
+        add_generic_dimmer,
+        add_generic_rgb,
+        first_free_address,
+        address_in_use,
+        edit_fixture,
+        change_fixture_type,
         search_fixtures but "not by channel",
         fixture_details,
         totals_of_selection,
@@ -895,6 +905,174 @@ fn fixtures_by_universe() {
         assert!(sees(screen, "fixture 1", cx));
         click(screen, "universe 0", cx);
         assert!(!sees(screen, "fixture 1", cx) && sees(screen, "fixture 0", cx));
+    });
+}
+
+/// Opens the form for a new fixture and selects a type.
+fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestAppContext) {
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write(search, cx);
+    click(screen, item, cx);
+    screen.settle(cx);
+}
+
+fn type_into(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+    screen.click(field, cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+}
+
+/// Accepts the form and returns the fixtures that are new then, in the order of their addresses.
+fn add(screen: &Screen, amount: usize, cx: &mut TestAppContext) -> Vec<Fixture> {
+    let fixtures = |session: &Session| session.now().show.fixtures.clone();
+    let before = screen.session.read_with(cx, |session, _| fixtures(session));
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.len() == before.len() + amount);
+    let after = screen.session.read_with(cx, |session, _| fixtures(session));
+    let new = after.into_iter().filter(|(id, _)| !before.contains_key(id));
+    let mut new: Vec<_> = new.map(|(_, fixture)| fixture).collect();
+    new.sort_by_key(|fixture| (fixture.universe, fixture.address));
+    new
+}
+
+fn add_fixture() {
+    in_fixtures("story-add-fixture", |screen, cx| {
+        choose_type(screen, "spot", "type Maker/Spot", cx);
+        screen.click("fixture-mode", cx);
+        choose(screen, 1, cx);
+        screen.click("fixture-universe", cx);
+        choose(screen, 1, cx);
+        type_into(screen, "address", "301", cx);
+        let new = add(screen, 1, cx).remove(0);
+        assert_eq!((new.name.as_str(), new.mode.as_str()), ("Spot", "Large"));
+        assert_eq!((new.universe, new.address), (1, 300));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(session.now().show.channel_count(&new), 5);
+        });
+        screen.settle(cx);
+        assert!(is_there(screen, "fixture-details", cx));
+    });
+}
+
+fn find_fixture_type() {
+    in_fixtures("story-find-type", |screen, cx| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.write("mak was", cx);
+        assert!(sees(screen, "type Maker/Wash", cx));
+        assert!(!sees(screen, "type Maker/Spot", cx) && !sees(screen, "Generic", cx));
+    });
+}
+
+fn add_several_fixtures() {
+    in_fixtures("story-add-several", |screen, cx| {
+        choose_type(screen, "spot", "type Maker/Spot", cx);
+        type_into(screen, "quantity", "3", cx);
+        type_into(screen, "gap", "2", cx);
+        type_into(screen, "address", "201", cx);
+        let new = add(screen, 3, cx);
+        let places: Vec<_> = new.iter().map(|it| (it.name.as_str(), it.address)).collect();
+        assert_eq!(places, [("Spot #1", 200), ("Spot #2", 205), ("Spot #3", 210)]);
+    });
+}
+
+fn add_generic_dimmer() {
+    in_fixtures("story-add-dimmer", |screen, cx| {
+        screen.click("add-fixture", cx);
+        type_into(screen, "dimmer-channels", "6", cx);
+        screen.click("next-free", cx);
+        let new = add(screen, 1, cx).remove(0);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&new.def].mode_channels(&new.mode).unwrap();
+            let groups: Vec<_> = channels.into_iter().map(|channel| channel.group).collect();
+            assert_eq!(groups, [ChannelGroup::Intensity; 6]);
+        });
+    });
+}
+
+fn add_generic_rgb() {
+    in_fixtures("story-add-rgb", |screen, cx| {
+        choose_type(screen, "generic rgb", "type Generic/Generic RGB", cx);
+        screen.click("fixture-mode", cx);
+        choose(screen, 1, cx);
+        let new = add(screen, 1, cx).remove(0);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&new.def].mode_channels(&new.mode).unwrap();
+            let colours: Vec<_> = channels.into_iter().filter_map(|it| it.colour).collect();
+            assert_eq!(colours, [Colour::Green, Colour::Red, Colour::Blue]);
+        });
+    });
+}
+
+fn first_free_address() {
+    in_fixtures("story-free-address", |screen, cx| {
+        choose_type(screen, "wash", "type Maker/Wash", cx);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let new = add(screen, 1, cx).remove(0);
+        let is_free = |address: u16| {
+            let ends = address + 3;
+            show.fixtures.values().filter(|it| it.universe == 0).all(|it| {
+                ends <= it.address || it.address + show.channel_count(it) as u16 <= address
+            })
+        };
+        assert_eq!(Some(new.address), (0..512).find(|&address| is_free(address)));
+    });
+}
+
+fn address_in_use() {
+    in_fixtures("story-address-used", |screen, cx| {
+        choose_type(screen, "wash", "type Maker/Wash", cx);
+        // The laser is there.
+        type_into(screen, "address", "101", cx);
+        assert!(is_there(screen, "address-used", cx));
+        let count = |session: &Session| session.now().show.fixtures.len();
+        let before = screen.session.read_with(cx, |session, _| count(session));
+        screen.click("take", cx);
+        screen.settle(cx);
+        assert!(is_there(screen, "address-used", cx), "the form stays open");
+        assert_eq!(screen.session.read_with(cx, |session, _| count(session)), before);
+    });
+}
+
+fn edit_fixture() {
+    in_fixtures("story-edit-fixture", |screen, cx| {
+        let scene = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&PALETTES].clone());
+        click(screen, "fixture 0", cx);
+        screen.click("properties", cx);
+        screen.settle(cx);
+        type_into(screen, "fixture-name", "Moved", cx);
+        type_into(screen, "address", "401", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.fixtures[&FRONT].name == "Moved");
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            assert_eq!(show.fixtures[&FRONT].address, 400);
+            assert_eq!(show.functions[&PALETTES], scene, "functions keep their values");
+        });
+    });
+}
+
+fn change_fixture_type() {
+    in_fixtures("story-change-type", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("properties", cx);
+        screen.settle(cx);
+        screen.click("search-types", cx);
+        screen.write("spot", cx);
+        click(screen, "type Maker/Spot", cx);
+        screen.settle(cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.fixtures[&DIMMERS].def.0 == "Maker/Spot");
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let scene = show.functions[&PALETTES].scene().unwrap();
+            assert!(scene.values.contains_key(&DIMMERS), "functions keep the fixture");
+        });
     });
 }
 

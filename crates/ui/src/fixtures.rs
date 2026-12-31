@@ -5,10 +5,10 @@ mod channels;
 mod details;
 mod edits;
 mod group;
+mod new_fixture;
 mod new_group;
 mod options;
 mod rows;
-mod size_field;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +28,7 @@ use qlcrs_core::{Command, FixtureId, GroupId, Show};
 use self::channels::ask_for_channels;
 use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
 use self::group::GroupEditor;
+use self::new_fixture::{Purpose, Remembered, ask_for_fixture};
 use self::new_group::ask_for_group;
 use self::rows::{Branch, Row, branches, in_order, members};
 use crate::icons::QlcIcon;
@@ -74,7 +75,9 @@ pub struct Fixtures {
     open: BTreeSet<SharedString>,
     selected: BTreeSet<Row>,
     /// Selected as soon as the engine has made it.
-    awaited: Option<GroupId>,
+    awaited: Option<Row>,
+    /// For the next form for a new fixture.
+    remembered: Remembered,
     /// Scroll to the selected row when the page is drawn next.
     reveal: bool,
     beside: Beside,
@@ -136,6 +139,7 @@ impl Fixtures {
             open: BTreeSet::new(),
             selected: BTreeSet::new(),
             awaited: None,
+            remembered: Remembered::default(),
             reveal: false,
             beside: Beside::Totals(String::new(), Totals::default()),
             listed: None,
@@ -167,10 +171,13 @@ impl Fixtures {
         let new = &universes(&show) - &universes(&before);
         self.open.extend(new.into_iter().map(|universe| Row::Universe(universe).item()));
         self.selected.retain(|row| row.is_in(&show));
-        if let Some(group) = self.awaited.filter(|id| show.groups.contains_key(id)) {
+        if let Some(row) = self.awaited.filter(|row| row.is_in(&show)) {
             self.awaited = None;
             self.reveal = true;
-            self.selected = BTreeSet::from([Row::Group(group)]);
+            if let Some(fixture) = row.fixture().and_then(|id| show.fixtures.get(&id)) {
+                self.open.insert(Row::Universe(fixture.universe).item());
+            }
+            self.selected = BTreeSet::from([row]);
         }
         self.list(cx);
         self.show_beside(window, cx);
@@ -362,9 +369,44 @@ impl Fixtures {
                 }
                 let label = format!("Add {name}");
                 let (id, command) = edits::new_group(&this.show, name, size, &fixtures);
-                this.awaited = Some(id);
+                this.awaited = Some(Row::Group(id));
                 this.edit(label, vec![command], cx);
             });
+        });
+    }
+
+    fn add_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Into the group that is selected, or that of the selected fixture, as in QLC+.
+        let group = self.selected.last().and_then(|row| match *row {
+            Row::Group(group) | Row::Member(group, _) => Some(group),
+            Row::Universe(_) | Row::Fixture(_) => None,
+        });
+        self.ask_for_fixture(Purpose::Add(group), window, cx);
+    }
+
+    /// The one that is selected, also in several groups.
+    fn one_fixture(&self) -> Option<FixtureId> {
+        self.fixtures().first().copied().filter(|_| self.fixtures().len() == 1)
+    }
+
+    fn change_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.one_fixture() {
+            self.ask_for_fixture(Purpose::Change(id), window, cx);
+        }
+    }
+
+    fn ask_for_fixture(&mut self, purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let remembered = self.remembered.clone();
+        let session = self.session.clone();
+        ask_for_fixture(session, purpose, remembered, window, cx, move |id, remembered, cx| {
+            if matches!(purpose, Purpose::Add(_)) {
+                // The window may be closed by now.
+                _ = this.update(cx, |this, _| {
+                    this.awaited = Some(Row::Fixture(id));
+                    this.remembered = remembered;
+                });
+            }
         });
     }
 
@@ -405,8 +447,21 @@ impl Fixtures {
         let name = |name: &'static str| if can_edit { name } else { "Not in operate mode" };
         toolbar(cx)
             .child(
+                tool("add-fixture", QlcIcon::Add, name("Add fixture"), can_edit)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_fixture(window, cx))),
+            )
+            .child(
                 tool("delete", QlcIcon::Remove, name("Delete"), can_edit && (fixtures || groups))
                     .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+            )
+            .child(
+                tool(
+                    "properties",
+                    QlcIcon::Maintenance,
+                    name("Properties"),
+                    can_edit && self.one_fixture().is_some(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.change_fixture(window, cx))),
             )
             .child(
                 tool("channels", QlcIcon::Fade, name("Channel properties"), can_edit && any)
@@ -646,7 +701,11 @@ fn context_menu(
     let delete = item("Delete", can_edit && (fixtures || groups), |this, _, cx| {
         this.delete_selected(cx);
     });
+    let is_one = page.one_fixture().is_some();
+    let properties =
+        item("Properties", can_edit, |this, window, cx| this.change_fixture(window, cx));
     let menu = if one_group { menu.item(rename) } else { menu };
+    let menu = if is_one { menu.item(properties) } else { menu };
     let menu = if can_edit && fixtures {
         let this = this.clone();
         menu.submenu("Add to group", window, cx, move |menu, _, cx| group_menu(&this, menu, cx))

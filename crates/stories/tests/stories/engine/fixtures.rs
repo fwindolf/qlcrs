@@ -70,6 +70,17 @@ fn change_fixture_type() {
     stage.edit(vec![Command::PutDefinition(Arc::new(other.clone()))]);
     stage.change_fixture(PAR, |par| par.def = DefKey::of(&other));
     assert_eq!(stage.look(0), [0, 80]);
+
+    // One with fewer channels. The wheel is the fifth of the par.
+    stage.edit(vec![Command::PutWidget(WidgetId(1), level_slider(None, &[(PAR, 1), (PAR, 4)]))]);
+    let mut small = Arc::new(FixtureDef::generic("Generic", "Generic"));
+    GenericMode::dimmers(2).add_to(&mut small);
+    let show = stage.engine.show();
+    let after = Fixture { mode: small.modes[0].name.clone(), ..show.fixtures[&PAR].clone() };
+    let commands = change_fixture(show, PAR, after, &small);
+    stage.edit(commands);
+    assert_eq!(stage.look(0), [0, 80]);
+    assert_eq!(stage.engine.show().console[&WidgetId(1)], level_slider(None, &[(PAR, 1)]));
 }
 
 fn delete_fixtures() {
