@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Lets a push to main through only if CI will most likely be green. Building any crate installs it, see
+# crates/core/build.rs.
+set -uo pipefail
+root=$(git rev-parse --show-toplevel) || exit 1
+passed=${CARGO_TARGET_DIR:-$root/target}/check/passed
+
+while read -r _ commit remote_ref remote_commit; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  # Deletes the branch.
+  [[ $commit =~ ^0+$ ]] && continue
+  if [ "$commit" != "$(git rev-parse HEAD)" ] || [ -n "$(git status --porcelain)" ]; then
+    echo "Push to main stopped: only what is checked out can be checked. Check out the commit you push," >&2
+    echo "and commit, stash or ignore everything else:" >&2
+    git status --short >&2
+    exit 1
+  fi
+  # Text that no check reads. If the remote commit is unknown here, git refuses the push anyway.
+  if changed=$(git diff --name-only "$remote_commit" "$commit" 2>/dev/null) &&
+    ! grep -qvE '^[^/]*\.md$|^(\.claude|design|tools)/.*\.md$' <<<"$changed"; then
+    continue
+  fi
+  [ "$(cat "$passed" 2>/dev/null)" = "$(git rev-parse 'HEAD^{tree}')" ] && continue
+  "$root/tools/check.sh" >&2 || { echo "Push to main stopped: CI would fail." >&2; exit 1; }
+done

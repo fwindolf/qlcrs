@@ -9,6 +9,9 @@ Status: early development, not ready for shows.
 
     cargo test
 
+`tools/check.sh` checks what CI checks, for the other systems too. The first build sets `core.hooksPath` of the
+clone, so that a push to `main` runs it.
+
 Linux needs some headers (`libasound2-dev libfontconfig1-dev libxkbcommon-x11-dev` on Debian and Ubuntu).
 
 Start the user interface. It uses the fixtures of an installed QLC+, or of the folder you name:

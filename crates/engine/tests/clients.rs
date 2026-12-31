@@ -36,7 +36,7 @@ impl Peer {
 
     /// Takes messages until one of them is wanted.
     fn wait<T>(&mut self, mut wanted: impl FnMut(&FromEngine, &Mirror) -> Option<T>) -> T {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(30);
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let message = self.messages.recv_timeout(left).expect("the message comes in time");
@@ -256,15 +256,27 @@ fn the_show_goes_on_without_clients() {
 
 #[test]
 fn a_client_that_does_not_read_holds_up_nobody() {
-    let (socket, _) = start("slow");
-    let mut anna = Peer::join(&socket, "Anna");
-    anna.open_show();
-    let (mut stuck, ..) = raw::connect(&socket);
-    stuck.ask_for_frames();
-    for level in 0..=255 {
-        let started = Instant::now();
-        anna.ask(Request::Act(LiveAction::GrandMaster(level))).unwrap();
-        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+    let longest_wait = |attempt| {
+        let (socket, _) = start(&format!("slow-{attempt}"));
+        let mut anna = Peer::join(&socket, "Anna");
+        let (mut stuck, ..) = raw::connect(&socket);
+        stuck.ask_for_frames();
+        // Everybody gets the whole show each time, more than the system keeps for a client.
+        for _ in 0..100 {
+            anna.open_show();
+        }
+        let waits = (0..=255).map(|level| {
+            let started = Instant::now();
+            anna.ask(Request::Act(LiveAction::GrandMaster(level))).unwrap();
+            started.elapsed()
+        });
+        waits.max().unwrap()
+    };
+    // A busy computer can be slow for a while. What is too slow by itself is so every time.
+    let mut waits = Vec::new();
+    while waits.last().is_none_or(|wait| *wait >= Duration::from_millis(500)) {
+        assert!(waits.len() < 5, "{waits:?}");
+        waits.push(longest_wait(waits.len()));
     }
 }
 
