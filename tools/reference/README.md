@@ -112,6 +112,21 @@ are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
 | DMX4ALL cables get only what is not dark at the start. | They get the rest, too, but last. |
 | The MIDI ports of a Pro Mk2 can be used. | Not yet. |
 
+## HID devices
+
+`qlcrs-hid` has no recordings either. Its tests play the devices with the bytes in the sources of QLC+ 4.14.3.
+QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| A device that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| Of several equal joysticks, the position decides. | The setting `port` of the patch decides. |
+| A DMX interface gets zeros when QLC+ starts. | It gets nothing before the first frame. |
+| The merger mode belongs to the computer. | It is the setting `merger` of a patch. |
+| Of the axes of a joystick, macOS shows the last 8 bits. | It shows the first 8, like the other systems. |
+| Two joysticks of one name and one USB adapter differ by position. | They differ by the number that Linux gave them, after the USB port. |
+| On Windows, an axis that a joystick leaves out can hide the one after it. | The axes follow each other. |
+
 ## Saved projects
 
 With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the

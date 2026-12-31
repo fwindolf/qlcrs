@@ -2,6 +2,7 @@
 paths:
   - "crates/device/**/*.rs"
   - "crates/artnet/**/*.rs"
+  - "crates/hid/**/*.rs"
   - "crates/midi/**/*.rs"
   - "crates/audio/**/*.rs"
   - "crates/net/**/*.rs"

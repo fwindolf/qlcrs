@@ -44,6 +44,9 @@ os.chdir(ROOT)
 # A hook gets these from git, and they would lead other git commands astray.
 for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
     os.environ.pop(variable, None)
+if LINUX:
+    # Checking for macOS needs no compiled C, and Linux has no compiler for it.
+    os.environ |= {"SDKROOT": "/", "CC_aarch64_apple_darwin": "true", "AR_aarch64_apple_darwin": "true"}
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
 LOGS = TARGET / "check"
 LOGS.mkdir(parents=True, exist_ok=True)

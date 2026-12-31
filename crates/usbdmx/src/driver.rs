@@ -4,13 +4,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
-use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, Told};
+use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, Told, Worker};
 
 use crate::ask::{Answers, ask};
 use crate::cable::Cable;
 use crate::find::{Found, Known, find};
 use crate::widget::{Mode, Protocol, Widget, needs_answers};
-use crate::worker::Worker;
+use crate::worker::{Orders, start};
 
 /// How often to look for cables that came or went.
 const LOOK_AROUND: Duration = Duration::from_secs(1);
@@ -24,7 +24,7 @@ pub struct UsbDmx {
     cables: Vec<Plugged>,
     lines: BTreeMap<LineId, Line>,
     /// By the path of the cable.
-    workers: BTreeMap<String, Worker>,
+    workers: BTreeMap<String, (Widget, Worker<Orders>)>,
     /// What the engine was told last.
     told: Option<Vec<KnownDevice>>,
     looked: Option<Instant>,
@@ -85,7 +85,7 @@ impl Driver for UsbDmx {
             Request::Frame { line: id, frame } => {
                 let Some(line) = self.lines.get_mut(&id) else { return };
                 if let Some((path, number)) = &line.place
-                    && let Some(worker) = self.workers.get(path)
+                    && let Some((_, worker)) = self.workers.get(path)
                 {
                     worker.orders().frames.insert(*number, frame.values.clone());
                 }
@@ -107,7 +107,7 @@ impl Driver for UsbDmx {
         self.connect(replies);
         for (&id, line) in &mut self.lines {
             if let Some((path, _)) = &line.place
-                && let Some(state) = self.workers.get(path).and_then(Worker::state)
+                && let Some(state) = self.workers.get(path).and_then(|(_, worker)| worker.state())
             {
                 line.told.tell(id, state, replies);
             }
@@ -233,14 +233,13 @@ impl UsbDmx {
             _ => "This cable cannot do that in this mode",
         };
         self.refuse(&others, problem, replies);
-        let same = |worker: &Worker| worker.widget == widget;
-        if !self.workers.get(path).is_some_and(same) {
+        if !self.workers.get(path).is_some_and(|(used, _)| *used == widget) {
             // The old one has to let go of the port first. The new one tries until it does.
             self.workers.remove(path);
-            let worker = Worker::start(known.cable.clone(), widget.clone(), replies.clone());
-            self.workers.insert(path.clone(), worker);
+            let worker = start(known.cable.clone(), widget.clone(), replies.clone());
+            self.workers.insert(path.clone(), (widget.clone(), worker));
         }
-        let Some(worker) = self.workers.get(path) else { return };
+        let Some((_, worker)) = self.workers.get(path) else { return };
         let mut orders = worker.orders();
         orders.frequency = frequency.unwrap_or(widget.frequency);
         let settings = BTreeMap::from([

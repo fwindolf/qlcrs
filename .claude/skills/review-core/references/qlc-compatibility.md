@@ -13,7 +13,7 @@ writing of QLC+ files, playback, fixtures, input and feedback, the virtual conso
 | Q6 | Did coverage of the comparison stay? | A project, function type or option is skipped that was compared before, or a new kind of function is not compared although it can be |
 | Q7 | Does the way back work? | A written `.qxw` loses, reorders or changes something that QLC+ stores; the original is overwritten; what cannot be exported is not listed first |
 | Q8 | Do older files of QLCrs still open? | Applies once a version was released: a changed file or setting has no way in from the old form |
-| Q9 | Do names stay the ones users know? | A function, option or device is called differently from QLC+ without a reason |
+| Q9 | Do names stay the ones users know? | A function, option or device is called differently from QLC+ without a reason, or a library builds the device names that projects store in another way |
 | Q10 | Is QLC+ code used properly? | Code, fixtures or scripts are taken from QLC+ (Apache-2.0) or elsewhere without the notice that the licence asks for |
 
 ## Which comparison to run

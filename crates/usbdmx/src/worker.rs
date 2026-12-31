@@ -1,19 +1,17 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::UNIVERSE_SIZE;
-use qlcrs_device::{Heard, LineId, LineState, Replies, Reply};
+use qlcrs_device::{Heard, Job, LineId, Replies, Reply, Worker};
 use serialport::{ClearBuffer, SerialPort};
 
 use crate::cable::{Cable, read};
 use crate::pro::{Reader, message};
 use crate::widget::{Protocol, Widget};
 
-/// How long to wait before a cable that failed is tried again.
-const RETRY: Duration = Duration::from_millis(200);
 /// The same as in QLC+. The standard asks for at least 92 and 12 microseconds.
 const BREAK: Duration = Duration::from_micros(110);
 const MARK_AFTER_BREAK: Duration = Duration::from_micros(16);
@@ -33,108 +31,58 @@ pub struct Orders {
     pub listeners: BTreeMap<LineId, Arc<Mutex<Heard>>>,
 }
 
-/// Talks to a cable until it is dropped, on a thread of its own because a cable can hang.
-#[derive(Debug)]
-pub struct Worker {
-    pub widget: Widget,
-    shared: Arc<Shared>,
+/// Talks to a cable as long as its worker exists.
+pub fn start(cable: Cable, widget: Widget, replies: Replies) -> Worker<Orders> {
+    let orders = Orders { frequency: widget.frequency, ..Orders::default() };
+    Worker::start(orders, move |job| talk(job, &mut *cable.open()?, &widget, &replies))
 }
 
-#[derive(Debug)]
-struct Shared {
-    orders: Mutex<Orders>,
-    /// `None` while it is not clear yet.
-    state: Mutex<Option<LineState>>,
-}
-
-impl Worker {
-    pub fn start(cable: Cable, widget: Widget, replies: Replies) -> Self {
-        let orders = Orders { frequency: widget.frequency, ..Orders::default() };
-        let shared = Arc::new(Shared { orders: Mutex::new(orders), state: Mutex::new(None) });
-        let job = Job { cable, widget: widget.clone(), replies, shared: Arc::downgrade(&shared) };
-        thread::spawn(move || job.run());
-        Self { widget, shared }
-    }
-
-    pub fn orders(&self) -> MutexGuard<'_, Orders> {
-        self.shared.orders.lock().expect("talking to a cable does not panic")
-    }
-
-    pub fn state(&self) -> Option<LineState> {
-        self.shared.state.lock().expect("nobody panics here").clone()
-    }
-}
-
-struct Job {
-    cable: Cable,
-    widget: Widget,
-    replies: Replies,
-    shared: Weak<Shared>,
-}
-
-impl Job {
-    fn run(self) {
-        while self.shared.strong_count() > 0 {
-            let Err(error) = self.cable.open().and_then(|mut port| self.talk(&mut *port)) else {
-                return;
-            };
-            self.tell(LineState::Failed(error.to_string()));
-            thread::sleep(RETRY);
+fn talk(
+    job: &Job<Orders>,
+    port: &mut dyn SerialPort,
+    widget: &Widget,
+    replies: &Replies,
+) -> io::Result<()> {
+    let mut session = match widget.protocol {
+        Protocol::Open => Session::Open,
+        Protocol::Pro { has_setup } => {
+            Session::Pro { needs_setup: has_setup, reader: Reader::default() }
         }
-    }
-
-    fn tell(&self, state: LineState) {
-        if let Some(shared) = self.shared.upgrade() {
-            *shared.state.lock().expect("nobody panics here") = Some(state);
+        Protocol::Dmx4All => {
+            // Whether it is there, and how many channels it sends. QLC+ goes on without an
+            // answer, too.
+            for question in ["C?", "N511"] {
+                port.write_all(question.as_bytes())?;
+                read(port, &mut [0], REPLY_WITHIN)?;
+            }
+            Session::Dmx4All { sent: Box::new([None; UNIVERSE_SIZE]), next: 0 }
         }
-    }
-
-    /// Ends without an error when nobody needs the cable any more.
-    fn talk(&self, port: &mut dyn SerialPort) -> io::Result<()> {
-        let mut session = match self.widget.protocol {
-            Protocol::Open => Session::Open,
-            Protocol::Pro { has_setup } => {
-                Session::Pro { needs_setup: has_setup, reader: Reader::default() }
-            }
-            Protocol::Dmx4All => {
-                // Whether it is there, and how many channels it sends. QLC+ goes on without an
-                // answer, too.
-                for question in ["C?", "N511"] {
-                    port.write_all(question.as_bytes())?;
-                    read(port, &mut [0], REPLY_WITHIN)?;
-                }
-                Session::Dmx4All { sent: Box::new([None; UNIVERSE_SIZE]), next: 0 }
-            }
-            Protocol::Vince => {
-                port.write_all(&[0, 0])?;
-                port.write_all(&vince(1, &[]))?;
-                Session::Vince
-            }
-        };
-        self.tell(LineState::Connected);
-        while let Some(shared) = self.shared.upgrade() {
-            let orders = shared.orders.lock().expect("nobody panics here");
-            // QLC+ rounds to whole milliseconds, too.
-            let period = (1000.0 / f64::from(orders.frequency.max(1))).round();
-            let period = Duration::from_millis(period as u64);
-            let frames = orders.frames.clone();
-            drop(orders);
-            drop(shared);
-            let until = Instant::now() + period;
-            if let Some(values) = session.round(port, &self.widget, &frames, until)? {
-                self.hear(&values);
-            }
-            thread::sleep(until.saturating_duration_since(Instant::now()));
+        Protocol::Vince => {
+            port.write_all(&[0, 0])?;
+            port.write_all(&vince(1, &[]))?;
+            Session::Vince
         }
-        Ok(())
+    };
+    job.connected();
+    while let Some((frequency, frames)) =
+        job.orders(|orders| (orders.frequency, orders.frames.clone()))
+    {
+        // QLC+ rounds to whole milliseconds, too.
+        let period = (1000.0 / f64::from(frequency.max(1))).round();
+        let until = Instant::now() + Duration::from_millis(period as u64);
+        if let Some(values) = session.round(port, widget, &frames, until)? {
+            job.orders(|orders| orders.hear(&values, replies));
+        }
+        thread::sleep(until.saturating_duration_since(Instant::now()));
     }
+    Ok(())
+}
 
-    fn hear(&self, values: &[u8]) {
-        let Some(shared) = self.shared.upgrade() else { return };
-        let orders = shared.orders.lock().expect("nobody panics here");
-        for (&line, heard) in &orders.listeners {
+impl Orders {
+    fn hear(&self, values: &[u8], replies: &Replies) {
+        for (&line, heard) in &self.listeners {
             heard.lock().expect("nobody panics here").hear(values, |channel, value| {
-                self.replies.send(Reply::Input { line, channel, value });
+                replies.send(Reply::Input { line, channel, value });
             });
         }
     }
