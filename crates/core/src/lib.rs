@@ -22,7 +22,7 @@ pub use beat::{BeatSource, Beats};
 pub use command::{Command, CommandError};
 pub use console::{
     Area, Button, ButtonAction, ClickAndGo, Console, Control, CueList, DialFunction, DialPart,
-    DialPreset, Feedback, Frame, Level, Page, Pages, PlayButtons, SideFader, Signal,
+    DialPreset, Feedback, Frame, Level, PadLights, Page, Pages, PlayButtons, SideFader, Signal,
     SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId,
     WidgetKind,
 };

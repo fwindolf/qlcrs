@@ -102,6 +102,41 @@ impl Default for Feedback {
     }
 }
 
+impl Feedback {
+    pub fn lights(&self) -> PadLights {
+        let Self { off, on, elsewhere } = self;
+        PadLights { off: off.variant, on: on.variant, elsewhere: elsewhere.variant }
+    }
+
+    /// Keeps the values, which are the colours on most controllers.
+    pub fn set_lights(&mut self, lights: PadLights) {
+        self.off.variant = lights.off;
+        self.on.variant = lights.on;
+        self.elsewhere.variant = lights.elsewhere;
+    }
+}
+
+/// The kinds of light of a pad, such as dim, bright and blinking. See [`Signal::variant`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PadLights {
+    pub off: Option<u8>,
+    pub on: Option<u8>,
+    pub elsewhere: Option<u8>,
+}
+
+impl PadLights {
+    /// The lights that most buttons have. QLC+ saves them with each button only, so this is how a
+    /// show remembers what is usual in it. `None` if no button has a pad.
+    pub fn usual(console: &Console) -> Option<Self> {
+        let mut counts = BTreeMap::<_, usize>::new();
+        for lights in console.values().filter_map(Widget::pad).map(Feedback::lights) {
+            *counts.entry(lights).or_default() += 1;
+        }
+        // Of equally many, always the same.
+        counts.into_iter().rev().max_by_key(|&(_, count)| count).map(|(lights, _)| lights)
+    }
+}
+
 /// Holds other widgets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
@@ -346,6 +381,23 @@ impl Widget {
     pub fn frame(&self) -> Option<&Frame> {
         match &self.kind {
             WidgetKind::Frame(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    /// What the pad of a button shows.
+    pub fn pad(&self) -> Option<&Feedback> {
+        match &self.kind {
+            WidgetKind::Button(button) => button.trigger.control.as_ref().map(|c| &c.feedback),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pad_mut(&mut self) -> Option<&mut Feedback> {
+        match &mut self.kind {
+            WidgetKind::Button(button) => {
+                button.trigger.control.as_mut().map(|control| &mut control.feedback)
+            }
             _ => None,
         }
     }

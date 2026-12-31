@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show};
+use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show, Values};
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -20,10 +20,12 @@ pub enum ToEngine {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
+    /// Replaces the show with an empty one that has no project file yet.
+    New,
     /// Replaces the show with a project of QLC+.
     Open(PathBuf),
-    /// The same after an engine was lost, unless another client was faster and a project is open
-    /// already.
+    /// The same after an engine was lost, unless another client was faster and has opened, created
+    /// or edited a show already.
     OpenAgain(PathBuf),
     /// Writes the show into a new project of QLC+, which becomes the project. The full path is
     /// needed. Only a project that this engine saved is replaced.
@@ -38,6 +40,9 @@ pub enum Request {
     Act(LiveAction),
     /// Uses the virtual console.
     Operate(DeskAction),
+    /// Shows these values on stage while the client edits them, and nothing that it showed before.
+    /// They are no edit. It ends with `None`, with another show, and when the client leaves.
+    Preview(Option<Values>),
     /// The edits that can be undone, oldest first.
     Revisions,
     /// Restarts the adapter for one kind of device.

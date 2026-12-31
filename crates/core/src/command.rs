@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::console::check_widget;
+use crate::console::{PadLights, check_widget};
 use crate::{
     Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
@@ -45,6 +45,12 @@ pub enum Command {
     PutWidget(WidgetId, Widget),
     /// Also removes everything in the widget.
     RemoveWidget(WidgetId),
+    /// Changes the lights of all buttons that have the old ones. With [`PadLights::usual`] as the
+    /// old ones, only the exceptions stay.
+    ChangePadLights {
+        from: PadLights,
+        to: PadLights,
+    },
     /// Connects a universe to devices, or replaces its connections.
     PutUniverse(u16, Universe),
     /// Only removes the connections. The fixtures in the universe stay.
@@ -88,6 +94,8 @@ pub enum CommandError {
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
     UnknownWidget(WidgetId),
+    /// No button has a pad with these lights.
+    NoPads,
     /// The lower limit is above the upper one, or the value is not between them.
     SliderOutOfRange(WidgetId),
     UnknownPage {
@@ -138,6 +146,7 @@ impl fmt::Display for CommandError {
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
+            Self::NoPads => write!(f, "no button has a pad with these lights"),
             Self::SliderOutOfRange(id) => {
                 write!(f, "the value of slider {} is not between its limits", id.0)
             }
@@ -345,6 +354,19 @@ impl Command {
                         undo.push(Self::PutWidget(id, widget));
                         open.push(id);
                     }
+                }
+                Ok(undo)
+            }
+            Self::ChangePadLights { from, to } => {
+                let mut undo = Vec::new();
+                for (id, widget) in &mut show.console {
+                    if widget.pad().is_some_and(|pad| pad.lights() == *from) {
+                        undo.push(Self::PutWidget(*id, widget.clone()));
+                        widget.pad_mut().expect("has one").set_lights(*to);
+                    }
+                }
+                if undo.is_empty() {
+                    return Err(CommandError::NoPads);
                 }
                 Ok(undo)
             }

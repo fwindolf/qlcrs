@@ -147,3 +147,51 @@ fn a_level_moves_a_blended_step() {
     playback.act(Level(PARENT, 0.5));
     assert_eq!(tick(&mut playback), [100, 75]);
 }
+
+#[test]
+fn a_preview_is_on_stage_until_it_ends() {
+    let mut playback = rig_with(vec![]);
+    playback.act(Start(A));
+    let look = |playback: &mut Playback| {
+        let frame = playback.tick(TICK)[0];
+        (frame[0], frame[2])
+    };
+    assert_eq!(look(&mut playback), (100, 50));
+    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR, 2, 90)])));
+    assert_eq!(look(&mut playback), (180, 90));
+    // The next one replaces it, also where it was higher.
+    playback.preview(1, Some(values(&[(PAR, 0, 120)])));
+    assert_eq!(look(&mut playback).0, 120);
+    playback.preview(2, Some(values(&[(PAR, 0, 150)])));
+    playback.preview(1, None);
+    assert_eq!(look(&mut playback).0, 150);
+    playback.preview(2, None);
+    assert_eq!(look(&mut playback), (100, 50));
+}
+
+#[test]
+fn a_preview_moves_with_its_fixture() {
+    let mut history = rig();
+    let mut playback = Playback::default();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR_2, 0, 90)])));
+    let mut moved = history.show().fixtures[&PAR].clone();
+    moved.address = 100;
+    let commands = vec![Command::PutFixture(PAR, moved), Command::RemoveFixture(PAR_2)];
+    history.apply("test", "Patch", commands).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    let frame = playback.tick(TICK)[0];
+    assert_eq!((frame[0], frame[10], frame[100]), (0, 0, 180));
+}
+
+#[test]
+fn a_preview_does_not_survive_a_restart_of_the_engine() {
+    let mut playback = rig_with(vec![]);
+    playback.preview(1, Some(values(&[(PAR, 0, 180)])));
+    assert_eq!(playback.tick(TICK)[0][0], 180);
+    let saved = serde_json::to_string(&playback.saved()).unwrap();
+    let mut restored = Playback::default();
+    let plan = Arc::new(Plan::new(rig().show()));
+    assert!(restored.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
+    assert_eq!(restored.tick(TICK)[0][0], 0);
+}

@@ -10,8 +10,8 @@ use std::{fs, thread};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
-use qlcrs_core::{DeskAction, WidgetId};
-use qlcrs_qlc::{Import, Library, read_project};
+use qlcrs_core::{DeskAction, Show, WidgetId};
+use qlcrs_qlc::{Import, Library, Original, read_project};
 
 use crate::{Engine, Opened, Saved, Unsaved};
 
@@ -280,13 +280,14 @@ impl Clients {
                 );
             }
             Incoming::Left(client) => {
-                // Nobody else would end its flashes.
+                // Nobody else would end its flashes and its preview.
+                engine.preview(client, None);
                 for id in self.0.remove(&client).into_iter().flat_map(|client| client.holds) {
                     engine.operate(DeskAction::Release(id));
                 }
                 self.tell(engine);
             }
-            Incoming::Loaded { client, id, is_again: true, .. } if engine.project.is_some() => {
+            Incoming::Loaded { client, id, is_again: true, .. } if engine.number > 0 => {
                 self.answer(client, id, Ok(Answer::Done));
             }
             Incoming::Loaded { client, id, path, import, unsaved, .. } => {
@@ -352,6 +353,7 @@ impl Clients {
         client: ClientId,
         request: Request,
     ) -> Result<Answer, String> {
+        let id = client;
         let client = self.0.get_mut(&client).ok_or("the client is gone")?;
         match request {
             Request::Apply { label, commands } => {
@@ -368,6 +370,10 @@ impl Clients {
                     _ => {}
                 }
                 engine.operate(action);
+            }
+            Request::Preview(values) => engine.preview(id, values),
+            Request::New => {
+                engine.open(None, Show::default(), Original::default(), Unsaved::default());
             }
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),

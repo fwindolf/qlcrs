@@ -99,3 +99,6 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | The cues of old files become a chaser whose steps last no time. | Each cue lasts until somebody goes on. |
 | The crossfader and submasters do not dim cues that are collections. | They do. |
 | An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |
+
+Nothing is edited while the comparison plays. There, one more thing differs: a channel that somebody unticks in the
+scene editor stays lit in QLC+ until the editor closes. In QLCrs, it goes dark at once.

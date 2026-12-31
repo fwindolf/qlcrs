@@ -18,7 +18,7 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, CommandError, DeskAction, DeskLight, History, LiveAction, LiveState, Plan, Playback,
-    Revision, Show, UNIVERSE_SIZE,
+    Revision, Show, UNIVERSE_SIZE, Values,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_qlc::Original;
@@ -302,6 +302,11 @@ impl Engine {
     pub fn act(&mut self, action: LiveAction) {
         self.touched();
         self.playback.act(action);
+    }
+
+    /// See [`Playback::preview`].
+    pub fn preview(&mut self, editor: u64, values: Option<Values>) {
+        self.playback.preview(editor, values);
     }
 
     /// Uses the virtual console, like the mouse and controllers do.

@@ -3,13 +3,14 @@ use std::path::PathBuf;
 
 use qlcrs_core::*;
 use qlcrs_engine::{Engine, Unsaved};
-use qlcrs_qlc::{Library, read_project};
+use qlcrs_qlc::{Library, Original, read_project};
 
 use super::stage::*;
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
+        new_project but "it does not come back after a crash until it is saved",
         choose_startup_function,
         startup_function_runs,
         save_project but "only into a new file, not over the one that was opened",
@@ -21,7 +22,16 @@ pub fn tests() -> Vec<Test> {
         blackout,
         grand_master,
         live_edit_function,
+        feedback_defaults,
     ]
+}
+
+fn new_project() {
+    let mut stage = Stage::playing(scene(&[(PAR, 1, 200)]));
+    assert_eq!(stage.look(1), [200]);
+    stage.engine.open(None, Show::default(), Original::default(), Unsaved::default());
+    assert_eq!(*stage.engine.show(), Show::default());
+    assert_eq!(stage.running(), []);
 }
 
 fn choose_startup_function() {
@@ -199,4 +209,30 @@ fn live_edit_function() {
     assert_eq!(stage.look(0), [10, 100]);
     stage.put(scene(&[(PAR, 1, 150)]));
     assert_eq!(stage.look(0), [10, 150], "everything else goes on");
+}
+
+fn feedback_defaults() {
+    let mut file = OpenFile::new("feedback");
+    let lights = |off, on, elsewhere| PadLights { off, on, elsewhere };
+    let pad = |channel, lights| {
+        let mut feedback = Feedback::default();
+        feedback.set_lights(lights);
+        let control = Some(Control { universe: 0, channel, feedback });
+        let action = ButtonAction::Toggle { function: Some(IT), level: None };
+        let trigger = Trigger { control, key: None };
+        widget(None, WidgetKind::Button(Button { action, trigger, icon: None }))
+    };
+    let (dim, own) = (lights(Some(1), Some(6), Some(10)), lights(Some(0), Some(13), None));
+    let pads = [(1, dim), (2, dim), (3, own)];
+    let commands = pads.map(|(id, lights)| Command::PutWidget(WidgetId(id), pad(id, lights)));
+    file.engine.apply("Test", "Pads", commands.into()).unwrap();
+
+    let new = lights(Some(2), Some(5), Some(10));
+    file.engine
+        .apply("Test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .unwrap();
+    let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap().show;
+    assert_eq!(PadLights::usual(&saved.console), Some(new));
+    let lights = [1, 2, 3].map(|id| saved.console[&WidgetId(id)].pad().unwrap().lights());
+    assert_eq!(lights, [new, new, own]);
 }

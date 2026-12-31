@@ -645,13 +645,15 @@ enum Owner {
     Flash(FunctionId),
     /// A level slider of the console.
     Slider(WidgetId),
+    /// What somebody is editing right now, see [`Playback::preview`].
+    Preview(u64),
 }
 
 impl Owner {
     fn function(self) -> Option<FunctionId> {
         match self {
             Self::Function(id) | Self::Flash(id) => Some(id),
-            Self::Slider(_) => None,
+            Self::Slider(_) | Self::Preview(_) => None,
         }
     }
 }
@@ -673,6 +675,8 @@ pub struct Playback {
     runner: Runner,
     /// In the order they were started. Later ones win on latest-value channels.
     faders: Vec<Fader>,
+    /// By editor, see [`Self::preview`].
+    previews: BTreeMap<u64, Values>,
     grand_master: u8,
     blackout: bool,
     operating: bool,
@@ -747,6 +751,7 @@ impl Default for Playback {
             scripts: Box::new(NoScripts),
             runner: Runner::default(),
             faders: Vec::new(),
+            previews: BTreeMap::new(),
             grand_master: 255,
             blackout: false,
             operating: false,
@@ -812,6 +817,9 @@ impl Playback {
         }
         self.output = vec![[0; UNIVERSE_SIZE]; plan.universes];
         (self.runner, self.faders, self.desk) = (runner, faders, desk);
+        // Whoever edited something is gone.
+        self.faders.retain(|fader| !matches!(fader.owner, Owner::Preview(_)));
+        self.previews.clear();
         (self.grand_master, self.blackout) = (grand_master, blackout);
         self.operating = operating;
         (self.values, self.below) = (values, below);
@@ -884,7 +892,8 @@ impl Playback {
                 });
                 continue;
             }
-            let id = fader.owner.function().expect("sliders were handled before");
+            // Previews start again below.
+            let Some(id) = fader.owner.function() else { continue };
             let function = &plan.functions[&id];
             fader.blend = function.blend;
             let is_flash = matches!(fader.owner, Owner::Flash(_));
@@ -921,6 +930,10 @@ impl Playback {
         }
         let old = std::mem::replace(&mut self.plan, plan);
         let (old, new) = (old.layout.clone(), self.plan.layout.clone());
+        // The fixtures may have moved.
+        for (editor, values) in self.previews.clone() {
+            self.preview(editor, Some(values));
+        }
         self.with_desk(|desk, playback| {
             if old.console != new.console {
                 desk.change(&old.console, &new.console, playback);
@@ -1178,6 +1191,27 @@ impl Playback {
         self.stop_fader(Owner::Slider(slider), 0);
     }
 
+    /// Shows values on stage while somebody edits them, without a fade. They replace what the same
+    /// `editor` showed before. `None` ends it.
+    pub fn preview(&mut self, editor: u64, values: Option<Values>) {
+        let owner = Owner::Preview(editor);
+        let Some(values) = values else {
+            self.previews.remove(&editor);
+            return self.stop_fader(owner, 0);
+        };
+        let mut fades = Vec::new();
+        for (&fixture, channels) in &values {
+            for (&channel, &value) in channels {
+                let Some((index, planned)) = self.plan.channel(fixture, channel) else { continue };
+                let PlannedChannel { can_fade, intensity, .. } = planned;
+                fades.push(Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) });
+            }
+        }
+        let at = self.fader(owner, Priority::Normal);
+        self.faders[at].fades = fades;
+        self.previews.insert(editor, values);
+    }
+
     fn dim(&mut self, owner: Owner, level: f64) {
         let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
         if let Some(fader) = self.faders.iter_mut().find(holds) {
@@ -1327,7 +1361,7 @@ impl Playback {
         let index = index.unwrap_or(self.faders.len());
         let blend = match owner {
             Owner::Function(id) | Owner::Flash(id) => self.plan.functions[&id].blend,
-            Owner::Slider(_) => Blend::Normal,
+            Owner::Slider(_) | Owner::Preview(_) => Blend::Normal,
         };
         self.faders.insert(
             index,

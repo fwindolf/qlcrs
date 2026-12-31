@@ -634,3 +634,56 @@ fn impossible_limits_and_pages_are_refused() {
     let widget = changed(frame(Some(DESK)), |frame| frame.pages = Some(pages));
     assert_eq!(refuse(widget), CommandError::UnknownPage { frame: A, page: 1 });
 }
+
+#[test]
+fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
+    let lights = |off, on, elsewhere| PadLights { off: Some(off), on: Some(on), elsewhere };
+    let pad = |channel, lights| {
+        let mut trigger = control(channel);
+        trigger.control.as_mut().unwrap().feedback.set_lights(lights);
+        trigger
+    };
+    let (dim, own) = (lights(1, 6, Some(10)), lights(0, 13, None));
+    let widgets = vec![
+        (DESK, frame(None)),
+        (WidgetId(10), button_for(DESK, toggle(LOOK), pad(1, dim))),
+        (WidgetId(11), button_for(DESK, toggle(OTHER), pad(2, dim))),
+        (WidgetId(12), button_for(DESK, toggle(OTHER), pad(3, own))),
+        // Most buttons count, not most widgets.
+        (WidgetId(13), slider_for(DESK, SliderDrives::Submaster { value: 0 }, pad(4, own))),
+        (WidgetId(14), slider_for(DESK, SliderDrives::Submaster { value: 0 }, pad(5, own))),
+    ];
+    let mut rig = Rig::new(widgets);
+    rig.playback.take_lights();
+    assert_eq!(PadLights::usual(&rig.history.show().console), Some(dim));
+    let before = rig.history.show().clone();
+
+    let new = lights(2, 5, Some(10));
+    rig.history
+        .apply("test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .unwrap();
+    rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
+    let shown = rig.playback.take_lights();
+    let of =
+        |channel| shown.iter().find(|light| light.channel == channel).map(|light| light.signal);
+    let signal = |value, variant| Some(Signal { value, variant: Some(variant) });
+    assert_eq!((of(1), of(2)), (signal(1, 2), signal(1, 2)));
+    let kept: Vec<_> = [12, 13, 14].map(WidgetId).into();
+    let console = &rig.history.show().console;
+    assert!(kept.iter().all(|id| console[id] == before.console[id]));
+
+    rig.history.undo();
+    assert_eq!(rig.history.show(), &before);
+}
+
+#[test]
+fn pad_lights_that_no_button_has_cannot_change() {
+    let mut history = rig();
+    let lights = PadLights { off: None, on: None, elsewhere: None };
+    let error = history.apply(
+        "test",
+        "Lights",
+        vec![Command::ChangePadLights { from: lights, to: lights }],
+    );
+    assert_eq!(error, Err(CommandError::NoPads));
+}

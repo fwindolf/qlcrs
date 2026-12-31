@@ -440,6 +440,45 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     anna.wait(shows(ButtonState::Off));
 }
 
+#[test]
+fn a_preview_ends_with_the_client_that_edits() {
+    let (socket, _) = start("preview");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let show = &anna.mirror.now.show;
+    let scene = show.functions[&SCENE].scene().unwrap();
+    let mut values = scene.values.clone();
+    values.values_mut().flat_map(|channels| channels.values_mut()).for_each(|value| *value = 201);
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    let lit = |message: &FromEngine| match message {
+        FromEngine::Event(Event::Frames(frames)) => {
+            Some(frames.iter().flatten().filter(|value| **value == 201).count())
+        }
+        _ => None,
+    };
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::Preview(Some(values))).unwrap();
+    let all = anna.wait(|message, _| lit(message).filter(|count| *count > 0));
+    assert_eq!(anna.mirror.now.history.undo, None);
+    drop(ben);
+    // What is no light, such as a position, stays as it was.
+    anna.wait(|message, _| lit(message).filter(|count| *count < all));
+}
+
+#[test]
+fn a_new_show_is_empty_and_has_no_file() {
+    let (socket, _) = start("new");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.ask(Request::New).unwrap();
+    assert_eq!(*anna.mirror.now.show, Show::default());
+    assert_eq!(anna.mirror.now.project, None);
+    assert_eq!(anna.mirror.now.number, anna.mirror.now.saved);
+    // Another client that lost the engine must not bring the old show back.
+    anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert_eq!(*anna.mirror.now.show, Show::default());
+}
+
 /// Clients that do not follow the rules.
 mod raw {
     use std::io::{BufRead, BufReader, Write};
