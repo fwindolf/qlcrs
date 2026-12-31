@@ -76,6 +76,7 @@ enum Driven {
 #[derive(Clone, Copy, Debug)]
 struct Driver {
     index: usize,
+    channel: PlannedChannel,
     fine: Fine,
 }
 
@@ -84,7 +85,7 @@ enum Fine {
     None,
     /// The next channel, so both are one 16-bit value.
     Next,
-    Elsewhere(usize),
+    Elsewhere(usize, PlannedChannel),
 }
 
 impl PlannedEfx {
@@ -95,15 +96,18 @@ impl PlannedEfx {
             if !head.can(entry.drives) {
                 return None;
             }
-            let first_slot = fixtures.get(&entry.fixture)?.first_slot;
+            let PlannedFixture { first_slot, channels } = fixtures.get(&entry.fixture)?;
             let driver = |coarse: Option<u16>, fine: Option<u16>| {
                 let coarse = coarse?;
                 let fine = match fine {
                     None => Fine::None,
                     Some(fine) if fine == coarse + 1 => Fine::Next,
-                    Some(fine) => Fine::Elsewhere(first_slot + fine as usize),
+                    Some(fine) => {
+                        Fine::Elsewhere(first_slot + fine as usize, channels[fine as usize])
+                    }
                 };
-                Some(Driver { index: first_slot + coarse as usize, fine })
+                let index = first_slot + coarse as usize;
+                Some(Driver { index, channel: channels[coarse as usize], fine })
             };
             Some(match entry.drives {
                 Drives::Position => Driven::Position {
@@ -128,13 +132,18 @@ impl PlannedEfx {
             // Like QLC+, this wraps around when the shape is larger than the DMX range.
             let coarse = value as i64 as u32;
             let fine = ((value - value.floor()) * 255.0) as u32;
-            fades.push(match driver.fine {
-                Fine::Next => Fade::fixed(driver.index, 2, (coarse << 8).wrapping_add(fine)),
-                _ => Fade::fixed(driver.index, 1, coarse),
-            });
-            fades.last_mut().expect("just added").relative = relative;
-            if let Fine::Elsewhere(index) = driver.fine {
-                fades.push(Fade::fixed(index, 1, fine));
+            let mut push = |index, width, value, channel: PlannedChannel, relative| {
+                let PlannedChannel { can_fade, intensity, .. } = channel;
+                let fade = Fade::fixed(index, width, value);
+                fades.push(Fade { can_fade, intensity, relative, ..fade });
+            };
+            let (width, value) = match driver.fine {
+                Fine::Next => (2, (coarse << 8).wrapping_add(fine)),
+                _ => (1, coarse),
+            };
+            push(driver.index, width, value, driver.channel, relative);
+            if let Fine::Elsewhere(index, channel) = driver.fine {
+                push(index, 1, fine, channel, false);
             }
         };
         match self.drives.get(at.entry).and_then(Option::as_ref) {
@@ -368,10 +377,13 @@ impl Plan {
 }
 
 /// Something that changes the light now. Unlike a command, it cannot be undone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LiveAction {
     Start(FunctionId),
     Stop(FunctionId),
+    /// From 0 to 1, until the function ends. It can be set before the function starts. A function
+    /// that starts others passes its level on to them.
+    Level(FunctionId, f64),
     StopAll,
     GrandMaster(u8),
     Blackout(bool),
@@ -407,6 +419,8 @@ struct Fade {
     intensity: bool,
     /// The value is added to what is there. The middle of the range changes nothing.
     relative: bool,
+    /// It fades from the value of the scene before, instead of from what is there.
+    crossfade: bool,
     end: FadeEnd,
 }
 
@@ -434,6 +448,7 @@ impl Fade {
             can_fade: planned.can_fade,
             intensity: planned.intensity,
             relative: false,
+            crossfade: planned.coarse_from.or(planned.fine_from).is_some(),
             end: FadeEnd::None,
         };
         fade.current = fade.read(values);
@@ -465,6 +480,7 @@ impl Fade {
             can_fade: false,
             intensity: false,
             relative: false,
+            crossfade: false,
             end: FadeEnd::None,
         }
     }
@@ -497,12 +513,27 @@ impl Fade {
         self.elapsed_ms >= self.fade_ms
     }
 
-    fn write(&self, values: &mut [u8], slots: &[Option<Slot>], blend: Blend) {
+    /// The value at the level of the function and of the chaser that runs it.
+    fn at_level(&self, level: f64, parent_level: f64) -> u32 {
+        if self.can_fade && self.crossfade && self.fade_ms == 0 {
+            // Stops on the way from the scene before.
+            let moved = (f64::from(self.start.abs_diff(self.target)) * level) as u32;
+            let value =
+                if self.target > self.start { self.start + moved } else { self.start - moved };
+            (f64::from(value) * parent_level) as u32
+        } else if self.can_fade && self.intensity {
+            (f64::from(self.current) * (level * parent_level) + 0.5).floor() as u32
+        } else {
+            self.current
+        }
+    }
+
+    fn write(&self, current: u32, values: &mut [u8], slots: &[Option<Slot>], blend: Blend) {
         let htp = slots[self.index].is_some_and(|slot| slot.merge == Merge::Htp);
-        let mut new = self.current;
+        let mut new = current;
         if self.relative {
             let shift = 8 * (self.width - 1);
-            let sum = (self.read(values) + self.current).saturating_sub(0x7f << shift);
+            let sum = (self.read(values) + current).saturating_sub(0x7f << shift);
             new = sum.min((0x100 << shift) - 1);
         } else {
             let below = self.read(values);
@@ -529,6 +560,8 @@ struct Fader {
     on_top: bool,
     blend: Blend,
     fades: Vec<Fade>,
+    level: f64,
+    parent_level: f64,
     stopping: bool,
 }
 
@@ -553,6 +586,7 @@ pub(crate) enum FaderChange {
     Start { function: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
     Move { efx: FunctionId, moves: Vec<Move> },
     Paint { matrix: FunctionId, pixels: Pixels, fade_in_ms: u32, fade_out_ms: u32 },
+    Level { function: FunctionId, level: f64, parent_level: f64 },
     Stop { function: FunctionId, fade_out_ms: u32 },
 }
 
@@ -654,6 +688,14 @@ impl Playback {
                 }
             }
             LiveAction::Stop(id) => self.runner.stop(id),
+            LiveAction::Level(id, level) => {
+                if self.plan.functions.contains_key(&id) {
+                    self.runner.set_level(&self.plan.functions, id, level.clamp(0.0, 1.0));
+                    for change in self.runner.take_changes() {
+                        self.change_fader(change);
+                    }
+                }
+            }
             LiveAction::StopAll => self.runner.stop_all(),
             LiveAction::GrandMaster(value) => self.grand_master = value,
             LiveAction::Blackout(on) => self.blackout = on,
@@ -709,6 +751,12 @@ impl Playback {
                     }
                 }
             }
+            FaderChange::Level { function, level, parent_level } => {
+                let holds = |fader: &&mut Fader| fader.function == function && !fader.stopping;
+                if let Some(fader) = self.faders.iter_mut().find(holds) {
+                    (fader.level, fader.parent_level) = (level, parent_level);
+                }
+            }
             FaderChange::Stop { function, fade_out_ms } => {
                 let holds = |fader: &Fader| fader.function == function && !fader.stopping;
                 if fade_out_ms == 0 {
@@ -736,8 +784,18 @@ impl Playback {
         let first_on_top = self.faders.iter().position(|fader| fader.on_top);
         let index = first_on_top.filter(|_| !on_top).unwrap_or(self.faders.len());
         let blend = self.plan.functions[&function].blend;
-        self.faders
-            .insert(index, Fader { function, on_top, blend, fades: Vec::new(), stopping: false });
+        self.faders.insert(
+            index,
+            Fader {
+                function,
+                on_top,
+                blend,
+                fades: Vec::new(),
+                level: 1.0,
+                parent_level: 1.0,
+                stopping: false,
+            },
+        );
         index
     }
 
@@ -757,7 +815,7 @@ impl Playback {
         }
 
         for fader in &mut self.faders {
-            let (stopping, blend) = (fader.stopping, fader.blend);
+            let Fader { stopping, blend, level, parent_level, .. } = *fader;
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
                 if fade.end == FadeEnd::FindTarget {
@@ -765,7 +823,7 @@ impl Playback {
                     fade.end = FadeEnd::Release;
                 }
                 fade.advance(elapsed_ms);
-                fade.write(values, slots, blend);
+                fade.write(fade.at_level(level, parent_level), values, slots, blend);
                 let htp = slots[fade.index].is_some_and(|slot| slot.merge == Merge::Htp);
                 let no_effect = fade.intensity && htp && blend == Blend::Normal;
                 let dark =

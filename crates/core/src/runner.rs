@@ -45,6 +45,12 @@ struct Run {
     state: State,
     /// The scene that a chaser ran before this one.
     blend_from: Option<FunctionId>,
+    /// From 0 to 1. The user and the functions that start this one share it, and the last one to
+    /// set it wins. `None` means that nobody has set it since the function last ended.
+    level: Option<f64>,
+    /// The level of the chaser that runs this scene.
+    parent_level: Option<f64>,
+    keep_levels: bool,
 }
 
 /// Speeds imposed by the function that started this one.
@@ -111,7 +117,7 @@ impl Runner {
     }
 
     pub fn stop(&mut self, id: FunctionId) {
-        self.stop_from(id, Source::User);
+        self.stop_from(id, Source::User, false);
     }
 
     pub fn stop_all(&mut self) {
@@ -141,10 +147,60 @@ impl Runner {
     }
 
     /// The user can stop everything. A function only withdraws its own wish.
-    fn stop_from(&mut self, id: FunctionId, source: Source) {
+    ///
+    /// `keep_levels` is for scenes that run again as the next step of a sequence.
+    fn stop_from(&mut self, id: FunctionId, source: Source, keep_levels: bool) {
         let Some(run) = self.runs.get_mut(&id) else { return };
         run.sources.retain(|&other| source != Source::User && other != source);
-        run.stop |= run.sources.is_empty();
+        if run.sources.is_empty() {
+            run.stop = true;
+            run.keep_levels = keep_levels;
+        }
+    }
+
+    fn level(&self, id: FunctionId) -> f64 {
+        self.runs.get(&id).and_then(|run| run.level).unwrap_or(1.0)
+    }
+
+    pub fn set_level(&mut self, functions: &Functions, id: FunctionId, level: f64) {
+        self.run(id).level = Some(level);
+        self.pass_level_on(functions, id);
+    }
+
+    fn pass_level_on(&mut self, functions: &Functions, id: FunctionId) {
+        let level = self.level(id);
+        let run = &self.runs[&id];
+        match &run.state {
+            State::Idle | State::Scene | State::Efx(_) | State::Matrix(_) => {
+                let parent_level = run.parent_level.unwrap_or(1.0);
+                self.changes.push(FaderChange::Level { function: id, level, parent_level });
+            }
+            State::Collection { .. } => {
+                for child in functions[&id].children() {
+                    self.adjust_level(functions, child, level);
+                }
+            }
+            State::Steps(steps) => {
+                let Some(Step { function, .. }) = steps.current else { return };
+                if functions[&function].scene().is_none() {
+                    self.adjust_level(functions, function, level);
+                } else if let Some(parent_level) = &mut self.run(function).parent_level {
+                    *parent_level = level;
+                    self.pass_level_on(functions, function);
+                }
+            }
+        }
+    }
+
+    /// Does nothing if the child has ended since its parent set its level.
+    fn adjust_level(&mut self, functions: &Functions, child: FunctionId, level: f64) {
+        if self.run(child).level.is_some() {
+            self.set_level(functions, child, level);
+        }
+    }
+
+    pub fn take_changes(&mut self) -> Vec<FaderChange> {
+        std::mem::take(&mut self.changes)
     }
 
     pub fn scene_values<'a>(&'a self, functions: &'a Functions, id: FunctionId) -> &'a Values {
@@ -184,7 +240,7 @@ impl Runner {
                 self.advance(functions, id, elapsed_ms);
             }
         }
-        std::mem::take(&mut self.changes)
+        self.take_changes()
     }
 
     fn begin(&mut self, functions: &Functions, id: FunctionId) {
@@ -201,7 +257,9 @@ impl Runner {
             },
             FunctionKind::Collection(members) => {
                 let overrides = self.runs[&id].overrides;
+                let level = self.level(id);
                 for &member in members {
+                    self.set_level(functions, member, level);
                     self.start_from(member, Source::Function(id), overrides);
                 }
                 State::Collection { active: members.iter().copied().collect(), young: 2 }
@@ -218,7 +276,9 @@ impl Runner {
                 })
             }
         };
-        self.run(id).state = state;
+        let run = self.run(id);
+        run.state = state;
+        run.keep_levels = false;
         for (parent, run) in &mut self.runs {
             if let State::Collection { active, young: 1.. } = &mut run.state
                 && functions.get(parent).is_some_and(|parent| parent.children().contains(&id))
@@ -230,6 +290,7 @@ impl Runner {
 
     fn advance(&mut self, functions: &Functions, id: FunctionId, elapsed_ms: u32) {
         let run = self.runs.get_mut(&id).expect("running");
+        let changes = self.changes.len();
         match &mut run.state {
             State::Scene => {}
             State::Idle if functions[&id].scene().is_none() => {}
@@ -299,6 +360,11 @@ impl Runner {
                 }
             }
         }
+        // It may have a new fader now, which does not know the level yet.
+        let is_new = |change: &FaderChange| !matches!(change, FaderChange::Level { .. });
+        if self.changes[changes..].iter().any(is_new) {
+            self.pass_level_on(functions, id);
+        }
     }
 
     fn finish(&mut self, functions: &Functions, id: FunctionId) {
@@ -318,7 +384,7 @@ impl Runner {
             }
             State::Collection { active, .. } => {
                 for member in active {
-                    self.stop_from(member, Source::Function(id));
+                    self.stop_from(member, Source::Function(id), false);
                 }
             }
             State::Steps(steps) => {
@@ -326,11 +392,19 @@ impl Runner {
                     let list = StepList::of(&functions[&id]).expect("has steps");
                     let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out;
                     self.run(step.function).overrides.fade_out = fade_out;
-                    self.stop_from(step.function, Source::Function(id));
+                    // The step may have been started in this tick, and then it still begins. It has to
+                    // do that at the level of the sequence.
+                    let starts = self.queue.contains(&step.function);
+                    let keep_levels = starts && matches!(list.kind, StepKind::Sequence(_));
+                    self.stop_from(step.function, Source::Function(id), keep_levels);
                 }
             }
         }
-        self.run(id).blend_from = None;
+        let run = self.run(id);
+        run.blend_from = None;
+        if !run.keep_levels {
+            (run.level, run.parent_level) = (None, None);
+        }
         for run in self.runs.values_mut() {
             if let State::Collection { active, .. } = &mut run.state {
                 active.remove(&id);
@@ -372,7 +446,8 @@ impl Runner {
             end = Some(step.start + i64::from(step.duration));
             let is_scene = functions[&step.function].scene().is_some();
             steps.last_scene = is_scene.then_some(step.function);
-            self.stop_from(step.function, Source::Function(id));
+            let keep_levels = matches!(list.kind, StepKind::Sequence(_));
+            self.stop_from(step.function, Source::Function(id), keep_levels);
             steps.current = None;
         }
         let Some(index) = self.next_index(&list, steps) else { return false };
@@ -400,6 +475,13 @@ impl Runner {
             start: position.step_start(duration, end, is_first),
             elapsed_ms: elapsed_ms.saturating_add(late_ms),
         });
+        let level = self.level(id);
+        if functions[&function].scene().is_some() {
+            self.run(function).parent_level = Some(level);
+            self.set_level(functions, function, 1.0);
+        } else {
+            self.set_level(functions, function, level);
+        }
         let overrides = Overrides { duration: None, ..speed };
         self.start_from(function, Source::Function(id), overrides);
         true
@@ -536,7 +618,7 @@ impl Runner {
             }
         }
         for (function, parent) in orphans {
-            self.stop_from(function, Source::Function(parent));
+            self.stop_from(function, Source::Function(parent), false);
         }
         for (id, count) in orders {
             let order = self.shuffled(count);

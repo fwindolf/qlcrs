@@ -35,6 +35,8 @@ const EFX_LENGTH: usize = 1100;
 const MATRIX_LENGTH: usize = 400;
 /// For everything that has steps or members.
 const LENGTH: usize = 120;
+/// The levels at which functions start, and to which they change halfway.
+const LEVELS: [(f64, f64); 5] = [(1.0, 1.0), (0.5, 0.75), (1.0, 0.3), (0.0, 1.0), (0.9, 0.0)];
 /// The colours that a matrix can have.
 const MAX_COLOURS: usize = 5;
 /// Ticks after the last function was stopped, to let it fade out.
@@ -168,8 +170,12 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
             FunctionKind::Matrix(_) => MATRIX_LENGTH,
             _ => LENGTH,
         };
-        events.push((index * STEP, LiveAction::Start(*id)));
-        events.push((index * STEP + length, LiveAction::Stop(*id)));
+        let start = index * STEP;
+        let (level, later) = LEVELS[index % LEVELS.len()];
+        events.push((start, LiveAction::Level(*id, level)));
+        events.push((start, LiveAction::Start(*id)));
+        events.push((start + length / 2, LiveAction::Level(*id, later)));
+        events.push((start + length, LiveAction::Stop(*id)));
     }
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
     events.push((ticks / 3, LiveAction::GrandMaster(101)));
@@ -321,6 +327,7 @@ fn play_reference(
         command.arg(match action {
             LiveAction::Start(id) => format!("start:{}@{tick}", id.0),
             LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
+            LiveAction::Level(id, level) => format!("level:{}:{level}@{tick}", id.0),
             LiveAction::GrandMaster(value) => format!("gm:{value}@{tick}"),
             other => return Err(format!("the reference cannot do {other:?}").into()),
         });

@@ -20,5 +20,8 @@ the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because 
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
 speeds, because real ones mostly count whole beats.
 
+Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
+dimmed after the sequence has ended. QLCrs does not, so the reference program corrects that.
+
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.

@@ -1,5 +1,5 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
-// reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | gm:VALUE@TICK]...
+// reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
 #include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
@@ -95,11 +95,16 @@ int main(int argc, char** argv)
             const QStringList c = p[0].split(':');
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
             Function* fn = doc.function(c[1].toUInt());
+            if (c[0] == "level") { fn->requestAttributeOverride(Function::Intensity, c[2].toDouble()); continue; }
             if (c[0] == "start") fn->start(timer, FunctionParent::master());
             else fn->stop(FunctionParent::master());
         }
         g_ns += 20000000LL;
         timer->timerTick();
+        // QLC+ keeps the level of a sequence on its scene after the sequence has ended, so the scene
+        // stays dimmed when something else starts it. QLCrs does not copy that.
+        for (Function* fn : doc.functions())
+            if (fn->type() == Function::SceneType && !fn->isRunning()) fn->resetAttributes();
         QCoreApplication::processEvents();
         for (Universe* u : universes)
         {
