@@ -1,11 +1,17 @@
 //! Small pieces that several views share.
 
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::theme::{colours, tabular};
 
 pub fn title(text: &'static str) -> Div {
     div().text_xl().font_semibold().child(text)
+}
+
+/// A number that changes or stands in a column.
+pub fn number(text: impl Into<SharedString>) -> Div {
+    div().font_features(tabular()).child(text.into())
 }
 
 pub fn count(number: usize, what: &str) -> String {
@@ -20,6 +26,7 @@ pub fn chip(
     cx: &App,
 ) -> impl StatefulInteractiveElement + IntoElement + use<> {
     let theme = cx.theme();
+    let colours = colours(cx);
     h_flex()
         .id(label)
         .role(Role::Button)
@@ -27,19 +34,19 @@ pub fn chip(
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .tab_index(0)
         .test_support()
-        .h(px(30.0))
+        .h_8()
         .px_3()
         .gap_2()
-        .rounded_full()
+        .rounded(theme.radius)
         .border_1()
-        .border_color(if on { theme.primary } else { theme.border })
-        .bg(if on { theme.colors.list_active } else { theme.colors.list })
-        .when(on, |chip| chip.text_color(theme.primary))
+        .border_color(if on { colours.edit_ink } else { colours.line })
+        .bg(if on { colours.edit_soft } else { colours.surface })
+        .text_color(if on { colours.edit_ink } else { colours.ink_muted })
         .text_sm()
-        .cursor_pointer()
+        .font_medium()
         .focus_visible(|style| style.border_color(theme.ring))
         .child(label)
-        .child(div().text_xs().text_color(theme.muted_foreground).child(number.to_string()))
+        .child(self::number(number.to_string()).text_xs())
 }
 
 pub fn empty(title: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {

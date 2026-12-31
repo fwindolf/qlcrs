@@ -1,0 +1,21 @@
+---
+paths:
+  - "crates/ui/**/*.rs"
+---
+# Elements
+
+- Colours, sizes, spacing, radii, type and motion come from `design/tokens.json` through the theme, and components
+  and states from `design/README.md`. A value written into a view is a finding. What the design system lacks is added
+  there first. Only colours that are data, such as a light or a button's own colour, come from elsewhere.
+- Sizes are relative to the text size, so that enlarging the interface keeps its proportions. Pixels are for
+  hairlines and for positions that the user or a project chose.
+- A component of the UI kit is used before one of our own, also for menus, pickers, trees, tables and resizable
+  panels, because it brings the keyboard, focus and dismissal with it. One of our own that a second view needs moves
+  to the shared parts.
+- Whatever can be clicked has a role, a name and a place in the keyboard order, and shows its focus. An icon alone also
+  has a tooltip.
+- An element's identity comes from the id of the thing it shows, never from its position or its text, because
+  selection, focus and scroll position follow the identity when a list changes.
+- A list that grows with the show draws only what is visible.
+- Opening something moves the focus into it, closing it gives the focus back.
+- Long text is cut at the end and readable in a tooltip. A region that shrinks says which of its parts gives way.

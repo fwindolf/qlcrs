@@ -1,0 +1,20 @@
+---
+paths:
+  - "crates/ui/**/*.rs"
+---
+# Commands, selection and dragging
+
+- What the user can do is one command, whether it comes from a button, a menu, a key, quick find or a drop. Name,
+  icon, shortcut and when it is available are decided in one place, or they drift apart.
+- A command for several items is sent to the engine as one change, so that one undo takes it back.
+- Playing and editing are different commands on different gestures. Selecting, searching, dragging or opening
+  something never changes what is on stage.
+- A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
+  drops what no longer exists.
+- Dragging is a second way to do something that a menu or key does too, and both send the same command. The place
+  asks before the drop if it takes what is dragged, and shows the result.
+- Asking for confirmation is for what undo cannot bring back.
+- A shortcut works only where its effect is visible, and never while text is typed. Blackout and stop all work
+  everywhere.
+- Texts are whole sentences or names in sentence case, in the words of QLC+ where users know them. A sentence is never
+  put together from pieces, because other languages order them differently.

@@ -1,0 +1,216 @@
+# QLCrs design system
+
+QLCrs is used next to a stage, often in the dark, by someone who looks at the lights and not at the screen. The interface stays quiet and grey so that the only colours are the ones on stage, plus two that carry meaning.
+
+`tokens.json` holds every value, and the app builds its theme from it. Each component has rules and a preview in `components/`.
+
+## Principles
+
+1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. An item can be both: selected and running are separate signs.
+2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, not by hue.
+3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
+4. **The screen and the pad agree.** A console button looks like the pad on the controller: dim when off, bright when on, pulsing when something else started it.
+5. **Nothing surprises during a show.** Live controls keep their place and size. Nothing that appears pushes a live control away, and no dialog covers one unasked.
+
+## States
+
+Every state has a shape, icon or word as well as a colour. Each has one look everywhere.
+
+| State | Look | Applies to |
+| --- | --- | --- |
+| Off | Neutral fill, `line` border | everything that can run |
+| Running | `live-soft` fill, 2px solid `live-ink` border, play icon in `live-ink` | cards, rows, cues |
+| Running on the console | The button's own colour at full strength, 2px `live-ink` border, play icon | console buttons |
+| Started elsewhere | As off, with a 2px dashed `live-ink` border that pulses | console buttons |
+| Next | 1px solid `live-ink` border, the word "Next" | cues, chaser steps |
+| Selected | `edit-soft` fill, 2px `edit-ink` border | anything that can be edited |
+| Focused | 2px `edit-ink` ring outside the control, 2px away | anything the keyboard reaches |
+| Listening for a controller | Dashed `edit-ink` border, pulse, "Press a control" | console widgets, input fields |
+| Disabled | 45% opacity, and a tooltip that says why | controls |
+| Disconnected | Unplug icon and a sentence in `danger-ink`; the last known value stays, at 45% opacity | devices and what depends on them |
+| Connected | Check icon and "Connected" in `ok-ink` | devices |
+| Failed | Alert icon and a sentence in `danger-ink` | devices, files, functions |
+
+When an item is selected and running, it keeps the running look and gets the selection as an outer 2px `edit-ink` ring.
+
+There is no warning colour. Yellow and orange would look live. Something the user should know but that does not break the show uses `ink`, the alert icon and a sentence on `raised`. If light or control is lost, it uses `danger-ink`.
+
+## Colours the user chose
+
+Console widgets can carry their own background and text colour, and imported QLC+ projects are full of them. They are the user's data: never change them in the file, only in how they are drawn. Mix in sRGB.
+
+| State | Fill | Text |
+| --- | --- | --- |
+| Off | 25% of the colour, 75% `well` | the user's text colour if it has 4.5:1 on the fill, else `ink` |
+| Started elsewhere | as off; only the border pulses, so the text stays readable | as off |
+| Running | 100% of the colour | the user's text colour if it has 4.5:1 on the fill, else black or white, whichever has more contrast |
+
+Without a colour of its own, a button is `raised` when off, and `live` with `on-live` when running. Frames and labels take 12% of their colour over `surface`, so a page of bright frames stays calm. Background pictures are drawn at 40% opacity.
+
+## Type
+
+Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, macOS and Linux. It was drawn to keep 0 and O, and 1, l and I apart, which matters for addresses read in the dark.
+
+- `title` once per page, `heading` for panels and frames, `label` for names and buttons, `body` for sentences, `caption` for second lines.
+- Nothing is smaller than 12px.
+- Every number that changes or sits in a column uses `number` or `readout`, with tabular figures, so it does not jitter.
+- The system font is what GPUI Kit advises. This one replaces it on purpose, for the reason above.
+- Sentence case everywhere. No capitals for emphasis.
+
+## Space, size and shape
+
+- Space comes from the `space-*` steps only. In GPUI these are `gap_1` to `gap_8` and `p_1` to `p_8`. Tight inside a group, one step more between groups.
+- Controls are `control` high. Buttons use the arrow pointer, only links use the hand. What is touched during a show is `control-lg` or more. Nothing clickable is under `control-sm`.
+- `radius-md` for controls and cards, `radius-lg` for what contains them, `radius-sm` for swatches and caps. Full rounds are only for lamps, knobs, toggles and status dots.
+- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp.
+- Do not nest a card in a card.
+- A function or button is a card because it is an object that can be pressed, dragged and dropped. Settings, text and sections are not cards.
+- Facts in one line are joined with commas, not with dots in the middle.
+
+## Layout
+
+- **Sidebar**, `sidebar` wide, can be resized and folded away: the project, quick find, the pages, and under them the tree of the current page (folders of functions, groups and universes of fixtures). Always icon and word.
+- **Top bar**: breadcrumb, undo and redo on the left. Grand master, blackout and stop all on the right. It never scrolls, moves or hides, and nothing covers it.
+- **Middle**: the objects, as a grid when they have a look (functions, console) and as a table when they have numbers (fixtures, channels).
+- **Inspector**, `inspector` wide, on the right: the settings of the selection. It opens beside the objects, not over them.
+- **Selection bar**, floating at the bottom of the middle while something is selected: how many, and what can be done with all of them. The list ends with enough space to scroll past it.
+- **Notices** along the bottom edge. The page above gets shorter, so no control moves.
+- Everything works at 860 by 520, the smallest window. When it gets narrow, first the inspector folds away, then the sidebar.
+
+## Nested things
+
+Functions are in folders, collections and chasers contain functions, fixtures are in groups and universes, widgets are in frames and pages.
+
+- A tree is only for real containment. It indents by 16px, shows how many things are inside, and keeps what was folded open.
+- A folder shows its subfolders first, then its content. The breadcrumb leads back up, and each part of it takes drops.
+- Something playing inside a closed folder, frame or page shows the play icon on it.
+- "Used by" lists where a function or fixture is used: before deleting, in the inspector.
+
+## Search and filter
+
+- Quick find (Ctrl K) covers the whole project. The search on a page covers the current folder and everything under it, and each result shows its folder.
+- Words match in any order and anywhere in the name. Matches in a tree keep their parents visible.
+- A filter that is on is always visible and has a way to clear it. When nothing fits, the page says which filter hides the rest.
+- The selection survives searching and filtering, and the count says how many selected items are hidden.
+
+## Selecting
+
+- A click selects one, Ctrl or Cmd adds, Shift takes the range, dragging over empty space draws a frame around several. Ctrl A takes all that the filter shows. Escape clears.
+- The arrow keys move the selection, Space starts or stops, Enter or a double-click opens, F2 renames, Delete deletes.
+- An action on several items is one step for undo.
+- Selecting never starts anything. On the console, this is what Play and Edit are for.
+
+## Drag and drop
+
+Everything that can be dragged can also be done with a menu or the keyboard.
+
+| Drag | Onto | Result |
+| --- | --- | --- |
+| functions, folders | a folder in the tree, a part of the breadcrumb | moves them |
+| functions | empty space on the console | one button each, with name and colour |
+| functions | a button or fader of the console | links it |
+| functions | a chaser, collection or track of a show | adds them at the line |
+| fixtures | a group | adds them, they stay in their other groups |
+| fixtures | a universe or the address map | moves them to the shown addresses |
+| a device | a universe | connects it |
+
+- Dragging one of several selected items drags all of them, and the count is shown at the pointer.
+- The place it will go is shown before the drop: a 2px `edit-ink` line between items, or a 2px `edit-ink` border around what takes it. What cannot take it stays as it is.
+- Holding over a closed folder or another page for half a second opens it. Near an edge the list scrolls. Escape cancels.
+- Nothing can be dragged while the console is in Play.
+
+## Editing the console and mapping controllers
+
+What works in QLC+, and its form here:
+
+| QLC+ today | Why it works | Here |
+| --- | --- | --- |
+| Design and operate mode | no accident during a show | Play, Edit and Map controls. The show goes on in all of them |
+| Auto-detect: press the control instead of typing its number | nobody knows the numbers | "Map controls" shows all numbers at once and goes to the next widget after each press |
+| Widget matrix | eight buttons are one task | dragging several functions makes a row of buttons |
+| Function tree next to the console (version 5) | what is needed is in reach | the same tree in the sidebar on every page |
+| Solo frames | one colour at a time without thinking | "One at a time" in the header of the frame |
+| Monitoring colour and custom feedback | the pad tells the truth | feedback chosen as dim, bright or pulse, seen on the pad at once |
+| Input profiles with names and colours for controls | "Pad 3" instead of "channel 131" | a picture of the controller with what each control does |
+| Values taken over only when the fader passes them | light does not jump | the default, with a line on the fader that shows where |
+
+A dialog for one widget at a time is what does not work well. The inspector replaces it.
+
+## Motion and flashing
+
+- Motion explains a change. `fast` for hover and press, `move` for popovers and panels. Live state switches at once, without a transition.
+- The pulse fades a border between 100% and 35% and back in `pulse`, the same for all widgets, in step. It is never a hard blink.
+- The interface never flashes more than three times a second. Lamps and swatches show a strobe as a strobe icon, not as flashing.
+- With reduced motion, the pulse stands still at 100%. The dashed border still tells the state.
+
+## Icons
+
+Lucide, from GPUI Kit, 16px in controls and the sidebar, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+
+| Thing | Icon | Thing | Icon |
+| --- | --- | --- | --- |
+| Scene | `Lightbulb` | Running | `Play` |
+| Collection | `Layers` | Stop | `Square` |
+| Chaser | `ListOrdered` | Blackout | `EyeOff` |
+| Sequence | `ListVideo` | Alert | `TriangleAlert` |
+| Effect (EFX) | `Orbit` | Connected | `Check` |
+| RGB matrix | `Grid3x3` | Disconnected | `Unplug` |
+| Audio | `AudioLines` | Fixture | `LampCeiling` |
+| Script | `ScrollText` | Device | `Cable` |
+| Show | `ChartNoAxesGantt` | Strobe | `Zap` |
+
+## Controls
+
+These follow what audio software already taught its users.
+
+- Drag a fader or knob to change it, hold Shift for fine steps, double-click to type a value. Alt-click sets the default. The wheel and the arrow keys work too.
+- A knob turns with vertical dragging.
+- Values are shown in the unit the user picked, percent or 0 to 255, and always next to the control.
+- A picker remembers its filter and search until the project is closed.
+- Several selected items can be changed at once. Fields with different values show "Mixed".
+- Escape cancels a drag, a dialog or a selection, the topmost first. It never stops the show.
+- Undo covers editing. Starting, stopping and faders are not undone.
+- Ask before something is lost, not before something that Undo brings back.
+
+## Words
+
+- Name things as QLC+ does: scene, chaser, collection, universe, virtual console, solo frame. Its users know them.
+- An action that asks for more before it happens ends with "…".
+- Buttons are verbs: "Open", "Add fixture", "Stop all". The button that confirms repeats the verb, never "OK".
+- A problem is one sentence on what happened and one on what happens next: "Not plugged in. It connects as soon as it is."
+- Addresses and universes count from 1.
+- Leave room: German labels are about a third longer. Truncate names at the end and show them in full in a tooltip.
+
+## Review checklist
+
+A screen passes when every answer is yes.
+
+1. Is everything amber live right now, and everything live amber (or its own user colour with the live border)?
+2. Is everything blue selected, focused, the current page or a main action?
+3. Can each state be told without colour, by shape, icon or word?
+4. Are all colours, sizes, spaces and radii tokens? No literals in `crates/ui`.
+5. Is text at least 12px, with 4.5:1 contrast, and are fields, icons and borders with meaning at 3:1, in both themes?
+6. Are live controls at least 40px high, and everything else at least 24px?
+7. Does nothing move or cover a live control when a notice, panel or dialog appears?
+8. Do changing numbers use tabular figures in a fixed width?
+9. Do user colours follow the table, and stay unchanged in the file?
+10. Are empty, loading, disabled, disconnected, long-name and hundreds-of-items cases drawn?
+11. Does every control work with the keyboard, show its focus, and have an accessible name?
+12. Is there one main action at most, no card in a card, no gradient, no coloured icon tile, no decoration?
+13. Does everything that can be dragged show where it will go, work without the mouse and undo in one step?
+14. Do nested lists, search and selection behave as described, also with a filter on?
+15. Is there one page title, and does every sentence say something the screen does not already show?
+
+## Sources
+
+- Layout, spacing, pointers, words and commands on the desktop: [GPUI Kit design guides](https://gpui-kit.com/docs/design-guides/) (CC BY 4.0, adapted).
+- Practices for desktop apps in Rust: [gpui-starter](https://gpui-starter.freeoxide.com/blog/rust-gui-best-practices-2026/).
+- Nested pages in a sidebar that take drops, and quick find: [Notion](https://www.notion.com/help/navigate-with-the-sidebar).
+- Clicking a parameter and moving a control to map it, and taking over values: [Live manual](https://www.ableton.com/en/manual/midi-and-key-remote-control/).
+- Drag and drop with the keyboard, and no handles in trees: [Clarity](https://uxdesign.cc/drag-and-drop-for-design-systems-8d40502eb26d).
+- Pads that show the clip's colour and pulse while it plays, and light and dark themes that follow the system: [Ableton Push manual](https://www.ableton.com/en/manual/using-push-2/), [Live 12 manual](https://www.ableton.com/en/live-manual/12/first-steps/).
+- Colour as information about state, and one central list of colours: [grandMA3 manual](https://help.malighting.com/grandMA3/2.3/HTML/ws_colors_system.html).
+- Colours named by role, always paired with a foreground: [Canva app guidelines](https://www.canva.dev/docs/apps/design-guidelines/colors/).
+- Off, on and monitoring as three button states: [QLC+ manual](https://docs.qlcplus.org/v4/virtual-console/button).
+- Shift for fine steps, double-click to type: [FabFilter](https://www.fabfilter.com/help/pro-l/using/knobs), [Soundtoys](https://support.soundtoys.com/article/91-soundtoys-shortcuts).
+- Three flashes a second at most: [WCAG 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html).

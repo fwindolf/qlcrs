@@ -1,5 +1,6 @@
 //! All functions as cards. A click starts or stops one.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -9,9 +10,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
 
+use crate::look::{Light, Look, colours_of};
 use crate::parts::{chip, count, empty, title};
 use crate::session::Session;
-use crate::theme::kind_colour;
+use crate::theme::{colours, sizes};
 
 const CARD_WIDTH: f32 = 230.0;
 const GAP: f32 = 12.0;
@@ -24,6 +26,7 @@ pub struct Functions {
     show: Arc<Show>,
     /// By name, only what the filters let through.
     listed: Vec<FunctionId>,
+    colours: BTreeMap<FunctionId, Vec<Light>>,
     scroll: UniformListScrollHandle,
 }
 
@@ -73,6 +76,7 @@ impl Functions {
         .detach();
         cx.observe(&session, |this, session, cx| {
             if !Arc::ptr_eq(&this.show, &session.read(cx).now().show) {
+                this.load(cx);
                 this.list(cx);
             }
             cx.notify();
@@ -84,14 +88,25 @@ impl Functions {
             kind: None,
             show: Arc::default(),
             listed: Vec::new(),
+            colours: BTreeMap::new(),
             scroll: UniformListScrollHandle::new(),
         };
+        this.load(cx);
         this.list(cx);
         this
     }
 
-    fn list(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) {
         self.show = self.session.read(cx).now().show.clone();
+        let show = &self.show;
+        let looks = (show.fixtures.iter())
+            .map(|(&id, fixture)| (id, Look::new(show, fixture)))
+            .collect::<BTreeMap<_, _>>();
+        self.colours =
+            show.functions.keys().map(|&id| (id, colours_of(show, &looks, id))).collect();
+    }
+
+    fn list(&mut self, cx: &mut Context<Self>) {
         let search = self.search.read(cx).value().to_lowercase();
         let mut listed: Vec<_> = (self.show.functions.iter())
             .filter(|(_, function)| {
@@ -133,8 +148,9 @@ impl Functions {
             "" => format!("{name} {}", id.0),
             name => name.to_owned(),
         };
-        let colour = kind_colour(&function.kind, cx);
         let theme = cx.theme();
+        let tokens = colours(cx);
+        let shown = self.colours.get(&id).map_or(&[][..], Vec::as_slice);
         let session = self.session.clone();
         let card = h_flex()
             .id(("function", id.0 as usize))
@@ -143,27 +159,34 @@ impl Functions {
             .aria_toggled(if active { Toggled::True } else { Toggled::False })
             .tab_index(0)
             .test_support()
-            .flex_1()
-            .min_w_0()
-            .h(px(64.0))
-            .px_3()
+            .w_full()
+            .h(sizes().row_lg)
+            .px_2()
             .gap_3()
             .rounded(theme.radius)
-            .border_1()
-            .border_color(if active { theme.primary } else { theme.border })
-            .bg(if active { theme.colors.list_active } else { theme.colors.list })
-            .cursor_pointer()
-            .hover(|style| style.border_color(theme.primary.opacity(0.6)))
+            .border_2()
+            .border_color(if active { tokens.live_ink } else { tokens.surface })
+            .bg(if active { tokens.live_soft } else { tokens.surface })
+            .when(!active, |card| {
+                card.hover(|style| style.bg(theme.muted).border_color(theme.muted))
+            })
             .focus_visible(|style| style.border_color(theme.ring))
             .child(
                 h_flex()
-                    .size(px(36.0))
+                    .size_10()
                     .flex_shrink_0()
-                    .justify_center()
-                    .rounded(px(9.0))
-                    .bg(if active { colour } else { colour.opacity(0.14) })
-                    .text_color(if active { theme.background } else { colour })
-                    .child(Icon::new(icon).with_size(px(18.0))),
+                    .items_stretch()
+                    .overflow_hidden()
+                    .rounded(sizes().swatch)
+                    .bg(tokens.well)
+                    .text_color(tokens.ink_muted)
+                    .children(
+                        shown.iter().map(|&[r, g, b]| div().flex_1().bg(Rgba { r, g, b, a: 1.0 })),
+                    )
+                    .when(shown.is_empty(), |square| {
+                        let icon = Icon::new(icon).with_size(px(20.0));
+                        square.items_center().justify_center().child(icon)
+                    }),
             )
             .child(
                 v_flex()
@@ -171,17 +194,22 @@ impl Functions {
                     .min_w_0()
                     .child(div().truncate().font_medium().child(label))
                     .child(
-                        div()
-                            .truncate()
+                        h_flex()
+                            .gap_1()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{name} · {}", content_of(function, &self.show))),
+                            .text_color(tokens.ink_muted)
+                            .child(Icon::new(icon).xsmall())
+                            .child(
+                                div()
+                                    .truncate()
+                                    .child(format!("{name}, {}", content_of(function, &self.show))),
+                            ),
                     ),
             )
-            .when(active, |card| {
-                let sign = Icon::new(IconName::AudioLines).small().text_color(theme.primary);
-                card.child(sign)
-            })
+            .child(div().size_4().flex_shrink_0().when(active, |place| {
+                let sign = Icon::new(IconName::Play).small();
+                place.child(sign.text_color(tokens.live_ink))
+            }))
             .on_click(move |_, _, cx| session.update(cx, |session, cx| session.toggle(id, cx)));
         Some(card)
     }
@@ -190,8 +218,8 @@ impl Functions {
         let first = row * columns;
         h_flex().w_full().gap(px(GAP)).pb(px(GAP)).children((first..first + columns).map(|index| {
             let card = self.listed.get(index).and_then(|&id| self.card(id, cx));
-            // Keeps the cards of the last row as wide as the others.
-            card.map_or_else(|| div().flex_1().into_any_element(), |card| card.into_any_element())
+            // An empty place keeps the cards of the last row as wide as the others.
+            div().flex_1().min_w_0().children(card)
         }))
     }
 }

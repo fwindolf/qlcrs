@@ -16,8 +16,9 @@ use qlcrs_core::LiveAction;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::Functions;
-use crate::parts::empty;
+use crate::parts::{empty, number};
 use crate::session::{Session, Status};
+use crate::theme::{colours, sizes};
 use crate::{launch, theme};
 
 actions!(qlcrs, [OpenProject, Undo, Redo, Quit]);
@@ -136,13 +137,17 @@ impl App {
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let colours = colours(cx);
         let waiting = problems(self.session.read(cx).now());
         let entry = |page, label: &'static str, icon| {
             let on = self.page == page;
             v_flex()
                 .id(label)
                 .role(Role::Tab)
-                .aria_label(label)
+                .aria_label(match (page, waiting) {
+                    (Page::Devices, 1..) => format!("{label}, {waiting} need attention"),
+                    _ => label.into(),
+                })
                 .aria_selected(on)
                 .tab_index(0)
                 .test_support()
@@ -153,16 +158,16 @@ impl App {
                 .items_center()
                 .rounded(theme.radius)
                 .text_xs()
-                .cursor_pointer()
-                .text_color(if on { theme.primary } else { theme.muted_foreground })
-                .when(on, |entry| entry.bg(theme.colors.list_active))
+                .text_color(if on { colours.edit_ink } else { colours.ink_muted })
+                .when(on, |entry| entry.bg(colours.edit_soft))
                 .when(!on, |entry| entry.hover(|style| style.bg(theme.muted)))
                 .focus_visible(|style| style.bg(theme.muted))
                 .child(Icon::new(icon).with_size(px(20.0)))
                 .child(label)
                 .when(page == Page::Devices && waiting > 0, |entry| {
-                    let dot = div().absolute().top_1().right_4().size(px(8.0)).rounded_full();
-                    entry.child(dot.bg(theme.yellow))
+                    let sign = Icon::new(IconName::TriangleAlert).xsmall();
+                    let sign = sign.text_color(colours.danger_ink);
+                    entry.child(div().absolute().top_1().right_4().child(sign))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.show_page(page, cx)))
         };
@@ -204,7 +209,7 @@ impl App {
         let redo =
             now.history.redo.as_ref().map_or("Nothing to redo".into(), |l| format!("Redo: {l}"));
         h_flex()
-            .h(px(60.0))
+            .h(sizes().bar)
             .flex_shrink_0()
             .px_4()
             .gap_2()
@@ -248,11 +253,12 @@ impl App {
                             .w(px(150.0))
                             .child(Slider::new(&self.grand_master).disabled(!connected)),
                     )
-                    .child(div().w(px(40.0)).child(format!("{master:.0}%"))),
+                    .child(number(format!("{master:.0}%")).w(px(44.0)).text_right()),
             )
             .child(
                 Button::new("blackout")
-                    .label("Blackout")
+                    .h(sizes().control_lg)
+                    .label(if blackout { "Blackout is on" } else { "Blackout" })
                     .icon(IconName::EyeOff)
                     .when(blackout, |button| button.danger())
                     .aria_selected(blackout)
@@ -263,6 +269,8 @@ impl App {
             )
             .child(
                 Button::new("stop-all")
+                    .h(sizes().control_lg)
+                    .min_w_32()
                     .label(match running {
                         0 => "Stop all".into(),
                         _ => format!("Stop all ({running})"),
@@ -273,28 +281,32 @@ impl App {
             )
     }
 
-    /// What the user should know, above everything else.
+    /// What the user should know. At the bottom, so that no control moves when it appears.
     fn notices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let session = self.session.read(cx);
-        let line = |colour: Hsla| {
+        let colours = colours(cx);
+        let line = |back: Rgba, sign: Rgba| {
             h_flex()
+                .border_t_1()
+                .border_color(colours.line)
                 .px_4()
                 .py_2()
                 .gap_3()
                 .text_sm()
-                .bg(colour.opacity(0.14))
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(colour))
+                .bg(back)
+                .child(Icon::new(IconName::TriangleAlert).small().text_color(sign))
         };
         let lost = match &session.status {
-            Status::Lost(reason) => {
-                Some(line(theme.red).child(format!("{reason} QLCrs connects again by itself.")))
-            }
+            Status::Lost(reason) => Some(
+                line(colours.danger_soft, colours.danger_ink)
+                    .child(format!("{reason} QLCrs connects again by itself.")),
+            ),
             _ => None,
         };
         let notice = session.notice.clone().map(|notice| {
             let open = self.details_open;
-            let line = line(theme.yellow)
+            let line = line(colours.raised, colours.ink)
                 .child(div().flex_1().min_w_0().child(notice.text))
                 .when(!notice.details.is_empty(), |line| {
                     line.child(
@@ -398,14 +410,18 @@ impl Render for App {
             .child(self.bar(cx))
             .child(
                 h_flex().flex_1().min_h_0().items_stretch().child(self.rail(cx)).child(
-                    v_flex().flex_1().min_w_0().child(self.notices(cx)).child(
-                        v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .px(px(PADDING))
-                            .pt(px(PADDING))
-                            .child(self.content(cx)),
-                    ),
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .px(px(PADDING))
+                                .pt(px(PADDING))
+                                .child(self.content(cx)),
+                        )
+                        .child(self.notices(cx)),
                 ),
             )
     }

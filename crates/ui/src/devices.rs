@@ -2,13 +2,16 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Connection, ConnectionState, Request, Snapshot};
 use qlcrs_core::Patch;
 
 use crate::parts::{empty, panel, title};
 use crate::session::Session;
+use crate::theme::{colours, sizes};
 
 pub struct Devices {
     session: Entity<Session>,
@@ -52,11 +55,11 @@ fn describe(now: &Snapshot, connection: Connection) -> (String, String) {
     };
     let device = patch_of(now, connection).map_or(String::new(), |patch| {
         match (&patch.device.name, &patch.device.id) {
-            (Some(device), _) | (None, Some(device)) => format!("{} · {device}", patch.adapter),
+            (Some(device), _) | (None, Some(device)) => format!("{}, {device}", patch.adapter),
             _ => patch.adapter.clone(),
         }
     });
-    (format!("{name} · {what}"), device)
+    (format!("{name}, {what}"), device)
 }
 
 impl Render for Devices {
@@ -68,32 +71,50 @@ impl Render for Devices {
             let text = "This project sends to no devices and listens to none.";
             return content.child(empty("No devices", text, cx)).into_any_element();
         }
-        let row = |name: String, text: String, state: String, colour: Hsla| {
+        let colours = colours(cx);
+        let good = (IconName::Check, colours.ok_ink);
+        let waits = (IconName::LoaderCircle, colours.ink_muted);
+        let question = (IconName::TriangleAlert, colours.ink);
+        let missing = (IconName::Unplug, colours.danger_ink);
+        let failed = (IconName::TriangleAlert, colours.danger_ink);
+        let row = |name: String, text: String, state: String, look: (IconName, Rgba)| {
+            let (icon, colour) = look;
             h_flex()
-                .min_h(px(56.0))
+                .min_h(sizes().row_lg)
                 .px_4()
                 .py_2()
                 .gap_3()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(div().size(px(9.0)).flex_shrink_0().rounded_full().bg(colour))
-                .child(v_flex().flex_1().min_w_0().child(div().truncate().child(name)).child(
-                    div().truncate().text_xs().text_color(theme.muted_foreground).child(text),
-                ))
                 .child(
-                    div()
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_medium().child(name))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(text),
+                        ),
+                )
+                .child(
+                    h_flex()
                         .max_w(relative(0.5))
+                        .gap_2()
                         .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(state),
+                        .text_color(colour)
+                        .child(Icon::new(icon).small())
+                        .child(div().min_w_0().child(state)),
                 )
         };
         let adapters = now.devices.adapters.iter().map(|(name, state)| {
-            let (text, colour) = match state {
-                AdapterState::Starting => ("Starting".into(), theme.yellow),
-                AdapterState::Running => ("Running".into(), theme.green),
-                AdapterState::Restarting { reason } => (format!("Restarts: {reason}"), theme.red),
-                AdapterState::Unsupported => ("Not supported by QLCrs yet".into(), theme.red),
+            let (text, look) = match state {
+                AdapterState::Starting => ("Starting".into(), waits),
+                AdapterState::Running => ("Running".into(), good),
+                AdapterState::Restarting { reason } => (format!("Restarts: {reason}"), failed),
+                AdapterState::Unsupported => ("Not supported by QLCrs yet".into(), question),
             };
             let restart = {
                 let (session, name) = (self.session.clone(), name.clone());
@@ -109,22 +130,22 @@ impl Render for Devices {
                         session.update(cx, |session, cx| session.ask(request, cx));
                     })
             };
-            row(name.clone(), "Can restart alone while the show goes on".into(), text, colour)
+            row(name.clone(), "Can restart alone while the show goes on".into(), text, look)
                 .child(restart)
         });
         let connections = now.devices.connections.iter().map(|(connection, state)| {
-            let (text, colour) = match state {
-                ConnectionState::Connected => ("Connected".into(), theme.green),
+            let (text, look) = match state {
+                ConnectionState::Connected => ("Connected".into(), good),
                 ConnectionState::Missing => {
-                    ("Not plugged in. It connects as soon as it is.".into(), theme.yellow)
+                    ("Not plugged in. It connects as soon as it is.".into(), missing)
                 }
                 ConnectionState::Ambiguous(names) => {
-                    (format!("Several devices fit: {}", names.join(", ")), theme.yellow)
+                    (format!("Several devices fit: {}", names.join(", ")), question)
                 }
-                ConnectionState::Failed(reason) => (reason.clone(), theme.red),
+                ConnectionState::Failed(reason) => (reason.clone(), failed),
             };
             let (name, device) = describe(now, *connection);
-            row(name, device, text, colour)
+            row(name, device, text, look)
         });
         content
             .child(

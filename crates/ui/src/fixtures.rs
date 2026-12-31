@@ -7,8 +7,9 @@ use gpui_kit::*;
 use qlcrs_core::{Fixture, Show};
 
 use crate::look::{Light, Look};
-use crate::parts::{count, empty, panel, title};
+use crate::parts::{count, empty, number, panel, title};
 use crate::session::Session;
+use crate::theme::{Colours, colours, sizes};
 
 /// A bar with many heads shows the first ones only.
 const LIGHTS: usize = 24;
@@ -66,8 +67,8 @@ impl Fixtures {
         };
         let first = usize::from(fixture.address) + 1;
         let address = match channels {
-            0 | 1 => first.to_string(),
-            _ => format!("{first} to {}", first + channels - 1),
+            0 | 1 => format!("{}.{first:03}", fixture.universe + 1),
+            _ => format!("{}.{first:03} to {:03}", fixture.universe + 1, first + channels - 1),
         };
         let lights = look.lights(&self.session.read(cx).mirror.frames);
         let small = |text: String| {
@@ -76,7 +77,7 @@ impl Fixtures {
         h_flex()
             .id(index)
             .w_full()
-            .h(px(56.0))
+            .h(sizes().row_lg)
             .px_4()
             .gap_4()
             .border_b_1()
@@ -86,32 +87,28 @@ impl Fixtures {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().font_medium().child(fixture.name.clone()))
-                    .child(small(format!("{model} · {}", fixture.mode))),
+                    .child(small(format!("{model}, {}", fixture.mode))),
             )
             .child(
                 h_flex().w(px(200.0)).flex_wrap().gap_1().children(
-                    lights.into_iter().take(LIGHTS).map(|light| lamp(light, theme.border)),
+                    lights.into_iter().take(LIGHTS).map(|light| lamp(light, colours(cx))),
                 ),
             )
             .child(
                 v_flex()
                     .w(px(170.0))
-                    .child(address)
-                    .child(small(format!("{universe} · {}", count(*channels, "channel")))),
+                    .child(number(address))
+                    .child(small(format!("{universe}, {}", count(*channels, "channel")))),
             )
     }
 }
 
-fn lamp(light: Light, border: Hsla) -> impl IntoElement {
-    let [r, g, b] = light;
-    let size = px(14.0);
-    // Black on a light background would look like a light of its own.
-    let strength = r.max(g).max(b);
-    let colour = match strength > 0.0 {
-        true => Rgba { r: r / strength, g: g / strength, b: b / strength, a: strength },
-        false => Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
-    };
-    div().size(size).rounded_full().border_1().border_color(border).bg(colour)
+fn lamp([r, g, b]: Light, colours: &Colours) -> impl IntoElement {
+    // Black on a light background would look like a light of its own, so off is the empty lamp.
+    let dark = 1.0 - r.max(g).max(b);
+    let Rgba { r: well_r, g: well_g, b: well_b, .. } = colours.well;
+    let colour = Rgba { r: r + well_r * dark, g: g + well_g * dark, b: b + well_b * dark, a: 1.0 };
+    div().size_4().rounded_full().border_1().border_color(colours.edge).bg(colour)
 }
 
 impl Render for Fixtures {
