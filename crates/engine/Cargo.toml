@@ -18,7 +18,7 @@ qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 qlcrs-qlc.workspace = true
-qlcrs-script.workspace = true
+qlcrs-patterns.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

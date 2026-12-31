@@ -81,9 +81,50 @@ impl Pattern for Columns {
 #[derive(Debug)]
 struct Scripts;
 
-impl ScriptEngine for Scripts {
-    fn load(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+/// A picture that turns out to be missing after somebody asked that many times.
+#[derive(Debug)]
+struct Missing {
+    asks: u32,
+}
+
+impl Pattern for Missing {
+    fn colour_count(&mut self) -> usize {
+        0
+    }
+    fn set_colours(&mut self, _colours: &[u32]) {}
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        1
+    }
+    fn draw(&mut self, width: u32, height: u32, _colour: u32, _step: i32) -> Option<Pixels> {
+        Some(vec![vec![0; width as usize]; height as usize])
+    }
+    fn is_ready(&mut self) -> bool {
+        self.asks = self.asks.saturating_sub(1);
+        self.asks == 0
+    }
+    fn problem(&self) -> Option<String> {
+        Some("no such file".into())
+    }
+}
+
+impl PatternSource for Scripts {
+    fn script(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
         Some(Box::new(Columns { size: 1 }))
+    }
+    fn text(&mut self, _text: &MatrixText) -> Box<dyn Pattern> {
+        Box::new(Columns { size: 1 })
+    }
+    fn picture(&mut self, picture: &MatrixPicture) -> Box<dyn Pattern> {
+        Box::new(Missing { asks: if picture.file == "slow.png" { 4 } else { 2 } })
     }
 }
 
@@ -132,7 +173,7 @@ fn stage(function: Function) -> History {
 }
 
 fn playback(history: &History) -> Playback {
-    let mut playback = Playback::default().with_scripts(Box::new(Scripts));
+    let mut playback = Playback::default().with_patterns(Box::new(Scripts));
     playback.set_plan(Arc::new(Plan::new(history.show())));
     playback
 }
@@ -451,7 +492,7 @@ fn a_matrix_keeps_its_live_looks_after_a_restart() {
     playback.operate(DeskAction::Matrix(BOARD, MatrixAction::Press(0)));
     play(&mut playback, 1);
     let saved = serde_json::to_string(&playback.saved()).unwrap();
-    let mut again = Playback::default().with_scripts(Box::new(Scripts));
+    let mut again = Playback::default().with_patterns(Box::new(Scripts));
     let plan = Arc::new(Plan::new(history.show()));
     assert!(again.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
     assert_eq!(head(&mut again), [0, 255]);
@@ -459,7 +500,7 @@ fn a_matrix_keeps_its_live_looks_after_a_restart() {
 
     // The file has changed since then, but the engine cannot tell what.
     let reopened = |history: &History| {
-        let mut playback = Playback::default().with_scripts(Box::new(Scripts));
+        let mut playback = Playback::default().with_patterns(Box::new(Scripts));
         playback.restore_looks(&serde_json::from_str(&saved).unwrap());
         playback.set_plan(Arc::new(Plan::new(history.show())));
         playback.restore_desk(true, again.desk());
@@ -490,4 +531,98 @@ fn a_widget_checks_its_colours_and_keeps_its_scripts() {
     }
     history.apply("test", "", vec![Command::RemoveFunction(MATRIX)]).unwrap();
     assert_eq!(history.show().console[&BOARD].function(), None);
+}
+
+fn sound(colours: Vec<Option<u32>>) -> Matrix {
+    Matrix { pattern: PatternRef::Sound, colours, ..plain(0) }
+}
+
+/// A matrix with that many columns and rows, and what is on it: red, green and blue of each head.
+fn hears(size: (u32, u32), heads: [(u32, u32); 2], colours: Vec<Option<u32>>) -> [[u8; 3]; 2] {
+    let mut history = stage(matrix(sound(colours)));
+    let mut group = history.show().groups[&GROUP].clone();
+    (group.width, group.height) = size;
+    for (head, (x, y)) in group.heads.iter_mut().zip(heads) {
+        (head.x, head.y) = (x as _, y as _);
+    }
+    history.apply("test", "Change the grid", vec![Command::PutGroup(GROUP, group)]).unwrap();
+    let mut playback = playback(&history);
+    playback.act(Start(MATRIX));
+    playback.tick(TICK);
+    let listeners = playback.listeners();
+    let [(id, Listener { bands, .. })] = listeners[..] else { panic!("{listeners:?}") };
+    assert_eq!(id, ListenerId::Matrix(MATRIX));
+    // Each band is half as loud as the one before it.
+    let bands = (0..bands).map(|band| 200_u8.checked_shr(band.into()).unwrap_or(0)).collect();
+    playback.hear(id, Levels { volume: 200, bands });
+    let bar = playback.tick(TICK)[0][100..109].to_vec();
+    [2, 6].map(|red| [bar[red], bar[red + 1], bar[red + 2]])
+}
+
+#[test]
+fn shows_the_sound_in_bars() {
+    const DARK: [u8; 3] = [0; 3];
+    const RED: [u8; 3] = [255, 0, 0];
+    let red = || vec![Some(0xff_0000)];
+    // Of 10 rows, the volume is 200 / 255 * 10 = 7 high, and the second band 7 / 2 = 3.
+    assert_eq!(hears((2, 10), [(0, 3), (0, 2)], red()), [RED, DARK]);
+    assert_eq!(hears((2, 10), [(1, 7), (1, 6)], red()), [RED, DARK]);
+    assert_eq!(hears((2, 10), [(1, 7), (1, 6)], vec![]), [RED, DARK], "red without a colour");
+    // (0 - 255) / 9 = -28 for each row.
+    let two = vec![Some(0xff_0000), Some(0x00_00ff)];
+    assert_eq!(hears((2, 10), [(0, 3), (0, 9)], two), [[171, 0, 84], [3, 0, 252]]);
+    // QLC+ stays dark if there are more columns than the 32 bands it can hear.
+    assert_eq!(hears((64, 1), [(1, 0), (2, 0)], red()), [DARK, DARK], "200 / 255 is no row");
+    assert_eq!(hears((64, 10), [(1, 3), (2, 7)], red()), [RED, RED]);
+}
+
+#[test]
+fn only_listens_while_it_runs() {
+    let mut playback = playback(&stage(matrix(sound(vec![Some(0xff_0000)]))));
+    assert_eq!(playback.listeners(), []);
+    playback.act(Start(MATRIX));
+    playback.tick(TICK);
+    let [(id, _)] = playback.listeners()[..] else { panic!("it does not listen") };
+    playback.hear(id, Levels { volume: 255, bands: vec![255, 255] });
+    assert_eq!(playback.tick(TICK)[0][102], 255);
+    playback.act(Stop(MATRIX));
+    playback.tick(TICK);
+    playback.tick(TICK);
+    assert_eq!(playback.listeners(), []);
+    playback.act(Start(MATRIX));
+    assert_eq!(playback.tick(TICK)[0][102], 0, "what it heard before is over");
+}
+
+#[test]
+fn tells_why_a_picture_is_missing() {
+    let picture = |file: &str| {
+        let picture = MatrixPicture { file: file.into(), ..MatrixPicture::default() };
+        stage(matrix(Matrix { pattern: PatternRef::Picture(picture), ..plain(0) }))
+    };
+    let playback_of = |file| playback(&picture(file));
+    let mut playback = playback_of("logo.png");
+    assert!(playback.matrix_problems().is_empty() && !playback.take_loaded(), "not known yet");
+    playback.tick(TICK);
+    assert!(playback.take_loaded() && !playback.take_loaded());
+    assert_eq!(playback.matrix_problems(), [(MATRIX, "no such file".into())].into());
+    playback.set_plan(Arc::new(Plan::new(stage(matrix(plain(0))).show())));
+    assert!(playback.matrix_problems().is_empty());
+    assert!(playback_of("").matrix_problems().is_empty(), "nobody chose one yet");
+}
+
+#[test]
+fn an_edit_leaves_the_light_until_the_new_pattern_is_there() {
+    let mut history = stage(matrix(plain(RED)));
+    let mut playback = playback(&history);
+    playback.act(Start(MATRIX));
+    let lit = playback.tick(TICK).to_vec();
+    assert_eq!(lit[0][102], 255);
+    let picture = MatrixPicture { file: "slow.png".into(), ..MatrixPicture::default() };
+    let edited = matrix(Matrix { pattern: PatternRef::Picture(picture), ..plain(0) });
+    history.apply("test", "Show a picture", vec![Command::PutFunction(MATRIX, edited)]).unwrap();
+    // It is asked at once, and then in each tick.
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    assert_eq!(playback.tick(TICK), lit);
+    assert_eq!(playback.tick(TICK), lit);
+    assert_eq!(playback.tick(TICK)[0][102], 0, "now the new pattern draws");
 }

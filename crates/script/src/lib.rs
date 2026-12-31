@@ -6,7 +6,7 @@ use std::thread;
 
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsObject, JsString, JsValue, Source};
-use qlcrs_core::{Pattern, Pixels, ScriptEngine};
+use qlcrs_core::{Pattern, Pixels};
 
 /// A script that loops for longer than this is stuck. It also holds up the playback until then.
 const MAX_ITERATIONS: u64 = 1_000_000;
@@ -40,15 +40,14 @@ impl Default for JavaScript {
     }
 }
 
-impl ScriptEngine for JavaScript {
-    fn load(&mut self, source: &str) -> Option<Box<dyn Pattern>> {
+impl JavaScript {
+    /// `None` if the source is not a valid script.
+    pub fn load(&self, source: &str) -> Option<Box<dyn Pattern>> {
         let source = source.to_owned();
         let id = run(&self.jobs, move |machine| machine.load(&source)).flatten()?;
         Some(Box::new(Script { id, jobs: self.jobs.clone() }))
     }
-}
 
-impl JavaScript {
     /// What a user can set, after some of it is set already: that can change how many colours the
     /// script uses. `None` if the source is not a valid script. It waits for scripts that draw at
     /// the moment.

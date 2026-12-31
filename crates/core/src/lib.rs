@@ -55,8 +55,8 @@ pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
 pub use matrix::{
-    Matrix, MatrixDrives, MatrixPreview, NoSteps, Pattern, PatternRef, Pixels, ScriptEngine,
-    matrix_steps,
+    Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
+    PatternSource, PictureMotion, Pixels, TextMotion, matrix_steps,
 };
 pub use matrix_widget::{
     MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,

@@ -1,6 +1,8 @@
 //! Effects and matrices.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use qlcrs_core::*;
 
@@ -21,7 +23,10 @@ pub fn tests() -> Vec<Test> {
         effect_speed,
         effect_dimmer_control,
         matrix_group,
-        matrix_pattern but "text, image and audio are missing",
+        matrix_pattern,
+        matrix_text,
+        matrix_image,
+        matrix_offset,
         matrix_colours,
         matrix_pattern_options,
         matrix_blend_mode,
@@ -231,14 +236,40 @@ fn pars(it: Function, ticks: usize) -> Vec<[[u8; 3]; 2]> {
     let mut stage = Stage::playing(it);
     let tick = |_| {
         stage.play(0, 1);
-        let frame = stage.engine.frames()[0];
-        [1, 11].map(|red| [frame[red], frame[red + 1], frame[red + 2]])
+        lit(&stage)
     };
     (0..ticks).map(tick).collect()
 }
 
+fn lit(stage: &Stage) -> [[u8; 3]; 2] {
+    let frame = stage.engine.frames()[0];
+    [1, 11].map(|red| [frame[red], frame[red + 1], frame[red + 2]])
+}
+
+/// Like [`pars`], from when the text or picture is loaded. Until then, the matrix looks as before.
+fn loaded_pars(stage: &mut Stage, it: Function, ticks: usize) -> Vec<[[u8; 3]; 2]> {
+    stage.put(plain_matrix(0x01_0203));
+    stage.start(IT);
+    stage.play(0, 1);
+    let before = lit(stage);
+    stage.put(it);
+    let start = Instant::now();
+    while lit(stage) == before {
+        assert!(start.elapsed() < Duration::from_secs(30), "the pattern never comes");
+        thread::sleep(Duration::from_millis(1));
+        stage.play(0, 1);
+    }
+    let mut all = vec![lit(stage)];
+    while all.len() < ticks {
+        stage.play(0, 1);
+        all.push(lit(stage));
+    }
+    all
+}
+
 const DARK: [u8; 3] = [0; 3];
 const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
 fn change(it: Function, change: impl FnOnce(&mut Matrix)) -> Function {
@@ -263,6 +294,65 @@ fn matrix_colours() {
         matrix.colours = vec![Some(0xff_0000), Some(0x00_00ff)];
     });
     assert_eq!(pars(two, 2), [[RED, DARK], [DARK, BLUE]], "from the first to the second");
+}
+
+/// Whether the first par is lit in each step of a text. It is in the middle of a grid that is narrower than a letter.
+fn texts(text: MatrixText, ticks: usize) -> Vec<bool> {
+    let x = if text.motion == TextMotion::Vertical { 2 } else { 0 };
+    let it = change(plain_matrix(0xff_0000), |matrix| matrix.pattern = PatternRef::Text(text));
+    let mut stage = Stage::new();
+    let mut group = stage.engine.show().groups[&PARS].clone();
+    group.height = 20;
+    group.width = 2 * x + 1;
+    group.heads = vec![GroupHead { y: 10, ..cell(x, PAR) }];
+    stage.edit(vec![Command::PutGroup(PARS, group)]);
+    loaded_pars(&mut stage, it, ticks).iter().map(|[[red, ..], _]| *red > 0).collect()
+}
+
+fn matrix_text() {
+    let font = "Sans Serif,-1,16,5,75,0,0,0,0,0".to_owned();
+    let text = MatrixText { text: "M M".into(), font, ..MatrixText::default() };
+    // Both letters are in the middle of a grid that is too narrow for them.
+    assert_eq!(texts(text.clone(), 3), [true, false, true]);
+    let across = texts(MatrixText { motion: TextMotion::Horizontal, ..text.clone() }, 30);
+    let starts = across.windows(2).filter(|pair| pair == &[false, true]).count();
+    assert!(starts >= 2, "both letters pass by: {across:?}");
+    let down = texts(MatrixText { motion: TextMotion::Vertical, ..text }, 60);
+    let ends = down.windows(2).filter(|pair| pair == &[true, false]).count();
+    assert!(ends >= 2, "both letters pass by: {down:?}");
+}
+
+/// Red, green, blue and dark next to each other.
+fn picture(motion: PictureMotion, shift: (i32, i32)) -> Function {
+    static FILE: LazyLock<String> = LazyLock::new(|| {
+        let name = format!("qlcrs-story-{}.ppm", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, "P3 4 1 255  255 0 0  0 255 0  0 0 255  0 0 0").unwrap();
+        path.display().to_string()
+    });
+    let picture = MatrixPicture { file: FILE.clone(), motion, shift };
+    change(plain_matrix(0), |matrix| matrix.pattern = PatternRef::Picture(picture))
+}
+
+fn matrix_image() {
+    assert_eq!(
+        loaded_pars(&mut Stage::new(), picture(PictureMotion::Still, (0, 0)), 2),
+        [[RED, GREEN]; 2]
+    );
+    let across = loaded_pars(&mut Stage::new(), picture(PictureMotion::Horizontal, (0, 0)), 4);
+    assert_eq!(across, [[RED, GREEN], [GREEN, BLUE], [BLUE, DARK], [DARK, RED]]);
+    let pages = loaded_pars(&mut Stage::new(), picture(PictureMotion::Pages, (0, 0)), 3);
+    assert_eq!(pages, [[RED, GREEN], [BLUE, DARK], [RED, GREEN]]);
+}
+
+fn matrix_offset() {
+    assert_eq!(
+        loaded_pars(&mut Stage::new(), picture(PictureMotion::Still, (1, 0)), 1),
+        [[GREEN, BLUE]]
+    );
+    let text = MatrixText { text: "M".into(), shift: (0, 20), ..MatrixText::default() };
+    assert_eq!(texts(MatrixText { shift: (0, 0), ..text.clone() }, 1), [true]);
+    assert_eq!(texts(text, 1), [false], "it is below the grid");
 }
 
 fn matrix_pattern_options() {

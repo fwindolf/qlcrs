@@ -25,6 +25,7 @@ gpui-kit = "1.2"
 image = { version = "0.25", default-features = false }
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
+qlcrs-patterns.workspace = true
 qlcrs-script.workspace = true
 qlcrs-engine = { workspace = true, optional = true }
 qlcrs-qlc = { workspace = true, optional = true }

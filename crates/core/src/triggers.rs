@@ -3,13 +3,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::playback::Playback;
-use crate::{AudioTriggers, BarDrives, FixtureId, WidgetId};
+use crate::{AudioTriggers, BarDrives, FixtureId, FunctionId, WidgetId};
 
 /// Who needs to know how loud the sound input is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ListenerId {
     /// Audio triggers of the console.
     Widget(WidgetId),
+    /// A matrix that shows the sound.
+    Matrix(FunctionId),
 }
 
 /// What a listener needs to know.

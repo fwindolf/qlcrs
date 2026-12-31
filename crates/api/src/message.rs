@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -273,6 +273,9 @@ pub struct Recovery {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub project: Option<PathBuf>,
+    /// Where files with a relative path are, such as pictures. It stays the same when the show is
+    /// saved in another folder.
+    pub folder: Option<PathBuf>,
     pub show: Arc<Show>,
     /// Counts the changes of the show, including undo and redo.
     pub number: u64,
@@ -320,7 +323,9 @@ pub struct Devices {
     pub nodes: BTreeMap<String, Vec<Node>>,
     /// Why audio functions are silent or play on another device, until they start again.
     pub sound_problems: BTreeMap<FunctionId, String>,
-    /// Why audio triggers that are on hear nothing.
+    /// Why matrices stay dark.
+    pub matrix_problems: BTreeMap<FunctionId, String>,
+    /// Why audio triggers that are on, and matrices that show the sound, hear nothing.
     pub input_problem: Option<String>,
 }
 

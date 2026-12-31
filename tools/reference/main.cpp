@@ -469,10 +469,10 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         }
         else
         {
-            // QLCrs does not have the others yet.
+            // These do nothing.
             QList<VCMatrixControl*> controls;
             for (VCMatrixControl* control : own->customControls())
-                if (control->m_type != VCMatrixControl::Image && control->m_type != VCMatrixControl::Text) controls.append(control);
+                if (control->m_type != VCMatrixControl::Image) controls.append(control);
             QWidget* part = own->getWidget(controls.at(c[3].toInt()));
             if (c[2] == "press") qobject_cast<QPushButton*>(part)->click();
             else qobject_cast<KnobWidget*>(part)->setValue(c[4].toInt());
@@ -542,6 +542,8 @@ int main(int argc, char** argv)
     doc.modifiersCache()->load(QDir(resources.filePath("modifierstemplates")), true);
     QFile f(a[1]);
     f.open(QIODevice::ReadOnly);
+    // Pictures are found from there.
+    doc.setWorkspacePath(QFileInfo(f).absolutePath());
     QXmlStreamReader x(&f);
     x.readNextStartElement();
     while (x.readNextStartElement())

@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use qlcrs_core::{
     Button, ButtonAction, Chaser, Control, CueAction, CueList, DeskAction, DeskLight, DialAction,
     DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, MatrixAction, MatrixControl,
-    MatrixSetting, PadAction, PadPoint, PadRange, PlayButtons, RunOrder, Show, SideFader, Signal,
-    Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    MatrixSetting, PadAction, PadPoint, PadRange, PatternRef, PlayButtons, RunOrder, Show,
+    SideFader, Signal, Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use crate::{Error, Step, Timed, any, is_comparable};
@@ -166,13 +166,21 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 }
             }
             WidgetKind::Matrix(matrix) => {
+                // See `differs_on_purpose`.
+                let is_text = |sets: &MatrixSetting| {
+                    matches!(sets, MatrixSetting::Pattern(PatternRef::Text(_), _))
+                };
                 let setting = |trigger: &Trigger| {
                     let mut controls = matrix.controls.iter();
                     controls.find(|control| control.trigger == *trigger).map(|own| &own.sets)
                 };
                 let controls = triggers(widget).into_iter().filter_map(|trigger| {
-                    let is_button = setting(trigger)
-                        .is_some_and(|sets| !matches!(sets, MatrixSetting::Knob(..)));
+                    let sets = setting(trigger);
+                    let is_button =
+                        sets.is_some_and(|sets| !matches!(sets, MatrixSetting::Knob(..)));
+                    if sets.is_some_and(is_text) {
+                        return None;
+                    }
                     Some((trigger.control.filter(can_send)?, is_button))
                 });
                 let controls: Vec<_> = controls.collect();
@@ -192,6 +200,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                         let number = random.below(matrix.controls.len());
                         match matrix.controls[number].sets {
                             MatrixSetting::Knob(..) => MatrixAction::Turn(number as u16, value),
+                            ref sets if is_text(sets) => continue,
                             _ => MatrixAction::Press(number as u16),
                         }
                     }

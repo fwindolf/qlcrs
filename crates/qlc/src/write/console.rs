@@ -525,12 +525,17 @@ impl Writer<'_> {
                     own.field("Color", colour);
                 }
                 MatrixSetting::Pattern(pattern, properties) => {
-                    own.field("Type", "Animation");
-                    let name = match pattern {
-                        PatternRef::Plain => "Plain Color",
-                        PatternRef::Script(name) => name,
+                    let (kind, resource) = match pattern {
+                        PatternRef::Plain => ("Animation", "Plain Color"),
+                        PatternRef::Script(name) => ("Animation", name.as_str()),
+                        PatternRef::Sound => ("Animation", "Audio Spectrum"),
+                        // Always runs from right to left in the font of the system.
+                        PatternRef::Text(text) => ("Text", text.text.as_str()),
+                        // QLC+ has no place for the file.
+                        PatternRef::Picture(_) => ("Animation", "Image"),
                     };
-                    own.field("Resource", name);
+                    own.field("Type", kind);
+                    own.field("Resource", resource);
                     for (name, value) in properties {
                         let property = Element::new("Property").with("Name", name);
                         own.children.push(property.containing(value));

@@ -1,6 +1,8 @@
 //! Using the virtual console.
 
 use std::collections::BTreeSet;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use qlcrs_core::DeskAction::*;
 use qlcrs_core::*;
@@ -65,7 +67,7 @@ pub fn tests() -> Vec<Test> {
         animation_level,
         animation_colours,
         animation_pattern,
-        animation_presets but "texts are missing",
+        animation_presets,
     ]
 }
 
@@ -871,7 +873,10 @@ fn animation_presets() {
     let knob = MatrixSetting::Knob(0, Primary::Red);
     let right = [("side".to_string(), "Right".to_string())].into();
     let columns = MatrixSetting::Pattern(PatternRef::Script("Columns".into()), right);
-    let settings = [(green, key("G")), (knob, control(5)), (columns, control(6))];
+    let gap = MatrixText { text: " ".into(), ..MatrixText::default() };
+    let gap = MatrixSetting::Pattern(PatternRef::Text(gap), Default::default());
+    let settings =
+        [(green, key("G")), (knob, control(5)), (columns, control(6)), (gap, control(7))];
     let controls = settings.map(|(sets, trigger)| MatrixControl { sets, trigger });
     let mut stage = animation(controls.into());
     stage.operate(Move(A, 255));
@@ -879,6 +884,12 @@ fn animation_presets() {
     assert_eq!(paint(&mut stage), [0, 255]);
     stage.operate(input(5, 40));
     assert_eq!(paint(&mut stage), [40, 255]);
+    stage.operate(input(7, 127));
+    let start = Instant::now();
+    while paint(&mut stage) != [0, 0] {
+        assert!(start.elapsed() < Duration::from_secs(30), "the text never comes");
+        thread::sleep(Duration::from_millis(1));
+    }
     stage.operate(input(6, 127));
     let WidgetState::Matrix(state) = stage.state(A) else { panic!("not a matrix") };
     assert_eq!(state.on, [2].into(), "the colour is no longer the one of the button");

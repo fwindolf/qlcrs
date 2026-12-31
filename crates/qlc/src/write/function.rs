@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use qlcrs_core::{
     Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, Function, FunctionId, FunctionKind,
-    GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder, Scene, Shape,
-    Speed, SpeedSource, Spread, Tempo, Timeline, Timing, Values,
+    GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, PictureMotion, RunOrder,
+    Scene, Shape, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline, Timing, Values,
 };
 
 use super::Writer;
@@ -241,6 +241,39 @@ impl Writer<'_> {
         element.children.push(match &matrix.pattern {
             PatternRef::Plain => algorithm.with("Type", "Plain"),
             PatternRef::Script(name) => algorithm.with("Type", "Script").containing(name),
+            PatternRef::Sound => algorithm.with("Type", "Audio"),
+            PatternRef::Text(text) => {
+                let mut algorithm = algorithm.with("Type", "Text");
+                algorithm.field("Content", &text.text);
+                if !text.font.is_empty() {
+                    algorithm.field("Font", &text.font);
+                }
+                algorithm.field(
+                    "Animation",
+                    match text.motion {
+                        TextMotion::Letters => "Letters",
+                        TextMotion::Horizontal => "Horizontal",
+                        TextMotion::Vertical => "Vertical",
+                    },
+                );
+                algorithm.children.push(offset(text.shift));
+                algorithm
+            }
+            PatternRef::Picture(picture) => {
+                let mut algorithm = algorithm.with("Type", "Image");
+                algorithm.field("Filename", &picture.file);
+                algorithm.field(
+                    "Animation",
+                    match picture.motion {
+                        PictureMotion::Still => "Static",
+                        PictureMotion::Horizontal => "Horizontal",
+                        PictureMotion::Vertical => "Vertical",
+                        PictureMotion::Pages => "Animation",
+                    },
+                );
+                algorithm.children.push(offset(picture.shift));
+                algorithm
+            }
         });
         for (index, colour) in matrix.colours.iter().enumerate() {
             if let Some(colour) = colour {
@@ -354,4 +387,9 @@ fn timing(element: &mut Element, timing: Timing) {
             .with("FadeOut", source(timing.fade_out))
             .with("Duration", source(timing.duration)),
     );
+}
+
+/// Where a matrix has its text or picture.
+fn offset((x, y): (i32, i32)) -> Element {
+    Element::new("Offset").with("X", x).with("Y", y)
 }

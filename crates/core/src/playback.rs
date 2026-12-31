@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
-use crate::matrix::{Canvas, NoScripts, Part, set_colour};
+use crate::matrix::{Canvas, NoPatterns, Part, set_colour};
 use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::simple_desk::SimpleDesk;
@@ -14,8 +14,9 @@ use crate::{
     Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
     DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
     Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
-    PatternRef, Pixels, PresetAction, Scene, ScriptEngine, Show, SimpleDeskAction, SimpleDeskState,
-    Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
+    PatternRef, PatternSource, Pixels, PresetAction, Scene, Show, SimpleDeskAction,
+    SimpleDeskState, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind,
+    gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -444,13 +445,16 @@ impl Plan {
 
     fn script(&self, pattern: &PatternRef) -> Option<Arc<str>> {
         match pattern {
-            PatternRef::Plain => None,
             PatternRef::Script(name) => self.scripts.get(name).cloned(),
+            PatternRef::Plain
+            | PatternRef::Text(_)
+            | PatternRef::Picture(_)
+            | PatternRef::Sound => None,
         }
     }
 
     fn has_pattern(&self, pattern: &PatternRef) -> bool {
-        *pattern == PatternRef::Plain || self.script(pattern).is_some()
+        !matches!(pattern, PatternRef::Script(_)) || self.script(pattern).is_some()
     }
 
     /// Changes how a matrix looks, but not where it is.
@@ -874,7 +878,7 @@ enum Priority {
 #[derive(Debug)]
 pub struct Playback {
     plan: Arc<Plan>,
-    scripts: Box<dyn ScriptEngine>,
+    patterns: Box<dyn PatternSource>,
     runner: Runner,
     /// In the order they were started. Later ones win on latest-value channels.
     faders: Vec<Fader>,
@@ -958,7 +962,7 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             plan: Arc::default(),
-            scripts: Box::new(NoScripts),
+            patterns: Box::new(NoPatterns),
             runner: Runner::default(),
             faders: Vec::new(),
             previews: BTreeMap::new(),
@@ -986,9 +990,9 @@ impl Playback {
         Self { runner: Runner::new(seed), ..Self::default() }
     }
 
-    /// Without this, matrices that use scripts stay dark.
-    pub fn with_scripts(self, scripts: Box<dyn ScriptEngine>) -> Self {
-        Self { scripts, ..self }
+    /// Without this, matrices with scripts, texts or pictures stay dark.
+    pub fn with_patterns(self, patterns: Box<dyn PatternSource>) -> Self {
+        Self { patterns, ..self }
     }
 
     /// What the user started, with the level it was given.
@@ -1052,7 +1056,7 @@ impl Playback {
         (self.speeds, self.now_ms) = (speeds, now_ms);
         self.live_matrices = live_matrices;
         self.plan = self.with_live_changes(plan);
-        self.runner.restore(&self.plan, self.scripts.as_mut());
+        self.runner.restore(&self.plan, self.patterns.as_mut());
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.restarted(&layout.console, playback));
         for _ in 0..later.as_millis() / CATCH_UP_TICK.as_millis() {
@@ -1102,7 +1106,7 @@ impl Playback {
             }
         }
 
-        self.runner.change_plan(&self.plan.functions, &plan, blind, self.scripts.as_mut());
+        self.runner.change_plan(&self.plan.functions, &plan, blind, self.patterns.as_mut());
         self.faders.retain(|fader| {
             let Some(function) = fader.owner.function() else { return true };
             match plan.functions.get(&function).map(|function| &function.kind) {
@@ -1294,7 +1298,7 @@ impl Playback {
         live.properties.extend(properties.clone());
         if let Some(canvas) = self.plan.canvases.get(&id) {
             let canvas = Canvas { script: self.plan.script(pattern), ..canvas.clone() };
-            if !self.runner.switch_pattern(id, &mut live, canvas, self.scripts.as_mut()) {
+            if !self.runner.switch_pattern(id, &mut live, canvas, self.patterns.as_mut()) {
                 return;
             }
         }
@@ -1348,14 +1352,30 @@ impl Playback {
 
     /// Who needs to know how loud the sound input is right now. Without anybody, it can stay closed.
     pub fn listeners(&self) -> Vec<(ListenerId, Listener)> {
-        self.desk.listening(&self.plan.layout)
+        let mut listeners = self.desk.listening(&self.plan.layout);
+        listeners.extend(self.runner.listeners(&self.plan));
+        listeners
     }
 
     /// Tells how loud it is for one of [`Self::listeners`].
     pub fn hear(&mut self, listener: ListenerId, levels: Levels) {
-        let ListenerId::Widget(id) = listener;
+        let id = match listener {
+            ListenerId::Widget(id) => id,
+            ListenerId::Matrix(id) => return self.runner.hear(id, &levels),
+        };
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.hear_levels(&layout, playback, id, levels));
+    }
+
+    /// Why matrices stay dark, for the user.
+    pub fn matrix_problems(&self) -> BTreeMap<FunctionId, String> {
+        self.runner.matrix_problems()
+    }
+
+    /// Whether [`Self::matrix_problems`] may be others since the last call, although nobody gave this
+    /// another show.
+    pub fn take_loaded(&mut self) -> bool {
+        self.runner.take_loaded()
     }
 
     /// The levels of the audio triggers that are on.

@@ -6194,8 +6194,8 @@ name = "qlcrs-compare"
 version = "0.1.0"
 dependencies = [
  "qlcrs-core",
+ "qlcrs-patterns",
  "qlcrs-qlc",
- "qlcrs-script",
 ]
 
 [[package]]
@@ -6224,8 +6224,8 @@ dependencies = [
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-device",
+ "qlcrs-patterns",
  "qlcrs-qlc",
- "qlcrs-script",
  "serde",
  "serde_json",
 ]
@@ -6287,6 +6287,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-patterns"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "gif",
+ "image",
+ "qlcrs-core",
+ "qlcrs-script",
+]
+
+[[package]]
 name = "qlcrs-qlc"
 version = "0.1.0"
 dependencies = [
@@ -6339,6 +6350,7 @@ dependencies = [
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-engine",
+ "qlcrs-patterns",
  "qlcrs-qlc",
  "qlcrs-script",
  "serde",

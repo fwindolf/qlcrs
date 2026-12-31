@@ -5,13 +5,14 @@ use qlcrs_core::{
     Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
     DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
     FunctionKind, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart, MatrixSetting,
-    MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages, PatternRef,
-    PlayButtons, PresetAction, Primary, Show, SideFader, Signal, SkipWhenStopped, Slider,
-    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
-    WidgetId, WidgetKind, XyPad,
+    MatrixText, MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages,
+    PatternRef, PlayButtons, PresetAction, Primary, Show, SideFader, Signal, SkipWhenStopped,
+    Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger,
+    Widget, WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
+use crate::function::new_text;
 use crate::library::Library;
 use crate::project::{Import, Skipped};
 use crate::write::Part;
@@ -606,6 +607,8 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 .collect();
             let pattern = match name {
                 "Plain Color" => PatternRef::Plain,
+                "Audio Spectrum" => PatternRef::Sound,
+                "Text" => PatternRef::Text(new_text()),
                 name if !is_known_matrix_control(&kind, name) => {
                     (self.skip)(format!("VirtualConsole/Matrix/{name}"));
                     return None;
@@ -622,6 +625,11 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 }
             }
             return Some(MatrixSetting::Pattern(pattern, properties));
+        }
+        if kind == "Text" {
+            let text = child(node, "Resource").and_then(|node| node.text()).unwrap_or("").into();
+            let text = MatrixText { text, ..new_text() };
+            return Some(MatrixSetting::Pattern(PatternRef::Text(text), BTreeMap::new()));
         }
         if !is_known_matrix_control(&kind, "") {
             (self.skip)(format!("VirtualConsole/Matrix/{kind}"));
@@ -913,7 +921,8 @@ fn read_control(node: Node) -> Option<Control> {
 /// Whether a control of a matrix widget does something that QLCrs has too.
 pub(crate) fn is_known_matrix_control(kind: &str, resource: &str) -> bool {
     match kind {
-        "Animation" => !matches!(resource, "Text" | "Image" | "Audio Spectrum"),
-        kind => !matches!(kind, "Text" | "Image"),
+        // They have no file, so they do nothing.
+        "Animation" => resource != "Image",
+        kind => kind != "Image",
     }
 }

@@ -175,11 +175,6 @@ fn reports_everything_it_leaves_out() {
             script: "Not installed".into(),
         },
         Skipped::Function {
-            id: FunctionId(22),
-            name: "Letters".into(),
-            uses: "text matrix".into(),
-        },
-        Skipped::Function {
             id: FunctionId(24),
             name: "Zoomed".into(),
             uses: "zoom palette".into(),

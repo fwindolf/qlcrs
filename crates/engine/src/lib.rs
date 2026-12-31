@@ -25,13 +25,13 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
-    InputProtocol, LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show,
+    InputProtocol, LiveAction, LiveState, Part, PatternRef, Plan, Playback, Revision, Role, Show,
     SimpleDeskAction, SimpleDeskState, SoundInfo, UNIVERSE_SIZE, UndoError, Values, Widget,
     WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
+use qlcrs_patterns::Patterns;
 use qlcrs_qlc::Original;
-use qlcrs_script::JavaScript;
 
 use edits::{Changes, Ids};
 use journal::{Edit, Recovered};
@@ -68,6 +68,8 @@ pub struct Engine {
     history: History,
     plan: Arc<Plan>,
     playback: Playback,
+    /// Loads what the matrices of the next show draw.
+    patterns: Patterns,
     find_adapter: FindAdapter,
     adapters: BTreeMap<String, Adapter>,
     lines: BTreeMap<LineId, LineSettings>,
@@ -187,11 +189,13 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
 impl Engine {
     /// `find_adapter` returns the program for a kind of device.
     pub fn new(show: Show, find_adapter: impl Fn(&str) -> Option<PathBuf> + 'static) -> Self {
+        let patterns = Patterns::in_background();
         let (report_sender, reports) = mpsc::channel();
         let mut engine = Self {
             history: History::new(show),
             plan: Arc::default(),
-            playback: Playback::default().with_scripts(Box::new(JavaScript::new())),
+            playback: Playback::default().with_patterns(Box::new(patterns.clone())),
+            patterns,
             find_adapter: Box::new(find_adapter),
             adapters: BTreeMap::new(),
             lines: BTreeMap::new(),
@@ -249,6 +253,7 @@ impl Engine {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             project: self.project.clone(),
+            folder: self.original.1.clone(),
             saved: self.saved,
             show: Arc::new(self.show().clone()),
             number: self.number,
@@ -275,13 +280,15 @@ impl Engine {
         original: Original,
         unsaved: Unsaved,
     ) {
-        let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
+        let folder: Option<PathBuf> =
+            project.as_ref().and_then(|path| path.parent()).map(Into::into);
+        let patterns = self.patterns.in_folder(folder.clone());
+        let mut playback = Playback::default().with_patterns(Box::new(patterns));
         // Before the first frame, so that the devices hold their last one until then.
         let recovered = match &mut self.keeper {
             Some(keeper) => keeper.opened(project.as_deref(), show, unsaved, &mut playback),
             None => Recovered::unedited(show),
         };
-        let folder = project.as_ref().and_then(|path| path.parent()).map(Into::into);
         self.original = (Arc::new(original), folder);
         self.own = None;
         self.project = project;
@@ -729,6 +736,9 @@ impl Engine {
             });
         }
         self.playback.tick(elapsed);
+        if self.playback.take_loaded() {
+            self.devices.matrix_problems = self.playback.matrix_problems();
+        }
         let frames = self.playback.output();
         let outputs = self.lines.iter().filter(|(_, line)| line.role == Role::Output);
         for (&line, LineSettings { universe, patch, .. }) in outputs {
@@ -807,14 +817,16 @@ impl Engine {
         self.lines = wanted;
         let show = self.history.show();
         let is_audio = |function: &Function| matches!(function.kind, FunctionKind::Audio(_));
+        let shows_sound = |function: &Function| matches!(&function.kind, FunctionKind::Matrix(matrix) if matrix.pattern == PatternRef::Sound);
         let listens = |widget: &Widget| matches!(widget.kind, WidgetKind::AudioTriggers(_));
         self.has_sounds =
-            show.functions.values().any(is_audio) || show.console.values().any(listens);
+            show.functions.values().any(|function| is_audio(function) || shows_sound(function))
+                || show.console.values().any(listens);
+        self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_audio));
+        self.devices.matrix_problems = self.playback.matrix_problems();
         if self.has_sounds {
             self.start_adapter(sounds::ADAPTER);
         }
-        let functions = &self.history.show().functions;
-        self.devices.sound_problems.retain(|id, _| functions.contains_key(id));
         self.end_unused_adapters();
 
         let known = std::mem::take(&mut self.devices.connections);

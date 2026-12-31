@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionKind, MatrixPreview, Pixels as Picture, Show};
-use qlcrs_script::JavaScript;
+use qlcrs_patterns::Patterns;
 
 /// As often as the stage gets new values.
 const TICK: Duration = Duration::from_millis(20);
@@ -66,7 +66,7 @@ impl Preview {
         &mut self,
         show: Arc<Show>,
         function: Function,
-        scripts: JavaScript,
+        patterns: Patterns,
         cx: &mut Context<Self>,
     ) {
         let FunctionKind::Matrix(matrix) = &function.kind else { return };
@@ -82,7 +82,7 @@ impl Preview {
             (self.width, self.height) = (width, height);
         }
         self.speed = (function.speed.fade_in, function.speed.fade_out);
-        self.run = (!self.lamps.is_empty()).then(|| Self::run(show, function, scripts, cx));
+        self.run = (!self.lamps.is_empty()).then(|| Self::run(show, function, patterns, cx));
         cx.notify();
     }
 
@@ -90,11 +90,11 @@ impl Preview {
     fn run(
         show: Arc<Show>,
         function: Function,
-        mut scripts: JavaScript,
+        mut patterns: Patterns,
         cx: &mut Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            let load = async move { MatrixPreview::new(&show, &function, &mut scripts) };
+            let load = async move { MatrixPreview::new(&show, &function, &mut patterns) };
             let Some(mut matrix) = cx.background_spawn(load).await else { return };
             loop {
                 let tick = cx.background_executor().timer(TICK);

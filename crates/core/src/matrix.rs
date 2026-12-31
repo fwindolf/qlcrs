@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::beat::BeatClock;
 use crate::playback::pixel_parts;
-use crate::{Function, FunctionKind, GroupId, RunOrder, Show, Tempo, Values};
+use crate::{
+    BandScale, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder, Show,
+    Tempo, Values,
+};
 
 /// Draws a pattern on a fixture group. A step lasts as long as the duration of the function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +34,61 @@ pub enum PatternRef {
     Plain,
     /// The name of a script in the show.
     Script(String),
+    Text(MatrixText),
+    Picture(MatrixPicture),
+    /// A bar for each band of the sound input, from the first colour at the top to the second one.
+    Sound,
+}
+
+impl PatternRef {
+    /// How many colours it uses. `None` for scripts, which say it themselves.
+    pub fn colour_count(&self) -> Option<usize> {
+        match self {
+            Self::Script(_) => None,
+            Self::Plain => Some(1),
+            Self::Text(_) | Self::Sound => Some(2),
+            Self::Picture(_) => Some(0),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatrixText {
+    pub text: String,
+    /// As Qt writes it, such as `Arial,12,-1,5,50,0,0,0,0,0`. Empty for the font of the system.
+    pub font: String,
+    pub motion: TextMotion,
+    /// Moves the text to the right and down, in pixels.
+    pub shift: (i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextMotion {
+    /// One letter after the other.
+    #[default]
+    Letters,
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatrixPicture {
+    /// Relative to the folder of the project, or with the whole path.
+    pub file: String,
+    pub motion: PictureMotion,
+    /// Moves the part that is seen to the right and down, in pixels.
+    pub shift: (i32, i32),
+}
+
+/// What a step does. Animated files show their next picture in each step, whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PictureMotion {
+    #[default]
+    Still,
+    Horizontal,
+    Vertical,
+    /// The pictures of the steps are next to each other in the file.
+    Pages,
 }
 
 /// Which channels a pixel controls. All but `Colour` get its brightness.
@@ -49,7 +107,7 @@ pub enum MatrixDrives {
 /// Rows of pixels as 0xRRGGBB. Higher bits have no meaning.
 pub type Pixels = Vec<Vec<u32>>;
 
-/// Something that draws pixels, such as a loaded script. It may remember earlier steps.
+/// Something that draws pixels, such as a loaded script or a picture. It may remember earlier steps.
 pub trait Pattern: fmt::Debug + Send {
     /// How many colours it uses.
     fn colour_count(&mut self) -> usize;
@@ -64,20 +122,66 @@ pub trait Pattern: fmt::Debug + Send {
     fn step_count(&mut self, width: u32, height: u32) -> i32;
     /// `None` if it failed.
     fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels>;
+    /// The matrix starts.
+    fn rewind(&mut self) {}
+    /// How loud the sound input is. Only [`PatternRef::Sound`] is told.
+    fn hear(&mut self, _levels: &Levels) {}
+    /// False while it is still being loaded. Until then, its other answers mean nothing.
+    fn is_ready(&mut self) -> bool {
+        true
+    }
+    /// Why it cannot draw, for the user.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }
 
-/// Runs the scripts of matrices. This crate has no script engine of its own.
-pub trait ScriptEngine: fmt::Debug + Send {
+/// Loads the patterns that need more than this crate has: a script engine, fonts and files. What takes
+/// long is loaded later, see [`Pattern::is_ready`].
+pub trait PatternSource: fmt::Debug + Send {
     /// `None` if the source is not a valid script.
-    fn load(&mut self, source: &str) -> Option<Box<dyn Pattern>>;
+    fn script(&mut self, source: &str) -> Option<Box<dyn Pattern>>;
+    fn text(&mut self, text: &MatrixText) -> Box<dyn Pattern>;
+    fn picture(&mut self, picture: &MatrixPicture) -> Box<dyn Pattern>;
 }
 
-/// Knows no scripts, so their matrices stay dark.
+/// Leaves the matrices dark that need more than this crate has.
 #[derive(Debug)]
-pub(crate) struct NoScripts;
+pub(crate) struct NoPatterns;
 
-impl ScriptEngine for NoScripts {
-    fn load(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+impl PatternSource for NoPatterns {
+    fn script(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+        None
+    }
+    fn text(&mut self, _text: &MatrixText) -> Box<dyn Pattern> {
+        Box::new(Dark)
+    }
+    fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
+        Box::new(Dark)
+    }
+}
+
+#[derive(Debug)]
+struct Dark;
+
+impl Pattern for Dark {
+    fn colour_count(&mut self) -> usize {
+        0
+    }
+    fn set_colours(&mut self, _colours: &[u32]) {}
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        1
+    }
+    fn draw(&mut self, _width: u32, _height: u32, _colour: u32, _step: i32) -> Option<Pixels> {
         None
     }
 }
@@ -107,6 +211,78 @@ impl Pattern for Plain {
     }
 }
 
+/// The bars of the sound input.
+#[derive(Debug)]
+struct Bars {
+    colours: [u32; 2],
+    levels: Levels,
+}
+
+impl Default for Bars {
+    fn default() -> Self {
+        Self { colours: [0xffff_0000, 0], levels: Levels::default() }
+    }
+}
+
+impl Bars {
+    /// The colour of a row, from the top.
+    fn colour(&self, row: u32, height: u32) -> u32 {
+        let [start, end] = self.colours;
+        if end == 0 || height < 2 {
+            return start;
+        }
+        // QLC+ rounds the difference between two rows, not each row.
+        [16, 8, 0].into_iter().fold(0xff, |colour, shift| {
+            let [start, end] = [start, end].map(|colour| (colour >> shift & 0xff) as i32);
+            let value = start + (end - start) / (height - 1) as i32 * row as i32;
+            colour << 8 | value as u32
+        })
+    }
+}
+
+impl Pattern for Bars {
+    fn colour_count(&mut self) -> usize {
+        2
+    }
+    fn set_colours(&mut self, colours: &[u32]) {
+        self.colours = std::array::from_fn(|index| colours.get(index).copied().unwrap_or(0));
+    }
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        1
+    }
+    fn draw(&mut self, width: u32, height: u32, _colour: u32, _step: i32) -> Option<Pixels> {
+        let Levels { volume, bands } = &self.levels;
+        // The loudest band is as high as the volume, in whole pixels, and the others in relation to it.
+        let highest = u32::from(*volume) * height / 255;
+        let bar = |x: u32| {
+            let band = x as usize * bands.len() / width as usize;
+            let band = bands.get(band).copied().unwrap_or(0);
+            (highest * u32::from(band)).checked_div((*volume).into()).unwrap_or(0)
+        };
+        let bars: Vec<u32> = (0..width).map(|x| bar(x).min(height)).collect();
+        let row = |y| {
+            let colour = self.colour(y, height);
+            bars.iter().map(|bar| if y >= height - bar { colour } else { 0 }).collect()
+        };
+        Some((0..height).map(row).collect())
+    }
+    fn rewind(&mut self) {
+        self.levels = Levels::default();
+    }
+    fn hear(&mut self, levels: &Levels) {
+        self.levels.clone_from(levels);
+    }
+}
+
 /// What a matrix needs from the show, besides itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Canvas {
@@ -120,10 +296,23 @@ impl Canvas {
     pub fn of(show: &Show, matrix: &Matrix) -> Option<Self> {
         let group = show.groups.get(&matrix.group?)?;
         let script = match &matrix.pattern {
-            PatternRef::Plain => None,
+            PatternRef::Plain
+            | PatternRef::Text(_)
+            | PatternRef::Picture(_)
+            | PatternRef::Sound => None,
             PatternRef::Script(name) => show.scripts.get(name).cloned(),
         };
         Some(Self { width: group.width, height: group.height, script })
+    }
+
+    /// What the matrix needs to know about the sound input while it runs.
+    pub fn listener(&self, matrix: &Matrix) -> Option<Listener> {
+        let bands = self.width.min(MOST_BANDS.into()) as u8;
+        (matrix.pattern == PatternRef::Sound && bands > 0).then_some(Listener {
+            bands,
+            scale: BandScale::Linear,
+            volume: 1.0,
+        })
     }
 }
 
@@ -132,6 +321,8 @@ impl Canvas {
 pub(crate) struct LoadedMatrix {
     canvas: Canvas,
     pattern: Option<Box<dyn Pattern>>,
+    /// Until then, the matrix leaves what is on stage and does not go on.
+    is_ready: bool,
     steps: i32,
     fades_colour: bool,
     /// Kept for steps in which the script fails.
@@ -139,8 +330,8 @@ pub(crate) struct LoadedMatrix {
 }
 
 impl LoadedMatrix {
-    pub fn new(matrix: &Matrix, canvas: Canvas, scripts: &mut dyn ScriptEngine) -> Self {
-        let pattern = load(&matrix.pattern, &canvas, scripts);
+    pub fn new(matrix: &Matrix, canvas: Canvas, source: &mut dyn PatternSource) -> Self {
+        let pattern = load(&matrix.pattern, &canvas, source);
         Self::with(matrix, canvas, pattern)
     }
 
@@ -149,11 +340,11 @@ impl LoadedMatrix {
     pub fn switch(
         matrix: &mut Matrix,
         canvas: Canvas,
-        scripts: &mut dyn ScriptEngine,
+        source: &mut dyn PatternSource,
     ) -> Option<Self> {
-        let mut pattern = load(&matrix.pattern, &canvas, scripts)?;
-        // Like in QLC+, plain patterns leave the settings for the script after them.
-        if matrix.pattern != PatternRef::Plain {
+        let mut pattern = load(&matrix.pattern, &canvas, source)?;
+        // Like in QLC+, other patterns leave the settings for the script after them.
+        if matches!(matrix.pattern, PatternRef::Script(_)) {
             matrix.properties.retain(|name, value| pattern.set_property(name, value));
         }
         for (index, colour) in pattern.colours().into_iter().enumerate() {
@@ -162,17 +353,39 @@ impl LoadedMatrix {
         Some(Self::with(matrix, canvas, Some(pattern)))
     }
 
-    fn with(matrix: &Matrix, canvas: Canvas, mut pattern: Option<Box<dyn Pattern>>) -> Self {
-        let (mut steps, mut fades_colour) = (0, false);
-        if let Some(pattern) = &mut pattern {
-            fades_colour = pattern.colour_count() > 1;
+    fn with(matrix: &Matrix, canvas: Canvas, pattern: Option<Box<dyn Pattern>>) -> Self {
+        let mut loaded = Self {
+            canvas,
+            pattern,
+            is_ready: false,
+            steps: 0,
+            fades_colour: false,
+            pixels: Pixels::new(),
+        };
+        loaded.get_ready(matrix);
+        loaded
+    }
+
+    /// Returns whether the pattern is ready now.
+    pub fn get_ready(&mut self, matrix: &Matrix) -> bool {
+        let Some(pattern) = &mut self.pattern else {
+            self.is_ready = true;
+            return true;
+        };
+        self.is_ready = pattern.is_ready();
+        if self.is_ready {
+            self.fades_colour = pattern.colour_count() > 1;
             send_colours(matrix, pattern.as_mut());
             for (name, value) in &matrix.properties {
                 pattern.set_property(name, value);
             }
-            steps = pattern.step_count(canvas.width, canvas.height);
+            self.steps = pattern.step_count(self.canvas.width, self.canvas.height);
         }
-        Self { canvas, pattern, steps, fades_colour, pixels: Pixels::new() }
+        self.is_ready
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.is_ready
     }
 
     pub fn steps(&self) -> u32 {
@@ -199,11 +412,22 @@ impl LoadedMatrix {
         &self.canvas
     }
 
+    pub fn problem(&self) -> Option<String> {
+        self.pattern.as_ref().filter(|_| self.is_ready)?.problem()
+    }
+
+    pub fn hear(&mut self, levels: &Levels) {
+        if let Some(pattern) = &mut self.pattern {
+            pattern.hear(levels);
+        }
+    }
+
     pub fn start(&mut self, matrix: &Matrix, start_ms: u32) -> MatrixRun {
         if let Some(pattern) = &mut self.pattern {
             for (name, value) in &matrix.properties {
                 pattern.set_property(name, value);
             }
+            pattern.rewind();
         }
         let (start, end) = colours(matrix);
         let (step, colour) =
@@ -225,11 +449,16 @@ impl LoadedMatrix {
 fn load(
     pattern: &PatternRef,
     canvas: &Canvas,
-    scripts: &mut dyn ScriptEngine,
+    source: &mut dyn PatternSource,
 ) -> Option<Box<dyn Pattern>> {
     match pattern {
         PatternRef::Plain => Some(Box::new(Plain)),
-        PatternRef::Script(_) => scripts.load(canvas.script.as_ref()?),
+        PatternRef::Script(_) => source.script(canvas.script.as_ref()?),
+        PatternRef::Text(text) => Some(source.text(text)),
+        // QLC+ has no picture at first, and stays dark.
+        PatternRef::Picture(picture) if picture.file.is_empty() => None,
+        PatternRef::Picture(picture) => Some(source.picture(picture)),
+        PatternRef::Sound => Some(Box::new(Bars::default())),
     }
 }
 
@@ -274,10 +503,10 @@ pub struct MatrixPreview {
 
 impl MatrixPreview {
     /// `None` if the function is no matrix or has no fixture group.
-    pub fn new(show: &Show, function: &Function, scripts: &mut dyn ScriptEngine) -> Option<Self> {
+    pub fn new(show: &Show, function: &Function, source: &mut dyn PatternSource) -> Option<Self> {
         let FunctionKind::Matrix(matrix) = &function.kind else { return None };
         let canvas = Canvas::of(show, matrix)?;
-        let mut loaded = LoadedMatrix::new(matrix, canvas, scripts);
+        let mut loaded = LoadedMatrix::new(matrix, canvas, source);
         let run = loaded.start(matrix, 0);
         let mut clock = BeatClock::default();
         clock.set(show.beats);
@@ -316,7 +545,7 @@ pub enum NoSteps {
 pub fn matrix_steps(
     show: &Show,
     matrix: &Matrix,
-    scripts: &mut dyn ScriptEngine,
+    source: &mut dyn PatternSource,
 ) -> Result<Vec<Values>, NoSteps> {
     let group = matrix.group.and_then(|group| show.groups.get(&group));
     let (Some(group), Some(canvas)) = (group, Canvas::of(show, matrix)) else {
@@ -329,7 +558,7 @@ pub fn matrix_steps(
             Some((at, pixel_parts(&head, matrix.drives)))
         })
         .collect();
-    let mut loaded = LoadedMatrix::new(matrix, canvas, scripts);
+    let mut loaded = LoadedMatrix::new(matrix, canvas, source);
     if loaded.pattern.is_none() {
         return Err(NoSteps::DrawsNothing);
     }
@@ -393,6 +622,15 @@ impl MatrixRun {
         }
     }
 
+    /// Goes on, or begins if it had to wait for its pattern from the start.
+    pub fn go_on(&mut self, matrix: &Matrix, loaded: &mut LoadedMatrix) {
+        if self.steps == 0 {
+            *self = loaded.start(matrix, self.elapsed_ms);
+        } else {
+            self.adapt(matrix, loaded);
+        }
+    }
+
     pub fn rewind(&mut self) {
         self.elapsed_ms = 0;
         self.beats = 0;
@@ -420,7 +658,7 @@ impl MatrixRun {
     ) -> (Option<Pixels>, bool) {
         self.age_ms = Some(self.age_ms.map_or(0, |age| age.saturating_add(tick_ms)));
         let duration = function.speed.duration;
-        if loaded.pattern.is_none() || duration == 0 {
+        if loaded.pattern.is_none() || !loaded.is_ready || duration == 0 {
             return (None, true);
         }
         if function.tempo == Tempo::Time || self.elapsed_ms < tick_ms {
@@ -453,7 +691,7 @@ impl MatrixRun {
 
     /// Goes to the next step, unless the last tap was only just now. Returns whether the matrix goes on.
     pub fn tap(&mut self, duration: u32, matrix: &Matrix, loaded: &LoadedMatrix) -> bool {
-        if self.age_ms.unwrap_or(0) < duration / 4 {
+        if !loaded.is_ready || self.age_ms.unwrap_or(0) < duration / 4 {
             return true;
         }
         let goes_on = self.next_step(matrix, loaded.fades_colour);

@@ -15,6 +15,7 @@ pub fn tests() -> Vec<Test> {
         audio_loop,
         audio_device,
         audio_in_chaser,
+        matrix_audio_spectrum,
         trigger_on_off,
         trigger_bars,
         trigger_target,
@@ -106,6 +107,16 @@ fn audio_in_chaser() {
     stage.play(0, 1);
     assert_eq!(stage.running(), [SHOW, TEN]);
     stage.hears("song.ogg");
+}
+
+fn matrix_audio_spectrum() {
+    let mut stage = with_sound();
+    let mut it = plain_matrix(0xff_0000);
+    let FunctionKind::Matrix(matrix) = &mut it.kind else { unreachable!() };
+    matrix.pattern = PatternRef::Sound;
+    stage.put(it);
+    stage.start(IT);
+    stage.until("the bars are up", |stage| stage.engine.frames()[0][1] == 255);
 }
 
 const EAR: WidgetId = WidgetId(1);

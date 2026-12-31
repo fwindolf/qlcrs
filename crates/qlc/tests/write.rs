@@ -923,7 +923,10 @@ fn matrix_widgets_survive_an_edit() {
         control(3, "Color4Knob", "<Color>#00ff00</Color><Input Universe=\"0\" Channel=\"8\"/>"),
         control(4, "ResetColor5", "<Color>#000000</Color>"),
         control(5, "Animation", "<Resource>Dots</Resource><Property Name=\"size\">2</Property>"),
-        control(6, "Text", "<Resource>Hello</Resource>"),
+        control(6, "Text", "<Resource> Hello </Resource>"),
+        control(7, "Animation", "<Resource>Audio Spectrum</Resource>"),
+        // QLC+ does not save which picture, so its button does nothing.
+        control(8, "Image", "<Resource>Logo</Resource>"),
     ];
     let text = format!(
         "<Workspace><Creator><Version>4.14.3</Version></Creator><Engine>\
@@ -940,24 +943,30 @@ fn matrix_widgets_survive_an_edit() {
     let mut library = Library::default();
     library.add_script("algo.name = \"Dots\";");
     let mut import = read_project(&text, &library).unwrap();
-    let text_is_missing =
-        Skipped::Unsupported { what: "VirtualConsole/Matrix/Text".into(), count: 1 };
-    assert_eq!(import.skipped, [text_is_missing]);
+    let picture = Skipped::Unsupported { what: "VirtualConsole/Matrix/Image".into(), count: 1 };
+    assert_eq!(import.skipped, [picture]);
     let mut own = kind(&import);
     assert_eq!(own.function, Some(FunctionId(7)));
     assert_eq!(own.fader.control.unwrap().channel, 5);
     assert_eq!(own.parts, [MatrixPart::Fader, MatrixPart::Colour(0)].into());
     let sets: Vec<_> = own.controls.iter().map(|control| control.sets.clone()).collect();
     let dots = PatternRef::Script("Dots".into());
+    let hello = MatrixText {
+        text: " Hello ".into(),
+        motion: TextMotion::Horizontal,
+        ..MatrixText::default()
+    };
     let expected = [
         MatrixSetting::Colour(0, Some(0xff_8000)),
         MatrixSetting::Knob(3, Primary::Green),
         MatrixSetting::Colour(4, None),
         MatrixSetting::Pattern(dots, [("size".into(), "2".into())].into()),
+        MatrixSetting::Pattern(PatternRef::Text(hello), Default::default()),
+        MatrixSetting::Pattern(PatternRef::Sound, Default::default()),
         MatrixSetting::Pattern(PatternRef::Plain, Default::default()),
     ];
     assert_eq!(sets, expected, "in the order of their numbers");
-    assert_eq!(own.controls[4].trigger.key.as_deref(), Some("P"));
+    assert_eq!(own.controls[6].trigger.key.as_deref(), Some("P"));
     assert!(import.show.scripts.contains_key("Dots"), "so that the button works");
 
     own.controls.swap(0, 3);
@@ -968,8 +977,65 @@ fn matrix_widgets_survive_an_edit() {
         let written = original.write(&import.show);
         let again = read_project(&written, &library).unwrap();
         assert_eq!(kind(&again), own, "{written}");
-        // Only the original has the text.
+        // Only the original has the picture.
         assert_eq!(again.skipped.is_empty(), std::ptr::eq(original, &empty), "{written}");
-        assert_eq!(written.contains("<Resource>Hello</Resource>"), !again.skipped.is_empty());
+        assert_eq!(written.contains("<Resource>Logo</Resource>"), !again.skipped.is_empty());
+    }
+}
+
+#[test]
+fn texts_pictures_and_sound_of_matrices_survive_an_edit() {
+    let matrix = |id: u32, algorithm: &str| {
+        format!(
+            "<Function ID=\"{id}\" Type=\"RGBMatrix\" Name=\"M\"><Speed FadeIn=\"0\" FadeOut=\"0\" \
+             Duration=\"200\"/><Direction>Forward</Direction><RunOrder>Loop</RunOrder>{algorithm}\
+             <Color Index=\"0\">4294901760</Color><ControlMode>RGB</ControlMode></Function>"
+        )
+    };
+    let font = "Arial,6,-1,5,50,0,0,0,0,0";
+    let text = MatrixText {
+        text: " Hello ".into(),
+        font: font.into(),
+        motion: TextMotion::Vertical,
+        shift: (0, -1),
+    };
+    let picture =
+        MatrixPicture { file: "logo.png".into(), motion: PictureMotion::Pages, shift: (2, 0) };
+    let new_text = " Q LIGHT CONTROLLER + ".to_owned();
+    let new_text =
+        MatrixText { text: new_text, motion: TextMotion::Horizontal, ..MatrixText::default() };
+    let cases = [
+        (
+            format!(
+                "<Algorithm Type=\"Text\"><Content> Hello </Content><Font>{font}</Font>\
+                 <Animation>Vertical</Animation><Offset X=\"0\" Y=\"-1\"/></Algorithm>"
+            ),
+            PatternRef::Text(text),
+        ),
+        (
+            "<Algorithm Type=\"Image\"><Filename>logo.png</Filename>\
+             <Animation>Animation</Animation><Offset X=\"2\" Y=\"0\"/></Algorithm>"
+                .into(),
+            PatternRef::Picture(picture),
+        ),
+        ("<Algorithm Type=\"Audio\"/>".into(), PatternRef::Sound),
+        ("<Algorithm Type=\"Text\"/>".into(), PatternRef::Text(new_text)),
+    ];
+    let file: String = (1..).zip(&cases).map(|(id, (file, _))| matrix(id, file)).collect();
+    let mut import = open(&project(&file, ""));
+    for (id, (_, expected)) in (1..).zip(&cases) {
+        let function = import.show.functions.get_mut(&FunctionId(id)).unwrap();
+        let FunctionKind::Matrix(matrix) = &mut function.kind else { panic!("no matrix") };
+        assert_eq!(matrix.pattern, *expected);
+        matrix.backward = true;
+    }
+    for original in [&import.original, &Original::default()] {
+        let file = original.write(&import.show);
+        assert_eq!(open(&file).show.functions, import.show.functions);
+        for (algorithm, _) in &cases[..3] {
+            let compact =
+                |file: &str| file.split_inclusive('>').map(str::trim_start).collect::<String>();
+            assert!(compact(&file).contains(&compact(algorithm)), "{algorithm} is not in {file}");
+        }
     }
 }

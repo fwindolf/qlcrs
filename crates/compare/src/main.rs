@@ -35,8 +35,8 @@ use qlcrs_core::{
     SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
     WidgetKind,
 };
+use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
-use qlcrs_script::JavaScript;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -225,6 +225,16 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     }
     let saved = setup.saved.as_ref().map(|folder| folder.join(format!("{index}.qxw")));
     if let Some(saved) = &saved {
+        // The pictures stay beside the original.
+        for function in import.show.functions.values_mut() {
+            if let FunctionKind::Matrix(Matrix { pattern: PatternRef::Picture(picture), .. }) =
+                &mut function.kind
+                && !picture.file.is_empty()
+            {
+                let file = path.with_file_name(&picture.file);
+                picture.file = file.to_str().ok_or("the path is not UTF-8")?.into();
+            }
+        }
         fs::write(saved, original.write(&import.show))?;
     }
     let path = saved.as_deref().unwrap_or(path);
@@ -381,7 +391,8 @@ fn play_both(
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
 
     let theirs = play_reference(setup, show, path, ticks, events)?;
-    let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
+    let patterns = Patterns::default().in_folder(path.parent().map(Into::into));
+    let mut playback = Playback::default().with_patterns(Box::new(patterns));
     playback.set_plan(Arc::new(Plan::new(show)));
     let mut lights = console::Lights::new(show, &theirs.lights);
     // What the lights show before anything happens.
@@ -533,6 +544,8 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
     }
     let efx = match &function.kind {
         FunctionKind::Efx(efx) => efx,
+        // The edges of letters are smoothed a little differently.
+        FunctionKind::Matrix(Matrix { pattern: PatternRef::Text(_), .. }) => return true,
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
         // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
         FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),

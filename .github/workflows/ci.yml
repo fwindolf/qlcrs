@@ -76,7 +76,8 @@ jobs:
       - name: Vary the projects that count beats
         if: ${{ !matrix.options }}
         run: tools/reference/vary-beats.py ~/shows ~/shows-beats
-      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ${{ !matrix.options && '~/shows-beats' || '' }}
+      - run: tools/reference/make-pictures.py ~/shows-pictures
+      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures ${{ !matrix.options && '~/shows-beats' || '' }}
       - name: Use the virtual console
         if: ${{ matrix.options }}
         run: |
@@ -93,6 +94,6 @@ jobs:
         if: ${{ matrix.options }}
         run: |
           for saved in --saved --edited; do
-            cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows
+            cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures
             cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads ~/shows-controllers
           done

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use qlcrs_core::ScriptEngine;
 use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 
 /// Draws a column of the second colour. It counts its steps itself.
@@ -51,7 +50,7 @@ fn runs_a_script_that_keeps_its_state() {
 
 #[test]
 fn survives_scripts_that_fail_or_hang() {
-    let mut engine = JavaScript::new();
+    let engine = JavaScript::new();
     let mut script = engine.load(COLUMN).unwrap();
     assert_eq!(script.draw(2, 2, 0, 99), None);
     assert_eq!(script.draw(2, 2, 0, 98), None, "an endless loop is stopped");
@@ -60,7 +59,7 @@ fn survives_scripts_that_fail_or_hang() {
 
 #[test]
 fn rejects_what_is_not_a_matrix_script() {
-    let mut engine = JavaScript::new();
+    let engine = JavaScript::new();
     for source in ["", "1", "syntax error", "({ apiVersion: 1 })", "throw 1"] {
         assert!(engine.load(source).is_none(), "{source}");
     }

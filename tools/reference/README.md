@@ -19,7 +19,8 @@ Functions that QLCrs cannot play yet are left out, for example the ones that hav
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
 speeds, because real ones mostly count whole beats. `make-pads.py` makes projects for the virtual console with an XY
-pad that has every kind of preset, because real pads hardly use them. `make-controllers.py` makes projects whose
+pad that has every kind of preset, because real pads hardly use them. `make-pictures.py` makes matrices with every kind
+of picture and movement, because hardly any public project has one. `make-controllers.py` makes projects whose
 controllers have input profiles with every kind of control, and puts these profiles into the resources of QLC+.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
@@ -161,6 +162,21 @@ the beats start, and every change of tempo. What somebody changes in QLC+ counts
 The curves of channels are in the file, too, and count more than those of the library, because another computer may
 not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
 have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.
+
+## Texts, pictures and sound in matrices
+
+Matrices with pictures are compared. Those with texts are left out, because the edges of letters are smoothed a little
+differently: a pixel at the edge has up to a tenth more or less brightness, and a long text can be a quarter of a pixel
+further. What is lit is the same if both find the same font. The size in points is that of a screen with 96 dots per
+inch, as on Windows. QLC+ for macOS takes 72, so the same text is smaller there.
+
+| QLC+ | QLCrs |
+| --- | --- |
+| A matrix with more than 32 columns does not show the sound. | Columns next to each other share one of 32 bands. |
+| A picture that cannot be read leaves the matrix dark. | The same, and clients are told why. |
+| Any text and any size of font. | Up to 1000 letters, and letters up to 256 pixels high. |
+| It underlines texts and strikes them out if the font says so. | It does not, but keeps the font as it is. |
+| SVG pictures are shown if the plugin of Qt is there. | They are not shown, and clients are told so. |
 
 ## Fixture groups
 

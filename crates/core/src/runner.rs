@@ -9,8 +9,9 @@ use crate::playback::{FaderChange, Plan, RunEvent};
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Chaser, FOREVER, Function, FunctionId, FunctionKind, Matrix, PadRange, RunOrder, ScriptEngine,
-    Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, Values, WidgetId,
+    Chaser, FOREVER, Function, FunctionId, FunctionKind, Levels, Listener, ListenerId, Matrix,
+    PadRange, PatternSource, RunOrder, Sequence, Speed, SpeedSource, Tempo, Timeline, Timing,
+    Values, WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -37,6 +38,11 @@ pub(crate) struct Runner {
     /// Loaded again after a restart.
     #[serde(skip)]
     matrices: BTreeMap<FunctionId, LoadedMatrix>,
+    /// Their patterns are still being loaded.
+    #[serde(skip)]
+    loading: BTreeSet<FunctionId>,
+    #[serde(skip)]
+    has_loaded: bool,
     beats: BeatClock,
     /// How long the tick before took.
     #[serde(default)]
@@ -328,8 +334,8 @@ impl Runner {
     }
 
     /// After a restart, for the show that was played before it.
-    pub fn restore(&mut self, plan: &Plan, scripts: &mut dyn ScriptEngine) {
-        self.load_matrices(&Functions::new(), plan, scripts);
+    pub fn restore(&mut self, plan: &Plan, patterns: &mut dyn PatternSource) {
+        self.load_matrices(&Functions::new(), plan, patterns);
     }
 
     pub fn own_level(&self, id: FunctionId) -> Option<f64> {
@@ -356,7 +362,7 @@ impl Runner {
             run.start_ms = start_ms;
             run.stop = false;
             // A matrix that still runs draws its step again before it restarts. That matters for
-            // scripts that remember their earlier steps.
+            // patterns that remember their earlier steps.
             if let State::Matrix(progress) = &mut run.state {
                 progress.rewind();
             }
@@ -690,6 +696,7 @@ impl Runner {
         self.beats.tick(elapsed_ms);
         self.tick_ms = elapsed_ms;
         self.ended_sounds.clear();
+        self.finish_loading(functions);
         let mut first = true;
         loop {
             let mut stopped = Vec::new();
@@ -1372,10 +1379,12 @@ impl Runner {
         id: FunctionId,
         matrix: &mut Matrix,
         canvas: Canvas,
-        scripts: &mut dyn ScriptEngine,
+        patterns: &mut dyn PatternSource,
     ) -> bool {
-        let Some(loaded) = LoadedMatrix::switch(matrix, canvas, scripts) else { return false };
-        if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
+        let Some(loaded) = LoadedMatrix::switch(matrix, canvas, patterns) else { return false };
+        if !loaded.is_ready() {
+            self.loading.insert(id);
+        } else if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
             progress.switch(matrix, &loaded);
         }
         self.matrices.insert(id, loaded);
@@ -1392,7 +1401,7 @@ impl Runner {
         self.matrices.get_mut(&id).map(LoadedMatrix::own_colours).unwrap_or_default()
     }
 
-    fn load_matrices(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+    fn load_matrices(&mut self, old: &Functions, plan: &Plan, patterns: &mut dyn PatternSource) {
         self.matrices.retain(|id, _| plan.canvases.contains_key(id));
         for (id, canvas) in &plan.canvases {
             let FunctionKind::Matrix(matrix) = &plan.functions[id].kind else { continue };
@@ -1402,12 +1411,55 @@ impl Runner {
             if same && self.matrices.get(id).is_some_and(|loaded| loaded.canvas() == canvas) {
                 continue;
             }
-            let loaded = LoadedMatrix::new(matrix, canvas.clone(), scripts);
-            if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(id) {
+            let loaded = LoadedMatrix::new(matrix, canvas.clone(), patterns);
+            if !loaded.is_ready() {
+                self.loading.insert(*id);
+            } else if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(id) {
                 progress.adapt(matrix, &loaded);
             }
             self.matrices.insert(*id, loaded);
         }
+    }
+
+    /// The matrices that run and show the sound.
+    pub fn listeners(&self, plan: &Plan) -> impl Iterator<Item = (ListenerId, Listener)> {
+        self.running.iter().filter_map(|id| {
+            let FunctionKind::Matrix(matrix) = &plan.functions.get(id)?.kind else { return None };
+            Some((ListenerId::Matrix(*id), plan.canvases.get(id)?.listener(matrix)?))
+        })
+    }
+
+    pub fn hear(&mut self, id: FunctionId, levels: &Levels) {
+        if let Some(loaded) = self.matrices.get_mut(&id) {
+            loaded.hear(levels);
+        }
+    }
+
+    /// Matrices whose patterns are ready go on.
+    fn finish_loading(&mut self, functions: &Functions) {
+        for id in std::mem::take(&mut self.loading) {
+            let Some(loaded) = self.matrices.get_mut(&id).filter(|loaded| !loaded.is_ready())
+            else {
+                continue;
+            };
+            let FunctionKind::Matrix(matrix) = &functions[&id].kind else { continue };
+            if !loaded.get_ready(matrix) {
+                self.loading.insert(id);
+                continue;
+            }
+            self.has_loaded = true;
+            if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
+                progress.go_on(matrix, loaded);
+            }
+        }
+    }
+
+    pub fn take_loaded(&mut self) -> bool {
+        std::mem::take(&mut self.has_loaded)
+    }
+
+    pub fn matrix_problems(&self) -> BTreeMap<FunctionId, String> {
+        self.matrices.iter().filter_map(|(id, loaded)| Some((*id, loaded.problem()?))).collect()
     }
 
     /// Adapts everything that runs to an edited show.
@@ -1416,10 +1468,10 @@ impl Runner {
         old: &Functions,
         plan: &Plan,
         blind: bool,
-        scripts: &mut dyn ScriptEngine,
+        patterns: &mut dyn PatternSource,
     ) {
         self.beats.set(plan.beats);
-        self.load_matrices(old, plan, scripts);
+        self.load_matrices(old, plan, patterns);
         let new = &plan.functions;
         let same_kind = |id: &FunctionId| match (old.get(id), new.get(id)) {
             (Some(old), Some(new)) => {

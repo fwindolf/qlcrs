@@ -17,7 +17,8 @@ use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives, NoSteps,
     PatternRef, Show, matrix_steps,
 };
-use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
+use qlcrs_patterns::Patterns;
+use qlcrs_script::{Description, Property, PropertyKind};
 
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
@@ -64,7 +65,7 @@ pub struct MatrixEditor {
     preview: Entity<Preview>,
     /// The page is the one in front.
     is_shown: bool,
-    scripts: JavaScript,
+    patterns: Patterns,
     /// The names of all patterns that come with QLC+. `None` until the engine has answered.
     library: Option<Vec<String>>,
     asking: Option<Task<()>>,
@@ -159,7 +160,7 @@ impl MatrixEditor {
             shows_speeds: false,
             preview: cx.new(|_| Preview::default()),
             is_shown,
-            scripts: JavaScript::new(),
+            patterns: Patterns::default(),
             library: None,
             asking: None,
             show: Arc::default(),
@@ -221,10 +222,10 @@ impl MatrixEditor {
 
     /// How many colours the pattern uses.
     fn accepted(&self) -> usize {
-        match self.matrix().map(|matrix| &matrix.pattern) {
-            Some(PatternRef::Plain) => 1,
-            _ => self.description.as_ref().map_or(0, |script| script.colours.min(MOST_COLOURS)),
-        }
+        let own = self.matrix().and_then(|matrix| matrix.pattern.colour_count());
+        own.unwrap_or_else(|| {
+            self.description.as_ref().map_or(0, |script| script.colours.min(MOST_COLOURS))
+        })
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,10 +291,15 @@ impl MatrixEditor {
         }
     }
 
+    /// They find pictures where the engine finds them.
+    fn patterns(&self, cx: &App) -> Patterns {
+        self.patterns.in_folder(self.session.read(cx).now().folder.clone())
+    }
+
     fn play(&self, cx: &mut Context<Self>) {
         let Some(function) = self.function.clone().filter(|_| self.is_shown) else { return };
-        let (show, scripts) = (self.show.clone(), self.scripts.clone());
-        self.preview.update(cx, |preview, cx| preview.play(show, function, scripts, cx));
+        let (show, patterns) = (self.show.clone(), self.patterns(cx));
+        self.preview.update(cx, |preview, cx| preview.play(show, function, patterns, cx));
     }
 
     /// The preview only moves while somebody sees it.
@@ -311,15 +317,15 @@ impl MatrixEditor {
         properties: BTreeMap<String, String>,
         cx: &App,
     ) -> Task<Option<Description>> {
-        let scripts = self.scripts.clone();
-        cx.background_spawn(async move { scripts.describe(&script?, &properties) })
+        let patterns = self.patterns.clone();
+        cx.background_spawn(async move { patterns.describe(&script?, &properties) })
     }
 
     fn read_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(matrix) = self.matrix() else { return };
         let script = match &matrix.pattern {
-            PatternRef::Plain => None,
             PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
+            _ => None,
         };
         let read = self.describe(script, matrix.properties.clone(), cx);
         self.reading = Some(cx.spawn_in(window, async move |this, cx| {
@@ -361,8 +367,8 @@ impl MatrixEditor {
         self.take_typed(cx);
         let session = self.session.clone();
         let known = match &pattern {
-            PatternRef::Plain => None,
             PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
+            _ => None,
         };
         self.changing = Some(cx.spawn_in(window, async move |this, cx| {
             let (script, new) = match (&pattern, known) {
@@ -383,10 +389,9 @@ impl MatrixEditor {
             // The editor may be closed by now.
             let Ok(read) = read else { return };
             let script = read.await;
-            let accepted = match pattern {
-                PatternRef::Plain => 1,
-                PatternRef::Script(_) => script.as_ref().map_or(0, |script| script.colours),
-            };
+            let used = pattern.colour_count();
+            let accepted =
+                used.or(script.as_ref().map(|script| script.colours)).unwrap_or_default();
             let use_it = |function: &mut Function| {
                 let FunctionKind::Matrix(matrix) = &mut function.kind else { return };
                 matrix.pattern = pattern;
@@ -491,8 +496,8 @@ impl MatrixEditor {
         let Some(matrix) = self.session.read(cx).draft(id).and_then(matrix_of).cloned() else {
             return;
         };
-        let mut scripts = self.scripts.clone();
-        let draw = cx.background_spawn(async move { matrix_steps(&show, &matrix, &mut scripts) });
+        let mut patterns = self.patterns(cx);
+        let draw = cx.background_spawn(async move { matrix_steps(&show, &matrix, &mut patterns) });
         let session = self.session.clone();
         // It does not stop when somebody opens another function.
         cx.spawn(async move |_, cx| {

@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture,
-    FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette,
-    PaletteId, PatternRef, RunOrder, Scene, Sequence, SequenceStep, Shape, Show, Speed,
-    SpeedSource, Spread, Tempo, Timeline, TimelineItem, Timing, Track, Values,
+    FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives,
+    MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion, RunOrder, Scene,
+    Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline,
+    TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
@@ -298,12 +299,6 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
         match child.tag_name().name() {
             // Projects of QLC+ 3 keep their times in shared buses.
             "Bus" => uses.insert("Bus"),
-            "Algorithm" => match child.attribute("Type") {
-                Some("Text") => uses.insert("text matrix"),
-                Some("Image") => uses.insert("image matrix"),
-                Some("Audio") => uses.insert("audio matrix"),
-                _ => false,
-            },
             // Sequences before QLC+ 4.12, which newer versions do not read either.
             "Sequence" => uses.insert("old sequence"),
             _ => false,
@@ -530,10 +525,7 @@ fn read_matrix(show: &Show, node: Node) -> Matrix {
             }
         };
         match child.tag_name().name() {
-            "Algorithm" if child.attribute("Type") == Some("Plain") => {
-                matrix.pattern = PatternRef::Plain;
-            }
-            "Algorithm" => matrix.pattern = PatternRef::Script(text(child).into()),
+            "Algorithm" => matrix.pattern = read_pattern(child),
             // The first two are from old versions.
             "MonoColor" => set_colour(0),
             "EndColor" => set_colour(1),
@@ -564,6 +556,56 @@ fn read_matrix(show: &Show, node: Node) -> Matrix {
         matrix.drives = MatrixDrives::Dimmer;
     }
     matrix
+}
+
+/// What QLC+ begins with when somebody chooses a text.
+pub(crate) fn new_text() -> MatrixText {
+    MatrixText {
+        text: " Q LIGHT CONTROLLER + ".into(),
+        motion: TextMotion::Horizontal,
+        ..MatrixText::default()
+    }
+}
+
+fn read_pattern(node: Node) -> PatternRef {
+    let field = |name| child_text(node, name).unwrap_or_default();
+    let offset = elements(node).find(|child| child.tag_name().name() == "Offset");
+    let shift = |axis| {
+        let value = offset.and_then(|offset| offset.attribute(axis));
+        value.and_then(|value| value.trim().parse().ok()).unwrap_or(0)
+    };
+    let shift = (shift("X"), shift("Y"));
+    match node.attribute("Type") {
+        Some("Plain") => PatternRef::Plain,
+        Some("Audio") => PatternRef::Sound,
+        Some("Text") => {
+            let new = new_text();
+            // Spaces at the end keep a gap before the text comes again.
+            let content = child(node, "Content").map(|node| node.text().unwrap_or("").into());
+            PatternRef::Text(MatrixText {
+                text: content.unwrap_or(new.text),
+                font: field("Font").into(),
+                motion: match child_text(node, "Animation") {
+                    None => new.motion,
+                    Some("Horizontal") => TextMotion::Horizontal,
+                    Some("Vertical") => TextMotion::Vertical,
+                    Some(_) => TextMotion::Letters,
+                },
+                shift,
+            })
+        }
+        Some("Image") => PatternRef::Picture(MatrixPicture {
+            file: field("Filename").into(),
+            motion: match field("Animation") {
+                "Horizontal" => PictureMotion::Horizontal,
+                "Vertical" => PictureMotion::Vertical,
+                "Animation" => PictureMotion::Pages,
+                _ => PictureMotion::Still,
+            },
+            shift,
+        }),
+        _ => PatternRef::Script(text(node).into()),
+    }
 }
 
 /// Returns `None` if the fixture does not exist.

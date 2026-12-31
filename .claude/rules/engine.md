@@ -2,6 +2,7 @@
 paths:
   - "crates/core/**/*.rs"
   - "crates/engine/**/*.rs"
+  - "crates/patterns/**/*.rs"
   - "crates/script/**/*.rs"
 ---
 # Show and engine
