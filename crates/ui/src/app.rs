@@ -150,7 +150,7 @@ impl App {
         focus.focus(window, cx);
         Self {
             page: Page::Functions,
-            fixtures: cx.new(|cx| Fixtures::new(session.clone(), cx)),
+            fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), cx)),
@@ -169,6 +169,7 @@ impl App {
     /// Takes what is typed into a field right now, before something depends on it.
     fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.functions.update(cx, |functions, cx| functions.finish_typing(cx));
+        self.fixtures.update(cx, |fixtures, cx| fixtures.finish_typing(cx));
     }
 
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,6 +184,7 @@ impl App {
             Page::Functions => {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
             }
+            Page::Fixtures => self.fixtures.update(cx, |fixtures, cx| fixtures.focus(window, cx)),
             _ => self.focus.focus(window, cx),
         }
         self.session.update(cx, |session, cx| session.watch(page == Page::Fixtures, cx));

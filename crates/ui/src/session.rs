@@ -1,7 +1,8 @@
 //! What the user interface knows about the engine, and how it asks for changes.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -9,7 +10,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
-use qlcrs_core::{Command, FunctionId, LiveAction, Values};
+use qlcrs_core::{Command, FunctionId, LiveAction, Show, Values};
 
 use crate::launch::{Launch, LaunchError};
 
@@ -60,7 +61,7 @@ pub struct Session {
     /// The ID of the request to save, and who waits for it to succeed.
     saving: Option<(u64, oneshot::Sender<()>)>,
     /// Edits that the engine has not answered yet.
-    edits: BTreeSet<u64>,
+    edits: BTreeMap<u64, Vec<Command>>,
     /// Who shows values on stage before they are saved, and which.
     preview: Option<(EntityId, Values)>,
     /// Counts the projects that were opened.
@@ -90,7 +91,7 @@ impl Session {
             opening: None,
             opens_again: false,
             saving: None,
-            edits: BTreeSet::new(),
+            edits: BTreeMap::new(),
             preview: None,
             opened: 0,
             own: None,
@@ -111,6 +112,17 @@ impl Session {
 
     pub fn is_active(&self, id: FunctionId) -> bool {
         self.now().live.active.contains(&id)
+    }
+
+    /// The show with the edits that the engine has not answered yet. An edit that replaces something
+    /// as a whole starts from this, or it would take back the one before.
+    pub fn ahead(&self) -> Arc<Show> {
+        let mut show = self.now().show.clone();
+        for commands in self.edits.values() {
+            // The engine says why if it refuses it.
+            _ = Arc::make_mut(&mut show).apply(commands);
+        }
+        show
     }
 
     /// An edit or action. Its effect arrives as an event, like that of any other client.
@@ -141,9 +153,9 @@ impl Session {
         blind: bool,
         cx: &mut Context<Self>,
     ) {
-        let edit = Proposal { label, commands, blind, number: self.now().number };
+        let edit = Proposal { label, commands: commands.clone(), blind, number: self.now().number };
         let asked = self.ask(Request::Apply(edit), cx);
-        self.edits.extend(asked);
+        self.edits.extend(asked.map(|id| (id, commands)));
     }
 
     /// Whether an editor lights the stage.

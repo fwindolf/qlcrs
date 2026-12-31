@@ -34,7 +34,9 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
-| `delete-functions`, `scene-remove-fixtures` | a question comes first | it is done at once | undo brings everything back |
+| `delete-functions`, `scene-remove-fixtures`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group` | a question comes first | it is done at once | undo brings everything back |
+| `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
+| `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 
 ## Tests
 

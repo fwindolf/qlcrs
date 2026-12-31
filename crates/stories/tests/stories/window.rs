@@ -10,7 +10,9 @@ use gpui_kit::{
     run_test,
 };
 use qlcrs_api::Request;
-use qlcrs_core::{Command, FixtureId, Function, FunctionId, FunctionKind, LiveAction, Scene};
+use qlcrs_core::{
+    Command, FixtureId, Function, FunctionId, FunctionKind, GroupId, LiveAction, Merge, Scene,
+};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::{Screen, open};
 
@@ -62,6 +64,22 @@ pub fn tests() -> Vec<Test> {
         clone_sequence,
         delete_sequence_with_scene,
         test_function,
+        fixtures_by_universe,
+        search_fixtures but "not by channel",
+        fixture_details,
+        totals_of_selection,
+        delete_fixtures,
+        channel_does_not_fade,
+        channel_forced_htp_ltp,
+        channel_options_for_type,
+        add_fixture_group,
+        add_to_fixture_group,
+        remove_from_fixture_group,
+        delete_fixture_group,
+        rename_fixture_group,
+        fixture_group_size,
+        arrange_heads,
+        fill_row_or_column,
     ];
     all.extend(console::tests());
     all
@@ -431,7 +449,7 @@ fn stop_all_fading() {
 fn switch_areas() {
     in_window("story-areas", |screen, cx| {
         let areas: [(&str, ElementId); 3] = [
-            ("Fixtures", ("fixture", 1_usize).into()),
+            ("Fixtures", SharedString::from("fixture 1").into()),
             ("Functions", "search".into()),
             ("Virtual Console", "console".into()),
         ];
@@ -832,5 +850,258 @@ fn test_function() {
         // Another editor ends it.
         screen.click(row(SEQUENCE), cx);
         screen.wait(cx, |session| !session.is_active(LOOP));
+    });
+}
+
+/// The group of the test project, three by two: the heads of [`FRONT`] at the bottom left and the top
+/// right.
+const GROUP: GroupId = GroupId(4);
+/// The group that a test makes.
+const NEW_GROUP: GroupId = GroupId(5);
+
+fn in_fixtures(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    in_window(name, |screen, cx| {
+        screen.click("Fixtures", cx);
+        story(screen, cx);
+    });
+}
+
+fn click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
+    screen.click(SharedString::from(id), cx);
+}
+
+fn sees(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> bool {
+    is_there(screen, SharedString::from(id), cx)
+}
+
+/// Where the heads of a fixture are in a group.
+fn cells(session: &Session, group: GroupId, fixture: FixtureId) -> Vec<(u32, u32, u16)> {
+    let heads = session.now().show.groups.get(&group).into_iter().flat_map(|group| &group.heads);
+    let heads = heads.filter(|head| head.fixture == fixture);
+    heads.map(|head| (head.x, head.y, head.head)).collect()
+}
+
+/// Chooses an entry of the menu that is open.
+fn choose(screen: &Screen, steps: usize, cx: &mut TestAppContext) {
+    for _ in 0..steps {
+        screen.press(&["down"], cx);
+    }
+    screen.press(&["enter"], cx);
+}
+
+fn fixtures_by_universe() {
+    in_fixtures("story-by-universe", |screen, cx| {
+        assert!(sees(screen, "universe 0", cx) && sees(screen, "universe 1", cx));
+        assert!(sees(screen, "fixture 1", cx));
+        click(screen, "universe 0", cx);
+        assert!(!sees(screen, "fixture 1", cx) && sees(screen, "fixture 0", cx));
+    });
+}
+
+fn search_fixtures() {
+    in_fixtures("story-search-fixtures", |screen, cx| {
+        screen.click("search-fixtures", cx);
+        screen.write("laser", cx);
+        assert!(sees(screen, "fixture 2", cx) && !sees(screen, "fixture 1", cx));
+    });
+}
+
+fn fixture_details() {
+    in_fixtures("story-details", |screen, cx| {
+        assert!(!is_there(screen, "fixture-details", cx));
+        click(screen, "fixture 0", cx);
+        assert!(is_there(screen, "fixture-details", cx));
+    });
+}
+
+fn totals_of_selection() {
+    in_fixtures("story-totals", |screen, cx| {
+        click(screen, "fixture 0", cx);
+        assert!(!is_there(screen, "totals", cx));
+        click_with(screen, "fixture 1".into(), CTRL, cx);
+        assert!(is_there(screen, "totals", cx));
+        click(screen, "universe 1", cx);
+        assert!(is_there(screen, "totals", cx));
+    });
+}
+
+fn delete_fixtures() {
+    in_fixtures("story-delete-fixtures", |screen, cx| {
+        click(screen, "fixture 0", cx);
+        click_with(screen, "fixture 1".into(), CTRL, cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| {
+            let show = &session.now().show;
+            !show.fixtures.contains_key(&FRONT) && !show.fixtures.contains_key(&DIMMERS)
+        });
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(cells(session, GROUP, FRONT), []);
+            assert!(session.now().show.functions[&PALETTES].scene().is_some());
+        });
+        screen.click("undo", cx);
+        screen.wait(cx, |session| cells(session, GROUP, FRONT).len() == 2);
+    });
+}
+
+fn add_twin(screen: &Screen, cx: &mut TestAppContext) {
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let mut twin = show.fixtures[&FRONT].clone();
+    twin.address = 200;
+    apply(screen, vec![Command::PutFixture(TWIN, twin)], cx);
+    screen.wait(cx, |session| session.now().show.fixtures.contains_key(&TWIN));
+}
+
+/// Opens the window for the channels, with those of the fixture in sight.
+fn open_channels(screen: &Screen, search: &str, cx: &mut TestAppContext) {
+    screen.click("channels", cx);
+    screen.write(search, cx);
+    screen.click("expand-all", cx);
+}
+
+fn channel_does_not_fade() {
+    in_fixtures("story-no-fade", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "fade-1-0", cx);
+        screen.settle(cx);
+        let jumps = |session: &Session| {
+            session.now().show.fixtures[&DIMMERS].no_fade.iter().copied().collect::<Vec<_>>()
+        };
+        assert!(screen.session.read_with(cx, |session, _| jumps(session)).is_empty());
+        screen.click("take", cx);
+        screen.wait(cx, |session| jumps(session) == [0]);
+    });
+}
+
+fn channel_forced_htp_ltp() {
+    in_fixtures("story-forced", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "LTP-1-1", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            session.now().show.fixtures[&DIMMERS].merge.get(&1) == Some(&Merge::Ltp)
+        });
+    });
+}
+
+fn channel_options_for_type() {
+    in_fixtures("story-for-type", |screen, cx| {
+        add_twin(screen, cx);
+        open_channels(screen, "front", cx);
+        screen.click("for-type", cx);
+        click(screen, "fade-0-1", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let jumps = |id| session.now().show.fixtures[&id].no_fade.contains(&1);
+            jumps(FRONT) && jumps(TWIN) && !jumps(DIMMERS)
+        });
+    });
+}
+
+fn add_fixture_group() {
+    in_fixtures("story-add-group", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("group", cx);
+        choose(screen, 2, cx);
+        screen.write("Wash", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups.contains_key(&NEW_GROUP));
+        screen.session.read_with(cx, |session, _| {
+            let group = &session.now().show.groups[&NEW_GROUP];
+            assert_eq!((group.name.as_str(), group.width, group.height), ("Wash", 2, 2));
+            let heads = [(0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 3)];
+            assert_eq!(cells(session, NEW_GROUP, DIMMERS), heads);
+        });
+        // It opens.
+        assert!(sees(screen, "cell-1-1", cx));
+    });
+}
+
+fn add_to_fixture_group() {
+    in_fixtures("story-add-to-group", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("group", cx);
+        choose(screen, 1, cx);
+        screen.wait(cx, |session| cells(session, GROUP, DIMMERS).len() == 4);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(cells(session, GROUP, FRONT).len(), 2, "they stay where they are");
+        });
+    });
+}
+
+fn remove_from_fixture_group() {
+    in_fixtures("story-remove-from-group", |screen, cx| {
+        open_group(screen, cx);
+        click(screen, "group 4 0", cx);
+        screen.click("ungroup", cx);
+        screen.wait(cx, |session| cells(session, GROUP, FRONT).is_empty());
+        assert!(sees(screen, "fixture 0", cx));
+    });
+}
+
+/// Selects the group and shows its fixtures.
+fn open_group(screen: &Screen, cx: &mut TestAppContext) {
+    click(screen, "group 4", cx);
+}
+
+fn delete_fixture_group() {
+    in_fixtures("story-delete-group", |screen, cx| {
+        open_group(screen, cx);
+        screen.click("delete", cx);
+        screen.wait(cx, |session| !session.now().show.groups.contains_key(&GROUP));
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.now().show.fixtures.contains_key(&FRONT));
+        });
+    });
+}
+
+fn rename_fixture_group() {
+    in_fixtures("story-rename-group", |screen, cx| {
+        open_group(screen, cx);
+        screen.press(&["f2"], cx);
+        screen.write("Sides", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups[&GROUP].name == "Sides");
+    });
+}
+
+fn fixture_group_size() {
+    in_fixtures("story-group-size", |screen, cx| {
+        open_group(screen, cx);
+        screen.click("rows", cx);
+        screen.press(&["main-a"], cx);
+        screen.write("5", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups[&GROUP].height == 5);
+        assert!(sees(screen, "cell-0-4", cx));
+    });
+}
+
+fn arrange_heads() {
+    in_fixtures("story-arrange", |screen, cx| {
+        open_group(screen, cx);
+        assert!(sees(screen, "cell-0-1", cx));
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let cell = |id| SharedString::from(id);
+            window.drag_to(cell("cell-0-1"), cell("cell-2-0"), cx);
+        })
+        .unwrap();
+        // They change places.
+        screen.wait(cx, |session| cells(session, GROUP, FRONT) == [(2, 0, 0), (0, 1, 1)]);
+    });
+}
+
+fn fill_row_or_column() {
+    in_fixtures("story-fill", |screen, cx| {
+        open_group(screen, cx);
+        click(screen, "cell-2-1", cx);
+        screen.click("fill-left", cx);
+        click(screen, "#1", cx);
+        screen.press(&["enter"], cx);
+        // From right to left, over what is there. The last one does not fit.
+        screen.wait(cx, |session| {
+            cells(session, GROUP, DIMMERS) == [(0, 1, 2), (1, 1, 1), (2, 1, 0)]
+        });
+        assert!(screen.session.read_with(cx, |session, _| session.notice.is_some()));
     });
 }

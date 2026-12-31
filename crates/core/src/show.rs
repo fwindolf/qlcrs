@@ -365,6 +365,16 @@ impl Show {
         FunctionId(self.functions.keys().last().map_or(1, |id| id.0 + 1))
     }
 
+    pub fn next_group_id(&self) -> GroupId {
+        GroupId(self.groups.keys().last().map_or(0, |id| id.0 + 1))
+    }
+
+    /// At least one, also for a fixture without a definition.
+    pub fn head_count(&self, fixture: &Fixture) -> u16 {
+        let mode = self.definitions.get(&fixture.def).and_then(|def| def.mode(&fixture.mode));
+        mode.map_or(1, |mode| mode.heads.len().max(1) as u16)
+    }
+
     pub fn channels(&self, fixture: &Fixture) -> Option<Vec<&ChannelDef>> {
         self.definitions.get(&fixture.def)?.mode_channels(&fixture.mode)
     }

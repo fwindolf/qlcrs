@@ -68,6 +68,13 @@ icons! {
     XyPad = "xypad",
     Clock = "clock",
     Flash = "flash",
+    Fade = "fade",
+    Group = "group",
+    Ungroup = "ungroup",
+    Right = "forward",
+    Left = "back",
+    Up = "up",
+    Down = "down",
 }
 
 impl QlcIcon {

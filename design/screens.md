@@ -14,7 +14,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 1 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 5 |
 | [Functions](#functions) | 19 | 5 | 8 | 6 | 3 |
 | [Shows](#shows) | 7 | 0 | 0 | 7 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 18 | 8 | 13 | 6 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 2 | 5 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 42 | 32 | 50 | 17 |
+| **All** | 124 | 42 | 32 | 50 | 21 |
 
 ## Main window
 
@@ -49,14 +49,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | no |
 | Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
 | Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | no |
-| Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | no |
+| Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | partly |
 | Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | Fixtures: channel modifier editor | no |
 | Add or edit a channel group | dialog | addchannelsgroup | `add-channel-group`, `channel-group-same-type`, `channel-group-input` | Fixtures: channel groups | no |
-| Create a fixture group | dialog | createfixturegroup | `add-fixture-group` | Fixtures: group grid | no |
-| Fixture group editor (grid) | panel | fixturegroupeditor | `rename-fixture-group`, `fixture-group-size`, `arrange-heads`, `fill-row-or-column`, `add-to-fixture-group`, `remove-from-fixture-group` | Fixtures: group grid | no |
+| Create a fixture group | dialog | createfixturegroup | `add-fixture-group` | Fixtures: group grid | yes |
+| Fixture group editor (grid) | panel | fixturegroupeditor | `rename-fixture-group`, `fixture-group-size`, `arrange-heads`, `fill-row-or-column`, `add-to-fixture-group`, `remove-from-fixture-group` | Fixtures: group grid | yes |
 | Fixture remapping | dialog | fixtureremap | `remap-fixtures`, `remap-channel`, `remap-automatically` | no | no |
 | File dialogs for fixture lists | dialog | fixturemanager | `export-fixtures`, `import-fixtures` | no | no |
-| Select fixtures or heads (used by scenes, effects, pads and others) | dialog | fixtureselection | `scene-add-fixtures`, `effect-add-heads`, `pad-fixtures`, `add-to-fixture-group` | no | no |
+| Select fixtures or heads (used by scenes, effects, pads and others) | dialog | fixtureselection | `scene-add-fixtures`, `effect-add-heads`, `pad-fixtures`, `add-to-fixture-group` | no | partly |
 
 ## Functions
 

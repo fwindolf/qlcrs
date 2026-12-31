@@ -1,180 +1,676 @@
-//! All fixtures with their address and their light at this moment.
+//! The fixtures by universe and by group, with the details of what is selected beside them. A group
+//! opens as its grid.
 
-use std::collections::BTreeMap;
+mod channels;
+mod details;
+mod edits;
+mod group;
+mod new_group;
+mod options;
+mod rows;
+mod size_field;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState, MoveDown};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
+use gpui_kit::component::{SelectionChange, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Fixture, Show};
+use qlcrs_core::{Command, FixtureId, GroupId, Show};
 
+use self::channels::ask_for_channels;
+use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
+use self::group::GroupEditor;
+use self::new_group::ask_for_group;
+use self::rows::{Branch, Row, branches, in_order, members};
+use crate::icons::QlcIcon;
 use crate::session::Session;
-use crate::shared::look::{Light, Look};
-use crate::shared::parts::{count, empty, number, panel, title, universe_name};
-use crate::theme::{Colours, colours, sizes, tabular};
+use crate::shared::look::Look;
+use crate::shared::parts::{count, divider, empty, number, tool, toolbar, universe_name};
+use crate::shared::tree::{folder_sign, search_field, tree_row};
+use crate::theme::{colours, sizes};
+
+actions!(fixtures, [DeleteFixtures, RenameGroup, ClearSelection]);
+
+/// Where the shortcuts for the selected fixtures work.
+const LIST: &str = "FixtureList";
 
 /// A bar with many heads shows the first ones only.
-const LIGHTS: usize = 18;
+const LAMPS: usize = 3;
+
+/// In rems. A narrower window needs the room for the names. The lamps are beside the list, too.
+const ROOM_FOR_LAMPS: f32 = 64.0;
+
+/// The shortcuts of this page.
+pub fn bindings() -> Vec<KeyBinding> {
+    let list = Some(LIST);
+    let mut keys = vec![
+        KeyBinding::new("delete", DeleteFixtures, list),
+        KeyBinding::new("f2", RenameGroup, list),
+        KeyBinding::new("escape", ClearSelection, list),
+    ];
+    keys.extend(group::bindings());
+    keys
+}
 
 pub struct Fixtures {
     session: Entity<Session>,
     /// What the rows were made from.
     show: Arc<Show>,
-    /// Each universe, followed by its fixtures by address.
-    rows: Vec<Row>,
+    looks: BTreeMap<FixtureId, Look>,
+    branches: Vec<Branch>,
+    search: Entity<InputState>,
+    tree: Entity<TreeState>,
+    /// Passes the focus on to the tree.
+    way_in: FocusHandle,
+    /// The universes and groups that are open. A search opens the others only as long as it lasts.
+    open: BTreeSet<SharedString>,
+    selected: BTreeSet<Row>,
+    /// Selected as soon as the engine has made it.
+    awaited: Option<GroupId>,
+    /// Scroll to the selected row when the page is drawn next.
+    reveal: bool,
+    beside: Beside,
+    /// The rows that this list selected itself after it was made again, which the user did not.
+    listed: Option<Vec<usize>>,
+    /// [`Session::opened`] of the project in the list.
+    opened: u64,
 }
 
-enum Row {
-    Universe { name: String, fixtures: usize },
-    Fixture(FixtureRow),
-}
-
-struct FixtureRow {
-    fixture: Fixture,
-    channels: usize,
-    look: Look,
+/// What stands beside the list.
+enum Beside {
+    Fixture(FixtureId),
+    Group(GroupId, Entity<GroupEditor>),
+    Totals(String, Totals),
 }
 
 impl Fixtures {
-    pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&session, |this, session, cx| {
-            if !Arc::ptr_eq(&this.show, &session.read(cx).now().show) {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search fixtures"));
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
                 this.list(cx);
+            }
+        })
+        .detach();
+        cx.observe_in(&session, window, |this, session, window, cx| {
+            if !Arc::ptr_eq(&this.show, &session.read(cx).now().show) {
+                this.load(window, cx);
             }
             cx.notify();
         })
         .detach();
-        let mut this = Self { session, show: Arc::default(), rows: Vec::new() };
-        this.list(cx);
+        let tree = cx.new(|cx| TreeState::new(cx).multiple(true));
+        // The tree itself cannot be reached with Tab.
+        let way_in = cx.focus_handle().tab_stop(true);
+        cx.on_focus(&way_in, window, |this, window, cx| this.focus(window, cx)).detach();
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+            if this.search.read(cx).value().trim().is_empty() {
+                match event {
+                    TreeEvent::Expanded(folder) => this.open.insert(folder.clone()),
+                    TreeEvent::Collapsed(folder) => this.open.remove(folder),
+                };
+            }
+        })
+        .detach();
+        let selection = tree.read(cx).selection_events().clone();
+        cx.subscribe_in(&selection, window, |this, _, _: &SelectionChange, window, cx| {
+            this.select(window, cx);
+        })
+        .detach();
+        let mut this = Self {
+            session,
+            show: Arc::default(),
+            looks: BTreeMap::new(),
+            branches: Vec::new(),
+            search,
+            tree,
+            way_in,
+            open: BTreeSet::new(),
+            selected: BTreeSet::new(),
+            awaited: None,
+            reveal: false,
+            beside: Beside::Totals(String::new(), Totals::default()),
+            listed: None,
+            opened: 0,
+        };
+        this.load(window, cx);
         this
     }
 
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if session.opened != self.opened {
+            // The same numbers mean other fixtures now.
+            self.opened = session.opened;
+            self.selected.clear();
+            self.awaited = None;
+            self.open.clear();
+            self.show = Arc::default();
+            self.beside = Beside::Totals(String::new(), Totals::default());
+        }
+        let show = session.now().show.clone();
+        let before = std::mem::replace(&mut self.show, show.clone());
+        self.looks =
+            show.fixtures.iter().map(|(&id, fixture)| (id, Look::new(&show, fixture))).collect();
+        // A universe starts open.
+        let universes = |show: &Show| -> BTreeSet<u16> {
+            show.fixtures.values().map(|fixture| fixture.universe).collect()
+        };
+        let new = &universes(&show) - &universes(&before);
+        self.open.extend(new.into_iter().map(|universe| Row::Universe(universe).item()));
+        self.selected.retain(|row| row.is_in(&show));
+        if let Some(group) = self.awaited.filter(|id| show.groups.contains_key(id)) {
+            self.awaited = None;
+            self.reveal = true;
+            self.selected = BTreeSet::from([Row::Group(group)]);
+        }
+        self.list(cx);
+        self.show_beside(window, cx);
+    }
+
+    /// Makes the tree again and selects in it what was selected.
     fn list(&mut self, cx: &mut Context<Self>) {
-        self.show = self.session.read(cx).now().show.clone();
-        let mut universes: BTreeMap<u16, Vec<_>> = BTreeMap::new();
-        for fixture in self.show.fixtures.values() {
-            universes.entry(fixture.universe).or_default().push(FixtureRow {
-                channels: self.show.channel_count(fixture),
-                look: Look::new(&self.show, fixture),
-                fixture: fixture.clone(),
-            });
-        }
-        self.rows.clear();
-        for (universe, mut fixtures) in universes {
-            fixtures.sort_by_key(|row| row.fixture.address);
-            let name = universe_name(&self.show, universe);
-            self.rows.push(Row::Universe { name, fixtures: fixtures.len() });
-            self.rows.extend(fixtures.into_iter().map(Row::Fixture));
-        }
+        let search = self.search.read(cx).value();
+        let searching = !search.trim().is_empty();
+        self.branches = branches(&self.show, &search);
+        let open = &self.open;
+        let items =
+            rows::items(&self.show, &self.branches, |item| searching || open.contains(item));
+        let selected = &self.selected;
+        let rows = self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            let entries = (0..).map_while(|row| tree.entry(row)).enumerate();
+            let is_selected = |entry: &TreeEntry| {
+                Row::of(&entry.item().id).is_some_and(|row| selected.contains(&row))
+            };
+            let rows: Vec<_> =
+                entries.filter(|(_, entry)| is_selected(entry)).map(|(row, _)| row).collect();
+            tree.set_selected_indices(rows.clone(), cx);
+            rows
+        });
+        self.listed = Some(rows);
+        cx.notify();
     }
 
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        match &self.rows[index] {
-            Row::Universe { name, fixtures } => {
-                let colours = colours(cx);
-                h_flex()
-                    .w_full()
-                    .h(sizes().row_lg)
-                    .px_4()
-                    .pb_2()
-                    .gap_2()
-                    .items_end()
-                    .border_b_1()
-                    .border_color(colours.line)
-                    .child(div().truncate().font_semibold().child(name.clone()))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(colours.ink_muted)
-                            .child(count(*fixtures, "fixture")),
-                    )
-                    .into_any_element()
+    /// Follows the selection of the tree.
+    fn select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.tree.read(cx);
+        let rows = tree.selected_indices();
+        if self.listed.as_ref() == Some(&rows) {
+            return;
+        }
+        let entries = rows.iter().filter_map(|&row| tree.entry(row));
+        self.selected = entries.filter_map(|entry| Row::of(&entry.item().id)).collect();
+        self.listed = None;
+        self.show_beside(window, cx);
+    }
+
+    fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.list(cx);
+        self.show_beside(window, cx);
+    }
+
+    fn show_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let one = self.selected.first().copied().filter(|_| self.selected.len() == 1);
+        if let (Some(Row::Group(id)), Beside::Group(shown, _)) = (one, &self.beside)
+            && id == *shown
+        {
+            return;
+        }
+        self.finish_typing(cx);
+        let show = &self.show;
+        let all = |row: &Row| match *row {
+            Row::Universe(universe) => {
+                let fixtures = show.fixtures.iter().filter(|(_, it)| it.universe == universe);
+                fixtures.map(|(&id, _)| id).collect()
             }
-            Row::Fixture(row) => self.fixture(index, row, cx).into_any_element(),
+            Row::Group(id) => members(show, id),
+            Row::Fixture(id) | Row::Member(_, id) => vec![id],
+        };
+        // Commands are for these alone, even if a universe or group is selected with them.
+        let single: BTreeSet<_> = self.selected.iter().filter_map(|row| row.fixture()).collect();
+        let fixtures = match single.is_empty() {
+            true => self.selected.iter().flat_map(all).collect(),
+            false => single,
+        };
+        self.beside = match one {
+            Some(Row::Group(id)) => {
+                let session = self.session.clone();
+                Beside::Group(id, cx.new(|cx| GroupEditor::new(session, id, window, cx)))
+            }
+            Some(Row::Universe(universe)) => {
+                Beside::Totals(universe_name(show, universe), Totals::of(show, fixtures))
+            }
+            Some(Row::Fixture(id) | Row::Member(_, id)) => Beside::Fixture(id),
+            None if self.selected.is_empty() => {
+                let all = show.fixtures.keys().copied();
+                Beside::Totals("All fixtures".into(), Totals::of(show, all))
+            }
+            // The same one in its universe and in a group.
+            None if fixtures.len() == 1
+                && self.selected.iter().all(|row| row.fixture().is_some()) =>
+            {
+                Beside::Fixture(fixtures.into_iter().next().expect("there is one"))
+            }
+            None => Beside::Totals("Selected fixtures".into(), Totals::of(show, fixtures)),
+        };
+        cx.notify();
+    }
+
+    /// Takes what is still being typed.
+    pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        if let Beside::Group(_, editor) = &self.beside {
+            editor.update(cx, |editor, cx| editor.finish_typing(cx));
         }
     }
 
-    fn fixture(
-        &self,
-        index: usize,
-        FixtureRow { fixture, channels, look }: &FixtureRow,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let def = self.show.definitions.get(&fixture.def);
-        let model = match def {
-            Some(def) => format!("{} {}", def.manufacturer, def.model),
-            None => "Unknown fixture".into(),
+    /// Where the keyboard is when the page opens.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
+    /// What commands are for: the selected rows that the search does not hide.
+    fn targets(&self) -> BTreeSet<Row> {
+        let listed = self.branches.iter().flat_map(|branch| {
+            let fixtures = branch.fixtures.iter().map(|&id| branch.below(id));
+            std::iter::once(branch.row).chain(fixtures)
+        });
+        let listed: BTreeSet<_> = listed.collect();
+        self.selected.intersection(&listed).copied().collect()
+    }
+
+    fn fixtures(&self) -> BTreeSet<FixtureId> {
+        self.targets().into_iter().filter_map(Row::fixture).collect()
+    }
+
+    fn groups(&self) -> BTreeSet<GroupId> {
+        let group = |row| if let Row::Group(id) = row { Some(id) } else { None };
+        self.targets().into_iter().filter_map(group).collect()
+    }
+
+    /// Each fixture that is selected in a group, with that group.
+    fn grouped(&self) -> BTreeSet<(GroupId, FixtureId)> {
+        let member = |row| if let Row::Member(group, id) = row { Some((group, id)) } else { None };
+        self.targets().into_iter().filter_map(member).collect()
+    }
+
+    /// Not in the middle of a show, as in QLC+.
+    fn can_edit(&self, cx: &App) -> bool {
+        !self.session.read(cx).now().live.operating
+    }
+
+    fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
+        if !commands.is_empty() && self.can_edit(cx) {
+            self.session.update(cx, |session, cx| session.edit(label, commands, cx));
+        }
+    }
+
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let (fixtures, groups) = (self.fixtures(), self.groups());
+        let name = |id| self.show.fixtures.get(id).map(|fixture| fixture.name.clone());
+        let group = |id| self.show.groups.get(id).map(|group| group.name.clone());
+        let one = match (fixtures.len(), groups.len()) {
+            (1, 0) => fixtures.first().and_then(name),
+            (0, 1) => groups.first().and_then(group),
+            _ => None,
         };
-        let first = usize::from(fixture.address) + 1;
-        let address = match channels {
-            0 | 1 => format!("{}.{first:03}", fixture.universe + 1),
-            _ => format!("{}.{first:03} to {:03}", fixture.universe + 1, first + channels - 1),
+        let label = match (one, fixtures.len(), groups.len()) {
+            (Some(name), ..) => format!("Delete {name}"),
+            (None, fixtures, 0) => format!("Delete {}", count(fixtures, "fixture")),
+            (None, 0, groups) => format!("Delete {}", count(groups, "fixture group")),
+            (None, fixtures, groups) => format!(
+                "Delete {} and {}",
+                count(fixtures, "fixture"),
+                count(groups, "fixture group")
+            ),
         };
-        let lights = look.lights(&self.session.read(cx).mirror.frames);
-        let more = lights.len().saturating_sub(LIGHTS);
-        let small = |text: String| {
-            div().truncate().text_xs().text_color(theme.muted_foreground).child(text)
+        self.edit(label, edits::delete(&self.show, &fixtures, &groups), cx);
+    }
+
+    fn add_to_group(&mut self, group: GroupId, cx: &mut Context<Self>) {
+        let fixtures = in_order(&self.show, self.fixtures());
+        if let Some(command) = edits::add_to_group(&self.show, group, &fixtures) {
+            let name = &self.show.groups[&group].name;
+            self.edit(
+                format!("Add {} to {name}", count(fixtures.len(), "fixture")),
+                vec![command],
+                cx,
+            );
+        }
+    }
+
+    fn add_to_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fixtures = in_order(&self.show, self.fixtures());
+        let side = edits::square(&self.show, &fixtures);
+        let name = format!("New Group {}", self.show.next_group_id().0);
+        let (this, opened) = (cx.weak_entity(), self.opened);
+        ask_for_group(name, side, window, cx, move |name, size, cx| {
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                // The same numbers may mean other fixtures now.
+                if this.opened != opened || !this.can_edit(cx) {
+                    return;
+                }
+                let label = format!("Add {name}");
+                let (id, command) = edits::new_group(&this.show, name, size, &fixtures);
+                this.awaited = Some(id);
+                this.edit(label, vec![command], cx);
+            });
+        });
+    }
+
+    fn remove_from_groups(&mut self, cx: &mut Context<Self>) {
+        let members = self.grouped();
+        let label = match members.len() {
+            1 => "Remove 1 fixture from its group".to_owned(),
+            many => format!("Remove {many} fixtures from groups"),
         };
-        h_flex()
-            .id(("fixture", index))
+        self.edit(label, edits::remove_from_groups(&self.show, &members), cx);
+    }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Beside::Group(_, editor) = &self.beside
+            && self.can_edit(cx)
+        {
+            editor.update(cx, |editor, cx| editor.focus_name(window, cx));
+        }
+    }
+
+    /// Commands of the context menu are for the whole selection if they are opened on a part of it.
+    fn pick(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected.contains(&row) {
+            self.selected = BTreeSet::from([row]);
+            self.list(cx);
+            self.show_beside(window, cx);
+        }
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let can_edit = self.can_edit(cx);
+        let targets = self.targets();
+        let fixtures = targets.iter().any(|row| row.fixture().is_some());
+        let groups = targets.iter().any(|row| matches!(row, Row::Group(_)));
+        let grouped = targets.iter().any(|row| matches!(row, Row::Member(..)));
+        let any = !self.show.fixtures.is_empty();
+        let this = cx.entity();
+        let name = |name: &'static str| if can_edit { name } else { "Not in operate mode" };
+        toolbar(cx)
+            .child(
+                tool("delete", QlcIcon::Remove, name("Delete"), can_edit && (fixtures || groups))
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+            )
+            .child(
+                tool("channels", QlcIcon::Fade, name("Channel properties"), can_edit && any)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        ask_for_channels(this.session.clone(), window, cx);
+                    })),
+            )
+            .child(divider(cx))
+            .child(
+                tool("group", QlcIcon::Group, name("Add fixture to group"), can_edit && fixtures)
+                    .dropdown_menu(move |menu, _, cx| group_menu(&this, menu, cx)),
+            )
+            .child(
+                tool(
+                    "ungroup",
+                    QlcIcon::Ungroup,
+                    name("Remove fixture from group"),
+                    can_edit && grouped,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.remove_from_groups(cx))),
+            )
+    }
+
+    fn row(&self, entry: &TreeEntry, has_lamps: bool, cx: &App) -> impl IntoElement + use<> {
+        let colours = colours(cx);
+        let item = entry.item();
+        let name = item.label.clone();
+        let line = h_flex()
+            .id(item.id.clone())
             .test_support()
             .w_full()
-            .h(sizes().row_lg)
-            .px_4()
-            .gap_4()
-            .border_b_1()
-            .border_color(theme.border)
+            .gap_2()
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
+        let text = || div().flex_1().min_w_0().truncate().child(item.label.clone());
+        let Some(row) = Row::of(&item.id) else {
+            return line.text_sm().text_color(colours.ink_muted).child(text());
+        };
+        let Some((id, fixture)) =
+            row.fixture().and_then(|id| Some((id, self.show.fixtures.get(&id)?)))
+        else {
+            let icon = match row {
+                Row::Group(_) => QlcIcon::Group,
+                _ => QlcIcon::InputOutput,
+            };
+            let below = self.branches.iter().find(|branch| branch.row == row);
+            let below = below.map_or(0, |branch| branch.fixtures.len());
+            return line
+                .child(folder_sign(entry, cx))
+                .child(icon.image())
+                .child(text())
+                .child(number(below.to_string()).text_sm().text_color(colours.ink_muted));
+        };
+        let frames = &self.session.read(cx).mirror.frames;
+        let look = self.looks.get(&id).filter(|_| has_lamps);
+        let lights = look.map_or(Vec::new(), |look| look.lights(frames));
+        let more = lights.len().saturating_sub(LAMPS);
+        let lamps = lights.into_iter().take(LAMPS).map(|light| lamp(light, colours));
+        line.pl_6()
+            .child(QlcIcon::Fixture.image())
+            .child(text())
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().font_medium().child(fixture.name.clone()))
-                    .child(small(format!("{model}, {}", fixture.mode))),
+                h_flex().flex_shrink_0().gap_1().children(lamps).children(
+                    (more > 0).then(|| {
+                        number(format!("+{more}")).text_xs().text_color(colours.ink_muted)
+                    }),
+                ),
             )
+            .child(columns(
+                (u32::from(fixture.universe) + 1).to_string(),
+                address_range(&self.show, fixture),
+            ))
+    }
+
+    fn list_view(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let menu_of = this.clone();
+        let list = tree(&self.tree, move |row, entry, _, window, cx| {
+            let room = rems(ROOM_FOR_LAMPS).to_pixels(window.rem_size());
+            let has_lamps = window.viewport_size().width >= room;
+            let line = this.read(cx).row(entry, has_lamps, cx);
+            tree_row(row).child(line)
+        })
+        .context_menu(move |_, entry, menu, window, cx| {
+            let Some(row) = Row::of(&entry.item().id) else { return menu };
+            menu_of.update(cx, |this, cx| this.pick(row, window, cx));
+            context_menu(&menu_of, menu, window, cx)
+        });
+        let colours = colours(cx);
+        let targets = self.targets();
+        let fixtures = targets.iter().filter(|row| row.fixture().is_some()).count();
+        let groups = targets.iter().filter(|row| matches!(row, Row::Group(_))).count();
+        let hidden = self.selected.len() - targets.len();
+        let selected = match (fixtures, groups) {
+            (0, 0) => None,
+            (_, 0) => Some(format!("{} selected", count(fixtures, "fixture"))),
+            (0, _) => Some(format!("{} selected", count(groups, "group"))),
+            _ => Some(format!(
+                "{} and {} selected",
+                count(fixtures, "fixture"),
+                count(groups, "group")
+            )),
+        }
+        .filter(|_| fixtures + groups > 1);
+        let hidden = (hidden > 0).then(|| format!("{hidden} selected but hidden"));
+        let facts = selected
+            .into_iter()
+            .chain(hidden)
+            .map(|fact| div().flex_shrink_0().text_sm().text_color(colours.ink_muted).child(fact));
+        let titles = h_flex()
+            .h(sizes().row_sm)
+            .flex_shrink_0()
+            .px_2()
+            .border_b_1()
+            .border_color(colours.line)
+            .text_sm()
+            .text_color(colours.ink_muted)
+            .child(div().flex_1().child("Name"))
+            .child(columns("Universe".into(), "Address".into()));
+        v_flex()
+            .size_full()
+            .bg(colours.surface)
             .child(
                 h_flex()
-                    .w(px(200.0))
-                    .flex_wrap()
-                    .gap_1()
-                    .children(lights.into_iter().take(LIGHTS).map(|light| lamp(light, colours(cx))))
-                    .children(
-                        (more > 0).then(|| small(format!("+{more}")).font_features(tabular())),
-                    ),
+                    .p_2()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("search-fixtures")
+                            .test_support()
+                            .flex_1()
+                            .max_w_96()
+                            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                                cx.stop_propagation();
+                                this.focus(window, cx);
+                            }))
+                            .child(search_field(&self.search)),
+                    )
+                    .children(facts),
             )
-            .child(
-                v_flex()
-                    .w(px(170.0))
-                    .child(number(address))
-                    .child(small(count(*channels, "channel"))),
-            )
+            .child(titles)
+            .child(match self.branches.is_empty() {
+                true if self.show.fixtures.is_empty() => {
+                    empty("No fixtures", None, cx).into_any_element()
+                }
+                true => empty("No fixture fits", None, cx).into_any_element(),
+                // Without the search field, where these keys are for the text.
+                false => div()
+                    .key_context(LIST)
+                    // Shift and Tab would come back to the tree otherwise.
+                    .when(!self.tree.focus_handle(cx).contains_focused(window, cx), |list| {
+                        list.track_focus(&self.way_in)
+                    })
+                    .on_action(cx.listener(|this, _: &DeleteFixtures, _, cx| {
+                        this.delete_selected(cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &RenameGroup, window, cx| {
+                        this.rename(window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                        this.clear_selection(window, cx);
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .into_any_element(),
+            })
+    }
+
+    fn beside_view(&self, cx: &App) -> AnyElement {
+        match &self.beside {
+            Beside::Group(_, editor) => editor.clone().into_any_element(),
+            Beside::Totals(name, totals) => {
+                totals_view(name.clone(), totals, cx).into_any_element()
+            }
+            Beside::Fixture(id) => {
+                let Some(fixture) = self.show.fixtures.get(id) else {
+                    return Empty.into_any_element();
+                };
+                let frames = &self.session.read(cx).mirror.frames;
+                let lights = self.looks.get(id).map_or(Vec::new(), |look| look.lights(frames));
+                let frame =
+                    frames.get(usize::from(fixture.universe)).map_or(&[][..], Vec::as_slice);
+                fixture_view(&self.show, *id, fixture, lights, frame, cx).into_any_element()
+            }
+        }
     }
 }
 
-fn lamp([r, g, b]: Light, colours: &Colours) -> impl IntoElement {
-    // Black on a light background would look like a light of its own, so off is the empty lamp.
-    let dark = 1.0 - r.max(g).max(b);
-    let Rgba { r: well_r, g: well_g, b: well_b, .. } = colours.well;
-    let colour = Rgba { r: r + well_r * dark, g: g + well_g * dark, b: b + well_b * dark, a: 1.0 };
-    div().size_4().rounded_full().border_1().border_color(colours.edge).bg(colour)
+/// The last two columns of the list.
+fn columns(universe: String, address: String) -> impl IntoElement {
+    h_flex()
+        .flex_shrink_0()
+        .child(number(universe).w_16().text_right())
+        .child(number(address).w_24().text_right())
+}
+
+/// All groups, and a new one.
+fn group_menu(this: &Entity<Fixtures>, menu: PopupMenu, cx: &App) -> PopupMenu {
+    let groups = this.read(cx).show.groups.iter();
+    let groups: Vec<_> = groups.map(|(&id, group)| (id, group.name.clone())).collect();
+    let menu = groups.into_iter().fold(menu, |menu, (id, name)| {
+        let this = this.clone();
+        menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+            this.update(cx, |this, cx| this.add_to_group(id, cx));
+        }))
+    });
+    let this = this.clone();
+    menu.item(PopupMenuItem::new("New group…").on_click(move |_, window, cx| {
+        this.update(cx, |this, cx| this.add_to_new_group(window, cx));
+    }))
+    .scrollable(true)
+}
+
+fn context_menu(
+    this: &Entity<Fixtures>,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let page = this.read(cx);
+    let can_edit = page.can_edit(cx);
+    let (fixtures, groups) = (!page.fixtures().is_empty(), !page.groups().is_empty());
+    let grouped = !page.grouped().is_empty();
+    let one_group = matches!(page.beside, Beside::Group(..));
+    let item = |name: &'static str,
+                enabled: bool,
+                act: fn(&mut Fixtures, &mut Window, &mut Context<Fixtures>)| {
+        let this = this.clone();
+        PopupMenuItem::new(name).disabled(!enabled).on_click(move |_, window, cx| {
+            this.update(cx, |this, cx| act(this, window, cx));
+        })
+    };
+    let rename = item("Rename", can_edit, |this, window, cx| this.rename(window, cx));
+    let remove = item("Remove from group", can_edit && grouped, |this, _, cx| {
+        this.remove_from_groups(cx);
+    });
+    let delete = item("Delete", can_edit && (fixtures || groups), |this, _, cx| {
+        this.delete_selected(cx);
+    });
+    let menu = if one_group { menu.item(rename) } else { menu };
+    let menu = if can_edit && fixtures {
+        let this = this.clone();
+        menu.submenu("Add to group", window, cx, move |menu, _, cx| group_menu(&this, menu, cx))
+            .item(remove)
+    } else {
+        menu
+    };
+    menu.separator().item(delete)
 }
 
 impl Render for Fixtures {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = v_flex().size_full().p_4().gap_4().child(title("Fixtures"));
-        if self.rows.is_empty() {
-            return content.child(empty("No fixtures", None, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(row) = self.selected.first().filter(|_| std::mem::take(&mut self.reveal)) {
+            self.tree.update(cx, |tree, _| {
+                if let Some(at) = tree.index_of(&row.item()) {
+                    tree.scroll_to_item(at, ScrollStrategy::Nearest);
+                }
+            });
         }
-        content.child(
-            panel(cx).flex_1().min_h_0().overflow_hidden().child(
-                uniform_list(
-                    "fixtures",
-                    self.rows.len(),
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|index| this.row(index, cx)).collect::<Vec<_>>()
-                    }),
-                )
-                .size_full(),
-            ),
-        )
+        let width = (window.viewport_size().width * 0.5).min(px(640.0));
+        let list = self.list_view(window, cx).into_any_element();
+        let content = h_resizable("fixtures-beside")
+            .child(resizable_panel().size(width).child(list))
+            .child(resizable_panel().child(self.beside_view(cx)));
+        v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))
     }
 }

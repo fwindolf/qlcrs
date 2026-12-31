@@ -1,5 +1,6 @@
 //! What several areas of the window build on. What belongs to one area lives there.
 
+pub mod channel_mark;
 pub mod dialog;
 pub mod fixture_picker;
 #[cfg_attr(not(test), expect(dead_code, reason = "the first caller removes this"))]

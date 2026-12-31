@@ -30,5 +30,7 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     settings::load(None, cx);
     theme::init(cx);
-    cx.bind_keys([app::bindings(), functions::bindings()].into_iter().flatten());
+    cx.bind_keys(
+        [app::bindings(), fixtures::bindings(), functions::bindings()].into_iter().flatten(),
+    );
 }

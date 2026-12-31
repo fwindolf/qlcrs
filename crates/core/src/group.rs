@@ -41,7 +41,7 @@ pub enum Direction {
 }
 
 impl GroupHead {
-    fn cell(&self) -> Cell {
+    pub fn cell(&self) -> Cell {
         Cell { x: self.x, y: self.y }
     }
 
@@ -52,8 +52,12 @@ impl GroupHead {
 
 impl FixtureGroup {
     /// Matrices do not reach the heads outside, but they stay in the group.
-    fn is_inside(&self, cell: Cell) -> bool {
+    pub fn is_inside(&self, cell: Cell) -> bool {
         cell.x < self.width && cell.y < self.height
+    }
+
+    pub fn at(&self, cell: Cell) -> Option<&GroupHead> {
+        self.heads.iter().find(|head| head.cell() == cell)
     }
 
     /// Puts heads into the first free cells, row by row. Heads that do not fit go below the grid, as

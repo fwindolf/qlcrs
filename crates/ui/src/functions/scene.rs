@@ -24,9 +24,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Show, Values};
 
-use self::channels::{Aspect, Channel, Copied, Mark, Ticked};
+use self::channels::{Aspect, Channel, Copied, Ticked};
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::shared::channel_mark::channel_mark;
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{
@@ -741,7 +742,7 @@ impl SceneEditor {
         let columns: Vec<_> = (0..)
             .zip(channels)
             .map(|(channel, def)| {
-                self.column((id, channel), &def.name, channels::mark_of(def), cx).into_any_element()
+                self.column((id, channel), &def.name, channel_mark(def, cx), cx).into_any_element()
             })
             .collect();
         let name = SharedString::from(fixture.name.clone());
@@ -792,7 +793,7 @@ impl SceneEditor {
         &self,
         channel: Channel,
         name: &str,
-        mark: Mark,
+        mark: AnyElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let colours = colours(cx);
@@ -804,17 +805,6 @@ impl SceneEditor {
         let value = self.value_of(channel, cx);
         let name = SharedString::from(name.to_owned());
         let title = SharedString::from(format!("{}: {name}", channel.1 + 1));
-        let mark = match mark {
-            Mark::Colour(rgb) => div()
-                .size_5()
-                .flex_shrink_0()
-                .rounded(sizes().radius_sm)
-                .border_1()
-                .border_color(colours.edge)
-                .bg(gpui_kit::rgb(rgb))
-                .into_any_element(),
-            Mark::Icon(icon) => icon.image().into_any_element(),
-        };
         let is_typed = self.typing.as_ref().is_some_and(|(typed, _)| *typed == channel);
         let field = match is_typed {
             true => div()
