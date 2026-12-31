@@ -96,6 +96,22 @@ QLCrs differs from QLC+ on purpose here:
 | An OSC path that ends with `_` and a letter counts as the first part of a control. | It is a control of its own. |
 | Texts and binary data in an OSC message shift the numbers after them. | They are skipped. |
 
+## USB cables
+
+`qlcrs-usbdmx` has no recordings to compare with. Its tests play the other end of a cable and expect the bytes that
+are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The protocol and speed of a cable belong to the computer. | They are the settings `mode` and `frequency` of a patch, which QLC+ ignores. |
+| A cable that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| "Open RX" lets a cable without a chip of its own receive. | Not yet, because plain bytes do not show where a frame begins. |
+| A Pro shows data with any start code as light. | Only the start code 0 is for lights. |
+| Before the first frame, a cable gets zeros or nothing, depending on its kind. | It gets nothing. |
+| A Vince cable is told to stop when it is closed. | It is not, because after a restart the light would go out. |
+| DMX4ALL cables get only what is not dark at the start. | They get the rest, too, but last. |
+| The MIDI ports of a Pro Mk2 can be used. | Not yet. |
+
 ## Saved projects
 
 With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{Node, Patch, Role};
-use qlcrs_device::{Driver, Frame, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Heard, Listener, bind_shared, interfaces, known_devices};
+use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
+use qlcrs_net::{Listener, bind_shared, interfaces, known_devices};
 
 use crate::network::{Network, Port};
 use crate::packet::{self, Sequence};

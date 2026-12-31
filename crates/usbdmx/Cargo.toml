@@ -1,0 +1,27 @@
+[package]
+name = "qlcrs-usbdmx"
+description = "Device adapter for USB cables with DMX that look like a serial port."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qlcrs-usbdmx"
+path = "src/main.rs"
+
+# Only for the tests.
+[[bin]]
+name = "simulated-usbdmx"
+path = "tests/adapter/simulated.rs"
+test = false
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+# Without `libudev`, Linux needs no library of the system.
+serialport = { version = "4.10", default-features = false, features = ["usbportinfo-interface"] }

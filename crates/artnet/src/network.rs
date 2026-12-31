@@ -3,8 +3,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::Node;
-use qlcrs_device::{LineId, Replies, Reply};
-use qlcrs_net::{Heard, Interface};
+use qlcrs_device::{Heard, LineId, Replies, Reply};
+use qlcrs_net::Interface;
 
 use crate::packet::{self, Packet};
 

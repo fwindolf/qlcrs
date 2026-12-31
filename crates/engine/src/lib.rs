@@ -45,8 +45,9 @@ pub use server::{Clients, Server, serve};
 use sounds::Sounds;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 5] = [
+const ADAPTERS: [(&str, &str); 6] = [
     ("ArtNet", "qlcrs-artnet"),
+    ("DMX USB", "qlcrs-usbdmx"),
     ("E1.31", "qlcrs-sacn"),
     ("MIDI", "qlcrs-midi"),
     ("OSC", "qlcrs-osc"),

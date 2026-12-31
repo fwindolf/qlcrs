@@ -1,0 +1,382 @@
+//! Plays the other end of a cable. The bytes are those in the sources of QLC+ 4.14.3.
+
+// Other systems have no pretended serial ports with the speed of DMX.
+#![cfg(target_os = "linux")]
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use qlcrs_core::{DeviceRef, Patch, Role};
+use qlcrs_device::{Adapter, Event, Frame, LineId, LineSettings, LineState};
+use serialport::{SerialPort, TTYPort};
+
+const LONGEST: Duration = Duration::from_secs(20);
+
+/// An adapter that sees the cables of the test.
+struct Setup {
+    folder: PathBuf,
+    adapter: Adapter,
+    events: Receiver<Event>,
+}
+
+impl Setup {
+    fn new(name: &str, cables: &[&Device]) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("qlcrs-usbdmx-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // It looks for the list beside itself.
+        let program = folder.join("adapter");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_simulated-usbdmx"), &program).unwrap();
+        plug(&folder, cables);
+        let (sender, events) = mpsc::channel();
+        let adapter = Adapter::start(program, move |event| {
+            let _ = sender.send(event);
+        });
+        Self { folder, adapter, events }
+    }
+
+    fn open(&self, line: u32, role: Role, id: &str, options: &[(&str, &str)]) {
+        let device = DeviceRef { id: Some(id.into()), ..DeviceRef::default() };
+        let options = options.iter().map(|&(name, value)| (name.into(), value.into())).collect();
+        let patch = Patch { adapter: "DMX USB".into(), device, options };
+        let (universe, names) = (line as u16, BTreeMap::new());
+        self.adapter.open(LineId(line), LineSettings { universe, role, patch, init: None, names });
+    }
+
+    fn send(&self, line: u32, first: &[u8]) {
+        self.adapter.send(LineId(line), Frame { values: universe(first), used: 512 });
+    }
+
+    fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
+        let until = Instant::now() + LONGEST;
+        let mut others = Vec::new();
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(event) = self.events.recv_timeout(left) else { panic!("only {others:?}") };
+            match &event {
+                Event::Line { line: found, state } if found.0 == line && is_wanted(state) => return,
+                _ => others.push(event),
+            }
+        }
+    }
+
+    fn connected(&self, line: u32) {
+        self.wait_for(line, |state| *state == LineState::Connected);
+    }
+
+    /// The next values of inputs: the channel and the value.
+    fn inputs(&self, count: usize) -> Vec<(u32, u8)> {
+        let until = Instant::now() + LONGEST;
+        let mut values = Vec::new();
+        while values.len() < count {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(Event::Input { channel, value, .. }) => values.push((channel, value)),
+                Ok(_) => {}
+                Err(_) => panic!("only {values:?}"),
+            }
+        }
+        values
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn plug(folder: &std::path::Path, cables: &[&Device]) {
+    let list: Vec<_> = cables.iter().map(|cable| cable.line.as_str()).collect();
+    // The adapter must never see half of it.
+    std::fs::write(folder.join("new"), list.join("\n")).unwrap();
+    std::fs::rename(folder.join("new"), folder.join("cables")).unwrap();
+}
+
+struct Device {
+    port: TTYPort,
+    line: String,
+    received: Vec<u8>,
+    /// Keeps the port alive while the adapter has not opened it.
+    _other_end: File,
+}
+
+impl Device {
+    /// `about` is what the system knows, such as `0403|6001|DMX USB PRO|EN1`.
+    fn new(about: &str) -> Self {
+        let (mut port, mut other_end) = TTYPort::pair().unwrap();
+        other_end.set_exclusive(false).unwrap();
+        port.set_timeout(Duration::from_millis(20)).unwrap();
+        let path = other_end.name().unwrap();
+        // Unlike the port, it does not lock out the adapter.
+        let _other_end = File::options().read(true).write(true).open(&path).unwrap();
+        Self { port, line: format!("{path}|{about}"), received: Vec::new(), _other_end }
+    }
+
+    fn receive(&mut self) {
+        let mut bytes = [0; 4096];
+        if let Ok(length) = self.port.read(&mut bytes) {
+            self.received.extend(&bytes[..length]);
+        }
+    }
+
+    /// Waits until these bytes came, and forgets everything up to them.
+    fn expect(&mut self, bytes: &[u8]) {
+        let until = Instant::now() + LONGEST;
+        loop {
+            let found = self.received.windows(bytes.len()).position(|part| part == bytes);
+            if let Some(at) = found {
+                self.received.drain(..at + bytes.len());
+                return;
+            }
+            let start = &self.received[..self.received.len().min(40)];
+            assert!(Instant::now() < until, "no {:?} in {start:?}", &bytes[..bytes.len().min(8)]);
+            self.receive();
+        }
+    }
+
+    fn answer(&mut self, question: u8, answer: &[u8]) {
+        self.expect(&[0x7e, question, 0, 0, 0xe7]);
+        self.port.write_all(&message(question, answer)).unwrap();
+    }
+}
+
+fn universe(first: &[u8]) -> Vec<u8> {
+    let mut values = first.to_vec();
+    values.resize(512, 0);
+    values
+}
+
+fn message(label: u8, data: &[u8]) -> Vec<u8> {
+    let length = (data.len() as u16).to_le_bytes();
+    [&[0x7e, label], &length[..], data, &[0xe7]].concat()
+}
+
+/// A whole universe as a Pro gets it.
+fn pro_frame(label: u8, first: &[u8]) -> Vec<u8> {
+    message(label, &[&[0], &universe(first)[..]].concat())
+}
+
+#[test]
+fn an_open_cable_gets_the_plain_frame_again_and_again_and_never_a_dark_one() {
+    let mut device = Device::new("0403|6001|FT232R USB UART|A1");
+    let setup = Setup::new("open", &[&device]);
+    setup.open(0, Role::Output, "FT232R USB UART (S/N: A1)", &[]);
+    setup.connected(0);
+    setup.send(0, &[7, 8, 9]);
+    let frame = [&[0], &universe(&[7, 8, 9])[..]].concat();
+    device.expect(&frame);
+    device.expect(&frame);
+    setup.adapter.restart();
+    setup.connected(0);
+    device.expect(&frame);
+    // What the old program sent last can be cut off, but a light never goes out.
+    let is_dark = |part: &[u8]| part.iter().all(|&byte| byte == 0);
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        device.receive();
+    }
+    assert!(!device.received.windows(600).any(is_dark));
+}
+
+#[test]
+fn a_pro_sends_and_receives() {
+    let mut device = Device::new("0403|6001|DMX USB PRO|EN1");
+    let setup = Setup::new("pro", &[&device]);
+    // QLC+ shows the number of the cable, not that of its chip.
+    setup.open(0, Role::Output, "DMX USB PRO - DMX Output 1 - (S/N: 2087654)", &[]);
+    setup.open(1, Role::Input, "DMX USB PRO - DMX Input - (S/N: 2087654)", &[]);
+    device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
+    setup.connected(0);
+    setup.connected(1);
+    setup.send(0, &[255, 1]);
+    device.expect(&pro_frame(6, &[255, 1]));
+
+    let received = |values: &[u8]| message(5, &[&[0, 0], values].concat());
+    device.port.write_all(&received(&[9, 0, 4])).unwrap();
+    assert_eq!(setup.inputs(2), [(0, 9), (2, 4)]);
+    // Another start code is not for lights.
+    device.port.write_all(&message(5, &[0, 0xcc, 1, 2, 3])).unwrap();
+    device.port.write_all(&received(&[9, 5, 4])).unwrap();
+    assert_eq!(setup.inputs(1), [(1, 5)]);
+
+    setup.adapter.restart();
+    device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
+    setup.connected(1);
+    device.expect(&pro_frame(6, &[255, 1]));
+    device.port.write_all(&received(&[9, 5, 6])).unwrap();
+    assert_eq!(setup.inputs(1), [(2, 6)]);
+}
+
+#[test]
+fn the_second_port_of_a_cable_has_its_own_message() {
+    let mut mk2 = Device::new("0403|6001|DMX USB PRO MK2|EN1");
+    let mut ultra = Device::new("0403|6001|ultraDMX Pro|K1");
+    let setup = Setup::new("second", &[&mk2, &ultra]);
+    setup.open(0, Role::Output, "DMX USB PRO MK2 - DMX Output 2 - (S/N: 1000001)", &[]);
+    setup.open(1, Role::Output, "ultraDMX PRO - DMX Output 2 - (S/N: K1)", &[]);
+    mk2.answer(10, &[1, 0, 0, 1]);
+    ultra.answer(10, &[]);
+    ultra.answer(0x4d, b"\x6b\x6aDMXking.com");
+    ultra.answer(0x4e, b"\x02\x00ultraDMX PRO");
+    setup.connected(0);
+    setup.connected(1);
+    setup.send(0, &[3]);
+    mk2.expect(&message(0x0d, &[0xad, 0x88, 0xd0, 0xc8]));
+    mk2.expect(&message(0xcb, &[1, 1]));
+    mk2.expect(&pro_frame(0xa9, &[3]));
+    setup.send(1, &[4]);
+    ultra.expect(&pro_frame(0x65, &[4]));
+}
+
+#[test]
+fn a_dmx4all_cable_gets_single_channels() {
+    let mut device = Device::new("03eb|2018|NanoDMX Interface|");
+    let setup = Setup::new("dmx4all", &[&device]);
+    setup.open(0, Role::Output, "NanoDMX Interface", &[]);
+    for question in ["C?", "N511"] {
+        device.expect(question.as_bytes());
+        device.port.write_all(b"G").unwrap();
+    }
+    setup.connected(0);
+    let mut values = universe(&[0, 5]);
+    values[300] = 6;
+    setup.adapter.send(LineId(0), Frame { values, used: 512 });
+    device.expect(&[0xe2, 1, 5]);
+    device.port.write_all(b"G").unwrap();
+    device.expect(&[0xe3, 44, 6]);
+    // The others are dark, but the cable may still have something else from before.
+    device.expect(&[0xe2, 0, 0]);
+}
+
+#[test]
+fn a_chosen_mode_and_speed_count_more_than_the_name() {
+    let mut device = Device::new("0403|6001|FT232R USB UART|A1");
+    let setup = Setup::new("mode", &[&device]);
+    let id = "FT232R USB UART (S/N: A1)";
+    setup.open(0, Role::Output, id, &[("mode", "Vince TX"), ("frequency", "60")]);
+    setup.connected(0);
+    setup.send(0, &[1, 2]);
+    device.expect(&[0, 0, 0x0f, 0x0f, 1, 0, 0, 4]);
+    let frame = [&[0x0f, 0x0f, 0x11, 2, 2, 0, 0], &universe(&[1, 2])[..], &[4]].concat();
+    device.expect(&frame);
+    for option in [("mode", "Magic"), ("frequency", "0"), ("frequency", "61")] {
+        setup.open(0, Role::Output, id, &[option]);
+        setup.wait_for(0, |state| matches!(state, LineState::Failed(_)));
+    }
+}
+
+#[test]
+fn a_cable_that_is_plugged_in_again_goes_on() {
+    let first = Device::new("0403|6001|FT232R USB UART|A1");
+    let other = Device::new("0403|6001|FT232R USB UART|A2");
+    let setup = Setup::new("again", &[&first, &other]);
+    setup.open(0, Role::Output, "FT232R USB UART (S/N: A1)", &[]);
+    setup.connected(0);
+    setup.send(0, &[7]);
+    // The other one never takes its place.
+    plug(&setup.folder, &[&other]);
+    drop(first);
+    setup.wait_for(0, |state| *state == LineState::Missing);
+    let mut back = Device::new("0403|6001|FT232R USB UART|A1");
+    plug(&setup.folder, &[&other, &back]);
+    setup.connected(0);
+    back.expect(&[&[0], &universe(&[7])[..]].concat());
+}
+
+#[test]
+fn an_open_cable_goes_on_sending_when_it_is_also_an_input() {
+    let mut device = Device::new("0403|6001|FT232R USB UART|A1");
+    let setup = Setup::new("both", &[&device]);
+    let id = "FT232R USB UART (S/N: A1)";
+    setup.open(0, Role::Output, id, &[]);
+    setup.open(1, Role::Input, id, &[]);
+    setup.wait_for(1, |state| matches!(state, LineState::Failed(text) if text.contains("receive")));
+    setup.send(0, &[7]);
+    device.expect(&[&[0], &universe(&[7])[..]].concat());
+}
+
+#[test]
+fn a_cable_that_is_silent_at_first_is_asked_again() {
+    let mut device = Device::new("0403|6001|DMX USB PRO|EN1");
+    let setup = Setup::new("silent", &[&device]);
+    setup.open(0, Role::Output, "DMX USB PRO - DMX Output 1 - (S/N: 2087654)", &[]);
+    device.expect(&message(10, &[]));
+    setup.wait_for(0, |state| *state == LineState::Missing);
+    // One of the questions meanwhile may already have run out of time.
+    device.receive();
+    device.received.clear();
+    device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
+    setup.connected(0);
+}
+
+#[test]
+fn a_cable_that_another_program_has_is_used_afterwards() {
+    let mut device = Device::new("0403|6001|DMX USB PRO|EN1");
+    let path = device.line.split('|').next().unwrap();
+    let other_program = serialport::new(path, 250_000).open().unwrap();
+    let setup = Setup::new("busy", &[&device]);
+    setup.open(0, Role::Output, "DMX USB PRO - DMX Output 1 - (S/N: 2087654)", &[]);
+    setup.wait_for(
+        0,
+        |state| matches!(state, LineState::Failed(text) if text.contains("Another program")),
+    );
+    drop(other_program);
+    device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
+    setup.connected(0);
+}
+
+#[test]
+fn a_eurolite_cable_gets_the_frames_of_a_pro() {
+    let mut device = Device::new("04d8|fa63|USB DMX512 Pro|");
+    let setup = Setup::new("eurolite", &[&device]);
+    setup.open(0, Role::Output, "USB DMX512 Pro", &[]);
+    setup.connected(0);
+    setup.send(0, &[7]);
+    device.expect(&pro_frame(6, &[7]));
+}
+
+#[test]
+fn a_dmxking_max_tells_which_ports_are_outputs() {
+    let mut device = Device::new("1fc9|0094|ultraDMX MAX|K2");
+    let setup = Setup::new("max", &[&device]);
+    let id = |port: &str| format!("ultraDMX MAX - DMX {port} - (S/N: 1000001)");
+    setup.open(0, Role::Output, &id("Output 2"), &[]);
+    setup.open(1, Role::Output, &id("Output 1"), &[]);
+    device.answer(10, &[1, 0, 0, 1]);
+    device.answer(0x4d, b"\x6b\x6aDMXking.com");
+    device.answer(0x4e, b"\x03\x00ultraDMX MAX");
+    device.answer(0x63, &[2]);
+    // The first port is an input.
+    device.answer(0x71, &[0b01]);
+    setup.wait_for(1, |state| matches!(state, LineState::Failed(_)));
+    setup.connected(0);
+    setup.send(0, &[4]);
+    device.expect(&pro_frame(0x65, &[4]));
+}
+
+#[test]
+fn the_list_shows_the_ports_of_the_chosen_mode() {
+    let device = Device::new("0403|6001|FT232R USB UART|A1");
+    let setup = Setup::new("list", &[&device]);
+    setup.open(0, Role::Input, "FT232R USB UART (S/N: A1)", &[("mode", "Ultra Pro")]);
+    let until = Instant::now() + LONGEST;
+    let is_there = |name: &str, role| {
+        let id = format!("FT232R USB UART - DMX {name} - (S/N: A1)");
+        move |devices: &[qlcrs_core::KnownDevice]| {
+            devices.iter().any(|device| device.name == id && device.roles.contains_key(&role))
+        }
+    };
+    let (second, input) = (is_there("Output 2", Role::Output), is_there("Input", Role::Input));
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match setup.events.recv_timeout(left).expect("the list never had these ports") {
+            Event::Devices(devices) if second(&devices) && input(&devices) => break,
+            _ => {}
+        }
+    }
+}
