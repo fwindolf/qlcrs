@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::console::check_widget;
 use crate::{
     Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
-    UNIVERSE_SIZE, Universe, Values,
+    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -24,7 +25,7 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every function and group.
+    /// Also removes the fixture from every function, group and slider.
     RemoveFixture(FixtureId),
     /// Adds a script for matrices or replaces the one with the same name.
     PutScript(String, Arc<str>),
@@ -35,8 +36,13 @@ pub enum Command {
     RemovePalette(PaletteId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
+    /// Widgets that start the function stay, but do nothing.
     RemoveFunction(FunctionId),
     SetBeats(Beats),
+    /// Adds a widget to the console or replaces the one with the same ID.
+    PutWidget(WidgetId, Widget),
+    /// Also removes everything in the widget.
+    RemoveWidget(WidgetId),
     /// Connects a universe to devices, or replaces its connections.
     PutUniverse(u16, Universe),
     /// Only removes the connections. The fixtures in the universe stay.
@@ -79,6 +85,11 @@ pub enum CommandError {
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
+    UnknownWidget(WidgetId),
+    /// Only frames hold other widgets.
+    NotAFrame(WidgetId),
+    /// The frame would be in itself, directly or through others.
+    InsideItself(WidgetId),
     UnknownMidiTemplate(String),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
@@ -116,6 +127,9 @@ impl fmt::Display for CommandError {
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
+            Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
+            Self::NotAFrame(id) => write!(f, "widget {} is not a frame", id.0),
+            Self::InsideItself(id) => write!(f, "frame {} would be inside itself", id.0),
             Self::UnknownMidiTemplate(name) => {
                 write!(f, "MIDI template {name} is not in the show")
             }
@@ -190,9 +204,7 @@ impl Command {
             Self::PutFixture(id, fixture) => {
                 check_fixture(show, *id, fixture)?;
                 let channels = show.channel_count(fixture) as u16;
-                for function in show.functions.values() {
-                    check_values(*id, channels, function)?;
-                }
+                check_uses(show, *id, channels)?;
                 Ok(vec![match show.fixtures.insert(*id, fixture.clone()) {
                     Some(old) => Self::PutFixture(*id, old),
                     None => Self::RemoveFixture(*id),
@@ -211,6 +223,12 @@ impl Command {
                     if function.uses(*id) {
                         undo.push(Self::PutFunction(*function_id, function.clone()));
                         function.remove_fixture(*id);
+                    }
+                }
+                for (widget_id, widget) in &mut show.console {
+                    if widget.channels().iter().any(|(fixture, _)| fixture == id) {
+                        undo.push(Self::PutWidget(*widget_id, widget.clone()));
+                        widget.remove_fixture(*id);
                     }
                 }
                 Ok(undo)
@@ -276,7 +294,36 @@ impl Command {
                     return Err(CommandError::FunctionInUse { function: *id, by });
                 }
                 let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
-                Ok(vec![Self::PutFunction(*id, old)])
+                let mut undo = vec![Self::PutFunction(*id, old)];
+                for (widget_id, widget) in &mut show.console {
+                    if widget.function() == Some(*id) {
+                        undo.push(Self::PutWidget(*widget_id, widget.clone()));
+                        widget.remove_function();
+                    }
+                }
+                Ok(undo)
+            }
+            Self::PutWidget(id, widget) => {
+                check_widget(show, *id, widget)?;
+                Ok(vec![match show.console.insert(*id, widget.clone()) {
+                    Some(old) => Self::PutWidget(*id, old),
+                    None => Self::RemoveWidget(*id),
+                }])
+            }
+            Self::RemoveWidget(id) => {
+                let old = show.console.remove(id).ok_or(CommandError::UnknownWidget(*id))?;
+                let mut undo = vec![Self::PutWidget(*id, old)];
+                let mut open = vec![*id];
+                while let Some(frame) = open.pop() {
+                    let inside = show.console.iter().filter(|(_, w)| w.parent == Some(frame));
+                    let inside: Vec<_> = inside.map(|(&id, _)| id).collect();
+                    for id in inside {
+                        let widget = show.console.remove(&id).expect("found just now");
+                        undo.push(Self::PutWidget(id, widget));
+                        open.push(id);
+                    }
+                }
+                Ok(undo)
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
@@ -350,11 +397,21 @@ fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
     for (id, fixture) in show.fixtures.iter().filter(|(_, fixture)| fixture.def == *key) {
         check_fixture(show, *id, fixture)?;
         let channels = show.channel_count(fixture) as u16;
-        for function in show.functions.values() {
-            check_values(*id, channels, function)?;
-        }
+        check_uses(show, *id, channels)?;
     }
     Ok(())
+}
+
+/// The functions and sliders that use a fixture must find their channels.
+fn check_uses(show: &Show, id: FixtureId, channels: u16) -> Result<(), CommandError> {
+    for function in show.functions.values() {
+        check_values(id, channels, function)?;
+    }
+    let mut used = show.console.values().flat_map(Widget::channels);
+    match used.find(|(fixture, channel)| *fixture == id && *channel >= channels) {
+        Some(&(fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
+        None => Ok(()),
+    }
 }
 
 fn check_fixture(show: &Show, id: FixtureId, fixture: &Fixture) -> Result<(), CommandError> {

@@ -205,7 +205,8 @@ fn reports_everything_it_leaves_out() {
         unsupported("Function/Show", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
-        unsupported("VirtualConsole", 1),
+        unsupported("VirtualConsole/Clock", 1),
+        unsupported("VirtualConsole/GrandMaster/Input", 1),
     ];
     assert_eq!(import.skipped, expected);
 }
@@ -262,4 +263,92 @@ fn rejects_files_of_another_kind() {
     assert!(read_project(CURVE, &library()).is_err());
     assert!(read_modifier(SHOW).is_err());
     assert!(read_fixture("not xml").is_err());
+}
+
+#[test]
+fn reads_frames_with_pages() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    // The outer frame has no ID, so it gets a new one.
+    let console = WidgetId(12);
+    assert_eq!((show.console[&console].parent, show.console.len()), (None, 10));
+    let songs = &show.console[&WidgetId(2)];
+    assert_eq!((songs.parent, songs.caption.as_str()), (Some(console), "Songs"));
+    assert_eq!(songs.area, Area { x: 10, y: 20, width: 400, height: 300 });
+    let frame = songs.frame().unwrap();
+    assert_eq!((frame.enabled, frame.show_enable_button, frame.solo), (false, false, None));
+    assert_eq!(frame.enable, Trigger { key: Some("F5".into()), control: None });
+    let pages = frame.pages.as_ref().unwrap();
+    assert_eq!((pages.first, pages.wrap), (1, true));
+    let control = |channel| Control { universe: 0, channel, feedback: Feedback::default() };
+    assert_eq!(pages.next.control, Some(control(40)));
+    let names: Vec<_> = pages.pages.iter().map(|page| page.name.as_str()).collect();
+    assert_eq!(names, ["Page 1", "Encore"]);
+    let feedback = pages.pages[1].open.control.unwrap().feedback;
+    assert_eq!((feedback.off.value, feedback.on.value), (1, 5));
+
+    let looks = &show.console[&WidgetId(3)];
+    assert_eq!((looks.parent, looks.page), (Some(WidgetId(2)), 1));
+    assert_eq!(looks.frame().unwrap().solo, Some(Solo { mixing: true }));
+}
+
+#[test]
+fn reads_buttons() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let widget = &show.console[&WidgetId(4)];
+    let style = Style {
+        background: Some(0xff_0000),
+        font: Some("Arial,12,-1,5,50,0,0,0,0,0".into()),
+        ..Style::default()
+    };
+    assert_eq!((widget.parent, &widget.style), (Some(WidgetId(3)), &style));
+    let signal = |value, variant| Signal { value, variant: Some(variant) };
+    let feedback = Feedback { off: signal(3, 1), on: signal(4, 6), elsewhere: signal(5, 10) };
+    let button = |id| match &show.console[&WidgetId(id)].kind {
+        WidgetKind::Button(button) => button.clone(),
+        other => panic!("{other:?}"),
+    };
+    let expected = Button {
+        action: ButtonAction::Toggle { function: Some(FunctionId(3)), level: Some(60) },
+        trigger: Trigger {
+            control: Some(Control { universe: 0, channel: 10, feedback }),
+            key: Some("Ctrl+A".into()),
+        },
+        icon: None,
+    };
+    assert_eq!(button(4), expected);
+    assert_eq!(button(6).action, ButtonAction::StopAll { fade_out: 2000 });
+    // It has the ID of another button, and its function does not exist.
+    let gone = button(13);
+    assert_eq!(gone.icon.as_deref(), Some("gone.png"));
+    let flash = ButtonAction::Flash { function: None, level: None, force: false, on_top: true };
+    assert_eq!(gone.action, flash);
+}
+
+#[test]
+fn reads_sliders() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let slider = |id| match &show.console[&WidgetId(id)].kind {
+        WidgetKind::Slider(slider) => slider.clone(),
+        other => panic!("{other:?}"),
+    };
+    let key = |key: &str| Trigger { control: None, key: Some(key.into()) };
+    let front = Slider {
+        drives: SliderDrives::Level(Level {
+            channels: vec![(FixtureId(0), 0), (FixtureId(0), 4)],
+            low: 10,
+            high: 200,
+            value: 200,
+            follows: Some(key("R")),
+            colour: ClickAndGo::Single,
+        }),
+        trigger: Trigger::default(),
+        knob: true,
+        inverted: false,
+        percent: true,
+        catch: true,
+    };
+    assert_eq!(slider(7), front);
+    let warm = SliderDrives::Function { function: Some(FunctionId(3)), flash: Some(key("F")) };
+    assert_eq!(slider(8).drives, warm);
+    assert_eq!(slider(9).drives, SliderDrives::Submaster { value: 100 });
 }

@@ -184,5 +184,81 @@
    </Axis>
   </Function>
  </Engine>
- <VirtualConsole/>
+ <VirtualConsole>
+  <Frame Caption="">
+   <Appearance><BackgroundColor>Default</BackgroundColor></Appearance>
+   <Frame Caption="Songs" ID="2">
+    <WindowState Visible="True" X="10" Y="20" Width="400" Height="300"/>
+    <ShowHeader>True</ShowHeader>
+    <ShowEnableButton>False</ShowEnableButton>
+    <Disabled>True</Disabled>
+    <Multipage PagesNum="2" CurrentPage="1"/>
+    <PagesLoop>True</PagesLoop>
+    <Enable><Key>F5</Key></Enable>
+    <Next><Input Universe="0" Channel="40"/></Next>
+    <Shortcut Page="1" Name="Encore"><Input Universe="0" Channel="41" LowerValue="1" UpperValue="5"/></Shortcut>
+    <SoloFrame Caption="Looks" ID="3" Page="1">
+     <WindowState Visible="True" X="0" Y="40" Width="200" Height="200"/>
+     <Mixing>True</Mixing>
+     <Button Caption="Warm" ID="4" Icon="">
+      <WindowState Visible="True" X="5" Y="5" Width="50" Height="50"/>
+      <Appearance>
+       <BackgroundColor>4294901760</BackgroundColor>
+       <ForegroundColor>Default</ForegroundColor>
+       <BackgroundImage>None</BackgroundImage>
+       <Font>Arial,12,-1,5,50,0,0,0,0,0</Font>
+      </Appearance>
+      <Function ID="3"/>
+      <Action>Toggle</Action>
+      <Input Universe="0" Channel="65546" LowerValue="3" UpperValue="4" MonitorValue="5" LowerParams="1" UpperParams="6" MonitorParams="10"/>
+      <Key>Ctrl+A</Key>
+      <Intensity Adjust="True">60</Intensity>
+     </Button>
+     <Button Caption="Gone" ID="4" Icon="gone.png">
+      <WindowState Visible="True" X="60" Y="5" Width="50" Height="50"/>
+      <Function ID="999"/>
+      <Action Override="1" ForceLTP="0">Flash</Action>
+      <Intensity Adjust="False">100</Intensity>
+     </Button>
+    </SoloFrame>
+   </Frame>
+   <Button Caption="Stop" ID="6" Icon="">
+    <WindowState Visible="True" X="500" Y="5" Width="50" Height="50"/>
+    <Action FadeOut="2000">StopAll</Action>
+   </Button>
+   <Slider Caption="Front" ID="7" WidgetStyle="Knob" InvertedAppearance="false" CatchValues="true">
+    <WindowState Visible="True" X="500" Y="60" Width="60" Height="200"/>
+    <SliderMode ValueDisplayStyle="Percentage" ClickAndGoType="Red" Monitor="true">Level</SliderMode>
+    <Reset><Key>R</Key></Reset>
+    <Level LowLimit="10" HighLimit="200" Value="255">
+     <Channel Fixture="0">4</Channel>
+     <Channel Fixture="0">0</Channel>
+     <Channel Fixture="0">9</Channel>
+     <Channel Fixture="77">0</Channel>
+    </Level>
+    <Playback><Function>4294967295</Function></Playback>
+   </Slider>
+   <Slider Caption="Warm" ID="8" WidgetStyle="Slider" InvertedAppearance="false">
+    <WindowState Visible="True" X="570" Y="60" Width="60" Height="200"/>
+    <SliderMode ValueDisplayStyle="Exact" ClickAndGoType="None">Playback</SliderMode>
+    <Level LowLimit="0" HighLimit="255" Value="0"/>
+    <Playback><Function>3</Function><Flash><Key>F</Key></Flash></Playback>
+   </Slider>
+   <Slider Caption="All" ID="9" WidgetStyle="Slider" InvertedAppearance="false">
+    <WindowState Visible="True" X="640" Y="60" Width="60" Height="200"/>
+    <SliderMode ValueDisplayStyle="Exact" ClickAndGoType="None">Submaster</SliderMode>
+    <Level LowLimit="0" HighLimit="255" Value="100"/>
+   </Slider>
+   <Label Caption="Hello" ID="10">
+    <WindowState Visible="True" X="0" Y="400" Width="100" Height="30"/>
+   </Label>
+   <Clock Caption="" ID="11" Type="Clock">
+    <WindowState Visible="True" X="0" Y="440" Width="100" Height="30"/>
+   </Clock>
+  </Frame>
+  <Properties>
+   <Size Width="1920" Height="1080"/>
+   <GrandMaster ChannelMode="Intensity" ValueMode="Reduce" SliderMode="Normal"><Input Universe="0" Channel="50"/></GrandMaster>
+  </Properties>
+ </VirtualConsole>
 </Workspace>

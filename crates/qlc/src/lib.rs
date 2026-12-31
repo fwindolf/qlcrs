@@ -2,6 +2,7 @@
 //!
 //! Nothing is skipped silently. Whatever QLCrs cannot take over yet ends up in [`Import::skipped`].
 
+mod console;
 mod fixture;
 mod function;
 mod library;

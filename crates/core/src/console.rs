@@ -1,0 +1,306 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{CommandError, FixtureId, FunctionId, Show};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct WidgetId(pub u32);
+
+/// The virtual console: a desk of buttons and faders that the user builds.
+///
+/// Widgets are kept in one list, so that an edit of one of them does not touch the others.
+pub type Console = BTreeMap<WidgetId, Widget>;
+
+/// One element of the console, on the screen and for controllers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Widget {
+    /// The frame it is in. `None` for the pages of the console itself.
+    pub parent: Option<WidgetId>,
+    /// The page of its frame on which it can be seen and used.
+    #[serde(default)]
+    pub page: u16,
+    pub caption: String,
+    /// Relative to its frame.
+    pub area: Area,
+    #[serde(default)]
+    pub style: Style,
+    pub kind: WidgetKind,
+}
+
+/// In pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Colours are 0xRRGGBB. `None` leaves the choice to the program.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Style {
+    pub background: Option<u32>,
+    pub foreground: Option<u32>,
+    /// Path of a picture behind the widget.
+    pub picture: Option<String>,
+    /// In the notation of Qt, such as `Arial,12,-1,5,50,0,0,0,0,0`.
+    pub font: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WidgetKind {
+    Frame(Frame),
+    Button(Button),
+    Slider(Slider),
+    /// Only shows its caption.
+    Label,
+}
+
+/// What operates a widget besides the mouse.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    pub control: Option<Control>,
+    /// In the notation of Qt, such as `Ctrl+A`.
+    pub key: Option<String>,
+}
+
+/// A button or fader of a controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Control {
+    pub universe: u16,
+    pub channel: u32,
+    pub feedback: Feedback,
+}
+
+/// What the controller shows for each state of the widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feedback {
+    pub off: Signal,
+    pub on: Signal,
+    /// The function runs, but something else started it.
+    pub elsewhere: Signal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signal {
+    pub value: u8,
+    /// Selects a kind of light, such as blinking. How depends on the device.
+    pub variant: Option<u8>,
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        let signal = |value| Signal { value, variant: None };
+        Self { off: signal(0), on: signal(255), elsewhere: signal(255) }
+    }
+}
+
+/// Holds other widgets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frame {
+    pub solo: Option<Solo>,
+    /// The widgets in a disabled frame do nothing.
+    pub enabled: bool,
+    pub enable: Trigger,
+    pub show_header: bool,
+    pub show_enable_button: bool,
+    pub collapsed: bool,
+    /// `None` for a frame without pages.
+    pub pages: Option<Pages>,
+}
+
+/// Only one function in the frame runs at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Solo {
+    /// A slider that starts a function lowers the others by as much as it goes up.
+    pub mixing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pages {
+    /// The page the frame opens with.
+    pub first: u16,
+    /// After the last page comes the first one again.
+    pub wrap: bool,
+    pub next: Trigger,
+    pub previous: Trigger,
+    /// One for each page.
+    pub pages: Vec<Page>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub name: String,
+    pub open: Trigger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub action: ButtonAction,
+    pub trigger: Trigger,
+    /// Path of a picture.
+    pub icon: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ButtonAction {
+    /// Starts the function, or stops it.
+    Toggle {
+        function: Option<FunctionId>,
+        /// The level the function starts with, in percent.
+        level: Option<u8>,
+    },
+    /// Shows the function as long as the button is held.
+    Flash {
+        function: Option<FunctionId>,
+        level: Option<u8>,
+        /// Wins against everything else, even where the highest value counts.
+        force: bool,
+        /// Wins against what starts later.
+        on_top: bool,
+    },
+    Blackout,
+    StopAll {
+        /// In milliseconds.
+        fade_out: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slider {
+    pub drives: SliderDrives,
+    pub trigger: Trigger,
+    pub knob: bool,
+    /// The highest value is at the bottom.
+    pub inverted: bool,
+    pub percent: bool,
+    /// A fader of the controller only takes over once it passes the current value.
+    pub catch: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SliderDrives {
+    /// Sets channels directly.
+    Level(Level),
+    /// Starts a function and sets its level.
+    Function {
+        function: Option<FunctionId>,
+        /// A button at the slider that brings the function to its full level while it is held.
+        flash: Option<Trigger>,
+    },
+    /// The level of all other widgets in the frame.
+    Submaster { value: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Level {
+    /// The channels as positions in their fixture.
+    pub channels: Vec<(FixtureId, u16)>,
+    pub low: u8,
+    pub high: u8,
+    pub value: u8,
+    /// The slider follows the channels until it is moved.
+    pub follows: Option<Trigger>,
+    pub colour: ClickAndGo,
+}
+
+/// What the button above a level slider offers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClickAndGo {
+    #[default]
+    Nothing,
+    /// Shades of the colour that the channels mix.
+    Single,
+    Rgb,
+    Cmy,
+    /// The capabilities of the channel, such as gobos.
+    Preset,
+}
+
+impl Widget {
+    pub fn frame(&self) -> Option<&Frame> {
+        match &self.kind {
+            WidgetKind::Frame(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    /// The function that the widget starts.
+    pub fn function(&self) -> Option<FunctionId> {
+        match &self.kind {
+            WidgetKind::Button(button) => match button.action {
+                ButtonAction::Toggle { function, .. } | ButtonAction::Flash { function, .. } => {
+                    function
+                }
+                ButtonAction::Blackout | ButtonAction::StopAll { .. } => None,
+            },
+            WidgetKind::Slider(Slider {
+                drives: SliderDrives::Function { function, .. }, ..
+            }) => *function,
+            _ => None,
+        }
+    }
+
+    /// Leaves the widget without a function, as QLC+ does when the function is deleted.
+    pub(crate) fn remove_function(&mut self) {
+        match &mut self.kind {
+            WidgetKind::Button(button) => match &mut button.action {
+                ButtonAction::Toggle { function, .. } | ButtonAction::Flash { function, .. } => {
+                    *function = None;
+                }
+                ButtonAction::Blackout | ButtonAction::StopAll { .. } => {}
+            },
+            WidgetKind::Slider(Slider {
+                drives: SliderDrives::Function { function, .. }, ..
+            }) => *function = None,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn channels(&self) -> &[(FixtureId, u16)] {
+        match &self.kind {
+            WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
+                &level.channels
+            }
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
+        if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
+            &mut self.kind
+        {
+            level.channels.retain(|(id, _)| *id != fixture);
+        }
+    }
+}
+
+pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result<(), CommandError> {
+    let mut above = widget.parent;
+    while let Some(frame) = above {
+        if frame == id {
+            return Err(CommandError::InsideItself(id));
+        }
+        let frame = show.console.get(&frame).ok_or(CommandError::UnknownWidget(frame))?;
+        above = frame.parent;
+    }
+    let not_a_frame = |id: &WidgetId| show.console[id].frame().is_none();
+    if let Some(parent) = widget.parent.filter(not_a_frame) {
+        return Err(CommandError::NotAFrame(parent));
+    }
+    let has_children = || show.console.values().any(|other| other.parent == Some(id));
+    if widget.frame().is_none() && has_children() {
+        return Err(CommandError::NotAFrame(id));
+    }
+    if let Some(function) = widget.function().filter(|id| !show.functions.contains_key(id)) {
+        return Err(CommandError::UnknownFunction(function));
+    }
+    for &(id, channel) in widget.channels() {
+        let fixture = show.fixtures.get(&id).ok_or(CommandError::UnknownFixture(id))?;
+        if usize::from(channel) >= show.channel_count(fixture) {
+            return Err(CommandError::UnknownChannel { fixture: id, channel });
+        }
+    }
+    Ok(())
+}

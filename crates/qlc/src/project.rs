@@ -10,6 +10,7 @@ use qlcrs_core::{
 };
 use roxmltree::Node;
 
+use crate::console::read_console;
 use crate::function::Functions;
 use crate::xml::{child, child_text, elements, number, numbers, parse, text};
 use crate::{Error, Library};
@@ -109,6 +110,7 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 }
                 import.skipped.extend(functions.finish(&mut import.show));
             }
+            "VirtualConsole" => read_console(&mut import.show, part, &mut skip),
             name => skip(name.to_owned()),
         }
     }
