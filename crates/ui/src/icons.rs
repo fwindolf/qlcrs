@@ -64,6 +64,9 @@ icons! {
     Pan = "pan",
     Tilt = "tilt",
     Blind = "blind",
+    CueList = "cuelist",
+    XyPad = "xypad",
+    Flash = "flash",
 }
 
 impl QlcIcon {

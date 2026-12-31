@@ -14,6 +14,8 @@ paths:
   to the shared parts.
 - Whatever can be clicked has a role, a name and a place in the keyboard order, and shows its focus. An icon alone also
   has a tooltip.
+- Where things can overlap, because a project puts them there, the one in front blocks the mouse for those behind it.
+  GPUI gives a click to all of them otherwise.
 - An element's identity comes from the id of the thing it shows, never from its position or its text, because
   selection, focus and scroll position follow the identity when a list changes.
 - A list that grows with the show draws only what is visible.

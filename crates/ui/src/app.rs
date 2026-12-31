@@ -8,6 +8,7 @@ mod tests;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
@@ -21,6 +22,7 @@ use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
 use self::saving::{ask_to_save, may_close, save};
+use crate::console::Console;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewScene};
@@ -99,7 +101,7 @@ impl Page {
     }
 
     fn is_built(self) -> bool {
-        matches!(self, Self::Fixtures | Self::Functions | Self::Devices)
+        matches!(self, Self::Fixtures | Self::Functions | Self::Console | Self::Devices)
     }
 }
 
@@ -108,6 +110,7 @@ pub struct App {
     page: Page,
     fixtures: Entity<Fixtures>,
     functions: Entity<Functions>,
+    console: Entity<Console>,
     devices: Entity<Devices>,
     grand_master: Entity<SliderState>,
     details_open: bool,
@@ -149,6 +152,7 @@ impl App {
             page: Page::Functions,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
+            console: cx.new(|cx| Console::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), cx)),
             session,
             grand_master,
@@ -172,6 +176,9 @@ impl App {
         self.functions.update(cx, |functions, cx| {
             functions.show_on_stage(page == Page::Functions, cx);
         });
+        if page != Page::Console {
+            self.console.update(cx, |console, cx| console.let_go(cx));
+        }
         match page {
             Page::Functions => {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
@@ -625,7 +632,8 @@ impl App {
                 Page::Fixtures => self.fixtures.clone().into_any_element(),
                 Page::Functions => self.functions.clone().into_any_element(),
                 Page::Devices => self.devices.clone().into_any_element(),
-                Page::Shows | Page::Console | Page::Desk => div().into_any_element(),
+                Page::Console => self.console.clone().into_any_element(),
+                Page::Shows | Page::Desk => div().into_any_element(),
             },
         }
     }
@@ -637,6 +645,18 @@ impl Render for App {
         v_flex()
             .track_focus(&self.focus)
             .key_context("QLCrs")
+            // After all shortcuts, but before a control that has the focus takes Enter or Space.
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.page == Page::Console && !window.has_focused_input(cx) {
+                    this.console.update(cx, |console, cx| console.key_down(event, window, cx));
+                }
+            }))
+            .capture_key_up(cx.listener(|this, event, _, cx| {
+                this.console.update(cx, |console, cx| console.key_up(event, cx));
+            }))
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| {
+                this.console.update(cx, |console, cx| console.modifiers_changed(event, cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
                 this.choose_project(window, cx);
             }))
@@ -650,6 +670,9 @@ impl Render for App {
             .on_action(cx.listener(|this, _: &NewScene, window, cx| {
                 if this.page == Page::Functions {
                     this.functions.update(cx, |functions, cx| functions.new_scene(window, cx));
+                } else {
+                    // The console may use the same key.
+                    cx.propagate();
                 }
             }))
             .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())

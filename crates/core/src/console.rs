@@ -233,6 +233,16 @@ pub struct Slider {
     pub catch: bool,
 }
 
+impl Slider {
+    /// The lowest and the highest value.
+    pub fn range(&self) -> (u8, u8) {
+        match &self.drives {
+            SliderDrives::Level(level) => (level.low, level.high),
+            _ => (0, 255),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SliderDrives {
     /// Sets channels directly.
@@ -554,6 +564,12 @@ impl Widget {
                 [pan, pan_fine, tilt, tilt_fine, width, height].into_iter().chain(presets).collect()
             }
         }
+    }
+
+    /// The keys that operate it, in the notation of Qt.
+    pub fn keys(&self) -> Vec<String> {
+        let mut copy = self.clone();
+        copy.triggers_mut().into_iter().filter_map(|trigger| trigger.key.take()).collect()
     }
 
     /// What the pad of a button shows.

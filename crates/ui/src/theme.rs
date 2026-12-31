@@ -54,6 +54,11 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     danger_ink = "danger-ink",
     danger_soft = "danger-soft",
     ok_ink = "ok-ink",
+    console_off = "console-off",
+    console_on = "console-on",
+    console_elsewhere = "console-elsewhere",
+    console_override = "console-override",
+    console_outline = "console-outline",
 });
 
 // The sizes grow with the text when the interface is enlarged.
@@ -272,6 +277,11 @@ mod tests {
             ("on-edit", &["edit", "edit-ink"], 4.5),
             ("on-danger", &["danger", "danger-ink"], 4.5),
             ("edge", &PLAIN, 3.0),
+            // Users give the buttons any colour, so the border only has the line beside it.
+            ("console-off", &["console-outline"], 3.0),
+            ("console-on", &["console-outline"], 3.0),
+            ("console-elsewhere", &["console-outline"], 3.0),
+            ("console-override", &["console-outline", "ground"], 3.0),
         ];
         for (theme, colours) in [("dark", &ALL.dark), ("light", &ALL.light)] {
             for (front, backs, least) in pairs {

@@ -1,5 +1,7 @@
 //! Stories through the real window, with clicks and keys, and a real engine behind its socket.
 
+mod console;
+
 use std::panic::RefUnwindSafe;
 
 use gpui_kit::test::TestWindowExt;
@@ -15,21 +17,21 @@ use qlcrs_ui::testing::{Screen, open};
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![
+    let mut all = tests![
         open_project but "some kinds of content are skipped",
         open_reports_problems,
         save_project_as,
         unsaved_mark,
         ask_before_losing_changes,
         undo_redo but "not every kind of content can be edited in the window yet",
-        operate_mode but "there is no console in the window yet",
+        operate_mode,
         design_mode_asks,
         startup_function_runs,
         stop_all,
         stop_all_fading,
         blackout,
         grand_master,
-        switch_areas but "shows, console and simple desk are missing",
+        switch_areas but "shows and simple desk are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
         new_function but "only scenes",
@@ -60,7 +62,9 @@ pub fn tests() -> Vec<Test> {
         clone_sequence,
         delete_sequence_with_scene,
         test_function,
-    ]
+    ];
+    all.extend(console::tests());
+    all
 }
 
 /// "Warm" in the test project, which the list hides. "Loop" is a chaser that starts it.
@@ -426,8 +430,11 @@ fn stop_all_fading() {
 
 fn switch_areas() {
     in_window("story-areas", |screen, cx| {
-        let areas: [(&str, ElementId); 2] =
-            [("Fixtures", ("fixture", 1_usize).into()), ("Functions", "search".into())];
+        let areas: [(&str, ElementId); 3] = [
+            ("Fixtures", ("fixture", 1_usize).into()),
+            ("Functions", "search".into()),
+            ("Virtual Console", "console".into()),
+        ];
         for (area, part) in areas {
             screen.click(area, cx);
             assert!(is_there(screen, part, cx), "{area}");

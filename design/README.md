@@ -39,7 +39,7 @@ There is no warning colour. Yellow and orange would look live. Something the use
 
 ## Colours the user chose
 
-Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. With "LED" chosen in the console settings, a lamp in the corner shows the same.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same.
 
 ## Type
 
@@ -158,7 +158,7 @@ What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its use
 
 These follow what audio software already taught its users.
 
-- Drag a fader or knob to change it, hold Shift for fine steps, double-click to type a value. Alt-click sets the default. The arrow keys work too. The wheel only scrolls, because a stray turn must not change light.
+- Drag a fader or knob to change it, hold Shift for fine steps, double-click to type a value. Alt-click sets the default. The arrow keys work too. The wheel only scrolls, because a stray turn must not change light. The console in Operate is the exception: there it moves the slider under the pointer, as in QLC+ 4.
 - A knob turns with vertical dragging.
 - Values are shown in the unit the user picked, percent or 0 to 255, and always next to the control.
 - The function picker has a search, starts in the folder that was used last, and keeps the chosen types, also after a restart.

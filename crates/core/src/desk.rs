@@ -806,7 +806,7 @@ impl Desk {
                 vec![light(0, &list.fader, &fader), light(1, &list.play, &on_off(runs))]
             }
             (WidgetKind::Slider(slider), WidgetState::Slider { value: position, holds, .. }) => {
-                let (low, high) = range(slider);
+                let (low, high) = slider.range();
                 let from_start = if slider.inverted { high - position } else { position - low };
                 let part = u32::from(from_start) * 255;
                 let part = part.checked_div(u32::from(high - low)).unwrap_or(0) as u8;
@@ -966,7 +966,7 @@ impl Desk {
     fn slide(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, new: u8) {
         let Some(widget) = console.get(&id) else { return };
         let WidgetKind::Slider(slider) = &widget.kind else { return };
-        let (low, high) = range(slider);
+        let (low, high) = slider.range();
         let new = new.clamp(low, high);
         self.set_value(id, new);
         match &slider.drives {
@@ -1623,7 +1623,7 @@ impl Desk {
                 if slider.catch && !self.catches(id, part) {
                     return;
                 }
-                let (low, high) = range(slider);
+                let (low, high) = slider.range();
                 self.slide(console, playback, id, scale(part, low, high));
                 self.is_there_already(console, id);
             }
@@ -1797,13 +1797,6 @@ fn buttons_of(console: &Console, function: FunctionId) -> Vec<WidgetId> {
     let is_button = |widget: &Widget| matches!(widget.kind, WidgetKind::Button(_));
     let uses = |widget: &Widget| is_button(widget) && widget.function() == Some(function);
     console.iter().filter(|(_, widget)| uses(widget)).map(|(&id, _)| id).collect()
-}
-
-fn range(slider: &Slider) -> (u8, u8) {
-    match &slider.drives {
-        SliderDrives::Level(level) => (level.low, level.high),
-        _ => (0, 255),
-    }
 }
 
 /// From the range of a controller to the range of a slider.

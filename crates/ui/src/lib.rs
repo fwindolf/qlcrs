@@ -1,6 +1,7 @@
 //! The window of QLCrs, without the program that opens it, so that tests can open it too.
 
 pub mod app;
+mod console;
 mod devices;
 mod fixtures;
 mod functions;
