@@ -9,56 +9,6 @@ const SONGS: WidgetId = WidgetId(2);
 const BUTTON: WidgetId = WidgetId(3);
 const SLIDER: WidgetId = WidgetId(4);
 
-fn widget(parent: Option<WidgetId>, kind: WidgetKind) -> Widget {
-    Widget {
-        parent,
-        page: 0,
-        caption: String::new(),
-        area: Area::default(),
-        style: Style::default(),
-        kind,
-    }
-}
-
-fn frame(parent: Option<WidgetId>) -> Widget {
-    let frame = Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    };
-    widget(parent, WidgetKind::Frame(frame))
-}
-
-fn button(parent: WidgetId, function: Option<FunctionId>) -> Widget {
-    let action = ButtonAction::Toggle { function, level: None };
-    let button = Button { action, trigger: Trigger::default(), icon: None };
-    widget(Some(parent), WidgetKind::Button(button))
-}
-
-fn slider(parent: WidgetId, channels: &[(FixtureId, u16)]) -> Widget {
-    let level = Level {
-        channels: channels.to_vec(),
-        low: 0,
-        high: 255,
-        value: 0,
-        follows: None,
-        colour: ClickAndGo::Nothing,
-    };
-    let slider = Slider {
-        drives: SliderDrives::Level(level),
-        trigger: Trigger::default(),
-        knob: false,
-        inverted: false,
-        percent: false,
-        catch: false,
-    };
-    widget(Some(parent), WidgetKind::Slider(slider))
-}
-
 /// A desk with a frame, which has a button and a slider.
 fn desk() -> History {
     let mut history = rig();

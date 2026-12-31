@@ -1,0 +1,599 @@
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::*;
+use qlcrs_core::*;
+
+const LOOK: FunctionId = FunctionId(1);
+const OTHER: FunctionId = FunctionId(2);
+const BOTH: FunctionId = FunctionId(3);
+
+const DESK: WidgetId = WidgetId(0);
+const A: WidgetId = WidgetId(1);
+const B: WidgetId = WidgetId(2);
+const C: WidgetId = WidgetId(3);
+
+/// Address of the dimmer of each par, and of the colour wheel of the first.
+const DIMMER: usize = 0;
+const DIMMER_2: usize = 10;
+const WHEEL: usize = 2;
+
+struct Rig {
+    history: History,
+    playback: Playback,
+}
+
+impl Rig {
+    /// Two scenes, one for each par, and a collection of both.
+    fn new(widgets: Vec<(WidgetId, Widget)>) -> Self {
+        let mut history = rig();
+        let mut commands = vec![
+            Command::PutFunction(LOOK, scene(&[(PAR, 0, 200), (PAR, 2, 50)])),
+            Command::PutFunction(OTHER, scene(&[(PAR_2, 0, 100)])),
+            Command::PutFunction(BOTH, function(FunctionKind::Collection(vec![LOOK, OTHER]))),
+        ];
+        commands.extend(widgets.into_iter().map(|(id, widget)| Command::PutWidget(id, widget)));
+        history.apply("test", "Desk", commands).unwrap();
+        let mut rig = Self { history, playback: Playback::default() };
+        rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
+        rig
+    }
+
+    fn edit(&mut self, command: Command) {
+        self.history.apply("test", "Edit", vec![command]).unwrap();
+        self.playback.set_plan(Arc::new(Plan::new(self.history.show())));
+    }
+
+    /// Two ticks later, as sliders take one more to start a function.
+    fn output(&mut self) -> [u8; UNIVERSE_SIZE] {
+        self.playback.tick(Duration::from_millis(20));
+        self.playback.tick(Duration::from_millis(20))[0]
+    }
+
+    fn after(&mut self, action: DeskAction) -> [u8; UNIVERSE_SIZE] {
+        self.playback.operate(action);
+        self.output()
+    }
+
+    fn button(&self, id: WidgetId) -> ButtonState {
+        match self.playback.desk()[&id] {
+            WidgetState::Button(state) => state,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn slider(&self, id: WidgetId) -> u8 {
+        match self.playback.desk()[&id] {
+            WidgetState::Slider { value, .. } => value,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn input(&mut self, channel: u32, value: u8) -> [u8; UNIVERSE_SIZE] {
+        self.after(DeskAction::Input { universe: 0, channel, value })
+    }
+
+    /// The channels and values of all lights that changed.
+    fn lights(&mut self) -> Vec<(u32, u8)> {
+        let lights = self.playback.take_lights();
+        lights.iter().map(|light| (light.channel, light.signal.value)).collect()
+    }
+}
+
+fn control(channel: u32) -> Trigger {
+    let signal = |value| Signal { value, variant: None };
+    let feedback = Feedback { off: signal(1), on: signal(2), elsewhere: signal(3) };
+    Trigger { control: Some(Control { universe: 0, channel, feedback }), key: None }
+}
+
+fn toggle(function: FunctionId) -> ButtonAction {
+    ButtonAction::Toggle { function: Some(function), level: None }
+}
+
+fn flash(function: FunctionId) -> ButtonAction {
+    ButtonAction::Flash { function: Some(function), level: None, force: false, on_top: false }
+}
+
+fn starts(function: FunctionId) -> SliderDrives {
+    SliderDrives::Function { function: Some(function), flash: None }
+}
+
+fn solo(parent: Option<WidgetId>, mixing: bool) -> Widget {
+    changed(frame(parent), |frame| frame.solo = Some(Solo { mixing }))
+}
+
+fn changed(mut widget: Widget, change: impl FnOnce(&mut Frame)) -> Widget {
+    let WidgetKind::Frame(frame) = &mut widget.kind else { panic!("not a frame") };
+    change(frame);
+    widget
+}
+
+fn on_page(page: u16, widget: Widget) -> Widget {
+    Widget { page, ..widget }
+}
+
+fn level(slider: &mut Widget) -> &mut Level {
+    match &mut slider.kind {
+        WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => level,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_button_starts_and_stops_its_function() {
+    let half = ButtonAction::Toggle { function: Some(LOOK), level: Some(50) };
+    let mut rig =
+        Rig::new(vec![(DESK, frame(None)), (A, button_for(DESK, half, Trigger::default()))]);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 100);
+    assert_eq!(rig.button(A), ButtonState::On);
+    assert_eq!(rig.after(DeskAction::Release(A))[DIMMER], 100);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+    assert_eq!(rig.button(A), ButtonState::Off);
+}
+
+#[test]
+fn a_controller_shows_who_started_a_function() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, toggle(LOOK), control(1))),
+        (B, button_for(DESK, toggle(BOTH), control(2))),
+    ]);
+    assert_eq!(rig.lights(), [(1, 1), (2, 1)]);
+    rig.input(2, 127);
+    assert_eq!((rig.button(A), rig.button(B)), (ButtonState::Elsewhere, ButtonState::On));
+    assert_eq!(rig.lights(), [(1, 3), (2, 2)]);
+    rig.output();
+    assert_eq!(rig.lights(), []);
+    // The controller may have changed its light itself, so it gets it again.
+    rig.input(2, 0);
+    assert_eq!(rig.lights(), [(2, 2)]);
+    rig.playback.forget_lights(0);
+    assert_eq!(rig.lights(), [(1, 3), (2, 2)]);
+    rig.input(2, 127);
+    assert_eq!(rig.lights(), [(1, 1), (2, 1)]);
+}
+
+#[test]
+fn a_flash_lasts_as_long_as_the_button_is_held() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, flash(LOOK), control(1))),
+        (B, button_for(DESK, toggle(LOOK), Trigger::default())),
+    ]);
+    assert_eq!(rig.input(1, 127)[DIMMER], 200);
+    assert_eq!((rig.button(A), rig.button(B)), (ButtonState::On, ButtonState::On));
+    assert_eq!(rig.input(1, 0)[DIMMER], 0);
+    assert_eq!((rig.button(A), rig.button(B)), (ButtonState::Off, ButtonState::Off));
+}
+
+#[test]
+fn a_forced_flash_beats_higher_values() {
+    let dark = FunctionId(4);
+    let forced =
+        ButtonAction::Flash { function: Some(dark), level: None, force: true, on_top: true };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, toggle(LOOK), Trigger::default())),
+    ]);
+    rig.edit(Command::PutFunction(dark, scene(&[(PAR, 0, 0)])));
+    rig.edit(Command::PutWidget(B, button_for(DESK, forced, Trigger::default())));
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 0);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+    assert_eq!(rig.after(DeskAction::Release(B))[DIMMER], 200);
+}
+
+#[test]
+fn only_one_function_runs_in_a_solo_frame() {
+    let mut rig = Rig::new(vec![
+        (DESK, solo(None, false)),
+        (A, button(DESK, Some(LOOK))),
+        (B, button(DESK, Some(OTHER))),
+        (C, slider_for(DESK, starts(OTHER), Trigger::default())),
+    ]);
+    rig.after(DeskAction::Press(A));
+    let output = rig.after(DeskAction::Press(B));
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (0, 100));
+    assert_eq!(
+        (rig.button(A), rig.button(B), rig.slider(C)),
+        (ButtonState::Off, ButtonState::On, 255)
+    );
+    let output = rig.after(DeskAction::Press(A));
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 0));
+    assert_eq!((rig.button(B), rig.slider(C)), (ButtonState::Off, 0));
+}
+
+#[test]
+fn a_button_in_a_solo_frame_takes_a_function_over() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, solo(Some(DESK), false)),
+        (B, button(A, Some(LOOK))),
+    ]);
+    rig.playback.act(LiveAction::Start(BOTH));
+    rig.output();
+    assert_eq!(rig.button(B), ButtonState::Elsewhere);
+    for _ in 0..2 {
+        assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 200);
+        assert_eq!(rig.button(B), ButtonState::On);
+    }
+}
+
+#[test]
+fn sliders_in_a_mixing_solo_frame_share_the_light() {
+    let mut rig = Rig::new(vec![
+        (DESK, solo(None, true)),
+        (A, slider_for(DESK, starts(LOOK), Trigger::default())),
+        (B, slider_for(DESK, starts(OTHER), Trigger::default())),
+    ]);
+    assert_eq!(rig.after(DeskAction::Move(A, 255))[DIMMER], 200);
+    let output = rig.after(DeskAction::Move(B, 51));
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (160, 20));
+    assert_eq!(rig.slider(A), 204);
+    let output = rig.after(DeskAction::Move(B, 255));
+    assert_eq!((output[DIMMER], output[DIMMER_2], rig.slider(A)), (0, 100, 0));
+}
+
+#[test]
+fn a_slider_starts_its_function_and_follows_its_level() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, slider_for(DESK, starts(LOOK), control(1))),
+        (B, button(DESK, Some(LOOK))),
+    ]);
+    rig.lights();
+    assert_eq!(rig.input(1, 51)[DIMMER], 40);
+    assert_eq!(rig.button(B), ButtonState::Elsewhere);
+    assert_eq!(rig.lights(), [], "the fader of the controller is there already");
+    rig.playback.act(LiveAction::Level(LOOK, 1.0));
+    assert_eq!(rig.output()[DIMMER], 200);
+    assert_eq!((rig.slider(A), rig.lights()), (255, vec![(1, 255)]));
+    assert_eq!(rig.input(1, 0)[DIMMER], 0);
+    assert_eq!(rig.button(B), ButtonState::Off);
+    rig.after(DeskAction::Press(B));
+    assert_eq!(rig.slider(A), 255);
+}
+
+#[test]
+fn a_flashed_slider_goes_back() {
+    let drives = SliderDrives::Function { function: Some(LOOK), flash: Some(control(1)) };
+    let mut rig =
+        Rig::new(vec![(DESK, frame(None)), (A, slider_for(DESK, drives, Trigger::default()))]);
+    rig.after(DeskAction::Move(A, 51));
+    assert_eq!(rig.input(1, 1)[DIMMER], 200);
+    assert_eq!(rig.input(1, 0)[DIMMER], 40);
+}
+
+#[test]
+fn a_level_slider_sets_channels() {
+    let mut fader = slider(DESK, &[(PAR, 0), (PAR, 2)]);
+    (level(&mut fader).low, level(&mut fader).high, level(&mut fader).value) = (100, 200, 150);
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader), (B, button(DESK, Some(LOOK)))]);
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[WHEEL]), (150, 150), "it starts with its saved value");
+    let output = rig.after(DeskAction::Move(A, 255));
+    assert_eq!((output[DIMMER], output[WHEEL]), (200, 200));
+    // The latest value wins on the wheel, and the highest one on the dimmer.
+    let output = rig.after(DeskAction::Press(B));
+    assert_eq!((output[DIMMER], output[WHEEL]), (200, 50));
+    let output = rig.after(DeskAction::Move(A, 120));
+    assert_eq!((output[DIMMER], output[WHEEL]), (200, 50), "the scene holds the wheel");
+    rig.edit(Command::PutFixture(PAR, fixture(100)));
+    assert_eq!(rig.after(DeskAction::Press(B))[100], 120, "it goes along with its fixture");
+    rig.edit(Command::RemoveWidget(A));
+    assert_eq!(rig.output()[100], 0);
+}
+
+#[test]
+fn a_slider_can_follow_its_channels_until_it_is_moved() {
+    let mut fader = slider(DESK, &[(PAR, 0)]);
+    level(&mut fader).follows = Some(control(1));
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader), (B, button(DESK, Some(LOOK)))]);
+    rig.lights();
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 200);
+    assert_eq!(rig.slider(A), 200);
+    assert_eq!(rig.after(DeskAction::Move(A, 30))[DIMMER], 30, "it wins against higher values");
+    assert_eq!(rig.lights(), [(1, 2)]);
+    assert_eq!(rig.input(1, 127)[DIMMER], 200);
+    assert_eq!((rig.slider(A), rig.lights()), (200, vec![(1, 1)]));
+}
+
+#[test]
+fn a_colour_goes_to_the_channels_that_mix_it() {
+    let mut fader = slider(DESK, &[(PAR, 0), (PAR, 1)]);
+    level(&mut fader).colour = ClickAndGo::Rgb;
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+    let red = DIMMER + 1;
+    let output = rig.after(DeskAction::Pick(A, 0x80_4000));
+    assert_eq!((output[DIMMER], output[red]), (128, 128));
+    assert_eq!(rig.after(DeskAction::Move(A, 64))[red], 64);
+    assert_eq!(rig.after(DeskAction::Move(A, 255))[red], 255);
+    assert_eq!(rig.after(DeskAction::Move(A, 0))[red], 0);
+}
+
+#[test]
+fn a_submaster_dims_the_widgets_around_it() {
+    let submaster = SliderDrives::Submaster { value: 255 };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, slider_for(DESK, submaster, Trigger::default())),
+        (B, button(DESK, Some(LOOK))),
+        (C, frame(Some(DESK))),
+        (WidgetId(4), slider(C, &[(PAR_2, 0)])),
+        (WidgetId(5), slider_for(C, SliderDrives::Submaster { value: 128 }, Trigger::default())),
+    ]);
+    rig.playback.operate(DeskAction::Move(WidgetId(4), 200));
+    let output = rig.after(DeskAction::Press(B));
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 100));
+    let output = rig.after(DeskAction::Move(A, 51));
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (40, 20));
+    // A disabled frame catches up later.
+    rig.after(DeskAction::Enable(C, false));
+    assert_eq!(rig.after(DeskAction::Move(A, 255))[DIMMER_2], 20);
+    assert_eq!(rig.after(DeskAction::Enable(C, true))[DIMMER_2], 100);
+}
+
+#[test]
+fn only_the_open_page_reacts() {
+    let pages = Pages {
+        first: 0,
+        wrap: true,
+        next: control(8),
+        previous: Trigger { key: Some("Left".into()), control: None },
+        pages: vec![
+            Page { name: "1".into(), open: control(5) },
+            Page { name: "2".into(), open: control(6) },
+        ],
+    };
+    let mut rig = Rig::new(vec![
+        (DESK, changed(frame(None), |frame| frame.pages = Some(pages))),
+        (A, on_page(0, button_for(DESK, toggle(LOOK), control(1)))),
+        (B, on_page(1, button_for(DESK, toggle(OTHER), control(1)))),
+    ]);
+    assert_eq!(rig.lights(), [(5, 2), (6, 1), (1, 1)]);
+    let output = rig.input(1, 127);
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 0));
+    rig.lights();
+    rig.input(8, 127);
+    assert_eq!(rig.lights(), [(5, 1), (6, 2), (1, 1)]);
+    assert_eq!(rig.input(1, 127)[DIMMER_2], 100);
+    let page = |rig: &Rig| match rig.playback.desk()[&DESK] {
+        WidgetState::Frame { page, .. } => page,
+        other => panic!("{other:?}"),
+    };
+    rig.input(8, 127);
+    assert_eq!(page(&rig), 0, "after the last page comes the first");
+    rig.after(DeskAction::Key { key: "Left".into(), down: true });
+    assert_eq!(page(&rig), 1);
+    rig.input(5, 127);
+    assert_eq!(page(&rig), 0);
+}
+
+#[test]
+fn nothing_works_in_a_disabled_frame() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, changed(frame(Some(DESK)), |frame| frame.enable = control(9))),
+        (B, button_for(A, toggle(LOOK), control(1))),
+    ]);
+    rig.input(9, 127);
+    rig.lights();
+    assert_eq!(rig.input(1, 127)[DIMMER], 0);
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 0);
+    rig.input(9, 127);
+    assert_eq!(rig.lights(), [(9, 2), (1, 1)]);
+    assert_eq!(rig.input(1, 127)[DIMMER], 200);
+}
+
+#[test]
+fn a_fader_can_have_to_catch_the_slider_first() {
+    let mut fader = slider_for(DESK, starts(LOOK), control(1));
+    let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+    (slider.catch, slider.inverted) = (true, false);
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+    rig.after(DeskAction::Move(A, 100));
+    for (input, expected) in [(0, 100), (50, 100), (120, 120), (30, 30)] {
+        rig.input(1, input);
+        assert_eq!(rig.slider(A), expected);
+    }
+}
+
+#[test]
+fn blackout_and_stop_all_have_buttons() {
+    let stop = ButtonAction::StopAll { fade_out: 200 };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, ButtonAction::Blackout, Trigger::default())),
+        (B, button_for(DESK, stop, Trigger::default())),
+    ]);
+    rig.playback.act(LiveAction::Start(LOOK));
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+    assert_eq!(rig.button(A), ButtonState::On);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 200);
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 160);
+    assert_eq!(rig.playback.state().active, []);
+}
+
+#[test]
+fn an_edit_keeps_what_the_widgets_show() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button(DESK, Some(LOOK))),
+        (B, slider(DESK, &[(PAR_2, 0)])),
+    ]);
+    rig.after(DeskAction::Press(A));
+    rig.after(DeskAction::Move(B, 77));
+    rig.edit(Command::PutWidget(C, button(DESK, Some(OTHER))));
+    assert_eq!(rig.output()[DIMMER_2], 77);
+    assert_eq!((rig.button(A), rig.slider(B)), (ButtonState::On, 77));
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+}
+
+#[test]
+fn all_submasters_of_a_frame_count() {
+    let half = SliderDrives::Submaster { value: 128 };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, slider_for(DESK, half.clone(), Trigger::default())),
+        (B, slider_for(DESK, half, Trigger::default())),
+        (C, slider(DESK, &[(PAR, 0)])),
+    ]);
+    assert_eq!(rig.after(DeskAction::Move(C, 200))[DIMMER], 50);
+    assert_eq!(rig.after(DeskAction::Move(A, 255))[DIMMER], 100);
+}
+
+#[test]
+fn a_frame_that_is_off_keeps_the_level_it_had() {
+    let off = |parent| changed(frame(Some(parent)), |frame| frame.enabled = false);
+    let mut level_slider = slider(C, &[(PAR, 0)]);
+    level(&mut level_slider).value = 200;
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, slider_for(DESK, SliderDrives::Submaster { value: 128 }, Trigger::default())),
+        (B, off(DESK)),
+        (C, off(B)),
+        (WidgetId(4), level_slider),
+    ]);
+    // It was never on, so the submaster has not reached it.
+    assert_eq!(rig.output()[DIMMER], 200);
+    assert_eq!(rig.after(DeskAction::Enable(B, true))[DIMMER], 100);
+}
+
+#[test]
+fn the_slider_on_top_sets_a_shared_channel() {
+    let on_layer = |layer, value| {
+        let mut widget = slider(DESK, &[(PAR, 2)]);
+        level(&mut widget).value = value;
+        Widget { layer, ..widget }
+    };
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, on_layer(2, 80)), (B, on_layer(1, 30))]);
+    assert_eq!(rig.output()[WHEEL], 80);
+}
+
+#[test]
+fn a_blackout_is_dark_whatever_the_curves_say() {
+    let mut rig = Rig::new(vec![]);
+    let curve = Modifier { name: "Invert".into(), points: vec![(0, 255), (255, 0)] };
+    let mut par = Fixture::clone(&rig.history.show().fixtures[&PAR]);
+    par.modifiers.insert(0, curve.name.clone());
+    par.modifiers.insert(2, curve.name.clone());
+    rig.edit(Command::PutModifier(Arc::new(curve)));
+    rig.edit(Command::PutFixture(PAR, par));
+    rig.playback.act(LiveAction::Start(LOOK));
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[WHEEL]), (55, 205));
+    rig.playback.act(LiveAction::Blackout(true));
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[WHEEL]), (0, 205));
+}
+
+/// A flash button that is held, in a frame of its own.
+fn held_flash() -> Rig {
+    let mut rig =
+        Rig::new(vec![(DESK, frame(None)), (A, button_for(DESK, flash(LOOK), Trigger::default()))]);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 200);
+    rig
+}
+
+#[test]
+fn a_flash_ends_when_its_button_is_removed() {
+    let mut rig = held_flash();
+    rig.edit(Command::RemoveWidget(A));
+    assert_eq!(rig.output()[DIMMER], 0);
+
+    let mut rig = held_flash();
+    let commands = vec![Command::RemoveWidget(A), Command::RemoveFunction(BOTH)];
+    let commands = commands.into_iter().chain([Command::RemoveFunction(LOOK)]).collect();
+    rig.history.apply("test", "Remove both", commands).unwrap();
+    rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
+    assert_eq!(rig.output()[DIMMER], 0);
+}
+
+#[test]
+fn a_flash_ends_when_its_button_gets_another_function() {
+    let mut rig = held_flash();
+    rig.edit(Command::PutWidget(A, button_for(DESK, flash(OTHER), Trigger::default())));
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (0, 0));
+    assert_eq!(rig.button(A), ButtonState::Off);
+}
+
+#[test]
+fn a_flash_goes_on_when_its_button_only_looks_different() {
+    let mut rig = held_flash();
+    rig.edit(Command::PutWidget(A, button_for(DESK, flash(LOOK), control(1))));
+    assert_eq!((rig.output()[DIMMER], rig.button(A)), (200, ButtonState::On));
+    assert_eq!(rig.after(DeskAction::Release(A))[DIMMER], 0);
+}
+
+#[test]
+fn a_flash_can_be_released_in_a_disabled_frame() {
+    let mut rig = held_flash();
+    rig.after(DeskAction::Enable(DESK, false));
+    assert_eq!(rig.after(DeskAction::Release(A))[DIMMER], 0);
+}
+
+#[test]
+fn a_flashed_slider_goes_back_when_it_is_removed() {
+    let drives = SliderDrives::Function { function: Some(LOOK), flash: Some(control(1)) };
+    let mut rig =
+        Rig::new(vec![(DESK, frame(None)), (A, slider_for(DESK, drives, Trigger::default()))]);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 200);
+    rig.edit(Command::RemoveWidget(A));
+    assert_eq!(rig.output()[DIMMER], 0);
+}
+
+#[test]
+fn a_button_with_a_new_function_shows_the_state_of_that_one() {
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, button(DESK, Some(LOOK)))]);
+    rig.after(DeskAction::Press(A));
+    rig.edit(Command::PutWidget(A, button(DESK, Some(OTHER))));
+    assert_eq!(rig.button(A), ButtonState::Off);
+    rig.edit(Command::PutWidget(A, button(DESK, Some(LOOK))));
+    assert_eq!(rig.button(A), ButtonState::Elsewhere);
+}
+
+#[test]
+fn an_edited_submaster_counts_at_once() {
+    let submaster = || slider_for(DESK, SliderDrives::Submaster { value: 0 }, Trigger::default());
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, submaster()),
+        (B, button(DESK, Some(LOOK))),
+        (C, slider(DESK, &[(PAR_2, 0)])),
+    ]);
+    rig.after(DeskAction::Press(B));
+    let both = |rig: &mut Rig| {
+        let output = rig.output();
+        (output[DIMMER], output[DIMMER_2])
+    };
+    rig.after(DeskAction::Move(C, 100));
+    assert_eq!(both(&mut rig), (0, 0));
+    rig.edit(Command::RemoveWidget(A));
+    assert_eq!(both(&mut rig), (200, 100));
+    rig.edit(Command::PutWidget(A, submaster()));
+    assert_eq!(both(&mut rig), (0, 0));
+}
+
+#[test]
+fn impossible_limits_and_pages_are_refused() {
+    let mut rig = Rig::new(vec![(DESK, frame(None))]);
+    let mut refuse = |widget: Widget| {
+        rig.history.apply("test", "Edit", vec![Command::PutWidget(A, widget)]).unwrap_err()
+    };
+    for (low, high, value) in [(200, 100, 150), (100, 200, 0)] {
+        let mut widget = slider(DESK, &[(PAR, 0)]);
+        *level(&mut widget) = Level { low, high, value, ..level(&mut widget).clone() };
+        assert_eq!(refuse(widget), CommandError::SliderOutOfRange(A));
+    }
+    let pages = Pages {
+        first: 1,
+        wrap: true,
+        next: Trigger::default(),
+        previous: Trigger::default(),
+        pages: vec![Page { name: "1".into(), open: Trigger::default() }],
+    };
+    let widget = changed(frame(Some(DESK)), |frame| frame.pages = Some(pages));
+    assert_eq!(refuse(widget), CommandError::UnknownPage { frame: A, page: 1 });
+}

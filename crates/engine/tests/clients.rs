@@ -10,11 +10,12 @@ use qlcrs_qlc::Library;
 
 const SCENE: FunctionId = FunctionId(3);
 
-/// An engine without devices, on its own socket.
+/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`.
 fn start(test: &str) -> (String, JoinHandle<()>) {
     let socket = format!("qlcrs-test-{test}-{}", std::process::id());
     let server = Server::listen(&socket, Library::default()).unwrap();
-    let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let find = |name: &str| (name == "Pads").then(|| env!("CARGO_BIN_EXE_pads").into());
+    let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
     (socket, engine)
 }
 
@@ -155,6 +156,81 @@ fn a_second_engine_does_not_take_over() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.ask(Request::Shutdown).unwrap();
     engine.join().unwrap();
+}
+
+#[test]
+fn a_controller_operates_the_console() {
+    let (socket, _) = start("console");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    // The button "Stop" of the show gets another action and a pad.
+    let id = WidgetId(6);
+    let mut stop = anna.mirror.now.show.console[&id].clone();
+    let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
+    button.action = ButtonAction::Toggle { function: Some(SCENE), level: None };
+    let signal = |value, variant| Signal { value, variant };
+    let feedback =
+        Feedback { off: signal(1, Some(2)), on: signal(3, Some(6)), elsewhere: signal(5, None) };
+    button.trigger.control = Some(Control { universe: 0, channel: 5, feedback });
+    let pads = Patch {
+        adapter: "Pads".into(),
+        device: DeviceRef::default(),
+        options: std::collections::BTreeMap::new(),
+    };
+    let universe =
+        Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
+    let commands = vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)];
+    anna.ask(Request::Apply { label: "Pads".into(), commands }).unwrap();
+
+    let shows = |button: ButtonState, light: &str| {
+        let light = (Connection::Feedback(0), ConnectionState::Failed(light.into()));
+        move |_: &FromEngine, mirror: &Mirror| {
+            let now = &mirror.now;
+            let is_so = now.desk.get(&id) == Some(&WidgetState::Button(button))
+                && now.live.active.contains(&SCENE) == (button != ButtonState::Off)
+                && now.devices.connections.contains(&light);
+            is_so.then_some(())
+        }
+    };
+    anna.wait(shows(ButtonState::On, "5 shows 3 6"));
+    // The mouse does the same, and somebody who joins later sees it.
+    anna.ask(Request::Operate(DeskAction::Press(id))).unwrap();
+    anna.wait(shows(ButtonState::Off, "5 shows 1 2"));
+    anna.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
+    anna.wait(shows(ButtonState::Elsewhere, "5 shows 5 6"));
+    assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+
+    // A label has no state, for those who saw the button too.
+    let mut label = anna.mirror.now.show.console[&id].clone();
+    label.kind = WidgetKind::Label;
+    let commands = vec![Command::PutWidget(id, label)];
+    anna.ask(Request::Apply { label: "Label".into(), commands }).unwrap();
+    assert_eq!(Peer::join(&socket, "Later").mirror.now.desk, anna.mirror.now.desk);
+}
+
+#[test]
+fn a_flash_ends_with_the_client_that_holds_it() {
+    let (socket, _) = start("flash");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    let mut stop = anna.mirror.now.show.console[&id].clone();
+    let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
+    button.action =
+        ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
+    let commands = vec![Command::PutWidget(id, stop)];
+    anna.ask(Request::Apply { label: "Flash".into(), commands }).unwrap();
+
+    let shows = |button| {
+        move |_: &FromEngine, mirror: &Mirror| {
+            (mirror.now.desk.get(&id) == Some(&WidgetState::Button(button))).then_some(())
+        }
+    };
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::Operate(DeskAction::Press(id))).unwrap();
+    anna.wait(shows(ButtonState::On));
+    drop(ben);
+    anna.wait(shows(ButtonState::Off));
 }
 
 /// Clients that do not follow the rules.

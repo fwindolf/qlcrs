@@ -1,0 +1,345 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use qlcrs_core::{
+    Button, ButtonAction, DeskAction, DeskLight, Frame, FunctionId, Show, Signal, Slider,
+    SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
+};
+
+use crate::{Error, Step, Timed, is_comparable};
+
+/// How many widgets are used per project.
+const USES: usize = 150;
+/// Ticks between two of them, so that functions still fade. QLC+ repeats the value of a function
+/// slider for 5 ticks, and overrides what is done in the meantime.
+const PAUSE: usize = 5;
+/// How many ticks a flash or blackout lasts.
+const HOLD: usize = 6;
+/// How many ticks a frame is off.
+const OFF: usize = 22;
+
+/// Uses widgets in a random order that is the same in every run. Also returns how many can be used.
+pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) {
+    let ids = unique_ids(file);
+    let is_usable = |(id, widget): &(&WidgetId, &Widget)| {
+        ids.contains(id) && can_compare(show, **id, widget, qlc4)
+    };
+    // The reference has no ID for the outermost frame.
+    let is_usable =
+        |(id, widget): &(&WidgetId, &Widget)| widget.parent.is_some() && is_usable(&(*id, *widget));
+    let widgets: Vec<_> = show.console.iter().filter(is_usable).collect();
+    let mut steps = Vec::new();
+    let mut random = Random(1);
+    let mut off_until = BTreeMap::new();
+    for use_ in 0..USES * usize::from(!widgets.is_empty()) {
+        let at = (use_ + 1) * PAUSE;
+        let (&id, widget) = widgets[random.below(widgets.len())];
+        let mut add = |after, action| steps.push((at + after, Step::Desk(action)));
+        let control = trigger(widget).and_then(|trigger| trigger.control).filter(|control| {
+            // Everything that listens to it has to be comparable.
+            show.console.iter().all(|(other, widget)| {
+                let listens = triggers(widget).iter().any(|trigger| {
+                    trigger.control.is_some_and(|other| {
+                        (other.universe, other.channel) == (control.universe, control.channel)
+                    })
+                });
+                !listens || widgets.iter().any(|(id, _)| *id == other)
+            })
+        });
+        let input = |value| {
+            let control = control?;
+            let (universe, channel) = (control.universe, control.channel);
+            Some(DeskAction::Input { universe, channel, value })
+        };
+        match &widget.kind {
+            WidgetKind::Label => {}
+            WidgetKind::Frame(Frame { pages: Some(pages), .. }) if random.below(4) > 0 => {
+                add(0, DeskAction::Turn(id, random.below(pages.pages.len()) as u16));
+            }
+            WidgetKind::Frame(_) => {
+                // Turning on a frame inside one that is off confuses the submasters of QLC+.
+                let above = |id: &WidgetId| show.console.get(id)?.parent;
+                let mut frames = std::iter::successors(above(&id), above);
+                if frames.any(|frame| off_until.get(&frame).is_some_and(|until| *until + OFF > at))
+                {
+                    continue;
+                }
+                off_until.insert(id, at + OFF);
+                add(0, DeskAction::Enable(id, false));
+                add(OFF, DeskAction::Enable(id, true));
+            }
+            WidgetKind::Button(button) => {
+                add(0, input(127).unwrap_or(DeskAction::Press(id)));
+                add(HOLD, input(0).unwrap_or(DeskAction::Release(id)));
+                if button.action == ButtonAction::Blackout {
+                    add(2 * HOLD + 1, DeskAction::Press(id));
+                }
+            }
+            WidgetKind::Slider(_) => {
+                let value = [0, 255, random.below(256) as u8][random.below(3)];
+                add(0, input(value).unwrap_or(DeskAction::Move(id, value)));
+            }
+        }
+    }
+    steps.sort_by_key(|(at, _)| *at);
+    (widgets.len(), steps)
+}
+
+/// The IDs that only one widget has. The two programs give the others different new ones.
+fn unique_ids(file: &str) -> BTreeSet<WidgetId> {
+    let console = file.split_once("<VirtualConsole").map_or("", |(_, console)| console);
+    let mut ids = BTreeMap::new();
+    for tag in console.split('<') {
+        let tag = tag.split('>').next().unwrap_or_default();
+        let is_widget = tag.contains(" Caption=\"");
+        let id =
+            tag.split_once(" ID=\"").and_then(|(_, rest)| rest.split('"').next()?.parse().ok());
+        if let Some(id) = id.filter(|_| is_widget) {
+            *ids.entry(WidgetId(id)).or_insert(0) += 1;
+        }
+    }
+    ids.into_iter().filter(|(_, count)| *count == 1).map(|(id, _)| id).collect()
+}
+
+fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
+    let function = widget.function();
+    match &widget.kind {
+        WidgetKind::Label => false,
+        WidgetKind::Frame(_) => !shares_functions(show, id),
+        WidgetKind::Button(Button { action, .. }) => match action {
+            // The reference would wait for its own ticks.
+            ButtonAction::StopAll { .. } => false,
+            ButtonAction::Blackout => true,
+            ButtonAction::Toggle { .. } => function.is_some_and(|id| is_comparable(show, id, qlc4)),
+            // In QLC+, the flash of a scene that runs does nothing, and then the scene starts anew.
+            ButtonAction::Flash { .. } => {
+                function.is_some_and(|id| is_comparable(show, id, qlc4) && !can_run(show, id))
+            }
+        },
+        WidgetKind::Slider(slider) => match &slider.drives {
+            SliderDrives::Function { .. } => {
+                function.is_some_and(|id| is_comparable(show, id, qlc4))
+            }
+            SliderDrives::Level(_) => true,
+            SliderDrives::Submaster { .. } => {
+                !is_nested(show, id)
+                    && !widget.parent.is_some_and(|frame| shares_functions(show, frame))
+            }
+        },
+    }
+}
+
+/// Whether anything but a flash button starts the function.
+fn can_run(show: &Show, id: FunctionId) -> bool {
+    let is_flash = |widget: &Widget| {
+        matches!(&widget.kind, WidgetKind::Button(button)
+            if matches!(button.action, ButtonAction::Flash { .. }))
+    };
+    show.functions.values().any(|function| function.children().contains(&id))
+        || show.console.values().any(|widget| widget.function() == Some(id) && !is_flash(widget))
+}
+
+/// Whether a slider in the frame has a function that other widgets have too. When QLC+ enables or
+/// dims the frame, the function gets the level of that slider, even if it is 0.
+fn shares_functions(show: &Show, frame: WidgetId) -> bool {
+    let is_inside = |id: &WidgetId| {
+        let above = |id: &WidgetId| show.console.get(id)?.parent;
+        std::iter::successors(above(id), above).any(|above| above == frame)
+    };
+    show.console.iter().any(|(id, widget)| {
+        matches!(widget.kind, WidgetKind::Slider(_))
+            && is_inside(id)
+            && widget.function().is_some_and(|function| {
+                let users = show.console.values().filter(|w| w.function() == Some(function));
+                users.count() > 1
+            })
+    })
+}
+
+/// Whether there are other submasters in the frame or in the frames in it. In QLC+, moving one makes
+/// it forget the others, or dim everything twice.
+fn is_nested(show: &Show, id: WidgetId) -> bool {
+    let parent = show.console[&id].parent;
+    let is_submaster = |widget: &Widget| {
+        matches!(&widget.kind, WidgetKind::Slider(slider)
+            if matches!(slider.drives, SliderDrives::Submaster { .. }))
+    };
+    let is_inside = |widget: &Widget| {
+        let above = |id: &WidgetId| show.console.get(id)?.parent;
+        std::iter::successors(widget.parent, above).any(|frame| Some(frame) == parent)
+    };
+    show.console
+        .iter()
+        .any(|(other, widget)| *other != id && is_submaster(widget) && is_inside(widget))
+}
+
+/// Whether a submaster dims the widget.
+fn has_submaster(show: &Show, id: WidgetId) -> bool {
+    let above = |id: &WidgetId| show.console.get(id)?.parent;
+    std::iter::successors(above(&id), above).any(|frame| {
+        show.console.values().any(|widget| {
+            widget.parent == Some(frame)
+                && matches!(&widget.kind, WidgetKind::Slider(slider)
+                    if matches!(slider.drives, SliderDrives::Submaster { .. }))
+        })
+    })
+}
+
+/// What the reference program calls it.
+pub fn argument(action: &DeskAction) -> Result<String, Error> {
+    Ok(match action {
+        DeskAction::Press(id) => format!("press:{}", id.0),
+        DeskAction::Release(id) => format!("release:{}", id.0),
+        DeskAction::Move(id, value) => format!("slide:{}:{value}", id.0),
+        DeskAction::Enable(id, on) => format!("enable:{}:{}", id.0, u8::from(*on)),
+        DeskAction::Turn(id, page) => format!("page:{}:{page}", id.0),
+        DeskAction::Input { universe, channel, value } => {
+            format!("input:{universe}:{channel}:{value}")
+        }
+        other => return Err(format!("the reference cannot do {other:?}").into()),
+    })
+}
+
+pub fn read_light(line: &str) -> Result<(isize, DeskLight), Error> {
+    let numbers = line.split(' ').map(str::parse).collect::<Result<Vec<isize>, _>>()?;
+    let [tick, universe, channel, value, variant] = numbers[..] else {
+        return Err(format!("not a light: {line}").into());
+    };
+    let signal = Signal { value: u8::try_from(value)?, variant: Some(u8::try_from(variant)?) };
+    let light =
+        DeskLight { universe: u16::try_from(universe)?, channel: u32::try_from(channel)?, signal };
+    Ok((tick, light))
+}
+
+type Shown = BTreeMap<(u16, u32), (u8, u8)>;
+
+/// What the lights of all controllers show in both programs.
+pub struct Lights<'a> {
+    /// The controls that belong to one widget. With several, the last one to send wins, and the two
+    /// programs send in different orders.
+    controls: BTreeSet<(u16, u32)>,
+    faders: BTreeSet<(u16, u32)>,
+    /// The faders that were moved in this tick.
+    moved: Vec<(u16, u32)>,
+    recorded: std::iter::Peekable<std::slice::Iter<'a, (isize, DeskLight)>>,
+    theirs: Shown,
+    ours: Shown,
+}
+
+impl<'a> Lights<'a> {
+    pub fn new(show: &Show, recorded: &'a [(isize, DeskLight)]) -> Self {
+        let mut uses = BTreeMap::new();
+        for control in show.console.values().flat_map(triggers).filter_map(|t| t.control) {
+            *uses.entry((control.universe, control.channel)).or_insert(0) += 1;
+        }
+        for (&id, widget) in &show.console {
+            // In QLC+, function sliders jump to the level that submasters leave them, but not always.
+            if matches!(&widget.kind, WidgetKind::Slider(_))
+                && widget.function().is_some()
+                && has_submaster(show, id)
+                && let Some(control) = trigger(widget).and_then(|trigger| trigger.control)
+            {
+                uses.remove(&(control.universe, control.channel));
+            }
+            // The reference does not let sliders follow before they are used.
+            if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
+                &widget.kind
+                && level.follows.is_some()
+                && let Some(control) = trigger(widget).and_then(|trigger| trigger.control)
+            {
+                uses.remove(&(control.universe, control.channel));
+            }
+        }
+        let is_slider = |widget: &&Widget| matches!(widget.kind, WidgetKind::Slider(_));
+        let faders = show.console.values().filter(is_slider).filter_map(trigger);
+        let faders = faders.filter_map(|trigger| trigger.control);
+        let controls = uses.into_iter().filter(|(_, count)| *count == 1);
+        Self {
+            controls: controls.map(|(control, _)| control).collect(),
+            faders: faders.map(|control| (control.universe, control.channel)).collect(),
+            moved: Vec::new(),
+            recorded: recorded.iter().peekable(),
+            theirs: Shown::new(),
+            ours: Shown::new(),
+        }
+    }
+
+    pub fn take(&mut self, ours: Vec<DeskLight>) {
+        self.ours.extend(ours.iter().map(shown));
+    }
+
+    /// A moved fader is where it is, whatever it was told before.
+    pub fn operated(&mut self, action: &DeskAction) {
+        if let DeskAction::Input { universe, channel, .. } = action
+            && self.faders.contains(&(*universe, *channel))
+        {
+            self.moved.push((*universe, channel & 0xffff));
+        }
+    }
+
+    pub fn compare(&mut self, tick: usize) -> Result<(), Error> {
+        while let Some((_, light)) = self.recorded.next_if(|(at, _)| *at <= tick as isize) {
+            self.theirs.extend([shown(light)]);
+        }
+        for fader in self.moved.drain(..) {
+            self.theirs.remove(&fader);
+        }
+        // QLC+ does not light the reset buttons of sliders before they are used.
+        let recorded = self.controls.iter().filter_map(|at| Some((at, self.theirs.get(at)?)));
+        for (control, theirs) in recorded {
+            let ours = self.ours.get(control);
+            if ours != Some(theirs) {
+                let error =
+                    format!("light {control:?} in tick {tick}: QLC+ {theirs:?}, QLCrs {ours:?}");
+                return Err(error.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn shown(light: &DeskLight) -> ((u16, u32), (u8, u8)) {
+    let DeskLight { universe, channel, signal } = light;
+    ((*universe, channel & 0xffff), (signal.value, signal.variant.unwrap_or(0)))
+}
+
+fn trigger(widget: &Widget) -> Option<&Trigger> {
+    match &widget.kind {
+        WidgetKind::Button(button) => Some(&button.trigger),
+        WidgetKind::Slider(slider) => Some(&slider.trigger),
+        WidgetKind::Frame(_) | WidgetKind::Label => None,
+    }
+}
+
+fn triggers(widget: &Widget) -> Vec<&Trigger> {
+    let mut triggers = Vec::from_iter(trigger(widget));
+    match &widget.kind {
+        WidgetKind::Frame(frame) => {
+            triggers.push(&frame.enable);
+            if let Some(pages) = &frame.pages {
+                triggers.extend([&pages.next, &pages.previous]);
+                triggers.extend(pages.pages.iter().map(|page| &page.open));
+            }
+        }
+        WidgetKind::Slider(slider) => match &slider.drives {
+            SliderDrives::Level(level) => triggers.extend(&level.follows),
+            SliderDrives::Function { flash, .. } => triggers.extend(flash),
+            SliderDrives::Submaster { .. } => {}
+        },
+        WidgetKind::Button(_) | WidgetKind::Label => {}
+    }
+    triggers
+}
+
+/// SplitMix64.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut random = self.0;
+        random = (random ^ random >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        random = (random ^ random >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        random ^= random >> 31;
+        (random % limit as u64) as usize
+    }
+}

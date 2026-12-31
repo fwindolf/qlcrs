@@ -1,0 +1,1045 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::playback::{Playback, RunEvent};
+use crate::{
+    Button, ButtonAction, ClickAndGo, Colour, Console, Control, FixtureId, Frame, FunctionId,
+    Level, LiveAction, Signal, Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
+};
+
+/// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
+/// edit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeskAction {
+    /// Presses a button, or the flash button of a slider.
+    Press(WidgetId),
+    Release(WidgetId),
+    /// Moves a slider.
+    Move(WidgetId, u8),
+    /// Picks a colour, 0xRRGGBB, for a slider with a colour picker.
+    Pick(WidgetId, u32),
+    /// Lets a slider follow its channels again.
+    LetGo(WidgetId),
+    /// Turns a frame and everything in it on or off.
+    Enable(WidgetId, bool),
+    /// Opens a page of a frame.
+    Turn(WidgetId, u16),
+    /// A button or fader of a controller was used.
+    Input {
+        universe: u16,
+        channel: u32,
+        value: u8,
+    },
+    /// In the notation of [`Trigger::key`].
+    Key {
+        key: String,
+        down: bool,
+    },
+}
+
+/// What a widget shows right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WidgetState {
+    Frame {
+        enabled: bool,
+        page: u16,
+    },
+    Button(ButtonState),
+    Slider {
+        value: u8,
+        /// It was moved, so it no longer follows its channels.
+        holds: bool,
+        /// The colour that was picked, 0xRRGGBB.
+        colour: Option<u32>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ButtonState {
+    #[default]
+    Off,
+    On,
+    /// Its function runs, but something else started it.
+    Elsewhere,
+}
+
+/// The state of every widget that has one.
+pub type DeskState = BTreeMap<WidgetId, WidgetState>;
+
+/// How a button of a controller has to be lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeskLight {
+    pub universe: u16,
+    pub channel: u32,
+    pub signal: Signal,
+}
+
+/// A fader of a controller that is this close to a slider catches it.
+const CATCH_DISTANCE: i16 = 4;
+
+/// The console with what is needed in every tick already looked up.
+#[derive(Debug, Default)]
+pub(crate) struct Layout {
+    pub console: Console,
+    /// The buttons and sliders of each function.
+    by_function: BTreeMap<FunctionId, Vec<WidgetId>>,
+    /// Sliders that follow their channels.
+    followers: Vec<WidgetId>,
+    blackouts: Vec<WidgetId>,
+}
+
+impl Layout {
+    pub fn new(console: &Console) -> Self {
+        let mut layout = Self { console: console.clone(), ..Self::default() };
+        for (&id, widget) in console {
+            if let Some(function) = widget.function() {
+                layout.by_function.entry(function).or_default().push(id);
+            }
+            if level_of(console, id).is_some_and(|level| level.follows.is_some()) {
+                layout.followers.push(id);
+            }
+            if let WidgetKind::Button(Button { action: ButtonAction::Blackout, .. }) = widget.kind {
+                layout.blackouts.push(id);
+            }
+        }
+        layout
+    }
+
+    fn toggles(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
+        self.users(function, |kind| {
+            matches!(kind, WidgetKind::Button(button)
+                if matches!(button.action, ButtonAction::Toggle { .. }))
+        })
+    }
+
+    fn sliders(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
+        self.users(function, |kind| matches!(kind, WidgetKind::Slider(_)))
+    }
+
+    fn users(
+        &self,
+        function: FunctionId,
+        is_wanted: fn(&WidgetKind) -> bool,
+    ) -> impl Iterator<Item = WidgetId> {
+        let widgets = self.by_function.get(&function).into_iter().flatten().copied();
+        widgets.filter(move |id| is_wanted(&self.console[id].kind))
+    }
+}
+
+/// The console in use. It works without a window, so controllers do too.
+#[derive(Debug, Default)]
+pub(crate) struct Desk {
+    state: DeskState,
+    /// By frame: the values of the submasters in it.
+    submasters: BTreeMap<WidgetId, BTreeMap<WidgetId, u8>>,
+    /// By frame: what the submasters around it made of its level when it was last on.
+    reached: BTreeMap<WidgetId, f64>,
+    /// Function sliders that were moved since the last tick.
+    moved: BTreeSet<WidgetId>,
+    /// The level of its function that a slider has taken note of.
+    seen: BTreeMap<WidgetId, f64>,
+    /// Where sliders were before they were flashed.
+    before_flash: BTreeMap<WidgetId, u8>,
+    /// What the fader of the controller sent last.
+    last_input: BTreeMap<WidgetId, u8>,
+    /// The values of the channels that a slider follows.
+    followed: BTreeMap<WidgetId, u8>,
+    /// What the controllers show. A widget can have several controls, which are counted.
+    lights: BTreeMap<(WidgetId, usize), DeskLight>,
+    /// The widgets whose lights may have to change.
+    stale: BTreeSet<WidgetId>,
+    /// The widgets that show something else than at the last [`Self::take_changes`].
+    changed: BTreeSet<WidgetId>,
+}
+
+impl Desk {
+    pub fn state(&self) -> &DeskState {
+        &self.state
+    }
+
+    pub fn act(&mut self, console: &Console, playback: &mut Playback, action: DeskAction) {
+        match action {
+            DeskAction::Input { universe, channel, value } => {
+                self.input(console, playback, (universe, channel), value);
+            }
+            DeskAction::Key { key, down } => self.key(console, playback, &key, down),
+            DeskAction::Enable(id, enabled) => {
+                if self.is_reachable(console, id) {
+                    self.enable(console, playback, id, enabled);
+                }
+            }
+            DeskAction::Turn(id, page) => {
+                if self.is_reachable(console, id) {
+                    self.turn(console, id, page);
+                }
+            }
+            // Whatever was held has to end, also when its frame was turned off in the meantime.
+            DeskAction::Release(id) => self.release(console, playback, id),
+            DeskAction::Press(id)
+            | DeskAction::Move(id, _)
+            | DeskAction::Pick(id, _)
+            | DeskAction::LetGo(id)
+                if !self.is_usable(console, id) => {}
+            DeskAction::Press(id) => self.press(console, playback, id),
+            DeskAction::Move(id, value) => self.slide(console, playback, id, value),
+            DeskAction::Pick(id, colour) => {
+                if let Some(Level { low, high, .. }) = level_of(console, id) {
+                    if let Some(&WidgetState::Slider { value, holds, .. }) = self.state.get(&id) {
+                        self.set(id, WidgetState::Slider { value, holds, colour: Some(colour) });
+                    }
+                    // Halfway is the colour itself. Above it gets lighter, and below darker.
+                    self.slide(console, playback, id, scale(128, *low, *high));
+                }
+            }
+            DeskAction::LetGo(id) => self.let_go(playback, id),
+        }
+    }
+
+    /// Hands the levels of moved sliders on, so that they count in this tick.
+    pub fn before_tick(&mut self, console: &Console, playback: &mut Playback) {
+        for id in self.moved.clone() {
+            if self.value(id) > 0 {
+                self.pass_level_on(console, playback, id);
+            }
+        }
+    }
+
+    pub fn after_tick(&mut self, layout: &Layout, playback: &mut Playback) {
+        let console = &layout.console;
+        for event in playback.take_run_events() {
+            match event {
+                RunEvent::Started(function) => {
+                    for id in layout.toggles(function) {
+                        if self.button(id) == ButtonState::Off {
+                            self.set_button(id, ButtonState::Elsewhere);
+                        }
+                        self.starting(console, playback, id, function, 1.0);
+                    }
+                }
+                RunEvent::Ended(function) => {
+                    for id in layout.toggles(function) {
+                        self.set_button(id, ButtonState::Off);
+                    }
+                    for id in layout.sliders(function) {
+                        if !self.moved.contains(&id) {
+                            self.set_value(id, 0);
+                            self.seen.remove(&id);
+                        }
+                    }
+                }
+            }
+        }
+        // Like in QLC+, sliders start and stop functions with the next tick.
+        for id in std::mem::take(&mut self.moved) {
+            let Some(function) = console.get(&id).and_then(Widget::function) else { continue };
+            let value = self.value(id);
+            if value > 0 {
+                if !playback.is_running(function) {
+                    self.pass_level_on(console, playback, id);
+                    playback.act(LiveAction::Start(function));
+                }
+                self.starting(console, playback, id, function, f64::from(value) / 255.0);
+            } else if playback.is_running(function) {
+                playback.act(LiveAction::Stop(function));
+            }
+        }
+        if !layout.by_function.is_empty() {
+            for function in playback.active() {
+                let Some(level) = playback.level(function) else { continue };
+                for id in layout.sliders(function) {
+                    if self.seen.insert(id, level) != Some(level) {
+                        self.set_value(id, (level * 255.0).round() as u8);
+                    }
+                }
+            }
+        }
+        self.follow(layout, playback);
+        for &id in &layout.blackouts {
+            let on = playback.is_blackout();
+            self.set_button(id, if on { ButtonState::On } else { ButtonState::Off });
+        }
+    }
+
+    /// Adapts to an edited console, or to a new one.
+    pub fn change(&mut self, old: &Console, new: &Console, playback: &mut Playback) {
+        let is_same = |id: &WidgetId| match (old.get(id), new.get(id)) {
+            (Some(old), Some(new)) => {
+                std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
+            }
+            _ => false,
+        };
+        let had = |id: &WidgetId| self.submaster_level(old, *id);
+        let levels: BTreeMap<_, _> = old.keys().map(|id| (*id, had(id))).collect();
+        self.let_go_of_changed(old, new, playback);
+        self.state.retain(|id, _| is_same(id));
+        self.submasters.clear();
+        self.reached.retain(|id, _| is_same(id));
+        self.moved.retain(is_same);
+        self.seen.retain(|id, _| is_same(id));
+        self.before_flash.retain(|id, _| is_same(id));
+        self.last_input.retain(|id, _| is_same(id));
+        self.followed.retain(|id, _| is_same(id));
+        self.lights.retain(|(id, _), _| is_same(id));
+        self.changed.retain(|id| new.contains_key(id));
+        for (&id, widget) in new {
+            let state = match &widget.kind {
+                WidgetKind::Label => continue,
+                WidgetKind::Button(button) => {
+                    let had = old.get(&id).and_then(|old| match &old.kind {
+                        WidgetKind::Button(button) => Some(&button.action),
+                        _ => None,
+                    });
+                    WidgetState::Button(match (had, &button.action) {
+                        (Some(old), new) if old.does_same(new) => self.button(id),
+                        (_, ButtonAction::Toggle { function: Some(function), .. })
+                            if playback.is_running(*function) =>
+                        {
+                            ButtonState::Elsewhere
+                        }
+                        _ => ButtonState::Off,
+                    })
+                }
+                WidgetKind::Frame(frame) => {
+                    let last = frame.pages.as_ref().map_or(0, |p| p.pages.len().saturating_sub(1));
+                    match self.state.get(&id) {
+                        Some(&WidgetState::Frame { enabled, page }) => {
+                            WidgetState::Frame { enabled, page: page.min(last as u16) }
+                        }
+                        _ => WidgetState::Frame {
+                            enabled: frame.enabled
+                                && frames_above(new, id).all(|(_, frame)| frame.enabled),
+                            page: frame.pages.as_ref().map_or(0, |pages| pages.first),
+                        },
+                    }
+                }
+                WidgetKind::Slider(slider) => {
+                    let (low, high, first) = match &slider.drives {
+                        SliderDrives::Level(level) => (level.low, level.high, level.value),
+                        SliderDrives::Function { .. } => (0, 255, 0),
+                        SliderDrives::Submaster { value } => (0, 255, *value),
+                    };
+                    match self.state.get(&id) {
+                        Some(&WidgetState::Slider { value, holds, colour }) => {
+                            WidgetState::Slider { value: value.clamp(low, high), holds, colour }
+                        }
+                        _ => WidgetState::Slider { value: first, holds: false, colour: None },
+                    }
+                }
+            };
+            self.set(id, state);
+        }
+        // Their controls or places may be others now.
+        self.stale.extend(new.keys());
+        for (&id, widget) in new {
+            let Some(parent) = widget.parent else { continue };
+            if let WidgetKind::Slider(Slider { drives: SliderDrives::Submaster { .. }, .. }) =
+                widget.kind
+            {
+                let value = self.value(id);
+                self.submasters.entry(parent).or_default().insert(id, value);
+            }
+        }
+        self.reach(new, new.keys().copied().collect());
+        for id in old.keys().filter(|id| !new.contains_key(id)) {
+            playback.release_slider(*id);
+        }
+        // Of several sliders with the same channel, the one that is drawn last wins, like in QLC+.
+        let mut widgets = Vec::from_iter(new);
+        widgets.sort_by_key(|(_, widget)| widget.layer);
+        for (&id, _) in widgets {
+            let Some(level) = level_of(new, id) else { continue };
+            let is_new = level_of(old, id) != Some(level);
+            if is_new {
+                playback.release_slider(id);
+            }
+            let holds = matches!(self.state[&id], WidgetState::Slider { holds: true, .. });
+            if is_new && (level.follows.is_none() || holds) {
+                self.write(new, playback, id);
+            }
+        }
+        for (id, before) in levels {
+            if new.contains_key(&id) && self.submaster_level(new, id) != before {
+                self.dim_widget(new, playback, id);
+            }
+        }
+    }
+
+    /// Ends what is held with buttons and sliders that are gone or do something else now.
+    fn let_go_of_changed(&mut self, old: &Console, new: &Console, playback: &mut Playback) {
+        for (&id, widget) in old {
+            let Some(function) = widget.function() else { continue };
+            if let WidgetKind::Button(Button { action, .. }) = &widget.kind {
+                let still_same = new.get(&id).is_some_and(|new| {
+                    matches!(&new.kind, WidgetKind::Button(new) if new.action.does_same(action))
+                });
+                if !still_same {
+                    self.release(old, playback, id);
+                }
+            }
+            let still_slides = new.get(&id).is_some_and(|new| {
+                matches!(new.kind, WidgetKind::Slider(_)) && new.function() == Some(function)
+            });
+            if !still_slides && let Some(value) = self.before_flash.remove(&id) {
+                playback.act(if value == 0 {
+                    LiveAction::Stop(function)
+                } else {
+                    let level = f64::from(value) / 255.0 * self.submaster_level(old, id);
+                    LiveAction::Level(function, level)
+                });
+            }
+        }
+    }
+
+    /// The widgets that show something else than at the last call.
+    pub fn take_changes(&mut self) -> DeskState {
+        let changed = std::mem::take(&mut self.changed);
+        changed.into_iter().filter_map(|id| Some((id, *self.state.get(&id)?))).collect()
+    }
+
+    /// The lights that have changed since the last call.
+    pub fn take_lights(&mut self, console: &Console) -> Vec<DeskLight> {
+        let mut changed = Vec::new();
+        for id in std::mem::take(&mut self.stale) {
+            let lights = self.lights_of(console, id);
+            self.lights.retain(|(other, part), _| {
+                *other != id || lights.iter().any(|(wanted, _)| wanted == part)
+            });
+            for (part, light) in lights {
+                if self.lights.insert((id, part), light) != Some(light) {
+                    changed.push(light);
+                }
+            }
+        }
+        changed
+    }
+
+    /// Sends all lights of the universe again, for example because its controller is a new one.
+    pub fn forget_lights(&mut self, universe: u16) {
+        let forgotten = self.lights.extract_if(.., |_, light| light.universe == universe);
+        self.stale.extend(forgotten.map(|((id, _), _)| id));
+    }
+
+    /// The lights that belong to a widget, which are none as long as it cannot be used.
+    fn lights_of(&self, console: &Console, id: WidgetId) -> Vec<(usize, DeskLight)> {
+        let (Some(widget), Some(&state)) = (console.get(&id), self.state.get(&id)) else {
+            return Vec::new();
+        };
+        let light = |part, trigger: &Trigger, signal: &dyn Fn(&Control) -> Signal| {
+            let control = trigger.control.as_ref()?;
+            let Control { universe, channel, .. } = *control;
+            let Signal { value, variant } = signal(control);
+            let signal = Signal { value, variant: variant.or(control.feedback.on.variant) };
+            Some((part, DeskLight { universe, channel, signal }))
+        };
+        // QLC+ only has different variants for the states of buttons.
+        let on_off = |on: bool| {
+            move |Control { feedback, .. }: &Control| Signal {
+                value: if on { feedback.on.value } else { feedback.off.value },
+                variant: feedback.on.variant,
+            }
+        };
+        let is_usable = match widget.kind {
+            WidgetKind::Frame(_) => self.is_reachable(console, id),
+            _ => self.is_usable(console, id),
+        };
+        let lights = match (&widget.kind, state) {
+            _ if !is_usable => vec![],
+            (WidgetKind::Frame(frame), WidgetState::Frame { enabled, page }) => {
+                let pages = frame.pages.iter().flat_map(|pages| &pages.pages);
+                let pages = pages.enumerate().map(|(number, shortcut)| {
+                    light(1 + number, &shortcut.open, &on_off(number == usize::from(page)))
+                });
+                std::iter::once(light(0, &frame.enable, &on_off(enabled))).chain(pages).collect()
+            }
+            (WidgetKind::Button(button), WidgetState::Button(state)) => {
+                vec![light(0, &button.trigger, &|Control { feedback, .. }| match state {
+                    ButtonState::Off => feedback.off,
+                    ButtonState::On => feedback.on,
+                    ButtonState::Elsewhere => feedback.elsewhere,
+                })]
+            }
+            (WidgetKind::Slider(slider), WidgetState::Slider { value: position, holds, .. }) => {
+                let (low, high) = range(slider);
+                let part = u32::from(position - low) * 255;
+                let part = part.checked_div(u32::from(high - low)).unwrap_or(0) as u8;
+                let value = if slider.inverted { 255 - part } else { part };
+                let own = light(0, &slider.trigger, &|_| Signal { value, variant: None });
+                let reset = match &slider.drives {
+                    SliderDrives::Level(level) => level.follows.as_ref(),
+                    _ => None,
+                };
+                vec![own, reset.and_then(|reset| light(1, reset, &on_off(holds)))]
+            }
+            _ => vec![],
+        };
+        lights.into_iter().flatten().collect()
+    }
+
+    /// Whether every frame around the widget is on its page.
+    fn is_reachable(&self, console: &Console, id: WidgetId) -> bool {
+        let mut inner = id;
+        frames_above(console, id).all(|(outer, frame)| {
+            let page = console[&inner].page;
+            inner = outer;
+            frame.pages.is_none()
+                || matches!(self.state.get(&outer), Some(WidgetState::Frame { page: open, .. }) if *open == page)
+        })
+    }
+
+    fn is_usable(&self, console: &Console, id: WidgetId) -> bool {
+        self.is_reachable(console, id) && self.is_enabled(console, id)
+    }
+
+    fn is_enabled(&self, console: &Console, id: WidgetId) -> bool {
+        let parent = console.get(&id).and_then(|widget| widget.parent);
+        !parent.is_some_and(|parent| {
+            matches!(self.state.get(&parent), Some(WidgetState::Frame { enabled: false, .. }))
+        })
+    }
+
+    fn button(&self, id: WidgetId) -> ButtonState {
+        match self.state.get(&id) {
+            Some(WidgetState::Button(state)) => *state,
+            _ => ButtonState::Off,
+        }
+    }
+
+    fn set(&mut self, id: WidgetId, state: WidgetState) {
+        if self.state.insert(id, state) != Some(state) {
+            self.stale.insert(id);
+            self.changed.insert(id);
+        }
+    }
+
+    fn set_button(&mut self, id: WidgetId, state: ButtonState) {
+        self.set(id, WidgetState::Button(state));
+    }
+
+    fn value(&self, id: WidgetId) -> u8 {
+        match self.state.get(&id) {
+            Some(WidgetState::Slider { value, .. }) => *value,
+            _ => 0,
+        }
+    }
+
+    fn set_value(&mut self, id: WidgetId, new: u8) {
+        if let Some(&WidgetState::Slider { holds, colour, .. }) = self.state.get(&id) {
+            self.set(id, WidgetState::Slider { value: new, holds, colour });
+        }
+    }
+
+    /// What the submasters make of the level of a widget.
+    fn submaster_level(&self, console: &Console, id: WidgetId) -> f64 {
+        let Some(frame) = console.get(&id).and_then(|widget| widget.parent) else { return 1.0 };
+        let values = self.submasters.get(&frame).into_iter().flat_map(BTreeMap::values);
+        let level: f64 = values.map(|&value| f64::from(value) / 255.0).product();
+        level * self.reached.get(&frame).unwrap_or(&1.0)
+    }
+
+    /// Passes the submasters on to these frames. Like in QLC+, a frame that is off keeps its level.
+    fn reach(&mut self, console: &Console, mut widgets: Vec<WidgetId>) {
+        let is_on = |id: &WidgetId| {
+            matches!(self.state.get(id), Some(WidgetState::Frame { enabled: true, .. }))
+        };
+        widgets.retain(is_on);
+        widgets.sort_by_cached_key(|&id| frames_above(console, id).count());
+        for id in widgets {
+            self.reached.insert(id, self.submaster_level(console, id));
+        }
+    }
+
+    fn press(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        let button = match console.get(&id).map(|widget| &widget.kind) {
+            Some(WidgetKind::Button(button)) => button,
+            Some(WidgetKind::Slider(Slider {
+                drives: SliderDrives::Function { flash: Some(_), .. },
+                ..
+            })) => {
+                if !self.before_flash.contains_key(&id) {
+                    self.before_flash.insert(id, self.value(id));
+                    self.slide(console, playback, id, 255);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let state = self.button(id);
+        match button.action {
+            ButtonAction::Toggle { function: Some(function), .. } => {
+                // In a solo frame, a button takes over the function from a chaser or collection,
+                // so that everything else stops.
+                let takes_over =
+                    solo_above(console, id).is_some() && playback.is_started_by_function(function);
+                if state == ButtonState::On && !takes_over {
+                    return playback.act(LiveAction::Stop(function));
+                }
+                self.pass_level_on(console, playback, id);
+                playback.act(LiveAction::Start(function));
+                self.set_button(id, ButtonState::On);
+                self.starting(console, playback, id, function, 1.0);
+            }
+            ButtonAction::Flash { function: Some(function), force, on_top, .. }
+                if state == ButtonState::Off =>
+            {
+                playback.flash(function, force, on_top);
+                for id in buttons_of(console, function) {
+                    self.set_button(id, ButtonState::On);
+                }
+                self.pass_level_on(console, playback, id);
+            }
+            ButtonAction::Toggle { .. } | ButtonAction::Flash { .. } => {}
+            ButtonAction::Blackout => {
+                playback.act(LiveAction::Blackout(!playback.is_blackout()));
+            }
+            ButtonAction::StopAll { fade_out } => {
+                playback.act(LiveAction::StopAll { fade_out });
+            }
+        }
+    }
+
+    fn release(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        if let Some(value) = self.before_flash.remove(&id) {
+            return self.slide(console, playback, id, value);
+        }
+        if let Some(WidgetKind::Button(button)) = console.get(&id).map(|widget| &widget.kind)
+            && let ButtonAction::Flash { function: Some(function), .. } = button.action
+            && self.button(id) == ButtonState::On
+        {
+            playback.end_flash(function);
+            for id in buttons_of(console, function) {
+                let WidgetKind::Button(button) = &console[&id].kind else { continue };
+                let is_toggle = matches!(button.action, ButtonAction::Toggle { .. });
+                if !(is_toggle && playback.is_running(function)) {
+                    self.set_button(id, ButtonState::Off);
+                }
+            }
+        }
+    }
+
+    fn slide(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, new: u8) {
+        let Some(widget) = console.get(&id) else { return };
+        let WidgetKind::Slider(slider) = &widget.kind else { return };
+        let (low, high) = range(slider);
+        let new = new.clamp(low, high);
+        self.set_value(id, new);
+        match &slider.drives {
+            SliderDrives::Level(level) => {
+                if let Some(&WidgetState::Slider { value, colour, .. }) = self.state.get(&id) {
+                    let holds = level.follows.is_some();
+                    self.set(id, WidgetState::Slider { value, holds, colour });
+                }
+                self.write(console, playback, id);
+            }
+            SliderDrives::Function { .. } => {
+                self.moved.insert(id);
+            }
+            SliderDrives::Submaster { .. } => {
+                if let Some(frame) = widget.parent {
+                    self.submasters.entry(frame).or_default().insert(id, new);
+                    self.dim(console, playback, frame);
+                }
+            }
+        }
+    }
+
+    /// Applies the submasters to everything in the frame.
+    fn dim(&mut self, console: &Console, playback: &mut Playback, frame: WidgetId) {
+        let inside = below(console, frame);
+        self.reach(console, inside.clone());
+        for id in inside {
+            if self.is_enabled(console, id) {
+                self.dim_widget(console, playback, id);
+            }
+        }
+    }
+
+    fn dim_widget(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        match &console[&id].kind {
+            WidgetKind::Button(_) if self.button(id) == ButtonState::On => {
+                self.pass_level_on(console, playback, id);
+            }
+            WidgetKind::Slider(slider) => match slider.drives {
+                SliderDrives::Level(_) => {
+                    playback.dim_slider(id, self.submaster_level(console, id));
+                }
+                SliderDrives::Function { function: Some(function), .. }
+                    if self.value(id) > 0 && playback.is_running(function) =>
+                {
+                    self.pass_level_on(console, playback, id);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Sets the function of a button or slider to the level that the widget gives it.
+    fn pass_level_on(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        let widget = &console[&id];
+        let Some(function) = widget.function() else { return };
+        let submaster = self.submaster_level(console, id);
+        match &widget.kind {
+            WidgetKind::Button(button) => match button.action {
+                ButtonAction::Toggle { level, .. } => {
+                    let level = f64::from(level.unwrap_or(100)) / 100.0 * submaster;
+                    playback.act(LiveAction::Level(function, level));
+                }
+                ButtonAction::Flash { level, .. } => {
+                    let level = f64::from(level.unwrap_or(100)) / 100.0 * submaster;
+                    playback.dim_flash(function, level);
+                }
+                _ => {}
+            },
+            _ => {
+                let level = f64::from(self.value(id)) / 255.0 * submaster;
+                playback.act(LiveAction::Level(function, level));
+                self.seen.insert(id, level);
+            }
+        }
+    }
+
+    /// A widget starts a function, so a solo frame around it stops the others.
+    fn starting(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        starter: WidgetId,
+        function: FunctionId,
+        level: f64,
+    ) {
+        let Some((frame, mixing)) = solo_above(console, starter) else { return };
+        let rest = if mixing { ((1.0 - level) * 255.0) as u8 } else { 0 };
+        for id in below(console, frame).into_iter().filter(|id| *id != starter) {
+            let widget = &console[&id];
+            let Some(other) = widget.function().filter(|other| *other != function) else {
+                continue;
+            };
+            match &widget.kind {
+                WidgetKind::Button(Button { action: ButtonAction::Toggle { .. }, .. }) => {
+                    if self.button(id) == ButtonState::On {
+                        playback.act(LiveAction::Stop(other));
+                    }
+                }
+                WidgetKind::Slider(_) if self.value(id) > rest => {
+                    self.set_value(id, rest);
+                    self.moved.remove(&id);
+                    if playback.is_running(other) {
+                        self.pass_level_on(console, playback, id);
+                        if rest == 0 {
+                            playback.act(LiveAction::Stop(other));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Brings the channels of a level slider to its value.
+    fn write(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        let Some(level) = level_of(console, id) else { return };
+        let Some(&WidgetState::Slider { value: position, holds, colour }) = self.state.get(&id)
+        else {
+            return;
+        };
+        let mixed = mix(level, position, colour);
+        let values = level.channels.iter().map(|&(fixture, channel)| {
+            let colour = playback.colour(fixture, channel);
+            let value = mixed.iter().find(|(part, _)| Some(*part) == colour);
+            ((fixture, channel), value.map_or(position, |(_, value)| *value))
+        });
+        let values: Vec<((FixtureId, u16), u8)> = values.collect();
+        let submaster = self.submaster_level(console, id);
+        playback.hold_slider(id, &values, holds, submaster);
+    }
+
+    fn let_go(&mut self, playback: &mut Playback, id: WidgetId) {
+        if let Some(&WidgetState::Slider { value, holds: true, colour }) = self.state.get(&id) {
+            let value = self.followed.get(&id).copied().unwrap_or(value);
+            self.set(id, WidgetState::Slider { value, holds: false, colour });
+            playback.release_slider(id);
+        }
+    }
+
+    fn follow(&mut self, layout: &Layout, playback: &Playback) {
+        for &id in &layout.followers {
+            let Some(level) = level_of(&layout.console, id) else { continue };
+            let mut values =
+                level.channels.iter().filter_map(|&(id, channel)| playback.below(id, channel));
+            // One slider cannot show different values.
+            let Some(first) = values.next().filter(|first| values.all(|other| other == *first))
+            else {
+                continue;
+            };
+            let first = first.clamp(level.low, level.high);
+            self.followed.insert(id, first);
+            if matches!(self.state.get(&id), Some(WidgetState::Slider { holds: false, .. })) {
+                self.set_value(id, first);
+            }
+        }
+    }
+
+    fn enable(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, on: bool) {
+        for id in std::iter::once(id).chain(below(console, id)) {
+            if let Some(&WidgetState::Frame { page, .. }) = self.state.get(&id) {
+                self.set(id, WidgetState::Frame { enabled: on, page });
+            }
+            self.stale.insert(id);
+        }
+        if on {
+            // The submasters may have moved in the meantime.
+            self.reach(console, vec![id]);
+            self.dim(console, playback, id);
+        }
+    }
+
+    fn turn(&mut self, console: &Console, id: WidgetId, new: u16) {
+        let pages = console.get(&id).and_then(Widget::frame).and_then(|frame| frame.pages.as_ref());
+        let exists = pages.is_some_and(|pages| usize::from(new) < pages.pages.len());
+        if let Some(&WidgetState::Frame { enabled, .. }) = self.state.get(&id).filter(|_| exists) {
+            self.set(id, WidgetState::Frame { enabled, page: new });
+            self.stale.extend(below(console, id));
+        }
+    }
+
+    /// Goes to the next or the previous page.
+    fn leaf(&mut self, console: &Console, id: WidgetId, forward: bool) {
+        let Some(pages) = console[&id].frame().and_then(|frame| frame.pages.as_ref()) else {
+            return;
+        };
+        let Some(&WidgetState::Frame { page, .. }) = self.state.get(&id) else { return };
+        let last = pages.pages.len().saturating_sub(1) as u16;
+        let new = match (forward, pages.wrap) {
+            (true, true) if page >= last => 0,
+            (true, _) => (page + 1).min(last),
+            (false, true) if page == 0 => last,
+            (false, _) => page.saturating_sub(1),
+        };
+        self.turn(console, id, new);
+    }
+
+    fn operate_frame(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        frame: &Frame,
+        is_used: &dyn Fn(&Trigger) -> bool,
+    ) {
+        if is_used(&frame.enable) {
+            let is_on =
+                matches!(self.state.get(&id), Some(WidgetState::Frame { enabled: true, .. }));
+            return self.enable(console, playback, id, !is_on);
+        }
+        let Some(pages) = &frame.pages else { return };
+        if is_used(&pages.previous) {
+            self.leaf(console, id, false);
+        } else if is_used(&pages.next) {
+            self.leaf(console, id, true);
+        } else if let Some(page) = pages.pages.iter().position(|page| is_used(&page.open)) {
+            self.turn(console, id, page as u16);
+        }
+    }
+
+    /// The widgets that react to a control or key right now. One that only appears because of it,
+    /// on another page, does not.
+    fn listeners<'a>(
+        &self,
+        console: &'a Console,
+        is_used: &dyn Fn(&Trigger) -> bool,
+    ) -> Vec<(WidgetId, &'a WidgetKind)> {
+        let hears = |id: WidgetId, kind: &WidgetKind| match kind {
+            WidgetKind::Label => false,
+            WidgetKind::Frame(_) => self.is_reachable(console, id),
+            WidgetKind::Button(button) => is_used(&button.trigger) && self.is_usable(console, id),
+            WidgetKind::Slider(slider) => {
+                let extra = match &slider.drives {
+                    SliderDrives::Level(level) => level.follows.as_ref(),
+                    SliderDrives::Function { flash, .. } => flash.as_ref(),
+                    SliderDrives::Submaster { .. } => None,
+                };
+                (is_used(&slider.trigger) || extra.is_some_and(is_used))
+                    && self.is_usable(console, id)
+            }
+        };
+        let widgets = console.iter().filter(|(id, widget)| hears(**id, &widget.kind));
+        let mut widgets = Vec::from_iter(widgets);
+        // The last one decides about what they share, like in QLC+.
+        widgets.sort_by_key(|(_, widget)| widget.layer);
+        widgets.into_iter().map(|(&id, widget)| (id, &widget.kind)).collect()
+    }
+
+    fn input(&mut self, console: &Console, playback: &mut Playback, source: (u16, u32), value: u8) {
+        let is_used = |trigger: &Trigger| {
+            trigger.control.is_some_and(|control| (control.universe, control.channel) == source)
+        };
+        for (id, kind) in self.listeners(console, &is_used) {
+            match kind {
+                WidgetKind::Label => {}
+                WidgetKind::Frame(frame) => {
+                    if value > 0 {
+                        self.operate_frame(console, playback, id, frame, &is_used);
+                    }
+                }
+                WidgetKind::Button(_) if value > 0 => self.press(console, playback, id),
+                WidgetKind::Button(_) => {
+                    self.release(console, playback, id);
+                    // Some controllers change the light themselves when a button is released.
+                    self.lights.remove(&(id, 0));
+                    self.stale.insert(id);
+                }
+                WidgetKind::Slider(slider) if is_used(&slider.trigger) => {
+                    if slider.catch && !self.catches(id, value) {
+                        continue;
+                    }
+                    let (low, high) = range(slider);
+                    let part = if slider.inverted { 255 - value } else { value };
+                    self.slide(console, playback, id, scale(part, low, high));
+                    // The fader of the controller is there already.
+                    let mut lights = self.lights_of(console, id).into_iter();
+                    let own = lights.find(|(part, _)| *part == 0);
+                    self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+                }
+                WidgetKind::Slider(_) => self.operate_slider(console, playback, id, value > 0),
+            }
+        }
+    }
+
+    /// Its reset or flash button.
+    fn operate_slider(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        down: bool,
+    ) {
+        if level_of(console, id).is_some() {
+            if down {
+                self.let_go(playback, id);
+            }
+        } else if down {
+            self.press(console, playback, id);
+        } else {
+            self.release(console, playback, id);
+        }
+    }
+
+    /// Whether the fader of the controller has reached or passed the slider.
+    fn catches(&mut self, id: WidgetId, new: u8) -> bool {
+        let distance = |value: u8| i16::from(value) - i16::from(self.value(id));
+        let caught = self.last_input.get(&id).is_some_and(|&last| {
+            let (last, new) = (distance(last), distance(new));
+            !(last < -CATCH_DISTANCE && new < -CATCH_DISTANCE
+                || last > CATCH_DISTANCE && new > CATCH_DISTANCE)
+        });
+        self.last_input.insert(id, new);
+        caught
+    }
+
+    fn key(&mut self, console: &Console, playback: &mut Playback, key: &str, down: bool) {
+        let is_used = |trigger: &Trigger| trigger.key.as_deref() == Some(key);
+        for (id, kind) in self.listeners(console, &is_used) {
+            match kind {
+                WidgetKind::Label => {}
+                WidgetKind::Frame(frame) => {
+                    if down {
+                        self.operate_frame(console, playback, id, frame, &is_used);
+                    }
+                }
+                WidgetKind::Button(_) if down => self.press(console, playback, id),
+                WidgetKind::Button(_) => self.release(console, playback, id),
+                WidgetKind::Slider(_) => self.operate_slider(console, playback, id, down),
+            }
+        }
+    }
+}
+
+/// The frames that a widget is in, from the inside out.
+fn frames_above(console: &Console, id: WidgetId) -> impl Iterator<Item = (WidgetId, &Frame)> {
+    let above = move |id: WidgetId| {
+        let parent = console.get(&id)?.parent?;
+        Some((parent, console.get(&parent)?.frame()?))
+    };
+    std::iter::successors(above(id), move |(id, _)| above(*id))
+}
+
+/// Everything in a frame, including what is in frames in it.
+fn below(console: &Console, frame: WidgetId) -> Vec<WidgetId> {
+    let is_inside = |id: &WidgetId| frames_above(console, *id).any(|(above, _)| above == frame);
+    console.keys().copied().filter(is_inside).collect()
+}
+
+/// The nearest solo frame around a widget, and whether it mixes.
+fn solo_above(console: &Console, id: WidgetId) -> Option<(WidgetId, bool)> {
+    frames_above(console, id).find_map(|(id, frame)| Some((id, frame.solo?.mixing)))
+}
+
+fn level_of(console: &Console, id: WidgetId) -> Option<&Level> {
+    match &console.get(&id)?.kind {
+        WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => Some(level),
+        _ => None,
+    }
+}
+
+/// The buttons that toggle or flash a function.
+fn buttons_of(console: &Console, function: FunctionId) -> Vec<WidgetId> {
+    let is_button = |widget: &Widget| matches!(widget.kind, WidgetKind::Button(_));
+    let uses = |widget: &Widget| is_button(widget) && widget.function() == Some(function);
+    console.iter().filter(|(_, widget)| uses(widget)).map(|(&id, _)| id).collect()
+}
+
+fn range(slider: &Slider) -> (u8, u8) {
+    match &slider.drives {
+        SliderDrives::Level(level) => (level.low, level.high),
+        _ => (0, 255),
+    }
+}
+
+/// From the range of a controller to the range of a slider.
+fn scale(value: u8, low: u8, high: u8) -> u8 {
+    low + (u32::from(value) * u32::from(high - low) / 255) as u8
+}
+
+/// What a level slider gives the channels that mix its colour. Copied from QLC+.
+fn mix(level: &Level, value: u8, colour: Option<u32>) -> Vec<(Colour, u8)> {
+    let span = u32::from(level.high - level.low).max(1);
+    // 100 is the colour itself.
+    let lightness = u32::from(value - level.low) * 200 / span;
+    let [_, red, green, blue] = colour.unwrap_or(0).to_be_bytes();
+    let [red, green, blue] = lighter([red, green, blue], lightness);
+    match level.colour {
+        ClickAndGo::Rgb => {
+            vec![(Colour::Red, red), (Colour::Green, green), (Colour::Blue, blue)]
+        }
+        ClickAndGo::Cmy => {
+            let max = u32::from(red.max(green).max(blue));
+            let part =
+                |value: u8| ((max - u32::from(value)) * 255).checked_div(max).unwrap_or(0) as u8;
+            vec![
+                (Colour::Cyan, part(red)),
+                (Colour::Magenta, part(green)),
+                (Colour::Yellow, part(blue)),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Like `QColor::lighter`: past its brightest, the colour goes on towards white.
+fn lighter(colour: [u8; 3], percent: u32) -> [u8; 3] {
+    let parts = colour.map(|part| f64::from(part) / 255.0);
+    let max = parts.into_iter().fold(0.0, f64::max);
+    if max == 0.0 {
+        return colour;
+    }
+    let bright = max * f64::from(percent) / 100.0;
+    let white = (bright - 1.0).max(0.0);
+    let min = parts.into_iter().fold(1.0, f64::min);
+    let saturation = 1.0 - min / max;
+    let kept = if saturation > 0.0 { (saturation - white).max(0.0) / saturation } else { 0.0 };
+    parts.map(|part| {
+        let pale = 1.0 - (1.0 - part / max) * kept;
+        (pale * bright.min(1.0) * 255.0).round() as u8
+    })
+}

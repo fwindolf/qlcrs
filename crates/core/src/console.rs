@@ -20,6 +20,9 @@ pub struct Widget {
     /// The page of its frame on which it can be seen and used.
     #[serde(default)]
     pub page: u16,
+    /// Where widgets overlap, the one with the highest layer covers the others.
+    #[serde(default)]
+    pub layer: u32,
     pub caption: String,
     /// Relative to its frame.
     pub area: Area,
@@ -85,7 +88,8 @@ pub struct Feedback {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signal {
     pub value: u8,
-    /// Selects a kind of light, such as blinking. How depends on the device.
+    /// Selects a kind of light, such as blinking. How depends on the device. `None` is the one for
+    /// [`Feedback::on`].
     pub variant: Option<u8>,
 }
 
@@ -165,6 +169,18 @@ pub enum ButtonAction {
         /// In milliseconds.
         fade_out: u32,
     },
+}
+
+impl ButtonAction {
+    /// Whether it is the same kind of action for the same function.
+    pub(crate) fn does_same(&self, other: &Self) -> bool {
+        let function = |action: &Self| match action {
+            Self::Toggle { function, .. } | Self::Flash { function, .. } => *function,
+            _ => None,
+        };
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && function(self) == function(other)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +308,16 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     let has_children = || show.console.values().any(|other| other.parent == Some(id));
     if widget.frame().is_none() && has_children() {
         return Err(CommandError::NotAFrame(id));
+    }
+    if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) = &widget.kind
+        && !(level.low..=level.high).contains(&level.value)
+    {
+        return Err(CommandError::SliderOutOfRange(id));
+    }
+    if let Some(pages) = widget.frame().and_then(|frame| frame.pages.as_ref())
+        && usize::from(pages.first) >= pages.pages.len()
+    {
+        return Err(CommandError::UnknownPage { frame: id, page: pages.first });
     }
     if let Some(function) = widget.function().filter(|id| !show.functions.contains_key(id)) {
         return Err(CommandError::UnknownFunction(function));

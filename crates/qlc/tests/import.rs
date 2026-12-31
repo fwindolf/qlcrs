@@ -202,6 +202,8 @@ fn reports_everything_it_leaves_out() {
         },
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
+        Skipped::WidgetFunction { widget: "Button Gone".into(), id: FunctionId(999) },
+        Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
         unsupported("Function/Show", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
@@ -269,7 +271,7 @@ fn rejects_files_of_another_kind() {
 fn reads_frames_with_pages() {
     let show = read_project(SHOW, &library()).unwrap().show;
     // The outer frame has no ID, so it gets a new one.
-    let console = WidgetId(12);
+    let console = WidgetId(0);
     assert_eq!((show.console[&console].parent, show.console.len()), (None, 10));
     let songs = &show.console[&WidgetId(2)];
     assert_eq!((songs.parent, songs.caption.as_str()), (Some(console), "Songs"));
@@ -318,7 +320,7 @@ fn reads_buttons() {
     assert_eq!(button(4), expected);
     assert_eq!(button(6).action, ButtonAction::StopAll { fade_out: 2000 });
     // It has the ID of another button, and its function does not exist.
-    let gone = button(13);
+    let gone = button(1);
     assert_eq!(gone.icon.as_deref(), Some("gone.png"));
     let flash = ButtonAction::Flash { function: None, level: None, force: false, on_top: true };
     assert_eq!(gone.action, flash);
@@ -351,4 +353,56 @@ fn reads_sliders() {
     let warm = SliderDrives::Function { function: Some(FunctionId(3)), flash: Some(key("F")) };
     assert_eq!(slider(8).drives, warm);
     assert_eq!(slider(9).drives, SliderDrives::Submaster { value: 100 });
+}
+
+#[test]
+fn widgets_without_a_usable_id_get_a_free_one() {
+    let button = |id: &str| format!(r#"<Button {id}><WindowState/></Button>"#);
+    let buttons: Vec<_> =
+        ["ID=\"4294967294\"", "", "ID=\"0\"", "ID=\"4294967295\"", "ID=\"0\""].map(button).into();
+    let file = format!(
+        "<Workspace><VirtualConsole><Frame><WindowState/>{}</Frame></VirtualConsole></Workspace>",
+        buttons.concat()
+    );
+    let console = read_project(&file, &library()).unwrap().show.console;
+    let ids: Vec<u32> = console.keys().map(|id| id.0).collect();
+    assert_eq!(ids, [0, 1, 2, 3, 4, 4294967294]);
+}
+
+#[test]
+fn slider_limits_that_are_left_out_are_zero() {
+    let slider = |level: &str| {
+        format!(r#"<Slider><WindowState/><SliderMode>Level</SliderMode>{level}</Slider>"#)
+    };
+    let file = format!(
+        "<Workspace><VirtualConsole><Frame><WindowState/>{}{}</Frame></VirtualConsole></Workspace>",
+        slider(r#"<Level Value="7"/>"#),
+        slider("")
+    );
+    let console = read_project(&file, &library()).unwrap().show.console;
+    let limits = |id| match &console[&WidgetId(id)].kind {
+        WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
+            (level.low, level.high)
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((limits(1), limits(2)), ((0, 0), (0, 255)));
+}
+
+#[test]
+fn a_widget_listens_to_its_last_input() {
+    let file = r#"<Workspace><VirtualConsole><Frame><WindowState/><Button><WindowState/>
+        <Input Universe="0" Channel="1"/><Input Universe="0" Channel="2"/>
+        </Button></Frame></VirtualConsole></Workspace>"#;
+    let console = read_project(file, &library()).unwrap().show.console;
+    let WidgetKind::Button(button) = &console[&WidgetId(1)].kind else { panic!("no button") };
+    assert_eq!(button.trigger.control.unwrap().channel, 2);
+}
+
+#[test]
+fn reports_that_the_show_would_start_a_function() {
+    let file = r#"<Workspace><Engine Autostart="3"/></Workspace>"#;
+    let skipped = read_project(file, &library()).unwrap().skipped;
+    let expected = Skipped::Unsupported { what: "Engine/Autostart".into(), count: 1 };
+    assert_eq!(skipped, [expected]);
 }

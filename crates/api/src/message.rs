@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use qlcrs_core::{Command, LiveAction, LiveState, Show};
+use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show};
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -30,6 +30,8 @@ pub enum Request {
     Undo,
     Redo,
     Act(LiveAction),
+    /// Uses the virtual console.
+    Operate(DeskAction),
     /// The edits that can be undone, oldest first.
     Revisions,
     /// Restarts the adapter for one kind of device.
@@ -76,6 +78,8 @@ pub enum Event {
     Changed(Change),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
+    /// The widgets of the console that show something else now.
+    Desk(DeskState),
     Devices(Devices),
     /// A fader or button of a controller was used.
     Input {
@@ -96,6 +100,7 @@ pub struct Snapshot {
     pub number: u64,
     pub history: HistoryState,
     pub live: LiveState,
+    pub desk: DeskState,
     pub devices: Devices,
 }
 

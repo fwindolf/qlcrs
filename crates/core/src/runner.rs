@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
-use crate::playback::{FaderChange, Plan};
+use crate::playback::{FaderChange, Plan, RunEvent};
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, ScriptEngine, Sequence, Speed,
     SpeedSource, Tempo, Timing, Values,
@@ -28,6 +28,7 @@ pub(crate) struct Runner {
     beats: BeatClock,
     random: u64,
     changes: Vec<FaderChange>,
+    events: Vec<RunEvent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +52,8 @@ struct Run {
     /// The level of the chaser that runs this scene.
     parent_level: Option<f64>,
     keep_levels: bool,
+    /// For a function without a fade-out of its own that is stopped together with all others.
+    least_fade_out: u32,
 }
 
 /// Speeds imposed by the function that started this one.
@@ -120,10 +123,34 @@ impl Runner {
         self.stop_from(id, Source::User, false);
     }
 
-    pub fn stop_all(&mut self) {
+    /// Functions without a fade-out of their own get the given one.
+    pub fn stop_all(&mut self, fade_out_ms: u32) {
         for id in self.active() {
             self.stop(id);
+            self.run(id).least_fade_out = fade_out_ms;
         }
+    }
+
+    pub fn is_running(&self, id: FunctionId) -> bool {
+        self.runs.get(&id).is_some_and(|run| !run.stop && !run.sources.is_empty())
+    }
+
+    pub fn is_started_by_function(&self, id: FunctionId) -> bool {
+        let is_function = |source: &Source| matches!(source, Source::Function(_));
+        self.runs.get(&id).is_some_and(|run| run.sources.iter().any(is_function))
+    }
+
+    pub fn own_level(&self, id: FunctionId) -> Option<f64> {
+        self.runs.get(&id)?.level
+    }
+
+    pub fn fade_out_ms(&self, functions: &Functions, id: FunctionId) -> u32 {
+        let Function { speed, tempo, .. } = &functions[&id];
+        self.beats.to_ms(speed.fade_out, *tempo)
+    }
+
+    pub fn take_events(&mut self) -> Vec<RunEvent> {
+        std::mem::take(&mut self.events)
     }
 
     fn start_from(&mut self, id: FunctionId, source: Source, overrides: Overrides) {
@@ -276,9 +303,11 @@ impl Runner {
                 })
             }
         };
+        self.events.push(RunEvent::Started(id));
         let run = self.run(id);
         run.state = state;
         run.keep_levels = false;
+        run.least_fade_out = 0;
         for (parent, run) in &mut self.runs {
             if let State::Collection { active, young: 1.. } = &mut run.state
                 && functions.get(parent).is_some_and(|parent| parent.children().contains(&id))
@@ -368,7 +397,9 @@ impl Runner {
     }
 
     fn finish(&mut self, functions: &Functions, id: FunctionId) {
+        self.events.push(RunEvent::Ended(id));
         let run = self.run(id);
+        let least_fade_out = std::mem::take(&mut run.least_fade_out);
         match std::mem::take(&mut run.state) {
             State::Idle => {}
             State::Scene | State::Matrix(_) => {
@@ -376,11 +407,14 @@ impl Runner {
                 let fade_out = run.overrides.fade_out.unwrap_or(speed.fade_out);
                 self.changes.push(FaderChange::Stop {
                     function: id,
-                    fade_out_ms: self.beats.to_ms(fade_out, *tempo),
+                    fade_out_ms: match self.beats.to_ms(fade_out, *tempo) {
+                        0 => least_fade_out,
+                        own => own,
+                    },
                 });
             }
             State::Efx(_) => {
-                self.changes.push(FaderChange::Stop { function: id, fade_out_ms: 0 });
+                self.changes.push(FaderChange::Stop { function: id, fade_out_ms: least_fade_out });
             }
             State::Collection { active, .. } => {
                 for member in active {

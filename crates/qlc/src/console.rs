@@ -2,17 +2,17 @@ use std::collections::BTreeSet;
 
 use qlcrs_core::{
     Area, Button, ButtonAction, ClickAndGo, Control, Feedback, FixtureId, Frame, FunctionId, Level,
-    Page, Pages, Show, Signal, Slider, SliderDrives, Solo, Style, Trigger, Widget, WidgetId,
-    WidgetKind,
+    Page, Pages, Signal, Slider, SliderDrives, Solo, Style, Trigger, Widget, WidgetId, WidgetKind,
 };
 use roxmltree::Node;
 
+use crate::project::{Import, Skipped};
 use crate::xml::{child, child_text, elements, number, text};
 
 /// QLC+ 4 has one frame around everything, and QLC+ 5 has one for each page of the console.
-pub(crate) fn read_console(show: &mut Show, node: Node, skip: &mut impl FnMut(String)) {
-    let ids = node.descendants().filter(is_widget).filter_map(id_of);
-    let mut reader = Reader { next: ids.max().map_or(0, |id| id.saturating_add(1)), show, skip };
+pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMut(String)) {
+    let ids = node.descendants().filter(is_widget).filter_map(id_of).collect();
+    let mut reader = Reader { ids, next: 0, import, skip };
     for node in elements(node) {
         match node.tag_name().name() {
             "Properties" => {
@@ -27,9 +27,11 @@ pub(crate) fn read_console(show: &mut Show, node: Node, skip: &mut impl FnMut(St
 }
 
 struct Reader<'a, F> {
-    show: &'a mut Show,
+    import: &'a mut Import,
     skip: &'a mut F,
-    /// For widgets without an ID of their own.
+    /// All IDs in the file.
+    ids: BTreeSet<u32>,
+    /// Where to look for a free ID.
     next: u32,
 }
 
@@ -38,6 +40,7 @@ fn is_widget(node: &Node) -> bool {
 }
 
 fn id_of(node: Node) -> Option<u32> {
+    // The highest number stands for none in QLC+.
     node.attribute("ID")?.trim().parse().ok().filter(|&id| id != u32::MAX)
 }
 
@@ -54,22 +57,25 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
-        let taken = |id: &u32| self.show.console.contains_key(&WidgetId(*id));
-        let id = id_of(node).filter(|id| !taken(id)).unwrap_or_else(|| {
-            self.next += 1;
-            self.next - 1
-        });
-        let id = WidgetId(id);
+        let is_taken = |id: &u32| self.import.show.console.contains_key(&WidgetId(*id));
+        let id = WidgetId(id_of(node).filter(|id| !is_taken(id)).unwrap_or_else(|| self.free_id()));
+        for name in ["PIN", "Detached"] {
+            if child(node, name).is_some() {
+                (self.skip)(format!("VirtualConsole/{}/{name}", node.tag_name().name()));
+            }
+        }
         let widget = Widget {
             parent,
             page: node.attribute("Page").map_or(0, number) as u16,
+            // QLC+ draws them in the order of the file.
+            layer: self.import.show.console.len() as u32,
             caption: node.attribute("Caption").unwrap_or_default().into(),
             area: read_area(node),
             style: child(node, "Appearance").map(read_style).unwrap_or_default(),
             kind,
         };
         let is_frame = widget.frame().is_some();
-        self.show.console.insert(id, widget);
+        self.import.show.console.insert(id, widget);
         if is_frame {
             for node in elements(node).filter(is_widget) {
                 self.read_widget(node, Some(id));
@@ -77,14 +83,28 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
     }
 
-    fn function(&self, id: &str) -> Option<FunctionId> {
-        let id = FunctionId(id.trim().parse().ok()?);
-        self.show.functions.contains_key(&id).then_some(id)
+    fn free_id(&mut self) -> u32 {
+        // A file has far fewer widgets than there are numbers.
+        while !self.ids.insert(self.next) {
+            self.next += 1;
+        }
+        self.next
     }
 
-    fn read_button(&self, node: Node) -> Button {
+    fn function(&mut self, widget: Node, id: &str) -> Option<FunctionId> {
+        let id = id.trim().parse().ok().filter(|&id| id != u32::MAX)?;
+        let id = FunctionId(id);
+        if !self.import.show.functions.contains_key(&id) {
+            let widget = name_of(widget);
+            self.import.skipped.push(Skipped::WidgetFunction { widget, id });
+            return None;
+        }
+        Some(id)
+    }
+
+    fn read_button(&mut self, node: Node) -> Button {
         let function = child(node, "Function").and_then(|node| node.attribute("ID"));
-        let function = function.and_then(|id| self.function(id));
+        let function = function.and_then(|id| self.function(node, id));
         let level = child(node, "Intensity")
             .filter(|node| node.attribute("Adjust") == Some("True"))
             .map(|node| number(text(node)).min(100) as u8);
@@ -110,28 +130,34 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
     }
 
-    fn read_slider(&self, node: Node) -> Slider {
+    fn read_slider(&mut self, node: Node) -> Slider {
         let mode = child(node, "SliderMode");
         let mode_is = |name, value| mode.and_then(|node| node.attribute(name)) == Some(value);
         let level = child(node, "Level");
         let limit = |name, default| {
-            let limit = level.and_then(|node| node.attribute(name)).map(number);
-            limit.map_or(default, |limit| limit.min(255) as u8)
+            // Like in QLC+, a limit that is left out is 0.
+            level.map_or(default, |node| node.attribute(name).map_or(0, number).min(255) as u8)
         };
         let drives = match mode.map(text) {
             Some("Level") => {
                 let (low, high) = (limit("LowLimit", 0), limit("HighLimit", 255));
-                let channels = level.into_iter().flat_map(elements).filter_map(|node| {
+                let show = &self.import.show;
+                let channel_of = |node: Node| {
                     let id = FixtureId(node.attribute("Fixture")?.trim().parse().ok()?);
-                    let channel = number(text(node));
-                    let count = self.show.channel_count(self.show.fixtures.get(&id)?);
-                    // Of a fixture that has changed since.
-                    ((channel as usize) < count).then_some((id, channel as u16))
-                });
+                    let channel: u16 = text(node).trim().parse().ok()?;
+                    let count = show.channel_count(show.fixtures.get(&id)?);
+                    (usize::from(channel) < count).then_some((id, channel))
+                };
+                let all: Vec<_> = level.into_iter().flat_map(elements).map(channel_of).collect();
+                let count = all.iter().filter(|channel| channel.is_none()).count();
+                if count > 0 {
+                    let widget = name_of(node);
+                    self.import.skipped.push(Skipped::WidgetChannels { widget, count });
+                }
                 let reset = child(node, "Reset").map(read_trigger).unwrap_or_default();
                 SliderDrives::Level(Level {
                     // QLC+ sorts them and drops duplicates too.
-                    channels: channels.collect::<BTreeSet<_>>().into_iter().collect(),
+                    channels: BTreeSet::from_iter(all.into_iter().flatten()).into_iter().collect(),
                     low: low.min(high),
                     high: high.max(low),
                     value: limit("Value", 0).clamp(low.min(high), high.max(low)),
@@ -149,11 +175,15 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 let playback = child(node, "Playback");
                 let function = playback.and_then(|node| child_text(node, "Function"));
                 SliderDrives::Function {
-                    function: function.and_then(|id| self.function(id)),
+                    function: function.and_then(|id| self.function(node, id)),
                     flash: playback.and_then(|node| child(node, "Flash")).map(read_trigger),
                 }
             }
-            Some(_) => SliderDrives::Submaster { value: limit("Value", 0) },
+            Some("Submaster") => SliderDrives::Submaster { value: limit("Value", 0) },
+            Some(name) => {
+                (self.skip)(format!("VirtualConsole/Slider/{name}"));
+                SliderDrives::Function { function: None, flash: None }
+            }
         };
         Slider {
             drives,
@@ -163,6 +193,15 @@ impl<F: FnMut(String)> Reader<'_, F> {
             percent: mode_is("ValueDisplayStyle", "Percentage"),
             catch: node.has_attribute("CatchValues"),
         }
+    }
+}
+
+/// For messages to the user.
+fn name_of(node: Node) -> String {
+    let kind = node.tag_name().name();
+    match node.attribute("Caption").map(str::trim) {
+        None | Some("") => format!("{kind} without a caption"),
+        Some(caption) => format!("{kind} {caption}"),
     }
 }
 
@@ -230,8 +269,10 @@ fn read_style(node: Node) -> Style {
 
 /// The `<Input>` and `<Key>` in a widget or in one of its parts.
 fn read_trigger(node: Node) -> Trigger {
+    // Of several inputs, QLC+ keeps the last.
+    let input = elements(node).filter(|node| node.tag_name().name() == "Input").last();
     Trigger {
-        control: child(node, "Input").and_then(read_control),
+        control: input.and_then(read_control),
         key: child_text(node, "Key").filter(|key| !key.is_empty()).map(Into::into),
     }
 }

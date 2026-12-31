@@ -89,3 +89,54 @@ pub fn rig() -> History {
         .unwrap();
     history
 }
+
+pub fn widget(parent: Option<WidgetId>, kind: WidgetKind) -> Widget {
+    Widget {
+        parent,
+        page: 0,
+        layer: 0,
+        caption: String::new(),
+        area: Area::default(),
+        style: Style::default(),
+        kind,
+    }
+}
+
+pub fn frame(parent: Option<WidgetId>) -> Widget {
+    let frame = Frame {
+        solo: None,
+        enabled: true,
+        enable: Trigger::default(),
+        show_header: true,
+        show_enable_button: true,
+        collapsed: false,
+        pages: None,
+    };
+    widget(parent, WidgetKind::Frame(frame))
+}
+
+pub fn button(parent: WidgetId, function: Option<FunctionId>) -> Widget {
+    button_for(parent, ButtonAction::Toggle { function, level: None }, Trigger::default())
+}
+
+pub fn button_for(parent: WidgetId, action: ButtonAction, trigger: Trigger) -> Widget {
+    widget(Some(parent), WidgetKind::Button(Button { action, trigger, icon: None }))
+}
+
+pub fn slider(parent: WidgetId, channels: &[(FixtureId, u16)]) -> Widget {
+    let level = Level {
+        channels: channels.to_vec(),
+        low: 0,
+        high: 255,
+        value: 0,
+        follows: None,
+        colour: ClickAndGo::Nothing,
+    };
+    slider_for(parent, SliderDrives::Level(level), Trigger::default())
+}
+
+pub fn slider_for(parent: WidgetId, drives: SliderDrives, trigger: Trigger) -> Widget {
+    let slider =
+        Slider { drives, trigger, knob: false, inverted: false, percent: false, catch: false };
+    widget(Some(parent), WidgetKind::Slider(slider))
+}

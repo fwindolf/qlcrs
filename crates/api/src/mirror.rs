@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use qlcrs_core::WidgetKind;
+
 use crate::{Event, Snapshot};
 
 /// The copy of a client, kept up to date with the events of the engine.
@@ -28,10 +30,15 @@ impl Mirror {
                 }
                 let show = Arc::make_mut(&mut self.now.show);
                 show.apply(&change.commands).map_err(|_| OutOfStep)?;
+                self.now.desk.retain(|id, _| {
+                    let widget = show.console.get(id);
+                    widget.is_some_and(|widget| !matches!(widget.kind, WidgetKind::Label))
+                });
                 self.now.number = change.number;
                 self.now.history = change.history;
             }
             Event::Live(live) => self.now.live = live,
+            Event::Desk(changes) => self.now.desk.extend(changes),
             Event::Devices(devices) => self.now.devices = devices,
             Event::Frames(frames) => self.frames = frames,
             Event::Input { .. } => {}

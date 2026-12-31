@@ -67,3 +67,6 @@ jobs:
         if: ${{ !matrix.options }}
         run: tools/reference/vary-beats.py ~/shows ~/shows-beats
       - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ${{ !matrix.options && '~/shows-beats' || '' }}
+      - name: Use the virtual console
+        if: ${{ matrix.options }}
+        run: cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows

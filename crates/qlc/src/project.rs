@@ -42,6 +42,10 @@ pub enum Skipped {
     /// The function has values for fixtures or channels that do not exist. QLC+ 4.14 may send
     /// them to the fixture at the next addresses, QLC+ 5 ignores them too.
     Values { id: FunctionId, name: String, count: usize },
+    /// The function was left out or does not exist, so the button or slider does nothing.
+    WidgetFunction { widget: String, id: FunctionId },
+    /// The slider controls channels of fixtures that do not exist. QLC+ ignores them too.
+    WidgetChannels { widget: String, count: usize },
 }
 
 impl fmt::Display for Skipped {
@@ -69,6 +73,12 @@ impl fmt::Display for Skipped {
             Self::Values { name, count, .. } => {
                 write!(f, "{name}: {count} values for channels that do not exist")
             }
+            Self::WidgetFunction { widget, id } => {
+                write!(f, "{widget}: does nothing, because function {} is missing", id.0)
+            }
+            Self::WidgetChannels { widget, count } => {
+                write!(f, "{widget}: {count} channels that do not exist")
+            }
         }
     }
 }
@@ -84,6 +94,9 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
         match part.tag_name().name() {
             "Creator" => {}
             "Engine" => {
+                if part.has_attribute("Autostart") {
+                    skip("Engine/Autostart".to_owned());
+                }
                 // Scenes refer to fixtures, so all fixtures come first.
                 for node in elements(part).filter(|node| node.tag_name().name() == "Fixture") {
                     import.read_fixture(node, library, &mut skip);
@@ -110,7 +123,7 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 }
                 import.skipped.extend(functions.finish(&mut import.show));
             }
-            "VirtualConsole" => read_console(&mut import.show, part, &mut skip),
+            "VirtualConsole" => read_console(&mut import, part, &mut skip),
             name => skip(name.to_owned()),
         }
     }

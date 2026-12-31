@@ -86,6 +86,12 @@ pub enum CommandError {
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
     UnknownWidget(WidgetId),
+    /// The lower limit is above the upper one, or the value is not between them.
+    SliderOutOfRange(WidgetId),
+    UnknownPage {
+        frame: WidgetId,
+        page: u16,
+    },
     /// Only frames hold other widgets.
     NotAFrame(WidgetId),
     /// The frame would be in itself, directly or through others.
@@ -128,6 +134,12 @@ impl fmt::Display for CommandError {
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
+            Self::SliderOutOfRange(id) => {
+                write!(f, "the value of slider {} is not between its limits", id.0)
+            }
+            Self::UnknownPage { frame, page } => {
+                write!(f, "frame {} has no page {}", frame.0, u32::from(*page) + 1)
+            }
             Self::NotAFrame(id) => write!(f, "widget {} is not a frame", id.0),
             Self::InsideItself(id) => write!(f, "frame {} would be inside itself", id.0),
             Self::UnknownMidiTemplate(name) => {

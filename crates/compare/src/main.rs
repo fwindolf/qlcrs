@@ -1,10 +1,17 @@
 //! Plays projects in QLC+ and in QLCrs and compares every DMX value of every tick.
 //!
-//!     qlcrs-compare [--qlc4] <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!     qlcrs-compare [--qlc4] [--console] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
 //!
 //! `--qlc4` leaves out what QLCrs does like QLC+ 5 and not like QLC+ 4. See [`differs_on_purpose`].
 //!
-//! See `tools/reference` for the reference program.
+//! `--console` uses the buttons and sliders of the virtual console instead, and compares the lights
+//! of controllers too. It needs the reference program for the console.
+//!
+//! `--shrink` also prints the fewest steps that still make a difference. Use it on single projects.
+//!
+//! See `tools/reference` for the reference programs.
+
+mod console;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,8 +22,8 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    BeatSource, Function, FunctionId, FunctionKind, LiveAction, Matrix, MatrixDrives, PatternRef,
-    Plan, Playback, RunOrder, Scene, Show, Speed, Tempo, UNIVERSE_SIZE,
+    BeatSource, DeskAction, DeskLight, Function, FunctionId, FunctionKind, LiveAction, Matrix,
+    MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, Speed, Tempo, UNIVERSE_SIZE,
 };
 use qlcrs_qlc::{Library, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -66,14 +73,27 @@ struct Setup {
     resources: PathBuf,
     library: Library,
     qlc4: bool,
+    console: bool,
+    shrink: bool,
+}
+
+/// What is done to the show in both programs.
+#[derive(Clone, Debug)]
+enum Step {
+    Live(LiveAction),
+    Desk(DeskAction),
 }
 
 fn main() -> Result<ExitCode, Error> {
     let mut args = env::args_os().skip(1).map(PathBuf::from).peekable();
     let qlc4 = args.next_if(|arg| arg == "--qlc4").is_some();
+    let console = args.next_if(|arg| arg == "--console").is_some();
+    let shrink = args.next_if(|arg| arg == "--shrink").is_some();
     let (Some(reference), Some(resources)) = (args.next(), args.next()) else {
         return Err(
-            "usage: qlcrs-compare [--qlc4] <reference> <QLC+ resources> <show or folder>...".into(),
+            "usage: qlcrs-compare [--qlc4] [--console] [--shrink] <reference> <QLC+ resources> \
+             <show or folder>..."
+                .into(),
         );
     };
     let mut shows = Vec::new();
@@ -96,7 +116,7 @@ fn main() -> Result<ExitCode, Error> {
         println!("cannot read {}: {error}", path.display());
     }
     println!("{} fixture definitions", library.definitions().len());
-    let setup = Setup { reference, resources, library, qlc4 };
+    let setup = Setup { reference, resources, library, qlc4, console, shrink };
 
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -151,20 +171,125 @@ fn main() -> Result<ExitCode, Error> {
 }
 
 fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
-    let mut import = read_project(&String::from_utf8_lossy(&fs::read(path)?), &setup.library)?;
-    let partly = |skipped: &Skipped| matches!(skipped, Skipped::Unsupported { what, .. } if what.starts_with("Fixture/"));
+    let file = fs::read(path)?;
+    let file = String::from_utf8_lossy(&file);
+    let mut import = read_project(&file, &setup.library)?;
+    let partly = |skipped: &Skipped| {
+        matches!(skipped, Skipped::Unsupported { what, .. } if what.starts_with("Fixture/")
+        // QLC+ 4 takes the sliders that only QLC+ 5 has for submasters.
+        || setup.console && ["VirtualConsole/Slider/Adjust", "VirtualConsole/Slider/GrandMaster"].contains(&what.as_str()))
+    };
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
     // The reference has a steady beat in every project.
     import.show.beats.source = BeatSource::Internal;
-    let functions = choose_functions(&import.show, setup.qlc4);
-    if functions.is_empty() {
+    if !setup.console {
+        // The other reference programs have none, and its sliders hold their channels.
+        import.show.console.clear();
+    }
+    let (count, events) = if setup.console {
+        console::choose_steps(&import.show, &file, setup.qlc4)
+    } else {
+        choose_steps(&import.show, setup.qlc4)
+    };
+    if count == 0 {
         return Ok(Outcome::Nothing);
     }
+    let outcome = play_both(setup, path, &import.show, count, &events);
+    if setup.shrink && !matches!(outcome, Ok(Outcome::Same { .. })) {
+        let steps = shrink(events, &|steps| {
+            !matches!(play_both(setup, path, &import.show, count, steps), Ok(Outcome::Same { .. }))
+        });
+        println!("{}: {steps:?}", path.display());
+        return play_both(setup, path, &import.show, count, &steps);
+    }
+    outcome
+}
+
+/// A step and the tick it happens in.
+type Timed = (usize, Step);
+
+/// Leaves out as many steps as it can while the two programs still differ.
+fn shrink(mut steps: Vec<Timed>, differs: &dyn Fn(&[Timed]) -> bool) -> Vec<Timed> {
+    let mut size = steps.len().div_ceil(2);
+    while size > 0 {
+        let mut at = 0;
+        while at < steps.len() {
+            let mut fewer = steps.clone();
+            fewer.drain(at..steps.len().min(at + size));
+            if differs(&fewer) {
+                steps = fewer;
+            } else {
+                at += size;
+            }
+        }
+        size /= 2;
+    }
+    steps
+}
+
+fn play_both(
+    setup: &Setup,
+    path: &Path,
+    show: &Show,
+    count: usize,
+    events: &[Timed],
+) -> Result<Outcome, Error> {
+    let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
+
+    let theirs = play_reference(setup, path, ticks, events)?;
+    let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
+    playback.set_plan(Arc::new(Plan::new(show)));
+    let mut lights = console::Lights::new(show, &theirs.lights);
+    // What the lights show before anything happens.
+    lights.take(playback.take_lights());
+    let (mut different, mut first) = (0, None);
+    for tick in 0..ticks {
+        for (_, step) in events.iter().filter(|(at, _)| *at == tick) {
+            match step {
+                Step::Live(action) => playback.act(*action),
+                Step::Desk(action) => {
+                    playback.operate(action.clone());
+                    lights.operated(action);
+                }
+            }
+        }
+        let ours = playback.tick(TICK);
+        let mut values = Differences::new();
+        for universe in 0..ours.len().max(theirs.universes) {
+            let theirs = theirs.frames.get(&(tick, universe)).map_or(&[][..], Vec::as_slice);
+            for address in 0..UNIVERSE_SIZE {
+                let reference = theirs.get(address).copied().unwrap_or(0);
+                let ours = ours.get(universe).map_or(0, |frame| frame[address]);
+                if reference != ours {
+                    values.insert((universe, address), (reference, ours));
+                }
+            }
+        }
+        // Everything instead of the changes, because QLC+ repeats itself at other times.
+        for universe in 0..=u16::from(u8::MAX) {
+            playback.forget_lights(universe);
+        }
+        lights.take(playback.take_lights());
+        lights.compare(tick)?;
+        if !values.is_empty() {
+            different += 1;
+            first.get_or_insert((tick, values));
+        }
+    }
+    Ok(match first {
+        Some((first, values)) => Outcome::Different { ticks: different, first, values },
+        None => Outcome::Same { frames: ticks, functions: count },
+    })
+}
+
+/// Starts functions one after the other. Also returns how many.
+fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
+    let functions = choose_functions(show, qlc4);
     let mut events: Vec<(usize, LiveAction)> = Vec::new();
     for (index, id) in functions.iter().enumerate() {
-        let length = match &import.show.functions[id].kind {
+        let length = match &show.functions[id].kind {
             FunctionKind::Scene(_) => SCENE_LENGTH,
             FunctionKind::Efx(_) => EFX_LENGTH,
             FunctionKind::Matrix(_) => MATRIX_LENGTH,
@@ -180,36 +305,8 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
     events.push((ticks / 3, LiveAction::GrandMaster(101)));
     events.push((ticks / 2, LiveAction::GrandMaster(255)));
-
-    let theirs = play_reference(setup, path, ticks, &events)?;
-    let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
-    playback.set_plan(Arc::new(Plan::new(&import.show)));
-    let (mut different, mut first) = (0, None);
-    for tick in 0..ticks {
-        for &(_, action) in events.iter().filter(|(at, _)| *at == tick) {
-            playback.act(action);
-        }
-        let ours = playback.tick(TICK);
-        let mut values = Differences::new();
-        for universe in 0..ours.len().max(theirs.universes) {
-            let theirs = theirs.frames.get(&(tick, universe)).map_or(&[][..], Vec::as_slice);
-            for address in 0..UNIVERSE_SIZE {
-                let reference = theirs.get(address).copied().unwrap_or(0);
-                let ours = ours.get(universe).map_or(0, |frame| frame[address]);
-                if reference != ours {
-                    values.insert((universe, address), (reference, ours));
-                }
-            }
-        }
-        if !values.is_empty() {
-            different += 1;
-            first.get_or_insert((tick, values));
-        }
-    }
-    Ok(match first {
-        Some((first, values)) => Outcome::Different { ticks: different, first, values },
-        None => Outcome::Same { frames: ticks, functions: functions.len() },
-    })
+    let steps = events.into_iter().map(|(at, action)| (at, Step::Live(action))).collect();
+    (functions.len(), steps)
 }
 
 fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
@@ -224,7 +321,7 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
             FunctionKind::Efx(_) => 4,
             FunctionKind::Matrix(_) => 5,
         };
-        if !any(show, id, &is_random) && !any(show, id, &|f| differs_on_purpose(show, f, qlc4)) {
+        if is_comparable(show, id, qlc4) {
             by_type[kind].push(id);
         }
     }
@@ -235,6 +332,10 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
     }
     chosen.sort();
     chosen
+}
+
+fn is_comparable(show: &Show, id: FunctionId, qlc4: bool) -> bool {
+    !any(show, id, &is_random) && !any(show, id, &|f| differs_on_purpose(show, f, qlc4))
 }
 
 /// Whether it is true for the function, or for one that it starts.
@@ -313,17 +414,26 @@ struct Recording {
     /// Tick and universe to its values. Universes that are all 0 are left out.
     frames: BTreeMap<(usize, usize), Vec<u8>>,
     universes: usize,
+    /// The tick of each light, and what it shows from then on.
+    lights: Vec<(isize, DeskLight)>,
 }
 
 fn play_reference(
     setup: &Setup,
     path: &Path,
     ticks: usize,
-    events: &[(usize, LiveAction)],
+    events: &[Timed],
 ) -> Result<Recording, Error> {
     let mut command = Command::new(&setup.reference);
     command.arg(path).arg(&setup.resources).arg(ticks.to_string());
-    for (tick, action) in events {
+    for (tick, step) in events {
+        let action = match step {
+            Step::Live(action) => action,
+            Step::Desk(action) => {
+                command.arg(format!("{}@{tick}", console::argument(action)?));
+                continue;
+            }
+        };
         command.arg(match action {
             LiveAction::Start(id) => format!("start:{}@{tick}", id.0),
             LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
@@ -343,8 +453,12 @@ fn play_reference(
         return Err(format!("the reference stopped early ({}): {last}", output.status).into());
     }
 
-    let mut recording = Recording { frames: BTreeMap::new(), universes: 0 };
+    let mut recording = Recording { frames: BTreeMap::new(), universes: 0, lights: Vec::new() };
     for line in text.lines().filter(|&line| line != "end") {
+        if let Some(light) = line.strip_prefix("light ") {
+            recording.lights.push(console::read_light(light)?);
+            continue;
+        }
         let mut words = line.split(' ');
         let mut index = || words.next().unwrap_or_default().parse::<usize>();
         let (tick, universe) = (index()?, index()?);

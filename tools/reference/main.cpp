@@ -1,5 +1,8 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
 // reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
+// Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
+// [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
+//  | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
 #include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
@@ -14,6 +17,9 @@
 #include "doc.h"
 #include "mastertimer.h"
 #include "universe.h"
+#include "chaser.h"
+#include "chaserrunner.h"
+#include "qlcinputsource.h"
 #undef private
 #undef protected
 #include "inputoutputmap.h"
@@ -24,6 +30,81 @@
 #include "qlcfixturedefcache.h"
 #include "rgbscriptscache.h"
 #include "qlcmodifierscache.h"
+#ifdef CONSOLE
+#include <QApplication>
+#define private public
+#define protected public
+#include "virtualconsole.h"
+#include "vcbutton.h"
+#include "vcframe.h"
+#include "vclabel.h"
+#include "vcslider.h"
+#undef private
+#undef protected
+
+static int g_tick = -1;
+static bool g_silent = false;
+// Takes the place of the one in QLC+'s engine, which would need a device.
+bool InputOutputMap::sendFeedBack(quint32 universe, quint32 channel, uchar value, const QVariant& params)
+{
+    if (!g_silent) printf("light %d %u %u %d %d\n", g_tick, universe, channel, value, params.toInt());
+    return true;
+}
+
+static void operate(VirtualConsole& console, InputOutputMap* map, const QStringList& c)
+{
+    // A slider that followed its function does not take the value it had before. QLCrs takes it.
+    for (VCSlider* slider : console.findChildren<VCSlider*>())
+    {
+        const Function* function = slider->sliderMode() == VCSlider::Playback ? slider->m_doc->function(slider->playbackFunction()) : nullptr;
+        if (function && qAbs(function->getAttributeValue(Function::Intensity) * 255 - slider->m_playbackValue * slider->intensity()) > 1)
+            slider->m_playbackValue = uchar(slider->m_slider->value());
+    }
+    if (c[0] == "input") { emit map->inputValueChanged(c[1].toUInt(), c[2].toUInt(), uchar(c[3].toUInt())); return; }
+    VCWidget* widget = console.widget(c[1].toUInt());
+    if (auto* frame = qobject_cast<VCFrame*>(widget))
+    {
+        if (!frame->isEnabled()) return;
+        if (c[0] == "enable")
+        {
+            // QLC+ also enables what is on the other pages, so controllers reach it. QLCrs does not.
+            g_silent = true;
+            frame->setDisableState(c[2] == "0");
+            for (VCFrame* paged : console.findChildren<VCFrame*>())
+                for (auto it = paged->m_pagesMap.cbegin(); it != paged->m_pagesMap.cend(); ++it)
+                    if (it.value() != paged->m_currentPage) it.key()->setEnabled(false);
+            // It also forgets the submasters in the frame until they are moved. QLCrs does not.
+            if (c[2] != "0")
+            {
+                frame->updateSubmasterValue();
+                for (VCFrame* inner : frame->findChildren<VCFrame*>()) inner->updateSubmasterValue();
+            }
+            g_silent = false;
+            frame->updateFeedback();
+        }
+        else frame->slotSetPage(c[2].toInt());
+        return;
+    }
+    // A button in a frame that was turned off while it was held stays down. QLCrs lets it go.
+    if (!widget || (c[0] != "release" && !widget->acceptsInput())) return;
+    if (auto* button = qobject_cast<VCButton*>(widget))
+    {
+        if (c[0] == "press") button->pressFunction(); else button->releaseFunction();
+    }
+    else if (auto* slider = qobject_cast<VCSlider*>(widget))
+    {
+        // What a controller does, see VCSlider::slotInputValueChanged, but in the slider's own range.
+        if (slider->m_monitorEnabled && !slider->m_isOverriding)
+        {
+            slider->m_isOverriding = true;
+            slider->updateOverrideFeedback(true);
+        }
+        const int value = qBound(slider->m_slider->minimum(), c[2].toInt(), slider->m_slider->maximum());
+        slider->setSliderValue(uchar(value), false, true);
+        slider->updateFeedback();
+    }
+}
+#endif
 
 // Virtual clock: QLC+ reads the wall clock for beats and step timing. It must follow the ticks instead.
 #include <time.h>
@@ -41,7 +122,11 @@ template <class U> void process(U* u, uint ms)
 
 int main(int argc, char** argv)
 {
+#ifdef CONSOLE
+    QApplication app(argc, argv);
+#else
     QGuiApplication app(argc, argv);
+#endif
     qInstallMessageHandler([](QtMsgType t, const QMessageLogContext&, const QString& m) {
         if (t >= QtWarningMsg) fprintf(stderr, "%s\n", qPrintable(m)); });
     { const QRandomGenerator seeded(1); memcpy(static_cast<void*>(QRandomGenerator::global()), &seeded, sizeof seeded); }
@@ -75,6 +160,41 @@ int main(int argc, char** argv)
             sequence->replaceStep(step, i);
         }
     }
+#ifdef CONSOLE
+    VirtualConsole console(nullptr, &doc);
+    f.seek(0);
+    x.setDevice(&f);
+    x.readNextStartElement();
+    while (x.readNextStartElement())
+        if (x.name() == QStringLiteral("VirtualConsole")) console.loadXML(x); else x.skipCurrentElement();
+    console.postLoad();
+    // QLCrs does not have the others yet.
+    for (VCWidget* widget : console.findChildren<VCWidget*>())
+        if (!qobject_cast<VCFrame*>(widget) && !qobject_cast<VCButton*>(widget) &&
+            !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCLabel*>(widget))
+        {
+            console.m_widgetsMap.remove(console.m_widgetsMap.key(widget));
+            for (VCFrame* frame : console.findChildren<VCFrame*>()) frame->m_pagesMap.remove(widget);
+            delete widget;
+        }
+    // QLCrs does not start functions with the show yet.
+    doc.setStartupFunction(Function::invalidId());
+    for (VCWidget* widget : console.findChildren<VCWidget*>())
+    {
+        // Files can lack the page in the channel, and then the widget ignores its controller.
+        for (const auto& source : widget->m_inputs)
+            if (source && widget->page() && source->m_channel < 0x10000) source->m_channel |= quint32(widget->page()) << 16;
+        // The limits of a level slider that became a submaster still count, though they cannot be seen.
+        auto* slider = qobject_cast<VCSlider*>(widget);
+        if (slider && slider->sliderMode() == VCSlider::Submaster) { slider->setLevelLowLimit(0); slider->setLevelHighLimit(255); }
+        // A slider that had a function before still moves with it, though it does something else now.
+        if (slider && slider->sliderMode() != VCSlider::Playback) slider->setPlaybackFunction(Function::invalidId());
+    }
+    doc.setMode(Doc::Operate);
+    // A slider that follows its channels would hold them at its saved value. QLCrs lets it follow.
+    for (VCSlider* slider : console.findChildren<VCSlider*>())
+        if (slider->m_monitorEnabled) slider->m_levelValueChanged = false;
+#endif
     MasterTimer* timer = doc.masterTimer();
     // The beats of input devices and of music are missing here, so every project gets a steady beat.
     doc.inputOutputMap()->setBeatGeneratorType(InputOutputMap::Internal);
@@ -88,28 +208,66 @@ int main(int argc, char** argv)
     for (Universe* u : universes) QObject::disconnect(timer, nullptr, u, nullptr);
     for (int tick = 0; tick < a[3].toInt(); tick++)
     {
+#ifdef CONSOLE
+        g_tick = tick;
+#endif
         for (const QString& s : a.mid(4))
         {
             const QStringList p = s.split('@');
             if (p[1].toInt() != tick) continue;
             const QStringList c = p[0].split(':');
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
+#ifdef CONSOLE
+            if (c[0] != "start" && c[0] != "stop" && c[0] != "level") { operate(console, doc.inputOutputMap(), c); continue; }
+#endif
             Function* fn = doc.function(c[1].toUInt());
             if (c[0] == "level") { fn->requestAttributeOverride(Function::Intensity, c[2].toDouble()); continue; }
             if (c[0] == "start") fn->start(timer, FunctionParent::master());
             else fn->stop(FunctionParent::master());
         }
+#ifdef CONSOLE
+        // A button makes a chaser start at its first step even if it runs backwards, one tick early,
+        // and without the level of the button in that step. It also starts a chaser that runs already
+        // again. QLCrs treats all starts the same.
+        for (Function* fn : doc.functions())
+        {
+            auto* chaser = qobject_cast<Chaser*>(fn);
+            if (!chaser) continue;
+            ChaserAction& action = chaser->m_runner ? chaser->m_runner->m_pendingAction : chaser->m_startupAction;
+            if (action.m_action != ChaserSetStepIndex) continue;
+            action.m_action = ChaserNoAction;
+            action.m_masterIntensity = chaser->getAttributeValue(Function::Intensity);
+        }
+#endif
         g_ns += 20000000LL;
         timer->timerTick();
         // QLC+ keeps the level of a sequence on its scene after the sequence has ended, so the scene
         // stays dimmed when something else starts it. QLCrs does not copy that.
+        QSet<quint32> held;
+#ifdef CONSOLE
+        // Widgets keep the level of a function, also while it does not run.
+        for (VCWidget* widget : console.findChildren<VCWidget*>())
+        {
+            if (widget->m_intensityOverrideId == Function::invalidAttributeId()) continue;
+            if (const auto* button = qobject_cast<VCButton*>(widget)) held.insert(button->function());
+            if (const auto* slider = qobject_cast<VCSlider*>(widget)) held.insert(slider->playbackFunction());
+        }
+#endif
         for (Function* fn : doc.functions())
-            if (fn->type() == Function::SceneType && !fn->isRunning()) fn->resetAttributes();
+            if (fn->type() == Function::SceneType && !fn->isRunning() && fn->stopped() && !fn->flashing() && !held.contains(fn->id()))
+                fn->resetAttributes();
         QCoreApplication::processEvents();
         for (Universe* u : universes)
         {
             process(u, MasterTimer::tick());
             QByteArray v = *u->postGMValues();
+#ifdef CONSOLE
+            // QLC+ leaves out the curves of latest-value channels in a blackout, so inverted ones jump.
+            // QLCrs does not.
+            if (doc.inputOutputMap()->blackout())
+                for (int i = 0; i < v.size(); i++)
+                    if (u->m_channelsMask->at(i) & Universe::HTP) v[i] = 0;
+#endif
             int n = v.size(); while (n > 0 && v[n - 1] == 0) n--;
             if (n) printf("%d %d %s\n", tick, u->id(), v.left(n).toHex(' ').constData());
         }

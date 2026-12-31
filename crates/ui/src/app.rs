@@ -299,7 +299,9 @@ impl App {
                     })
                     .icon(IconName::Square)
                     .disabled(!connected || running == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.act(LiveAction::StopAll, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.act(LiveAction::StopAll { fade_out: 0 }, cx)
+                    })),
             )
     }
 

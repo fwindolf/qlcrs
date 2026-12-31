@@ -4,14 +4,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::{over_palettes, palette_values};
 use crate::runner::Runner;
 use crate::{
-    Beats, Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head,
-    Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE, Values,
-    gradient,
+    Beats, Blend, ChannelGroup, Colour, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind,
+    Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE,
+    Values, Widget, WidgetId, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -32,6 +33,7 @@ pub struct Plan {
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
+    layout: Arc<Layout>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +57,7 @@ struct PlannedChannel {
     fine: bool,
     can_fade: bool,
     intensity: bool,
+    colour: Option<Colour>,
 }
 
 /// An effect with the DMX channels that it drives.
@@ -290,6 +293,7 @@ impl Plan {
                     && channels[offset - 1].group == channel.group,
                 can_fade: !fixture.no_fade.contains(&(offset as u16)),
                 intensity: channel.group == ChannelGroup::Intensity,
+                colour: channel.colour,
             });
             fixtures.insert(id, PlannedFixture { first_slot, channels: planned.collect() });
         }
@@ -323,7 +327,14 @@ impl Plan {
             canvases,
             matrices,
             curves,
+            layout: Arc::new(Layout::new(&show.console)),
         }
+    }
+
+    fn channel(&self, fixture: FixtureId, channel: u16) -> Option<(usize, PlannedChannel)> {
+        let fixture = self.fixtures.get(&fixture)?;
+        let channel = usize::from(channel);
+        Some((fixture.first_slot + channel, *fixture.channels.get(channel)?))
     }
 
     /// How many channels of the universe are in use, up to and including the last fixture.
@@ -386,7 +397,10 @@ pub enum LiveAction {
     /// From 0 to 1, until the function ends. It can be set before the function starts. A function
     /// that starts others passes its level on to them.
     Level(FunctionId, f64),
-    StopAll,
+    StopAll {
+        /// In milliseconds, for functions that do not fade out by themselves.
+        fade_out: u32,
+    },
     GrandMaster(u8),
     Blackout(bool),
 }
@@ -423,6 +437,8 @@ struct Fade {
     relative: bool,
     /// It fades from the value of the scene before, instead of from what is there.
     crossfade: bool,
+    /// The value wins, even over higher ones.
+    force: bool,
     end: FadeEnd,
 }
 
@@ -451,6 +467,7 @@ impl Fade {
             intensity: planned.intensity,
             relative: false,
             crossfade: planned.coarse_from.or(planned.fine_from).is_some(),
+            force: false,
             end: FadeEnd::None,
         };
         fade.current = fade.read(values);
@@ -483,6 +500,7 @@ impl Fade {
             intensity: false,
             relative: false,
             crossfade: false,
+            force: false,
             end: FadeEnd::None,
         }
     }
@@ -541,6 +559,7 @@ impl Fade {
             let below = self.read(values);
             let max = (0x100_u32 << (8 * (self.width - 1))) - 1;
             new = match blend {
+                _ if self.force => new,
                 Blend::Normal if htp && new < below => return,
                 Blend::Normal => new,
                 Blend::Mask => (below as f32 * (new as f32 / max as f32)) as u32,
@@ -554,17 +573,43 @@ impl Fade {
     }
 }
 
-/// The channels that a scene or effect holds or is letting go of.
+/// The channels that something holds or is letting go of.
 #[derive(Debug)]
 struct Fader {
-    function: FunctionId,
-    /// Relative effects come after everything else, because they build on it.
-    on_top: bool,
+    owner: Owner,
+    priority: Priority,
     blend: Blend,
     fades: Vec<Fade>,
     level: f64,
     parent_level: f64,
     stopping: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Owner {
+    Function(FunctionId),
+    /// The function is only shown as long as a button is held.
+    Flash(FunctionId),
+    /// A level slider of the console.
+    Slider(WidgetId),
+}
+
+impl Owner {
+    fn function(self) -> Option<FunctionId> {
+        match self {
+            Self::Function(id) | Self::Flash(id) => Some(id),
+            Self::Slider(_) => None,
+        }
+    }
+}
+
+/// Faders with a higher priority come later, and so they can win.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    Normal,
+    /// Relative effects, which build on everything else, and sliders that follow their channels.
+    OnTop,
+    Flash,
 }
 
 /// Turns running functions into DMX, one tick at a time.
@@ -580,6 +625,16 @@ pub struct Playback {
     /// Values before grand master and blackout. Latest-value channels keep theirs between ticks.
     values: Vec<u8>,
     output: Vec<[u8; UNIVERSE_SIZE]>,
+    /// The values below everything with a higher priority, for sliders that follow them.
+    below: Vec<u8>,
+    desk: Desk,
+}
+
+/// What happened to functions in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RunEvent {
+    Started(FunctionId),
+    Ended(FunctionId),
 }
 
 /// What running functions ask for. See [`Runner::tick`].
@@ -603,6 +658,8 @@ impl Default for Playback {
             blackout: false,
             values: Vec::new(),
             output: Vec::new(),
+            below: Vec::new(),
+            desk: Desk::default(),
         }
     }
 }
@@ -646,15 +703,36 @@ impl Playback {
         }
 
         self.runner.change_plan(&self.plan.functions, &plan, self.scripts.as_mut());
-        self.faders.retain(|fader| match &plan.functions.get(&fader.function).map(|f| &f.kind) {
-            Some(FunctionKind::Efx(efx)) => efx.relative == fader.on_top,
-            other => other.is_some(),
+        self.faders.retain(|fader| {
+            let Some(function) = fader.owner.function() else { return true };
+            match plan.functions.get(&function).map(|function| &function.kind) {
+                Some(FunctionKind::Efx(efx)) => efx.relative == (fader.priority == Priority::OnTop),
+                other => other.is_some(),
+            }
         });
         for fader in &mut self.faders {
-            let function = &plan.functions[&fader.function];
+            if let Owner::Slider(id) = fader.owner {
+                // The fixtures may have moved.
+                let channels = self.plan.layout.console.get(&id).map_or(&[][..], Widget::channels);
+                let places: BTreeMap<_, _> = channels
+                    .iter()
+                    .filter_map(|&(id, channel)| {
+                        Some((self.plan.channel(id, channel)?.0, plan.channel(id, channel)?.0))
+                    })
+                    .collect();
+                fader.fades.retain_mut(|fade| {
+                    let place = places.get(&fade.index);
+                    fade.index = place.copied().unwrap_or(fade.index);
+                    place.is_some()
+                });
+                continue;
+            }
+            let id = fader.owner.function().expect("sliders were handled before");
+            let function = &plan.functions[&id];
             fader.blend = function.blend;
-            if fader.stopping || function.scene().is_none() {
-                let pixels = plan.matrices.get(&fader.function).filter(|_| !fader.stopping);
+            let is_flash = matches!(fader.owner, Owner::Flash(_));
+            if fader.stopping || is_flash || function.scene().is_none() {
+                let pixels = plan.matrices.get(&id).filter(|_| !fader.stopping);
                 fader.fades.retain(|fade| {
                     let mut channels = pixels.into_iter().flatten().flat_map(|at| &at.channels);
                     let still_used =
@@ -665,8 +743,8 @@ impl Playback {
                 continue;
             }
             let old = std::mem::take(&mut fader.fades);
-            let values = self.runner.scene_values(&plan.functions, fader.function).clone();
-            let values = plan.with_palettes(fader.function, values);
+            let values = self.runner.scene_values(&plan.functions, id).clone();
+            let values = plan.with_palettes(id, values);
             fader.fades = plan
                 .fades(&values, None)
                 .iter()
@@ -684,7 +762,154 @@ impl Playback {
                 })
                 .collect();
         }
-        self.plan = plan;
+        let old = std::mem::replace(&mut self.plan, plan);
+        let (old, new) = (old.layout.clone(), self.plan.layout.clone());
+        if old.console != new.console {
+            self.with_desk(|desk, playback| desk.change(&old.console, &new.console, playback));
+        }
+    }
+
+    /// The desk lives in here, but it operates the playback like a user does.
+    fn with_desk<T>(&mut self, act: impl FnOnce(&mut Desk, &mut Self) -> T) -> T {
+        let mut desk = std::mem::take(&mut self.desk);
+        let result = act(&mut desk, self);
+        self.desk = desk;
+        result
+    }
+
+    /// Uses the console.
+    pub fn operate(&mut self, action: DeskAction) {
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
+    }
+
+    pub fn desk(&self) -> &DeskState {
+        self.desk.state()
+    }
+
+    /// The widgets that show something else than at the last call.
+    pub fn take_desk_changes(&mut self) -> DeskState {
+        self.desk.take_changes()
+    }
+
+    /// The lights of controllers that have changed since the last call.
+    pub fn take_lights(&mut self) -> Vec<DeskLight> {
+        self.desk.take_lights(&self.plan.layout.console)
+    }
+
+    /// Returns all lights of the universe again with the next [`Self::take_lights`].
+    pub fn forget_lights(&mut self, universe: u16) {
+        self.desk.forget_lights(universe);
+    }
+
+    pub(crate) fn active(&self) -> Vec<FunctionId> {
+        self.runner.active()
+    }
+
+    pub(crate) fn is_blackout(&self) -> bool {
+        self.blackout
+    }
+
+    pub(crate) fn take_run_events(&mut self) -> Vec<RunEvent> {
+        self.runner.take_events()
+    }
+
+    pub(crate) fn is_running(&self, function: FunctionId) -> bool {
+        self.runner.is_running(function)
+    }
+
+    pub(crate) fn is_started_by_function(&self, function: FunctionId) -> bool {
+        self.runner.is_started_by_function(function)
+    }
+
+    /// `None` if nobody has set the level since the function last ended.
+    pub(crate) fn level(&self, function: FunctionId) -> Option<f64> {
+        self.runner.own_level(function)
+    }
+
+    pub(crate) fn colour(&self, fixture: FixtureId, channel: u16) -> Option<Colour> {
+        self.plan.channel(fixture, channel)?.1.colour
+    }
+
+    /// The value of a channel in the last tick, below everything with a higher priority.
+    pub(crate) fn below(&self, fixture: FixtureId, channel: u16) -> Option<u8> {
+        self.below.get(self.plan.channel(fixture, channel)?.0).copied()
+    }
+
+    /// Shows a scene until [`Self::end_flash`]. Does nothing for other functions, like QLC+.
+    pub(crate) fn flash(&mut self, function: FunctionId, force: bool, on_top: bool) {
+        if self.plan.functions.get(&function).and_then(Function::scene).is_none() {
+            return;
+        }
+        let values = self.runner.scene_values(&self.plan.functions, function).clone();
+        let values = self.plan.with_palettes(function, values);
+        let channels = values.iter().flat_map(|(&id, values)| {
+            values.iter().map(move |(&channel, &value)| (id, channel, value))
+        });
+        let fades = channels.filter_map(|(id, channel, value)| {
+            let (index, PlannedChannel { can_fade, intensity, .. }) =
+                self.plan.channel(id, channel)?;
+            let fade = Fade::fixed(index, 1, value.into());
+            Some(Fade { can_fade, intensity, force, ..fade })
+        });
+        let fades = fades.collect();
+        let priority = if on_top { Priority::Flash } else { Priority::Normal };
+        let index = self.fader(Owner::Flash(function), priority);
+        self.faders[index].fades = fades;
+    }
+
+    pub(crate) fn dim_flash(&mut self, function: FunctionId, level: f64) {
+        self.dim(Owner::Flash(function), level);
+    }
+
+    pub(crate) fn end_flash(&mut self, function: FunctionId) {
+        if !self.plan.functions.contains_key(&function) {
+            // It ended when the function was removed.
+            return;
+        }
+        let fade_out_ms = self.runner.fade_out_ms(&self.plan.functions, function);
+        self.stop_fader(Owner::Flash(function), fade_out_ms);
+    }
+
+    /// Brings channels to the values of a slider. With `force`, they stay there whatever else
+    /// happens. Otherwise latest-value channels are free again at once.
+    pub(crate) fn hold_slider(
+        &mut self,
+        slider: WidgetId,
+        values: &[((FixtureId, u16), u8)],
+        force: bool,
+        level: f64,
+    ) {
+        let priority = if force { Priority::OnTop } else { Priority::Normal };
+        let at = self.fader(Owner::Slider(slider), priority);
+        self.faders[at].level = level;
+        for &((fixture, channel), value) in values {
+            let Some((index, planned)) = self.plan.channel(fixture, channel) else { continue };
+            let PlannedChannel { can_fade, intensity, .. } = planned;
+            let end = if intensity { FadeEnd::None } else { FadeEnd::Release };
+            let fade = Fade::fixed(index, 1, value.into());
+            let fade = Fade { can_fade, intensity, force, end, ..fade };
+            let fades = &mut self.faders[at].fades;
+            match fades.iter_mut().find(|fade| fade.index == index) {
+                Some(old) => *old = fade,
+                None => fades.push(fade),
+            }
+        }
+    }
+
+    pub(crate) fn dim_slider(&mut self, slider: WidgetId, level: f64) {
+        self.dim(Owner::Slider(slider), level);
+    }
+
+    pub(crate) fn release_slider(&mut self, slider: WidgetId) {
+        self.stop_fader(Owner::Slider(slider), 0);
+    }
+
+    fn dim(&mut self, owner: Owner, level: f64) {
+        let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
+        if let Some(fader) = self.faders.iter_mut().find(holds) {
+            fader.level = level;
+        }
     }
 
     pub fn act(&mut self, action: LiveAction) {
@@ -703,7 +928,7 @@ impl Playback {
                     }
                 }
             }
-            LiveAction::StopAll => self.runner.stop_all(),
+            LiveAction::StopAll { fade_out } => self.runner.stop_all(fade_out),
             LiveAction::GrandMaster(value) => self.grand_master = value,
             LiveAction::Blackout(on) => self.blackout = on,
         }
@@ -716,13 +941,14 @@ impl Playback {
                 let fades = self.plan.fades(&values, blend_from.as_ref());
                 let fades =
                     fades.iter().map(|fade| Fade::new(fade, fade_in_ms, &self.values)).collect();
-                let index = self.fader(function, false);
+                let index = self.fader(Owner::Function(function), Priority::Normal);
                 self.faders[index].fades = fades;
             }
             FaderChange::Move { efx, moves } => {
                 let plan = self.plan.clone();
                 let planned = &plan.efx[&efx];
-                let index = self.fader(efx, planned.relative);
+                let priority = if planned.relative { Priority::OnTop } else { Priority::Normal };
+                let index = self.fader(Owner::Function(efx), priority);
                 let fades = &mut self.faders[index].fades;
                 for new in moves.into_iter().flat_map(|at| planned.fades(at)) {
                     match fades.iter_mut().find(|fade| fade.index == new.index) {
@@ -732,7 +958,7 @@ impl Playback {
                 }
             }
             FaderChange::Paint { matrix, pixels, fade_in_ms, fade_out_ms } => {
-                let index = self.fader(matrix, false);
+                let index = self.fader(Owner::Function(matrix), Priority::Normal);
                 let fades = &mut self.faders[index].fades;
                 let mut known: BTreeMap<usize, usize> =
                     fades.iter().enumerate().map(|(at, fade)| (fade.index, at)).collect();
@@ -759,43 +985,53 @@ impl Playback {
                 }
             }
             FaderChange::Level { function, level, parent_level } => {
-                let holds = |fader: &&mut Fader| fader.function == function && !fader.stopping;
+                let owner = Owner::Function(function);
+                let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
                 if let Some(fader) = self.faders.iter_mut().find(holds) {
                     (fader.level, fader.parent_level) = (level, parent_level);
                 }
             }
             FaderChange::Stop { function, fade_out_ms } => {
-                let holds = |fader: &Fader| fader.function == function && !fader.stopping;
-                if fade_out_ms == 0 {
-                    self.faders.retain(|fader| !holds(fader));
-                }
-                for fader in self.faders.iter_mut().filter(|fader| holds(fader)) {
-                    fader.stopping = true;
-                    for fade in &mut fader.fades {
-                        fade.retarget(0, fade_out_ms);
-                        if !fade.intensity {
-                            fade.end = FadeEnd::FindTarget;
-                        }
-                    }
+                self.stop_fader(Owner::Function(function), fade_out_ms);
+            }
+        }
+    }
+
+    fn stop_fader(&mut self, owner: Owner, fade_out_ms: u32) {
+        let holds = |fader: &Fader| fader.owner == owner && !fader.stopping;
+        if fade_out_ms == 0 {
+            self.faders.retain(|fader| !holds(fader));
+        }
+        for fader in self.faders.iter_mut().filter(|fader| holds(fader)) {
+            fader.stopping = true;
+            for fade in &mut fader.fades {
+                fade.retarget(0, fade_out_ms);
+                fade.force = false;
+                // After a flash, QLC+ lets every channel go down to 0.
+                if !fade.intensity && !matches!(owner, Owner::Flash(_)) {
+                    fade.end = FadeEnd::FindTarget;
                 }
             }
         }
     }
 
-    /// The place of the fader of a running function, which is added if there is none yet.
-    fn fader(&mut self, function: FunctionId, on_top: bool) -> usize {
-        let holds = |fader: &Fader| fader.function == function && !fader.stopping;
+    /// The place of the fader, which is added if there is none yet.
+    fn fader(&mut self, owner: Owner, priority: Priority) -> usize {
+        let holds = |fader: &Fader| fader.owner == owner && !fader.stopping;
         if let Some(index) = self.faders.iter().position(holds) {
             return index;
         }
-        let first_on_top = self.faders.iter().position(|fader| fader.on_top);
-        let index = first_on_top.filter(|_| !on_top).unwrap_or(self.faders.len());
-        let blend = self.plan.functions[&function].blend;
+        let index = self.faders.iter().position(|fader| fader.priority > priority);
+        let index = index.unwrap_or(self.faders.len());
+        let blend = match owner {
+            Owner::Function(id) | Owner::Flash(id) => self.plan.functions[&id].blend,
+            Owner::Slider(_) => Blend::Normal,
+        };
         self.faders.insert(
             index,
             Fader {
-                function,
-                on_top,
+                owner,
+                priority,
                 blend,
                 fades: Vec::new(),
                 level: 1.0,
@@ -809,6 +1045,8 @@ impl Playback {
     /// Advances all fades by `elapsed` and returns one frame per universe.
     pub fn tick(&mut self, elapsed: Duration) -> &[[u8; UNIVERSE_SIZE]] {
         let elapsed_ms = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.before_tick(&layout.console, playback));
         for change in self.runner.tick(&self.plan.functions, elapsed_ms) {
             self.change_fader(change);
         }
@@ -821,7 +1059,11 @@ impl Playback {
             }
         }
 
-        for fader in &mut self.faders {
+        let first_on_top = self.faders.iter().position(|fader| fader.priority > Priority::Normal);
+        for (index, fader) in self.faders.iter_mut().enumerate() {
+            if first_on_top == Some(index) {
+                self.below.clone_from(values);
+            }
             let Fader { stopping, blend, level, parent_level, .. } = *fader;
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
@@ -832,18 +1074,23 @@ impl Playback {
                 fade.advance(elapsed_ms);
                 fade.write(fade.at_level(level, parent_level), values, slots, blend);
                 let htp = slots[fade.index].is_some_and(|slot| slot.merge == Merge::Htp);
+                if fade.force {
+                    return true;
+                }
                 let no_effect = fade.intensity && htp && blend == Blend::Normal;
                 let dark =
                     (stopping || no_effect) && fade.done() && fade.current == 0 && fade.target == 0;
                 !(dark || releasing && fade.current == fade.target)
             });
         }
+        if first_on_top.is_none() {
+            self.below.clone_from(values);
+        }
         self.faders.retain(|fader| !fader.stopping || !fader.fades.is_empty());
 
         for (index, &value) in values.iter().enumerate() {
             let slot = slots.get(index).copied().flatten();
             self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE] = match slot {
-                Some(slot) if slot.merge == Merge::Htp && self.blackout => 0,
                 Some(slot) if slot.mastered => {
                     let level = f64::from(self.grand_master) / 255.0;
                     (f64::from(value) * level + 0.5).floor() as u8
@@ -855,6 +1102,15 @@ impl Playback {
             let value = &mut self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE];
             *value = curve[*value as usize];
         }
+        if self.blackout {
+            // Dark is 0, whatever the curve of the channel says.
+            for (index, slot) in slots.iter().enumerate() {
+                if slot.is_some_and(|slot| slot.merge == Merge::Htp) {
+                    self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE] = 0;
+                }
+            }
+        }
+        self.with_desk(|desk, playback| desk.after_tick(&layout, playback));
         &self.output
     }
 }

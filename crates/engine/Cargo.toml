@@ -18,3 +18,9 @@ qlcrs-device.workspace = true
 qlcrs-qlc.workspace = true
 qlcrs-script.workspace = true
 serde_json.workspace = true
+
+# Only for the tests.
+[[bin]]
+name = "pads"
+path = "tests/adapter/pads.rs"
+test = false

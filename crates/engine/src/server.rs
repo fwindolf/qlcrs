@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -9,7 +9,7 @@ use std::{fs, thread};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
-use qlcrs_core::Show;
+use qlcrs_core::{DeskAction, Show, WidgetId};
 use qlcrs_qlc::{Library, read_project};
 
 use crate::Engine;
@@ -225,6 +225,8 @@ struct Client {
     name: String,
     outbox: Arc<Outbox>,
     watches_frames: bool,
+    /// The widgets that it holds down.
+    holds: BTreeSet<WidgetId>,
 }
 
 /// The clients that are connected right now.
@@ -239,10 +241,17 @@ impl Clients {
                 // The snapshot contains them, so the new client must not get them.
                 self.tell(engine);
                 outbox.push(FromEngine::Welcome(Box::new(engine.snapshot())));
-                self.0.insert(client, Client { name, outbox, watches_frames: false });
+                self.0.insert(
+                    client,
+                    Client { name, outbox, watches_frames: false, holds: BTreeSet::new() },
+                );
             }
             Incoming::Left(client) => {
-                self.0.remove(&client);
+                // Nobody else would end its flashes.
+                for id in self.0.remove(&client).into_iter().flat_map(|client| client.holds) {
+                    engine.operate(DeskAction::Release(id));
+                }
+                self.tell(engine);
             }
             Incoming::Loaded { client, id, path, show, skipped } => {
                 engine.open(Some(path), *show);
@@ -278,6 +287,14 @@ impl Clients {
             Request::Redo if !engine.redo() => return Err("there is nothing to redo".into()),
             Request::Undo | Request::Redo => {}
             Request::Act(action) => engine.act(action),
+            Request::Operate(action) => {
+                match action {
+                    DeskAction::Press(id) => drop(client.holds.insert(id)),
+                    DeskAction::Release(id) => drop(client.holds.remove(&id)),
+                    _ => {}
+                }
+                engine.operate(action);
+            }
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
             Request::WatchFrames(watch) => client.watches_frames = watch,

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds QLC+'s engine and the reference program: build.sh <5.4.0|4.14.3> <output folder>
-# Afterwards the folder holds `reference` and QLC+'s `resources`.
+# Afterwards the folder holds `reference` and QLC+'s `resources`, and with 4.14.3 also
+# `reference-console`, which has the virtual console.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2" && out=$(cd "$2" && pwd)
@@ -37,7 +38,9 @@ for script in $(grep -l 'Math\.random' "$out"/src/resources/rgbscripts/*.js); do
 done
 qt_dir=/usr/lib/$(uname -m)-linux-gnu/cmake/Qt$qt
 cmake -S "$out/src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DQT_DIR=$qt_dir" "-DQt${qt}_DIR=$qt_dir"
-ninja -C "$out/build" qlcplusengine
+target=qlcplusengine
+[ "$1" = 4.14.3 ] && target=qlcplusui
+ninja -C "$out/build" "$target"
 
 engine=$out/src/engine
 library=$out/build/engine/src
@@ -46,4 +49,13 @@ g++ -std=c++20 -fPIC -w "$here/main.cpp" -o "$out/reference" \
     "-I$engine/src" "-I$engine/audio/src" "-I$out/src/plugins/interfaces" \
     $(pkg-config --cflags --libs "Qt${qt}Core" "Qt${qt}Gui" "Qt${qt}Multimedia" "Qt${qt}Qml") \
     "-L$library" -lqlcplusengine "-Wl,-rpath,$library"
+if [ "$1" = 4.14.3 ]; then
+    ui=$out/build/ui/src
+    # shellcheck disable=SC2046
+    g++ -std=c++20 -fPIC -w -DCONSOLE -rdynamic "$here/main.cpp" -o "$out/reference-console" \
+        "-I$engine/src" "-I$engine/audio/src" "-I$out/src/plugins/interfaces" \
+        "-I$out/src/ui/src" "-I$out/src/ui/src/virtualconsole" "-I$ui" "-I$ui/qlcplusui_autogen/include" \
+        $(pkg-config --cflags --libs Qt5Core Qt5Gui Qt5Widgets Qt5Multimedia Qt5Script) \
+        "-L$library" "-L$ui" -lqlcplusui -lqlcplusengine "-Wl,-rpath,$library" "-Wl,-rpath,$ui"
+fi
 ln -sfn src/resources "$out/resources"

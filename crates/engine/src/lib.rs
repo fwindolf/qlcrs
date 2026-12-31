@@ -14,8 +14,8 @@ use qlcrs_api::{
     Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, History, LiveAction, LiveState, Plan, Playback, Revision, Show,
-    UNIVERSE_SIZE,
+    Command, CommandError, DeskAction, DeskLight, History, LiveAction, LiveState, Plan, Playback,
+    Revision, Show, UNIVERSE_SIZE,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_script::JavaScript;
@@ -141,6 +141,7 @@ impl Engine {
             number: self.number,
             history: self.history_state(),
             live: self.live.clone(),
+            desk: self.playback.desk().clone(),
             devices: self.devices.clone(),
         }
     }
@@ -155,6 +156,7 @@ impl Engine {
         self.show_changed();
         // The snapshot is newer than all of them.
         self.events.clear();
+        self.playback.take_desk_changes();
         let snapshot = Box::new(self.snapshot());
         self.events.push(Event::Opened(snapshot));
     }
@@ -212,13 +214,13 @@ impl Engine {
         self.playback.act(action);
     }
 
+    /// Uses the virtual console, like the mouse and controllers do.
+    pub fn operate(&mut self, action: DeskAction) {
+        self.playback.operate(action);
+    }
+
     /// What happened since the last call.
     pub fn events(&mut self) -> Vec<Event> {
-        let live = self.playback.state();
-        if live != self.live {
-            self.live = live.clone();
-            self.events.push(Event::Live(live));
-        }
         let before = self.devices.clone();
         while let Ok((adapter, report)) = self.reports.try_recv() {
             self.take_report(adapter, report);
@@ -226,6 +228,16 @@ impl Engine {
         if self.devices != before {
             self.events.push(Event::Devices(self.devices.clone()));
         }
+        let live = self.playback.state();
+        if live != self.live {
+            self.live = live.clone();
+            self.events.push(Event::Live(live));
+        }
+        let desk = self.playback.take_desk_changes();
+        if !desk.is_empty() {
+            self.events.push(Event::Desk(desk));
+        }
+        self.light_up();
         std::mem::take(&mut self.events)
     }
 
@@ -258,6 +270,7 @@ impl Engine {
             device::Event::Input { line, channel, value } => {
                 let universe = (line.0 >> 16) as u16;
                 self.events.push(Event::Input { universe, channel, value });
+                self.operate(DeskAction::Input { universe, channel, value });
             }
         }
     }
@@ -288,12 +301,16 @@ impl Engine {
         }
     }
 
-    /// Sets a light on the controller of a universe.
-    pub fn light(&self, universe: u16, channel: u32, light: Light) {
-        let line = line_of(Connection::Feedback(universe));
-        let settings = self.lines.get(&line);
-        if let Some(adapter) = settings.and_then(|line| self.adapters.get(&line.patch.adapter)) {
-            adapter.light(line, channel, light);
+    /// Lets the controllers show what the console shows.
+    fn light_up(&mut self) {
+        for DeskLight { universe, channel, signal } in self.playback.take_lights() {
+            let line = line_of(Connection::Feedback(universe));
+            let settings = self.lines.get(&line);
+            if let Some(adapter) = settings.and_then(|line| self.adapters.get(&line.patch.adapter))
+            {
+                let light = Light { value: signal.value, variant: signal.variant.unwrap_or(0) };
+                adapter.light(line, channel, light);
+            }
         }
     }
 
@@ -315,6 +332,10 @@ impl Engine {
                 self.start_adapter(&settings.patch.adapter);
                 if let Some(adapter) = self.adapters.get(&settings.patch.adapter) {
                     adapter.open(line, settings.clone());
+                    if settings.role == Role::Feedback {
+                        // They belong to the controller that was there before.
+                        self.playback.forget_lights(settings.universe);
+                    }
                 }
             }
         }
