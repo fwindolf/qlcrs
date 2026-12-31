@@ -177,7 +177,8 @@ These follow what audio software already taught its users.
 - Name things as QLC+ does: scene, chaser, collection, universe, virtual console, solo frame. Its users know them.
 - An action that asks for more before it happens ends with "…".
 - Buttons are verbs: "Open", "Add fixture", "Stop all". The button that confirms repeats the verb, never "OK".
-- A problem is one sentence on what happened and one on what happens next: "Not plugged in. It connects as soon as it is."
+- A state names itself in a word or two: "Connected", "Not plugged in". What happens next is not explained when it is what everyone expects: no "It connects as soon as it is", no "The show goes on".
+- A sentence is for the unexpected, or for what the user has to do: "Two controllers fit. Choose one."
 - Addresses and universes count from 1.
 - Leave room: German labels are about a third longer. Truncate names at the end and show them in full in a tooltip.
 
