@@ -73,7 +73,7 @@ fn runs(playback: &Playback) -> bool {
 }
 
 fn state(playback: &Playback) -> ClockState {
-    match playback.desk()[&CLOCK] {
+    match playback.desk()[&CLOCK].clone() {
         WidgetState::Clock(state) => state,
         other => panic!("{other:?}"),
     }

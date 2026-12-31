@@ -183,7 +183,7 @@ It presses buttons, moves sliders, turns pages, switches frames off and on, and 
 controllers. The DMX values and the lights that controllers get have to be the same. `--shrink`
 prints the fewest steps that still make a difference, for single projects.
 
-Frames, buttons, sliders, speed dials, cue lists, XY pads and labels are compared. The reference program deletes other
+Frames, buttons, sliders, speed dials, cue lists, XY pads, matrix widgets and labels are compared. The reference program deletes other
 widgets, because QLCrs does not have them yet or, for clocks and audio triggers, because QLC+ counts real seconds and
 listens to a microphone there, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
@@ -193,7 +193,8 @@ list's fader in steps mode, and of its play button if it has light values of its
 leaves both out. The crossfader is not moved while a cue list pauses. Of an XY pad, only the lights of its pan and
 tilt faders are compared: QLC+ keeps those of presets on after their effect has ended, never lights those of head
 presets, and sends none for the other controls. Pads of QLC+ 5 files that start between two whole positions are left
-out, because QLC+ 4 reads those as 0.
+out, because QLC+ 4 reads those as 0. The list of patterns of a matrix widget is not used, only its own buttons, knobs
+and colours.
 
 QLC+ moves the sliders of relative controls in threads of their own. The reference program moves them with the ticks.
 While such a control is not in its middle, the light of its slider is not compared. Only sliders have relative controls
@@ -240,6 +241,8 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | All audio triggers share one volume of the input, which the last one sets. | Each has its own. |
 | A submaster dims the input of audio triggers, and their channels once more. | It only dims the input. |
 | After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
+| A submaster, or turning a frame on, stops a matrix that something else has started if a matrix widget there is at 0. | It goes on. |
+| A control for a button of a matrix widget presses it again when it is let go. | Only pressing counts, like in QLC+ 5. |
 
 Clocks also do what QLC+ 5 adds: planned functions can have days, an end and repeats, a countdown can start functions,
 and a control turns the plan on or off. These and other parts of QLC+ 5 are different there:
@@ -254,6 +257,9 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A control that turns audio triggers on only does so while it is held. | Every press changes it. |
 | Bars of audio triggers that were set up in version 4 react differently, because the bars show decibels. | Audio triggers of version 4 files measure like version 4. |
 | A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
+
+Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, each widget has its own colours and
+pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.
 
 QLC+ 4 drops what it does not know of a clock or of audio triggers when it saves a show, such as the control for their
 volume. When the sound input is lost, the bars of audio triggers stay where they are, like in QLC+.
@@ -275,6 +281,9 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | A crossfade between two steps of a sequence goes dark. | The next step comes at the end of the fader. |
 | The cues of old files become a chaser whose steps last no time. | Each cue lasts until somebody goes on. |
 | The crossfader and submasters do not dim cues that are collections. | They do. |
+| What a matrix widget changes is saved with the show. | It counts until the show is closed or somebody edits the matrix. |
+| A new pattern with fewer steps can leave a ping-pong matrix beyond its last step for good. | It turns around at the last step. |
+| Matrix widgets of old files can wait for the next loop with their changes. | Changes always count from the next step on. |
 | The kinds of light of a speed dial's presets are lost when the show opens. | They stay. |
 | An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |
 

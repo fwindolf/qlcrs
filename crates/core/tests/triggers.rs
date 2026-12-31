@@ -82,7 +82,7 @@ fn runs(playback: &Playback) -> bool {
 }
 
 fn state(playback: &Playback) -> (bool, u8) {
-    match playback.desk()[&EAR] {
+    match playback.desk()[&EAR].clone() {
         WidgetState::AudioTriggers(state) => (state.enabled, state.volume),
         other => panic!("{other:?}"),
     }

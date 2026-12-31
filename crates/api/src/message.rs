@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {

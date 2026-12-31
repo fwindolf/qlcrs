@@ -196,6 +196,7 @@ impl Console {
             WidgetKind::AudioTriggers(_) => {
                 self.not_yet(id, widget, QlcIcon::AudioInput, around, cx)
             }
+            WidgetKind::Matrix(_) => self.not_yet(id, widget, QlcIcon::Matrix, around, cx),
             WidgetKind::Clock(_) => self.not_yet(id, widget, QlcIcon::Clock, around, cx),
         }
     }

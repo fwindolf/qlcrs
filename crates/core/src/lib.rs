@@ -16,6 +16,7 @@ mod generic;
 mod group;
 mod history;
 mod matrix;
+mod matrix_widget;
 mod pad;
 mod palette;
 mod part;
@@ -56,6 +57,10 @@ pub use history::{History, Revision, UndoError};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPreview, NoSteps, Pattern, PatternRef, Pixels, ScriptEngine,
     matrix_steps,
+};
+pub use matrix_widget::{
+    MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,
+    MatrixWidget, Primary,
 };
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};

@@ -58,14 +58,14 @@ impl Rig {
     }
 
     fn button(&self, id: WidgetId) -> ButtonState {
-        match self.playback.desk()[&id] {
+        match self.playback.desk()[&id].clone() {
             WidgetState::Button(state) => state,
             other => panic!("{other:?}"),
         }
     }
 
     fn slider(&self, id: WidgetId) -> u8 {
-        match self.playback.desk()[&id] {
+        match self.playback.desk()[&id].clone() {
             WidgetState::Slider { value, .. } => value,
             other => panic!("{other:?}"),
         }
@@ -379,7 +379,7 @@ fn only_the_open_page_reacts() {
     rig.input(8, 127);
     assert_eq!(rig.lights(), [(5, 1), (6, 2), (8, 1), (9, 1), (1, 1)]);
     assert_eq!(rig.input(1, 127)[DIMMER_2], 100);
-    let page = |rig: &Rig| match rig.playback.desk()[&DESK] {
+    let page = |rig: &Rig| match rig.playback.desk()[&DESK].clone() {
         WidgetState::Frame { page, .. } => page,
         other => panic!("{other:?}"),
     };

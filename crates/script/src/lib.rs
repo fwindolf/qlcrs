@@ -124,9 +124,19 @@ impl Pattern for Script {
         run(&self.jobs, move |machine| machine.set_colours(id, &colours));
     }
 
-    fn set_property(&mut self, name: &str, value: &str) {
+    fn set_property(&mut self, name: &str, value: &str) -> bool {
         let (id, name, value) = (self.id, name.to_owned(), value.to_owned());
-        run(&self.jobs, move |machine| machine.set_property(id, &name, &value));
+        run(&self.jobs, move |machine| machine.set_property(id, &name, &value)).unwrap_or(false)
+    }
+
+    fn property(&mut self, name: &str) -> Option<String> {
+        let (id, name) = (self.id, name.to_owned());
+        run(&self.jobs, move |machine| machine.property(id, &name)).flatten()
+    }
+
+    fn colours(&mut self) -> Vec<u32> {
+        let id = self.id;
+        run(&self.jobs, move |machine| machine.colours(id)).unwrap_or_default()
     }
 
     fn step_count(&mut self, width: u32, height: u32) -> i32 {
@@ -152,6 +162,8 @@ struct Loaded {
     version: i32,
     /// The names of the functions that set the properties.
     setters: BTreeMap<String, String>,
+    /// The same for those that read them.
+    getters: BTreeMap<String, String>,
 }
 
 impl Machine {
@@ -165,16 +177,18 @@ impl Machine {
         if version <= 0 || !functions.iter().all(|name| self.get(&object, name).is_callable()) {
             return None;
         }
-        let mut setters = BTreeMap::new();
+        let (mut setters, mut getters) = (BTreeMap::new(), BTreeMap::new());
         if version >= 2 {
             let properties = self.get(&object, "properties").as_object()?;
             for property in self.items(&properties)? {
                 let property = property.to_string(&mut self.context).ok()?;
-                setters.extend(setter(&property.to_std_string_lossy()));
+                let property = property.to_std_string_lossy();
+                setters.extend(accessor(&property, "write"));
+                getters.extend(accessor(&property, "read"));
             }
         }
         self.next_id += 1;
-        self.scripts.insert(self.next_id, Loaded { object, version, setters });
+        self.scripts.insert(self.next_id, Loaded { object, version, setters, getters });
         Some(self.next_id)
     }
 
@@ -219,10 +233,25 @@ impl Machine {
         }
     }
 
-    fn set_property(&mut self, id: u64, name: &str, value: &str) {
-        if let Some(setter) = self.scripts[&id].setters.get(name).cloned() {
-            self.call(id, &setter, &[JsString::from(value).into()]);
+    fn set_property(&mut self, id: u64, name: &str, value: &str) -> bool {
+        let Some(setter) = self.scripts[&id].setters.get(name).cloned() else { return false };
+        self.call(id, &setter, &[JsString::from(value).into()]).is_some()
+    }
+
+    fn property(&mut self, id: u64, name: &str) -> Option<String> {
+        let getter = self.scripts[&id].getters.get(name).cloned()?;
+        let value = self.call(id, &getter, &[])?.to_string(&mut self.context).ok()?;
+        Some(value.to_std_string_lossy())
+    }
+
+    /// Those that the script has stored, or none if it cannot tell.
+    fn colours(&mut self, id: u64) -> Vec<u32> {
+        if self.scripts[&id].version < 3 {
+            return Vec::new();
         }
+        let colours = self.call(id, "rgbMapGetColors", &[]).and_then(|colours| colours.as_object());
+        let colours = colours.and_then(|colours| self.items(&colours)).unwrap_or_default();
+        colours.iter().map(|colour| pixel(colour) & 0xff_ffff).collect()
     }
 
     fn step_count(&mut self, id: u64, width: u32, height: u32) -> i32 {
@@ -270,9 +299,9 @@ fn field<'a>(property: &'a str, wanted: &str) -> Option<&'a str> {
     fields.find(|(name, _)| name.trim() == wanted).map(|(_, value)| value)
 }
 
-/// The name of a property and of the function that sets it.
-fn setter(property: &str) -> Option<(String, String)> {
-    Some((field(property, "name")?.to_owned(), field(property, "write")?.trim().to_owned()))
+/// The name of a property and of the function that sets or reads it.
+fn accessor(property: &str, which: &str) -> Option<(String, String)> {
+    Some((field(property, "name")?.to_owned(), field(property, which)?.trim().to_owned()))
 }
 
 /// Without its value.

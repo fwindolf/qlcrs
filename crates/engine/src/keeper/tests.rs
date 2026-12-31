@@ -133,7 +133,7 @@ fn a_show_that_changed_starts_its_functions_again() {
     restored.tick(TICK);
     assert_eq!(restored.started(), [(LOOK, Some(0.5))]);
     assert_eq!(restored.state(), playback.state());
-    let master = |playback: &Playback| playback.desk()[&MASTER];
+    let master = |playback: &Playback| playback.desk()[&MASTER].clone();
     assert_eq!(master(&restored), master(&playback));
 
     // Functions that are gone stay away.

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Button, ButtonAction, Chaser, Control, CueAction, CueList, DeskAction, DeskLight, DialAction,
-    DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, PadAction, PadPoint,
-    PadRange, PlayButtons, RunOrder, Show, SideFader, Signal, Slider, SliderDrives, Trigger,
-    Widget, WidgetId, WidgetKind, XyPad,
+    DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, MatrixAction, MatrixControl,
+    MatrixSetting, PadAction, PadPoint, PadRange, PlayButtons, RunOrder, Show, SideFader, Signal,
+    Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use crate::{Error, Step, Timed, any, is_comparable};
@@ -165,6 +165,43 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                     add(0, DeskAction::Cue(id, action));
                 }
             }
+            WidgetKind::Matrix(matrix) => {
+                let setting = |trigger: &Trigger| {
+                    let mut controls = matrix.controls.iter();
+                    controls.find(|control| control.trigger == *trigger).map(|own| &own.sets)
+                };
+                let controls = triggers(widget).into_iter().filter_map(|trigger| {
+                    let is_button = setting(trigger)
+                        .is_some_and(|sets| !matches!(sets, MatrixSetting::Knob(..)));
+                    Some((trigger.control.filter(can_send)?, is_button))
+                });
+                let controls: Vec<_> = controls.collect();
+                let value = [0, 255, random.below(256) as u8][random.below(3)];
+                if !controls.is_empty() && random.below(3) == 0 {
+                    let (Control { universe, channel, .. }, is_button) =
+                        controls[random.below(controls.len())];
+                    // QLC+ presses a button again when it is let go. QLCrs does not.
+                    let value = if is_button { value.max(1) } else { value };
+                    add(0, DeskAction::Input { universe, channel, value });
+                    continue;
+                }
+                let colour = (random.0 >> 40) as u32;
+                let action = match random.below(8) {
+                    0 => MatrixAction::Colour(random.below(5) as u8, Some(colour)),
+                    1..5 if !matrix.controls.is_empty() => {
+                        let number = random.below(matrix.controls.len());
+                        match matrix.controls[number].sets {
+                            MatrixSetting::Knob(..) => MatrixAction::Turn(number as u16, value),
+                            _ => MatrixAction::Press(number as u16),
+                        }
+                    }
+                    _ => {
+                        add(0, DeskAction::Move(id, value));
+                        continue;
+                    }
+                };
+                add(0, DeskAction::Matrix(id, action));
+            }
             WidgetKind::XyPad(pad) => {
                 let controls = triggers(widget).into_iter().filter_map(|trigger| trigger.control);
                 let controls: Vec<_> = controls.filter(can_send).collect();
@@ -251,6 +288,7 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                     && !(qlc4 && any(show, entry.function, &is_changed))
             })
         }
+        WidgetKind::Matrix(_) => function.is_some_and(|id| is_comparable(show, id, qlc4)),
         WidgetKind::XyPad(pad) => {
             !starts_elsewhere(pad)
                 && widget.functions().all(|function| is_comparable(show, function, qlc4))
@@ -396,6 +434,15 @@ pub fn argument(show: &Show, action: &DeskAction) -> Result<String, Error> {
             CueAction::Select(cue) => format!("cue:{}:select:{cue}", id.0),
             CueAction::Fade(value) => format!("cue:{}:fade:{value}", id.0),
         },
+        DeskAction::Matrix(id, action) => match action {
+            MatrixAction::Press(number) => format!("matrix:{}:press:{number}", id.0),
+            MatrixAction::Turn(number, value) => format!("matrix:{}:turn:{number}:{value}", id.0),
+            MatrixAction::Colour(index, colour) => {
+                let colour = colour.ok_or("no picker takes a colour away")?;
+                format!("matrix:{}:colour:{index}:#{colour:06x}", id.0)
+            }
+            MatrixAction::Pattern(_) => return Err("the reference has no list of patterns".into()),
+        },
         DeskAction::Pad(id, action) => match action {
             PadAction::Move(PadPoint { x, y }) => format!("pad:{}:move:{x}:{y}", id.0),
             PadAction::Narrow(PadRange { x, y }) => {
@@ -498,6 +545,14 @@ impl<'a> Lights<'a> {
                     uses.remove(&(control.universe, control.channel));
                 }
             }
+            // Without the matrix, for example because its script is missing, there is nothing to show.
+            if let WidgetKind::Matrix(matrix) = &widget.kind
+                && matrix.function.is_none_or(|function| !show.functions.contains_key(&function))
+            {
+                for control in triggers(widget).into_iter().filter_map(|trigger| trigger.control) {
+                    uses.remove(&(control.universe, control.channel));
+                }
+            }
             // The lights of the tap button and of the fader follow timers in QLC+.
             if let WidgetKind::SpeedDial(dial) = &widget.kind {
                 for control in [&dial.fader, &dial.tap].into_iter().filter_map(|t| t.control) {
@@ -521,7 +576,17 @@ impl<'a> Lights<'a> {
             WidgetKind::XyPad(pad) => Some([&pad.pan, &pad.tilt]),
             _ => None,
         });
-        let faders = faders.chain(pads.flatten()).filter_map(|trigger| trigger.control);
+        let matrices = show.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::Matrix(matrix) => Some(matrix),
+            _ => None,
+        });
+        let knobs = matrices.flat_map(|matrix| {
+            let is_knob = |own: &&MatrixControl| matches!(own.sets, MatrixSetting::Knob(..));
+            let knobs = matrix.controls.iter().filter(is_knob).map(|own| &own.trigger);
+            knobs.chain([&matrix.fader])
+        });
+        let faders =
+            faders.chain(pads.flatten()).chain(knobs).filter_map(|trigger| trigger.control);
         let at =
             |trigger: &Trigger| trigger.control.map(|control| (control.universe, control.channel));
         let fine = show.console.values().filter_map(|widget| match &widget.kind {
@@ -611,6 +676,7 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
         | WidgetKind::XyPad(_)
         | WidgetKind::Clock(_)
         | WidgetKind::AudioTriggers(_)
+        | WidgetKind::Matrix(_)
         | WidgetKind::Label => None,
     }
 }
@@ -642,6 +708,10 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
             triggers.extend([&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine]);
             triggers.extend([&pad.width, &pad.height]);
             triggers.extend(pad.presets.iter().map(|preset| &preset.trigger));
+        }
+        WidgetKind::Matrix(matrix) => {
+            triggers.push(&matrix.fader);
+            triggers.extend(matrix.controls.iter().map(|control| &control.trigger));
         }
         WidgetKind::Clock(clock) => triggers.extend([&clock.play, &clock.reset]),
         WidgetKind::AudioTriggers(audio) => triggers.extend([&audio.toggle, &audio.volume]),

@@ -52,8 +52,8 @@ fn playing(show: &History) -> Playback {
 }
 
 fn time(playback: &Playback) -> u32 {
-    match playback.desk()[&DIAL] {
-        WidgetState::SpeedDial { time, .. } => time,
+    match &playback.desk()[&DIAL] {
+        WidgetState::SpeedDial { time, .. } => *time,
         other => panic!("{other:?}"),
     }
 }

@@ -561,6 +561,7 @@ pub fn kind_name(kind: &WidgetKind) -> &'static str {
         WidgetKind::Label => "label",
         WidgetKind::Clock(_) => "clock",
         WidgetKind::AudioTriggers(_) => "audio triggers",
+        WidgetKind::Matrix(_) => "RGB matrix",
     }
 }
 

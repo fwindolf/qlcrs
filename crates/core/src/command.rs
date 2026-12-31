@@ -131,6 +131,8 @@ pub enum CommandError {
     /// A clock has a time that no day has.
     NotATime(WidgetId),
     TooManyBands(WidgetId),
+    /// A control of a matrix widget is for a colour that no matrix has, or that is more than 0xRRGGBB.
+    TooManyColours(WidgetId),
     /// A place on an XY pad has to be from 0 to 256, and a limit of a head from 0 to 1.
     PadOutOfRange(WidgetId),
     UnknownPage {
@@ -196,6 +198,9 @@ impl fmt::Display for CommandError {
             Self::NotATime(id) => write!(f, "clock {} has a time after midnight", id.0),
             Self::TooManyBands(id) => {
                 write!(f, "audio triggers {} do not have that many bands", id.0)
+            }
+            Self::TooManyColours(id) => {
+                write!(f, "matrix widget {} has a control for a colour that does not exist", id.0)
             }
             Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {
@@ -373,7 +378,9 @@ impl Command {
             }
             Self::RemoveScript(name) => {
                 let mut matrices = matrices(show);
-                if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone())) {
+                if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone()))
+                    || show.console.values().any(|widget| widget.uses_script(name))
+                {
                     return Err(CommandError::ScriptInUse(name.clone()));
                 }
                 drop(matrices);

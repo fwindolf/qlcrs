@@ -3,19 +3,23 @@ use std::path::Path;
 
 use qlcrs_core::{
     Area, AudioTriggers, BandScale, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
-    ClockKind, Colour, ConsoleSize, Control, CueList, Frame, Level, PadAxis, PadRange, PlayButtons,
-    PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style,
-    Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    ClockKind, Colour, ConsoleSize, Control, CueList, Frame, Level, MatrixPart, MatrixSetting,
+    MatrixWidget, PadAxis, PadRange, PatternRef, PlayButtons, PresetAction, Primary, SideFader,
+    Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId,
+    WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
 use super::merge::merge;
 use super::{Writer, relocate};
+use crate::console::is_known_matrix_control;
 use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS, VOLUME_BAR};
 
 const NONE: u32 = u32::MAX;
 /// QLC+ has the numbers below for the other controls of speed dials and XY pads.
 const FIRST_PRESET: u32 = 16;
+/// The same for the controls of matrix widgets.
+const FIRST_MATRIX_CONTROL: u32 = 30;
 
 /// What a frame of the original file contains, in its order.
 enum Inside {
@@ -202,6 +206,7 @@ impl Assembly<'_> {
             match (self.originals.widgets.remove(&id), self.before.show.console.get(&id)) {
                 (Some(mut original), Some(old)) if original.name == after.name => {
                     let mut before = self.before.widget(id, old);
+                    let left = own_controls(&mut original, &old.kind, &widget.kind);
                     // The chaser that was made of the cues of an old file is written like the others.
                     let has_cues = matches!(old.kind, WidgetKind::CueList(_))
                         && original.child("Function").is_some();
@@ -213,6 +218,7 @@ impl Assembly<'_> {
                         }
                     }
                     merge(&mut original, &before, &after);
+                    original.children.extend(left);
                     original
                 }
                 _ => std::mem::take(&mut after),
@@ -227,6 +233,24 @@ impl Assembly<'_> {
         element.children.splice(place..place, inside.into_iter().map(|(_, inside)| inside));
         element
     }
+}
+
+/// Takes the buttons of a matrix widget out that QLCrs cannot read, so that they survive an edit of the others.
+/// They come last, because the others get new numbers.
+fn own_controls(original: &mut Element, before: &WidgetKind, after: &WidgetKind) -> Vec<Element> {
+    let (WidgetKind::Matrix(before), WidgetKind::Matrix(after)) = (before, after) else {
+        return Vec::new();
+    };
+    if before == after {
+        return Vec::new();
+    }
+    let controls = original.children.extract_if(.., |child| child.name == "Control");
+    let controls = controls.filter(|control| {
+        let text = |name| control.child(name).map_or("", |child| child.text.trim());
+        !is_known_matrix_control(text("Type"), text("Resource"))
+    });
+    let first = FIRST_MATRIX_CONTROL + after.controls.len() as u32;
+    (first..).zip(controls).map(|(id, control)| control.with("ID", id)).collect()
 }
 
 /// The elements that mean something else after the edit.
@@ -256,6 +280,9 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
         {
             &["VolumeBar", "SpectrumBar", "Bar", "Input", "Key", "Volume"]
         }
+        (WidgetKind::Matrix(before), WidgetKind::Matrix(after)) if before != after => {
+            &["Visibility", "Control"]
+        }
         (WidgetKind::XyPad(before), WidgetKind::XyPad(after)) if before != after => {
             &["Position", "Window", "Fixture", "Preset"]
         }
@@ -276,6 +303,7 @@ impl Writer<'_> {
             WidgetKind::XyPad(_) => "XYPad",
             WidgetKind::Clock(_) => "Clock",
             WidgetKind::AudioTriggers(_) => "AudioTriggers",
+            WidgetKind::Matrix(_) => "Matrix",
             WidgetKind::Label => "Label",
         };
         let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
@@ -318,6 +346,10 @@ impl Writer<'_> {
                 element.set("BarsNumber", triggers.bands);
                 element.children.extend([area(widget.area), style(&widget.style)]);
                 self.audio_triggers(&mut element, widget, triggers);
+            }
+            WidgetKind::Matrix(matrix) => {
+                element.children.extend([area(widget.area), style(&widget.style)]);
+                self.matrix_widget(&mut element, widget, matrix);
             }
             WidgetKind::XyPad(pad) => {
                 element.set("InvertedAppearance", u8::from(pad.inverted));
@@ -458,6 +490,55 @@ impl Writer<'_> {
             own.field("Value", preset.time.cast_signed());
             own.children.extend(input(widget, &preset.trigger));
             if let Some(key) = &preset.trigger.key {
+                own.field("Key", key);
+            }
+            element.children.push(own);
+        }
+    }
+
+    fn matrix_widget(&self, element: &mut Element, widget: &Widget, matrix: &MatrixWidget) {
+        let function = matrix.function.map_or(NONE, |id| self.ids.function(id));
+        let function = Element::new("Function").with("ID", function);
+        element.children.push(function.with("InstantApply", "true"));
+        let bits = MatrixPart::all().enumerate();
+        let bits = bits.filter(|(_, part)| matrix.parts.contains(part)).map(|(bit, _)| 1 << bit);
+        element.field("Visibility", bits.sum::<u32>());
+        element.children.extend(input(widget, &matrix.fader));
+        for (id, control) in (FIRST_MATRIX_CONTROL..).zip(&matrix.controls) {
+            let mut own = Element::new("Control").with("ID", id);
+            match &control.sets {
+                MatrixSetting::Colour(index, Some(colour)) => {
+                    own.field("Type", format!("Color{}", index + 1));
+                    own.field("Color", format!("#{colour:06x}"));
+                }
+                MatrixSetting::Colour(index, None) => {
+                    own.field("Type", format!("ResetColor{}", index + 1));
+                    own.field("Resource", "");
+                }
+                MatrixSetting::Knob(index, part) => {
+                    own.field("Type", format!("Color{}Knob", index + 1));
+                    let colour = match part {
+                        Primary::Red => "#ff0000",
+                        Primary::Green => "#00ff00",
+                        Primary::Blue => "#0000ff",
+                    };
+                    own.field("Color", colour);
+                }
+                MatrixSetting::Pattern(pattern, properties) => {
+                    own.field("Type", "Animation");
+                    let name = match pattern {
+                        PatternRef::Plain => "Plain Color",
+                        PatternRef::Script(name) => name,
+                    };
+                    own.field("Resource", name);
+                    for (name, value) in properties {
+                        let property = Element::new("Property").with("Name", name);
+                        own.children.push(property.containing(value));
+                    }
+                }
+            }
+            own.children.extend(input(widget, &control.trigger));
+            if let Some(key) = &control.trigger.key {
                 own.field("Key", key);
             }
             element.children.push(own);

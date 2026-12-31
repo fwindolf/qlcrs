@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::DAY;
-use crate::{BandScale, CommandError, FixtureId, FunctionId, MOST_BANDS, Show};
+use crate::{
+    BandScale, CommandError, FixtureId, FunctionId, MATRIX_COLOURS, MOST_BANDS, MatrixPart,
+    MatrixSetting, MatrixWidget, PatternRef, Show,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WidgetId(pub u32);
@@ -86,6 +89,7 @@ pub enum WidgetKind {
     XyPad(XyPad),
     Clock(Clock),
     AudioTriggers(AudioTriggers),
+    Matrix(MatrixWidget),
     /// Only shows its caption.
     Label,
 }
@@ -686,6 +690,10 @@ impl Widget {
             }
             WidgetKind::Clock(clock) => vec![&mut clock.play, &mut clock.reset],
             WidgetKind::AudioTriggers(AudioTriggers { toggle, volume, .. }) => vec![toggle, volume],
+            WidgetKind::Matrix(MatrixWidget { fader, controls, .. }) => {
+                let controls = controls.iter_mut().map(|control| &mut control.trigger);
+                [fader].into_iter().chain(controls).collect()
+            }
             WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
                 vec![play, stop, next, previous, fader]
             }
@@ -741,6 +749,7 @@ impl Widget {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function,
             WidgetKind::CueList(list) => list.function,
+            WidgetKind::Matrix(matrix) => matrix.function,
             _ => None,
         }
     }
@@ -805,6 +814,7 @@ impl Widget {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function = None,
             WidgetKind::CueList(list) => list.function = None,
+            WidgetKind::Matrix(matrix) => matrix.function = None,
             _ => {}
         }
     }
@@ -837,6 +847,14 @@ impl Widget {
             }
         }
         self
+    }
+
+    /// Whether one of its buttons shows this script.
+    pub(crate) fn uses_script(&self, name: &str) -> bool {
+        let WidgetKind::Matrix(matrix) = &self.kind else { return false };
+        matrix.controls.iter().any(|control| {
+            matches!(&control.sets, MatrixSetting::Pattern(PatternRef::Script(own), _) if own == name)
+        })
     }
 
     fn bars(&self) -> impl Iterator<Item = &AudioBar> {
@@ -971,6 +989,20 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
         let last = triggers.bars.keys().next_back();
         if triggers.bands > MOST_BANDS || last.is_some_and(|last| *last > triggers.bands) {
             return Err(CommandError::TooManyBands(id));
+        }
+    }
+    if let WidgetKind::Matrix(matrix) = &widget.kind {
+        let controls = matrix.controls.iter().filter_map(|control| match control.sets {
+            MatrixSetting::Colour(_, Some(0x100_0000..)) => Some(MATRIX_COLOURS),
+            MatrixSetting::Colour(index, _) | MatrixSetting::Knob(index, _) => Some(index),
+            MatrixSetting::Pattern(..) => None,
+        });
+        let parts = matrix.parts.iter().filter_map(|part| match part {
+            MatrixPart::Colour(index) => Some(*index),
+            _ => None,
+        });
+        if controls.chain(parts).any(|index| index >= MATRIX_COLOURS) {
+            return Err(CommandError::TooManyColours(id));
         }
     }
     if let WidgetKind::XyPad(pad) = &widget.kind {

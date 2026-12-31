@@ -6,16 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
-use crate::matrix::{Canvas, NoScripts, Part};
+use crate::matrix::{Canvas, NoScripts, Part, set_colour};
 use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::simple_desk::SimpleDesk;
 use crate::{
     Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
     DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
-    Head, Levels, Listener, ListenerId, Matrix, MatrixDrives, Merge, PadRange, Pixels,
-    PresetAction, Scene, ScriptEngine, Show, SimpleDeskAction, SimpleDeskState, Sound, SoundId,
-    Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
+    Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
+    PatternRef, Pixels, PresetAction, Scene, ScriptEngine, Show, SimpleDeskAction, SimpleDeskState,
+    Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -34,6 +34,8 @@ pub struct Plan {
     palettes: BTreeMap<FunctionId, Values>,
     pub(crate) beats: Beats,
     pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
+    /// All that the show has, because widgets can give them to matrices.
+    scripts: BTreeMap<String, Arc<str>>,
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
@@ -431,11 +433,34 @@ impl Plan {
             palettes,
             beats: show.beats,
             canvases,
+            scripts: show.scripts.clone(),
             matrices,
             curves,
             layout: Arc::new(Layout::new(show)),
             cue_stacks: show.cue_stacks.clone(),
             channels_groups,
+        }
+    }
+
+    fn script(&self, pattern: &PatternRef) -> Option<Arc<str>> {
+        match pattern {
+            PatternRef::Plain => None,
+            PatternRef::Script(name) => self.scripts.get(name).cloned(),
+        }
+    }
+
+    fn has_pattern(&self, pattern: &PatternRef) -> bool {
+        *pattern == PatternRef::Plain || self.script(pattern).is_some()
+    }
+
+    /// Changes how a matrix looks, but not where it is.
+    fn set_matrix(&mut self, id: FunctionId, matrix: Matrix) {
+        let script = self.script(&matrix.pattern);
+        if let Some(canvas) = self.canvases.get_mut(&id) {
+            canvas.script = script;
+        }
+        if let Some(function) = self.functions.get_mut(&id) {
+            function.kind = FunctionKind::Matrix(matrix);
         }
     }
 
@@ -739,6 +764,14 @@ struct LiveSpeed {
     live: Speed,
 }
 
+/// A matrix whose looks somebody changed on the console.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LiveMatrix {
+    /// The one in the show.
+    edited: Matrix,
+    live: Matrix,
+}
+
 /// Everything that a restart must not lose, see [`Playback::saved`].
 #[derive(Debug, Serialize)]
 pub struct SavedPlayback<'a> {
@@ -748,6 +781,7 @@ pub struct SavedPlayback<'a> {
     blackout: bool,
     operating: bool,
     speeds: &'a BTreeMap<FunctionId, LiveSpeed>,
+    live_matrices: &'a BTreeMap<FunctionId, LiveMatrix>,
     now_ms: i64,
     values: &'a [u8],
     below: &'a [u8],
@@ -764,6 +798,8 @@ pub struct RestoredPlayback {
     blackout: bool,
     operating: bool,
     speeds: BTreeMap<FunctionId, LiveSpeed>,
+    #[serde(default)]
+    live_matrices: BTreeMap<FunctionId, LiveMatrix>,
     now_ms: i64,
     values: Vec<u8>,
     below: Vec<u8>,
@@ -850,6 +886,8 @@ pub struct Playback {
     time: Option<DayTime>,
     /// The speeds that were set by hand, until somebody edits them.
     speeds: BTreeMap<FunctionId, LiveSpeed>,
+    /// The same for the looks of matrices.
+    live_matrices: BTreeMap<FunctionId, LiveMatrix>,
     /// How long it plays already.
     now_ms: i64,
     /// Where between two ticks the current action is.
@@ -929,6 +967,7 @@ impl Default for Playback {
             operating: false,
             time: None,
             speeds: BTreeMap::new(),
+            live_matrices: BTreeMap::new(),
             now_ms: 0,
             offset_ms: 0,
             values: Vec::new(),
@@ -965,6 +1004,7 @@ impl Playback {
             blackout: self.blackout,
             operating: self.operating,
             speeds: &self.speeds,
+            live_matrices: &self.live_matrices,
             now_ms: self.now_ms,
             values: &self.values,
             below: &self.below,
@@ -983,6 +1023,7 @@ impl Playback {
             blackout,
             operating,
             speeds,
+            live_matrices,
             now_ms,
             values,
             below,
@@ -1009,7 +1050,8 @@ impl Playback {
         self.operating = operating;
         (self.values, self.below) = (values, below);
         (self.speeds, self.now_ms) = (speeds, now_ms);
-        self.plan = self.with_live_speeds(plan);
+        self.live_matrices = live_matrices;
+        self.plan = self.with_live_changes(plan);
         self.runner.restore(&self.plan, self.scripts.as_mut());
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.restarted(&layout.console, playback));
@@ -1047,7 +1089,7 @@ impl Playback {
     }
 
     fn change_plan(&mut self, plan: Arc<Plan>, blind: bool) {
-        let plan = self.with_live_speeds(plan);
+        let plan = self.with_live_changes(plan);
         // Never drop a universe, so that its fixtures go dark instead of keeping their last frame.
         let universes = plan.universes.max(self.output.len());
         self.values.resize(universes * UNIVERSE_SIZE, 0);
@@ -1159,11 +1201,13 @@ impl Playback {
             desk.after_tick(&new, playback);
             desk.fit_cues(&new, playback);
             desk.hold_pads(&new, playback);
+            desk.look_at_matrices(&new.console, playback, |_| true);
         });
     }
 
-    /// Keeps the speeds that were set by hand, except those that the show has changed.
-    fn with_live_speeds(&mut self, mut plan: Arc<Plan>) -> Arc<Plan> {
+    /// Keeps the speeds and the looks of matrices that were set by hand, except those that the show has
+    /// changed.
+    fn with_live_changes(&mut self, mut plan: Arc<Plan>) -> Arc<Plan> {
         self.speeds.retain(|id, speed| {
             plan.functions.get(id).is_some_and(|function| function.speed == speed.edited)
         });
@@ -1171,6 +1215,15 @@ impl Playback {
             if let Some(function) = Arc::make_mut(&mut plan).functions.get_mut(id) {
                 function.speed = speed.live;
             }
+        }
+        self.live_matrices.retain(|id, LiveMatrix { edited, live }| {
+            let is_same = plan.functions.get(id).is_some_and(
+                |function| matches!(&function.kind, FunctionKind::Matrix(own) if own == edited),
+            );
+            is_same && plan.has_pattern(&live.pattern)
+        });
+        for (&id, LiveMatrix { live, .. }) in &self.live_matrices {
+            Arc::make_mut(&mut plan).set_matrix(id, live.clone());
         }
         plan
     }
@@ -1187,6 +1240,74 @@ impl Playback {
         self.speeds.entry(function).or_insert(LiveSpeed { edited, live }).live = live;
         *speed = live;
         self.runner.change_speed(&plan.functions, function, new_duration);
+    }
+
+    /// A matrix as it looks right now.
+    pub(crate) fn matrix(&self, id: FunctionId) -> Option<&Matrix> {
+        match &self.plan.functions.get(&id)?.kind {
+            FunctionKind::Matrix(matrix) => Some(matrix),
+            _ => None,
+        }
+    }
+
+    /// The colours of a matrix right now, also if it leaves them to its pattern.
+    pub(crate) fn matrix_colours(&mut self, id: FunctionId) -> Vec<Option<u32>> {
+        let colours = self.matrix(id).map(|matrix| matrix.colours.clone()).unwrap_or_default();
+        if !colours.is_empty() {
+            return colours;
+        }
+        let own = self.runner.pattern_colours(id);
+        if own.is_empty() { vec![Some(0xff_0000)] } else { own.into_iter().map(Some).collect() }
+    }
+
+    pub(crate) fn matrix_property(&mut self, id: FunctionId, name: &str) -> Option<String> {
+        let own = self.runner.matrix_property(id, name);
+        own.or_else(|| self.matrix(id)?.properties.get(name).cloned())
+    }
+
+    /// Changes a colour of a matrix from its next step on, without an edit.
+    pub(crate) fn set_matrix_colour(&mut self, id: FunctionId, index: u8, colour: Option<u32>) {
+        if index >= MATRIX_COLOURS {
+            return;
+        }
+        let mut colours = self.matrix_colours(id);
+        set_colour(&mut colours, index.into(), colour);
+        let Some(matrix) = self.matrix(id) else { return };
+        let live = Matrix { colours, ..matrix.clone() };
+        self.runner.recolour(id, &live);
+        self.keep_matrix(id, live);
+    }
+
+    /// Changes the pattern of a matrix from its next step on, without an edit. Its other settings stay if
+    /// the new pattern has them too.
+    pub(crate) fn set_matrix_pattern(
+        &mut self,
+        id: FunctionId,
+        pattern: &PatternRef,
+        properties: &BTreeMap<String, String>,
+    ) {
+        let Some(mut live) = self.matrix(id).cloned() else { return };
+        if !self.plan.has_pattern(pattern) {
+            return;
+        }
+        live.pattern = pattern.clone();
+        live.properties.extend(properties.clone());
+        if let Some(canvas) = self.plan.canvases.get(&id) {
+            let canvas = Canvas { script: self.plan.script(pattern), ..canvas.clone() };
+            if !self.runner.switch_pattern(id, &mut live, canvas, self.scripts.as_mut()) {
+                return;
+            }
+        }
+        self.keep_matrix(id, live);
+    }
+
+    fn keep_matrix(&mut self, id: FunctionId, live: Matrix) {
+        let Some(edited) = self.matrix(id).cloned() else { return };
+        self.live_matrices
+            .entry(id)
+            .or_insert_with(|| LiveMatrix { edited, live: live.clone() })
+            .live = live.clone();
+        Arc::make_mut(&mut self.plan).set_matrix(id, live);
     }
 
     pub(crate) fn tap(&mut self, function: FunctionId) {
@@ -1249,6 +1370,12 @@ impl Playback {
 
     /// Goes back to operating, without starting the startup function, and puts the console where it
     /// was in another version of the show.
+    /// Keeps how the matrices looked on the console before a restart, for the next plan. Those that somebody has
+    /// edited since then look as they do in the show.
+    pub fn restore_looks(&mut self, saved: &RestoredPlayback) {
+        self.live_matrices.clone_from(&saved.live_matrices);
+    }
+
     pub fn restore_desk(&mut self, operating: bool, saved: &DeskState) {
         self.operating = operating;
         let layout = self.plan.layout.clone();

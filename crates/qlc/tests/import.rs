@@ -192,7 +192,7 @@ fn reports_everything_it_leaves_out() {
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
         unsupported("VirtualConsole/GrandMaster/Input", 1),
-        unsupported("VirtualConsole/Matrix", 1),
+        unsupported("VirtualConsole/Hologram", 1),
     ];
     assert_eq!(import.skipped, expected);
 }

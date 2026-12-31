@@ -55,7 +55,12 @@ pub trait Pattern: fmt::Debug + Send {
     fn colour_count(&mut self) -> usize;
     /// As 0xFFRRGGBB, or 0 for colours that are not set.
     fn set_colours(&mut self, colours: &[u32]);
-    fn set_property(&mut self, name: &str, value: &str);
+    /// Returns whether it has such a setting.
+    fn set_property(&mut self, name: &str, value: &str) -> bool;
+    /// The value of a setting, or `None` if it does not have it.
+    fn property(&mut self, name: &str) -> Option<String>;
+    /// The colours that it uses right now, as 0xRRGGBB. Empty if it cannot tell.
+    fn colours(&mut self) -> Vec<u32>;
     fn step_count(&mut self, width: u32, height: u32) -> i32;
     /// `None` if it failed.
     fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels>;
@@ -85,7 +90,15 @@ impl Pattern for Plain {
         1
     }
     fn set_colours(&mut self, _colours: &[u32]) {}
-    fn set_property(&mut self, _name: &str, _value: &str) {}
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
     fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
         1
     }
@@ -127,19 +140,33 @@ pub(crate) struct LoadedMatrix {
 
 impl LoadedMatrix {
     pub fn new(matrix: &Matrix, canvas: Canvas, scripts: &mut dyn ScriptEngine) -> Self {
-        let mut pattern = match &matrix.pattern {
-            PatternRef::Plain => Some(Box::new(Plain) as Box<dyn Pattern>),
-            PatternRef::Script(_) => canvas.script.as_ref().and_then(|source| scripts.load(source)),
-        };
+        let pattern = load(&matrix.pattern, &canvas, scripts);
+        Self::with(matrix, canvas, pattern)
+    }
+
+    /// Gives the matrix another pattern, whose colours it takes over. Settings that the pattern does not
+    /// have are dropped. Returns `None` if the pattern cannot be loaded.
+    pub fn switch(
+        matrix: &mut Matrix,
+        canvas: Canvas,
+        scripts: &mut dyn ScriptEngine,
+    ) -> Option<Self> {
+        let mut pattern = load(&matrix.pattern, &canvas, scripts)?;
+        // Like in QLC+, plain patterns leave the settings for the script after them.
+        if matrix.pattern != PatternRef::Plain {
+            matrix.properties.retain(|name, value| pattern.set_property(name, value));
+        }
+        for (index, colour) in pattern.colours().into_iter().enumerate() {
+            set_colour(&mut matrix.colours, index, Some(colour));
+        }
+        Some(Self::with(matrix, canvas, Some(pattern)))
+    }
+
+    fn with(matrix: &Matrix, canvas: Canvas, mut pattern: Option<Box<dyn Pattern>>) -> Self {
         let (mut steps, mut fades_colour) = (0, false);
         if let Some(pattern) = &mut pattern {
-            let count = pattern.colour_count();
-            fades_colour = count > 1;
-            let colour = |index| matrix.colours.get(index).copied().flatten();
-            let colours = (0..count).map(|index| colour(index).map_or(0, |rgb| 0xff00_0000 | rgb));
-            if !matrix.colours.is_empty() {
-                pattern.set_colours(&colours.collect::<Vec<_>>());
-            }
+            fades_colour = pattern.colour_count() > 1;
+            send_colours(matrix, pattern.as_mut());
             for (name, value) in &matrix.properties {
                 pattern.set_property(name, value);
             }
@@ -150,6 +177,22 @@ impl LoadedMatrix {
 
     pub fn steps(&self) -> u32 {
         self.steps.max(0) as u32
+    }
+
+    /// Takes the colours of the matrix over, without starting the pattern again.
+    pub fn recolour(&mut self, matrix: &Matrix) {
+        if let Some(pattern) = &mut self.pattern {
+            send_colours(matrix, pattern.as_mut());
+        }
+    }
+
+    pub fn property(&mut self, name: &str) -> Option<String> {
+        self.pattern.as_mut()?.property(name)
+    }
+
+    /// The colours of the pattern itself.
+    pub fn own_colours(&mut self) -> Vec<u32> {
+        self.pattern.as_mut().map(|pattern| pattern.colours()).unwrap_or_default()
     }
 
     pub fn canvas(&self) -> &Canvas {
@@ -177,6 +220,35 @@ impl LoadedMatrix {
             age_ms: None,
         }
     }
+}
+
+fn load(
+    pattern: &PatternRef,
+    canvas: &Canvas,
+    scripts: &mut dyn ScriptEngine,
+) -> Option<Box<dyn Pattern>> {
+    match pattern {
+        PatternRef::Plain => Some(Box::new(Plain)),
+        PatternRef::Script(_) => scripts.load(canvas.script.as_ref()?),
+    }
+}
+
+fn send_colours(matrix: &Matrix, pattern: &mut dyn Pattern) {
+    if matrix.colours.is_empty() {
+        return;
+    }
+    let colour = |index| matrix.colours.get(index).copied().flatten();
+    let count = pattern.colour_count();
+    let colours = (0..count).map(|index| colour(index).map_or(0, |rgb| 0xff00_0000 | rgb));
+    pattern.set_colours(&colours.collect::<Vec<_>>());
+}
+
+/// Sets one colour of a matrix.
+pub(crate) fn set_colour(colours: &mut Vec<Option<u32>>, index: usize, colour: Option<u32>) {
+    if colours.len() <= index {
+        colours.resize(index + 1, None);
+    }
+    colours[index] = colour;
 }
 
 type Rgb = [i32; 3];
@@ -310,6 +382,15 @@ impl MatrixRun {
         self.steps = loaded.steps;
         self.update_colour(matrix, loaded.fades_colour);
         self.repaint = true;
+    }
+
+    /// Goes on with another pattern from the next step on, like QLC+.
+    pub fn switch(&mut self, matrix: &Matrix, loaded: &LoadedMatrix) {
+        self.steps = loaded.steps;
+        // QLC+ never turns around again if the new pattern has fewer steps.
+        if matrix.order == RunOrder::PingPong {
+            self.step = self.step.min(loaded.steps.saturating_sub(1)).max(0);
+        }
     }
 
     pub fn rewind(&mut self) {

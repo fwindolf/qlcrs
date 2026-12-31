@@ -210,7 +210,7 @@ fn a_stick_does_not_go_on_by_itself() {
     for _ in 0..10 {
         playback.tick(TICK);
     }
-    let place = playback.desk()[&FADER];
+    let place = playback.desk()[&FADER].clone();
     // Nobody hears that it is let go while the engine is away.
     let mut restored = restarted(&playback, &show, Duration::from_secs(1));
     for _ in 0..10 {

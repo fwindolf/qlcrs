@@ -888,3 +888,65 @@ fn audio_triggers_survive_an_edit() {
         }
     }
 }
+
+#[test]
+fn matrix_widgets_survive_an_edit() {
+    let control = |id: u8, kind: &str, rest: &str| {
+        format!("<Control ID=\"{id}\"><Type>{kind}</Type>{rest}</Control>")
+    };
+    let controls = [
+        control(9, "Animation", "<Resource>Plain Color</Resource><Key>P</Key>"),
+        control(2, "StartColor", "<Color>#ff8000</Color><Input Universe=\"0\" Channel=\"7\"/>"),
+        control(3, "Color4Knob", "<Color>#00ff00</Color><Input Universe=\"0\" Channel=\"8\"/>"),
+        control(4, "ResetColor5", "<Color>#000000</Color>"),
+        control(5, "Animation", "<Resource>Dots</Resource><Property Name=\"size\">2</Property>"),
+        control(6, "Text", "<Resource>Hello</Resource>"),
+    ];
+    let text = format!(
+        "<Workspace><Creator><Version>4.14.3</Version></Creator><Engine>\
+         <Function ID=\"7\" Type=\"RGBMatrix\" Name=\"Look\"><Algorithm Type=\"Plain\"/></Function>\
+         </Engine><VirtualConsole><Frame Caption=\"\"><Matrix Caption=\"Board\" ID=\"1\">{PLACE}\
+         <Function ID=\"7\" InstantApply=\"true\"/><Visibility>9</Visibility>\
+         <Input Universe=\"0\" Channel=\"5\"/>{}</Matrix></Frame></VirtualConsole></Workspace>",
+        controls.concat()
+    );
+    let kind = |import: &Import| match &import.show.console[&WidgetId(1)].kind {
+        WidgetKind::Matrix(matrix) => matrix.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut library = Library::default();
+    library.add_script("algo.name = \"Dots\";");
+    let mut import = read_project(&text, &library).unwrap();
+    let text_is_missing =
+        Skipped::Unsupported { what: "VirtualConsole/Matrix/Text".into(), count: 1 };
+    assert_eq!(import.skipped, [text_is_missing]);
+    let mut own = kind(&import);
+    assert_eq!(own.function, Some(FunctionId(7)));
+    assert_eq!(own.fader.control.unwrap().channel, 5);
+    assert_eq!(own.parts, [MatrixPart::Fader, MatrixPart::Colour(0)].into());
+    let sets: Vec<_> = own.controls.iter().map(|control| control.sets.clone()).collect();
+    let dots = PatternRef::Script("Dots".into());
+    let expected = [
+        MatrixSetting::Colour(0, Some(0xff_8000)),
+        MatrixSetting::Knob(3, Primary::Green),
+        MatrixSetting::Colour(4, None),
+        MatrixSetting::Pattern(dots, [("size".into(), "2".into())].into()),
+        MatrixSetting::Pattern(PatternRef::Plain, Default::default()),
+    ];
+    assert_eq!(sets, expected, "in the order of their numbers");
+    assert_eq!(own.controls[4].trigger.key.as_deref(), Some("P"));
+    assert!(import.show.scripts.contains_key("Dots"), "so that the button works");
+
+    own.controls.swap(0, 3);
+    own.parts.insert(MatrixPart::Patterns);
+    import.show.console.get_mut(&WidgetId(1)).unwrap().kind = WidgetKind::Matrix(own.clone());
+    let empty = Original::default();
+    for original in [&import.original, &empty] {
+        let written = original.write(&import.show);
+        let again = read_project(&written, &library).unwrap();
+        assert_eq!(kind(&again), own, "{written}");
+        // Only the original has the text.
+        assert_eq!(again.skipped.is_empty(), std::ptr::eq(original, &empty), "{written}");
+        assert_eq!(written.contains("<Resource>Hello</Resource>"), !again.skipped.is_empty());
+    }
+}

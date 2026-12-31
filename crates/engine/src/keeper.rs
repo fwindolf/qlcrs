@@ -95,8 +95,12 @@ impl Found {
     /// Goes on with the show. `kept` is the one that was running, before the latest edits. If it is
     /// not known, the functions of `show` start again.
     fn restore(self, kept: Option<&Show>, show: &Show, playback: &mut Playback) {
+        let saved = RestoredPlayback::deserialize(&self.playback).ok();
+        if let Some(saved) = &saved {
+            playback.restore_looks(saved);
+        }
         if let Some(kept) = kept
-            && let Ok(saved) = RestoredPlayback::deserialize(&self.playback)
+            && let Some(saved) = saved
         {
             let later = match self.ended {
                 true => Duration::ZERO,

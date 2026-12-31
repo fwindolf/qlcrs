@@ -192,7 +192,7 @@ pub fn read_project_with(
                     }
                 }
             }
-            "VirtualConsole" => read_console(&mut import, part, &mut skip),
+            "VirtualConsole" => read_console(&mut import, library, part, &mut skip),
             "SimpleDesk" => {
                 for node in elements(part) {
                     match node.tag_name().name() {

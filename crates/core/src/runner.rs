@@ -4,12 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
-use crate::matrix::{LoadedMatrix, MatrixRun};
+use crate::matrix::{Canvas, LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent};
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Chaser, FOREVER, Function, FunctionId, FunctionKind, PadRange, RunOrder, ScriptEngine,
+    Chaser, FOREVER, Function, FunctionId, FunctionKind, Matrix, PadRange, RunOrder, ScriptEngine,
     Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, Values, WidgetId,
 };
 
@@ -1356,6 +1356,40 @@ impl Runner {
                 ends.max().unwrap_or(0)
             }
         }
+    }
+
+    /// Gives a matrix the colours that it has now.
+    pub fn recolour(&mut self, id: FunctionId, matrix: &Matrix) {
+        if let Some(loaded) = self.matrices.get_mut(&id) {
+            loaded.recolour(matrix);
+        }
+    }
+
+    /// Gives a matrix the pattern that it has now, see [`LoadedMatrix::switch`]. Returns false if the
+    /// pattern cannot be loaded.
+    pub fn switch_pattern(
+        &mut self,
+        id: FunctionId,
+        matrix: &mut Matrix,
+        canvas: Canvas,
+        scripts: &mut dyn ScriptEngine,
+    ) -> bool {
+        let Some(loaded) = LoadedMatrix::switch(matrix, canvas, scripts) else { return false };
+        if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
+            progress.switch(matrix, &loaded);
+        }
+        self.matrices.insert(id, loaded);
+        true
+    }
+
+    /// What the pattern of a matrix has for one of its settings.
+    pub fn matrix_property(&mut self, id: FunctionId, name: &str) -> Option<String> {
+        self.matrices.get_mut(&id)?.property(name)
+    }
+
+    /// The colours that the pattern of a matrix has by itself.
+    pub fn pattern_colours(&mut self, id: FunctionId) -> Vec<u32> {
+        self.matrices.get_mut(&id).map(LoadedMatrix::own_colours).unwrap_or_default()
     }
 
     fn load_matrices(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {

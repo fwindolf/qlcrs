@@ -119,7 +119,7 @@ impl Stage {
 
     pub fn state(&mut self, widget: WidgetId) -> WidgetState {
         self.engine.events();
-        self.engine.snapshot().desk[&widget]
+        self.engine.snapshot().desk[&widget].clone()
     }
 
     pub fn running(&mut self) -> Vec<FunctionId> {

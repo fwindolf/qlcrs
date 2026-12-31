@@ -13,6 +13,7 @@ const COLUMN: &str = r#"
     algo.setSize = function (size) { algo.size = parseInt(size); };
     algo.getSize = function () { return algo.size; };
     algo.rgbMapSetColors = function (colours) { algo.colours = colours; };
+    algo.rgbMapGetColors = function () { return algo.colours; };
     algo.rgbMapStepCount = function (width, height) { return width * algo.size; };
     algo.rgbMap = function (width, height, rgb, step) {
         if (step === 99) { throw new Error("no such step"); }
@@ -35,8 +36,12 @@ fn runs_a_script_that_keeps_its_state() {
     let mut script = JavaScript::new().load(COLUMN).unwrap();
     assert_eq!(script.colour_count(), 3);
     script.set_colours(&[1, 0xff00_ff00, 0]);
-    script.set_property("size", "4");
-    script.set_property("unknown", "4");
+    assert_eq!(script.colours(), [1, 0x00_ff00, 0]);
+    assert_eq!(script.property("size").as_deref(), Some("1"));
+    assert!(script.set_property("size", "4"));
+    assert_eq!(script.property("size").as_deref(), Some("4"));
+    assert!(!script.set_property("unknown", "4"));
+    assert_eq!(script.property("unknown"), None);
     assert_eq!(script.step_count(3, 2), 12);
     let first = script.draw(3, 2, 0, 0).unwrap();
     assert_eq!(first, [[0xff00_ff00, 2, 0], [0xff00_ff00, u32::MAX, 0]], "1.5 is rounded");

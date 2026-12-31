@@ -55,6 +55,9 @@
 #include "vccuelist.h"
 #include "vclabel.h"
 #include "vcslider.h"
+#include "vcmatrix.h"
+#include "vcmatrixcontrol.h"
+#include "rgbmatrix.h"
 #include "vcspeeddial.h"
 #include "vcxypad.h"
 #include "vcxypadarea.h"
@@ -449,6 +452,32 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         else if (c[2] == "select") cues->m_tree->setCurrentItem(cues->m_tree->topLevelItem(c[3].toInt()));
         else if (cues->sideFaderMode() != VCCueList::None) cues->m_sideFader->setValue(c[3].toInt());
     }
+    else if (auto* own = qobject_cast<VCMatrix*>(widget))
+    {
+        if (c[0] == "slide") own->slotSetSliderValue(c[2].toInt());
+        else if (c[2] == "colour")
+        {
+            const QRgb colour = QColor(c[4]).rgb();
+            switch (c[3].toInt())
+            {
+                case 0: own->slotColor1Changed(colour); break;
+                case 1: own->slotColor2Changed(colour); break;
+                case 2: own->slotColor3Changed(colour); break;
+                case 3: own->slotColor4Changed(colour); break;
+                default: own->slotColor5Changed(colour);
+            }
+        }
+        else
+        {
+            // QLCrs does not have the others yet.
+            QList<VCMatrixControl*> controls;
+            for (VCMatrixControl* control : own->customControls())
+                if (control->m_type != VCMatrixControl::Image && control->m_type != VCMatrixControl::Text) controls.append(control);
+            QWidget* part = own->getWidget(controls.at(c[3].toInt()));
+            if (c[2] == "press") qobject_cast<QPushButton*>(part)->click();
+            else qobject_cast<KnobWidget*>(part)->setValue(c[4].toInt());
+        }
+    }
     else if (auto* slider = qobject_cast<VCSlider*>(widget))
     {
         // What a controller does, see VCSlider::slotInputValueChanged, but in the slider's own range.
@@ -483,6 +512,16 @@ template <class U> void process(U* u, uint ms)
 // The music of a project is not there, and QLC+ 4 crashes when a function without its file ends. This
 // takes the place of the function in the library.
 void Audio::slotEndOfStream() {}
+
+#ifdef CONSOLE
+// QLC+ stops a matrix that something else has started when a submaster moves or its frame is enabled, because
+// the fader of the widget is at 0. QLCrs does not.
+void VCMatrix::adjustIntensity(qreal value)
+{
+    VCWidget::adjustIntensity(value);
+    if (m_slider->value() > 0) slotSliderMoved(m_slider->value());
+}
+#endif
 
 int main(int argc, char** argv)
 {
@@ -555,7 +594,8 @@ int main(int argc, char** argv)
     for (VCWidget* widget : console.findChildren<VCWidget*>())
         if (!qobject_cast<VCFrame*>(widget) && !qobject_cast<VCButton*>(widget) &&
             !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCSpeedDial*>(widget) &&
-            !qobject_cast<VCCueList*>(widget) && !qobject_cast<VCLabel*>(widget) && !qobject_cast<VCXYPad*>(widget))
+            !qobject_cast<VCCueList*>(widget) && !qobject_cast<VCLabel*>(widget) && !qobject_cast<VCXYPad*>(widget) &&
+            !qobject_cast<VCMatrix*>(widget))
         {
             console.m_widgetsMap.remove(console.m_widgetsMap.key(widget));
             for (VCFrame* frame : console.findChildren<VCFrame*>()) frame->m_pagesMap.remove(widget);
@@ -615,6 +655,9 @@ int main(int argc, char** argv)
             else fn->stop(FunctionParent::master());
         }
 #ifdef CONSOLE
+        // Otherwise the lights would wait for a timer.
+        for (VCMatrix* own : console.findChildren<VCMatrix*>())
+            if (own->m_updateTimer->isActive()) { own->m_updateTimer->stop(); own->slotUpdate(); }
         // A button makes a chaser start at its first step even if it runs backwards, one tick early,
         // and without the level of the button in that step. It also starts a chaser that runs already
         // again. QLCrs treats all starts the same.

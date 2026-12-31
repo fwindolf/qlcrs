@@ -132,8 +132,8 @@ fn next(playback: &mut Playback) -> ([u8; 4], [u8; 4]) {
 }
 
 fn state(playback: &Playback) -> PadState {
-    match playback.desk()[&PAD] {
-        WidgetState::XyPad(state) => state,
+    match &playback.desk()[&PAD] {
+        WidgetState::XyPad(state) => *state,
         other => panic!("{other:?}"),
     }
 }

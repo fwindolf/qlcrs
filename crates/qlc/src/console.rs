@@ -4,25 +4,32 @@ use qlcrs_core::{
     Area, AudioBar, AudioTriggers, BandScale, BarDrives, Blend, Border, Button, ButtonAction,
     Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
     DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
-    FunctionKind, Level, MOST_BANDS, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages,
-    PlayButtons, PresetAction, Show, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives,
-    Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget, WidgetId,
-    WidgetKind, XyPad,
+    FunctionKind, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart, MatrixSetting,
+    MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages, PatternRef,
+    PlayButtons, PresetAction, Primary, Show, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
+use crate::library::Library;
 use crate::project::{Import, Skipped};
 use crate::write::Part;
 use crate::xml::{child, child_text, elements, number, text};
 
 /// QLC+ 4 has one frame around everything, and QLC+ 5 has one for each page of the console.
-pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMut(String)) {
+pub(crate) fn read_console(
+    import: &mut Import,
+    library: &Library,
+    node: Node,
+    skip: &mut impl FnMut(String),
+) {
     let ids = node.descendants().filter(is_widget).filter_map(id_of).collect();
     let root = node.document().root_element();
     let version = child(root, "Creator").and_then(|node| child_text(node, "Version"));
     let major = version.and_then(|version| version.trim().split('.').next()?.parse().ok());
     let is_qlc5 = major.is_some_and(|major: u32| major >= 5);
-    let mut reader = Reader { ids, next: 0, import, skip, is_qlc5 };
+    let mut reader = Reader { ids, next: 0, import, library, skip, is_qlc5 };
     for node in elements(node) {
         match node.tag_name().name() {
             "Properties" => {
@@ -50,6 +57,7 @@ pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMu
 
 struct Reader<'a, F> {
     import: &'a mut Import,
+    library: &'a Library,
     skip: &'a mut F,
     /// All IDs in the file.
     ids: BTreeSet<u32>,
@@ -89,6 +97,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "XYPad" => WidgetKind::XyPad(self.read_xy_pad(node)),
             "Clock" => WidgetKind::Clock(self.read_clock(node)),
             "AudioTriggers" => WidgetKind::AudioTriggers(self.read_audio_triggers(node)),
+            "Matrix" => WidgetKind::Matrix(self.read_matrix(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -554,6 +563,90 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
     }
 
+    fn read_matrix(&mut self, node: Node) -> MatrixWidget {
+        let function = child(node, "Function").and_then(|node| node.attribute("ID"));
+        let function = function.and_then(|id| self.function(node, id));
+        let is_matrix = |id: &FunctionId| {
+            matches!(self.import.show.functions[id].kind, FunctionKind::Matrix(_))
+        };
+        let controls = elements(node).filter(|node| node.tag_name().name() == "Control");
+        let mut controls = Vec::from_iter(controls);
+        controls.sort_by_key(|control| control.attribute("ID").map_or(0, number));
+        // QLC+ 5 only shows the first two colours unless it says something else.
+        let default = if self.is_qlc5 { 0b1_1111 } else { u32::MAX };
+        let seen = child(node, "Visibility").map_or(default, |node| number(text(node)));
+        MatrixWidget {
+            function: function.filter(is_matrix),
+            fader: read_trigger(node),
+            parts: (0..)
+                .zip(MatrixPart::all())
+                .filter(|(bit, _)| seen >> bit & 1 == 1)
+                .map(|(_, part)| part)
+                .collect(),
+            controls: controls
+                .into_iter()
+                .filter_map(|node| {
+                    let sets = self.read_matrix_setting(node)?;
+                    Some(MatrixControl { sets, trigger: read_trigger(node) })
+                })
+                .collect(),
+        }
+    }
+
+    fn read_matrix_setting(&mut self, node: Node) -> Option<MatrixSetting> {
+        let colour = child_text(node, "Color").and_then(read_colour);
+        let kind = child_text(node, "Type").unwrap_or_default().trim();
+        // Older versions of QLC+ only have these two.
+        let kind = kind.replace("StartColor", "Color1").replace("EndColor", "Color2");
+        if kind == "Animation" {
+            let name = child_text(node, "Resource").unwrap_or_default();
+            let properties = elements(node).filter(|node| node.tag_name().name() == "Property");
+            let properties = properties
+                .filter_map(|node| Some((node.attribute("Name")?.into(), text(node).into())))
+                .collect();
+            let pattern = match name {
+                "Plain Color" => PatternRef::Plain,
+                name if !is_known_matrix_control(&kind, name) => {
+                    (self.skip)(format!("VirtualConsole/Matrix/{name}"));
+                    return None;
+                }
+                name => PatternRef::Script(name.into()),
+            };
+            if let PatternRef::Script(name) = &pattern {
+                match self.library.script(name) {
+                    Some(source) => {
+                        let scripts = &mut self.import.show.scripts;
+                        scripts.entry(name.clone()).or_insert_with(|| source.clone());
+                    }
+                    None => (self.skip)(format!("VirtualConsole/Matrix/{name}")),
+                }
+            }
+            return Some(MatrixSetting::Pattern(pattern, properties));
+        }
+        if !is_known_matrix_control(&kind, "") {
+            (self.skip)(format!("VirtualConsole/Matrix/{kind}"));
+            return None;
+        }
+        let index = |digit: &str| {
+            let digit = digit.parse().ok().filter(|digit| (1..=MATRIX_COLOURS).contains(digit));
+            digit.map(|digit| digit - 1)
+        };
+        if let Some(index) = kind.strip_prefix("ResetColor").and_then(index) {
+            return Some(MatrixSetting::Colour(index, None));
+        }
+        let own = kind.strip_prefix("Color").unwrap_or_default();
+        if let Some(index) = own.strip_suffix("Knob").and_then(index) {
+            let part = match colour {
+                Some(0x00_ff00) => Primary::Green,
+                Some(0x00_00ff) => Primary::Blue,
+                _ => Primary::Red,
+            };
+            return Some(MatrixSetting::Knob(index, part));
+        }
+        // QLC+ takes everything that it does not know for the first colour.
+        Some(MatrixSetting::Colour(index(own).unwrap_or(0), colour))
+    }
+
     /// `None` if the fixture is missing.
     fn read_head(&self, node: Node) -> Option<(FixtureId, u16)> {
         let id = FixtureId(node.attribute("ID")?.trim().parse().ok()?);
@@ -775,6 +868,12 @@ fn read_trigger(node: Node) -> Trigger {
     }
 }
 
+/// Such as `#ff8000`.
+fn read_colour(name: &str) -> Option<u32> {
+    let digits = name.trim().strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    u32::from_str_radix(digits, 16).ok()
+}
+
 /// One of the numbered inputs of a widget from QLC+ 5.
 fn read_part(node: Node, id: u32) -> Trigger {
     let inputs = elements(node).filter(|node| {
@@ -809,4 +908,12 @@ fn read_control(node: Node) -> Option<Control> {
             elsewhere: signal("Monitor", default.elsewhere),
         },
     })
+}
+
+/// Whether a control of a matrix widget does something that QLCrs has too.
+pub(crate) fn is_known_matrix_control(kind: &str, resource: &str) -> bool {
+    match kind {
+        "Animation" => !matches!(resource, "Text" | "Image" | "Audio Spectrum"),
+        kind => !matches!(kind, "Text" | "Image"),
+    }
 }

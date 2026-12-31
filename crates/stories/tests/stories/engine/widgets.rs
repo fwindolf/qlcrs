@@ -62,6 +62,10 @@ pub fn tests() -> Vec<Test> {
         pad_scene_preset,
         pad_group_preset,
         pad_inverted,
+        animation_level,
+        animation_colours,
+        animation_pattern,
+        animation_presets but "texts are missing",
     ]
 }
 
@@ -809,4 +813,73 @@ fn pad_inverted() {
     let mut stage = pad(vec![], |pad| pad.inverted = true);
     stage.operate(move_to(10.0, 0.0));
     assert_eq!(aims(&mut stage)[0], [10, 255]);
+}
+
+/// A matrix widget in use. Its matrix paints both pars red.
+fn animation(controls: Vec<MatrixControl>) -> Stage {
+    let mut stage = Stage::new();
+    stage.put(timed(0, 0, TICK_MS, plain_matrix(0xff_0000)));
+    let matrix = MatrixWidget {
+        function: Some(IT),
+        fader: control(9),
+        parts: MatrixPart::all().collect(),
+        controls,
+    };
+    stage.edit(vec![
+        Command::PutWidget(FRAME, widget(None, WidgetKind::Frame(Frame::default()))),
+        Command::PutWidget(A, widget(Some(FRAME), WidgetKind::Matrix(matrix))),
+    ]);
+    stage.engine.act(LiveAction::Operate(true));
+    stage
+}
+
+/// Red and green of the first par.
+fn paint(stage: &mut Stage) -> [u8; 2] {
+    stage.play(0, 2);
+    stage.look(1)
+}
+
+fn animation_level() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    assert_eq!(paint(&mut stage), [255, 0]);
+    stage.operate(input(9, 51));
+    assert_eq!(paint(&mut stage), [51, 0]);
+    stage.operate(Move(A, 0));
+    assert!(stage.running().is_empty());
+}
+
+fn animation_colours() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    stage.operate(Matrix(A, MatrixAction::Colour(0, Some(0x00_ff00))));
+    assert_eq!(paint(&mut stage), [0, 255]);
+}
+
+fn animation_pattern() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    let columns = PatternRef::Script("Columns".into());
+    stage.operate(Matrix(A, MatrixAction::Pattern(columns)));
+    paint(&mut stage);
+    let red = stage.play(1, 4);
+    assert!([[255, 0, 255, 0], [0, 255, 0, 255]].iter().any(|it| *it == red[..]), "{red:?}");
+}
+
+fn animation_presets() {
+    let green = MatrixSetting::Colour(0, Some(0x00_ff00));
+    let knob = MatrixSetting::Knob(0, Primary::Red);
+    let right = [("side".to_string(), "Right".to_string())].into();
+    let columns = MatrixSetting::Pattern(PatternRef::Script("Columns".into()), right);
+    let settings = [(green, key("G")), (knob, control(5)), (columns, control(6))];
+    let controls = settings.map(|(sets, trigger)| MatrixControl { sets, trigger });
+    let mut stage = animation(controls.into());
+    stage.operate(Move(A, 255));
+    stage.operate(Key { key: "G".into(), down: true, page: None });
+    assert_eq!(paint(&mut stage), [0, 255]);
+    stage.operate(input(5, 40));
+    assert_eq!(paint(&mut stage), [40, 255]);
+    stage.operate(input(6, 127));
+    let WidgetState::Matrix(state) = stage.state(A) else { panic!("not a matrix") };
+    assert_eq!(state.on, [2].into(), "the colour is no longer the one of the button");
 }

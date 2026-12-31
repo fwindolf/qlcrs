@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::clock::ClockRun;
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
+use crate::matrix_widget::use_matrix;
 use crate::pad::Pad;
 use crate::playback::{Playback, RunEvent};
 use crate::profile::Handling;
@@ -14,9 +15,9 @@ use crate::triggers::{BarSignal, TriggersRun};
 use crate::{
     AudioTriggers, Button, ButtonAction, ClickAndGo, Clock, ClockAction, ClockKind, ClockState,
     Colour, Console, Control, CueAction, CueList, DialAction, FOREVER, FixtureId, Frame,
-    FunctionId, Level, Levels, Listener, ListenerId, LiveAction, PadAction, PadState, Show,
-    SideFader, Signal, Slider, SliderDrives, SpeedDial, Trigger, TriggersState, Widget, WidgetId,
-    WidgetKind, XyPad,
+    FunctionId, Level, Levels, Listener, ListenerId, LiveAction, MatrixAction, MatrixSetting,
+    MatrixState, MatrixWidget, PadAction, PadState, Show, SideFader, Signal, Slider, SliderDrives,
+    SpeedDial, Trigger, TriggersState, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -44,6 +45,8 @@ pub enum DeskAction {
     Pad(WidgetId, PadAction),
     /// Uses a clock.
     Clock(WidgetId, ClockAction),
+    /// Changes the matrix of a matrix widget. [`Self::Move`] is for its fader.
+    Matrix(WidgetId, MatrixAction),
     /// A button or fader of a controller was used.
     Input {
         universe: u16,
@@ -61,7 +64,7 @@ pub enum DeskAction {
 }
 
 /// What a widget shows right now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WidgetState {
     Frame {
         enabled: bool,
@@ -87,6 +90,7 @@ pub enum WidgetState {
     XyPad(PadState),
     Clock(ClockState),
     AudioTriggers(TriggersState),
+    Matrix(MatrixState),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +247,10 @@ impl Layout {
         self.users(function, |kind| matches!(kind, WidgetKind::CueList(_)))
     }
 
+    fn matrices(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
+        self.users(function, |kind| matches!(kind, WidgetKind::Matrix(_)))
+    }
+
     fn users(
         &self,
         function: FunctionId,
@@ -350,6 +358,7 @@ impl Desk {
             | DeskAction::Cue(id, _)
             | DeskAction::Pad(id, _)
             | DeskAction::Clock(id, _)
+            | DeskAction::Matrix(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
             DeskAction::Move(id, value) if self.triggers.contains_key(&id) => {
@@ -368,6 +377,7 @@ impl Desk {
             DeskAction::LetGo(id) => self.let_go(playback, id),
             DeskAction::Dial(id, action) => self.dial(console, playback, id, action),
             DeskAction::Cue(id, action) => self.cue(console, playback, id, action),
+            DeskAction::Matrix(id, action) => self.change_matrix(console, playback, id, &action),
             DeskAction::Clock(id, action) => self.use_clock(console, playback, id, action),
             DeskAction::Pad(id, action) => {
                 self.use_pad(console, id, |own, pad| own.act(id, pad, playback, action));
@@ -431,6 +441,9 @@ impl Desk {
                             self.set_value(id, 0);
                             self.seen.remove(&id);
                         }
+                    }
+                    for id in layout.matrices(function) {
+                        self.set_value(id, 0);
                     }
                 }
                 RunEvent::Step(function, step) => {
@@ -597,6 +610,11 @@ impl Desk {
                     }
                     WidgetState::AudioTriggers(run.state)
                 }
+                WidgetKind::Matrix(matrix) => {
+                    let is_same = old.get(&id).is_some_and(|old| old.function() == matrix.function);
+                    let value = if is_same { self.value(id) } else { 0 };
+                    WidgetState::Matrix(MatrixState::new(matrix, playback, value))
+                }
                 WidgetKind::XyPad(pad) => {
                     let own = self.pads.entry(id).or_insert_with(|| Pad::new(pad));
                     if let Some(old) = xy_pad(old, id) {
@@ -707,7 +725,7 @@ impl Desk {
     }
 
     /// Cue lists go on with the cue that they had. Their functions are about to start.
-    pub fn go_on(&self, console: &Console, playback: &mut Playback, saved: &DeskState) {
+    pub fn go_on(&mut self, console: &Console, playback: &mut Playback, saved: &DeskState) {
         for (&id, state) in saved {
             if let WidgetState::CueList(CueState {
                 playing: Playing::Running | Playing::Paused,
@@ -717,6 +735,15 @@ impl Desk {
                 && let Some(WidgetState::CueList(state)) = self.state.get(&id)
             {
                 state.go_on(list, playback);
+            }
+            // The level of the function is back by itself.
+            if let WidgetState::Matrix(MatrixState { value, .. }) = state
+                && *value > 0
+                && let Some(MatrixWidget { function: Some(function), .. }) =
+                    matrix_widget(console, id)
+                && playback.is_running(*function)
+            {
+                self.set_value(id, *value);
             }
         }
     }
@@ -729,7 +756,7 @@ impl Desk {
         frames.sort_by_key(|(id, _)| frames_above(console, **id).count());
         for (&id, state) in frames {
             if let WidgetState::Frame { enabled, page } = *state
-                && let Some(WidgetState::Frame { enabled: now, .. }) = self.state.get(&id).copied()
+                && let Some(&WidgetState::Frame { enabled: now, .. }) = self.state.get(&id)
             {
                 self.turn(console, id, page);
                 if enabled != now {
@@ -794,7 +821,7 @@ impl Desk {
     /// The widgets that show something else than at the last call.
     pub fn take_changes(&mut self) -> DeskState {
         let changed = std::mem::take(&mut self.changed);
-        changed.into_iter().filter_map(|id| Some((id, *self.state.get(&id)?))).collect()
+        changed.into_iter().filter_map(|id| Some((id, self.state.get(&id)?.clone()))).collect()
     }
 
     /// The lights that have changed since the last call.
@@ -828,7 +855,7 @@ impl Desk {
 
     /// The lights that belong to a widget, which are none as long as it cannot be used.
     fn lights_of(&self, console: &Console, id: WidgetId) -> Vec<(usize, DeskLight)> {
-        let (Some(widget), Some(&state)) = (console.get(&id), self.state.get(&id)) else {
+        let (Some(widget), Some(state)) = (console.get(&id), self.state.get(&id)) else {
             return Vec::new();
         };
         let light = |part, trigger: &Trigger, signal: &dyn Fn(&Control) -> Signal| {
@@ -851,7 +878,7 @@ impl Desk {
         };
         let lights = match (&widget.kind, state) {
             _ if !is_usable => vec![],
-            (WidgetKind::Frame(frame), WidgetState::Frame { enabled, page }) => {
+            (WidgetKind::Frame(frame), &WidgetState::Frame { enabled, page }) => {
                 let pages = frame.pages.iter().flat_map(|pages| &pages.pages);
                 let pages = pages.enumerate().map(|(number, shortcut)| {
                     light(1 + number, &shortcut.open, &on_off(number == usize::from(page)))
@@ -877,7 +904,7 @@ impl Desk {
                     ButtonState::Elsewhere => feedback.elsewhere,
                 })]
             }
-            (WidgetKind::SpeedDial(dial), WidgetState::SpeedDial { time, .. }) => {
+            (WidgetKind::SpeedDial(dial), &WidgetState::SpeedDial { time, .. }) => {
                 let raw = |value| {
                     move |Control { feedback, .. }: &Control| Signal {
                         value,
@@ -914,6 +941,20 @@ impl Desk {
                     light(1, &triggers.toggle, &on_off(state.enabled)),
                 ]
             }
+            (WidgetKind::Matrix(matrix), WidgetState::Matrix(state)) => {
+                let raw = |value| move |_: &Control| Signal { value, variant: None };
+                let controls = (0..).zip(&matrix.controls).map(|(number, control)| {
+                    let part = 1 + usize::from(number);
+                    match control.sets {
+                        MatrixSetting::Knob(index, colour) => {
+                            light(part, &control.trigger, &raw(state.knob(index, colour)))
+                        }
+                        _ => light(part, &control.trigger, &on_off(state.on.contains(&number))),
+                    }
+                });
+                let fader = light(0, &matrix.fader, &raw(state.value));
+                std::iter::once(fader).chain(controls).collect()
+            }
             (WidgetKind::XyPad(pad), WidgetState::XyPad(state)) => {
                 let place = |at: f64| {
                     let value = (at as u32 * 255 / 256) as u8;
@@ -935,7 +976,7 @@ impl Desk {
                 let runs = state.playing != Playing::Stopped;
                 vec![light(0, &list.fader, &fader), light(1, &list.play, &on_off(runs))]
             }
-            (WidgetKind::Slider(slider), WidgetState::Slider { value: position, holds, .. }) => {
+            (WidgetKind::Slider(slider), &WidgetState::Slider { value: position, holds, .. }) => {
                 let (low, high) = slider.range();
                 let from_start = if slider.inverted { high - position } else { position - low };
                 let part = u32::from(from_start) * 255;
@@ -982,7 +1023,8 @@ impl Desk {
     }
 
     fn set(&mut self, id: WidgetId, state: WidgetState) {
-        if self.state.insert(id, state) != Some(state) {
+        if self.state.get(&id) != Some(&state) {
+            self.state.insert(id, state);
             self.stale.insert(id);
             self.changed.insert(id);
         }
@@ -995,6 +1037,7 @@ impl Desk {
     fn value(&self, id: WidgetId) -> u8 {
         match self.state.get(&id) {
             Some(WidgetState::Slider { value, .. }) => *value,
+            Some(WidgetState::Matrix(state)) => state.value,
             _ => 0,
         }
     }
@@ -1002,6 +1045,8 @@ impl Desk {
     fn set_value(&mut self, id: WidgetId, new: u8) {
         if let Some(&WidgetState::Slider { holds, colour, .. }) = self.state.get(&id) {
             self.set(id, WidgetState::Slider { value: new, holds, colour });
+        } else if let Some(WidgetState::Matrix(state)) = self.state.get(&id) {
+            self.set(id, WidgetState::Matrix(MatrixState { value: new, ..state.clone() }));
         }
     }
 
@@ -1095,6 +1140,9 @@ impl Desk {
 
     fn slide(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, new: u8) {
         let Some(widget) = console.get(&id) else { return };
+        if let WidgetKind::Matrix(matrix) = &widget.kind {
+            return self.slide_matrix(console, playback, id, matrix, new);
+        }
         let WidgetKind::Slider(slider) = &widget.kind else { return };
         let (low, high) = slider.range();
         let new = new.clamp(low, high);
@@ -1140,6 +1188,12 @@ impl Desk {
             {
                 let level = self.submaster_level(console, id);
                 playback.act(LiveAction::Level(*function, level));
+            }
+            // QLC+ also stops a matrix that something else started if the fader is at 0.
+            WidgetKind::Matrix(MatrixWidget { function: Some(function), .. })
+                if self.value(id) > 0 && playback.is_running(*function) =>
+            {
+                self.pass_level_on(console, playback, id);
             }
             WidgetKind::Slider(slider) => match slider.drives {
                 SliderDrives::Level(_) => {
@@ -1208,7 +1262,7 @@ impl Desk {
                     }
                 }
                 WidgetKind::CueList(_) => playback.act(LiveAction::Stop(other)),
-                WidgetKind::Slider(_) if self.value(id) > rest => {
+                WidgetKind::Slider(_) | WidgetKind::Matrix(_) if self.value(id) > rest => {
                     self.set_value(id, rest);
                     self.moved.remove(&id);
                     if playback.is_running(other) {
@@ -1219,6 +1273,60 @@ impl Desk {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Unlike with a slider, QLC+ starts the matrix right away, and stops it without a fade-out.
+    fn slide_matrix(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        matrix: &MatrixWidget,
+        new: u8,
+    ) {
+        let Some(function) = matrix.function else { return };
+        self.set_value(id, new);
+        if new > 0 {
+            self.starting(console, playback, id, Some(function), f64::from(new) / 255.0);
+            self.pass_level_on(console, playback, id);
+            if !playback.is_running(function) {
+                playback.act(LiveAction::Start(function));
+            }
+        } else if playback.is_running(function) {
+            playback.act(LiveAction::Level(function, 0.0));
+            playback.act(LiveAction::Stop(function));
+        }
+    }
+
+    fn change_matrix(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        action: &MatrixAction,
+    ) {
+        if let Some(matrix) = matrix_widget(console, id) {
+            use_matrix(matrix, playback, action);
+            // Several widgets can have the same one.
+            self.look_at_matrices(console, playback, |other| other.function == matrix.function);
+        }
+    }
+
+    /// Shows how the matrices of some widgets look now.
+    pub fn look_at_matrices(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        is_wanted: impl Fn(&MatrixWidget) -> bool,
+    ) {
+        for (&id, widget) in console {
+            if let WidgetKind::Matrix(matrix) = &widget.kind
+                && is_wanted(matrix)
+            {
+                let state = MatrixState::new(matrix, playback, self.value(id));
+                self.set(id, WidgetState::Matrix(state));
             }
         }
     }
@@ -1774,6 +1882,11 @@ impl Desk {
                 [&triggers.toggle, &triggers.volume].into_iter().any(is_used)
                     && self.is_usable(console, id)
             }
+            WidgetKind::Matrix(matrix) => {
+                let controls = matrix.controls.iter().map(|control| &control.trigger);
+                [&matrix.fader].into_iter().chain(controls).any(is_used)
+                    && self.is_usable(console, id)
+            }
             WidgetKind::XyPad(pad) => {
                 let own =
                     [&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine, &pad.width, &pad.height];
@@ -1930,6 +2043,29 @@ impl Desk {
                     self.toggle_listening(console, playback, id);
                 }
             }
+            WidgetKind::Matrix(matrix) if is_used(&matrix.fader) => {
+                // Otherwise a fader at 0 would stop a matrix that something else has started.
+                if value != self.value(id) {
+                    self.slide(console, playback, id, value);
+                }
+                self.is_there_already(console, id, (source, value));
+            }
+            WidgetKind::Matrix(matrix) => {
+                for (number, control) in (0..).zip(&matrix.controls) {
+                    if !is_used(&control.trigger) {
+                        continue;
+                    }
+                    if let MatrixSetting::Knob(..) = control.sets {
+                        let action = MatrixAction::Turn(number, value);
+                        self.change_matrix(console, playback, id, &action);
+                        let part = 1 + usize::from(number);
+                        self.are_there_already(console, id, part..part + 1, (source, value));
+                    } else if value > 0 {
+                        let action = MatrixAction::Press(number);
+                        self.change_matrix(console, playback, id, &action);
+                    }
+                }
+            }
             WidgetKind::XyPad(pad) => {
                 let is_fader = self
                     .use_pad(console, id, |own, pad| own.input(id, pad, playback, &is_used, value));
@@ -2061,6 +2197,14 @@ impl Desk {
                         self.toggle_listening(console, playback, id);
                     }
                 }
+                WidgetKind::Matrix(matrix) => {
+                    for (number, control) in (0..).zip(&matrix.controls) {
+                        if is_used(&control.trigger) {
+                            let action = MatrixAction::Press(number);
+                            self.change_matrix(console, playback, id, &action);
+                        }
+                    }
+                }
                 WidgetKind::XyPad(pad) => {
                     for (number, preset) in pad.presets.iter().enumerate() {
                         if is_used(&preset.trigger) {
@@ -2148,6 +2292,13 @@ fn clock(console: &Console, id: WidgetId) -> Option<&Clock> {
 fn audio_triggers(console: &Console, id: WidgetId) -> Option<&AudioTriggers> {
     match &console.get(&id)?.kind {
         WidgetKind::AudioTriggers(triggers) => Some(triggers),
+        _ => None,
+    }
+}
+
+fn matrix_widget(console: &Console, id: WidgetId) -> Option<&MatrixWidget> {
+    match &console.get(&id)?.kind {
+        WidgetKind::Matrix(matrix) => Some(matrix),
         _ => None,
     }
 }

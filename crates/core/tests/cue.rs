@@ -49,7 +49,7 @@ fn playing(show: &History) -> Playback {
 }
 
 fn state(playback: &Playback) -> CueState {
-    match playback.desk()[&LIST] {
+    match playback.desk()[&LIST].clone() {
         WidgetState::CueList(state) => state,
         other => panic!("{other:?}"),
     }
