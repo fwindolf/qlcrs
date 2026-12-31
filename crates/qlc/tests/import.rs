@@ -26,10 +26,48 @@ fn reads_fixtures_and_scenes() {
     let channels = show.channels(fixture).unwrap();
     assert_eq!((channels[1].name.as_str(), channels[1].colour), ("Green", Some(Colour::Green)));
 
-    let scene = &show.scenes[&SceneId(3)];
-    assert_eq!((scene.name.as_str(), scene.fade_in_ms, scene.fade_out_ms), ("Warm", 500, 1000));
-    let values: Vec<_> = scene.values[&FixtureId(0)].iter().map(|(c, v)| (*c, *v)).collect();
+    let scene = &show.functions[&FunctionId(3)];
+    assert_eq!(
+        (scene.name.as_str(), scene.speed.fade_in_ms, scene.speed.fade_out_ms),
+        ("Warm", 500, 1000)
+    );
+    let values: Vec<_> =
+        scene.scene().unwrap()[&FixtureId(0)].iter().map(|(c, v)| (*c, *v)).collect();
     assert_eq!(values, [(0, 255), (1, 0), (4, 200)], "0 is kept, and channel 9 does not exist");
+}
+
+#[test]
+fn reads_chasers() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let function = &show.functions[&FunctionId(6)];
+    let FunctionKind::Chaser(chaser) = &function.kind else { panic!("not a chaser") };
+    assert_eq!(function.speed, Speed { fade_in_ms: 100, fade_out_ms: 0, duration_ms: 900 });
+    let timing = Timing {
+        order: RunOrder::PingPong,
+        backward: true,
+        fade_in: SpeedSource::Common,
+        fade_out: SpeedSource::Function,
+        duration: SpeedSource::Step,
+    };
+    assert_eq!(chaser.timing, timing);
+    let durations: Vec<_> = chaser.steps.iter().map(|step| step.speed.duration_ms).collect();
+    assert_eq!(durations, [250, FOREVER], "the step with a missing function is gone");
+    assert_eq!(chaser.steps[1].note, "wait");
+}
+
+#[test]
+fn reads_sequences_that_come_before_their_scene() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let FunctionKind::Sequence(sequence) = &show.functions[&FunctionId(9)].kind else {
+        panic!("not a sequence")
+    };
+    assert_eq!(sequence.scene, FunctionId(10));
+    let channels = |step: usize| {
+        let values = &sequence.steps[step].values[&FixtureId(0)];
+        values.iter().map(|(&channel, &value)| (channel, value)).collect::<Vec<_>>()
+    };
+    assert_eq!(channels(0), [(0, 7), (1, 8)]);
+    assert_eq!(channels(1), [(0, 1), (1, 9)], "the scene fills in what the step leaves out");
 }
 
 #[test]
@@ -43,12 +81,20 @@ fn a_forced_list_with_too_many_entries_is_ignored() {
 fn reports_everything_it_leaves_out() {
     let import = read_project(SHOW, &library()).unwrap();
     let unsupported = |what: &str, count| Skipped::Unsupported { what: what.into(), count };
+    let left_out = |id, name: &str| Skipped::Function {
+        id: FunctionId(id),
+        name: name.into(),
+        uses: "EFX".into(),
+    };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
         Skipped::UnknownFixtureType { fixture: "Laser".into(), def: DefKey("Acme/Laser".into()) },
         Skipped::Overlapping { fixture: "On top".into() },
-        Skipped::Scene { id: SceneId(4), name: "Old".into(), uses: "Bus".into() },
-        unsupported("Function/Chaser", 2),
+        Skipped::Function { id: FunctionId(4), name: "Old".into(), uses: "Bus".into() },
+        left_out(7, "All"),
+        left_out(8, "Moving"),
+        Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
+        unsupported("Function/EFX", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);
@@ -59,7 +105,7 @@ fn an_imported_scene_plays_through_its_curve() {
     let show = read_project(SHOW, &library()).unwrap().show;
     let mut playback = Playback::default();
     playback.set_plan(Arc::new(Plan::new(&show)));
-    playback.act(LiveAction::StartScene(SceneId(3)));
+    playback.act(LiveAction::Start(FunctionId(3)));
     let frame = playback.tick(Duration::from_millis(500))[1];
     assert_eq!(frame[10..15], [255, 0, 0, 0, 99]);
 }

@@ -7,17 +7,18 @@ use common::*;
 use qlcrs_core::LiveAction::*;
 use qlcrs_core::*;
 
-const A: SceneId = SceneId(1);
-const B: SceneId = SceneId(2);
+const A: FunctionId = FunctionId(1);
+const B: FunctionId = FunctionId(2);
 const TICK: Duration = Duration::from_millis(100);
 
 const DIMMER: usize = 0;
 const RED: usize = 1;
 const WHEEL: usize = 2;
 
-fn playback(scenes: &[(SceneId, Scene)]) -> (History, Playback) {
+fn playback(scenes: &[(FunctionId, Function)]) -> (History, Playback) {
     let mut history = rig();
-    let commands = scenes.iter().map(|(id, scene)| Command::PutScene(*id, scene.clone())).collect();
+    let commands =
+        scenes.iter().map(|(id, scene)| Command::PutFunction(*id, scene.clone())).collect();
     history.apply("test", "Scenes", commands).unwrap();
     let mut playback = Playback::default();
     playback.set_plan(Arc::new(Plan::new(history.show())));
@@ -31,16 +32,16 @@ fn the_highest_dimmer_wins_and_the_latest_colour_wins() {
         (B, scene(&[(PAR, 0, 100), (PAR, 2, 20)])),
     ]);
     assert_eq!(playback.tick(TICK)[0][WHEEL], 7, "the default from the fixture definition");
-    playback.act(StartScene(A));
-    playback.act(StartScene(B));
+    playback.act(Start(A));
+    playback.act(Start(B));
     let frame = playback.tick(TICK)[0];
     assert_eq!((frame[DIMMER], frame[WHEEL]), (200, 20));
 
-    playback.act(StopScene(A));
+    playback.act(Stop(A));
     let frame = playback.tick(TICK)[0];
     assert_eq!((frame[DIMMER], frame[WHEEL]), (100, 20));
 
-    playback.act(StopScene(B));
+    playback.act(Stop(B));
     let frame = playback.tick(TICK)[0];
     assert_eq!((frame[DIMMER], frame[WHEEL]), (0, 20), "the colour keeps its last value");
 }
@@ -48,10 +49,10 @@ fn the_highest_dimmer_wins_and_the_latest_colour_wins() {
 #[test]
 fn an_older_scene_takes_the_colour_back() {
     let (_, mut playback) = playback(&[(A, scene(&[(PAR, 2, 50)])), (B, scene(&[(PAR, 2, 20)]))]);
-    playback.act(StartScene(A));
-    playback.act(StartScene(B));
+    playback.act(Start(A));
+    playback.act(Start(B));
     assert_eq!(playback.tick(TICK)[0][WHEEL], 20);
-    playback.act(StopScene(B));
+    playback.act(Stop(B));
     playback.tick(TICK);
     assert_eq!(playback.tick(TICK)[0][WHEEL], 50);
 }
@@ -61,30 +62,29 @@ fn zero_is_sent_but_an_uncontrolled_channel_is_left_alone() {
     let (_, mut playback) = playback(&[
         (A, scene(&[(PAR, 2, 50)])),
         (B, scene(&[(PAR, 2, 0)])),
-        (SceneId(3), scene(&[(PAR, 0, 10)])),
+        (FunctionId(3), scene(&[(PAR, 0, 10)])),
     ]);
-    playback.act(StartScene(A));
-    playback.act(StartScene(SceneId(3)));
+    playback.act(Start(A));
+    playback.act(Start(FunctionId(3)));
     assert_eq!(playback.tick(TICK)[0][WHEEL], 50);
-    playback.act(StartScene(B));
+    playback.act(Start(B));
     assert_eq!(playback.tick(TICK)[0][WHEEL], 0);
 }
 
 #[test]
 fn fades_run_over_time() {
-    let fading =
-        Scene { fade_in_ms: 1000, fade_out_ms: 500, ..scene(&[(PAR, 0, 200), (PAR, 2, 107)]) };
+    let fading = with_fades(1000, 500, scene(&[(PAR, 0, 200), (PAR, 2, 107)]));
     let (_, mut playback) = playback(&[(A, fading)]);
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     let half = playback.tick(Duration::from_millis(500))[0];
     assert_eq!((half[DIMMER], half[WHEEL]), (100, 57), "the wheel starts from its default of 7");
     let full = playback.tick(Duration::from_millis(500))[0];
     assert_eq!((full[DIMMER], full[WHEEL]), (200, 107));
 
-    playback.act(StopScene(A));
+    playback.act(Stop(A));
     assert_eq!(playback.state().active, []);
     assert_eq!(playback.tick(Duration::from_millis(250))[0][DIMMER], 100);
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     assert_eq!(
         playback.tick(Duration::from_millis(250))[0][DIMMER],
         125,
@@ -95,7 +95,7 @@ fn fades_run_over_time() {
 #[test]
 fn master_and_blackout_only_affect_intensity() {
     let (_, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200), (PAR, 1, 255), (PAR, 2, 50)]))]);
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     playback.act(GrandMaster(128));
     let frame = playback.tick(TICK)[0];
     assert_eq!((frame[DIMMER], frame[RED], frame[WHEEL]), (100, 128, 50));
@@ -110,7 +110,7 @@ fn master_and_blackout_only_affect_intensity() {
 #[test]
 fn edits_reach_a_running_scene() {
     let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     playback.tick(TICK);
     let set = |fixture, channel, value| Command::SetSceneChannel {
         scene: A,
@@ -131,9 +131,9 @@ fn edits_reach_a_running_scene() {
 #[test]
 fn a_removed_scene_stops() {
     let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     playback.tick(TICK);
-    history.apply("test", "Remove", vec![Command::RemoveScene(A)]).unwrap();
+    history.apply("test", "Remove", vec![Command::RemoveFunction(A)]).unwrap();
     playback.set_plan(Arc::new(Plan::new(history.show())));
     assert_eq!(playback.tick(TICK)[0][DIMMER], 0);
     assert_eq!(playback.state().active, []);
@@ -150,7 +150,7 @@ fn a_curve_is_applied_after_the_grand_master() {
     playback.set_plan(Arc::new(Plan::new(history.show())));
 
     assert_eq!(playback.tick(TICK)[0][DIMMER], 255, "0 is inverted too");
-    playback.act(StartScene(A));
+    playback.act(Start(A));
     playback.act(GrandMaster(128));
     assert_eq!(playback.tick(TICK)[0][DIMMER], 155);
 }

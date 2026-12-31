@@ -1,3 +1,5 @@
+#![allow(dead_code, reason = "not every test file uses every helper")]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -45,12 +47,24 @@ pub fn fixture(address: u16) -> Fixture {
     }
 }
 
-pub fn scene(values: &[(FixtureId, u16, u8)]) -> Scene {
-    let mut scene = Scene { name: "Scene".into(), ..Scene::default() };
+pub fn values(values: &[(FixtureId, u16, u8)]) -> Values {
+    let mut result = Values::new();
     for &(fixture, channel, value) in values {
-        scene.values.entry(fixture).or_default().insert(channel, value);
+        result.entry(fixture).or_default().insert(channel, value);
     }
-    scene
+    result
+}
+
+pub fn function(kind: FunctionKind) -> Function {
+    Function { name: "Function".into(), speed: Speed::default(), kind }
+}
+
+pub fn scene(list: &[(FixtureId, u16, u8)]) -> Function {
+    function(FunctionKind::Scene(values(list)))
+}
+
+pub fn with_fades(fade_in_ms: u32, fade_out_ms: u32, function: Function) -> Function {
+    Function { speed: Speed { fade_in_ms, fade_out_ms, duration_ms: 0 }, ..function }
 }
 
 /// Two pars, at addresses 0 and 10.

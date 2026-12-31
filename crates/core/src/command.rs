@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DefKey, Fixture, FixtureDef, FixtureId, Modifier, Scene, SceneId, Show, UNIVERSE_SIZE,
+    DefKey, Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, Modifier, Show,
+    UNIVERSE_SIZE, Values,
 };
 
 /// The only way to change a [`Show`].
@@ -21,14 +23,14 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every scene.
+    /// Also removes the fixture from every scene and sequence.
     RemoveFixture(FixtureId),
-    /// Adds a scene or replaces the one with the same ID.
-    PutScene(SceneId, Scene),
-    RemoveScene(SceneId),
+    /// Adds a function or replaces the one with the same ID.
+    PutFunction(FunctionId, Function),
+    RemoveFunction(FunctionId),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
-        scene: SceneId,
+        scene: FunctionId,
         fixture: FixtureId,
         channel: u16,
         value: Option<u8>,
@@ -39,7 +41,14 @@ pub enum Command {
 pub enum CommandError {
     UnknownDefinition(DefKey),
     UnknownFixture(FixtureId),
-    UnknownScene(SceneId),
+    UnknownFunction(FunctionId),
+    NotAScene(FunctionId),
+    FunctionInUse {
+        function: FunctionId,
+        by: FunctionId,
+    },
+    /// The function would start itself, directly or through others.
+    StartsItself(FunctionId),
     UnknownMode {
         def: DefKey,
         mode: String,
@@ -65,7 +74,12 @@ impl fmt::Display for CommandError {
         match self {
             Self::UnknownDefinition(key) => write!(f, "fixture type {} is not in the show", key.0),
             Self::UnknownFixture(id) => write!(f, "fixture {} does not exist", id.0),
-            Self::UnknownScene(id) => write!(f, "scene {} does not exist", id.0),
+            Self::UnknownFunction(id) => write!(f, "function {} does not exist", id.0),
+            Self::NotAScene(id) => write!(f, "function {} is not a scene", id.0),
+            Self::FunctionInUse { function, by } => {
+                write!(f, "function {} is still used by function {}", function.0, by.0)
+            }
+            Self::StartsItself(id) => write!(f, "function {} would start itself", id.0),
             Self::UnknownMode { def, mode } => write!(f, "{} has no mode \"{mode}\"", def.0),
             Self::InvalidDefinition(key) => {
                 write!(f, "fixture type {} has a mode with a missing channel", key.0)
@@ -142,8 +156,8 @@ impl Command {
             Self::PutFixture(id, fixture) => {
                 check_fixture(show, *id, fixture)?;
                 let channels = show.channel_count(fixture) as u16;
-                for scene in show.scenes.values() {
-                    check_values(*id, channels, scene)?;
+                for function in show.functions.values() {
+                    check_values(*id, channels, function)?;
                 }
                 Ok(vec![match show.fixtures.insert(*id, fixture.clone()) {
                     Some(old) => Self::PutFixture(*id, old),
@@ -153,30 +167,30 @@ impl Command {
             Self::RemoveFixture(id) => {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
                 let mut undo = vec![Self::PutFixture(*id, old)];
-                for (scene_id, scene) in &mut show.scenes {
-                    if scene.values.contains_key(id) {
-                        undo.push(Self::PutScene(*scene_id, scene.clone()));
-                        scene.values.remove(id);
+                for (function_id, function) in &mut show.functions {
+                    if function.values().iter().any(|values| values.contains_key(id)) {
+                        undo.push(Self::PutFunction(*function_id, function.clone()));
+                        for values in function.values_mut() {
+                            values.remove(id);
+                        }
                     }
                 }
                 Ok(undo)
             }
-            Self::PutScene(id, scene) => {
-                for fixture_id in scene.values.keys() {
-                    let fixture = show
-                        .fixtures
-                        .get(fixture_id)
-                        .ok_or(CommandError::UnknownFixture(*fixture_id))?;
-                    check_values(*fixture_id, show.channel_count(fixture) as u16, scene)?;
-                }
-                Ok(vec![match show.scenes.insert(*id, scene.clone()) {
-                    Some(old) => Self::PutScene(*id, old),
-                    None => Self::RemoveScene(*id),
+            Self::PutFunction(id, function) => {
+                check_function(show, *id, function)?;
+                Ok(vec![match show.functions.insert(*id, function.clone()) {
+                    Some(old) => Self::PutFunction(*id, old),
+                    None => Self::RemoveFunction(*id),
                 }])
             }
-            Self::RemoveScene(id) => {
-                let old = show.scenes.remove(id).ok_or(CommandError::UnknownScene(*id))?;
-                Ok(vec![Self::PutScene(*id, old)])
+            Self::RemoveFunction(id) => {
+                let mut others = show.functions.iter();
+                if let Some((&by, _)) = others.find(|(_, other)| other.children().contains(id)) {
+                    return Err(CommandError::FunctionInUse { function: *id, by });
+                }
+                let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
+                Ok(vec![Self::PutFunction(*id, old)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =
@@ -187,15 +201,18 @@ impl Command {
                         channel: *channel,
                     });
                 }
-                let scene =
-                    show.scenes.get_mut(scene_id).ok_or(CommandError::UnknownScene(*scene_id))?;
-                let values = scene.values.entry(*fixture).or_default();
+                let function = show.functions.get_mut(scene_id);
+                let function = function.ok_or(CommandError::UnknownFunction(*scene_id))?;
+                let FunctionKind::Scene(scene) = &mut function.kind else {
+                    return Err(CommandError::NotAScene(*scene_id));
+                };
+                let values = scene.entry(*fixture).or_default();
                 let old = match value {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
                 if values.is_empty() {
-                    scene.values.remove(fixture);
+                    scene.remove(fixture);
                 }
                 Ok(vec![Self::SetSceneChannel {
                     scene: *scene_id,
@@ -212,8 +229,8 @@ fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
     for (id, fixture) in show.fixtures.iter().filter(|(_, fixture)| fixture.def == *key) {
         check_fixture(show, *id, fixture)?;
         let channels = show.channel_count(fixture) as u16;
-        for scene in show.scenes.values() {
-            check_values(*id, channels, scene)?;
+        for function in show.functions.values() {
+            check_values(*id, channels, function)?;
         }
     }
     Ok(())
@@ -257,9 +274,41 @@ fn check_fixture(show: &Show, id: FixtureId, fixture: &Fixture) -> Result<(), Co
     }
 }
 
-fn check_values(id: FixtureId, channels: u16, scene: &Scene) -> Result<(), CommandError> {
-    match scene.values.get(&id).and_then(|values| values.keys().next_back()) {
-        Some(&channel) if channel >= channels => {
+fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<(), CommandError> {
+    for (fixture_id, _) in function.values().into_iter().flatten() {
+        let fixture = show.fixtures.get(fixture_id);
+        let fixture = fixture.ok_or(CommandError::UnknownFixture(*fixture_id))?;
+        check_values(*fixture_id, show.channel_count(fixture) as u16, function)?;
+    }
+
+    if let FunctionKind::Sequence(sequence) = &function.kind
+        && show.functions.get(&sequence.scene).is_some_and(|scene| scene.scene().is_none())
+    {
+        return Err(CommandError::NotAScene(sequence.scene));
+    }
+    let is_bound = |other: &Function| matches!(&other.kind, FunctionKind::Sequence(sequence) if sequence.scene == id);
+    if function.scene().is_none() && show.functions.values().any(is_bound) {
+        return Err(CommandError::NotAScene(id));
+    }
+
+    let mut open = function.children();
+    let mut seen = BTreeSet::new();
+    while let Some(child) = open.pop() {
+        if child == id {
+            return Err(CommandError::StartsItself(id));
+        }
+        if seen.insert(child) {
+            let child = show.functions.get(&child).ok_or(CommandError::UnknownFunction(child))?;
+            open.extend(child.children());
+        }
+    }
+    Ok(())
+}
+
+fn check_values(id: FixtureId, channels: u16, function: &Function) -> Result<(), CommandError> {
+    let last = |values: &Values| values.get(&id)?.keys().next_back().copied();
+    match function.values().into_iter().filter_map(last).max() {
+        Some(channel) if channel >= channels => {
             Err(CommandError::UnknownChannel { fixture: id, channel })
         }
         _ => Ok(()),

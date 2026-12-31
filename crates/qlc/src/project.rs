@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode, Merge,
-    Scene, SceneId, Show, UNIVERSE_SIZE,
+    ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode,
+    FunctionId, Merge, Show, UNIVERSE_SIZE,
 };
 use roxmltree::Node;
 
-use crate::xml::{child, child_text, elements, number, numbers, parse, text};
+use crate::function::Functions;
+use crate::xml::{child, child_text, elements, number, numbers, parse};
 use crate::{Error, Library};
 
 /// A project as far as QLCrs understands it.
@@ -28,8 +29,11 @@ pub enum Skipped {
     UnknownModifier { fixture: String, modifier: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
     Overlapping { fixture: String },
-    /// The scene uses something that is not supported yet, so it is left out.
-    Scene { id: SceneId, name: String, uses: String },
+    /// The function uses something that is not supported yet, so it is left out.
+    Function { id: FunctionId, name: String, uses: String },
+    /// The function has values for fixtures or channels that do not exist. QLC+ 4.14 may send
+    /// them to the fixture at the next addresses, QLC+ 5 ignores them too.
+    Values { id: FunctionId, name: String, count: usize },
 }
 
 /// Reads a `.qxw` file.
@@ -47,14 +51,15 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 for node in elements(part).filter(|node| node.tag_name().name() == "Fixture") {
                     import.read_fixture(node, library, &mut skip);
                 }
+                let mut functions = Functions::default();
                 for node in elements(part) {
-                    match (node.tag_name().name(), node.attribute("Type")) {
-                        ("Fixture", _) => {}
-                        ("Function", Some("Scene")) => import.read_scene(node),
-                        ("Function", kind) => skip(format!("Function/{}", kind.unwrap_or("?"))),
-                        (name, _) => skip(name.to_owned()),
+                    match node.tag_name().name() {
+                        "Fixture" => {}
+                        "Function" => functions.read(&import.show, node, &mut skip),
+                        name => skip(name.to_owned()),
                     }
                 }
+                import.skipped.extend(functions.finish(&mut import.show));
             }
             name => skip(name.to_owned()),
         }
@@ -176,62 +181,6 @@ impl Import {
             def.modes.push(FixtureMode { name: name.clone(), channels });
         }
         (key, name)
-    }
-
-    fn read_scene(&mut self, node: Node) {
-        let id = SceneId(node.attribute("ID").map_or(0, number));
-        let name = node.attribute("Name").unwrap_or_default().to_owned();
-        let mut scene = Scene { name, ..Scene::default() };
-        let mut uses = BTreeSet::new();
-        if node.attribute("BlendMode").is_some_and(|mode| mode != "Normal") {
-            uses.insert("BlendMode");
-        }
-        for child in elements(node) {
-            match child.tag_name().name() {
-                "Speed" => {
-                    scene.fade_in_ms = child.attribute("FadeIn").map_or(0, number);
-                    scene.fade_out_ms = child.attribute("FadeOut").map_or(0, number);
-                }
-                // Projects of QLC+ 3 keep their fade times in shared buses.
-                "Bus" => {
-                    uses.insert("Bus");
-                }
-                "Tempo" if text(child) == "Beats" => {
-                    uses.insert("Beats");
-                }
-                "FixtureVal" => {
-                    let fixture = child.attribute("ID").map_or(0, number);
-                    for &[channel, value] in numbers(text(child)).as_chunks::<2>().0 {
-                        self.set(&mut scene, fixture, channel, value);
-                    }
-                }
-                // Written by old versions.
-                "Value" => {
-                    let field = |name| child.attribute(name).map_or(0, number);
-                    self.set(&mut scene, field("Fixture"), field("Channel"), number(text(child)));
-                }
-                "Palette" => {
-                    uses.insert("Palette");
-                }
-                _ => {}
-            }
-        }
-        if uses.is_empty() {
-            self.show.scenes.entry(id).or_insert(scene);
-        } else {
-            let uses = Vec::from_iter(uses).join(", ");
-            self.skipped.push(Skipped::Scene { id, name: scene.name, uses });
-        }
-    }
-
-    /// Ignores fixtures and channels that do not exist, which old projects often still mention.
-    fn set(&self, scene: &mut Scene, fixture: u32, channel: u32, value: u32) {
-        let id = FixtureId(fixture);
-        let channels =
-            self.show.fixtures.get(&id).map_or(0, |fixture| self.show.channel_count(fixture));
-        if (channel as usize) < channels {
-            scene.values.entry(id).or_default().insert(channel as u16, value as u8);
-        }
     }
 }
 

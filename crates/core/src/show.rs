@@ -11,7 +11,7 @@ pub const UNIVERSE_SIZE: usize = 512;
 pub struct FixtureId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct SceneId(pub u32);
+pub struct FunctionId(pub u32);
 
 /// "Manufacturer/Model"
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -43,19 +43,141 @@ pub struct Fixture {
     pub modifiers: BTreeMap<u16, String>,
 }
 
+/// A step or function with this duration lasts until something else ends it.
+pub const FOREVER: u32 = u32::MAX - 1;
+
 /// Channel values that are applied together.
 ///
-/// A channel that is missing from `values` is not controlled by the scene. A channel that is
-/// present with value 0 is actively set to 0.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Scene {
+/// A channel that is missing is not controlled. A channel that is present with value 0 is
+/// actively set to 0.
+pub type Values = BTreeMap<FixtureId, BTreeMap<u16, u8>>;
+
+/// Something that can be started: it changes channels itself, or it starts other functions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Function {
     pub name: String,
     #[serde(default)]
+    pub speed: Speed,
+    pub kind: FunctionKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Speed {
     pub fade_in_ms: u32,
-    #[serde(default)]
     pub fade_out_ms: u32,
-    #[serde(default)]
-    pub values: BTreeMap<FixtureId, BTreeMap<u16, u8>>,
+    /// How long a step lasts, including its fade in. Can be [`FOREVER`].
+    pub duration_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FunctionKind {
+    Scene(Values),
+    /// Functions that run at the same time.
+    Collection(Vec<FunctionId>),
+    /// Functions that run one after the other.
+    Chaser(Chaser),
+    Sequence(Sequence),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chaser {
+    pub steps: Vec<ChaserStep>,
+    pub timing: Timing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChaserStep {
+    pub function: FunctionId,
+    pub speed: Speed,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// Steps that write their own values into one scene.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sequence {
+    pub scene: FunctionId,
+    pub steps: Vec<SequenceStep>,
+    pub timing: Timing,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SequenceStep {
+    pub values: Values,
+    pub speed: Speed,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// The order of the steps of a chaser or sequence, and where their speeds come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timing {
+    pub order: RunOrder,
+    pub backward: bool,
+    pub fade_in: SpeedSource,
+    pub fade_out: SpeedSource,
+    /// `Function` means the same as `Common` here, because every step needs a duration.
+    pub duration: SpeedSource,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunOrder {
+    #[default]
+    Loop,
+    Once,
+    PingPong,
+    Random,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpeedSource {
+    /// The function of the step keeps its own speed.
+    #[default]
+    Function,
+    /// The chaser has one speed for all steps.
+    Common,
+    /// Each step has its own speed.
+    Step,
+}
+
+impl Function {
+    pub fn scene(&self) -> Option<&Values> {
+        match &self.kind {
+            FunctionKind::Scene(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// The functions that this one starts.
+    pub fn children(&self) -> Vec<FunctionId> {
+        match &self.kind {
+            FunctionKind::Scene(_) => Vec::new(),
+            FunctionKind::Collection(members) => members.clone(),
+            FunctionKind::Chaser(chaser) => chaser.steps.iter().map(|step| step.function).collect(),
+            FunctionKind::Sequence(sequence) => vec![sequence.scene],
+        }
+    }
+
+    /// All channel values in the function itself, not in its children.
+    pub fn values(&self) -> Vec<&Values> {
+        match &self.kind {
+            FunctionKind::Scene(values) => vec![values],
+            FunctionKind::Sequence(sequence) => {
+                sequence.steps.iter().map(|step| &step.values).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn values_mut(&mut self) -> Vec<&mut Values> {
+        match &mut self.kind {
+            FunctionKind::Scene(values) => vec![values],
+            FunctionKind::Sequence(sequence) => {
+                sequence.steps.iter_mut().map(|step| &mut step.values).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Everything that is saved with a project.
@@ -68,7 +190,7 @@ pub struct Show {
     #[serde(default)]
     pub modifiers: BTreeMap<String, Arc<Modifier>>,
     pub fixtures: BTreeMap<FixtureId, Fixture>,
-    pub scenes: BTreeMap<SceneId, Scene>,
+    pub functions: BTreeMap<FunctionId, Function>,
 }
 
 impl Show {
@@ -76,8 +198,8 @@ impl Show {
         FixtureId(self.fixtures.keys().last().map_or(1, |id| id.0 + 1))
     }
 
-    pub fn next_scene_id(&self) -> SceneId {
-        SceneId(self.scenes.keys().last().map_or(1, |id| id.0 + 1))
+    pub fn next_function_id(&self) -> FunctionId {
+        FunctionId(self.functions.keys().last().map_or(1, |id| id.0 + 1))
     }
 
     pub fn channels(&self, fixture: &Fixture) -> Option<Vec<&ChannelDef>> {

@@ -1,0 +1,513 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::playback::FaderChange;
+use crate::{
+    Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, Sequence, Speed, SpeedSource,
+    Timing, Values,
+};
+
+type Functions = BTreeMap<FunctionId, Function>;
+
+/// Starts and stops functions, and the functions that these start in turn.
+///
+/// The order in which things happen within a tick copies QLC+, because it decides which function
+/// wins on a latest-value channel.
+#[derive(Debug, Default)]
+pub(crate) struct Runner {
+    /// In the order they were started.
+    running: Vec<FunctionId>,
+    /// To be started at the end of this tick.
+    queue: Vec<FunctionId>,
+    runs: BTreeMap<FunctionId, Run>,
+    /// Scenes whose values a sequence has replaced.
+    replaced: BTreeMap<FunctionId, Values>,
+    random: u64,
+    changes: Vec<FaderChange>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    User,
+    Function(FunctionId),
+}
+
+#[derive(Debug, Default)]
+struct Run {
+    /// Who wants the function to run. It stops when nobody does.
+    sources: Vec<Source>,
+    stop: bool,
+    overrides: Overrides,
+    state: State,
+    /// The scene that a chaser ran before this one.
+    blend_from: Option<FunctionId>,
+}
+
+/// Speeds imposed by the function that started this one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Overrides {
+    fade_in_ms: Option<u32>,
+    fade_out_ms: Option<u32>,
+    duration_ms: Option<u32>,
+}
+
+#[derive(Debug, Default)]
+enum State {
+    #[default]
+    Idle,
+    Scene,
+    Collection {
+        /// Members that have not stopped yet.
+        active: BTreeSet<FunctionId>,
+        /// Members can be restarted by others during the first ticks and still count.
+        young: u8,
+    },
+    Steps(Steps),
+}
+
+/// The position in a chaser or sequence.
+#[derive(Debug)]
+struct Steps {
+    current: Option<Step>,
+    last_index: Option<usize>,
+    /// The scene of the step before, which the next one fades from.
+    last_scene: Option<FunctionId>,
+    /// Shuffled step numbers, for random order.
+    order: Vec<usize>,
+    backward: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    index: usize,
+    function: FunctionId,
+    duration_ms: u32,
+    elapsed_ms: u32,
+}
+
+impl Runner {
+    pub fn new(seed: u64) -> Self {
+        Self { random: seed, ..Self::default() }
+    }
+
+    pub fn active(&self) -> Vec<FunctionId> {
+        let queued = self.queue.iter().filter(|id| !self.running.contains(id));
+        self.running.iter().chain(queued).filter(|id| !self.runs[id].stop).copied().collect()
+    }
+
+    /// Does nothing when the function is already running.
+    pub fn start(&mut self, id: FunctionId) {
+        self.start_from(id, Source::User, Overrides::default());
+    }
+
+    pub fn stop(&mut self, id: FunctionId) {
+        self.stop_from(id, Source::User);
+    }
+
+    pub fn stop_all(&mut self) {
+        for id in self.active() {
+            self.stop(id);
+        }
+    }
+
+    fn start_from(&mut self, id: FunctionId, source: Source, overrides: Overrides) {
+        let run = self.runs.entry(id).or_default();
+        if run.sources.contains(&source) {
+            return;
+        }
+        run.sources.push(source);
+        if run.sources.len() == 1 {
+            run.overrides = overrides;
+            run.stop = false;
+            if !self.queue.contains(&id) {
+                self.queue.push(id);
+            }
+        }
+    }
+
+    /// The user can stop everything. A function only withdraws its own wish.
+    fn stop_from(&mut self, id: FunctionId, source: Source) {
+        let Some(run) = self.runs.get_mut(&id) else { return };
+        run.sources.retain(|&other| source != Source::User && other != source);
+        run.stop |= run.sources.is_empty();
+    }
+
+    pub fn scene_values<'a>(&'a self, functions: &'a Functions, id: FunctionId) -> &'a Values {
+        static EMPTY: Values = Values::new();
+        let own = || functions.get(&id).and_then(Function::scene);
+        self.replaced.get(&id).or_else(own).unwrap_or(&EMPTY)
+    }
+
+    /// Moves everything on by one tick and returns what that means for the faders, in order.
+    pub fn tick(&mut self, functions: &Functions, elapsed_ms: u32) -> Vec<FaderChange> {
+        let mut first = true;
+        loop {
+            let mut stopped = Vec::new();
+            for id in self.running.clone() {
+                if self.runs[&id].stop {
+                    self.finish(functions, id);
+                    stopped.push(id);
+                } else if first {
+                    self.advance(functions, id, elapsed_ms);
+                }
+            }
+            first = false;
+            if stopped.is_empty() {
+                break;
+            }
+            self.running.retain(|id| !stopped.contains(id));
+        }
+        while !self.queue.is_empty() {
+            for id in std::mem::take(&mut self.queue) {
+                if self.running.contains(&id) {
+                    self.finish(functions, id);
+                } else {
+                    self.running.push(id);
+                }
+                self.begin(functions, id);
+                self.advance(functions, id, elapsed_ms);
+            }
+        }
+        std::mem::take(&mut self.changes)
+    }
+
+    fn begin(&mut self, functions: &Functions, id: FunctionId) {
+        let state = match &functions[&id].kind {
+            FunctionKind::Scene(_) => State::Idle,
+            FunctionKind::Collection(members) => {
+                let overrides = self.runs[&id].overrides;
+                for &member in members {
+                    self.start_from(member, Source::Function(id), overrides);
+                }
+                State::Collection { active: members.iter().copied().collect(), young: 2 }
+            }
+            FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
+                let list = StepList::of(&functions[&id]).expect("has steps");
+                State::Steps(Steps {
+                    current: None,
+                    last_index: None,
+                    last_scene: None,
+                    order: self.shuffled(list.len()),
+                    backward: list.timing().backward,
+                })
+            }
+        };
+        self.run(id).state = state;
+        for (parent, run) in &mut self.runs {
+            if let State::Collection { active, young: 1.. } = &mut run.state
+                && functions.get(parent).is_some_and(|parent| parent.children().contains(&id))
+            {
+                active.insert(id);
+            }
+        }
+    }
+
+    fn advance(&mut self, functions: &Functions, id: FunctionId, elapsed_ms: u32) {
+        let run = self.runs.get_mut(&id).expect("running");
+        match &mut run.state {
+            State::Scene => {}
+            State::Idle => {
+                let (overrides, from) = (run.overrides, run.blend_from);
+                let values = self.scene_values(functions, id).clone();
+                if values.is_empty() {
+                    return self.stop(id);
+                }
+                self.changes.push(FaderChange::Start {
+                    scene: id,
+                    fade_in_ms: overrides.fade_in_ms.unwrap_or(functions[&id].speed.fade_in_ms),
+                    blend_from: from.map(|from| self.scene_values(functions, from).clone()),
+                    values,
+                });
+                self.run(id).state = State::Scene;
+            }
+            State::Collection { active, young } => {
+                *young = young.saturating_sub(1);
+                if active.is_empty() {
+                    self.stop(id);
+                }
+            }
+            State::Steps(_) => {
+                let State::Steps(mut steps) = std::mem::take(&mut run.state) else {
+                    unreachable!()
+                };
+                let goes_on = self.advance_steps(functions, id, &mut steps, elapsed_ms);
+                self.run(id).state = State::Steps(steps);
+                if !goes_on {
+                    self.stop(id);
+                }
+            }
+        }
+    }
+
+    fn finish(&mut self, functions: &Functions, id: FunctionId) {
+        let run = self.run(id);
+        match std::mem::take(&mut run.state) {
+            State::Idle => {}
+            State::Scene => {
+                let fade_out_ms = run.overrides.fade_out_ms;
+                self.changes.push(FaderChange::Stop {
+                    scene: id,
+                    fade_out_ms: fade_out_ms.unwrap_or(functions[&id].speed.fade_out_ms),
+                });
+            }
+            State::Collection { active, .. } => {
+                for member in active {
+                    self.stop_from(member, Source::Function(id));
+                }
+            }
+            State::Steps(steps) => {
+                if let Some(step) = steps.current {
+                    let list = StepList::of(&functions[&id]).expect("has steps");
+                    let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out_ms;
+                    self.run(step.function).overrides.fade_out_ms = fade_out;
+                    self.stop_from(step.function, Source::Function(id));
+                }
+            }
+        }
+        self.run(id).blend_from = None;
+        for run in self.runs.values_mut() {
+            if let State::Collection { active, .. } = &mut run.state {
+                active.remove(&id);
+            }
+        }
+    }
+
+    /// Returns false after the last step.
+    fn advance_steps(
+        &mut self,
+        functions: &Functions,
+        id: FunctionId,
+        steps: &mut Steps,
+        elapsed_ms: u32,
+    ) -> bool {
+        let list = StepList::of(&functions[&id]).expect("has steps");
+        if list.len() == 0 {
+            return false;
+        }
+        let mut late_ms = 0;
+        if let Some(step) = &mut steps.current {
+            if step.duration_ms == FOREVER || step.elapsed_ms < step.duration_ms {
+                step.elapsed_ms = step.elapsed_ms.saturating_add(elapsed_ms);
+                return true;
+            }
+            late_ms = step.elapsed_ms.checked_rem(step.duration_ms).unwrap_or(0);
+            let is_scene = functions[&step.function].scene().is_some();
+            steps.last_scene = is_scene.then_some(step.function);
+            self.stop_from(step.function, Source::Function(id));
+            steps.current = None;
+        }
+        let Some(index) = self.next_index(&list, steps) else { return false };
+        steps.last_index = Some(index);
+
+        let function = list.function(index);
+        if let Some(last) = steps.last_scene
+            && functions[&function].scene().is_some()
+        {
+            self.run(function).blend_from = Some(last);
+        }
+        if let StepKind::Sequence(sequence) = list.kind {
+            let mut values = self.scene_values(functions, function).clone();
+            for (&fixture, step) in &sequence.steps[index].values {
+                values.entry(fixture).or_default().extend(step);
+            }
+            self.replaced.insert(function, values);
+        }
+        let speed = list.speed(index, self.runs[&id].overrides);
+        steps.current = Some(Step {
+            index,
+            function,
+            duration_ms: speed.duration_ms.unwrap_or(0),
+            elapsed_ms: elapsed_ms.saturating_add(late_ms),
+        });
+        let overrides = Overrides { duration_ms: None, ..speed };
+        self.start_from(function, Source::Function(id), overrides);
+        true
+    }
+
+    fn next_index(&mut self, list: &StepList, steps: &mut Steps) -> Option<usize> {
+        let count = list.len();
+        let order = list.timing().order;
+        // For random order, `at` is a position in the shuffled steps.
+        let at = match order {
+            RunOrder::Random => {
+                steps.last_index.and_then(|last| steps.order.iter().position(|&step| step == last))
+            }
+            _ => steps.last_index,
+        };
+        let next = match (at, steps.backward) {
+            (None, false) => Some(0),
+            (None, true) => Some(count - 1),
+            (Some(at), false) => Some(at + 1).filter(|&next| next < count),
+            (Some(at), true) => at.checked_sub(1),
+        };
+        match (next, order) {
+            (Some(next), RunOrder::Random) => Some(steps.order[next]),
+            (Some(next), _) => Some(next),
+            (None, RunOrder::Once) => None,
+            (None, RunOrder::Loop) => Some(if steps.backward { count - 1 } else { 0 }),
+            (None, RunOrder::PingPong) => {
+                // The first and the last step do not run twice in a row.
+                steps.backward = !steps.backward;
+                Some(if steps.backward { count.saturating_sub(2) } else { 1.min(count - 1) })
+            }
+            (None, RunOrder::Random) => {
+                steps.order = self.shuffled(count);
+                let is_new = |step: &&usize| Some(**step) != steps.last_index;
+                let first = if steps.backward {
+                    steps.order.iter().rev().find(is_new)
+                } else {
+                    steps.order.iter().find(is_new)
+                };
+                first.copied().or(steps.last_index)
+            }
+        }
+    }
+
+    fn shuffled(&mut self, count: usize) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..count).collect();
+        for last in (1..count).rev() {
+            // SplitMix64
+            self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut random = self.random;
+            random = (random ^ random >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            random = (random ^ random >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+            random ^= random >> 31;
+            order.swap(last, (random % (last as u64 + 1)) as usize);
+        }
+        order
+    }
+
+    /// Adapts everything that runs to an edited show.
+    pub fn change_functions(&mut self, old: &Functions, new: &Functions) {
+        let same_kind = |id: &FunctionId| match (old.get(id), new.get(id)) {
+            (Some(old), Some(new)) => {
+                std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
+            }
+            _ => false,
+        };
+        self.running.retain(same_kind);
+        self.queue.retain(same_kind);
+        self.runs.retain(|id, _| same_kind(id));
+        self.replaced.retain(|id, _| {
+            old.get(id).and_then(Function::scene) == new.get(id).and_then(Function::scene)
+        });
+
+        let mut orphans = Vec::new();
+        let mut orders = Vec::new();
+        for (&id, run) in &mut self.runs {
+            run.sources.retain(|source| match source {
+                Source::User => true,
+                Source::Function(parent) => same_kind(parent),
+            });
+            run.stop |= run.sources.is_empty();
+            run.blend_from = run.blend_from.filter(same_kind);
+            match &mut run.state {
+                State::Idle | State::Scene => {}
+                State::Collection { active, .. } => {
+                    let members = new[&id].children();
+                    let (kept, gone) = active.iter().partition(|member| members.contains(member));
+                    *active = kept;
+                    orphans.extend(BTreeSet::into_iter(gone).map(|member| (member, id)));
+                }
+                State::Steps(steps) => {
+                    let list = StepList::of(&new[&id]).expect("has steps");
+                    steps.last_scene = steps.last_scene.filter(same_kind);
+                    if let Some(step) = steps.current.take() {
+                        if step.index < list.len() && list.function(step.index) == step.function {
+                            let speed = list.speed(step.index, run.overrides);
+                            let duration_ms = speed.duration_ms.unwrap_or(0);
+                            steps.current = Some(Step { duration_ms, ..step });
+                        } else {
+                            orphans.push((step.function, id));
+                        }
+                    }
+                    if steps.order.len() != list.len() {
+                        steps.last_index = steps.last_index.filter(|&last| last < list.len());
+                        orders.push((id, list.len()));
+                    }
+                }
+            }
+        }
+        for (function, parent) in orphans {
+            self.stop_from(function, Source::Function(parent));
+        }
+        for (id, count) in orders {
+            let order = self.shuffled(count);
+            if let State::Steps(steps) = &mut self.run(id).state {
+                steps.order = order;
+            }
+        }
+    }
+
+    fn run(&mut self, id: FunctionId) -> &mut Run {
+        self.runs.entry(id).or_default()
+    }
+}
+
+/// What chasers and sequences have in common.
+struct StepList<'a> {
+    speed: Speed,
+    kind: StepKind<'a>,
+}
+
+enum StepKind<'a> {
+    Chaser(&'a Chaser),
+    Sequence(&'a Sequence),
+}
+
+impl<'a> StepList<'a> {
+    fn of(function: &'a Function) -> Option<Self> {
+        let kind = match &function.kind {
+            FunctionKind::Chaser(chaser) => StepKind::Chaser(chaser),
+            FunctionKind::Sequence(sequence) => StepKind::Sequence(sequence),
+            _ => return None,
+        };
+        Some(Self { speed: function.speed, kind })
+    }
+
+    fn len(&self) -> usize {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps.len(),
+            StepKind::Sequence(sequence) => sequence.steps.len(),
+        }
+    }
+
+    fn timing(&self) -> Timing {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.timing,
+            StepKind::Sequence(sequence) => sequence.timing,
+        }
+    }
+
+    fn function(&self, index: usize) -> FunctionId {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps[index].function,
+            StepKind::Sequence(sequence) => sequence.scene,
+        }
+    }
+
+    /// The speed of a step. `None` leaves it to the function of the step.
+    fn speed(&self, index: usize, overrides: Overrides) -> Overrides {
+        let step = match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps[index].speed,
+            StepKind::Sequence(sequence) => sequence.steps[index].speed,
+        };
+        let timing = self.timing();
+        let choose = |source, common: u32, step: u32| match source {
+            SpeedSource::Function => None,
+            SpeedSource::Common => Some(common),
+            SpeedSource::Step => Some(step),
+        };
+        Overrides {
+            fade_in_ms: overrides
+                .fade_in_ms
+                .or_else(|| choose(timing.fade_in, self.speed.fade_in_ms, step.fade_in_ms)),
+            fade_out_ms: overrides
+                .fade_out_ms
+                .or_else(|| choose(timing.fade_out, self.speed.fade_out_ms, step.fade_out_ms)),
+            duration_ms: overrides
+                .duration_ms
+                .or_else(|| choose(timing.duration, self.speed.duration_ms, step.duration_ms))
+                .or(Some(self.speed.duration_ms)),
+        }
+    }
+}

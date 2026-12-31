@@ -6,6 +6,7 @@ mod command;
 mod fixture;
 mod history;
 mod playback;
+mod runner;
 mod show;
 
 pub use command::{Command, CommandError};
@@ -14,4 +15,7 @@ pub use fixture::{
 };
 pub use history::{History, Revision};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
-pub use show::{DefKey, Fixture, FixtureId, Scene, SceneId, Show, UNIVERSE_SIZE};
+pub use show::{
+    Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId, FunctionKind,
+    RunOrder, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing, UNIVERSE_SIZE, Values,
+};

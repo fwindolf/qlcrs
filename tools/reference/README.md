@@ -2,7 +2,7 @@
 
 QLC+ decides what is correct. The reference program runs QLC+'s own engine without its UI, on a
 clock that follows the ticks, so every run gives the same DMX. `qlcrs-compare` plays the same
-scenes in QLC+ and in QLCrs and compares every value of every tick. There is no tolerance.
+functions in QLC+ and in QLCrs and compares every value of every tick. There is no tolerance.
 
     tools/reference/build.sh 5.4.0 target/qlcplus-5.4.0
     tools/reference/fetch-shows.sh target/shows
@@ -10,5 +10,6 @@ scenes in QLC+ and in QLCrs and compares every value of every tick. There is no 
 
 The packages for Ubuntu 24.04 are in `.github/workflows/ci.yml`. Your own `.qxw` files work too.
 
-Only scenes are compared so far. A scene that QLCrs cannot play yet is left out, for example one
-that uses palettes or that has its fade times in the buses of QLC+ 3.
+Scenes, collections, chasers and sequences are compared so far. Functions that QLCrs cannot play yet
+are left out, for example the ones that use palettes or that have their times in the buses of QLC+ 3.
+Random order is left out as well, because the two programs draw different numbers.

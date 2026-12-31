@@ -12,19 +12,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use std::{env, fs, thread};
 
-use qlcrs_core::{LiveAction, Plan, Playback, SceneId, UNIVERSE_SIZE};
+use qlcrs_core::{
+    FunctionId, FunctionKind, LiveAction, Plan, Playback, RunOrder, Show, UNIVERSE_SIZE,
+};
 use qlcrs_qlc::{Library, Skipped, read_project};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The tick of QLC+.
 const TICK: Duration = Duration::from_millis(20);
-/// A new scene starts every `STEP` ticks and stops after `LENGTH`, so several run at once.
+/// A new function starts every `STEP` ticks, so several run at once.
 const STEP: usize = 10;
-const LENGTH: usize = 25;
-/// Ticks after the last scene has started, to let it fade out.
-const TAIL: usize = 60;
-const MAX_SCENES: usize = 150;
+/// How many ticks a scene runs, and how many everything that has steps or members.
+const SCENE_LENGTH: usize = 25;
+const LENGTH: usize = 120;
+/// Ticks after the last function has started, to let it end and fade out.
+const TAIL: usize = LENGTH + 60;
+/// In large projects, this many of each type are spread over the whole project.
+const MAX_PER_TYPE: usize = 100;
 
 /// Universe and address to the value in QLC+ and in QLCrs.
 type Differences = BTreeMap<(usize, usize), (u8, u8)>;
@@ -32,6 +37,7 @@ type Differences = BTreeMap<(usize, usize), (u8, u8)>;
 enum Outcome {
     Same {
         frames: usize,
+        functions: usize,
     },
     /// Nothing in the project can be compared yet.
     Nothing,
@@ -92,11 +98,13 @@ fn main() -> Result<ExitCode, Error> {
     results.sort_by_key(|(index, _)| *index);
 
     let (mut same, mut frames, mut nothing, mut bad) = (0, 0, 0, failed.len());
+    let mut played = 0;
     for (index, result) in results {
         let show = shows[index].display();
         match result {
-            Ok(Outcome::Same { frames: compared }) => {
+            Ok(Outcome::Same { frames: compared, functions }) => {
                 same += 1;
+                played += functions;
                 frames += compared;
             }
             Ok(Outcome::Nothing) => nothing += 1,
@@ -116,7 +124,8 @@ fn main() -> Result<ExitCode, Error> {
             }
         }
     }
-    println!("{same} projects identical over {frames} frames, {nothing} without scenes to compare");
+    println!("{same} projects identical: {played} functions over {frames} frames");
+    println!("{nothing} projects have nothing to compare yet");
     if same == 0 {
         println!("nothing was compared");
         bad += 1;
@@ -130,24 +139,18 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
-    let scenes: Vec<SceneId> = import
-        .show
-        .scenes
-        .iter()
-        .filter(|(_, scene)| !scene.values.is_empty())
-        .map(|(&id, _)| id)
-        .collect();
-    if scenes.is_empty() {
+    let functions = choose_functions(&import.show);
+    if functions.is_empty() {
         return Ok(Outcome::Nothing);
     }
-    let every = scenes.len().div_ceil(MAX_SCENES);
-    let scenes: Vec<SceneId> = scenes.into_iter().step_by(every).collect();
-    let ticks = scenes.len() * STEP + TAIL;
+    let ticks = functions.len() * STEP + TAIL;
 
     let mut events: Vec<(usize, LiveAction)> = Vec::new();
-    for (index, &scene) in scenes.iter().enumerate() {
-        events.push((index * STEP, LiveAction::StartScene(scene)));
-        events.push((index * STEP + LENGTH, LiveAction::StopScene(scene)));
+    for (index, id) in functions.iter().enumerate() {
+        let is_scene = import.show.functions[id].scene().is_some();
+        let length = if is_scene { SCENE_LENGTH } else { LENGTH };
+        events.push((index * STEP, LiveAction::Start(*id)));
+        events.push((index * STEP + length, LiveAction::Stop(*id)));
     }
     events.push((ticks / 3, LiveAction::GrandMaster(101)));
     events.push((ticks / 2, LiveAction::GrandMaster(255)));
@@ -179,8 +182,42 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     }
     Ok(match first {
         Some((first, values)) => Outcome::Different { ticks: different, first, values },
-        None => Outcome::Same { frames: ticks },
+        None => Outcome::Same { frames: ticks, functions: functions.len() },
     })
+}
+
+fn choose_functions(show: &Show) -> Vec<FunctionId> {
+    let mut by_type: [Vec<FunctionId>; 4] = Default::default();
+    for (&id, function) in &show.functions {
+        let kind = match &function.kind {
+            FunctionKind::Scene(values) if values.is_empty() => continue,
+            FunctionKind::Scene(_) => 0,
+            FunctionKind::Collection(_) => 1,
+            FunctionKind::Chaser(_) => 2,
+            FunctionKind::Sequence(_) => 3,
+        };
+        if !is_random(show, id) {
+            by_type[kind].push(id);
+        }
+    }
+    let mut chosen = Vec::new();
+    for ids in by_type {
+        let every = ids.len().div_ceil(MAX_PER_TYPE).max(1);
+        chosen.extend(ids.into_iter().step_by(every));
+    }
+    chosen.sort();
+    chosen
+}
+
+/// Whether the function, or one that it starts, picks its steps at random.
+fn is_random(show: &Show, id: FunctionId) -> bool {
+    let function = &show.functions[&id];
+    let order = match &function.kind {
+        FunctionKind::Chaser(chaser) => chaser.timing.order,
+        FunctionKind::Sequence(sequence) => sequence.timing.order,
+        _ => RunOrder::Loop,
+    };
+    order == RunOrder::Random || function.children().iter().any(|&child| is_random(show, child))
 }
 
 struct Recording {
@@ -199,8 +236,8 @@ fn play_reference(
     command.arg(path).arg(&setup.resources).arg(ticks.to_string());
     for (tick, action) in events {
         command.arg(match action {
-            LiveAction::StartScene(id) => format!("start:{}@{tick}", id.0),
-            LiveAction::StopScene(id) => format!("stop:{}@{tick}", id.0),
+            LiveAction::Start(id) => format!("start:{}@{tick}", id.0),
+            LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
             LiveAction::GrandMaster(value) => format!("gm:{value}@{tick}"),
             other => return Err(format!("the reference cannot do {other:?}").into()),
         });

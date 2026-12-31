@@ -1,0 +1,315 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use qlcrs_core::{
+    Chaser, ChaserStep, FixtureId, Function, FunctionId, FunctionKind, RunOrder, Sequence,
+    SequenceStep, Show, Speed, SpeedSource, Timing, Values,
+};
+use roxmltree::Node;
+
+use crate::Skipped;
+use crate::xml::{elements, number, numbers, text};
+
+/// The functions of a project, while they are being read.
+#[derive(Default)]
+pub(crate) struct Functions {
+    read: BTreeMap<FunctionId, Function>,
+    /// Sequences that came before their scene in the file.
+    before_scene: Vec<FunctionId>,
+    left_out: BTreeMap<FunctionId, Skipped>,
+    /// Functions of a type that is not supported yet.
+    unsupported: BTreeMap<FunctionId, String>,
+    /// Functions with values for channels that do not exist, and how many.
+    lost_values: BTreeMap<FunctionId, usize>,
+}
+
+impl Functions {
+    pub fn read(&mut self, show: &Show, node: Node, skip: &mut impl FnMut(String)) {
+        let id = FunctionId(node.attribute("ID").map_or(0, number));
+        if self.read.contains_key(&id)
+            || self.left_out.contains_key(&id)
+            || self.unsupported.contains_key(&id)
+        {
+            return;
+        }
+        let mut lost = 0;
+        let kind = match node.attribute("Type").unwrap_or("?") {
+            "Scene" => FunctionKind::Scene(read_scene(show, node, &mut lost)),
+            "Collection" => FunctionKind::Collection(read_members(id, node)),
+            "Chaser" => FunctionKind::Chaser(Chaser {
+                steps: read_steps(node, |step, speed, note| {
+                    let function = FunctionId(number(text(step)));
+                    ChaserStep { function, speed, note }
+                }),
+                timing: read_timing(node),
+            }),
+            "Sequence" => FunctionKind::Sequence(self.read_sequence(show, id, node, &mut lost)),
+            other => {
+                skip(format!("Function/{other}"));
+                self.unsupported.insert(id, other.to_owned());
+                return;
+            }
+        };
+
+        let name = node.attribute("Name").unwrap_or_default().to_owned();
+        let uses = unsupported_parts(node);
+        if uses.is_empty() {
+            let speed = child_speed(node);
+            self.read.insert(id, Function { name, speed, kind });
+            if lost > 0 {
+                self.lost_values.insert(id, lost);
+            }
+        } else {
+            let uses = Vec::from_iter(uses).join(", ");
+            self.left_out.insert(id, Skipped::Function { id, name, uses });
+        }
+    }
+
+    fn read_sequence(
+        &mut self,
+        show: &Show,
+        id: FunctionId,
+        node: Node,
+        lost: &mut usize,
+    ) -> Sequence {
+        let scene = FunctionId(node.attribute("BoundScene").map_or(0, number));
+        let base = self.read.get(&scene).and_then(Function::scene);
+        if base.is_none() {
+            self.before_scene.push(id);
+        }
+        let base = base.cloned().unwrap_or_default();
+        let steps = read_steps(node, |step, speed, note| {
+            let mut values = base.clone();
+            // "fixture:channel,value,channel,value:fixture:..."
+            let parts: Vec<&str> = text(step).split(':').collect();
+            for part in parts.as_chunks::<2>().0 {
+                *lost += set_all(show, &mut values, number(part[0]), &numbers(part[1]));
+            }
+            SequenceStep { values, speed, note }
+        });
+        Sequence { scene, steps, timing: read_timing(node) }
+    }
+
+    /// Repairs references the way QLC+ does and moves everything complete into the show.
+    pub fn finish(mut self, show: &mut Show) -> Vec<Skipped> {
+        for id in std::mem::take(&mut self.before_scene) {
+            self.complete_steps(id);
+        }
+
+        let ids: Vec<FunctionId> = self.read.keys().copied().collect();
+        for &id in &ids {
+            let keep = |child: &FunctionId| self.exists(*child) && !self.starts(*child, id);
+            let mut function = self.read[&id].clone();
+            match &mut function.kind {
+                FunctionKind::Collection(members) => members.retain(keep),
+                FunctionKind::Chaser(chaser) => chaser.steps.retain(|step| keep(&step.function)),
+                FunctionKind::Scene(_) | FunctionKind::Sequence(_) => {}
+            }
+            self.read.insert(id, function);
+        }
+
+        // Whatever starts something that was left out has to be left out as well.
+        loop {
+            let missing = |function: &Function| {
+                let children = function.children();
+                children.into_iter().find(|child| !self.read.contains_key(child))
+            };
+            let found = self.read.iter().find_map(|(&id, function)| Some((id, missing(function)?)));
+            let Some((id, child)) = found else { break };
+            let uses = match (self.unsupported.get(&child), self.left_out.get(&child)) {
+                (Some(kind), _) => kind.clone(),
+                (_, Some(Skipped::Function { uses, .. })) => uses.clone(),
+                _ => "a missing scene".into(),
+            };
+            let name = self.read.remove(&id).expect("just found").name;
+            self.left_out.insert(id, Skipped::Function { id, name, uses });
+        }
+        let lost = self.lost_values.into_iter().filter_map(|(id, count)| {
+            let name = self.read.get(&id)?.name.clone();
+            Some(Skipped::Values { id, name, count })
+        });
+        let skipped = self.left_out.into_values().chain(lost).collect();
+        show.functions = self.read;
+        skipped
+    }
+
+    fn exists(&self, id: FunctionId) -> bool {
+        self.read.contains_key(&id)
+            || self.left_out.contains_key(&id)
+            || self.unsupported.contains_key(&id)
+    }
+
+    /// Whether `id` is `target` or starts it, directly or through others.
+    fn starts(&self, id: FunctionId, target: FunctionId) -> bool {
+        let mut open = vec![id];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = open.pop() {
+            if id == target {
+                return true;
+            }
+            if seen.insert(id) {
+                open.extend(self.read.get(&id).map(Function::children).unwrap_or_default());
+            }
+        }
+        false
+    }
+
+    /// Every step sets the channels of the scene, no more and no less.
+    fn complete_steps(&mut self, id: FunctionId) {
+        let Some(FunctionKind::Sequence(sequence)) = self.read.get(&id).map(|f| &f.kind) else {
+            return;
+        };
+        let mut sequence = sequence.clone();
+        let Some(Function { kind: FunctionKind::Scene(scene), .. }) =
+            self.read.get_mut(&sequence.scene)
+        else {
+            return;
+        };
+        if scene.is_empty() {
+            if let Some(first) = sequence.steps.first() {
+                *scene = first.values.clone();
+                scene.values_mut().flat_map(BTreeMap::values_mut).for_each(|value| *value = 0);
+            }
+            return;
+        }
+        let count = |values: &Values| values.values().map(BTreeMap::len).sum::<usize>();
+        for step in &mut sequence.steps {
+            if count(&step.values) == count(scene) {
+                continue;
+            }
+            let own = std::mem::replace(&mut step.values, scene.clone());
+            for (fixture, channels) in &mut step.values {
+                for (channel, value) in channels {
+                    if let Some(&own) = own.get(fixture).and_then(|own| own.get(channel)) {
+                        *value = own;
+                    }
+                }
+            }
+        }
+        self.read.get_mut(&id).expect("exists").kind = FunctionKind::Sequence(sequence);
+    }
+}
+
+fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
+    let mut uses = BTreeSet::new();
+    if node.attribute("BlendMode").is_some_and(|mode| mode != "Normal") {
+        uses.insert("BlendMode");
+    }
+    for child in elements(node) {
+        match child.tag_name().name() {
+            // Projects of QLC+ 3 keep their times in shared buses.
+            "Bus" => uses.insert("Bus"),
+            "Tempo" if text(child) == "Beats" => uses.insert("Beats"),
+            "Palette" => uses.insert("Palette"),
+            // Sequences before QLC+ 4.12, which newer versions do not read either.
+            "Sequence" => uses.insert("old sequence"),
+            _ => false,
+        };
+    }
+    uses
+}
+
+fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Values {
+    let mut values = Values::new();
+    for child in elements(node) {
+        match child.tag_name().name() {
+            "FixtureVal" => {
+                let fixture = child.attribute("ID").map_or(0, number);
+                *lost += set_all(show, &mut values, fixture, &numbers(text(child)));
+            }
+            // Written by old versions.
+            "Value" => {
+                let field = |name| child.attribute(name).map_or(0, number);
+                let pair = [field("Channel"), number(text(child))];
+                *lost += set_all(show, &mut values, field("Fixture"), &pair);
+            }
+            _ => {}
+        }
+    }
+    values
+}
+
+/// Takes channels and values in turns. Returns how many were for fixtures or channels that do not
+/// exist, which happens after a fixture was changed to a smaller mode.
+fn set_all(show: &Show, values: &mut Values, fixture: u32, pairs: &[u32]) -> usize {
+    let id = FixtureId(fixture);
+    let channels = show.fixtures.get(&id).map_or(0, |fixture| show.channel_count(fixture));
+    let mut lost = 0;
+    for &[channel, value] in pairs.as_chunks::<2>().0 {
+        if (channel as usize) < channels {
+            values.entry(id).or_default().insert(channel as u16, value as u8);
+        } else {
+            lost += 1;
+        }
+    }
+    lost
+}
+
+fn read_members(id: FunctionId, node: Node) -> Vec<FunctionId> {
+    let mut members = Vec::new();
+    for step in elements(node).filter(|child| child.tag_name().name() == "Step") {
+        let member = FunctionId(number(text(step)));
+        if member != id && !members.contains(&member) {
+            members.push(member);
+        }
+    }
+    members
+}
+
+fn read_steps<T>(node: Node, mut read: impl FnMut(Node, Speed, String) -> T) -> Vec<T> {
+    let mut steps = Vec::new();
+    for step in elements(node).filter(|child| child.tag_name().name() == "Step") {
+        let mut speed = read_speed(step);
+        if let Some(hold) = step.attribute("Hold").map(number) {
+            // Values this high stand for "forever".
+            let endless = hold > i32::MAX as u32;
+            speed.duration_ms = if endless { hold } else { speed.fade_in_ms.wrapping_add(hold) };
+        }
+        let note = step.attribute("Note").unwrap_or_default().to_owned();
+        let at = step.attribute("Number").map_or(0, number) as usize;
+        steps.insert(at.min(steps.len()), read(step, speed, note));
+    }
+    steps
+}
+
+fn read_speed(node: Node) -> Speed {
+    let field = |name| node.attribute(name).map_or(0, number);
+    Speed {
+        fade_in_ms: field("FadeIn"),
+        fade_out_ms: field("FadeOut"),
+        duration_ms: field("Duration"),
+    }
+}
+
+fn child_speed(node: Node) -> Speed {
+    let speed = elements(node).filter(|child| child.tag_name().name() == "Speed").last();
+    speed.map(read_speed).unwrap_or_default()
+}
+
+fn read_timing(node: Node) -> Timing {
+    let mut timing = Timing { duration: SpeedSource::Common, ..Timing::default() };
+    for child in elements(node) {
+        match child.tag_name().name() {
+            "Direction" => timing.backward = text(child) == "Backward",
+            "RunOrder" => {
+                timing.order = match text(child) {
+                    "SingleShot" => RunOrder::Once,
+                    "PingPong" => RunOrder::PingPong,
+                    "Random" => RunOrder::Random,
+                    _ => RunOrder::Loop,
+                }
+            }
+            "SpeedModes" => {
+                let source = |name| match child.attribute(name) {
+                    Some("Common") => SpeedSource::Common,
+                    Some("PerStep") => SpeedSource::Step,
+                    _ => SpeedSource::Function,
+                };
+                timing.fade_in = source("FadeIn");
+                timing.fade_out = source("FadeOut");
+                timing.duration = source("Duration");
+            }
+            _ => {}
+        }
+    }
+    timing
+}

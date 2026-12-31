@@ -16,6 +16,8 @@
 #undef private
 #undef protected
 #include "inputoutputmap.h"
+#include "sequence.h"
+#include "fixture.h"
 #include "function.h"
 #include "functionparent.h"
 #include "qlcfixturedefcache.h"
@@ -55,6 +57,23 @@ int main(int argc, char** argv)
     x.readNextStartElement();
     while (x.readNextStartElement())
         if (x.name() == QStringLiteral("Engine")) doc.loadXML(x, false); else x.skipCurrentElement();
+    // QLC+ 4.14 writes sequence values for channels that a fixture does not have to the addresses
+    // after it. Newer versions ignore them, so they are removed here.
+    for (Function* fn : doc.functions())
+    {
+        Sequence* sequence = qobject_cast<Sequence*>(fn);
+        for (int i = 0; sequence && i < sequence->stepsCount(); i++)
+        {
+            ChaserStep step = sequence->steps().at(i);
+            QMutableListIterator<SceneValue> value(step.values);
+            while (value.hasNext())
+            {
+                const Fixture* fixture = doc.fixture(value.next().fxi);
+                if (!fixture || value.value().channel >= fixture->channels()) value.remove();
+            }
+            sequence->replaceStep(step, i);
+        }
+    }
     MasterTimer* timer = doc.masterTimer();
     const auto universes = doc.inputOutputMap()->universes();
     // Universe threads would process the faders a second time, at random moments. Keep them asleep.

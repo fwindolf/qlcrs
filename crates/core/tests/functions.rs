@@ -1,0 +1,172 @@
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::*;
+use qlcrs_core::LiveAction::*;
+use qlcrs_core::*;
+
+const A: FunctionId = FunctionId(1);
+const B: FunctionId = FunctionId(2);
+const C: FunctionId = FunctionId(3);
+const PARENT: FunctionId = FunctionId(10);
+const TICK: Duration = Duration::from_millis(100);
+const DIMMER: usize = 0;
+
+fn chaser(order: RunOrder, steps: &[(FunctionId, u32)]) -> Function {
+    let steps = steps.iter().map(|&(function, duration_ms)| {
+        let speed = Speed { duration_ms, ..Speed::default() };
+        ChaserStep { function, speed, note: String::new() }
+    });
+    let timing = Timing { order, duration: SpeedSource::Step, ..Timing::default() };
+    function(FunctionKind::Chaser(Chaser { steps: steps.collect(), timing }))
+}
+
+/// Three scenes that set the dimmer to 10, 20 and 30, and a function that uses them.
+fn rig_with(parent: Function) -> (History, Playback) {
+    let mut history = rig();
+    let mut commands: Vec<_> = [(A, 10), (B, 20), (C, 30)]
+        .map(|(id, value)| Command::PutFunction(id, scene(&[(PAR, 0, value)])))
+        .into();
+    commands.push(Command::PutFunction(PARENT, parent));
+    history.apply("test", "Functions", commands).unwrap();
+    let mut playback = Playback::with_seed(1);
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    (history, playback)
+}
+
+fn dimmer(playback: &mut Playback, ticks: usize) -> Vec<u8> {
+    (0..ticks).map(|_| playback.tick(TICK)[0][DIMMER]).collect()
+}
+
+#[test]
+fn a_collection_runs_its_members_until_the_last_one_ends() {
+    let members = vec![A, C];
+    let (_, mut playback) = rig_with(function(FunctionKind::Collection(members)));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 1), [30]);
+    assert_eq!(playback.state().active, [PARENT, A, C]);
+
+    playback.act(Stop(C));
+    assert_eq!(dimmer(&mut playback, 1), [10]);
+    playback.act(Stop(A));
+    dimmer(&mut playback, 2);
+    assert_eq!(playback.state().active, []);
+}
+
+#[test]
+fn a_member_that_the_user_started_too_goes_on() {
+    let (_, mut playback) = rig_with(function(FunctionKind::Collection(vec![A, C])));
+    playback.act(Start(A));
+    playback.act(Start(PARENT));
+    dimmer(&mut playback, 3);
+    playback.act(Stop(PARENT));
+    dimmer(&mut playback, 1);
+    assert_eq!(playback.state().active, [A]);
+}
+
+#[test]
+fn chasers_follow_their_order() {
+    let steps = [(A, 200), (B, 100), (C, 100)];
+    let (_, mut playback) = rig_with(chaser(RunOrder::Loop, &steps));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 6), [10, 10, 20, 30, 10, 10]);
+
+    let (_, mut playback) = rig_with(chaser(RunOrder::Once, &steps));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 6), [10, 10, 20, 30, 0, 0]);
+    assert_eq!(playback.state().active, []);
+
+    let (_, mut playback) = rig_with(chaser(RunOrder::PingPong, &steps));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 8), [10, 10, 20, 30, 20, 10, 10, 20]);
+
+    let mut backward = chaser(RunOrder::Loop, &steps);
+    let FunctionKind::Chaser(settings) = &mut backward.kind else { unreachable!() };
+    settings.timing.backward = true;
+    let (_, mut playback) = rig_with(backward);
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 5), [30, 20, 10, 10, 30]);
+}
+
+#[test]
+fn random_order_plays_every_step_and_never_repeats_one() {
+    let (_, mut playback) = rig_with(chaser(RunOrder::Random, &[(A, 100), (B, 100), (C, 100)]));
+    playback.act(Start(PARENT));
+    let values = dimmer(&mut playback, 60);
+    assert!([10, 20, 30].iter().all(|step| values[..3].contains(step)), "{values:?}");
+    assert!(values.windows(2).all(|pair| pair[0] != pair[1]), "{values:?}");
+}
+
+#[test]
+fn a_step_can_last_forever() {
+    let (_, mut playback) = rig_with(chaser(RunOrder::Loop, &[(A, FOREVER), (B, 100)]));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 50), [10; 50]);
+}
+
+#[test]
+fn a_chaser_fades_from_the_value_of_the_scene_before() {
+    let mut fading = chaser(RunOrder::Loop, &[(A, 400), (C, 400)]);
+    fading.speed.fade_in_ms = 200;
+    let FunctionKind::Chaser(settings) = &mut fading.kind else { unreachable!() };
+    settings.timing.fade_in = SpeedSource::Common;
+    let (_, mut playback) = rig_with(fading);
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 6), [5, 10, 10, 10, 20, 30]);
+}
+
+#[test]
+fn a_sequence_writes_its_steps_into_the_scene() {
+    let step = |value| SequenceStep {
+        values: values(&[(PAR, 0, value)]),
+        speed: Speed { duration_ms: 100, ..Speed::default() },
+        note: String::new(),
+    };
+    let timing = Timing { duration: SpeedSource::Step, ..Timing::default() };
+    let sequence = Sequence { scene: A, steps: vec![step(100), step(0), step(50)], timing };
+    let (_, mut playback) = rig_with(function(FunctionKind::Sequence(sequence)));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 4), [100, 0, 50, 100]);
+}
+
+#[test]
+fn removing_the_running_step_goes_on_with_the_rest() {
+    let (mut history, mut playback) = rig_with(chaser(RunOrder::Loop, &[(A, FOREVER), (B, 100)]));
+    playback.act(Start(PARENT));
+    dimmer(&mut playback, 2);
+    let edit = Command::PutFunction(PARENT, chaser(RunOrder::Loop, &[(C, 100)]));
+    history.apply("test", "Edit", vec![edit]).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    assert_eq!(dimmer(&mut playback, 3), [30, 30, 30]);
+    assert_eq!(playback.state().active, [PARENT, C]);
+}
+
+#[test]
+fn functions_cannot_start_themselves_or_lose_a_member() {
+    let (mut history, _) = rig_with(function(FunctionKind::Collection(vec![A, B])));
+    let outer = FunctionId(11);
+    let collection = |ids: &[FunctionId]| function(FunctionKind::Collection(ids.to_vec()));
+    history
+        .apply("test", "Outer", vec![Command::PutFunction(outer, collection(&[PARENT]))])
+        .unwrap();
+    let sequence = |scene| {
+        let timing = Timing::default();
+        function(FunctionKind::Sequence(Sequence { scene, steps: vec![], timing }))
+    };
+    let refused = [
+        (Command::PutFunction(PARENT, collection(&[A, outer])), CommandError::StartsItself(PARENT)),
+        (
+            Command::PutFunction(PARENT, collection(&[FunctionId(99)])),
+            CommandError::UnknownFunction(FunctionId(99)),
+        ),
+        (Command::RemoveFunction(A), CommandError::FunctionInUse { function: A, by: PARENT }),
+        (Command::PutFunction(FunctionId(12), sequence(PARENT)), CommandError::NotAScene(PARENT)),
+    ];
+    let before = history.show().clone();
+    for (command, error) in refused {
+        assert_eq!(history.apply("test", "Edit", vec![command]), Err(error));
+        assert_eq!(history.show(), &before);
+    }
+}

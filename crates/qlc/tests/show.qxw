@@ -58,8 +58,33 @@
   <Function ID="4" Type="Scene" Name="Old">
    <Bus Role="Fade">2</Bus>
   </Function>
-  <Function ID="6" Type="Chaser" Name="Loop"/>
-  <Function ID="7" Type="Chaser" Name="Loop 2"/>
+  <Function ID="5" Type="EFX" Name="Circle"/>
+  <Function ID="6" Type="Chaser" Name="Loop">
+   <Speed FadeIn="100" FadeOut="0" Duration="900"/>
+   <Direction>Backward</Direction>
+   <RunOrder>PingPong</RunOrder>
+   <SpeedModes FadeIn="Common" FadeOut="Default" Duration="PerStep"/>
+   <Step Number="0" FadeIn="50" Hold="200" FadeOut="0">3</Step>
+   <Step Number="1" FadeIn="0" Hold="4294967294" FadeOut="0" Note="wait">3</Step>
+   <Step Number="2" FadeIn="0" Hold="0" FadeOut="0">99</Step>
+  </Function>
+  <Function ID="7" Type="Collection" Name="All">
+   <Step Number="0">6</Step>
+   <Step Number="1">8</Step>
+  </Function>
+  <Function ID="8" Type="Collection" Name="Moving">
+   <Step Number="0">3</Step>
+   <Step Number="1">5</Step>
+  </Function>
+  <Function ID="9" Type="Sequence" Name="Steps" BoundScene="10">
+   <Speed FadeIn="0" FadeOut="0" Duration="100"/>
+   <SpeedModes FadeIn="Default" FadeOut="Default" Duration="Common"/>
+   <Step Number="0" FadeIn="0" Hold="0" FadeOut="0" Values="2">0:0,7,1,8</Step>
+   <Step Number="1" FadeIn="0" Hold="0" FadeOut="0" Values="1">0:1,9</Step>
+  </Function>
+  <Function ID="10" Type="Scene" Name="Bound" Hidden="True">
+   <FixtureVal ID="0">0,1,1,2</FixtureVal>
+  </Function>
  </Engine>
  <VirtualConsole/>
 </Workspace>
