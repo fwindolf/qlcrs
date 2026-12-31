@@ -147,14 +147,22 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     // Until enough has come, because a busy computer can be much slower than the ticks.
     let play = |engine: &mut Engine, is_enough: &dyn Fn(&[u8]) -> bool| {
         let mut received = Vec::new();
+        let mut ticks = 0;
         let started = Instant::now();
         while !is_enough(&received) {
             assert!(started.elapsed() < Duration::from_secs(30), "{received:?}");
+            let a = Instant::now();
             engine.tick(TICK);
+            let b = Instant::now();
             thread::sleep(TICK);
+            ticks += 1;
+            if ticks % 25 == 1 || b - a > Duration::from_millis(20) || b.elapsed() > Duration::from_millis(60) {
+                eprintln!("  {ticks} at {:?}: tick {:?}, sleep {:?}, events {:?}", started.elapsed(), b - a, b.elapsed(), engine.events());
+            }
             let mut packet = [0; 1024];
             while socket.recv(&mut packet).is_ok() {
                 received.push(packet[18]);
+                eprintln!("  {ticks} at {:?}: got {}", started.elapsed(), packet[18]);
             }
         }
         received
@@ -171,7 +179,8 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     while socket.recv(&mut packet).is_ok() {}
 
     // If the fade has ended by then, a packet only comes every few seconds.
+    eprintln!("SECOND");
     let after = play(&mut engine(), &|received| received.len() >= 5);
     std::fs::remove_dir_all(&folder).unwrap();
-    assert!(after.iter().all(|&value| value + 5 >= before), "{before}, then {after:?}");
+    assert!(after.iter().all(|&value| value.saturating_add(5) >= before), "{before}, then {after:?}");
 }

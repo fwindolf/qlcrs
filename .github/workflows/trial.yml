@@ -9,12 +9,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-26, macos-15-intel]
+        os: [macos-latest, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - run: cargo test --locked --no-run
-      - run: for i in 1 2 3 4 5; do cargo test --locked -p qlcrs-artnet -p qlcrs-device -p qlcrs-engine -p qlcrs-midi || exit 1; done
+      - run: for i in 1 2 3; do cargo test --locked -p qlcrs-artnet --test restart nothing_dark -- --nocapture; done
+      - run: for i in 1 2 3 4; do cargo test --locked --no-fail-fast -p qlcrs-device -p qlcrs-engine -p qlcrs-midi || exit 1; done
