@@ -2,7 +2,7 @@
 
 QLCrs is used next to a stage, often in the dark, by someone who looks at the lights and not at the screen. The interface stays quiet and grey so that the only colours are the ones on stage, plus two that carry meaning.
 
-`tokens.json` holds every value, and the app builds its theme from it. Each component has rules and a preview in `components/`.
+`tokens.json` holds every value, and the app builds its theme from it. Each component has rules and a preview in `components/`. [surfaces.md](surfaces.md) says which user stories the drawn surfaces cover, and which still need one.
 
 ## Principles
 
