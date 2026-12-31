@@ -136,7 +136,7 @@ impl Step {
                 }
                 let mut content = to_line(header)?;
                 content.extend_from_slice(lines);
-                crate::keeper::write(path, &content)
+                qlcrs_api::write_whole(path, &content)
             }
             Self::Append { path, lines } => append(path, lines),
             Self::Remove(path) => match fs::remove_file(path) {

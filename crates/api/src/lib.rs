@@ -2,13 +2,16 @@
 //!
 //! They exchange one JSON message per line over a local
 //! socket. [`Client`] does that, and a [`Mirror`] keeps a copy of everything the engine tells.
+//! What both sides do with files of their own is here, too.
 
 mod client;
+mod files;
 mod message;
 mod mirror;
 mod rights;
 
 pub use client::{Client, DEFAULT_SOCKET, socket_name};
+pub use files::{own_folder, write_whole};
 pub use message::{
     AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,
     FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, Proposal, Recovery,

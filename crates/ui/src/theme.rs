@@ -9,6 +9,8 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::settings::{change, settings};
+
 const TOKENS: &str = include_str!("../../../design/tokens.json");
 
 macro_rules! font {
@@ -217,23 +219,27 @@ pub fn init(cx: &mut App) {
         theme.light_theme = light;
         theme.dark_theme = dark;
     });
-    follow_system(cx);
+    apply(cx);
 }
 
-pub fn follow_system(cx: &mut App) {
-    use_mode(ThemeMode::from(cx.window_appearance()), cx);
-}
-
-pub fn toggle(cx: &mut App) {
-    let mode = if Theme::global(cx).is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
-    use_mode(mode, cx);
-}
-
-fn use_mode(mode: ThemeMode, cx: &mut App) {
+/// Light or dark as the user chose, otherwise like the system.
+pub fn apply(cx: &mut App) {
+    let mode = match settings(cx).is_dark {
+        Some(true) => ThemeMode::Dark,
+        Some(false) => ThemeMode::Light,
+        None => ThemeMode::from(cx.window_appearance()),
+    };
     Theme::change(mode, None, cx);
     let selected = colours(cx).edit_soft.into();
     // The kit makes this one so transparent that nobody sees what is selected.
     Theme::update(cx, |theme| theme.list_active = selected);
+}
+
+/// From then on the window no longer follows the system, which might change during a show.
+pub fn toggle(cx: &mut App) {
+    let is_dark = !Theme::global(cx).is_dark();
+    change(cx, |settings| settings.is_dark = Some(is_dark));
+    apply(cx);
 }
 
 /// Digits of one width, so a number that changes does not jitter.

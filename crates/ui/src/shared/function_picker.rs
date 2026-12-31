@@ -18,6 +18,7 @@ use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
 
 use crate::session::Session;
+use crate::settings::{change, settings};
 use crate::shared::dialog::ask;
 use crate::shared::function_rows::{FunctionRows, function_of};
 use crate::shared::function_tree::{Kind, kind_of, kinds_of, wanted_by_type};
@@ -39,11 +40,9 @@ pub struct Pick {
     pub extra: Option<AnyView>,
 }
 
-/// What the next picker starts with.
+/// What the next picker starts with, besides the ticks in the settings.
 #[derive(Default)]
 struct Memory {
-    /// The types without a tick, by name.
-    hidden: BTreeSet<&'static str>,
     /// [`Session::opened`] of the project that the rest is about.
     opened: Option<u64>,
     /// The types that were there before. New ones start open.
@@ -119,8 +118,7 @@ impl FunctionPicker {
         let memory = cx.default_global::<Memory>();
         if memory.opened != Some(opened) {
             // The same numbers mean other functions now.
-            let hidden = std::mem::take(&mut memory.hidden);
-            *memory = Memory { hidden, opened: Some(opened), ..Memory::default() };
+            *memory = Memory { opened: Some(opened), ..Memory::default() };
         }
         let mut this = Self {
             pick,
@@ -199,10 +197,11 @@ impl FunctionPicker {
     fn list(&mut self, cx: &mut Context<Self>) {
         let search = self.search.read(cx).value();
         let memory = cx.global::<Memory>();
+        let hidden = &settings(cx).hidden_types;
         let wanted = |id: FunctionId, function: &Function| {
             (self.pick.fits)(&function.kind)
                 && !self.pick.without.contains(&id)
-                && !memory.hidden.contains(kind_of(&function.kind).name)
+                && !hidden.contains(kind_of(&function.kind).name)
                 && (!self.running_only || self.running.contains(&id))
         };
         let kinds = wanted_by_type(&self.rows.show, &search, wanted);
@@ -307,10 +306,11 @@ impl FunctionPicker {
     }
 
     fn switch_kind(&mut self, name: &'static str, cx: &mut Context<Self>) {
-        let hidden = &mut cx.global_mut::<Memory>().hidden;
-        if !hidden.remove(name) {
-            hidden.insert(name);
-        }
+        change(cx, |settings| {
+            if !settings.hidden_types.remove(name) {
+                settings.hidden_types.insert(name.into());
+            }
+        });
         self.list(cx);
     }
 }
@@ -364,14 +364,14 @@ impl Render for FunctionPicker {
             tree_row(row).child(line)
         });
         let this = cx.entity();
-        let memory = cx.global::<Memory>();
+        let hidden = &settings(cx).hidden_types;
         let ticks: Vec<_> = (self.kinds.iter())
             .map(|kind| {
                 let name = kind.name;
                 h_flex().gap_2().child(kind.icon.image().size_4()).child(
                     Checkbox::new(SharedString::from(format!("types-{name}")))
                         .label(name)
-                        .checked(!memory.hidden.contains(name))
+                        .checked(!hidden.contains(name))
                         .on_change(cx.listener(move |this, _, _, cx| this.switch_kind(name, cx))),
                 )
             })

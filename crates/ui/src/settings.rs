@@ -1,0 +1,96 @@
+//! What the window keeps from one start to the next. Whatever belongs to a show is in the show.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::path::PathBuf;
+
+use gpui_kit::*;
+use qlcrs_api::write_whole;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Nothing until the user chooses. The window looks like the system so far.
+    pub is_dark: Option<bool>,
+    /// The types of functions without a tick where functions are chosen.
+    pub hidden_types: BTreeSet<String>,
+}
+
+struct Kept {
+    settings: Settings,
+    /// Nothing keeps them for this run only, as in a test.
+    path: Option<PathBuf>,
+    writing: Task<()>,
+}
+
+impl Global for Kept {}
+
+/// Reads them. A file that cannot be read is replaced with the next change.
+pub fn load(path: Option<PathBuf>, cx: &mut App) {
+    let content = path.as_ref().map(std::fs::read).transpose();
+    let settings = match content {
+        Ok(Some(content)) => serde_json::from_slice(&content).map_err(io::Error::from),
+        Ok(None) => Ok(Settings::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(error) => Err(error),
+    };
+    let settings = settings.unwrap_or_else(|error| {
+        eprintln!("The settings could not be read: {error}");
+        Settings::default()
+    });
+    cx.set_global(Kept { settings, path, writing: Task::ready(()) });
+}
+
+pub fn settings(cx: &App) -> &Settings {
+    &cx.global::<Kept>().settings
+}
+
+pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    let kept = cx.global_mut::<Kept>();
+    change(&mut kept.settings);
+    let Some(path) = kept.path.clone() else { return };
+    let content = serde_json::to_vec_pretty(&kept.settings).expect("settings are plain values");
+    // One after the other, so that the last one stays.
+    let before = std::mem::replace(&mut kept.writing, Task::ready(()));
+    let writing = cx.background_spawn(async move {
+        before.await;
+        if let Err(error) = write_whole(&path, &content) {
+            eprintln!("The settings could not be saved: {error}");
+        }
+    });
+    cx.global_mut::<Kept>().writing = writing;
+}
+
+/// Waits for the last change to be written.
+pub fn finish(cx: &mut App) -> Task<()> {
+    std::mem::replace(&mut cx.global_mut::<Kept>().writing, Task::ready(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::{change, finish, load, settings};
+
+    #[gpui_kit::test]
+    async fn the_last_change_is_there_after_a_restart(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("qlcrs-settings-{}", std::process::id()));
+        let path = Some(folder.join("window.json"));
+        cx.update(|cx| {
+            load(path.clone(), cx);
+            change(cx, |settings| settings.is_dark = Some(true));
+            change(cx, |settings| _ = settings.hidden_types.insert("Scene".into()));
+            change(cx, |settings| settings.is_dark = Some(false));
+            finish(cx)
+        })
+        .await;
+        cx.update(|cx| load(path, cx));
+        assert_eq!(cx.update(|cx| settings(cx).is_dark), Some(false));
+        assert!(cx.update(|cx| settings(cx).hidden_types.contains("Scene")));
+        std::fs::write(folder.join("window.json"), "{").unwrap();
+        cx.update(|cx| load(Some(folder.join("window.json")), cx));
+        assert_eq!(cx.update(|cx| settings(cx).is_dark), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

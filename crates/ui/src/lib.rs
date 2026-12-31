@@ -8,6 +8,7 @@ mod functions;
 mod icons;
 pub mod launch;
 pub mod session;
+pub mod settings;
 mod shared;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -27,6 +28,7 @@ pub(crate) use main_key;
 /// Has to run before a window opens.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    settings::load(None, cx);
     theme::init(cx);
     cx.bind_keys([app::bindings(), functions::bindings()].into_iter().flatten());
 }

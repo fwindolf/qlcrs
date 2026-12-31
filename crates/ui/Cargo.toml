@@ -25,6 +25,7 @@ qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-engine = { workspace = true, optional = true }
 qlcrs-qlc = { workspace = true, optional = true }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

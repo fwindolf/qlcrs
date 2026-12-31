@@ -1,11 +1,13 @@
 //! What the window does with an engine that goes away, and how the controls around the pages behave.
 
+use gpui_kit::component::Theme;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, VisualTestContext, point};
 use qlcrs_core::FunctionId;
 
 use super::Page;
 use crate::session::Status;
+use crate::settings::settings;
 use crate::testing::{open, start_engine};
 
 #[gpui_kit::test]
@@ -80,4 +82,18 @@ fn a_name_that_is_being_typed_counts_as_unsaved(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_prompt_answer("Cancel");
     screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Circle");
+}
+
+#[gpui_kit::test]
+fn a_chosen_look_no_longer_follows_the_system(cx: &mut TestAppContext) {
+    let (screen, _) = open("theme", cx);
+    let look = |cx: &mut TestAppContext| {
+        cx.update(|cx| (Theme::global(cx).is_dark(), settings(cx).is_dark))
+    };
+    let (system, chosen) = look(cx);
+    assert_eq!(chosen, None);
+    screen.click("theme", cx);
+    assert_eq!(look(cx), (!system, Some(!system)));
+    screen.click("theme", cx);
+    assert_eq!(look(cx), (system, Some(system)));
 }

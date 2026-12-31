@@ -5,10 +5,11 @@ use std::env;
 use std::path::{Path, PathBuf, absolute};
 
 use gpui_kit::*;
+use qlcrs_api::own_folder;
 use qlcrs_ui::app::{self, Options};
 use qlcrs_ui::launch::{Launch, has_fixtures, installed_resources};
 use qlcrs_ui::session::Session;
-use qlcrs_ui::{init, theme};
+use qlcrs_ui::{init, settings, theme};
 
 const USAGE: &str = "usage: qlcrs [--socket <name>] [--resources <QLC+ folder>] [<project.qxw>]";
 
@@ -47,6 +48,9 @@ fn main() {
     });
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         init(cx);
+        settings::load(own_folder().map(|folder| folder.join("window.json")), cx);
+        theme::apply(cx);
+        cx.on_app_quit(settings::finish).detach();
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1280.0), px(820.0)), cx)),
             window_min_size: Some(size(px(860.0), px(520.0))),
@@ -54,7 +58,7 @@ fn main() {
             ..Default::default()
         };
         gpui_kit::open_window(window_options, cx, |window, cx| {
-            window.observe_window_appearance(|_, cx| theme::follow_system(cx)).detach();
+            window.observe_window_appearance(|_, cx| theme::apply(cx)).detach();
             let session = cx.new(|cx| Session::new(options.launch, options.project, cx));
             cx.new(|cx| app::App::new(session, window, cx))
         })

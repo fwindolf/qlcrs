@@ -4,14 +4,15 @@
 //! does not wear out the disk. Where effects and chasers are since then is calculated.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use qlcrs_api::{own_folder, write_whole};
 use qlcrs_core::{
     DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback, Show,
 };
@@ -227,7 +228,7 @@ impl Batch {
             !is_edit
         });
         if let Some(content) = &self.content {
-            match write(path, content) {
+            match write_whole(path, content) {
                 Ok(()) => self.content = None,
                 Err(error) => result = Err(error),
             }
@@ -427,33 +428,11 @@ impl Keeper {
     }
 }
 
-/// Never leaves half a file behind.
-pub(crate) fn write(path: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let new = path.with_extension("new");
-    let mut file = File::create(&new)?;
-    file.write_all(content)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(new, path)
-}
-
 /// The file of the engine on this socket, in the folder that the system has for such files.
 pub fn default_path(socket: &str) -> Option<PathBuf> {
-    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let folder = if cfg!(windows) {
-        variable("LOCALAPPDATA")?.join("QLCrs")
-    } else if cfg!(target_os = "macos") {
-        variable("HOME")?.join("Library/Application Support/QLCrs")
-    } else {
-        let state = variable("XDG_STATE_HOME").filter(|path| path.is_absolute());
-        state.or_else(|| Some(variable("HOME")?.join(".local/state")))?.join("qlcrs")
-    };
     let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.';
     let name: String = socket.chars().map(|c| if is_plain(c) { c } else { '_' }).collect();
-    Some(folder.join(format!("running-{name}.json")))
+    Some(own_folder()?.join(format!("running-{name}.json")))
 }
 
 #[cfg(test)]
