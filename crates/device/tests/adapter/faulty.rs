@@ -24,7 +24,10 @@ impl Driver for Faulty {
                 replies.send(Reply::Found { line, device });
             }
             Request::Frame { frame, .. } if frame.values[0] == 1 => exit(2),
-            Request::Frame { frame, .. } if frame.values[0] == 2 => sleep(Duration::MAX),
+            Request::Frame { line, frame } if frame.values[0] == 2 => {
+                replies.line(line, LineState::Failed("got 2".into()));
+                sleep(Duration::MAX);
+            }
             // The only way to tell the test what arrived.
             Request::Frame { line, frame } => {
                 replies.line(line, LineState::Failed(format!("got {}", frame.values[0])));

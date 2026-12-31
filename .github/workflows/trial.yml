@@ -1,0 +1,20 @@
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-9j6we2]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo test --locked --no-run
+      - run: for i in 1 2 3 4 5; do cargo test --locked -p qlcrs-artnet -p qlcrs-device -p qlcrs-engine -p qlcrs-midi || exit 1; done

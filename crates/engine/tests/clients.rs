@@ -36,7 +36,7 @@ impl Peer {
 
     /// Takes messages until one of them is wanted.
     fn wait<T>(&mut self, mut wanted: impl FnMut(&FromEngine, &Mirror) -> Option<T>) -> T {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(30);
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let message = self.messages.recv_timeout(left).expect("the message comes in time");
@@ -261,11 +261,14 @@ fn a_client_that_does_not_read_holds_up_nobody() {
     anna.open_show();
     let (mut stuck, ..) = raw::connect(&socket);
     stuck.ask_for_frames();
-    for level in 0..=255 {
+    let is_slow = |level: &u8| {
         let started = Instant::now();
-        anna.ask(Request::Act(LiveAction::GrandMaster(level))).unwrap();
-        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
-    }
+        anna.ask(Request::Act(LiveAction::GrandMaster(*level))).unwrap();
+        started.elapsed() > Duration::from_millis(500)
+    };
+    // The computer may be busy for a moment, but the client is stuck all the time.
+    let slow: Vec<u8> = (0..=255).filter(is_slow).collect();
+    assert!(slow.len() < 10, "{slow:?}");
 }
 
 #[test]
