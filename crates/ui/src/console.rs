@@ -1,15 +1,22 @@
 //! The virtual console: shows it as it was built, and operates it with the mouse and the keyboard.
 //! What a widget does is decided by the engine. In design mode, the same view builds it.
 
+mod button;
+mod channel_ticks;
 mod editing;
 mod edits;
+mod feedback;
 mod font;
+mod frame;
 mod keys;
 mod looks;
 mod matrix;
+mod pads;
+mod slider;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod trigger;
 mod widgets;
 
 use std::cell::RefCell;
@@ -381,7 +388,7 @@ impl Console {
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     let is_ours = matches!(event.button, MouseButton::Left | MouseButton::Right);
                     if is_designing && is_ours && phase.bubble() && hitbox.is_hovered(window) {
-                        _ = grabbing.update(cx, |this, cx| this.grab(event, cx));
+                        _ = grabbing.update(cx, |this, cx| this.grab(event, window, cx));
                     }
                 });
             },

@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FOREVER, Speed, Tapping, Tempo};
 
-use super::duration;
+use crate::shared::duration;
 use crate::theme::colours;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

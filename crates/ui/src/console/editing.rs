@@ -10,7 +10,7 @@ use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, Widge
 
 use super::Console;
 use super::edits::{self, Copied, GRID, New, Place};
-use super::widgets::{is_page, size_of};
+use super::widgets::{has_no_pages, is_page, size_of};
 use crate::shared::parts::count;
 use crate::theme::colours;
 
@@ -112,6 +112,12 @@ impl Console {
         frame.and_then(|frame| frame.pages.as_ref()).map_or(0, |pages| pages.first)
     }
 
+    /// Whether a frame shows the widgets on this page.
+    fn has_open(&self, frame: WidgetId, page: u16, cx: &App) -> bool {
+        let show = &self.session.read(cx).now().show;
+        has_no_pages(show, frame) || page == self.open_page(Some(frame), cx)
+    }
+
     /// Where a widget is drawn now.
     fn area_of(&self, id: WidgetId, widget: &Widget) -> Area {
         let area = self.editing.areas.get(&id).copied().unwrap_or(widget.area);
@@ -124,7 +130,6 @@ impl Console {
         let show = &self.session.read(cx).now().show;
         let mut spot = Spot { widget: None, corner: false, frame: None, at };
         loop {
-            let page = self.open_page(spot.frame, cx);
             let (x, y) = spot.at;
             let below = self.layers.inside(spot.frame).iter().rev().find_map(|&id| {
                 let widget = show.console.get(&id)?;
@@ -135,7 +140,7 @@ impl Console {
                 let right = area.x.saturating_add_unsigned(area.width);
                 let bottom = area.y.saturating_add_unsigned(area.height);
                 let is_there = (area.x..right).contains(&x) && (area.y..bottom).contains(&y);
-                let is_shown = spot.frame.is_none() || widget.page == page;
+                let is_shown = spot.frame.is_none_or(|frame| self.has_open(frame, widget.page, cx));
                 (is_there && is_shown).then_some((id, widget, area, false))
             });
             let Some((id, widget, area, is_ground)) = below else { return spot };
@@ -163,7 +168,7 @@ impl Console {
         let (mut frame, mut page) = (widget.parent, widget.page);
         while let Some(id) = frame {
             let around = show.console.get(&id)?;
-            if page != self.open_page(frame, cx) || is_collapsed(around) {
+            if !self.has_open(id, page, cx) || is_collapsed(around) {
                 return None;
             }
             if is_page(around) {
@@ -182,7 +187,12 @@ impl Console {
         (f32::from(at.x).floor() as i32, f32::from(at.y).floor() as i32)
     }
 
-    pub(super) fn grab(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn grab(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let spot = self.spot(self.on_board(event.position), cx);
         self.editing.clicks.insert(spot.frame, spot.at);
         self.editing.awaited.clear();
@@ -215,6 +225,14 @@ impl Console {
                 })
             }
         };
+        if event.click_count == 2
+            && !adds
+            && !is_right
+            && let Some(id) = spot.widget
+        {
+            self.ask_about_properties(id, window, cx);
+            return;
+        }
         let at = event.position;
         if let Some(what) = what.filter(|_| !is_right) {
             self.editing.drag = Some(Drag { from: at, to: at, moves: false, what });

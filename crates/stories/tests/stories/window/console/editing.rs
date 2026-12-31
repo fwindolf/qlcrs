@@ -1,18 +1,22 @@
 //! Building the virtual console in design mode.
 
+pub mod frames;
+pub mod properties;
+pub mod sliders;
+
 use qlcrs_ui::session::Session;
 
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![
+    let mut all = tests![
         console_add_widget but "no speed dial, XY pad, cue list, animation, audio trigger or clock",
         console_add_by_key but "no speed dial, XY pad, cue list, animation, audio trigger or clock",
         console_add_button_matrix,
         console_add_slider_matrix,
         console_select_several,
         console_move,
-        console_resize but "a frame cannot forbid it",
+        console_resize,
         console_copy_paste,
         console_cut_paste,
         console_delete,
@@ -24,7 +28,11 @@ pub fn tests() -> Vec<Test> {
         console_font,
         console_reset_looks,
         console_context_menu but "without border and without what belongs to one kind of widget",
-    ]
+    ];
+    all.extend(properties::tests());
+    all.extend(frames::tests());
+    all.extend(sliders::tests());
+    all
 }
 
 const LABEL: WidgetId = WidgetId(104);

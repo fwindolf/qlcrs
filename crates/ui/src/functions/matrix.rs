@@ -21,12 +21,12 @@ use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
-use super::choice::{Choice, Choices, choices, named, show};
 use super::form::{group, label, run_order};
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::shared::choice::{Choice, Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{switch, test_switch, tool, toolbar};
 use crate::theme::sizes;

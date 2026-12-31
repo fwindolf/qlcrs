@@ -25,13 +25,13 @@ use qlcrs_core::{
 
 use self::heads::{Rows, modes_of};
 use self::preview::Preview;
-use super::choice::{Choices, choices, named, show};
 use super::form::{group, label, run_order};
 use super::order::{Towards, shift, take};
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};

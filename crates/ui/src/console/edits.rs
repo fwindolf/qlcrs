@@ -263,9 +263,20 @@ impl Copied {
     /// Copies them there with new numbers. Also returns the copies of the outermost ones. What does
     /// not exist any more, such as a function, is left out.
     pub fn paste(&self, show: &Show, place: Place) -> (Vec<Command>, Vec<WidgetId>) {
+        self.put(show, self.placed(show, place), show.next_widget_id())
+    }
+
+    /// Copies them with new numbers from `first` on. `placed` are the outermost ones as they shall
+    /// be.
+    fn put(
+        &self,
+        show: &Show,
+        placed: Vec<(WidgetId, Widget)>,
+        first: WidgetId,
+    ) -> (Vec<Command>, Vec<WidgetId>) {
         let ids: BTreeMap<_, _> =
-            self.widgets.keys().copied().zip((show.next_widget_id().0..).map(WidgetId)).collect();
-        let top: BTreeMap<_, _> = self.placed(show, place).into_iter().collect();
+            self.widgets.keys().copied().zip((first.0..).map(WidgetId)).collect();
+        let top: BTreeMap<_, _> = placed.into_iter().collect();
         let mut commands = Vec::new();
         let mut open = self.top.clone();
         while let Some(id) = open.pop() {
@@ -297,6 +308,76 @@ impl Copied {
         }
         (commands, self.top.clone())
     }
+}
+
+/// The height of the header of a frame in QLC+.
+const HEADER: u32 = 40;
+
+/// The widgets directly in a frame on a page.
+fn on_page(show: &Show, frame: WidgetId, page: impl Fn(u16) -> bool) -> Vec<WidgetId> {
+    let inside = show.console.iter().filter(|(_, widget)| widget.parent == Some(frame));
+    inside.filter(|(_, widget)| page(widget.page)).map(|(&id, _)| id).collect()
+}
+
+/// The widgets that no page would show if a frame had only this many.
+fn behind(show: &Show, frame: WidgetId, pages: usize) -> Vec<WidgetId> {
+    let has_pages = show.console.get(&frame).and_then(Widget::frame);
+    match has_pages.is_some_and(|frame| frame.pages.is_some()) {
+        true => on_page(show, frame, |page| usize::from(page) >= pages),
+        false => Vec::new(),
+    }
+}
+
+/// How many widgets that are, with all that is in them.
+pub fn count_behind(show: &Show, frame: WidgetId, pages: usize) -> usize {
+    Copied::new(show, &behind(show, frame, pages)).len()
+}
+
+/// How many widgets come with [`change_frame`] when it clones the first page to `pages` in all.
+pub fn clones(show: &Show, frame: WidgetId, pages: usize) -> usize {
+    Copied::new(show, &on_page(show, frame, |page| page == 0)).len() * pages.saturating_sub(1)
+}
+
+/// Gives a frame other properties, and makes the widgets in it fit, as QLC+ does.
+pub fn change_frame(
+    show: &Show,
+    id: WidgetId,
+    caption: &str,
+    new: &Frame,
+    clone: bool,
+) -> Vec<Command> {
+    let Some((old, before)) = show.console.get(&id).and_then(|it| Some((it, it.frame()?))) else {
+        return Vec::new();
+    };
+    let pages = new.pages.as_ref().map_or(1, |pages| pages.pages.len());
+    let gone = if new.pages.is_none() { behind(show, id, 1) } else { Vec::new() };
+    let mut commands: Vec<_> = gone.iter().copied().map(Command::RemoveWidget).collect();
+    let mut inside = on_page(show, id, |_| true);
+    inside.retain(|id| !gone.contains(id));
+    // Below the header, there is less room.
+    let lower = new.show_header && !before.show_header && !inside.is_empty();
+    let height = if lower { HEADER } else { 0 };
+    commands.extend(change(show, [id], |_, widget| {
+        widget.caption = caption.to_owned();
+        widget.kind = WidgetKind::Frame(new.clone());
+        widget.area.height = old.area.height + height;
+    }));
+    let down = |_: WidgetId, widget: &mut Widget| widget.area.y += height as i32;
+    commands.extend(change(show, inside, down));
+    if clone {
+        let copied = Copied::new(show, &on_page(show, id, |page| page == 0));
+        for page in 1..pages {
+            let placed = copied.top.iter().map(|id| {
+                let mut widget = copied.widgets[id].clone();
+                widget.page = page as u16;
+                down(*id, &mut widget);
+                (*id, widget)
+            });
+            let first = show.next_widget_id().0 + (copied.len() * (page - 1)) as u32;
+            commands.extend(copied.put(show, placed.collect(), WidgetId(first)).0);
+        }
+    }
+    commands
 }
 
 /// Buttons or sliders of one size in a frame of their own.
@@ -506,6 +587,61 @@ mod tests {
         assert!(frame.frame().unwrap().solo.is_some());
         assert_eq!(at(&show, WidgetId(6)), (60, 50));
         assert_eq!(show.console.len(), 7);
+    }
+
+    fn paged(count: usize) -> Frame {
+        let pages = Pages { pages: vec![Page::default(); count], ..Pages::default() };
+        Frame { pages: Some(pages), ..frame(false) }
+    }
+
+    #[test]
+    fn the_first_page_is_cloned_with_everything_in_it() {
+        let (mut show, first, _) = show();
+        // Not on the grid.
+        let commands = change(&show, [first], |_, widget| widget.area.x = 13);
+        apply(&mut show, commands);
+        let inner = put(&mut show, New::Frame, Some(FRAME), (0, 0));
+        put(&mut show, New::Button, Some(inner), (0, 0));
+        assert_eq!(clones(&show, FRAME, 3), 8);
+        let commands = change_frame(&show, FRAME, "", &paged(3), true);
+        apply(&mut show, commands);
+        for page in 0..3 {
+            let ids = on_page(&show, FRAME, |it| it == page);
+            assert_eq!(ids.iter().map(|id| at(&show, *id).0).collect::<Vec<_>>(), [13, 100, 0]);
+            assert_eq!(on_page(&show, ids[2], |page| page == 0).len(), 1);
+        }
+        // Without the last page, its widgets stay for when it comes back.
+        assert_eq!(count_behind(&show, FRAME, 2), 4);
+        let commands = change_frame(&show, FRAME, "", &paged(2), false);
+        apply(&mut show, commands);
+        assert_eq!(show.console.len(), 13);
+        // Without pages, only the first one is left.
+        let commands = change_frame(&show, FRAME, "", &frame(false), false);
+        apply(&mut show, commands);
+        assert_eq!(show.console.len(), 5);
+    }
+
+    #[test]
+    fn a_frame_without_pages_keeps_widgets_with_another_page() {
+        let (mut show, first, _) = show();
+        let commands = change(&show, [first], |_, widget| widget.page = 1);
+        apply(&mut show, commands);
+        let commands = change_frame(&show, FRAME, "New name", &frame(false), false);
+        assert_eq!(count_behind(&show, FRAME, 1), 0);
+        assert_eq!(commands.len(), 1);
+        apply(&mut show, commands);
+        assert!(show.console.contains_key(&first));
+    }
+
+    #[test]
+    fn a_new_header_moves_the_widgets_down() {
+        let (mut show, first, _) = show();
+        let bare = Frame { show_header: false, ..frame(false) };
+        for (now, y, height) in [(bare, 40, 200), (frame(false), 80, 240)] {
+            let commands = change_frame(&show, FRAME, "", &now, false);
+            apply(&mut show, commands);
+            assert_eq!((at(&show, first).1, show.console[&FRAME].area.height), (y, height));
+        }
     }
 
     #[test]

@@ -176,9 +176,13 @@ pub fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppConte
 
 /// Switches the scene editor to "General" (0) or "All fixtures" (1).
 fn view(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    turn_to(screen, "scene-views", tab, cx);
+}
+
+fn turn_to(screen: &Screen, tabs: &'static str, tab: usize, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
-        window.within("scene-views").click(tab, cx);
+        window.within(tabs).click(tab, cx);
     })
     .unwrap();
 }

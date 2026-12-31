@@ -43,6 +43,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |
 | `effect-mode-per-head`, `effect-reverse-head` | the menu and the tick change their own row, also when several are selected | all that are selected change together | what is selected belongs together, as for every other command |
 | `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
+| `input-detect` | "Auto Detect" goes on after the first control, also in several fields at once | it takes one control and ends, and only one field waits | the next control that is touched must not replace the one just connected |
+| `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |
 
 ## Tests
 

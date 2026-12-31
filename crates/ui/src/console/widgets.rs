@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{
-    self as core, Area, ButtonAction, ButtonState, ClickAndGo, DeskAction, FunctionId, Pages,
+    self as core, Area, ButtonAction, ButtonState, ClickAndGo, DeskAction, FunctionId, Pages, Show,
     SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
 };
 
@@ -21,6 +21,13 @@ use super::font::QtFont;
 use crate::icons::QlcIcon;
 use crate::shared::parts::{number, play_sign};
 use crate::theme::{Colours, colours, sizes};
+
+/// QLC+ numbers the page of a widget also in a frame without pages, when the one around that has some.
+/// Then all of them show.
+pub fn has_no_pages(show: &Show, frame: WidgetId) -> bool {
+    let frame = show.console.get(&frame).and_then(Widget::frame);
+    frame.is_some_and(|frame| frame.pages.is_none())
+}
 
 /// What QLC+ makes of a collapsed frame.
 const COLLAPSED: (u32, u32) = (200, 40);
@@ -157,7 +164,7 @@ impl Console {
         let widgets = ids.iter().filter_map(|&id| Some((id, show.console.get(&id)?)));
         widgets
             .filter(|(id, widget)| match frame {
-                Some(_) => widget.page == page,
+                Some(frame) => has_no_pages(&show, frame) || widget.page == page,
                 None => !is_page(widget) || self.page == Some(*id),
             })
             .map(|(id, widget)| match self.editing.areas.get(&id) {

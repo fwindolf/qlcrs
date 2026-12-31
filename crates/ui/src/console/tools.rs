@@ -2,7 +2,7 @@
 
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
-use qlcrs_core::{Style, Widget};
+use qlcrs_core::{Style, Widget, WidgetId, WidgetKind};
 
 use super::Console;
 use super::edits::New;
@@ -25,6 +25,8 @@ pub enum Do {
     Paste,
     Delete,
     Rename,
+    Properties,
+    Settings,
     ToFront,
     ToBack,
     Background,
@@ -73,6 +75,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         ("right", Do::Move(1, 0)),
         ("up", Do::Move(0, -1)),
         ("down", Do::Move(0, 1)),
+        (main_key!("e"), Do::Properties),
         (main_key!("a"), Do::SelectAll),
         ("escape", Do::Cancel),
     ];
@@ -86,9 +89,11 @@ impl Console {
         self.is_designing()
             && session.status == Status::Connected
             && match what {
-                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::SelectAll | Do::Cancel => true,
+                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Settings => true,
+                Do::SelectAll | Do::Cancel => true,
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
+                Do::Properties => self.has_properties(cx),
                 Do::NoBackground => {
                     self.has_look(cx, |style| style.background.is_some() || style.picture.is_some())
                 }
@@ -101,6 +106,36 @@ impl Console {
     fn has_look(&self, cx: &App, has: impl Fn(&Style) -> bool) -> bool {
         let console = &self.session.read(cx).now().show.console;
         self.looked_at().iter().filter_map(|id| console.get(id)).any(|widget| has(&widget.style))
+    }
+
+    /// Like in QLC+, the window is about the widget that was selected last.
+    fn has_properties(&self, cx: &App) -> bool {
+        let console = &self.session.read(cx).now().show.console;
+        let last = self.editing.selected.last().and_then(|id| console.get(id));
+        last.is_some_and(|last| {
+            use WidgetKind::{Button, Frame, Label, Slider};
+            matches!(last.kind, Button(_) | Slider(_) | Frame(_) | Label)
+        })
+    }
+
+    pub(super) fn ask_about_properties(
+        &mut self,
+        id: WidgetId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.read(cx).status != Status::Connected {
+            return;
+        }
+        let console = &self.session.read(cx).now().show.console;
+        match console.get(&id).map(|widget| &widget.kind) {
+            Some(WidgetKind::Button(_)) => self.ask_about_button(id, window, cx),
+            Some(WidgetKind::Slider(_)) => self.ask_about_slider(id, window, cx),
+            Some(WidgetKind::Frame(_)) => self.ask_about_frame(id, window, cx),
+            // It only has a caption.
+            Some(WidgetKind::Label) => self.rename_these(vec![id], window, cx),
+            _ => {}
+        }
     }
 
     /// Gives whether it was for the console.
@@ -117,6 +152,12 @@ impl Console {
             Do::Paste => self.paste(cx),
             Do::Delete => self.delete_selected(cx),
             Do::Rename => self.rename(window, cx),
+            Do::Properties => {
+                if let Some(&id) = self.editing.selected.last() {
+                    self.ask_about_properties(id, window, cx);
+                }
+            }
+            Do::Settings => self.ask_for_settings(window, cx),
             Do::ToFront => self.stack_selected(true, cx),
             Do::ToBack => self.stack_selected(false, cx),
             Do::Background => self.choose_background(window, cx),
@@ -180,7 +221,7 @@ impl Console {
             line(),
             button("delete", QlcIcon::Delete, "Delete", Do::Delete),
             line(),
-            later("properties", QlcIcon::Edit, "Widget properties: not in QLCrs yet"),
+            button("properties", QlcIcon::Edit, "Widget properties", Do::Properties),
             button("rename", QlcIcon::Rename, "Rename widget", Do::Rename),
             line(),
             button("to-front", QlcIcon::Up, "Bring to front", Do::ToFront),
@@ -192,7 +233,7 @@ impl Console {
             button("font", QlcIcon::Font, "Font", Do::Font),
             line(),
             later("wizard", QlcIcon::Wizard, "Fixture widget wizard: not in QLCrs yet"),
-            later("settings", QlcIcon::Maintenance, "Virtual Console settings: not in QLCrs yet"),
+            button("settings", QlcIcon::Maintenance, "Virtual Console settings", Do::Settings),
         ])
     }
 
@@ -226,6 +267,8 @@ impl Console {
         ];
         const EDIT: &[(&str, Do)] =
             &[("Cut", Do::Cut), ("Copy", Do::Copy), ("Paste", Do::Paste), ("Delete", Do::Delete)];
+        const OWN: &[(&str, Do)] =
+            &[("Widget properties", Do::Properties), ("Rename widget", Do::Rename)];
         const BACKGROUND: &[(&str, Do)] = &[
             ("Background colour", Do::Background),
             ("Background image", Do::Picture),
@@ -237,7 +280,7 @@ impl Console {
         const ORDER: &[(&str, Do)] =
             &[("Bring to front", Do::ToFront), ("Send to back", Do::ToBack)];
         let menu = with(EDIT, cx)(menu, window, cx).separator();
-        let menu = with(&[("Rename widget", Do::Rename)], cx)(menu, window, cx).separator();
+        let menu = with(OWN, cx)(menu, window, cx).separator();
         let below = [
             ("Background", BACKGROUND),
             ("Foreground", FOREGROUND),

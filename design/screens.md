@@ -17,12 +17,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 8 |
 | [Functions](#functions) | 19 | 7 | 11 | 1 | 10 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
-| [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 10 |
+| [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 21 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 35 |
+| **All** | 124 | 52 | 40 | 32 | 46 |
 
 ## Main window
 
@@ -107,21 +107,21 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Settings, tab Grand Master | dialog | virtualconsole/vcproperties | `grand-master-limit`, `grand-master-all-channels`, `grand-master-by-controller`, `grand-master-inverted`, `grand-master-hidden` | Virtual Console: settings | no |
 | Add a button matrix | dialog | virtualconsole/addvcbuttonmatrix | `console-add-button-matrix` | Virtual Console: design | yes |
 | Add a slider matrix | dialog | virtualconsole/addvcslidermatrix | `console-add-slider-matrix` | Virtual Console: design | yes |
-| External input and key, a part of all settings | panel | inputselectionwidget | `input-detect`, `input-choose`, `input-remove`, `input-key` | Virtual Console: button properties, partly: without `input-remove` | no |
-| Key combination | dialog | assignhotkey | `input-key` | Virtual Console: button properties | no |
-| Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | no |
-| Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | no |
+| External input and key, a part of all settings | panel | inputselectionwidget | `input-detect`, `input-choose`, `input-remove`, `input-key` | Virtual Console: button properties, partly: without `input-remove` | yes |
+| Key combination | dialog | assignhotkey | `input-key` | Virtual Console: button properties | yes |
+| Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | yes |
+| Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | yes |
 | Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | Virtual Console: audio triggers, partly: without `dump-to-widget` | no |
 | Button in operation, with its menu | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-attributes`, `button-icon` | no | partly |
-| Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | no |
+| Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | yes |
 | Slider or knob in operation, with its click and go menu | widget | virtualconsole/vcslider<br>clickandgowidget | `slider-level`, `slider-playback`, `slider-playback-flash`, `slider-submaster`, `slider-click-and-go`, `slider-monitor`, `slider-override`, `slider-wheel`, `slider-catch-up` | no | partly |
-| Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | Virtual Console: slider properties, other tabs | no |
-| Slider properties, tab Level | dialog | virtualconsole/vcsliderproperties | `slider-level`, `slider-level-channels`, `slider-level-range`, `slider-click-and-go`, `slider-monitor`, `slider-override` | Virtual Console: slider properties, Level tab, partly: without `slider-override` | no |
-| Slider properties, tab Playback | dialog | virtualconsole/vcsliderproperties | `slider-playback`, `slider-playback-flash` | Virtual Console: slider properties, other tabs | no |
-| Slider properties, tab Submaster | dialog | virtualconsole/vcsliderproperties | `slider-submaster` | Virtual Console: slider properties, other tabs | no |
+| Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | Virtual Console: slider properties, other tabs | yes |
+| Slider properties, tab Level | dialog | virtualconsole/vcsliderproperties | `slider-level`, `slider-level-channels`, `slider-level-range`, `slider-click-and-go`, `slider-monitor`, `slider-override` | Virtual Console: slider properties, Level tab, partly: without `slider-override` | yes |
+| Slider properties, tab Playback | dialog | virtualconsole/vcsliderproperties | `slider-playback`, `slider-playback-flash` | Virtual Console: slider properties, other tabs | yes |
+| Slider properties, tab Submaster | dialog | virtualconsole/vcsliderproperties | `slider-submaster` | Virtual Console: slider properties, other tabs | yes |
 | Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | Virtual Console: frames in operation, partly: without `solo-one-at-a-time`, `solo-started-by-chaser` | yes |
-| Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `frame-disable` | Virtual Console: frame properties, General tab, partly: without `solo-mix-sliders` | no |
-| Frame properties, tab Pages | dialog | virtualconsole/vcframeproperties | `frame-pages`, `frame-pages-wrap`, `frame-page-names`, `frame-clone-first-page` | Virtual Console: frame properties, Pages tab | no |
+| Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `frame-disable` | Virtual Console: frame properties, General tab, partly: without `solo-mix-sliders` | yes |
+| Frame properties, tab Pages | dialog | virtualconsole/vcframeproperties | `frame-pages`, `frame-pages-wrap`, `frame-page-names`, `frame-clone-first-page` | Virtual Console: frame properties, Pages tab | yes |
 | Cue list in operation | widget | virtualconsole/vccuelist | `cue-play-stop`, `cue-pause`, `cue-next-previous`, `cue-jump`, `cue-progress`, `cue-crossfade`, `cue-steps-fader`, `cue-edit-note`, `cue-columns` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader`, `cue-edit-note` | no |
 | Cue list properties: Cue List, Playback, Next Cue, Previous Cue, Side Fader | dialog | virtualconsole/vccuelistproperties | `cue-chaser`, `cue-button-layout`, `cue-next-when-stopped`, `cue-play-stop`, `cue-next-previous`, `cue-crossfade`, `cue-steps-fader` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader` | no |
 | Speed dial in operation | widget | virtualconsole/vcspeeddial<br>speeddial | `dial-turn-type`, `dial-tap`, `dial-factor`, `dial-presets`, `dial-apply`, `dial-endless`, `dial-by-controller` | Virtual Console: speed dial, partly: without `dial-turn-type`, `dial-endless` | no |

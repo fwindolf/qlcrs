@@ -23,24 +23,24 @@ pub fn tests() -> Vec<Test> {
         button_started_elsewhere,
         button_takes_over,
         button_no_function,
-        frame_header but "it cannot be turned on or off in the window yet",
+        frame_header,
         frame_collapse but "not checked in a saved file",
         frame_disable,
-        frame_pages but "pages cannot be added in the window yet",
-        frame_pages_wrap but "it cannot be chosen in the window yet",
-        frame_page_names but "pages cannot be named in the window yet",
+        frame_pages,
+        frame_pages_wrap,
+        frame_page_names,
         solo_one_at_a_time,
-        slider_level but "its channels cannot be chosen in the window yet",
+        slider_level,
         slider_playback,
         slider_playback_flash,
         slider_submaster,
-        slider_as_knob but "it cannot be chosen in the window yet",
-        slider_inverted but "it cannot be chosen in the window yet",
-        slider_display but "it cannot be chosen in the window yet",
-        slider_monitor but "it cannot be chosen in the window yet",
+        slider_as_knob,
+        slider_inverted,
+        slider_display,
+        slider_monitor,
         slider_override,
         slider_wheel,
-        label_text but "it cannot be edited in the window yet",
+        label_text,
     ];
     all.extend(editing::tests());
     all
@@ -227,6 +227,7 @@ fn stopped(id: FunctionId) -> impl Fn(&Session) -> bool {
 }
 
 fn input_key() {
+    editing::properties::set_key();
     on_console("story-console-key", plain(), vec![(A, toggle(10, WARM))], |screen, cx| {
         screen.press(&["j"], cx);
         screen.settle(cx);
@@ -325,6 +326,7 @@ fn button_no_function() {
 }
 
 fn frame_header() {
+    editing::frames::hide_header();
     for (name, show_header) in [("story-frame-header", true), ("story-frame-bare", false)] {
         let frame = Frame { show_header, ..plain() };
         on_console(name, frame, vec![(A, toggle(10, WARM))], |screen, cx| {
@@ -398,6 +400,7 @@ fn is_on_page(page: u16) -> impl Fn(&Session) -> bool {
 }
 
 fn frame_pages() {
+    editing::frames::enable_pages();
     paged("story-frame-pages", false, |screen, cx| {
         for (step, page) in [("page-on", 1), ("page-back", 0)] {
             screen.click(part(step, FRAME), cx);
@@ -415,6 +418,7 @@ fn frame_pages() {
 }
 
 fn frame_pages_wrap() {
+    editing::frames::wrap_pages();
     paged("story-frame-wrap", true, |screen, cx| {
         for (step, page) in [("page-back", 1), ("page-on", 0)] {
             screen.click(part(step, FRAME), cx);
@@ -424,6 +428,7 @@ fn frame_pages_wrap() {
 }
 
 fn frame_page_names() {
+    editing::frames::name_page();
     paged("story-frame-names", false, |screen, cx| {
         screen.click(part("pages", FRAME), cx);
         cx.run_until_parked();
@@ -466,6 +471,7 @@ fn slider_level() {
 }
 
 fn slider_playback() {
+    editing::sliders::attach_function();
     on_console("story-slider-playback", plain(), vec![(A, at(10, plays(None)))], |screen, cx| {
         screen.click(on(A), cx);
         screen.settle(cx);
@@ -510,6 +516,7 @@ fn slider_submaster() {
 }
 
 fn slider_as_knob() {
+    editing::sliders::make_knob();
     let knob = Slider { knob: true, ..plays(None) };
     on_console("story-knob", plain(), vec![(A, at(10, knob))], |screen, cx| {
         drag(screen, A, -100.0, cx);
@@ -518,6 +525,7 @@ fn slider_as_knob() {
 }
 
 fn slider_inverted() {
+    editing::sliders::invert();
     let inverted = Slider { inverted: true, ..plays(None) };
     on_console("story-slider-inverted", plain(), vec![(A, at(10, inverted))], |screen, cx| {
         drag(screen, A, 500.0, cx);
@@ -526,6 +534,7 @@ fn slider_inverted() {
 }
 
 fn slider_display() {
+    editing::sliders::show_percent();
     let percent = Slider { percent: true, ..level(None) };
     let widgets = vec![(A, at(10, level(None))), (B, at(80, percent))];
     on_console("story-slider-display", plain(), widgets, |screen, cx| {
@@ -540,6 +549,7 @@ fn slider_display() {
 
 /// The slider follows a channel that another slider sets.
 fn slider_monitor() {
+    editing::sliders::follow_channels();
     let follows = level(Some(Trigger::default()));
     let widgets = vec![(A, at(10, follows)), (B, at(80, level(None)))];
     on_console("story-slider-monitor", plain(), widgets, |screen, cx| {

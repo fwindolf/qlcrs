@@ -7,7 +7,7 @@ use qlcrs_core::{
     SpeedSource, Timing, Values,
 };
 
-use crate::functions::duration;
+use crate::shared::duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plays {

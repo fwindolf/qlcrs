@@ -149,7 +149,7 @@ impl Feedback {
 }
 
 /// The kinds of light of a pad, such as dim, bright and blinking. See [`Signal::variant`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PadLights {
     pub off: Option<u8>,
     pub on: Option<u8>,

@@ -26,7 +26,7 @@ use crate::theme::colours;
 /// The width of these windows.
 const WIDTH: Pixels = px(420.0);
 /// How wide the labels are.
-const LABEL: Rems = rems(10.0);
+pub const LABEL: Rems = rems(10.0);
 
 /// The font where nobody chose one.
 fn default_font() -> QtFont {
@@ -52,7 +52,15 @@ impl Console {
 
     /// Whose looks a window is about, and its title. The last one is what the window starts with.
     fn ask_about(&mut self, what: &str, cx: &App) -> Option<(Vec<WidgetId>, WidgetId, String)> {
-        let ids = self.looked_at();
+        self.ask_about_these(self.looked_at(), what, cx)
+    }
+
+    fn ask_about_these(
+        &mut self,
+        ids: Vec<WidgetId>,
+        what: &str,
+        cx: &App,
+    ) -> Option<(Vec<WidgetId>, WidgetId, String)> {
         let last = *ids.last()?;
         self.has_asked = true;
         let title = match ids.len() {
@@ -63,7 +71,17 @@ impl Console {
     }
 
     pub(super) fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about("Rename widget", cx) else { return };
+        self.rename_these(self.looked_at(), window, cx);
+    }
+
+    pub(super) fn rename_these(
+        &mut self,
+        ids: Vec<WidgetId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = self.ask_about_these(ids, "Rename widget", cx);
+        let Some((ids, last, title)) = asked else { return };
         let console = &self.session.read(cx).now().show.console;
         let name = console.get(&last).map_or(String::new(), |widget| widget.caption.clone());
         let is_same = |id| console.get(id).is_none_or(|widget| widget.caption == name);

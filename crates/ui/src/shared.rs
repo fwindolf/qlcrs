@@ -1,8 +1,10 @@
 //! What several areas of the window build on. What belongs to one area lives there.
 
 pub mod channel_mark;
+pub mod choice;
 pub mod colour_dialog;
 pub mod dialog;
+pub mod duration;
 pub mod fixture_picker;
 pub mod function_picker;
 pub mod function_rows;

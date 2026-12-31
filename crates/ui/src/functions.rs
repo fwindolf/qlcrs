@@ -1,9 +1,7 @@
 //! The functions as a tree by type and folder. The one that is selected opens in its editor: a
 //! scene below the tree and everything else beside it, as in QLC+.
 
-mod choice;
 mod collection;
-mod duration;
 mod editor;
 pub mod edits;
 mod efx;

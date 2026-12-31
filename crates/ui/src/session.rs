@@ -78,6 +78,16 @@ pub struct Session {
     _connection: Task<()>,
 }
 
+/// A fader or button of a controller was used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlUsed {
+    pub universe: u16,
+    pub channel: u32,
+    pub value: u8,
+}
+
+impl EventEmitter<ControlUsed> for Session {}
+
 type Messages = UnboundedReceiver<FromEngine>;
 
 impl Session {
@@ -393,6 +403,9 @@ impl Session {
                 FromEngine::Event(event) => {
                     let is_opened = matches!(event, Event::Opened(_));
                     match &event {
+                        &Event::Input { universe, channel, value } => {
+                            cx.emit(ControlUsed { universe, channel, value });
+                        }
                         Event::Saved { project, .. } => self.own = Some(project.clone()),
                         Event::Opened(_) => {
                             self.preview = None;
@@ -464,12 +477,26 @@ mod tests {
     use gpui_kit::{AppContext, TestAppContext};
     use qlcrs_api::{Change, Event, FromEngine, HistoryState, Recovery, Snapshot};
 
-    use super::Session;
+    use super::{ControlUsed, Session};
     use crate::launch::Launch;
 
     fn opened(has_unsaved: bool) -> FromEngine {
         let recovery = Recovery { has_unsaved, problem: None };
         FromEngine::Event(Event::Opened(Box::new(Snapshot { recovery, ..Snapshot::default() })))
+    }
+
+    #[gpui_kit::test]
+    fn everybody_hears_which_control_was_used(cx: &mut TestAppContext) {
+        let launch = Launch { socket: "qlcrs-ui-no-input".into(), resources: None };
+        let session = cx.new(|cx| Session::new(launch, None, cx));
+        let heard = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (used, told) = (ControlUsed { universe: 1, channel: 7, value: 3 }, heard.clone());
+        cx.update(|cx| cx.subscribe(&session, move |_, used, _| told.set(Some(*used))).detach());
+        session.update(cx, |session, cx| {
+            let event = Event::Input { universe: 1, channel: 7, value: 3 };
+            session.take(vec![FromEngine::Event(event)], cx).unwrap();
+        });
+        assert_eq!(heard.get(), Some(used));
     }
 
     #[gpui_kit::test]
