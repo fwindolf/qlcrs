@@ -773,3 +773,79 @@ fn scenes_keep_their_channels_groups() {
     let again = open(&import.original.write(&import.show)).show;
     assert_eq!(again.functions, import.show.functions);
 }
+
+#[test]
+fn audio_triggers_survive_an_edit() {
+    let project = |version: &str, inside: &str| {
+        format!(
+            "<Workspace><Creator><Version>{version}</Version></Creator><Engine>\
+             <Fixture><Manufacturer>Generic</Manufacturer><Model>Generic</Model><Mode>Dimmer</Mode>\
+             <ID>4</ID><Name>Lamps</Name><Universe>0</Universe><Address>0</Address>\
+             <Channels>3</Channels></Fixture>\
+             <Function ID=\"7\" Type=\"Scene\" Name=\"Look\"/></Engine><VirtualConsole>\
+             <Frame Caption=\"\"><AudioTriggers Caption=\"Ears\" ID=\"1\" BarsNumber=\"5\">{PLACE}\
+             {inside}</AudioTriggers><Button ID=\"2\" Caption=\"\">{PLACE}</Button></Frame>\
+             </VirtualConsole></Workspace>"
+        )
+    };
+    let read = |text: &str, skipped: &[Skipped]| {
+        let import = read_project(text, &Library::default()).unwrap();
+        assert_eq!(import.skipped, skipped);
+        import
+    };
+    let kind = |import: &Import| match &import.show.console[&WidgetId(1)].kind {
+        WidgetKind::AudioTriggers(triggers) => triggers.clone(),
+        other => panic!("{other:?}"),
+    };
+    let bar = |name, index, rest: &str| {
+        format!(
+            "<{name} Name=\"{index}\" MinThreshold=\"10\" MaxThreshold=\"200\" Divisor=\"3\" \
+             Index=\"{index}\" {rest}</{name}>"
+        )
+    };
+    let channels = "Type=\"1\"><DMXChannels>4,0,4,2,4,3,9,1</DMXChannels>";
+    let (function, widget) = ("Type=\"2\" FunctionID=\"7\">", "Type=\"3\" WidgetID=\"2\">");
+    let lost = [Skipped::WidgetChannels { widget: "AudioTriggers Ears".into(), count: 2 }];
+    let v4 = [
+        "<Input Universe=\"0\" Channel=\"5\"/><Key>E</Key>".into(),
+        bar("VolumeBar", 1000, channels),
+        bar("SpectrumBar", 0, function),
+        bar("SpectrumBar", 4, widget),
+    ];
+    let v5 = [
+        "<Input ID=\"0\" Universe=\"0\" Channel=\"5\"/><Key ID=\"0\">E</Key>".into(),
+        "<Input ID=\"1\" Universe=\"0\" Channel=\"6\"/>".into(),
+        bar("Bar", 0, channels),
+        bar("Bar", 1, function),
+        bar("Bar", 5, widget),
+    ];
+    for (version, inside, scale, volume) in [
+        ("4.14.3", v4.concat(), BandScale::Linear, None),
+        ("5.4.0", v5.concat(), BandScale::Decibels, Some(6)),
+    ] {
+        let mut import = read(&project(version, &inside), &lost);
+        let mut own = kind(&import);
+        let channel = |trigger: &Trigger| trigger.control.map(|control| control.channel);
+        assert_eq!((own.bands, own.scale), (5, scale));
+        assert_eq!((channel(&own.toggle), channel(&own.volume)), (Some(5), volume));
+        assert_eq!(own.toggle.key.as_deref(), Some("E"));
+        assert_eq!(own.bars.keys().copied().collect::<Vec<_>>(), [0, 1, 5]);
+        assert_eq!(
+            own.bars[&0].drives,
+            BarDrives::Channels(vec![(FixtureId(4), 0), (FixtureId(4), 2)])
+        );
+        assert_eq!(own.bars[&1].drives, BarDrives::Function(Some(FunctionId(7))));
+        assert_eq!(own.bars[&5].drives, BarDrives::Widget(Some(WidgetId(2))));
+        let bass = &own.bars[&1];
+        assert_eq!((bass.low, bass.high, bass.divisor), (10, 200, 3));
+
+        own.bars.get_mut(&1).unwrap().low = 11;
+        own.bands = 6;
+        import.show.console.get_mut(&WidgetId(1)).unwrap().kind =
+            WidgetKind::AudioTriggers(own.clone());
+        for original in [&import.original, &Original::default()] {
+            let written = original.write(&import.show);
+            assert_eq!(kind(&read(&written, &[])), own, "{written}");
+        }
+    }
+}

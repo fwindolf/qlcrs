@@ -10,7 +10,7 @@ use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, PadRange, RunOrder, ScriptEngine,
-    Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, Values,
+    Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, Values, WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -58,6 +58,8 @@ pub(crate) struct Runner {
 enum Source {
     User,
     Function(FunctionId),
+    /// A widget that starts functions by itself.
+    Widget(WidgetId),
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -286,6 +288,19 @@ impl Runner {
 
     pub fn stop(&mut self, id: FunctionId) {
         self.stop_from(id, Source::User, false);
+    }
+
+    /// Runs until the widget takes this back, or the user stops it.
+    pub fn start_for(&mut self, widget: WidgetId, id: FunctionId) {
+        self.start_from(id, Source::Widget(widget), Overrides::default(), 0);
+    }
+
+    /// Leaves a function on that somebody else wants, too.
+    pub fn stop_for(&mut self, widget: WidgetId, id: FunctionId) {
+        let source = Source::Widget(widget);
+        if self.runs.get(&id).is_some_and(|run| run.sources.contains(&source)) {
+            self.stop_from(id, source, false);
+        }
     }
 
     /// Functions without a fade-out of their own get the given one.
@@ -1410,7 +1425,7 @@ impl Runner {
         let mut orders = Vec::new();
         for (&id, run) in &mut self.runs {
             run.sources.retain(|source| match source {
-                Source::User => true,
+                Source::User | Source::Widget(_) => true,
                 Source::Function(parent) => same_kind(parent),
             });
             run.stop |= run.sources.is_empty();

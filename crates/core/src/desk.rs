@@ -10,11 +10,13 @@ use crate::dial::Dial;
 use crate::pad::Pad;
 use crate::playback::{Playback, RunEvent};
 use crate::profile::Handling;
+use crate::triggers::{BarSignal, TriggersRun};
 use crate::{
-    Button, ButtonAction, ClickAndGo, Clock, ClockAction, ClockKind, ClockState, Colour, Console,
-    Control, CueAction, CueList, DialAction, FOREVER, FixtureId, Frame, FunctionId, Level,
-    LiveAction, PadAction, PadState, Show, SideFader, Signal, Slider, SliderDrives, SpeedDial,
-    Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    AudioTriggers, Button, ButtonAction, ClickAndGo, Clock, ClockAction, ClockKind, ClockState,
+    Colour, Console, Control, CueAction, CueList, DialAction, FOREVER, FixtureId, Frame,
+    FunctionId, Level, Levels, Listener, ListenerId, LiveAction, PadAction, PadState, Show,
+    SideFader, Signal, Slider, SliderDrives, SpeedDial, Trigger, TriggersState, Widget, WidgetId,
+    WidgetKind, XyPad,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -24,13 +26,13 @@ pub enum DeskAction {
     /// Presses a button, or the flash button of a slider.
     Press(WidgetId),
     Release(WidgetId),
-    /// Moves a slider.
+    /// Moves a slider, or sets how much of the input audio triggers get, in percent.
     Move(WidgetId, u8),
     /// Picks a colour, 0xRRGGBB, for a slider with a colour picker.
     Pick(WidgetId, u32),
     /// Lets a slider follow its channels again.
     LetGo(WidgetId),
-    /// Turns a frame and everything in it on or off.
+    /// Turns a frame and everything in it on or off, or audio triggers.
     Enable(WidgetId, bool),
     /// Opens a page of a frame.
     Turn(WidgetId, u16),
@@ -84,6 +86,7 @@ pub enum WidgetState {
     CueList(CueState),
     XyPad(PadState),
     Clock(ClockState),
+    AudioTriggers(TriggersState),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +168,7 @@ pub(crate) struct Layout {
     all_cue_lists: Vec<WidgetId>,
     pads: Vec<WidgetId>,
     clocks: Vec<WidgetId>,
+    triggers: Vec<WidgetId>,
 }
 
 impl Layout {
@@ -207,6 +211,9 @@ impl Layout {
             }
             if let WidgetKind::Clock(_) = widget.kind {
                 layout.clocks.push(id);
+            }
+            if let WidgetKind::AudioTriggers(_) = widget.kind {
+                layout.triggers.push(id);
             }
             if let WidgetKind::XyPad(_) = widget.kind {
                 layout.pads.push(id);
@@ -269,7 +276,9 @@ pub(crate) struct Desk {
     pads: BTreeMap<WidgetId, Pad>,
     #[serde(default)]
     clocks: BTreeMap<WidgetId, ClockRun>,
-    /// What the controls for the buttons of cue lists and clocks sent last, see [`Self::is_press`].
+    #[serde(default)]
+    triggers: BTreeMap<WidgetId, TriggersRun>,
+    /// What the controls for the buttons of cue lists, clocks and audio triggers sent last, see [`Self::is_press`].
     #[serde(default)]
     pressed: BTreeMap<WidgetId, [u8; 4]>,
     /// What each key that is down was pressed on, because the page can change meanwhile.
@@ -290,6 +299,9 @@ pub(crate) struct Desk {
     /// The widgets that show something else than at the last [`Self::take_changes`].
     #[serde(skip)]
     changed: BTreeSet<WidgetId>,
+    /// The audio triggers whose levels nobody has taken yet, see [`Self::take_levels`].
+    #[serde(skip)]
+    heard: BTreeSet<WidgetId>,
 }
 
 impl Desk {
@@ -308,6 +320,11 @@ impl Desk {
                     self.press_key(console, playback, key, page);
                 } else {
                     self.let_go_of_key(console, playback, &key);
+                }
+            }
+            DeskAction::Enable(id, enabled) if self.triggers.contains_key(&id) => {
+                if self.is_usable(console, id) {
+                    self.listen(console, playback, id, enabled);
                 }
             }
             DeskAction::Enable(id, enabled) => {
@@ -332,6 +349,9 @@ impl Desk {
             | DeskAction::Clock(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
+            DeskAction::Move(id, value) if self.triggers.contains_key(&id) => {
+                self.set_input_volume(id, value);
+            }
             DeskAction::Move(id, value) => self.slide(console, playback, id, value),
             DeskAction::Pick(id, colour) => {
                 if let Some(Level { low, high, .. }) = level_of(console, id) {
@@ -367,6 +387,7 @@ impl Desk {
                 self.set(id, WidgetState::Clock(state));
             }
         }
+        self.write_levels(layout, playback);
         for id in self.moved.clone() {
             if self.value(id) > 0 {
                 self.pass_level_on(console, playback, id);
@@ -395,7 +416,7 @@ impl Desk {
                         if self.button(id) == ButtonState::Off {
                             self.set_button(id, ButtonState::Elsewhere);
                         }
-                        self.starting(console, playback, id, function, 1.0);
+                        self.starting(console, playback, id, Some(function), 1.0);
                     }
                 }
                 RunEvent::Ended(function) => {
@@ -430,7 +451,7 @@ impl Desk {
                     self.pass_level_on(console, playback, id);
                     playback.act(LiveAction::Start(function));
                 }
-                self.starting(console, playback, id, function, f64::from(value) / 255.0);
+                self.starting(console, playback, id, Some(function), f64::from(value) / 255.0);
             } else if playback.is_running(function) {
                 playback.act(LiveAction::Stop(function));
             }
@@ -496,10 +517,12 @@ impl Desk {
         self.dials.retain(|id, _| is_same(id));
         self.pads.retain(|id, _| is_same(id));
         self.clocks.retain(|id, _| is_same(id));
+        self.triggers.retain(|id, _| is_same(id));
         self.pressed.retain(|id, _| is_same(id));
         self.turns.retain(|id, _| is_same(id));
         self.lights.retain(|(id, _), _| is_same(id));
         self.changed.retain(|id| new.contains_key(id));
+        self.heard.retain(|id| is_same(id));
         for (&id, widget) in new {
             let state = match &widget.kind {
                 WidgetKind::Label => continue,
@@ -560,6 +583,16 @@ impl Desk {
                         run.change(old, new, playback);
                     }
                     WidgetState::Clock(run.state(new))
+                }
+                WidgetKind::AudioTriggers(new) => {
+                    let run = self.triggers.entry(id).or_default();
+                    if let Some(old) = audio_triggers(old, id).filter(|old| *old != new) {
+                        run.change(old, new);
+                        // The next tick takes the channels that it has now.
+                        run.holds = false;
+                        playback.release_slider(id);
+                    }
+                    WidgetState::AudioTriggers(run.state)
                 }
                 WidgetKind::XyPad(pad) => {
                     let own = self.pads.entry(id).or_insert_with(|| Pad::new(pad));
@@ -725,6 +758,12 @@ impl Desk {
                 let state = run.state(clock);
                 self.set(id, WidgetState::Clock(state));
             }
+            if let WidgetState::AudioTriggers(saved) = *state
+                && self.triggers.contains_key(&id)
+            {
+                self.set_input_volume(id, saved.volume);
+                self.listen(console, playback, id, saved.enabled);
+            }
             if let WidgetState::XyPad(saved) = *state {
                 self.use_pad(console, id, |own, pad| own.take_over(id, pad, playback, saved));
             }
@@ -844,6 +883,14 @@ impl Desk {
                 vec![
                     light(0, &clock.play, &on_off(plays)),
                     light(1, &clock.reset, &on_off(is_reset)),
+                ]
+            }
+            (WidgetKind::AudioTriggers(triggers), WidgetState::AudioTriggers(state)) => {
+                let value = (u32::from(state.volume) * 255 / 100) as u8;
+                let volume = |_: &Control| Signal { value, variant: None };
+                vec![
+                    light(0, &triggers.volume, &volume),
+                    light(1, &triggers.toggle, &on_off(state.enabled)),
                 ]
             }
             (WidgetKind::XyPad(pad), WidgetState::XyPad(state)) => {
@@ -985,7 +1032,7 @@ impl Desk {
                 self.pass_level_on(console, playback, id);
                 playback.act(LiveAction::Start(function));
                 self.set_button(id, ButtonState::On);
-                self.starting(console, playback, id, function, 1.0);
+                self.starting(console, playback, id, Some(function), 1.0);
             }
             ButtonAction::Flash { function: Some(function), force, on_top, .. }
                 if state == ButtonState::Off =>
@@ -1113,20 +1160,24 @@ impl Desk {
         }
     }
 
-    /// A widget starts a function, so a solo frame around it stops the others.
+    /// A widget starts a function, or audio triggers begin to listen, so a solo frame around it stops the
+    /// others.
     fn starting(
         &mut self,
         console: &Console,
         playback: &mut Playback,
         starter: WidgetId,
-        function: FunctionId,
+        function: Option<FunctionId>,
         level: f64,
     ) {
         let Some((frame, mixing)) = solo_above(console, starter) else { return };
         let rest = if mixing { ((1.0 - level) * 255.0) as u8 } else { 0 };
         for id in below(console, frame).into_iter().filter(|id| *id != starter) {
             let widget = &console[&id];
-            let Some(other) = widget.function().filter(|other| *other != function) else {
+            if let WidgetKind::AudioTriggers(_) = widget.kind {
+                self.listen(console, playback, id, false);
+            }
+            let Some(other) = widget.function().filter(|other| Some(*other) != function) else {
                 continue;
             };
             match &widget.kind {
@@ -1386,8 +1437,8 @@ impl Desk {
         let level = self.submaster_level(console, id);
         let has_started = state.act(list, playback, level, action);
         self.set(id, WidgetState::CueList(state));
-        if let Some(function) = list.function.filter(|_| has_started) {
-            self.starting(console, playback, id, function, 1.0);
+        if has_started && list.function.is_some() {
+            self.starting(console, playback, id, list.function, 1.0);
         }
     }
 
@@ -1440,6 +1491,147 @@ impl Desk {
             let state = run.state(clock);
             self.set(id, WidgetState::Clock(state));
         }
+    }
+
+    fn toggle_listening(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        let is_on = self.triggers.get(&id).is_some_and(|run| run.state.enabled);
+        self.listen(console, playback, id, !is_on);
+    }
+
+    /// Turns audio triggers on or off. Like in QLC+ 4, they do nothing while the show is designed.
+    fn listen(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, on: bool) {
+        let Some(run) = self.triggers.get_mut(&id) else { return };
+        let on = on && playback.is_operating();
+        if run.state.enabled == on {
+            return;
+        }
+        run.enable(on);
+        let state = run.state;
+        self.heard.insert(id);
+        self.set(id, WidgetState::AudioTriggers(state));
+        if on {
+            self.starting(console, playback, id, None, 1.0);
+        }
+    }
+
+    fn set_input_volume(&mut self, id: WidgetId, percent: u8) {
+        if let Some(run) = self.triggers.get_mut(&id) {
+            run.state.volume = percent.min(100);
+            let state = run.state;
+            self.set(id, WidgetState::AudioTriggers(state));
+        }
+    }
+
+    /// The show is designed now.
+    pub fn stop_listening(&mut self, layout: &Layout, playback: &mut Playback) {
+        for &id in &layout.triggers {
+            self.listen(&layout.console, playback, id, false);
+        }
+    }
+
+    /// The audio triggers that need the sound input.
+    pub fn listening(&self, layout: &Layout) -> Vec<(ListenerId, Listener)> {
+        let listener = |&id: &WidgetId| {
+            let triggers = audio_triggers(&layout.console, id)?;
+            let AudioTriggers { bands, scale, .. } = *triggers;
+            let state = self.triggers.get(&id)?.state;
+            let volume =
+                f64::from(state.volume) / 100.0 * self.submaster_level(&layout.console, id);
+            (state.enabled && self.is_enabled(&layout.console, id))
+                .then_some((ListenerId::Widget(id), Listener { bands, scale, volume }))
+        };
+        layout.triggers.iter().filter_map(listener).collect()
+    }
+
+    pub fn hear_levels(
+        &mut self,
+        layout: &Layout,
+        playback: &mut Playback,
+        id: WidgetId,
+        levels: Levels,
+    ) {
+        let console = &layout.console;
+        let is_enabled = self.is_enabled(console, id);
+        let (Some(triggers), Some(run)) = (audio_triggers(console, id), self.triggers.get_mut(&id))
+        else {
+            return;
+        };
+        // They can be late.
+        let fits = levels.bands.len() == usize::from(triggers.bands);
+        if !run.state.enabled || !is_enabled || !fits {
+            return;
+        }
+        let signals = run.hear(id, triggers, playback, levels);
+        self.heard.insert(id);
+        for signal in signals {
+            self.operate_by_ear(console, playback, signal);
+        }
+    }
+
+    /// Like in QLC+, this works on every page and in frames that are off.
+    fn operate_by_ear(&mut self, console: &Console, playback: &mut Playback, signal: BarSignal) {
+        let BarSignal { widget: id, value, is_loud, is_quiet, is_beat } = signal;
+        match console.get(&id).map(|widget| &widget.kind) {
+            Some(WidgetKind::Button(_)) => {
+                let is_off = self.button(id) == ButtonState::Off;
+                if is_loud && is_off {
+                    self.press(console, playback, id);
+                } else if is_quiet && !is_off {
+                    self.press(console, playback, id);
+                    self.release(console, playback, id);
+                }
+            }
+            Some(WidgetKind::Slider(slider)) => {
+                let (low, high) = slider.range();
+                self.slide(console, playback, id, scale(value, low, high));
+            }
+            Some(WidgetKind::SpeedDial(_)) if is_beat => {
+                self.dial(console, playback, id, DialAction::Tap);
+            }
+            Some(WidgetKind::CueList(_)) if is_beat => {
+                self.cue(console, playback, id, CueAction::Next);
+            }
+            _ => {}
+        }
+    }
+
+    /// Like in QLC+, the bars win again with every tick on channels where the latest value counts.
+    fn write_levels(&mut self, layout: &Layout, playback: &mut Playback) {
+        for &id in &layout.triggers {
+            let is_enabled = self.is_enabled(&layout.console, id);
+            let (Some(triggers), Some(run)) =
+                (audio_triggers(&layout.console, id), self.triggers.get_mut(&id))
+            else {
+                continue;
+            };
+            let channels = match run.state.enabled && is_enabled {
+                true => run.channels(triggers),
+                false => Vec::new(),
+            };
+            // They would be old when the frame is on again.
+            if !is_enabled && *run.levels() != Levels::default() {
+                run.forget_levels();
+                self.heard.insert(id);
+            }
+            if !channels.is_empty() {
+                playback.hold_slider(id, &channels, false, 1.0);
+            } else if run.holds {
+                playback.release_slider(id);
+            }
+            run.holds = !channels.is_empty();
+        }
+    }
+
+    /// The levels of the audio triggers that are on.
+    pub fn levels(&self) -> BTreeMap<WidgetId, Levels> {
+        let is_on = self.triggers.iter().filter(|(_, run)| run.state.enabled);
+        is_on.map(|(&id, run)| (id, run.levels().clone())).collect()
+    }
+
+    /// The levels of audio triggers that are new since the last call.
+    pub fn take_levels(&mut self) -> BTreeMap<WidgetId, Levels> {
+        let heard = std::mem::take(&mut self.heard).into_iter();
+        heard.filter_map(|id| Some((id, self.triggers.get(&id)?.levels().clone()))).collect()
     }
 
     /// The fader of the controller is where the widget is, so it does not have to be told.
@@ -1541,6 +1733,10 @@ impl Desk {
             }
             WidgetKind::Clock(clock) => {
                 [&clock.play, &clock.reset].into_iter().any(is_used) && self.is_usable(console, id)
+            }
+            WidgetKind::AudioTriggers(triggers) => {
+                [&triggers.toggle, &triggers.volume].into_iter().any(is_used)
+                    && self.is_usable(console, id)
             }
             WidgetKind::XyPad(pad) => {
                 let own =
@@ -1690,6 +1886,14 @@ impl Desk {
                     }
                 }
             }
+            WidgetKind::AudioTriggers(triggers) => {
+                if is_used(&triggers.volume) {
+                    self.set_input_volume(id, scale(value, 0, 100));
+                    self.is_there_already(console, id);
+                } else if self.is_press(id, 0, value) {
+                    self.toggle_listening(console, playback, id);
+                }
+            }
             WidgetKind::XyPad(pad) => {
                 let is_fader = self
                     .use_pad(console, id, |own, pad| own.input(id, pad, playback, &is_used, value));
@@ -1816,6 +2020,11 @@ impl Desk {
                         self.use_clock(console, playback, id, action);
                     }
                 }
+                WidgetKind::AudioTriggers(triggers) => {
+                    if is_used(&triggers.toggle) {
+                        self.toggle_listening(console, playback, id);
+                    }
+                }
                 WidgetKind::XyPad(pad) => {
                     for (number, preset) in pad.presets.iter().enumerate() {
                         if is_used(&preset.trigger) {
@@ -1896,6 +2105,13 @@ fn speed_dial(widget: &Widget) -> Option<&SpeedDial> {
 fn clock(console: &Console, id: WidgetId) -> Option<&Clock> {
     match &console.get(&id)?.kind {
         WidgetKind::Clock(clock) => Some(clock),
+        _ => None,
+    }
+}
+
+fn audio_triggers(console: &Console, id: WidgetId) -> Option<&AudioTriggers> {
+    match &console.get(&id)?.kind {
+        WidgetKind::AudioTriggers(triggers) => Some(triggers),
         _ => None,
     }
 }

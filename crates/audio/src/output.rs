@@ -19,6 +19,11 @@ pub struct Output {
 /// with this name is not there.
 pub type OpenOutput = Arc<dyn Fn(&str) -> Result<Output, String> + Send + Sync>;
 
+/// After all others, some systems never play or record anything again without a word.
+pub fn is_harmless(error: &cpal::Error) -> bool {
+    matches!(error.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged)
+}
+
 pub fn open(name: &str) -> Result<Output, String> {
     let host = cpal::default_host();
     let has_name = |device: &cpal::Device| {
@@ -40,12 +45,7 @@ pub fn open(name: &str) -> Result<Output, String> {
     let mut stream = DeviceSinkBuilder::from_device(device)
         .map_err(|error| error.to_string())?
         .with_error_callback(move |error: cpal::Error| {
-            // After all others, some systems never play anything again without a word.
-            let goes_on = matches!(
-                error.kind(),
-                ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
-            );
-            if !goes_on {
+            if !is_harmless(&error) {
                 lost.store(true, Relaxed);
             }
         })

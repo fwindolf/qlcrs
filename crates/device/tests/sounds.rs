@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use qlcrs_core::SoundId;
+use qlcrs_core::{BandScale, Listener, ListenerId, SoundId, WidgetId};
 use qlcrs_device::{Adapter, Event, SoundSettings, SoundState};
 
 const SOUND: SoundId = SoundId(4);
@@ -80,4 +80,29 @@ fn a_sound_can_end_at_any_time() {
             adapter.adjust(id, 0.5, false);
         }
     }
+}
+
+#[test]
+fn it_listens_again_after_a_restart() {
+    let (sender, events) = mpsc::channel();
+    let adapter = Adapter::start(env!("CARGO_BIN_EXE_faulty").into(), move |event| {
+        let _ = sender.send(event);
+    });
+    let id = ListenerId::Widget(WidgetId(3));
+    let listener = Listener { bands: 7, scale: BandScale::Linear, volume: 1.0 };
+    let heard = || loop {
+        match events.recv_timeout(Duration::from_secs(30)).expect("something happens") {
+            Event::Heard(levels) => return levels,
+            Event::Running | Event::Stopped { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    adapter.listen(vec![(id, listener)]);
+    assert_eq!(heard()[0].1.volume, 7);
+    // The same again is nothing new.
+    adapter.listen(vec![(id, listener)]);
+    adapter.restart();
+    assert_eq!(heard()[0].1.volume, 7);
+    adapter.listen(Vec::new());
+    assert!(heard().is_empty());
 }

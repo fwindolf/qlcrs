@@ -21,13 +21,13 @@ test = false
 workspace = true
 
 [dependencies]
+qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 
 [dev-dependencies]
 gpui-kit = { version = "1.2", features = ["test-support"] }
 libtest-mimic = "0.8"
 qlcrs-api.workspace = true
-qlcrs-core.workspace = true
 qlcrs-engine.workspace = true
 qlcrs-qlc.workspace = true
 qlcrs-ui = { workspace = true, features = ["test-support"] }

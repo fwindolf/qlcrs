@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::DAY;
-use crate::{CommandError, FixtureId, FunctionId, Show};
+use crate::{BandScale, CommandError, FixtureId, FunctionId, MOST_BANDS, Show};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WidgetId(pub u32);
@@ -85,6 +85,7 @@ pub enum WidgetKind {
     CueList(CueList),
     XyPad(XyPad),
     Clock(Clock),
+    AudioTriggers(AudioTriggers),
     /// Only shows its caption.
     Label,
 }
@@ -578,6 +579,56 @@ impl PresetAction {
     }
 }
 
+/// Acts on how loud the sound input is, as a whole and by frequency.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioTriggers {
+    /// How many bands of frequencies there are, up to [`MOST_BANDS`].
+    pub bands: u8,
+    pub scale: BandScale,
+    /// Turns it on or off.
+    pub toggle: Trigger,
+    /// How much of the input counts.
+    pub volume: Trigger,
+    /// Those that do something: 0 is the volume, and the bands follow from low to high frequencies.
+    pub bars: BTreeMap<u8, AudioBar>,
+}
+
+/// A new one of QLC+.
+impl Default for AudioTriggers {
+    fn default() -> Self {
+        Self {
+            bands: 16,
+            scale: BandScale::default(),
+            toggle: Trigger::default(),
+            volume: Trigger::default(),
+            bars: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioBar {
+    pub name: String,
+    /// Below this value it is quiet.
+    pub low: u8,
+    /// From this value on it is loud.
+    pub high: u8,
+    /// Only every so many times that it gets loud count for speed dials and cue lists.
+    pub divisor: u16,
+    pub drives: BarDrives,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarDrives {
+    /// They get the value of the bar.
+    Channels(Vec<(FixtureId, u16)>),
+    /// Runs from when it gets loud until it is quiet.
+    Function(Option<FunctionId>),
+    /// Holds a button while it is loud, moves a slider, taps a speed dial or goes to the next cue. Other
+    /// widgets do not react, and the widget may not exist.
+    Widget(Option<WidgetId>),
+}
+
 /// What the button above a level slider offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickAndGo {
@@ -634,6 +685,7 @@ impl Widget {
                 [fader, tap, double, halve, reset, apply].into_iter().chain(presets).collect()
             }
             WidgetKind::Clock(clock) => vec![&mut clock.play, &mut clock.reset],
+            WidgetKind::AudioTriggers(AudioTriggers { toggle, volume, .. }) => vec![toggle, volume],
             WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
                 vec![play, stop, next, previous, fader]
             }
@@ -710,7 +762,11 @@ impl Widget {
         let clock = clock.iter().map(|entry| entry.function);
         let dial = dial.iter().map(|entry| entry.function);
         let presets = presets.iter().filter_map(|preset| preset.action.function());
-        self.function().into_iter().chain(dial).chain(presets).chain(clock)
+        let bars = self.bars().filter_map(|bar| match bar.drives {
+            BarDrives::Function(function) => function,
+            _ => None,
+        });
+        self.function().into_iter().chain(dial).chain(presets).chain(clock).chain(bars)
     }
 
     /// Leaves the widget without the function, as QLC+ does when the function is deleted.
@@ -728,6 +784,11 @@ impl Widget {
                 {
                     *function = function.filter(|function| *function != id);
                 }
+            }
+        }
+        for bar in self.bars_mut() {
+            if let BarDrives::Function(function) = &mut bar.drives {
+                *function = function.filter(|function| *function != id);
             }
         }
         if self.function() != Some(id) {
@@ -756,10 +817,13 @@ impl Widget {
             self.remove_function(id);
         }
         let count = |id| show.fixtures.get(&id).map(|fixture| show.channel_count(fixture));
-        if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
-            &mut self.kind
-        {
-            level.channels.retain(|&(id, channel)| Some(usize::from(channel)) < count(id));
+        self.retain_channels(|&(id, channel)| Some(usize::from(channel)) < count(id));
+        let widgets = self.bars().filter_map(|bar| match bar.drives {
+            BarDrives::Widget(id) => id,
+            _ => None,
+        });
+        for id in Vec::from_iter(widgets.filter(|id| !show.console.contains_key(id))) {
+            self.forget_widget(id);
         }
         if let WidgetKind::XyPad(pad) = &self.kind {
             let mut fixtures: Vec<_> = pad.heads.iter().map(|head| head.fixture).collect();
@@ -775,26 +839,66 @@ impl Widget {
         self
     }
 
-    pub(crate) fn channels(&self) -> &[(FixtureId, u16)] {
-        match &self.kind {
+    fn bars(&self) -> impl Iterator<Item = &AudioBar> {
+        let triggers = match &self.kind {
+            WidgetKind::AudioTriggers(triggers) => Some(triggers),
+            _ => None,
+        };
+        triggers.into_iter().flat_map(|triggers| triggers.bars.values())
+    }
+
+    fn bars_mut(&mut self) -> impl Iterator<Item = &mut AudioBar> {
+        let triggers = match &mut self.kind {
+            WidgetKind::AudioTriggers(triggers) => Some(triggers),
+            _ => None,
+        };
+        triggers.into_iter().flat_map(|triggers| triggers.bars.values_mut())
+    }
+
+    /// Whether it operates another widget.
+    pub(crate) fn operates(&self, id: WidgetId) -> bool {
+        self.bars().any(|bar| bar.drives == BarDrives::Widget(Some(id)))
+    }
+
+    /// Otherwise it would operate the next widget with this ID.
+    pub(crate) fn forget_widget(&mut self, id: WidgetId) {
+        for bar in self.bars_mut() {
+            if bar.drives == BarDrives::Widget(Some(id)) {
+                bar.drives = BarDrives::Widget(None);
+            }
+        }
+    }
+
+    pub(crate) fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
+        let level = match &self.kind {
             WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
-                &level.channels
+                &level.channels[..]
             }
             _ => &[],
-        }
+        };
+        let bars = self.bars().flat_map(|bar| match &bar.drives {
+            BarDrives::Channels(channels) => &channels[..],
+            _ => &[],
+        });
+        level.iter().chain(bars).copied()
     }
 
     pub(crate) fn retain_channels(&mut self, stays: impl Fn(&(FixtureId, u16)) -> bool) {
         if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
             &mut self.kind
         {
-            level.channels.retain(stays);
+            level.channels.retain(&stays);
+        }
+        for bar in self.bars_mut() {
+            if let BarDrives::Channels(channels) = &mut bar.drives {
+                channels.retain(&stays);
+            }
         }
     }
 
     pub(crate) fn uses_fixture(&self, fixture: FixtureId) -> bool {
         let WidgetKind::XyPad(pad) = &self.kind else {
-            return self.channels().iter().any(|(id, _)| *id == fixture);
+            return self.channels().any(|(id, _)| id == fixture);
         };
         let is_in = |preset: &PadPreset| match &preset.action {
             PresetAction::Heads(heads) => heads.iter().any(|(id, _)| *id == fixture),
@@ -804,11 +908,7 @@ impl Widget {
     }
 
     pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
-        if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
-            &mut self.kind
-        {
-            level.channels.retain(|(id, _)| *id != fixture);
-        }
+        self.retain_channels(|(id, _)| *id != fixture);
         if let WidgetKind::XyPad(pad) = &mut self.kind {
             pad.heads.retain(|head| head.fixture != fixture);
             for preset in &mut pad.presets {
@@ -838,8 +938,10 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     if let Some(parent) = widget.parent.filter(not_a_frame) {
         return Err(CommandError::NotAFrame(parent));
     }
-    let has_children = || show.console.values().any(|other| other.parent == Some(id));
-    if widget.frame().is_none() && has_children() {
+    // Only looks at the whole console if it has to, because one edit can put thousands of widgets.
+    let was_frame = show.console.get(&id).is_some_and(|widget| widget.frame().is_some());
+    let has_children = was_frame && show.console.values().any(|other| other.parent == Some(id));
+    if widget.frame().is_none() && has_children {
         return Err(CommandError::NotAFrame(id));
     }
     // From a widget up to this one, or `None` if it is not inside.
@@ -847,7 +949,7 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
         let mut above = std::iter::successors(inside.parent, |id| show.console.get(id)?.parent);
         above.position(|frame| frame == id).map(|steps| steps + 1)
     };
-    if has_children() {
+    if has_children {
         depth += show.console.values().filter_map(steps_up).max().unwrap_or(0);
     }
     if depth > MAX_FRAMES {
@@ -865,6 +967,12 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
             return Err(CommandError::NotATime(id));
         }
     }
+    if let WidgetKind::AudioTriggers(triggers) = &widget.kind {
+        let last = triggers.bars.keys().next_back();
+        if triggers.bands > MOST_BANDS || last.is_some_and(|last| *last > triggers.bands) {
+            return Err(CommandError::TooManyBands(id));
+        }
+    }
     if let WidgetKind::XyPad(pad) = &widget.kind {
         check_pad(show, id, pad)?;
     }
@@ -876,7 +984,7 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     if let Some(function) = widget.functions().find(|id| !show.functions.contains_key(id)) {
         return Err(CommandError::UnknownFunction(function));
     }
-    for &(id, channel) in widget.channels() {
+    for (id, channel) in widget.channels() {
         let fixture = show.fixtures.get(&id).ok_or(CommandError::UnknownFixture(id))?;
         if usize::from(channel) >= show.channel_count(fixture) {
             return Err(CommandError::UnknownChannel { fixture: id, channel });

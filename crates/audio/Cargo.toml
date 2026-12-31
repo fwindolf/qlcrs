@@ -1,6 +1,6 @@
 [package]
 name = "qlcrs-audio"
-description = "Plays audio files."
+description = "Plays audio files and measures the sound input."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,7 @@ workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 serde_json.workspace = true
+realfft = "3"
 
 [dev-dependencies]
 qlcrs-api.workspace = true

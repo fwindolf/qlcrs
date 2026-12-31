@@ -313,8 +313,9 @@ impl Driver for Player {
                     }
                 }
             }
-            // The engine opens no lines here.
-            Request::Open { .. }
+            // The engine opens no lines here, and somebody else listens.
+            Request::Listen(_)
+            | Request::Open { .. }
             | Request::Close { .. }
             | Request::Frame { .. }
             | Request::Light { .. }

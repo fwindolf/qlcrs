@@ -264,6 +264,7 @@ impl<P: Ports> Driver for Midi<P> {
             Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::Listen(_)
             | Request::Ping { .. } => {}
         }
     }

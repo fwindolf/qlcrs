@@ -20,12 +20,15 @@ pub struct OutOfStep;
 
 impl Mirror {
     pub fn new(now: Snapshot) -> Self {
-        Self { now, frames: Vec::new(), clients: BTreeMap::new() }
+        Self { now, ..Self::default() }
     }
 
     pub fn take(&mut self, event: Event) -> Result<(), OutOfStep> {
         match event {
-            Event::Opened(snapshot) => (self.now, self.frames) = (*snapshot, Vec::new()),
+            Event::Opened(snapshot) => {
+                self.now = *snapshot;
+                self.frames.clear();
+            }
             Event::Changed(change) => {
                 if change.number != self.now.number + 1 {
                     return Err(OutOfStep);
@@ -36,6 +39,7 @@ impl Mirror {
                     let widget = show.console.get(id);
                     widget.is_some_and(|widget| !matches!(widget.kind, WidgetKind::Label))
                 });
+                self.now.levels.retain(|id, _| show.console.contains_key(id));
                 self.now.number = change.number;
                 self.now.recovery = Recovery::default();
                 self.now.history = change.history;
@@ -49,6 +53,7 @@ impl Mirror {
             Event::Live(live) => self.now.live = live,
             Event::Positions(positions) => self.now.positions = positions,
             Event::Desk(changes) => self.now.desk.extend(changes),
+            Event::Levels(levels) => self.now.levels.extend(levels),
             Event::Devices(devices) => self.now.devices = *devices,
             Event::Frames(frames) => self.frames = frames,
             Event::Input { .. } => {}

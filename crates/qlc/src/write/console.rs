@@ -2,16 +2,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, ClickAndGo, Clock, ClockKind, Colour, ConsoleSize, Control,
-    CueList, Frame, Level, PadAxis, PadRange, PlayButtons, PresetAction, SideFader, Signal,
-    SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
-    XyPad,
+    Area, AudioTriggers, BandScale, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
+    ClockKind, Colour, ConsoleSize, Control, CueList, Frame, Level, PadAxis, PadRange, PlayButtons,
+    PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style,
+    Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
 use super::merge::merge;
 use super::{Writer, relocate};
-use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS};
+use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS, VOLUME_BAR};
 
 const NONE: u32 = u32::MAX;
 /// QLC+ has the numbers below for the other controls of speed dials and XY pads.
@@ -250,6 +250,12 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
             &["Key", "Next"]
         }
         (WidgetKind::Clock(before), WidgetKind::Clock(after)) if before != after => &["Schedule"],
+        // QLC+ 5 has another element for all of them.
+        (WidgetKind::AudioTriggers(before), WidgetKind::AudioTriggers(after))
+            if before != after =>
+        {
+            &["VolumeBar", "SpectrumBar", "Bar", "Input", "Key", "Volume"]
+        }
         (WidgetKind::XyPad(before), WidgetKind::XyPad(after)) if before != after => {
             &["Position", "Window", "Fixture", "Preset"]
         }
@@ -269,6 +275,7 @@ impl Writer<'_> {
             WidgetKind::CueList(_) => "CueList",
             WidgetKind::XyPad(_) => "XYPad",
             WidgetKind::Clock(_) => "Clock",
+            WidgetKind::AudioTriggers(_) => "AudioTriggers",
             WidgetKind::Label => "Label",
         };
         let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
@@ -306,6 +313,11 @@ impl Writer<'_> {
             }
             WidgetKind::Clock(clock) => {
                 self.clock(&mut element, widget, clock);
+            }
+            WidgetKind::AudioTriggers(triggers) => {
+                element.set("BarsNumber", triggers.bands);
+                element.children.extend([area(widget.area), style(&widget.style)]);
+                self.audio_triggers(&mut element, widget, triggers);
             }
             WidgetKind::XyPad(pad) => {
                 element.set("InvertedAppearance", u8::from(pad.inverted));
@@ -572,6 +584,70 @@ impl Writer<'_> {
             if clock.kind != ClockKind::TimeOfDay || *source != Trigger::default() {
                 element.children.push(trigger(name, widget, source));
             }
+        }
+    }
+
+    fn audio_triggers(&self, element: &mut Element, widget: &Widget, triggers: &AudioTriggers) {
+        // Neither version knows the scale of the other one, and both ignore this.
+        let native = if self.is_qlc5() { BandScale::Decibels } else { BandScale::Linear };
+        if triggers.scale != native {
+            element.set(
+                "Scale",
+                match triggers.scale {
+                    BandScale::Linear => "Linear",
+                    BandScale::Decibels => "Decibels",
+                },
+            );
+        }
+        if let Some(key) = &triggers.toggle.key {
+            element.field("Key", key);
+        }
+        let toggle = input(widget, &triggers.toggle);
+        if self.is_qlc5() {
+            element.children.extend(toggle.map(|toggle| toggle.with("ID", 0)));
+            let volume = input(widget, &triggers.volume);
+            element.children.extend(volume.map(|volume| volume.with("ID", 1)));
+        } else {
+            element.children.extend(toggle);
+            // QLC+ 4 has none, and would take the input for the one above.
+            if triggers.volume != Trigger::default() {
+                element.children.push(trigger("Volume", widget, &triggers.volume));
+            }
+        }
+        for (&number, bar) in &triggers.bars {
+            let (name, index) = match number.checked_sub(1) {
+                _ if self.is_qlc5() => ("Bar", number.into()),
+                None => ("VolumeBar", VOLUME_BAR),
+                Some(band) => ("SpectrumBar", band.into()),
+            };
+            let kind = match bar.drives {
+                BarDrives::Channels(_) => 1,
+                BarDrives::Function(_) => 2,
+                BarDrives::Widget(_) => 3,
+            };
+            let mut own = Element::new(name);
+            if !self.is_qlc5() || !bar.name.is_empty() {
+                own.set("Name", &bar.name);
+            }
+            own.set("Type", kind);
+            own.set("MinThreshold", bar.low);
+            own.set("MaxThreshold", bar.high);
+            own.set("Divisor", bar.divisor);
+            own.set("Index", index);
+            match &bar.drives {
+                BarDrives::Channels(channels) if !channels.is_empty() => {
+                    let channels = channels.iter().map(|(fixture, channel)| {
+                        format!("{},{channel}", self.ids.fixture(*fixture))
+                    });
+                    own.field("DMXChannels", Vec::from_iter(channels).join(","));
+                }
+                BarDrives::Function(Some(function)) => {
+                    own.set("FunctionID", self.ids.function(*function));
+                }
+                BarDrives::Widget(Some(widget)) => own.set("WidgetID", widget.0),
+                _ => {}
+            }
+            element.children.push(own);
         }
     }
 

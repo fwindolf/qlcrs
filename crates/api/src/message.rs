@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
-    LiveAction, LiveState, Modifier, Node, Part, Position, Show, SoundInfo, Values,
+    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, Show, SoundInfo, Values,
+    WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -236,6 +237,9 @@ pub enum Event {
     Positions(Vec<Position>),
     /// The widgets of the console that show something else now.
     Desk(DeskState),
+    /// How loud it is for the audio triggers that are on, many times in a second, and when they are
+    /// turned off.
+    Levels(BTreeMap<WidgetId, Levels>),
     Devices(Box<Devices>),
     /// A fader or button of a controller was used.
     Input {
@@ -272,6 +276,8 @@ pub struct Snapshot {
     pub live: LiveState,
     pub positions: Vec<Position>,
     pub desk: DeskState,
+    /// See [`Event::Levels`].
+    pub levels: BTreeMap<WidgetId, Levels>,
     pub devices: Devices,
 }
 
@@ -305,6 +311,8 @@ pub struct Devices {
     pub nodes: BTreeMap<String, Vec<Node>>,
     /// Why audio functions are silent or play on another device, until they start again.
     pub sound_problems: BTreeMap<FunctionId, String>,
+    /// Why audio triggers that are on hear nothing.
+    pub input_problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

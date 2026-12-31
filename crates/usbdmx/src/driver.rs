@@ -95,6 +95,7 @@ impl Driver for UsbDmx {
             | Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::Listen(_)
             | Request::Ping { .. } => {}
         }
     }

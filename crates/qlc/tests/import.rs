@@ -191,8 +191,8 @@ fn reports_everything_it_leaves_out() {
         unsupported("Function/Video", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
-        unsupported("VirtualConsole/AudioTriggers", 1),
         unsupported("VirtualConsole/GrandMaster/Input", 1),
+        unsupported("VirtualConsole/Matrix", 1),
     ];
     assert_eq!(import.skipped, expected);
 }

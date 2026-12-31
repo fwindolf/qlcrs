@@ -126,6 +126,7 @@ pub enum CommandError {
     SliderOutOfRange(WidgetId),
     /// A clock has a time that no day has.
     NotATime(WidgetId),
+    TooManyBands(WidgetId),
     /// A place on an XY pad has to be from 0 to 256, and a limit of a head from 0 to 1.
     PadOutOfRange(WidgetId),
     UnknownPage {
@@ -188,6 +189,9 @@ impl fmt::Display for CommandError {
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
             Self::NoPads => write!(f, "no button has a pad with these lights"),
             Self::NotATime(id) => write!(f, "clock {} has a time after midnight", id.0),
+            Self::TooManyBands(id) => {
+                write!(f, "audio triggers {} do not have that many bands", id.0)
+            }
             Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {
                 write!(f, "the value of slider {} is not between its limits", id.0)
@@ -462,6 +466,16 @@ impl Command {
                     let widget = show.console.remove(&id).expect("found just now");
                     undo.push(Self::PutWidget(id, widget));
                 }
+                let removed = Vec::from_iter(undo.iter().filter_map(|command| match command {
+                    Self::PutWidget(id, _) => Some(*id),
+                    _ => None,
+                }));
+                for (other, widget) in &mut show.console {
+                    if removed.iter().any(|id| widget.operates(*id)) {
+                        undo.push(Self::PutWidget(*other, widget.clone()));
+                        removed.iter().for_each(|id| widget.forget_widget(*id));
+                    }
+                }
                 Ok(undo)
             }
             Self::ChangePadLights { from, to } => {
@@ -579,15 +593,15 @@ fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// The functions, groups and sliders that use a fixture must find their channels.
+/// The functions, groups and widgets that use a fixture must find their channels.
 fn check_uses(show: &Show, id: FixtureId, channels: u16) -> Result<(), CommandError> {
     for function in show.functions.values() {
         check_values(id, channels, function)?;
     }
-    let groups = show.channels_groups.iter().flat_map(|(_, group)| &group.channels);
+    let groups = show.channels_groups.iter().flat_map(|(_, group)| &group.channels).copied();
     let mut used = show.console.values().flat_map(Widget::channels).chain(groups);
     match used.find(|(fixture, channel)| *fixture == id && *channel >= channels) {
-        Some(&(fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
+        Some((fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
         None => Ok(()),
     }
 }

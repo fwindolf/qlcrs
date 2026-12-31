@@ -11,9 +11,9 @@ use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::{
     Beats, Blend, ChannelGroup, Colour, DayTime, Drives, Efx, Fixture, FixtureId, Function,
-    FunctionId, FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, Pixels, PresetAction,
-    Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId,
-    WidgetKind, gradient,
+    FunctionId, FunctionKind, Head, Levels, Listener, ListenerId, Matrix, MatrixDrives, Merge,
+    PadRange, Pixels, PresetAction, Scene, ScriptEngine, Show, Sound, SoundId, Speed,
+    UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -1011,10 +1011,10 @@ impl Playback {
             }
             if let Owner::Slider(id) = fader.owner {
                 // The fixtures may have moved.
-                let channels = self.plan.layout.console.get(&id).map_or(&[][..], Widget::channels);
+                let channels = self.plan.layout.console.get(&id).into_iter();
                 let places: BTreeMap<_, _> = channels
-                    .iter()
-                    .filter_map(|&(id, channel)| {
+                    .flat_map(Widget::channels)
+                    .filter_map(|(id, channel)| {
                         Some((self.plan.channel(id, channel)?.0, plan.channel(id, channel)?.0))
                     })
                     .collect();
@@ -1136,6 +1136,28 @@ impl Playback {
         self.offset_ms = 0;
     }
 
+    /// Who needs to know how loud the sound input is right now. Without anybody, it can stay closed.
+    pub fn listeners(&self) -> Vec<(ListenerId, Listener)> {
+        self.desk.listening(&self.plan.layout)
+    }
+
+    /// Tells how loud it is for one of [`Self::listeners`].
+    pub fn hear(&mut self, listener: ListenerId, levels: Levels) {
+        let ListenerId::Widget(id) = listener;
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.hear_levels(&layout, playback, id, levels));
+    }
+
+    /// The levels of the audio triggers that are on.
+    pub fn levels(&self) -> BTreeMap<WidgetId, Levels> {
+        self.desk.levels()
+    }
+
+    /// The levels of audio triggers that are new since the last call.
+    pub fn take_levels(&mut self) -> BTreeMap<WidgetId, Levels> {
+        self.desk.take_levels()
+    }
+
     /// Goes back to operating, without starting the startup function, and puts the console where it
     /// was in another version of the show.
     pub fn restore_desk(&mut self, operating: bool, saved: &DeskState) {
@@ -1197,6 +1219,17 @@ impl Playback {
 
     pub(crate) fn take_run_events(&mut self) -> Vec<RunEvent> {
         self.runner.take_events()
+    }
+
+    /// A widget starts a function by itself, see [`Runner::start_for`].
+    pub(crate) fn start_for(&mut self, widget: WidgetId, function: FunctionId) {
+        if self.plan.functions.contains_key(&function) {
+            self.runner.start_for(widget, function);
+        }
+    }
+
+    pub(crate) fn stop_for(&mut self, widget: WidgetId, function: FunctionId) {
+        self.runner.stop_for(widget, function);
     }
 
     pub(crate) fn is_running(&self, function: FunctionId) -> bool {
@@ -1524,6 +1557,10 @@ impl Playback {
                 }
                 self.operating = on;
                 self.desk.deselect_cues();
+                if !on {
+                    let layout = self.plan.layout.clone();
+                    self.with_desk(|desk, playback| desk.stop_listening(&layout, playback));
+                }
                 match self.plan.startup.filter(|_| on) {
                     Some(id) => self.runner.start(id),
                     None if on => {}

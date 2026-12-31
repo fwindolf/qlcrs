@@ -1,6 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use qlcrs_api::Event;
 use qlcrs_core::*;
 use qlcrs_engine::Engine;
 
@@ -8,7 +9,18 @@ use super::stage::*;
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![audio_fades, audio_volume, audio_loop, audio_device, audio_in_chaser]
+    tests![
+        audio_fades,
+        audio_volume,
+        audio_loop,
+        audio_device,
+        audio_in_chaser,
+        trigger_on_off,
+        trigger_bars,
+        trigger_target,
+        trigger_thresholds,
+        trigger_divisor,
+    ]
 }
 
 /// A stage with the adapter in `adapter/sounds.rs`, which tells what it plays.
@@ -94,4 +106,123 @@ fn audio_in_chaser() {
     stage.play(0, 1);
     assert_eq!(stage.running(), [SHOW, TEN]);
     stage.hears("song.ogg");
+}
+
+const EAR: WidgetId = WidgetId(1);
+const OTHER: WidgetId = WidgetId(2);
+
+/// Audio triggers with that many bands, whose first one drives something from 40% on.
+fn ear(bands: u8, divisor: u16, drives: BarDrives) -> (Stage, AudioTriggers) {
+    let bar = AudioBar { name: "Bass".into(), low: 51, high: 102, divisor, drives };
+    let key = Trigger { key: Some("E".into()), control: None };
+    let bars = [(1, bar)].into();
+    let triggers = AudioTriggers { bands, toggle: key, bars, ..AudioTriggers::default() };
+    let mut stage = with_sound();
+    stage.edit(vec![put_ear(&triggers)]);
+    stage.engine.act(LiveAction::Operate(true));
+    (stage, triggers)
+}
+
+fn put_ear(triggers: &AudioTriggers) -> Command {
+    Command::PutWidget(EAR, widget(None, WidgetKind::AudioTriggers(triggers.clone())))
+}
+
+impl Stage {
+    /// Makes the sound that loud, in percent, and waits until the console heard it.
+    fn sounds(&mut self, percent: u8) -> Levels {
+        self.operate(DeskAction::Move(EAR, percent));
+        let expected = (f64::from(percent) / 100.0 * 255.0) as u8;
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(30), "nobody hears {percent}%");
+            thread::sleep(Duration::from_millis(1));
+            self.engine.tick(Duration::from_millis(1));
+            for event in self.engine.events() {
+                if let Event::Levels(mut levels) = event
+                    && levels[&EAR].volume == expected
+                {
+                    return levels.remove(&EAR).unwrap();
+                }
+            }
+        }
+    }
+}
+
+fn trigger_on_off() {
+    let (mut stage, _) = ear(3, 1, BarDrives::Function(None));
+    let key = DeskAction::Key { key: "E".into(), down: true, page: None };
+    stage.operate(key.clone());
+    assert_eq!(stage.sounds(80), Levels { volume: 204, bands: vec![204; 3] });
+    let hears_problem = |stage: &Stage| stage.engine.snapshot().devices.input_problem.is_some();
+    stage.until("clients see what is wrong with the input", hears_problem);
+
+    stage.operate(key);
+    stage.play(0, 1);
+    let off = TriggersState { enabled: false, volume: 80 };
+    assert_eq!(stage.state(EAR), WidgetState::AudioTriggers(off));
+    assert!(!hears_problem(&stage), "nobody needs it");
+}
+
+fn trigger_bars() {
+    let (mut stage, triggers) = ear(3, 1, BarDrives::Function(None));
+    stage.operate(DeskAction::Enable(EAR, true));
+    assert_eq!(stage.sounds(50).bands.len(), 3);
+    stage.edit(vec![put_ear(&AudioTriggers { bands: 32, ..triggers.clone() })]);
+    assert_eq!(stage.sounds(60).bands.len(), 32);
+    let refused = stage.refuses(put_ear(&AudioTriggers { bands: 33, ..triggers }));
+    assert_eq!(refused, CommandError::TooManyBands(EAR));
+}
+
+fn trigger_target() {
+    let (mut stage, _) = ear(1, 1, BarDrives::Channels(vec![(PAR, 1)]));
+    stage.operate(DeskAction::Enable(EAR, true));
+    stage.sounds(20);
+    assert_eq!(stage.play(1, 1), [51]);
+
+    let (mut stage, _) = ear(1, 1, BarDrives::Function(Some(TEN)));
+    stage.operate(DeskAction::Enable(EAR, true));
+    stage.sounds(100);
+    assert_eq!(stage.running(), [TEN]);
+
+    let (mut stage, mut triggers) = ear(1, 1, BarDrives::Function(None));
+    triggers.bars.get_mut(&1).unwrap().drives = BarDrives::Widget(Some(OTHER));
+    let slider = level_slider(None, &[(PAR, 1)]);
+    stage.edit(vec![Command::PutWidget(OTHER, slider), put_ear(&triggers)]);
+    stage.operate(DeskAction::Enable(EAR, true));
+    stage.sounds(20);
+    assert_eq!(stage.play(1, 1), [51]);
+}
+
+fn trigger_thresholds() {
+    let (mut stage, _) = ear(1, 1, BarDrives::Function(Some(TEN)));
+    stage.operate(DeskAction::Enable(EAR, true));
+    for (percent, runs) in [(39, false), (40, true), (20, true), (19, false), (39, false)] {
+        stage.sounds(percent);
+        assert_eq!(!stage.running().is_empty(), runs, "{percent}%");
+    }
+}
+
+fn trigger_divisor() {
+    const LIST: FunctionId = FunctionId(11);
+    let (mut stage, mut triggers) = ear(1, 2, BarDrives::Function(None));
+    triggers.bars.get_mut(&1).unwrap().drives = BarDrives::Widget(Some(OTHER));
+    let list =
+        widget(None, WidgetKind::CueList(CueList { function: Some(LIST), ..CueList::default() }));
+    let steps = timed(0, 0, FOREVER, chaser(&[TEN, TWENTY], RunOrder::Loop, false));
+    stage.edit(vec![
+        Command::PutFunction(LIST, steps),
+        Command::PutWidget(OTHER, list),
+        put_ear(&triggers),
+    ]);
+    stage.operate(DeskAction::Enable(EAR, true));
+    let mut cues = Vec::new();
+    for _ in 0..4 {
+        stage.sounds(100);
+        stage.sounds(0);
+        stage.play(0, 1);
+        let mut running = stage.running();
+        running.retain(|id| *id != LIST);
+        cues.extend(running);
+    }
+    assert_eq!(cues, [TEN, TEN, TWENTY, TWENTY]);
 }

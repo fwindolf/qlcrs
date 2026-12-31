@@ -32,7 +32,8 @@ function also keeps its level, which QLC+ sets to full for the test.
 
 Shows, which are `Timeline` in the code, play from the beginning, and with 5.4.0 also from the start of some items.
 Sound is not compared. The reference program ignores the end of a sound, because
-4.14.3 crashes there without the file. `qlcrs-audio` plays sounds, and differs from QLC+ on purpose:
+4.14.3 crashes there without the file. How loud each frequency of the sound input is was recorded once from the
+`AudioCapture` of both versions, for the tests in `crates/audio/src/spectrum.rs`. `qlcrs-audio` plays sounds, and differs from QLC+ on purpose:
 
 - A show follows the sound that plays in it, so that the lights stay with the music when the sound card has another
   idea of a second. It runs at half to double speed until both are at the same place. In QLC+, both go their own way.
@@ -169,7 +170,8 @@ controllers. The DMX values and the lights that controllers get have to be the s
 prints the fewest steps that still make a difference, for single projects.
 
 Frames, buttons, sliders, speed dials, cue lists, XY pads and labels are compared. The reference program deletes other
-widgets, because QLCrs does not have them yet or, for clocks, because QLC+ counts real seconds there, and starts no function with the show. Buttons that
+widgets, because QLCrs does not have them yet or, for clocks and audio triggers, because QLC+ counts real seconds and
+listens to a microphone there, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
 because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
 fader are not compared either, because QLC+ sends them from timers. Neither are the lights of a cue
@@ -218,6 +220,11 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | An encoder that repeats its value gets stuck near it, and ignores where the mouse has moved its slider. QLC+ 5 corrects this. | Like in QLC+ 5. |
 | Opening the page of a frame that is open already rounds where the sliders with relative controls are. | Nothing happens. |
 | The page buttons of a frame that is off keep the light of the page before. | They show the page. |
+| Audio triggers round what they hear to their height in pixels. | They have 256 steps. |
+| Audio triggers count from 0 again above the loudest value. | They stay at 255. |
+| Audio triggers go on in a frame that is off. | They stop, like in QLC+ 5. |
+| All audio triggers share one volume of the input, which the last one sets. | Each has its own. |
+| A submaster dims the input of audio triggers, and their channels once more. | It only dims the input. |
 | After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
 
 Clocks also do what QLC+ 5 adds: planned functions can have days, an end and repeats, a countdown can start functions,
@@ -228,9 +235,14 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
 | A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
 | A key that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
+| The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
+| A bar of audio triggers can move a slider beyond its limits. | The limits count, like in QLC+ 4. |
+| A control that turns audio triggers on only does so while it is held. | Every press changes it. |
+| Bars of audio triggers that were set up in version 4 react differently, because the bars show decibels. | Audio triggers of version 4 files measure like version 4. |
 | A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
 
-QLC+ 4 drops what it does not know of a clock when it saves a show.
+QLC+ 4 drops what it does not know of a clock or of audio triggers when it saves a show, such as the control for their
+volume. When the sound input is lost, the bars of audio triggers stay where they are, like in QLC+.
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 

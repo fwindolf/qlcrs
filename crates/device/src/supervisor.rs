@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{KnownDevice, Node, Patch, Role, SoundId};
+use qlcrs_core::{KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId};
 
 use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
 
@@ -60,13 +60,16 @@ pub enum Event {
         sound: SoundId,
         state: SoundState,
     },
+    Heard(Vec<(ListenerId, Levels)>),
+    /// See [`Reply::InputProblem`].
+    InputProblem(Option<String>),
 }
 
 /// An adapter program that is kept running.
 ///
 /// No method waits for the program. What the program has to know after a restart is kept here:
 /// the open lines with the last frame, the lights, the device, the names and the inputs of each, and the
-/// sounds with their positions.
+/// sounds with their positions, and who listens.
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<Shared>,
@@ -111,6 +114,8 @@ struct State {
     to_adjust: BTreeSet<SoundId>,
     /// With the time to fade out.
     to_end: BTreeMap<SoundId, u32>,
+    listeners: Vec<(ListenerId, Listener)>,
+    to_listen: bool,
     ping: Option<u64>,
     /// Ends the thread that writes to the program.
     ended: bool,
@@ -244,6 +249,16 @@ impl Adapter {
         }
     }
 
+    /// Who listens to the sound input from now on.
+    pub fn listen(&self, listeners: Vec<(ListenerId, Listener)>) {
+        let mut state = self.shared.lock();
+        if state.listeners != listeners {
+            state.listeners = listeners;
+            state.to_listen = true;
+            self.shared.changed.notify_all();
+        }
+    }
+
     pub fn restart(&self) {
         // The supervisor only ends when this is dropped.
         let _ = self.signals.send(Signal::Restart);
@@ -279,6 +294,7 @@ impl State {
         self.to_play = self.sounds.keys().copied().collect();
         self.to_adjust.clear();
         self.to_end.clear();
+        self.to_listen = !self.listeners.is_empty();
         self.ping = None;
         self.ended = false;
     }
@@ -325,6 +341,9 @@ impl State {
         for id in std::mem::take(&mut self.to_adjust) {
             let SoundSettings { volume, is_paused, .. } = self.sounds[&id].settings;
             requests.push(Request::Adjust { sound: id, volume, is_paused });
+        }
+        if std::mem::take(&mut self.to_listen) {
+            requests.push(Request::Listen(self.listeners.clone()));
         }
         requests.extend(self.ping.take().map(|number| Request::Ping { number }));
         requests
@@ -492,6 +511,10 @@ impl<R: Fn(Event)> Supervisor<R> {
                     if self.is_known(sound, &state) {
                         (self.report)(Event::Sound { sound, state });
                     }
+                }
+                Ok(Signal::Reply(Reply::Heard(levels))) => (self.report)(Event::Heard(levels)),
+                Ok(Signal::Reply(Reply::InputProblem(problem))) => {
+                    (self.report)(Event::InputProblem(problem));
                 }
                 // The reason follows from how the program ended.
                 Ok(Signal::Closed) => return Outcome::Failed(String::new()),

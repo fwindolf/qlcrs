@@ -3,11 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use qlcrs_core::{
-    Blend, ChannelsGroup, ChannelsGroupId, Command, FixtureDef, FixtureGroup, FixtureId, Function,
-    FunctionId, FunctionKind, GenericMode, GroupId, Merge, NewFixtures, Obstacle, Scene, Sequence,
-    SequenceStep, Show, Speed, Tempo, Timing, change_fixture,
-};
+use qlcrs_core::*;
 
 fn dimmers(channels: usize) -> Arc<FixtureDef> {
     let mut def = Arc::new(FixtureDef::generic("Generic", "Generic"));
@@ -108,7 +104,25 @@ fn a_smaller_mode_takes_away_what_has_no_channel_any_more() {
         channels: vec![(id, 3), (other, 3)],
         ..ChannelsGroup::default()
     };
+    let bar = AudioBar {
+        name: String::new(),
+        low: 1,
+        high: 2,
+        divisor: 1,
+        drives: BarDrives::Channels(vec![(id, 0), (id, 3), (other, 3)]),
+    };
+    let triggers = AudioTriggers { bars: [(0, bar)].into(), ..AudioTriggers::default() };
+    let ear = Widget {
+        parent: None,
+        page: 0,
+        layer: 0,
+        caption: String::new(),
+        area: Area::default(),
+        style: Style::default(),
+        kind: WidgetKind::AudioTriggers(triggers),
+    };
     show.apply(&[
+        Command::PutWidget(WidgetId(1), ear),
         Command::PutFixture(id, before.clone()),
         Command::PutFunction(FunctionId(1), look(scene)),
         Command::PutFunction(FunctionId(2), look(FunctionKind::Sequence(sequence))),
@@ -132,4 +146,8 @@ fn a_smaller_mode_takes_away_what_has_no_channel_any_more() {
     };
     assert_eq!(sequence.steps[0].values, *values);
     assert_eq!(show.channels_groups[0].1.channels, [(other, 3)]);
+    let WidgetKind::AudioTriggers(triggers) = &show.console[&WidgetId(1)].kind else {
+        panic!("they stay audio triggers");
+    };
+    assert_eq!(triggers.bars[&0].drives, BarDrives::Channels(vec![(id, 0), (other, 3)]));
 }

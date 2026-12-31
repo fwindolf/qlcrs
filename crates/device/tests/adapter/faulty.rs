@@ -4,7 +4,7 @@ use std::process::exit;
 use std::thread::sleep;
 use std::time::Duration;
 
-use qlcrs_core::DeviceRef;
+use qlcrs_core::{DeviceRef, Levels, Listener};
 use qlcrs_device::{Driver, LineState, Replies, Reply, Request, SoundState, serve};
 
 struct Faulty;
@@ -43,6 +43,12 @@ impl Driver for Faulty {
             Request::Adjust { volume: 0.0, .. } => exit(2),
             Request::Adjust { sound, .. } => {
                 replies.send(Reply::Sound { sound, state: SoundState::Ended });
+            }
+            Request::Listen(listeners) => {
+                let levels = |&(id, listener): &(_, Listener)| {
+                    (id, Levels { volume: listener.bands, bands: Vec::new() })
+                };
+                replies.send(Reply::Heard(listeners.iter().map(levels).collect()));
             }
             Request::EndSound { .. } | Request::Close { .. } | Request::Ping { .. } => {}
         }

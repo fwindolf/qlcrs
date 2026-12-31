@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Node, Patch, Role, SoundId};
+use qlcrs_core::{
+    DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId,
+};
 use serde::{Deserialize, Serialize};
 
 /// A connection between the engine and one device, numbered by the engine.
@@ -88,6 +90,8 @@ pub enum Request {
         sound: SoundId,
         fade_out_ms: u32,
     },
+    /// Replaces the ones before. The sound input is only open while there is somebody to listen.
+    Listen(Vec<(ListenerId, Listener)>),
     /// Must be answered, or the engine restarts the adapter.
     Ping {
         number: u64,
@@ -131,6 +135,10 @@ pub enum Reply {
         sound: SoundId,
         state: SoundState,
     },
+    /// How loud it was for each listener, several times in a second.
+    Heard(Vec<(ListenerId, Levels)>),
+    /// Why nobody can listen, or that it works, whenever that changes.
+    InputProblem(Option<String>),
     Pong {
         number: u64,
     },

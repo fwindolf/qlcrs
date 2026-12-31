@@ -184,7 +184,7 @@ pub fn change_fixture(
         }
     }
     for (&widget_id, widget) in &show.console {
-        if !widget.channels().iter().all(stays) {
+        if !widget.channels().all(|channel| stays(&channel)) {
             let mut left = widget.clone();
             left.retain_channels(stays);
             commands.push(Command::PutWidget(widget_id, left));

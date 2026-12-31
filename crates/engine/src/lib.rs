@@ -24,9 +24,9 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, DayTime, DeskAction, DeskLight, FunctionKind, History, InputProtocol,
-    LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo, UNIVERSE_SIZE,
-    UndoError, Values,
+    Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
+    InputProtocol, LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo,
+    UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_qlc::Original;
@@ -248,6 +248,7 @@ impl Engine {
             live: self.live.clone(),
             positions: self.playback.positions(),
             desk: self.playback.desk().clone(),
+            levels: self.playback.levels(),
             devices: self.devices.clone(),
         }
     }
@@ -601,6 +602,10 @@ impl Engine {
         if !desk.is_empty() {
             self.events.push(Event::Desk(desk));
         }
+        let levels = self.playback.take_levels();
+        if !levels.is_empty() {
+            self.events.push(Event::Levels(levels));
+        }
         self.light_up();
         std::mem::take(&mut self.events)
     }
@@ -649,6 +654,12 @@ impl Engine {
             device::Event::Sound { sound, state } => {
                 self.sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
             }
+            device::Event::Heard(all) => {
+                for (listener, levels) in all {
+                    self.playback.hear(listener, levels);
+                }
+            }
+            device::Event::InputProblem(problem) => self.devices.input_problem = problem,
             device::Event::Input { line, channel, value } => {
                 let universe = (line.0 >> 16) as u16;
                 self.events.push(Event::Input { universe, channel, value });
@@ -712,6 +723,13 @@ impl Engine {
             self.original.1.as_deref(),
             &mut self.devices,
         );
+        let listeners = self.playback.listeners();
+        if listeners.is_empty() {
+            self.devices.input_problem = None;
+        }
+        if let Some(adapter) = self.adapters.get(sounds::ADAPTER) {
+            adapter.listen(listeners);
+        }
         if let Some(keeper) = &mut self.keeper {
             keeper.after(elapsed, &self.playback, self.history.show());
         }
@@ -758,9 +776,11 @@ impl Engine {
             }
         }
         self.lines = wanted;
-        let functions = &self.history.show().functions;
+        let show = self.history.show();
+        let is_audio = |function: &Function| matches!(function.kind, FunctionKind::Audio(_));
+        let listens = |widget: &Widget| matches!(widget.kind, WidgetKind::AudioTriggers(_));
         self.has_sounds =
-            functions.values().any(|function| matches!(function.kind, FunctionKind::Audio(_)));
+            show.functions.values().any(is_audio) || show.console.values().any(listens);
         if self.has_sounds {
             self.start_adapter(sounds::ADAPTER);
         }

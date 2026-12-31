@@ -1,12 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Blend, Border, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry,
-    ClockKind, ConsoleSize, Control, CueList, DialFunction, DialPart, DialPreset, FOREVER,
-    Feedback, FixtureId, Frame, Function, FunctionId, FunctionKind, Level, PadAxis, PadHead,
-    PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, Show, SideFader, Signal,
-    SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo,
-    Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, AudioBar, AudioTriggers, BandScale, BarDrives, Blend, Border, Button, ButtonAction,
+    Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
+    DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
+    FunctionKind, Level, MOST_BANDS, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages,
+    PlayButtons, PresetAction, Show, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives,
+    Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget, WidgetId,
+    WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
@@ -87,6 +88,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "CueList" => WidgetKind::CueList(self.read_cue_list(node)),
             "XYPad" => WidgetKind::XyPad(self.read_xy_pad(node)),
             "Clock" => WidgetKind::Clock(self.read_clock(node)),
+            "AudioTriggers" => WidgetKind::AudioTriggers(self.read_audio_triggers(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -291,6 +293,88 @@ impl<F: FnMut(String)> Reader<'_, F> {
             entries,
             play: child(node, "PlayPause").map(read_trigger).unwrap_or_default(),
             reset: child(node, "Reset").map(read_trigger).unwrap_or_default(),
+        }
+    }
+
+    fn read_audio_triggers(&mut self, node: Node) -> AudioTriggers {
+        let bands = node.attribute("BarsNumber").map_or(16, number).min(MOST_BANDS.into()) as u8;
+        let mut bars = BTreeMap::new();
+        let mut lost = 0;
+        for bar in elements(node) {
+            let index = bar.attribute("Index").map_or(0, number);
+            // QLC+ 5 counts the volume too.
+            let index = match bar.tag_name().name() {
+                "VolumeBar" => 0,
+                "SpectrumBar" => index.saturating_add(1),
+                "Bar" if index == VOLUME_BAR => 0,
+                "Bar" => index,
+                _ => continue,
+            };
+            let Some(index) = u8::try_from(index).ok().filter(|index| *index <= bands) else {
+                continue;
+            };
+            let id = |name| bar.attribute(name).and_then(|id| id.trim().parse::<u32>().ok());
+            let drives = match bar.attribute("Type").map(str::trim) {
+                Some("1") => {
+                    let channels = child_text(bar, "DMXChannels").unwrap_or_default();
+                    let numbers = Vec::from_iter(channels.split(',').map(|id| id.trim().parse()));
+                    let show = &self.import.show;
+                    let all = numbers.chunks(2).filter(|pair| pair.len() == 2).map(|pair| {
+                        let (fixture, channel) =
+                            (FixtureId(pair[0].clone().ok()?), pair[1].clone().ok()?);
+                        let count = show.channel_count(show.fixtures.get(&fixture)?);
+                        let channel = u16::try_from(channel).ok()?;
+                        (usize::from(channel) < count).then_some((fixture, channel))
+                    });
+                    let all = Vec::from_iter(all);
+                    lost += all.iter().filter(|channel| channel.is_none()).count();
+                    BarDrives::Channels(all.into_iter().flatten().collect())
+                }
+                Some("2") => {
+                    let function = bar.attribute("FunctionID");
+                    BarDrives::Function(function.and_then(|id| self.function(node, id)))
+                }
+                Some("3") => {
+                    let is_there = |id: &u32| self.ids.contains(id);
+                    BarDrives::Widget(id("WidgetID").filter(is_there).map(WidgetId))
+                }
+                _ => continue,
+            };
+            let part = |name| bar.attribute(name).map_or(0, number);
+            bars.insert(
+                index,
+                AudioBar {
+                    name: bar.attribute("Name").unwrap_or_default().into(),
+                    low: part("MinThreshold").min(255) as u8,
+                    high: part("MaxThreshold").min(255) as u8,
+                    divisor: part("Divisor").clamp(1, u16::MAX.into()) as u16,
+                    drives,
+                },
+            );
+        }
+        if lost > 0 {
+            let widget = name_of(node);
+            self.import.skipped.push(Skipped::WidgetChannels { widget, count: lost });
+        }
+        let scale = match node.attribute("Scale") {
+            Some("Linear") => BandScale::Linear,
+            Some("Decibels") => BandScale::Decibels,
+            _ if self.is_qlc5 => BandScale::Decibels,
+            _ => BandScale::Linear,
+        };
+        let is_numbered = elements(node)
+            .any(|node| node.tag_name().name() == "Input" && node.attribute("ID").is_some());
+        let (own, toggle) = (read_trigger(node), read_part(node, 0));
+        AudioTriggers {
+            bands,
+            scale,
+            toggle: if is_numbered {
+                Trigger { key: toggle.key.or(own.key), ..toggle }
+            } else {
+                own
+            },
+            volume: child(node, "Volume").map_or_else(|| read_part(node, 1), read_trigger),
+            bars,
         }
     }
 
@@ -552,6 +636,9 @@ impl<F: FnMut(String)> Reader<'_, F> {
 /// In thousandths, as QLC+ rounds them.
 pub(crate) const DIAL_FACTORS: [u32; 11] =
     [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
+
+/// The number of the volume bar of audio triggers.
+pub(crate) const VOLUME_BAR: u32 = 1000;
 
 /// Among the days of a planned function of a clock.
 pub(crate) const REPEATS: u32 = 0x80;

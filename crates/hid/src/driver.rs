@@ -65,6 +65,7 @@ impl Driver for Hid {
             | Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::Listen(_)
             | Request::Ping { .. } => {}
         }
     }

@@ -193,6 +193,9 @@ impl Console {
             WidgetKind::SpeedDial(_) => self.not_yet(id, widget, QlcIcon::Speed, around, cx),
             WidgetKind::CueList(_) => self.not_yet(id, widget, QlcIcon::CueList, around, cx),
             WidgetKind::XyPad(_) => self.not_yet(id, widget, QlcIcon::XyPad, around, cx),
+            WidgetKind::AudioTriggers(_) => {
+                self.not_yet(id, widget, QlcIcon::AudioInput, around, cx)
+            }
             WidgetKind::Clock(_) => self.not_yet(id, widget, QlcIcon::Clock, around, cx),
         }
     }

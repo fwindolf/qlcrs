@@ -67,6 +67,7 @@ icons! {
     CueList = "cuelist",
     XyPad = "xypad",
     Clock = "clock",
+    AudioInput = "audioinput",
     Flash = "flash",
     Fade = "fade",
     Group = "group",
