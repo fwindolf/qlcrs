@@ -11,8 +11,17 @@ publish.workspace = true
 name = "stories"
 harness = false
 
+# Only for the tests.
+[[bin]]
+name = "sounds"
+path = "tests/adapter/sounds.rs"
+test = false
+
 [lints]
 workspace = true
+
+[dependencies]
+qlcrs-device.workspace = true
 
 [dev-dependencies]
 gpui-kit = { version = "1.2", features = ["test-support"] }

@@ -13,6 +13,7 @@ pub fn tests() -> Vec<Test> {
         show_item_times,
         show_grid_division,
         show_play,
+        show_pause,
         show_move_cursor,
         show_mute_track,
         show_from_console,
@@ -108,6 +109,17 @@ fn show_play() {
     stage.put(show(ten_and_twenty()));
     assert_eq!(from_the_beginning(&mut stage), [0, 10, 0, 20, 0]);
     assert_eq!(stage.running(), [], "it ends after the last item");
+}
+
+fn show_pause() {
+    let mut stage = Stage::new();
+    stage.put(show(ten_and_twenty()));
+    stage.start(IT);
+    assert_eq!(stage.play(0, 2), [0, 10]);
+    stage.engine.act(LiveAction::Pause(IT, true));
+    assert_eq!(stage.play(0, 5), [10; 5]);
+    stage.engine.act(LiveAction::Pause(IT, false));
+    assert_eq!(stage.play(0, 3), [0, 20, 0]);
 }
 
 fn show_move_cursor() {

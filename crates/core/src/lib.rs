@@ -19,6 +19,7 @@ mod playback;
 mod profile;
 mod runner;
 mod show;
+mod sound;
 mod stage;
 mod timeline;
 
@@ -46,12 +47,15 @@ pub use matrix::{
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use patch::{DeviceRef, Patch, Universe};
-pub use playback::{LiveAction, LiveState, Plan, Playback, RestoredPlayback, SavedPlayback};
+pub use playback::{
+    LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
+};
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
     UNIVERSE_SIZE, Values,
 };
+pub use sound::{Sound, SoundId, SoundInfo};
 pub use stage::{Place, StagePlan, StageView};
 pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};

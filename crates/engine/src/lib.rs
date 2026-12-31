@@ -5,6 +5,7 @@ mod keeper;
 mod project;
 mod save;
 mod server;
+mod sounds;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,8 +19,8 @@ use qlcrs_api::{
     RevisionInfo, Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, DeskAction, DeskLight, History, LiveAction, LiveState, Plan, Playback,
-    Revision, Show, UNIVERSE_SIZE, Values,
+    Command, CommandError, DeskAction, DeskLight, FunctionKind, History, LiveAction, LiveState,
+    Plan, Playback, Revision, Show, SoundInfo, UNIVERSE_SIZE, Values,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_qlc::Original;
@@ -34,9 +35,11 @@ pub use project::open_project;
 use save::Files;
 pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
+use sounds::Sounds;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 2] = [("ArtNet", "qlcrs-artnet"), ("MIDI", "qlcrs-midi")];
+const ADAPTERS: [(&str, &str); 3] =
+    [("ArtNet", "qlcrs-artnet"), ("MIDI", "qlcrs-midi"), (sounds::ADAPTER, "qlcrs-audio")];
 
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
@@ -71,6 +74,8 @@ pub struct Engine {
     number: u64,
     /// The state that clients know.
     live: LiveState,
+    told_devices: Devices,
+    sounds: Sounds,
     /// What clients do not know yet.
     events: Vec<Event>,
 }
@@ -163,6 +168,8 @@ impl Engine {
             keeper: None,
             number: 0,
             live: LiveState::default(),
+            told_devices: Devices::default(),
+            sounds: Sounds::default(),
             events: Vec::new(),
         };
         engine.show_changed(false);
@@ -197,6 +204,7 @@ impl Engine {
             history: self.history_state(),
             recovery: self.recovery.clone(),
             live: self.live.clone(),
+            positions: self.playback.positions(),
             desk: self.playback.desk().clone(),
             devices: self.devices.clone(),
         }
@@ -235,6 +243,8 @@ impl Engine {
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
         self.playback = playback;
+        self.sounds.end_all(self.adapters.get(sounds::ADAPTER));
+        self.devices.sound_problems.clear();
         self.show_changed(false);
         // The snapshot is newer than all of them.
         self.events.clear();
@@ -436,17 +446,20 @@ impl Engine {
 
     /// What happened since the last call.
     pub fn events(&mut self) -> Vec<Event> {
-        let before = self.devices.clone();
         while let Ok((adapter, at, report)) = self.reports.try_recv() {
             self.take_report(adapter, at, report);
         }
-        if self.devices != before {
+        if self.devices != self.told_devices {
+            self.told_devices.clone_from(&self.devices);
             self.events.push(Event::Devices(self.devices.clone()));
         }
         let live = self.playback.state();
         if live != self.live {
             self.live = live.clone();
             self.events.push(Event::Live(live));
+        }
+        if let Some(positions) = self.sounds.new_positions(&self.playback) {
+            self.events.push(Event::Positions(positions));
         }
         let desk = self.playback.take_desk_changes();
         if !desk.is_empty() {
@@ -482,6 +495,9 @@ impl Engine {
                     };
                 }
             }
+            device::Event::Sound { sound, state } => {
+                self.sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
+            }
             device::Event::Input { line, channel, value } => {
                 let universe = (line.0 >> 16) as u16;
                 self.events.push(Event::Input { universe, channel, value });
@@ -493,6 +509,20 @@ impl Engine {
     /// The DMX values of all universes after the last tick.
     pub fn frames(&self) -> &[[u8; UNIVERSE_SIZE]] {
         self.playback.output()
+    }
+
+    /// Looks at an audio file. It can take long, so it is for another thread.
+    pub(crate) fn sound_info(
+        &self,
+        file: PathBuf,
+    ) -> impl FnOnce() -> Result<SoundInfo, String> + use<> {
+        let program = (self.find_adapter)(sounds::ADAPTER);
+        move || {
+            if !file.is_absolute() {
+                return Err(format!("{} does not say in which folder it is", file.display()));
+            }
+            sounds::info(&program.ok_or("The program that plays sounds is missing.")?, &file)
+        }
     }
 
     /// Restarts one adapter. Everything else goes on.
@@ -514,6 +544,13 @@ impl Engine {
             let used = self.plan.used_channels(*universe) as u16;
             adapter.send(line, Frame { values, used });
         }
+        self.sounds.play(
+            elapsed,
+            &self.playback,
+            self.adapters.get(sounds::ADAPTER),
+            self.original.1.as_deref(),
+            &mut self.devices,
+        );
         if let Some(keeper) = &mut self.keeper {
             keeper.after(elapsed, &self.playback, self.history.show());
         }
@@ -533,7 +570,6 @@ impl Engine {
     }
 
     fn show_changed(&mut self, blind: bool) {
-        let devices = self.devices.clone();
         self.plan = Arc::new(Plan::new(self.history.show()));
         match blind {
             true => self.playback.set_plan_blind(self.plan.clone()),
@@ -561,8 +597,19 @@ impl Engine {
             }
         }
         self.lines = wanted;
+        let functions = &self.history.show().functions;
+        let has_sounds =
+            functions.values().any(|function| matches!(function.kind, FunctionKind::Audio(_)));
+        if has_sounds {
+            self.start_adapter(sounds::ADAPTER);
+        }
+        let functions = &self.history.show().functions;
+        self.devices.sound_problems.retain(|id, _| functions.contains_key(id));
         let lines = &self.lines;
-        let unused = |name: &String| !lines.values().any(|line| line.patch.adapter == *name);
+        let unused = |name: &String| {
+            let is_for_sounds = has_sounds && name == sounds::ADAPTER;
+            !is_for_sounds && !lines.values().any(|line| line.patch.adapter == *name)
+        };
         for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
             // Waits for the program to end, and the show must not.
             thread::spawn(move || drop(adapter));
@@ -577,9 +624,6 @@ impl Engine {
         let connections = self.lines.keys().map(|&line| connection_of(line));
         self.devices.connections =
             connections.map(|connection| (connection, state(connection))).collect();
-        if self.devices != devices {
-            self.events.push(Event::Devices(self.devices.clone()));
-        }
     }
 
     fn start_adapter(&mut self, name: &str) {

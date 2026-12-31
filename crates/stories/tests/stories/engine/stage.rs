@@ -32,7 +32,12 @@ pub struct Stage {
 
 impl Stage {
     pub fn new() -> Self {
-        let mut stage = Self { engine: Engine::new(Show::default(), |_| None) };
+        Self::with(Engine::new(Show::default(), |_| None))
+    }
+
+    /// An engine with the devices that a story needs.
+    pub fn with(engine: Engine) -> Self {
+        let mut stage = Self { engine };
         let group = FixtureGroup {
             name: "Pars".into(),
             width: 2,

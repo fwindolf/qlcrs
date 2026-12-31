@@ -1,4 +1,6 @@
-use qlcrs_core::{DeviceRef, Patch};
+use std::path::PathBuf;
+
+use qlcrs_core::{DeviceRef, Patch, SoundId};
 use serde::{Deserialize, Serialize};
 
 /// A connection between the engine and one device, numbered by the engine.
@@ -32,8 +34,26 @@ pub struct Light {
     pub variant: u8,
 }
 
+/// A file to play.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SoundSettings {
+    pub file: PathBuf,
+    /// The default one is used if this is empty or not there.
+    pub device: String,
+    pub loops: bool,
+    /// Where to begin, since the start of the file and with every repetition.
+    pub position_ms: u32,
+    /// From 0 to 1.
+    pub volume: f64,
+    /// Counts from position 0, so a sound that begins later does not fade in again.
+    pub fade_in_ms: u32,
+    /// Ends with the file.
+    pub fade_out_ms: u32,
+    pub is_paused: bool,
+}
+
 /// From the engine to an adapter.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     /// Also replaces the line if it is open already.
     Open {
@@ -59,6 +79,20 @@ pub enum Request {
         channel: u32,
         light: Light,
     },
+    /// Every sound has a number that no other one had before.
+    Play {
+        sound: SoundId,
+        settings: SoundSettings,
+    },
+    Adjust {
+        sound: SoundId,
+        volume: f64,
+        is_paused: bool,
+    },
+    EndSound {
+        sound: SoundId,
+        fade_out_ms: u32,
+    },
     /// Must be answered, or the engine restarts the adapter.
     Ping {
         number: u64,
@@ -83,9 +117,26 @@ pub enum Reply {
         channel: u32,
         value: u8,
     },
+    Sound {
+        sound: SoundId,
+        state: SoundState,
+    },
     Pong {
         number: u64,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SoundState {
+    /// How much was played, several times in a second. It is missing while the sound
+    /// stands still.
+    At(u32),
+    /// The file is over. It does not come after [`Request::EndSound`].
+    Ended,
+    /// It cannot be played, and nobody hears it.
+    Failed(String),
+    /// What is wrong while it goes on, such as a missing device, or nothing any more.
+    Problem(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

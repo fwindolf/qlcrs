@@ -12,8 +12,8 @@ use crate::runner::{Runner, StepRequest};
 use crate::{
     Beats, Blend, ChannelGroup, Colour, Drives, Efx, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels, PresetAction,
-    Scene, ScriptEngine, Show, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind,
-    gradient,
+    Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId,
+    WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -486,6 +486,8 @@ pub enum LiveAction {
     /// Starts a function as if it had started this many milliseconds ago, also when it runs.
     StartFrom(FunctionId, u32),
     Stop(FunctionId),
+    /// Holds a running function and everything that it runs, with its light, or lets it go on.
+    Pause(FunctionId, bool),
     /// From 0 to 1, until the function ends. It can be set before the function starts. A function
     /// that starts others passes its level on to them.
     Level(FunctionId, f64),
@@ -509,6 +511,14 @@ pub struct LiveState {
     pub blackout: bool,
     /// The show is operated and not designed.
     pub operating: bool,
+}
+
+/// Where a timeline or a sound is that runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub function: FunctionId,
+    pub position_ms: u32,
+    pub is_paused: bool,
 }
 
 impl Default for LiveState {
@@ -1199,8 +1209,38 @@ impl Playback {
     }
 
     /// How far a timeline has come.
-    pub fn timeline_ms(&self, function: FunctionId) -> Option<u32> {
-        self.runner.timeline_ms(function)
+    pub fn position_ms(&self, function: FunctionId) -> Option<u32> {
+        self.runner.position_ms(function)
+    }
+
+    /// Where all timelines and sounds are that run.
+    pub fn positions(&self) -> Vec<Position> {
+        let position = |function| {
+            let position_ms = self.runner.position_ms(function)?;
+            Some(Position { function, position_ms, is_paused: self.runner.is_paused(function) })
+        };
+        self.runner.active().into_iter().filter_map(position).collect()
+    }
+
+    /// What should be audible after the last tick.
+    pub fn sounds(&self) -> Vec<Sound> {
+        self.runner.sounds(&self.plan.functions)
+    }
+
+    /// Sounds that ended with the last tick, and how many milliseconds each takes to fade out. One
+    /// that disappears without being here ends at once.
+    pub fn ended_sounds(&self) -> &[(SoundId, u32)] {
+        self.runner.ended_sounds()
+    }
+
+    /// Tells how much of a sound is heard by now. Timelines follow it.
+    pub fn report_sound(&mut self, id: SoundId, position_ms: u32) {
+        self.runner.report_sound(id, position_ms);
+    }
+
+    /// The end of the file.
+    pub fn end_sound(&mut self, id: SoundId) {
+        self.runner.end_sound(id);
     }
 
     pub(crate) fn is_paused(&self, function: FunctionId) -> bool {
@@ -1417,6 +1457,7 @@ impl Playback {
                 }
             }
             LiveAction::Stop(id) => self.runner.stop(id),
+            LiveAction::Pause(id, on) => self.pause(id, on),
             LiveAction::Level(id, level) => {
                 if self.plan.functions.contains_key(&id) {
                     self.runner.set_level(&self.plan.functions, id, level.clamp(0.0, 1.0));

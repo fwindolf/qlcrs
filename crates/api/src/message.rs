@@ -2,11 +2,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show, Values};
+use qlcrs_core::{
+    Command, DeskAction, DeskState, FunctionId, LiveAction, LiveState, Position, Show, SoundInfo,
+    Values,
+};
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -47,6 +50,8 @@ pub enum Request {
     Preview(Option<Values>),
     /// The edits that can be undone, oldest first.
     Revisions,
+    /// What an audio file is, or why it cannot be played. The full path is needed.
+    SoundInfo(PathBuf),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
@@ -80,6 +85,7 @@ pub enum Answer {
         changed: Vec<String>,
     },
     Revisions(Vec<RevisionInfo>),
+    SoundInfo(SoundInfo),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +106,9 @@ pub enum Event {
     Changed(Change),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
+    /// Where all timelines and sounds are that run: when one of them starts, pauses or ends, and
+    /// several times in a second while they play.
+    Positions(Vec<Position>),
     /// The widgets of the console that show something else now.
     Desk(DeskState),
     Devices(Devices),
@@ -136,6 +145,7 @@ pub struct Snapshot {
     /// Until the show is edited or saved.
     pub recovery: Recovery,
     pub live: LiveState,
+    pub positions: Vec<Position>,
     pub desk: DeskState,
     pub devices: Devices,
 }
@@ -160,6 +170,8 @@ pub struct Devices {
     /// By the kind of device, as QLC+ names it.
     pub adapters: BTreeMap<String, AdapterState>,
     pub connections: Vec<(Connection, ConnectionState)>,
+    /// Why audio functions are silent or play on another device, until they start again.
+    pub sound_problems: BTreeMap<FunctionId, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

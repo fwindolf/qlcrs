@@ -1,0 +1,79 @@
+use serde::{Deserialize, Serialize};
+
+use crate::FunctionId;
+
+/// Without a report for this long, nobody plays the sound, and only the time counts.
+const HEARD_WITHIN_MS: u32 = 1000;
+
+/// One run of an audio function. The next run has another number, because the one before can still
+/// fade out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SoundId(pub u64);
+
+/// What should be audible now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    pub id: SoundId,
+    pub function: FunctionId,
+    pub file: String,
+    /// Empty for the default one.
+    pub device: String,
+    pub loops: bool,
+    /// Since the beginning of the file, with every repetition, when the last tick began. So a new sound
+    /// starts with the very first sample.
+    pub position_ms: u32,
+    /// From 0 to 1.
+    pub volume: f64,
+    /// It counts from the start of the function.
+    pub fade_in_ms: u32,
+    /// Before the end of the file.
+    pub fade_out_ms: u32,
+    pub is_paused: bool,
+}
+
+/// What a file is that can be played.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundInfo {
+    pub duration_ms: u32,
+    pub channels: u16,
+    pub sample_rate: u32,
+}
+
+/// Where an audio function is.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct AudioRun {
+    pub id: SoundId,
+    pub position_ms: u32,
+    /// Before the last tick.
+    pub before_ms: u32,
+    /// The timeline that started it, and the start of the item. That timeline follows it.
+    pub leads: Option<(FunctionId, u32)>,
+    since_report_ms: u32,
+}
+
+impl AudioRun {
+    pub fn new(id: SoundId, start_ms: u32, leads: Option<(FunctionId, u32)>) -> Self {
+        Self {
+            id,
+            position_ms: start_ms,
+            before_ms: start_ms,
+            leads,
+            since_report_ms: HEARD_WITHIN_MS,
+        }
+    }
+
+    pub fn advance(&mut self, elapsed_ms: u32) {
+        self.before_ms = self.position_ms;
+        self.position_ms = self.position_ms.saturating_add(elapsed_ms);
+        self.since_report_ms = self.since_report_ms.saturating_add(elapsed_ms);
+    }
+
+    pub fn report(&mut self, position_ms: u32) {
+        self.position_ms = position_ms;
+        self.since_report_ms = 0;
+    }
+
+    pub fn is_heard(&self) -> bool {
+        self.since_report_ms < HEARD_WITHIN_MS
+    }
+}

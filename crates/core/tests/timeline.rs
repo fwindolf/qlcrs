@@ -77,7 +77,7 @@ fn functions_start_and_end_at_their_times() {
     let mut rig = Rig::new(timeline([vec![item(A, 100, 200)], vec![item(B, 200, 200)]]));
     rig.playback.act(Start(TIMELINE));
     assert_eq!(rig.play(5), [(0, 0), (100, 0), (100, 200), (0, 200), (0, 0)]);
-    assert_eq!(rig.playback.timeline_ms(TIMELINE), None);
+    assert_eq!(rig.playback.position_ms(TIMELINE), None);
     assert!(rig.playback.state().active.is_empty());
 }
 
@@ -156,7 +156,7 @@ fn a_running_timeline_goes_to_another_position() {
     rig.playback.act(StartFrom(TIMELINE, 600));
     // What ran before ends with the next tick.
     assert_eq!(rig.play(2), [(50, 100), (0, 100)]);
-    assert_eq!(rig.playback.timeline_ms(TIMELINE), Some(800));
+    assert_eq!(rig.playback.position_ms(TIMELINE), Some(800));
     rig.playback.act(StartFrom(TIMELINE, 0));
     assert_eq!(rig.play(2), [(50, 100), (50, 0)]);
 }
@@ -395,5 +395,169 @@ fn deep_nesting_does_no_harm() {
     rig.playback.set_plan(Arc::new(Plan::new(&show)));
     rig.playback.act(Start(id(19_999)));
     rig.play(2);
-    assert_eq!(rig.playback.timeline_ms(id(19_999)), Some(200));
+    assert_eq!(rig.playback.position_ms(id(19_999)), Some(200));
+}
+
+const SONG: FunctionId = FunctionId(7);
+
+fn sound(loops: bool) -> Function {
+    let audio = Audio { file: "song.ogg".into(), device: String::new(), volume: 50, loops };
+    let speed = Speed { fade_in: 10, fade_out: 700, duration: 1000 };
+    Function { speed, ..function(FunctionKind::Audio(audio)) }
+}
+
+/// Plays the sound in [`SONG`] from 200 ms on.
+fn with_sound() -> Rig {
+    let mut rig = Rig::new(Timeline::default());
+    let items = timeline([vec![item(SONG, 200, 1000)], vec![item(B, 700, 100)]]);
+    rig.edit(vec![Command::PutFunction(SONG, sound(false)), put(items)]);
+    rig
+}
+
+#[test]
+fn tells_which_sounds_play() {
+    let mut rig = with_sound();
+    rig.playback.act(Level(TIMELINE, 0.5));
+    rig.playback.act(Start(TIMELINE));
+    rig.play(2);
+    assert_eq!(rig.playback.sounds(), []);
+    rig.play(1);
+    let id = rig.playback.sounds()[0].id;
+    let expected = Sound {
+        id,
+        function: SONG,
+        file: "song.ogg".into(),
+        device: String::new(),
+        loops: false,
+        position_ms: 0,
+        volume: 0.25,
+        fade_in_ms: 10,
+        fade_out_ms: 700,
+        is_paused: false,
+    };
+    assert_eq!(rig.playback.sounds(), std::slice::from_ref(&expected));
+
+    rig.playback.act(Pause(TIMELINE, true));
+    rig.play(3);
+    assert_eq!(rig.playback.sounds(), [Sound { is_paused: true, ..expected.clone() }]);
+    assert_eq!(
+        rig.playback.positions()[0],
+        Position { function: TIMELINE, position_ms: 300, is_paused: true }
+    );
+    rig.playback.act(Pause(TIMELINE, false));
+    rig.play(1);
+    assert_eq!(rig.playback.sounds(), [Sound { position_ms: 100, ..expected }]);
+
+    // Again from the start of the item, while the sound from before fades out.
+    rig.playback.act(StartFrom(TIMELINE, 200));
+    rig.play(1);
+    assert_ne!(rig.playback.sounds()[0].id, id);
+    assert_eq!(rig.playback.ended_sounds(), [(id, 700)]);
+    rig.playback.act(Stop(TIMELINE));
+    rig.play(1);
+    assert_eq!(rig.playback.sounds(), []);
+}
+
+#[test]
+fn a_timeline_follows_its_sound() {
+    // The sound comes 100 ms late, or it is 150 ms ahead.
+    for (offset, scene_comes) in [(-100_i32, 5), (150, 3)] {
+        let mut rig = with_sound();
+        rig.playback.act(Start(TIMELINE));
+        rig.play(3);
+        let id = rig.playback.sounds()[0].id;
+        let mut heard = 100 + offset;
+        let came = (0..12).find(|_| {
+            rig.playback.report_sound(id, heard as u32);
+            heard += 100;
+            rig.play(1)[0].1 > 0
+        });
+        assert_eq!(came, Some(scene_comes), "{offset} ms");
+        let timeline = rig.playback.position_ms(TIMELINE).unwrap();
+        assert_eq!(timeline as i32, 200 + heard, "{offset} ms");
+    }
+}
+
+#[test]
+fn a_timeline_only_follows_what_it_started() {
+    // Somebody else started the sound, and it is far ahead.
+    let mut rig = with_sound();
+    rig.playback.act(Start(SONG));
+    rig.play(1);
+    let id = rig.playback.sounds()[0].id;
+    rig.playback.act(Start(TIMELINE));
+    for heard in (600..1200).step_by(100) {
+        rig.playback.report_sound(id, heard);
+        rig.play(1);
+    }
+    assert_eq!(rig.playback.position_ms(TIMELINE), Some(600));
+
+    // Its own sound is held.
+    let mut rig = with_sound();
+    rig.playback.act(Start(TIMELINE));
+    rig.play(3);
+    rig.playback.report_sound(rig.playback.sounds()[0].id, 100);
+    rig.playback.act(Pause(SONG, true));
+    rig.play(5);
+    assert_eq!(rig.playback.position_ms(TIMELINE), Some(800));
+}
+
+#[test]
+fn a_sound_starts_again_although_the_one_before_is_over() {
+    let mut rig = Rig::new(Timeline::default());
+    rig.edit(vec![Command::PutFunction(SONG, sound(false))]);
+    rig.playback.act(Start(SONG));
+    rig.play(1);
+    let id = rig.playback.sounds()[0].id;
+    rig.playback.act(StartFrom(SONG, 300));
+    rig.playback.end_sound(id);
+    rig.play(1);
+    let sound = &rig.playback.sounds()[0];
+    assert_ne!(sound.id, id);
+    assert_eq!(sound.position_ms, 300);
+}
+
+#[test]
+fn a_timeline_goes_on_when_its_sound_is_lost() {
+    let mut rig = with_sound();
+    rig.playback.act(Start(TIMELINE));
+    rig.play(3);
+    let id = rig.playback.sounds()[0].id;
+    rig.playback.report_sound(id, 100);
+    let whole = rig.play(20);
+    assert_eq!(whole[4], (0, 200));
+    assert!(rig.playback.state().active.is_empty(), "it ends");
+}
+
+#[test]
+fn the_end_of_the_file_ends_a_sound() {
+    let mut rig = Rig::new(Timeline::default());
+    rig.edit(vec![Command::PutFunction(SONG, sound(false))]);
+    rig.playback.act(Start(SONG));
+    rig.play(1);
+    let id = rig.playback.sounds()[0].id;
+    // The file is longer than the show knows.
+    for ms in (0..2000).step_by(100) {
+        rig.playback.report_sound(id, ms);
+        rig.play(1);
+    }
+    assert_eq!(rig.playback.state().active, [SONG]);
+    rig.playback.end_sound(SoundId(99));
+    rig.playback.end_sound(id);
+    rig.play(1);
+    assert_eq!(rig.playback.sounds(), []);
+}
+
+#[test]
+fn stopping_everything_fades_sounds_out() {
+    let mut rig = Rig::new(Timeline::default());
+    let mut sound = sound(true);
+    sound.speed.fade_out = 0;
+    rig.edit(vec![Command::PutFunction(SONG, sound)]);
+    rig.playback.act(Start(SONG));
+    rig.play(1);
+    let id = rig.playback.sounds()[0].id;
+    rig.playback.act(StopAll { fade_out: 400 });
+    rig.play(1);
+    assert_eq!(rig.playback.ended_sounds(), [(id, 400)]);
 }

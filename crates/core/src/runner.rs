@@ -6,6 +6,7 @@ use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent};
+use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, PadRange, RunOrder, ScriptEngine,
@@ -41,6 +42,12 @@ pub(crate) struct Runner {
     #[serde(default)]
     tick_ms: u32,
     random: u64,
+    /// How many audio functions have started.
+    #[serde(default)]
+    sounds: u64,
+    /// Sounds that ended in this tick, and how long they fade out.
+    #[serde(skip)]
+    ended_sounds: Vec<(SoundId, u32)>,
     #[serde(skip)]
     changes: Vec<FaderChange>,
     #[serde(skip)]
@@ -129,9 +136,7 @@ enum State {
     Efx(EfxRun),
     Matrix(MatrixRun),
     Timeline(TimelineRun),
-    Audio {
-        elapsed_ms: u32,
-    },
+    Audio(AudioRun),
 }
 
 /// The position in a chaser or sequence.
@@ -387,7 +392,7 @@ impl Runner {
                     self.adjust_level(functions, child, level);
                 }
             }
-            State::Audio { .. } => {}
+            State::Audio(_) => {}
             State::Steps(steps) => {
                 for step in steps.running.clone() {
                     self.dim_step(functions, step, level);
@@ -506,7 +511,7 @@ impl Runner {
         run.paused = on;
         let mut inside = Vec::new();
         match &mut run.state {
-            State::Idle | State::Efx(_) | State::Matrix(_) | State::Audio { .. } => {}
+            State::Idle | State::Efx(_) | State::Matrix(_) | State::Audio(_) => {}
             State::Timeline(run) => inside.extend(run.running()),
             State::Scene => self.changes.push(FaderChange::Pause { function: id, on }),
             State::Collection { active, .. } => inside.extend(active.iter().copied()),
@@ -667,6 +672,7 @@ impl Runner {
     pub fn tick(&mut self, functions: &Functions, elapsed_ms: u32) -> Vec<FaderChange> {
         self.beats.tick(elapsed_ms);
         self.tick_ms = elapsed_ms;
+        self.ended_sounds.clear();
         let mut first = true;
         loop {
             let mut stopped = Vec::new();
@@ -745,7 +751,11 @@ impl Runner {
                 let slots = self.slots(functions, timeline);
                 State::Timeline(TimelineRun::new(start_ms, self.beats.length_ms(), slots))
             }
-            FunctionKind::Audio(_) => State::Audio { elapsed_ms: start_ms },
+            FunctionKind::Audio(_) => {
+                self.sounds += 1;
+                let leads = self.led_by(id);
+                State::Audio(AudioRun::new(SoundId(self.sounds), start_ms, leads))
+            }
         };
         self.events.push(RunEvent::Started(id));
         let run = self.run(id);
@@ -773,6 +783,11 @@ impl Runner {
             return;
         }
         let changes = self.changes.len();
+        let heard_ms = match &self.runs[&id].state {
+            State::Timeline(progress) => self.heard_ms(id, progress),
+            _ => None,
+        };
+        let run = self.runs.get_mut(&id).expect("running");
         match &mut run.state {
             State::Scene => {}
             State::Idle if functions[&id].scene().is_none() => {}
@@ -835,10 +850,9 @@ impl Runner {
                 }
             }
             // It is about to start again, and a request for a step is for that.
-            State::Steps(_) | State::Timeline(_) | State::Audio { .. }
-                if self.queue.contains(&id) => {}
+            State::Steps(_) | State::Timeline(_) | State::Audio(_) if self.queue.contains(&id) => {}
             State::Timeline(progress) => {
-                let (moves, goes_on) = progress.advance(self.beats.is_beat(), elapsed_ms);
+                let (moves, goes_on) = progress.advance(self.beats.is_beat(), elapsed_ms, heard_ms);
                 for function in moves.stop {
                     self.stop_from(function, Source::Function(id), false);
                 }
@@ -852,13 +866,15 @@ impl Runner {
                     self.stop(id);
                 }
             }
-            State::Audio { elapsed_ms: position_ms } => {
-                *position_ms = position_ms.saturating_add(elapsed_ms);
+            State::Audio(progress) => {
+                progress.advance(elapsed_ms);
                 let Function { speed, kind: FunctionKind::Audio(audio), .. } = &functions[&id]
                 else {
                     unreachable!()
                 };
-                if !audio.loops && speed.duration > 0 && *position_ms >= speed.duration {
+                // Otherwise whoever plays it knows better, because the file may have changed.
+                let is_over = progress.position_ms >= speed.duration && !progress.is_heard();
+                if !audio.loops && speed.duration > 0 && is_over {
                     self.stop(id);
                 }
             }
@@ -888,7 +904,12 @@ impl Runner {
         let run = self.run(id);
         let least_fade_out = std::mem::take(&mut run.least_fade_out);
         match std::mem::take(&mut run.state) {
-            State::Idle | State::Audio { .. } => {}
+            State::Idle => {}
+            State::Audio(progress) => {
+                let own = run.overrides.fade_out.unwrap_or(functions[&id].speed.fade_out);
+                let fade_out = if own == 0 { least_fade_out } else { own };
+                self.ended_sounds.push((progress.id, fade_out));
+            }
             State::Timeline(run) => {
                 for function in run.running() {
                     self.stop_from(function, Source::Function(id), false);
@@ -1163,11 +1184,87 @@ impl Runner {
         order
     }
 
-    /// How far a timeline has come.
-    pub fn timeline_ms(&self, id: FunctionId) -> Option<u32> {
+    /// How far a timeline or a sound has come.
+    pub fn position_ms(&self, id: FunctionId) -> Option<u32> {
         match &self.runs.get(&id)?.state {
             State::Timeline(run) => Some(run.now_ms()),
+            State::Audio(run) => Some(run.position_ms),
             _ => None,
+        }
+    }
+
+    /// Where a timeline has to be to fit the sound that it plays, if somebody hears one.
+    fn heard_ms(&self, id: FunctionId, timeline: &TimelineRun) -> Option<u32> {
+        timeline.running_in_time().find_map(|(function, start)| {
+            let run = self.runs.get(&function).filter(|run| !run.paused)?;
+            match &run.state {
+                State::Audio(run) if run.is_heard() && run.leads == Some((id, start)) => {
+                    start.checked_add(run.position_ms)
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// The timeline that starts a function now, and where its item is.
+    fn led_by(&self, id: FunctionId) -> Option<(FunctionId, u32)> {
+        self.runs[&id].sources.iter().find_map(|source| {
+            let Source::Function(timeline) = source else { return None };
+            let State::Timeline(progress) = &self.runs.get(timeline)?.state else { return None };
+            let mut items = progress.running_in_time().filter(|(function, _)| *function == id);
+            items.next_back().map(|(_, start)| (*timeline, start))
+        })
+    }
+
+    pub fn sounds(&self, functions: &Functions) -> Vec<Sound> {
+        let sound = |&id: &FunctionId| {
+            let run = &self.runs[&id];
+            let (State::Audio(progress), Function { speed, kind: FunctionKind::Audio(audio), .. }) =
+                (&run.state, &functions[&id])
+            else {
+                return None;
+            };
+            // Like QLC+, a chaser decides whether a sound fades before its end, but not for how long.
+            let fades = run.overrides.fade_out.unwrap_or(speed.fade_out) > 0;
+            Some(Sound {
+                id: progress.id,
+                function: id,
+                file: audio.file.clone(),
+                device: audio.device.clone(),
+                loops: audio.loops,
+                position_ms: progress.before_ms,
+                volume: f64::from(audio.volume) / 100.0 * self.level(id),
+                fade_in_ms: run.overrides.fade_in.unwrap_or(speed.fade_in),
+                fade_out_ms: if fades { speed.fade_out } else { 0 },
+                is_paused: run.paused,
+            })
+        };
+        self.running.iter().filter_map(sound).collect()
+    }
+
+    pub fn ended_sounds(&self) -> &[(SoundId, u32)] {
+        &self.ended_sounds
+    }
+
+    fn sound(&mut self, id: SoundId) -> Option<(FunctionId, &mut AudioRun)> {
+        self.runs.iter_mut().find_map(|(&function, run)| match &mut run.state {
+            State::Audio(progress) if progress.id == id => Some((function, progress)),
+            _ => None,
+        })
+    }
+
+    pub fn report_sound(&mut self, id: SoundId, position_ms: u32) {
+        if let Some((_, run)) = self.sound(id) {
+            run.report(position_ms);
+        }
+    }
+
+    pub fn end_sound(&mut self, id: SoundId) {
+        // It may be about to start again.
+        if let Some((function, _)) = self.sound(id)
+            && !self.queue.contains(&function)
+        {
+            self.stop(function);
         }
     }
 
@@ -1317,7 +1414,7 @@ impl Runner {
             run.stop |= run.sources.is_empty();
             run.blend_from = run.blend_from.filter(same_kind);
             match &mut run.state {
-                State::Idle | State::Scene | State::Matrix(_) | State::Audio { .. } => {}
+                State::Idle | State::Scene | State::Matrix(_) | State::Audio(_) => {}
                 State::Timeline(progress) => {
                     let gone = progress.set(timelines.remove(&id).expect("made above"));
                     orphans.extend(gone.into_iter().map(|function| (function, id)));

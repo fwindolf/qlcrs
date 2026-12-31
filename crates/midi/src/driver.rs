@@ -223,7 +223,11 @@ impl<P: Ports> Driver for Midi<P> {
                 let message = message::light(channel, light, line.settings);
                 self.send_and_report(id, message.as_slice(), replies);
             }
-            Request::Ping { .. } => {}
+            // The engine sends no sounds here.
+            Request::Play { .. }
+            | Request::Adjust { .. }
+            | Request::EndSound { .. }
+            | Request::Ping { .. } => {}
         }
     }
 

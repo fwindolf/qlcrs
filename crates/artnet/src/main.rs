@@ -91,7 +91,11 @@ impl Driver for ArtNet {
                     }
                 }
             }
-            Request::Light { .. } | Request::Ping { .. } => {}
+            Request::Light { .. }
+            | Request::Play { .. }
+            | Request::Adjust { .. }
+            | Request::EndSound { .. }
+            | Request::Ping { .. } => {}
         }
     }
 

@@ -220,7 +220,15 @@ impl TimelineRun {
     }
 
     /// Also returns whether it goes on.
-    pub fn advance(&mut self, is_beat: bool, elapsed_ms: u32) -> (Moves, bool) {
+    ///
+    /// `heard_ms` is where the sound is that it plays. Like for people, it leads: the timeline goes
+    /// up to twice as fast or half as fast until it is there, and never back.
+    pub fn advance(
+        &mut self,
+        is_beat: bool,
+        elapsed_ms: u32,
+        heard_ms: Option<u32>,
+    ) -> (Moves, bool) {
         if is_beat && std::mem::replace(&mut self.has_beat, true) {
             self.beats.now = self.beats.now.saturating_add(1000);
         }
@@ -233,8 +241,17 @@ impl TimelineRun {
         if self.time.is_done() && beats_done {
             return (moves, false);
         }
-        self.time.now = self.time.now.saturating_add(elapsed_ms);
+        let next = self.time.now.saturating_add(elapsed_ms);
+        self.time.now = heard_ms.map_or(next, |heard| {
+            let slowest = self.time.now.saturating_add(elapsed_ms / 2);
+            heard.saturating_add(elapsed_ms).clamp(slowest, next.saturating_add(elapsed_ms))
+        });
         (moves, true)
+    }
+
+    /// The functions that count milliseconds, with the start of each.
+    pub fn running_in_time(&self) -> impl DoubleEndedIterator<Item = (FunctionId, u32)> {
+        self.time.running.iter().map(|slot| (slot.function, slot.start))
     }
 
     pub fn running(&self) -> impl Iterator<Item = FunctionId> {

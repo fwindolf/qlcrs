@@ -86,10 +86,7 @@ impl Functions {
             "EFX" => FunctionKind::Efx(read_efx(show, node, &mut lost)),
             "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
             "Show" => FunctionKind::Timeline(read_timeline(node, skip)),
-            "Audio" => {
-                skip("Function/Audio/Sound".into());
-                FunctionKind::Audio(read_audio(node))
-            }
+            "Audio" => FunctionKind::Audio(read_audio(node)),
             other => {
                 skip(format!("Function/{other}"));
                 self.unsupported.insert(id, other.to_owned());

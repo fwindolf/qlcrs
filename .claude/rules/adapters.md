@@ -3,6 +3,7 @@ paths:
   - "crates/device/**/*.rs"
   - "crates/artnet/**/*.rs"
   - "crates/midi/**/*.rs"
+  - "crates/audio/**/*.rs"
 ---
 # Device adapters
 

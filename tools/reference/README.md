@@ -28,8 +28,22 @@ list plays again, loses the level of the chaser and shows at full. QLCrs does ne
 reference program corrects both.
 
 Shows, which are `Timeline` in the code, play from the beginning, and with 5.4.0 also from the start of some items.
-Audio makes no sound in QLCrs yet and is not compared. The reference program ignores the end of a sound, because
-4.14.3 crashes there without the file. These differences are left out:
+Sound is not compared. The reference program ignores the end of a sound, because
+4.14.3 crashes there without the file. `qlcrs-audio` plays sounds, and differs from QLC+ on purpose:
+
+- A show follows the sound that plays in it, so that the lights stay with the music when the sound card has another
+  idea of a second. It runs at half to double speed until both are at the same place. In QLC+, both go their own way.
+- A sound whose file or device is missing takes as long as its function says, and clients see why it cannot be heard.
+  In QLC+, a sound without its file never ends by itself.
+- A sound goes on at its place when its device comes back or its adapter restarts. Until then, it plays on the
+  default device.
+
+The names of sound devices in projects come from Qt and are not the same on every system. A sound whose device has
+another name here plays on the default one, and clients are told so.
+
+What is heard is up to a tenth of a second behind its position, because the sound card has a buffer that long.
+
+These differences between shows are left out:
 
 | QLC+ | QLCrs |
 | --- | --- |

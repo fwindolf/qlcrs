@@ -51,6 +51,12 @@ enum Incoming {
         import: Box<Import>,
         unsaved: Box<Unsaved>,
     },
+    /// The answer to a request that took a while, from a thread of its own.
+    Done {
+        client: ClientId,
+        id: u64,
+        result: Result<Answer, String>,
+    },
     /// The show was written, on a thread of its own.
     Saved {
         client: ClientId,
@@ -312,6 +318,14 @@ impl Clients {
                 self.tell(engine);
                 self.answer(client, id, Ok(Answer::Opened { skipped }));
             }
+            Incoming::Ask { client, id, request: Request::SoundInfo(file) } => {
+                let (sender, look) = (server.sender.clone(), engine.sound_info(file));
+                thread::spawn(move || {
+                    let result = look().map(Answer::SoundInfo);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Done { client, id, result } => self.answer(client, id, result),
             Incoming::Ask { client, id, request: Request::Save(path) } => {
                 match engine.start_saving(path) {
                     Ok(saving) => {
@@ -398,7 +412,11 @@ impl Clients {
                 client.watches_frames = watch;
                 client.outbox.forget_frames();
             }
-            Request::Open(_) | Request::OpenAgain(_) | Request::Save(_) | Request::Shutdown => {
+            Request::Open(_)
+            | Request::OpenAgain(_)
+            | Request::Save(_)
+            | Request::SoundInfo(_)
+            | Request::Shutdown => {
                 unreachable!("handled before")
             }
         }

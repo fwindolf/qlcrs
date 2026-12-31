@@ -44,6 +44,7 @@ impl Mirror {
                 self.now.recovery = Recovery::default();
             }
             Event::Live(live) => self.now.live = live,
+            Event::Positions(positions) => self.now.positions = positions,
             Event::Desk(changes) => self.now.desk.extend(changes),
             Event::Devices(devices) => self.now.devices = devices,
             Event::Frames(frames) => self.frames = frames,
