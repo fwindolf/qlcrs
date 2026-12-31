@@ -9,7 +9,7 @@ use std::sync::Arc;
 use qlcrs_core::Show;
 use qlcrs_qlc::{Library, Original};
 
-use crate::keeper::fingerprint;
+use crate::journal::Fingerprint;
 
 /// Everything that saving needs, so that the show can go on meanwhile.
 pub struct Saving {
@@ -28,8 +28,10 @@ pub struct Saved {
     pub(crate) path: PathBuf,
     pub(crate) number: u64,
     pub(crate) content: Arc<[u8]>,
-    /// Of the show as it is in the file. `None` if what is running has other numbers there.
-    pub(crate) fingerprint: Option<u64>,
+    /// Of the show as it will be read from the file.
+    pub(crate) fingerprint: Option<Fingerprint>,
+    /// What was saved has other numbers in the file.
+    pub(crate) is_renumbered: bool,
     /// What is not the same in the file.
     pub changed: Vec<String>,
 }
@@ -59,9 +61,14 @@ impl Saving {
                 _ => format!("cannot save {name}: {error}"),
             }
         })?;
-        let fingerprint = (!read.is_renumbered).then(|| fingerprint(&read.show)).flatten();
-        let changed = read.changed;
-        Ok(Saved { path: self.path, number: self.number, content, fingerprint, changed })
+        Ok(Saved {
+            path: self.path,
+            number: self.number,
+            content,
+            fingerprint: Fingerprint::new(&read.show),
+            is_renumbered: read.is_renumbered,
+            changed: read.changed,
+        })
     }
 }
 

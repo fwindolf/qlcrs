@@ -101,9 +101,7 @@ fn open_reports_problems() {
         assert!(!details(cx));
         screen.click("details", cx);
         assert!(details(cx));
-        let listed = screen.session.read_with(cx, |session, _| {
-            session.notice.as_ref().map(|notice| notice.details.join("\n")).unwrap_or_default()
-        });
+        let listed = screen.session.read_with(cx, |session, _| session.unsupported.join("\n"));
         // A fixture without a place and a kind of function that does not exist yet.
         for missing in ["On top", "Function/Show"] {
             assert!(listed.contains(missing), "{missing} is not in:\n{listed}");

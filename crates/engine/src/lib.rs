@@ -1,5 +1,6 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
+mod journal;
 mod keeper;
 mod save;
 mod server;
@@ -23,8 +24,10 @@ use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, 
 use qlcrs_qlc::Original;
 use qlcrs_script::JavaScript;
 
+use journal::{Edit, Recovered};
 use keeper::Keeper;
 
+pub use journal::Unsaved;
 pub use keeper::default_path as default_state_path;
 pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
@@ -64,6 +67,14 @@ pub struct Engine {
     live: LiveState,
     /// What clients do not know yet.
     events: Vec<Event>,
+}
+
+/// What [`Engine::open`] found besides the project file.
+pub struct Opened {
+    /// Edits are back that are not in the file.
+    pub has_unsaved: bool,
+    /// Why some of them are not.
+    pub problem: Option<String>,
 }
 
 /// Looks for the adapter next to the running program.
@@ -154,8 +165,8 @@ impl Engine {
         engine
     }
 
-    /// Keeps what is running in this file. If the show that is opened next was running there until a
-    /// moment ago, it goes on.
+    /// Keeps what is running in this file, and the edits that are not saved next to it. If the show
+    /// that is opened next was running there until a moment ago, it goes on.
     pub fn keep_state_in(&mut self, path: PathBuf) {
         self.keeper = Some(Keeper::new(path));
     }
@@ -163,7 +174,7 @@ impl Engine {
     /// The program ends now, on purpose.
     pub fn end(&mut self) {
         if let Some(mut keeper) = self.keeper.take() {
-            keeper.end(&self.playback);
+            keeper.end(&self.playback, self.history.show());
         }
     }
 
@@ -190,20 +201,31 @@ impl Engine {
     /// [`Self::keep_state_in`].
     ///
     /// `original` is what the show was read from, and goes into the file again when it is saved.
-    pub fn open(&mut self, project: Option<PathBuf>, show: Show, original: Original) {
+    /// `unsaved` are the edits that an engine before this one kept.
+    pub fn open(
+        &mut self,
+        project: Option<PathBuf>,
+        show: Show,
+        original: Original,
+        unsaved: Unsaved,
+    ) -> Opened {
         let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
-        let keeper = self.keeper.as_mut();
         // Before the first frame, so that the devices hold their last one until then.
-        if let Some(found) = keeper.and_then(|keeper| keeper.opened(project.as_deref(), &show)) {
-            found.restore(&show, &mut playback);
-        }
+        let recovered = match &mut self.keeper {
+            Some(keeper) => keeper.opened(project.as_deref(), show, unsaved, &mut playback),
+            None => Recovered::unedited(show),
+        };
         let folder = project.as_ref().and_then(|path| path.parent()).map(Into::into);
         self.original = (Arc::new(original), folder);
         self.own = None;
         self.project = project;
-        self.history = History::new(show);
+        self.history = recovered.history;
         self.number += 1;
         (self.opened, self.saved) = (self.number, self.number);
+        if recovered.is_edited {
+            // Not what is in the file.
+            self.number += 1;
+        }
         self.live = playback.state();
         self.playback = playback;
         self.show_changed();
@@ -212,6 +234,7 @@ impl Engine {
         self.playback.take_desk_changes();
         let snapshot = Box::new(self.snapshot());
         self.events.push(Event::Opened(snapshot));
+        Opened { has_unsaved: recovered.is_edited, problem: recovered.problem }
     }
 
     /// Applies all commands as one edit, or none of them.
@@ -225,21 +248,34 @@ impl Engine {
             return Ok(());
         }
         self.history.apply(author, label, commands)?;
-        let commands = self.history.done().last().map(Revision::redo_commands);
-        self.changed(commands.unwrap_or_default().to_vec());
+        let revision = self.history.done().last().expect("it was just applied");
+        let commands = revision.redo_commands();
+        let edit =
+            Edit::Apply { author: author.into(), label: label.into(), commands: commands.into() };
+        if let Some(keeper) = &mut self.keeper {
+            keeper.edited(edit);
+        }
+        self.changed(commands.to_vec());
         Ok(())
     }
 
     /// Undoes the latest edit, whoever made it. Returns false if there is none.
     pub fn undo(&mut self) -> bool {
         let commands = self.history.undo().map(|revision| revision.undo_commands().to_vec());
-        commands.map(|commands| self.changed(commands)).is_some()
+        commands.map(|commands| self.changed_back(Edit::Undo, commands)).is_some()
     }
 
     /// Repeats the latest undone edit. Returns false if there is none.
     pub fn redo(&mut self) -> bool {
         let commands = self.history.redo().map(|revision| revision.redo_commands().to_vec());
-        commands.map(|commands| self.changed(commands)).is_some()
+        commands.map(|commands| self.changed_back(Edit::Redo, commands)).is_some()
+    }
+
+    fn changed_back(&mut self, edit: Edit, commands: Vec<Command>) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.edited(edit);
+        }
+        self.changed(commands);
     }
 
     /// The edits that can be undone, oldest first.
@@ -257,9 +293,6 @@ impl Engine {
     }
 
     fn changed(&mut self, commands: Vec<Command>) {
-        if let Some(keeper) = &mut self.keeper {
-            keeper.edited();
-        }
         self.number += 1;
         let history = self.history_state();
         self.events.push(Event::Changed(Change { number: self.number, commands, history }));
@@ -319,8 +352,7 @@ impl Engine {
         self.project = Some(saved.path.clone());
         self.saved = saved.number;
         if let Some(keeper) = &mut self.keeper {
-            let is_newest = saved.number == self.number;
-            keeper.saved(&saved.path, saved.fingerprint.filter(|_| is_newest));
+            keeper.saved(saved, saved.number == self.number);
         }
         self.events.push(Event::Saved { project: saved.path.clone(), number: saved.number });
     }
@@ -412,7 +444,7 @@ impl Engine {
             adapter.send(line, Frame { values, used });
         }
         if let Some(keeper) = &mut self.keeper {
-            keeper.after(elapsed, &self.playback);
+            keeper.after(elapsed, &self.playback, self.history.show());
         }
     }
 

@@ -6,7 +6,7 @@ use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show};
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -22,6 +22,9 @@ pub enum ToEngine {
 pub enum Request {
     /// Replaces the show with a project of QLC+.
     Open(PathBuf),
+    /// The same after an engine was lost, unless another client was faster and a project is open
+    /// already.
+    OpenAgain(PathBuf),
     /// Writes the show into a new project of QLC+, which becomes the project. The full path is
     /// needed. Only a project that this engine saved is replaced.
     Save(PathBuf),
@@ -61,9 +64,13 @@ pub enum FromEngine {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     Done,
-    /// What the project contains but QLCrs does not support yet.
     Opened {
+        /// What the project contains but QLCrs does not support yet.
         skipped: Vec<String>,
+        /// Edits are back that were not saved before the engine ended.
+        has_unsaved: bool,
+        /// Why some of those edits are not back.
+        problem: Option<String>,
     },
     /// What QLC+ will read differently from the show.
     Saved {

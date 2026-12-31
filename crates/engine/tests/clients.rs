@@ -15,7 +15,7 @@ const FOLLOWER: WidgetId = WidgetId(7);
 /// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`.
 fn start(test: &str) -> (String, JoinHandle<()>) {
     let socket = format!("qlcrs-test-{test}-{}", std::process::id());
-    let server = Server::listen(&socket, Library::default()).unwrap();
+    let server = Server::listen(&socket, Library::default(), None).unwrap();
     let find = |name: &str| (name == "Pads").then(|| env!("CARGO_BIN_EXE_pads").into());
     let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
     (socket, engine)
@@ -69,12 +69,15 @@ impl Peer {
     }
 
     fn open_show(&mut self) -> Vec<String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
-        match self.ask(Request::Open(path)) {
-            Ok(Answer::Opened { skipped }) => skipped,
+        match self.ask(Request::Open(show_file())) {
+            Ok(Answer::Opened { skipped, .. }) => skipped,
             other => panic!("{other:?}"),
         }
     }
+}
+
+fn show_file() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
 }
 
 fn remove(id: u32) -> Request {
@@ -99,12 +102,16 @@ impl Program {
     }
 
     fn spawn(socket: &str, folder: &Path) -> Child {
+        Self::command(socket, folder).stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    fn command(socket: &str, folder: &Path) -> std::process::Command {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_qlcrs-engine"));
         for variable in ["XDG_STATE_HOME", "LOCALAPPDATA", "HOME"] {
             command.env(variable, folder);
         }
         command.args(["--socket", socket]).arg(folder.join("resources"));
-        command.stdout(Stdio::null()).spawn().unwrap()
+        command
     }
 
     fn join(&self) -> Peer {
@@ -118,11 +125,19 @@ impl Program {
 
     /// The engine removes the file when it opens the show, and writes it again soon after.
     fn wait_for_state(&self) {
+        self.wait_for_file("json");
+    }
+
+    fn wait_for_file(&self, extension: &str) {
         let folders = ["qlcrs", "QLCrs", "Library/Application Support/QLCrs"];
-        let file = format!("running-{}.json", self.socket);
+        let folders = folders.map(|folder| self.folder.join(folder));
+        let is_there = || {
+            let files = folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok());
+            files.flatten().any(|file| file.unwrap().path().extension() == Some(extension.as_ref()))
+        };
         let until = Instant::now() + Duration::from_secs(20);
-        while !folders.iter().any(|folder| self.folder.join(folder).join(&file).exists()) {
-            assert!(Instant::now() < until, "the state is not written");
+        while !is_there() {
+            assert!(Instant::now() < until, "{extension} is not written");
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -132,6 +147,14 @@ impl Program {
         self.running.kill().unwrap();
         self.running.wait().unwrap();
         self.running = Self::spawn(&self.socket, &self.folder);
+    }
+
+    /// Crashes, and the next one opens the project by itself.
+    fn crash_with(&mut self, project: &Path) {
+        self.running.kill().unwrap();
+        self.running.wait().unwrap();
+        let mut command = Self::command(&self.socket, &self.folder);
+        self.running = command.arg(project).stdout(Stdio::null()).spawn().unwrap();
     }
 
     fn restart(&mut self, peer: &mut Peer) {
@@ -192,6 +215,41 @@ fn the_lights_come_back_after_a_crash_and_after_a_restart() {
     // Opened once more on purpose, the show starts from the beginning.
     anna.open_show();
     assert_eq!(anna.mirror.now.live, LiveState::default());
+}
+
+#[test]
+fn unsaved_edits_come_back_for_every_client_after_a_crash() {
+    let mut program = Program::start("unsaved");
+    let mut anna = program.join();
+    anna.open_show();
+    let last = *anna.mirror.now.show.functions.keys().last().unwrap();
+    anna.ask(remove(last.0)).unwrap();
+    program.wait_for_file("edits");
+    program.crash();
+
+    // Both find an engine without a project, and ask for the one they knew.
+    let (mut anna, mut bot) = (program.join(), program.join());
+    assert_eq!((&anna.mirror.now.project, &bot.mirror.now.project), (&None, &None));
+    let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert!(
+        matches!(answer, Answer::Opened { has_unsaved: true, problem: None, .. }),
+        "{answer:?}"
+    );
+    assert_eq!(bot.ask(Request::OpenAgain(show_file())), Ok(Answer::Done));
+    for peer in [&mut anna, &mut bot] {
+        assert!(!peer.mirror.now.show.functions.contains_key(&last));
+    }
+    assert_eq!(anna.ask(Request::Undo), Ok(Answer::Done));
+    assert!(anna.mirror.now.show.functions.contains_key(&last));
+    anna.ask(Request::Redo).unwrap();
+
+    program.wait_for_state();
+    program.crash_with(&show_file());
+    let mut anna = program.join();
+    if anna.mirror.now.project.is_none() {
+        anna.wait(|_, mirror| mirror.now.project.is_some().then_some(()));
+    }
+    assert!(!anna.mirror.now.show.functions.contains_key(&last));
 }
 
 #[test]
@@ -292,7 +350,7 @@ fn a_client_of_another_version_is_told_so() {
 #[test]
 fn a_second_engine_does_not_take_over() {
     let (socket, engine) = start("second");
-    assert!(Server::listen(&socket, Library::default()).is_err());
+    assert!(Server::listen(&socket, Library::default(), None).is_err());
     let mut anna = Peer::join(&socket, "Anna");
     anna.ask(Request::Shutdown).unwrap();
     engine.join().unwrap();

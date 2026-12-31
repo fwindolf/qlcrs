@@ -23,21 +23,19 @@ pub enum Status {
     Lost(String),
 }
 
-/// Something to tell the user, until it is dismissed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Notice {
-    pub text: String,
-    pub details: Vec<String>,
-}
-
 pub struct Session {
     pub status: Status,
     pub mirror: Mirror,
-    pub notice: Option<Notice>,
+    /// Something to tell the user, until it is dismissed.
+    pub notice: Option<String>,
+    /// What the project contains but QLCrs does not support yet, until it is dismissed.
+    pub unsupported: Vec<String>,
     pub launch: Launch,
     client: Option<Client>,
     /// The ID of the request to open a project, while it is being read.
     opening: Option<u64>,
+    /// That project was open before the engine was lost.
+    opens_again: bool,
     /// Opened once there is an engine.
     open_next: Option<PathBuf>,
     /// Opened if the next engine has no project, because the last one ended.
@@ -54,9 +52,11 @@ impl Session {
             status: Status::Connecting,
             mirror: Mirror::default(),
             notice: None,
+            unsupported: Vec::new(),
             launch,
             client: None,
             opening: None,
+            opens_again: false,
             open_next: project,
             reopen: None,
             watching: false,
@@ -96,7 +96,7 @@ impl Session {
     }
 
     pub fn open(&mut self, project: PathBuf, cx: &mut Context<Self>) {
-        self.opening = self.ask(Request::Open(project), cx);
+        (self.opening, self.opens_again) = (self.ask(Request::Open(project), cx), false);
         cx.notify();
     }
 
@@ -119,8 +119,13 @@ impl Session {
         cx.notify();
     }
 
+    pub fn dismiss_unsupported(&mut self, cx: &mut Context<Self>) {
+        self.unsupported.clear();
+        cx.notify();
+    }
+
     fn tell(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), details: Vec::new() });
+        self.notice = Some(text.into());
         cx.notify();
     }
 
@@ -182,9 +187,11 @@ impl Session {
         }
         let current = self.now().project.clone();
         let reopen = self.reopen.take().filter(|_| current.is_none());
-        let next = self.open_next.take().or(reopen);
-        if let Some(project) = next.filter(|project| current.as_ref() != Some(project)) {
+        let next = self.open_next.take().filter(|project| current.as_ref() != Some(project));
+        if let Some(project) = next {
             self.open(project, cx);
+        } else if let Some(project) = reopen {
+            (self.opening, self.opens_again) = (self.ask(Request::OpenAgain(project), cx), true);
         }
         cx.notify();
     }
@@ -238,14 +245,13 @@ impl Session {
             self.opening = None;
         }
         match result {
-            Ok(Answer::Opened { skipped }) if opened => {
-                self.notice = match skipped.len() {
-                    0 => None,
-                    count => Some(Notice {
-                        text: format!("QLCrs does not support {count} parts of this project yet."),
-                        details: skipped,
-                    }),
-                };
+            Ok(Answer::Opened { skipped, has_unsaved, problem }) if opened => {
+                let back = "The engine ended before the show was saved. Your edits are back.";
+                self.notice = problem.or_else(|| has_unsaved.then(|| back.into()));
+                // After a lost engine, the user has seen them already.
+                if !self.opens_again {
+                    self.unsupported = skipped;
+                }
             }
             Ok(_) => {}
             Err(error) => self.tell(error, cx),

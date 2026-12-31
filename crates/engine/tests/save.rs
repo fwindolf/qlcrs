@@ -1,11 +1,11 @@
-//! What happens around saving, without a clock and without clients.
+//! What happens to edits, saved and not saved, without a clock and without clients.
 
 use std::path::PathBuf;
-use std::time::Duration;
-use std::{env, fs};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use qlcrs_core::*;
-use qlcrs_engine::{Engine, Saved, Saving};
+use qlcrs_engine::{Engine, Opened, Saved, Saving, Unsaved};
 use qlcrs_qlc::{Library, read_project};
 
 const CHASER: FunctionId = FunctionId(3);
@@ -45,11 +45,12 @@ impl Folder {
         Self(folder)
     }
 
-    fn open(&self, engine: &mut Engine, file: &str) {
+    fn open(&self, engine: &mut Engine, file: &str) -> Opened {
         let path = self.0.join(file);
         let import =
             read_project(&fs::read_to_string(&path).unwrap(), &Library::default()).unwrap();
-        engine.open(Some(path), import.show, import.original);
+        let unsaved = Unsaved::read(&self.state(), &path);
+        engine.open(Some(path), import.show, import.original, unsaved)
     }
 
     /// An engine that opened the show.
@@ -57,6 +58,35 @@ impl Folder {
         let mut engine = Engine::new(Show::default(), |_| None);
         self.open(&mut engine, "old/show.qxw");
         engine
+    }
+
+    fn state(&self) -> PathBuf {
+        self.0.join("running.json")
+    }
+
+    /// The engine that is started after one that ended. It has no show yet.
+    fn next_engine(&self) -> Engine {
+        let mut engine = Engine::new(Show::default(), |_| None);
+        engine.keep_state_in(self.state());
+        engine
+    }
+
+    /// What is kept of edits, once there is something new.
+    fn wait_for_edits(&self, before: &[u8]) -> Vec<u8> {
+        let limit = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < limit {
+            let kept = self.edits().and_then(|path| fs::read(path).ok()).unwrap_or_default();
+            if kept != before {
+                return kept;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no edit was written");
+    }
+
+    fn edits(&self) -> Option<PathBuf> {
+        let mut files = fs::read_dir(&self.0).unwrap().map(|file| file.unwrap().path());
+        files.find(|path| path.extension().is_some_and(|extension| extension == "edits"))
     }
 
     fn start(&self, engine: &mut Engine, file: &str) -> Result<Saving, String> {
@@ -219,4 +249,266 @@ fn sliders_without_numbers_keep_their_places_after_a_restart() {
     folder.open(&mut engine, "new.qxw");
     engine.tick(Duration::from_millis(20));
     assert_eq!(engine.frames()[0][..3], [0, 200, 0]);
+}
+
+fn name(engine: &Engine) -> &str {
+    &engine.show().functions[&CHASER].name
+}
+
+fn run(engine: &mut Engine, ticks: u32) {
+    for _ in 0..ticks {
+        engine.tick(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn edits_and_the_running_show_come_back_after_a_crash() {
+    let folder = Folder::new("crash");
+    let mut engine = folder.next_engine();
+    assert!(!folder.open(&mut engine, "old/show.qxw").has_unsaved);
+    let original = folder.read("old/show.qxw");
+    engine.act(LiveAction::Start(CHASER));
+    rename(&mut engine, "One");
+    rename(&mut engine, "Two");
+    rename(&mut engine, "Three");
+    engine.undo();
+    run(&mut engine, 75);
+    assert_eq!(engine.frames()[0][0], 200, "the second look");
+    // Ends like any other, but without saving.
+    engine.end();
+
+    let mut engine = folder.next_engine();
+    let opened = folder.open(&mut engine, "old/show.qxw");
+    assert!(opened.has_unsaved && opened.problem.is_none(), "{:?}", opened.problem);
+    assert!(!is_saved(&engine));
+    assert_eq!(folder.read("old/show.qxw"), original);
+    assert_eq!(name(&engine), "Two");
+    run(&mut engine, 1);
+    assert_eq!(engine.frames()[0][0], 200, "not from the start");
+    assert!(engine.redo());
+    assert_eq!(name(&engine), "Three");
+    assert!(engine.undo() && engine.undo() && engine.undo());
+    assert_eq!(name(&engine), "Both");
+}
+
+#[test]
+fn a_crash_loses_at_most_the_last_line() {
+    let folder = Folder::new("torn");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "One");
+    run(&mut engine, 1);
+    let first = folder.wait_for_edits(b"");
+    rename(&mut engine, "Two");
+    run(&mut engine, 60);
+    let both = folder.wait_for_edits(&first);
+    assert!(both.starts_with(&first), "an edit adds a line, and writes nothing again");
+    drop(engine);
+    fs::write(folder.edits().unwrap(), &both[..both.len() - 5]).unwrap();
+
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "old/show.qxw").problem.is_none());
+    assert_eq!(name(&engine), "One");
+    // What comes next is behind a complete line again.
+    rename(&mut engine, "Next");
+    engine.end();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "old/show.qxw").problem.is_none());
+    assert_eq!(name(&engine), "Next");
+}
+
+#[test]
+fn saving_and_opening_end_what_is_kept() {
+    let folder = Folder::new("ended");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Dropped");
+    run(&mut engine, 1);
+    folder.wait_for_edits(b"");
+    // On purpose, so the file counts.
+    assert!(!folder.open(&mut engine, "old/show.qxw").has_unsaved);
+    assert_eq!(name(&engine), "Both");
+    rename(&mut engine, "Saved");
+    folder.save(&mut engine, "new.qxw").unwrap();
+    engine.end();
+    assert_eq!(folder.edits(), None);
+    let mut engine = folder.next_engine();
+    assert!(!folder.open(&mut engine, "new.qxw").has_unsaved);
+    assert_eq!(name(&engine), "Saved");
+}
+
+#[test]
+fn edits_during_and_after_a_save_come_back() {
+    let folder = Folder::new("later");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Before");
+    let saving = folder.start(&mut engine, "new.qxw").unwrap();
+    rename(&mut engine, "During");
+    let saved = saving.write(&Library::default()).unwrap();
+    engine.end_saving(Some(&saved));
+    run(&mut engine, 1);
+    engine.end();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "new.qxw").has_unsaved);
+    assert_eq!(name(&engine), "During");
+
+    folder.save(&mut engine, "newer.qxw").unwrap();
+    engine.apply("Test", "Delete", vec![Command::RemoveWidget(WidgetId(12))]).unwrap();
+    engine.undo();
+    rename(&mut engine, "After");
+    engine.undo();
+    engine.end();
+    let mut engine = folder.next_engine();
+    // The show is what the file holds, but the edit can be repeated.
+    assert!(!folder.open(&mut engine, "newer.qxw").has_unsaved);
+    assert_eq!(name(&engine), "During");
+    assert!(engine.redo());
+    assert_eq!(name(&engine), "After");
+}
+
+#[test]
+fn undoing_what_was_saved_comes_back() {
+    let folder = Folder::new("undo-saved");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Saved");
+    folder.save(&mut engine, "new.qxw").unwrap();
+    engine.undo();
+    engine.end();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "new.qxw").has_unsaved);
+    assert_eq!(name(&engine), "Both");
+}
+
+#[test]
+fn edits_do_not_go_into_a_file_that_changed() {
+    let folder = Folder::new("changed");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Edited");
+    engine.end();
+    let file = folder.0.join("old/show.qxw");
+    fs::write(&file, SHOW.replace("Both", "QLC+")).unwrap();
+    let mut engine = folder.next_engine();
+    let opened = folder.open(&mut engine, "old/show.qxw");
+    assert!(!opened.has_unsaved);
+    assert!(opened.problem.unwrap().contains("show.qxw has changed since"));
+    assert_eq!(name(&engine), "QLC+");
+    engine.end();
+    // The earlier version is still good for them.
+    fs::write(&file, SHOW).unwrap();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "old/show.qxw").has_unsaved);
+    assert_eq!(name(&engine), "Edited");
+}
+
+#[test]
+fn edits_that_end_the_engine_do_so_twice_at_most() {
+    let folder = Folder::new("loop");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Fatal");
+    engine.end();
+    for _ in 0..2 {
+        assert!(folder.open(&mut folder.next_engine(), "old/show.qxw").has_unsaved);
+    }
+    let opened = folder.open(&mut folder.next_engine(), "old/show.qxw");
+    assert!(!opened.has_unsaved);
+    let problem = opened.problem.unwrap();
+    let path = problem.split("They are in ").nth(1).unwrap().trim_end_matches('.');
+    assert!(fs::read_to_string(path).unwrap().contains("Fatal"));
+    assert!(folder.open(&mut folder.next_engine(), "old/show.qxw").problem.is_none());
+}
+
+#[test]
+fn a_restart_that_went_well_does_not_count_as_a_try() {
+    let folder = Folder::new("proven");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Fine");
+    engine.end();
+    for ends in [true, true, true, false, false, false] {
+        let mut engine = folder.next_engine();
+        assert!(folder.open(&mut engine, "old/show.qxw").has_unsaved);
+        if ends {
+            engine.end();
+        } else {
+            let before = fs::read(folder.edits().unwrap()).unwrap();
+            run(&mut engine, 11 * 50);
+            folder.wait_for_edits(&before);
+        }
+    }
+}
+
+#[test]
+fn edits_survive_a_file_that_disappears() {
+    let folder = Folder::new("gone");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "One");
+    run(&mut engine, 1);
+    folder.wait_for_edits(b"");
+    fs::remove_file(folder.edits().unwrap()).unwrap();
+    rename(&mut engine, "Two");
+    let limit = Instant::now() + Duration::from_secs(20);
+    while folder.edits().is_none() {
+        assert!(Instant::now() < limit, "nothing is written any more");
+        run(&mut engine, 10);
+        thread::sleep(Duration::from_millis(1));
+    }
+    engine.act(LiveAction::GrandMaster(77));
+    engine.end();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "old/show.qxw").has_unsaved);
+    assert_eq!(name(&engine), "Two");
+    assert_eq!(engine.snapshot().live.grand_master, 77);
+}
+
+#[test]
+fn dragging_a_large_thing_writes_little() {
+    let folder = Folder::new("large");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    let text = "x".repeat(200_000);
+    let mut kept = Vec::new();
+    // Two minutes of dragging something of 200 kB.
+    for step in 0..2 * 60 * 50 {
+        if step % 5 == 0 {
+            rename(&mut engine, &format!("{text}{step}"));
+        }
+        run(&mut engine, 1);
+        if step == 0 {
+            kept = folder.wait_for_edits(b"");
+        }
+    }
+    drop(engine);
+    assert!(kept.len() < 1_000_000);
+    let size = fs::metadata(folder.edits().unwrap()).unwrap().len();
+    assert!(size < 20_000_000, "{size} bytes");
+}
+
+#[test]
+fn edits_after_a_save_with_other_numbers_come_back() {
+    let folder = Folder::new("renumbered");
+    // Widgets without numbers get them when the show is opened, by their order.
+    let file = [" ID=\"11\"", " ID=\"12\"", " ID=\"13\""];
+    let file = file.iter().fold(SHOW.to_owned(), |file, id| file.replace(id, ""));
+    fs::write(folder.0.join("old/show.qxw"), file).unwrap();
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    let find = |engine: &Engine, caption: &str| {
+        let console = &engine.show().console;
+        console.iter().find(|(_, widget)| widget.caption == caption).map(|(&id, _)| id)
+    };
+    let first = find(&engine, "A").unwrap();
+    engine.apply("Test", "Delete", vec![Command::RemoveWidget(first)]).unwrap();
+    folder.save(&mut engine, "new.qxw").unwrap();
+    let second = find(&engine, "B").unwrap();
+    engine.apply("Test", "Delete", vec![Command::RemoveWidget(second)]).unwrap();
+    engine.end();
+    let mut engine = folder.next_engine();
+    assert!(folder.open(&mut engine, "new.qxw").problem.is_none());
+    assert!(find(&engine, "A").is_none() && find(&engine, "B").is_none());
+    assert!(find(&engine, "C").is_some());
 }

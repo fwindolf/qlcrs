@@ -22,7 +22,7 @@ pub struct Screen {
 }
 
 pub(crate) fn start_engine(socket: &str) {
-    let server = Server::listen(socket, Library::default()).unwrap();
+    let server = Server::listen(socket, Library::default(), None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
 }
 

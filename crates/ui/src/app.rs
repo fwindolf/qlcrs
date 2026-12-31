@@ -327,33 +327,36 @@ impl App {
             }
             _ => None,
         };
+        let text = |text: String| div().flex_1().min_w_0().child(text);
+        let close =
+            |id: &'static str| Button::new(id).small().ghost().icon(IconName::X).tooltip("Close");
         let notice = session.notice.clone().map(|notice| {
+            line(colours.raised, colours.ink).child(text(notice)).child(
+                close("dismiss-notice").on_click(cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |session, cx| session.dismiss_notice(cx));
+                })),
+            )
+        });
+        let parts = session.unsupported.clone();
+        let unsupported = (!parts.is_empty()).then(|| {
             let open = self.details_open;
+            let count = parts.len();
             let line = line(colours.raised, colours.ink)
-                .child(div().flex_1().min_w_0().child(notice.text))
-                .when(!notice.details.is_empty(), |line| {
-                    line.child(
-                        Button::new("details")
-                            .small()
-                            .ghost()
-                            .label(if open { "Hide" } else { "Show" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.details_open = !this.details_open;
-                                cx.notify();
-                            })),
-                    )
-                })
+                .child(text(format!("QLCrs does not support {count} parts of this project yet.")))
                 .child(
-                    Button::new("dismiss")
+                    Button::new("details")
                         .small()
                         .ghost()
-                        .icon(IconName::X)
-                        .tooltip("Close")
+                        .label(if open { "Hide" } else { "Show" })
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.details_open = false;
-                            this.session.update(cx, |session, cx| session.dismiss_notice(cx));
+                            this.details_open = !this.details_open;
+                            cx.notify();
                         })),
-                );
+                )
+                .child(close("dismiss-unsupported").on_click(cx.listener(|this, _, _, cx| {
+                    this.details_open = false;
+                    this.session.update(cx, |session, cx| session.dismiss_unsupported(cx));
+                })));
             v_flex().child(line).when(open, |all| {
                 all.child(
                     v_flex()
@@ -366,11 +369,11 @@ impl App {
                         .gap_1()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .children(notice.details),
+                        .children(parts),
                 )
             })
         });
-        v_flex().flex_shrink_0().children(lost).children(notice)
+        v_flex().flex_shrink_0().children(lost).children(notice).children(unsupported)
     }
 
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {

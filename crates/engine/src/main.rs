@@ -5,7 +5,7 @@ use std::{env, fs};
 
 use qlcrs_api::DEFAULT_SOCKET;
 use qlcrs_core::{FunctionId, LiveAction, Show};
-use qlcrs_engine::{Engine, Server, default_state_path, installed_adapter, serve};
+use qlcrs_engine::{Engine, Server, Unsaved, default_state_path, installed_adapter, serve};
 use qlcrs_qlc::{Library, read_project};
 
 const USAGE: &str =
@@ -33,9 +33,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let import = import.transpose()?;
     // Fails if an engine is running already, and its file must stay as it is.
-    let server = Server::listen(&socket, library)?;
+    let state = default_state_path(&socket);
+    let server = Server::listen(&socket, library, state.clone())?;
+    let unsaved = match (&state, &project) {
+        (Some(state), Some(project)) => Unsaved::read(state, project),
+        _ => Unsaved::default(),
+    };
     let mut engine = Engine::new(Show::default(), installed_adapter);
-    match default_state_path(&socket) {
+    match state {
         Some(path) => engine.keep_state_in(path),
         None => eprintln!("there is no folder to keep in what is running"),
     }
@@ -43,7 +48,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for skipped in &import.skipped {
             eprintln!("{skipped}");
         }
-        engine.open(project, import.show, import.original);
+        let opened = engine.open(project, import.show, import.original, unsaved);
+        if opened.has_unsaved {
+            eprintln!("the edits that were not saved are back");
+        }
+        if let Some(problem) = opened.problem {
+            eprintln!("{problem}");
+        }
     }
     for id in functions {
         engine.act(LiveAction::Start(id));

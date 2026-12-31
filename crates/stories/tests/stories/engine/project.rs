@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use qlcrs_core::*;
-use qlcrs_engine::Engine;
+use qlcrs_engine::{Engine, Unsaved};
 use qlcrs_qlc::{Library, read_project};
 
 use super::stage::*;
@@ -85,7 +85,7 @@ impl OpenFile {
         fs::write(folder.join("old.qxw"), FILE).unwrap();
         let import = read_project(FILE, &Library::default()).unwrap();
         let mut engine = Engine::new(Show::default(), |_| None);
-        engine.open(Some(folder.join("old.qxw")), import.show, import.original);
+        engine.open(Some(folder.join("old.qxw")), import.show, import.original, Unsaved::default());
         Self { folder, engine }
     }
 

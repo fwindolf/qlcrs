@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_na
 use qlcrs_core::{DeskAction, WidgetId};
 use qlcrs_qlc::{Import, Library, read_project};
 
-use crate::{Engine, Saved};
+use crate::{Engine, Opened, Saved, Unsaved};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -42,7 +42,10 @@ enum Incoming {
         client: ClientId,
         id: u64,
         path: PathBuf,
+        /// See [`Request::OpenAgain`].
+        is_again: bool,
         import: Box<Import>,
+        unsaved: Box<Unsaved>,
     },
     /// The show was written, on a thread of its own.
     Saved {
@@ -61,8 +64,9 @@ pub struct Server {
 }
 
 impl Server {
-    /// Fails if another engine uses the socket.
-    pub fn listen(socket: &str, library: Library) -> io::Result<Self> {
+    /// Fails if another engine uses the socket. `state` is where the engine keeps what is running,
+    /// see [`Engine::keep_state_in`].
+    pub fn listen(socket: &str, library: Library, state: Option<PathBuf>) -> io::Result<Self> {
         let options = || Ok::<_, io::Error>(ListenerOptions::new().name(socket_name(socket)?));
         let listener = match options()?.create_sync() {
             // An engine that crashed leaves its socket behind on some systems.
@@ -77,19 +81,26 @@ impl Server {
         let (sender, incoming) = mpsc::channel();
         let library = Arc::new(library);
         let (clients, definitions) = (sender.clone(), library.clone());
-        thread::spawn(move || accept(&listener, &clients, &definitions));
+        thread::spawn(move || accept(&listener, &clients, &definitions, state.as_deref()));
         Ok(Self { incoming, sender, library })
     }
 }
 
-fn accept(listener: &Listener, sender: &Sender<Incoming>, library: &Arc<Library>) {
+fn accept(
+    listener: &Listener,
+    sender: &Sender<Incoming>,
+    library: &Arc<Library>,
+    state: Option<&Path>,
+) {
     for (client, stream) in (0..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
                 let (sender, library) = (sender.clone(), library.clone());
+                let state = state.map(Path::to_path_buf);
                 thread::spawn(move || {
                     // An error ends the connection, just like a client that leaves.
-                    let _ = listen_to(client, &Arc::new(stream), &sender, &library);
+                    let _ =
+                        listen_to(client, &Arc::new(stream), &sender, &library, state.as_deref());
                     let _ = sender.send(Incoming::Left(client));
                 });
             }
@@ -103,6 +114,7 @@ fn listen_to(
     stream: &Arc<Stream>,
     sender: &Sender<Incoming>,
     library: &Library,
+    state: Option<&Path>,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(&**stream).lines();
     let Some(first) = lines.next() else { return Ok(()) };
@@ -125,16 +137,23 @@ fn listen_to(
     });
     let send = |message| sender.send(message).map_err(|_| io::ErrorKind::BrokenPipe);
     send(Incoming::Joined { client, name, outbox: outbox.clone() })?;
+    // The show goes on while the files are read.
+    let open = |id, path: PathBuf, is_again| match load(&path, library) {
+        Ok(import) => {
+            let unsaved = state.map(|state| Unsaved::read(state, &path)).unwrap_or_default();
+            let (import, unsaved) = (Box::new(import), Box::new(unsaved));
+            send(Incoming::Loaded { client, id, path, is_again, import, unsaved })
+        }
+        Err(error) => {
+            outbox.push(FromEngine::Answer { id, result: Err(error) });
+            Ok(())
+        }
+    };
 
     for line in lines {
         match serde_json::from_str(&line?) {
-            Ok(ToEngine::Ask { id, request: Request::Open(path) }) => match load(&path, library) {
-                Ok(import) => {
-                    let import = Box::new(import);
-                    send(Incoming::Loaded { client, id, path, import })?;
-                }
-                Err(error) => outbox.push(FromEngine::Answer { id, result: Err(error) }),
-            },
+            Ok(ToEngine::Ask { id, request: Request::Open(path) }) => open(id, path, false)?,
+            Ok(ToEngine::Ask { id, request: Request::OpenAgain(path) }) => open(id, path, true)?,
             Ok(ToEngine::Ask { id, request }) => send(Incoming::Ask { client, id, request })?,
             Ok(ToEngine::Hello { .. }) => {}
             Ok(ToEngine::Bye) => break,
@@ -267,11 +286,15 @@ impl Clients {
                 }
                 self.tell(engine);
             }
-            Incoming::Loaded { client, id, path, import } => {
+            Incoming::Loaded { client, id, is_again: true, .. } if engine.project.is_some() => {
+                self.answer(client, id, Ok(Answer::Done));
+            }
+            Incoming::Loaded { client, id, path, import, unsaved, .. } => {
                 let skipped = import.skipped.iter().map(ToString::to_string).collect();
-                engine.open(Some(path), import.show, import.original);
+                let Opened { has_unsaved, problem } =
+                    engine.open(Some(path), import.show, import.original, *unsaved);
                 self.tell(engine);
-                self.answer(client, id, Ok(Answer::Opened { skipped }));
+                self.answer(client, id, Ok(Answer::Opened { skipped, has_unsaved, problem }));
             }
             Incoming::Ask { client, id, request: Request::Save(path) } => {
                 match engine.start_saving(path) {
@@ -349,7 +372,7 @@ impl Clients {
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
             Request::WatchFrames(watch) => client.watches_frames = watch,
-            Request::Open(_) | Request::Save(_) | Request::Shutdown => {
+            Request::Open(_) | Request::OpenAgain(_) | Request::Save(_) | Request::Shutdown => {
                 unreachable!("handled before")
             }
         }
