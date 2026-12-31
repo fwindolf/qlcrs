@@ -26,6 +26,9 @@ dimmed after the sequence has ended. QLCrs does not, so the reference program co
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
 
+QLC+ sends zeros when it starts. QLCrs goes on where it was, see the [README](../../README.md). The
+comparison does not cover this.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:

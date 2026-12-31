@@ -6039,6 +6039,7 @@ dependencies = [
  "qlcrs-device",
  "qlcrs-qlc",
  "qlcrs-script",
+ "serde",
  "serde_json",
 ]
 

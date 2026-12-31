@@ -32,7 +32,7 @@ impl Default for Beats {
 }
 
 /// Counts the time between beats.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct BeatClock {
     beats: Beats,
     length_ms: u32,
@@ -119,7 +119,7 @@ impl BeatClock {
 }
 
 /// Counts beats for a chaser, in thousandths, from the beat before it started.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct Position {
     last_beat: i64,
     since_ms: u32,

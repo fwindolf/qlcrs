@@ -5,7 +5,7 @@ use std::{env, fs};
 
 use qlcrs_api::DEFAULT_SOCKET;
 use qlcrs_core::{FunctionId, LiveAction, Show};
-use qlcrs_engine::{Engine, Server, installed_adapter, serve};
+use qlcrs_engine::{Engine, Server, default_state_path, installed_adapter, serve};
 use qlcrs_qlc::{Library, read_project};
 
 const USAGE: &str =
@@ -27,18 +27,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (path, error) in failed {
         eprintln!("cannot read {}: {error}", path.display());
     }
+    let import = project.as_ref().map(|project| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(read_project(&String::from_utf8_lossy(&fs::read(project)?), &library)?)
+    });
+    let import = import.transpose()?;
+    // Fails if an engine is running already, and its file must stay as it is.
+    let server = Server::listen(&socket, library)?;
     let mut engine = Engine::new(Show::default(), installed_adapter);
-    if let Some(project) = project {
-        let import = read_project(&String::from_utf8_lossy(&fs::read(&project)?), &library)?;
+    match default_state_path(&socket) {
+        Some(path) => engine.keep_state_in(path),
+        None => eprintln!("there is no folder to keep in what is running"),
+    }
+    if let Some(import) = import {
         for skipped in &import.skipped {
             eprintln!("{skipped}");
         }
-        engine.open(Some(project), import.show);
+        engine.open(project, import.show);
     }
     for id in functions {
         engine.act(LiveAction::Start(id));
     }
-    let server = Server::listen(&socket, library)?;
     println!("ready on socket {socket}");
     serve(&mut engine, &server);
     Ok(())

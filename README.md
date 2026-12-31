@@ -21,6 +21,10 @@ alone:
 
     target/debug/qlcrs-engine <QLC+ folder> <project.qxw> [function ID]...
 
+After a crash or a restart, the first project that is opened goes on where it was, if it is the same one
+and the engine ran within the last 30 minutes. Opened a second time, it starts from the beginning. If the
+project was edited since it was opened, its functions start again instead, and sliders keep their positions.
+
 It keeps playing without a client. Clients such as the user interface connect to it through
 `crates/api`.
 

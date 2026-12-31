@@ -128,7 +128,7 @@ impl Layout {
 }
 
 /// The console in use. It works without a window, so controllers do too.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Desk {
     state: DeskState,
     /// By frame: the values of the submasters in it.
@@ -146,10 +146,13 @@ pub(crate) struct Desk {
     /// The values of the channels that a slider follows.
     followed: BTreeMap<WidgetId, u8>,
     /// What the controllers show. A widget can have several controls, which are counted.
+    #[serde(skip)]
     lights: BTreeMap<(WidgetId, usize), DeskLight>,
     /// The widgets whose lights may have to change.
+    #[serde(skip)]
     stale: BTreeSet<WidgetId>,
     /// The widgets that show something else than at the last [`Self::take_changes`].
+    #[serde(skip)]
     changed: BTreeSet<WidgetId>,
 }
 
@@ -388,6 +391,57 @@ impl Desk {
                     LiveAction::Level(function, level)
                 });
             }
+        }
+    }
+
+    /// Nobody holds anything any more, and no controller shows anything.
+    pub fn restarted(&mut self, console: &Console, playback: &mut Playback) {
+        // The controllers do not know what they showed before.
+        self.stale.extend(console.keys());
+        for (&id, widget) in console {
+            let is_flash = matches!(&widget.kind, WidgetKind::Button(button)
+                if matches!(button.action, ButtonAction::Flash { .. }));
+            if is_flash || self.before_flash.contains_key(&id) {
+                self.release(console, playback, id);
+            }
+        }
+    }
+
+    /// Puts frames and sliders where they were in another version of the show. Buttons and the
+    /// sliders of functions follow their functions.
+    pub fn take_over(&mut self, console: &Console, playback: &mut Playback, saved: &DeskState) {
+        // Turning a frame on or off does the same to the frames in it, so those come later.
+        let mut frames: Vec<_> = saved.iter().collect();
+        frames.sort_by_key(|(id, _)| frames_above(console, **id).count());
+        for (&id, state) in frames {
+            if let WidgetState::Frame { enabled, page } = *state
+                && let Some(WidgetState::Frame { enabled: now, .. }) = self.state.get(&id).copied()
+            {
+                self.turn(console, id, page);
+                if enabled != now {
+                    self.enable(console, playback, id, enabled);
+                }
+            }
+        }
+        for (&id, state) in saved {
+            let WidgetState::Slider { value, holds, colour } = *state else { continue };
+            let Some(WidgetKind::Slider(slider)) = console.get(&id).map(|widget| &widget.kind)
+            else {
+                continue;
+            };
+            let moves = match &slider.drives {
+                SliderDrives::Level(level) => level.follows.is_none() || holds,
+                SliderDrives::Submaster { .. } => true,
+                SliderDrives::Function { .. } => false,
+            };
+            if !moves {
+                continue;
+            }
+            if let Some(&WidgetState::Slider { value, holds, .. }) = self.state.get(&id) {
+                self.set(id, WidgetState::Slider { value, holds, colour });
+            }
+            // Also on pages that are not open, because their levels count there too.
+            self.slide(console, playback, id, value);
         }
     }
 

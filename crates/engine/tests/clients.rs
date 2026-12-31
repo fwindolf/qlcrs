@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -67,6 +68,117 @@ impl Peer {
 fn remove(id: u32) -> Request {
     let commands = vec![Command::RemoveFunction(FunctionId(id))];
     Request::Apply { label: "Remove".into(), commands }
+}
+
+/// The real program, with a folder of its own for its state.
+struct Program {
+    socket: String,
+    folder: PathBuf,
+    running: Child,
+}
+
+impl Program {
+    fn start(test: &str) -> Self {
+        let socket = format!("qlcrs-test-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(&socket);
+        std::fs::create_dir_all(folder.join("resources/fixtures")).unwrap();
+        let running = Self::spawn(&socket, &folder);
+        Self { socket, folder, running }
+    }
+
+    fn spawn(socket: &str, folder: &Path) -> Child {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_qlcrs-engine"));
+        for variable in ["XDG_STATE_HOME", "LOCALAPPDATA", "HOME"] {
+            command.env(variable, folder);
+        }
+        command.args(["--socket", socket]).arg(folder.join("resources"));
+        command.stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    fn join(&self) -> Peer {
+        let until = Instant::now() + Duration::from_secs(20);
+        while Client::connect(&self.socket, "Test").is_err() {
+            assert!(Instant::now() < until, "the engine does not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+        Peer::join(&self.socket, "Anna")
+    }
+
+    /// The engine removes the file when it opens the show, and writes it again soon after.
+    fn wait_for_state(&self) {
+        let folders = ["qlcrs", "QLCrs", "Library/Application Support/QLCrs"];
+        let file = format!("running-{}.json", self.socket);
+        let until = Instant::now() + Duration::from_secs(20);
+        while !folders.iter().any(|folder| self.folder.join(folder).join(&file).exists()) {
+            assert!(Instant::now() < until, "the state is not written");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ends the program without a warning.
+    fn crash(&mut self) {
+        self.running.kill().unwrap();
+        self.running.wait().unwrap();
+        self.running = Self::spawn(&self.socket, &self.folder);
+    }
+
+    fn restart(&mut self, peer: &mut Peer) {
+        peer.ask(Request::Shutdown).unwrap();
+        self.running.wait().unwrap();
+        self.running = Self::spawn(&self.socket, &self.folder);
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.running.kill();
+        let _ = self.running.wait();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// The channels that are not at 0.
+fn values(mirror: &Mirror) -> Vec<(usize, u8)> {
+    let values = mirror.frames.iter().flatten().copied().enumerate();
+    values.filter(|(_, value)| *value > 0).collect()
+}
+
+#[test]
+fn the_lights_come_back_after_a_crash_and_after_a_restart() {
+    let mut program = Program::start("crash");
+    let mut anna = program.join();
+    anna.open_show();
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    anna.ask(Request::Act(LiveAction::GrandMaster(180))).unwrap();
+    anna.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
+    // The fade is over.
+    thread::sleep(Duration::from_millis(2_500));
+    program.wait_for_state();
+    while let Ok(FromEngine::Event(event)) = anna.messages.try_recv() {
+        anna.mirror.take(event).unwrap();
+    }
+    let lit = values(&anna.mirror);
+    assert!(!lit.is_empty());
+
+    for crashes in [true, false] {
+        match crashes {
+            true => program.crash(),
+            false => program.restart(&mut anna),
+        }
+        anna = program.join();
+        anna.ask(Request::WatchFrames(true)).unwrap();
+        anna.open_show();
+        let is_frame =
+            |message: &FromEngine| matches!(message, FromEngine::Event(Event::Frames(_)));
+        let first = anna.wait(|message, mirror| is_frame(message).then(|| values(mirror)));
+        assert_eq!(first, lit, "crashed: {crashes}");
+        let live = LiveState { active: vec![SCENE], grand_master: 180, blackout: false };
+        assert_eq!(anna.mirror.now.live, live);
+        program.wait_for_state();
+    }
+    // Opened once more on purpose, the show starts from the beginning.
+    anna.open_show();
+    assert_eq!(anna.mirror.now.live, LiveState::default());
 }
 
 #[test]

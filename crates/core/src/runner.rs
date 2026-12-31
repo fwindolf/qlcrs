@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
@@ -15,7 +17,7 @@ type Functions = BTreeMap<FunctionId, Function>;
 ///
 /// The order in which things happen within a tick copies QLC+, because it decides which function
 /// wins on a latest-value channel.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Runner {
     /// In the order they were started.
     running: Vec<FunctionId>,
@@ -24,20 +26,24 @@ pub(crate) struct Runner {
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
+    /// Loaded again after a restart.
+    #[serde(skip)]
     matrices: BTreeMap<FunctionId, LoadedMatrix>,
     beats: BeatClock,
     random: u64,
+    #[serde(skip)]
     changes: Vec<FaderChange>,
+    #[serde(skip)]
     events: Vec<RunEvent>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Source {
     User,
     Function(FunctionId),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Run {
     /// Who wants the function to run. It stops when nobody does.
     sources: Vec<Source>,
@@ -57,14 +63,14 @@ struct Run {
 }
 
 /// Speeds imposed by the function that started this one.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Overrides {
     fade_in: Option<u32>,
     fade_out: Option<u32>,
     duration: Option<u32>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 enum State {
     #[default]
     Idle,
@@ -81,7 +87,7 @@ enum State {
 }
 
 /// The position in a chaser or sequence.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Steps {
     current: Option<Step>,
     last_index: Option<usize>,
@@ -94,7 +100,7 @@ struct Steps {
     position: Option<Position>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Step {
     index: usize,
     function: FunctionId,
@@ -138,6 +144,18 @@ impl Runner {
     pub fn is_started_by_function(&self, id: FunctionId) -> bool {
         let is_function = |source: &Source| matches!(source, Source::Function(_));
         self.runs.get(&id).is_some_and(|run| run.sources.iter().any(is_function))
+    }
+
+    /// What the user started, with the level it was given.
+    pub fn started(&self) -> Vec<(FunctionId, Option<f64>)> {
+        let mut started = self.active();
+        started.retain(|id| self.runs[id].sources.contains(&Source::User));
+        started.into_iter().map(|id| (id, self.runs[&id].level)).collect()
+    }
+
+    /// After a restart, for the show that was played before it.
+    pub fn restore(&mut self, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+        self.load_matrices(&Functions::new(), plan, scripts);
     }
 
     pub fn own_level(&self, id: FunctionId) -> Option<f64> {

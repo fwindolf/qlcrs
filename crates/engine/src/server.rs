@@ -348,6 +348,7 @@ pub fn serve(engine: &mut Engine, server: &Server) {
                             client.outbox.push(FromEngine::Refused("The engine was ended.".into()));
                             client.outbox.close();
                         }
+                        engine.end();
                         // So that the last messages still get out.
                         thread::sleep(TICK);
                         return;

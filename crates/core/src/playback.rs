@@ -422,7 +422,7 @@ impl Default for LiveState {
 /// A channel on its way from one value to another.
 ///
 /// The arithmetic copies QLC+, including that it cuts off fractions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Fade {
     index: usize,
     width: usize,
@@ -443,7 +443,7 @@ struct Fade {
 }
 
 /// What a fade does once its scene has been stopped.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum FadeEnd {
     /// The scene is running, or this is an intensity channel that fades to 0.
     None,
@@ -573,8 +573,36 @@ impl Fade {
     }
 }
 
+/// The ticks after a restart, which catch up with the show. One long tick would not do, because
+/// chasers and beats advance by one step per tick at most.
+const CATCH_UP_TICK: Duration = Duration::from_millis(20);
+
+/// Everything that a restart must not lose, see [`Playback::saved`].
+#[derive(Debug, Serialize)]
+pub struct SavedPlayback<'a> {
+    runner: &'a Runner,
+    faders: &'a [Fader],
+    grand_master: u8,
+    blackout: bool,
+    values: &'a [u8],
+    below: &'a [u8],
+    desk: &'a Desk,
+}
+
+/// What was read back, see [`Playback::restore`].
+#[derive(Debug, Deserialize)]
+pub struct RestoredPlayback {
+    runner: Runner,
+    faders: Vec<Fader>,
+    grand_master: u8,
+    blackout: bool,
+    values: Vec<u8>,
+    below: Vec<u8>,
+    desk: Desk,
+}
+
 /// The channels that something holds or is letting go of.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Fader {
     owner: Owner,
     priority: Priority,
@@ -585,7 +613,7 @@ struct Fader {
     stopping: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Owner {
     Function(FunctionId),
     /// The function is only shown as long as a button is held.
@@ -604,7 +632,7 @@ impl Owner {
 }
 
 /// Faders with a higher priority come later, and so they can win.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum Priority {
     Normal,
     /// Relative effects, which build on everything else, and sliders that follow their channels.
@@ -673,6 +701,45 @@ impl Playback {
     /// Without this, matrices that use scripts stay dark.
     pub fn with_scripts(self, scripts: Box<dyn ScriptEngine>) -> Self {
         Self { scripts, ..self }
+    }
+
+    /// What the user started, with the level it was given.
+    pub fn started(&self) -> Vec<(FunctionId, Option<f64>)> {
+        self.runner.started()
+    }
+
+    pub fn saved(&self) -> SavedPlayback<'_> {
+        SavedPlayback {
+            runner: &self.runner,
+            faders: &self.faders,
+            grand_master: self.grand_master,
+            blackout: self.blackout,
+            values: &self.values,
+            below: &self.below,
+            desk: &self.desk,
+        }
+    }
+
+    /// Goes on where the saved playback was, and `later` than that, which takes a while if it is
+    /// long. The plan has to be of the same show. Returns false if it cannot be, and then nothing has changed.
+    pub fn restore(&mut self, plan: Arc<Plan>, saved: RestoredPlayback, later: Duration) -> bool {
+        let RestoredPlayback { runner, faders, grand_master, blackout, values, below, desk } =
+            saved;
+        if values.len() != plan.universes * UNIVERSE_SIZE || below.len() > values.len() {
+            return false;
+        }
+        self.output = vec![[0; UNIVERSE_SIZE]; plan.universes];
+        (self.runner, self.faders, self.desk) = (runner, faders, desk);
+        (self.grand_master, self.blackout) = (grand_master, blackout);
+        (self.values, self.below) = (values, below);
+        self.plan = plan;
+        self.runner.restore(&self.plan, self.scripts.as_mut());
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.restarted(&layout.console, playback));
+        for _ in 0..later.as_millis() / CATCH_UP_TICK.as_millis() {
+            self.tick(CATCH_UP_TICK);
+        }
+        true
     }
 
     pub fn state(&self) -> LiveState {
@@ -781,6 +848,12 @@ impl Playback {
     pub fn operate(&mut self, action: DeskAction) {
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
+    }
+
+    /// Puts the console where it was in another version of the show.
+    pub fn restore_desk(&mut self, saved: &DeskState) {
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.take_over(&layout.console, playback, saved));
     }
 
     pub fn desk(&self) -> &DeskState {

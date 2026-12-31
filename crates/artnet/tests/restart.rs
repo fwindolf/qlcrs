@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,9 @@ use socket2::{Domain, Socket, Type};
 
 const TICK: Duration = Duration::from_millis(20);
 const FADE: FunctionId = FunctionId(1);
+
+/// Both tests listen on the same port.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Shares the port with the adapter. The more specific address gets the packets.
 fn receiver() -> UdpSocket {
@@ -82,6 +85,7 @@ fn show() -> Show {
 
 #[test]
 fn a_restart_during_a_fade_is_a_short_gap() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|error| error.into_inner());
     let socket = receiver();
     let adapter = env!("CARGO_BIN_EXE_qlcrs-artnet");
     let mut engine = Engine::new(show(), move |_| Some(adapter.into()));
@@ -119,4 +123,46 @@ fn a_restart_during_a_fade_is_a_short_gap() {
     let start = received.iter().rposition(|&(_, number, _)| number == 1).unwrap();
     let numbers: Vec<u8> = received[start..].iter().take(3).map(|&(_, number, _)| number).collect();
     assert_eq!(numbers, [1, 86, 171]);
+}
+
+#[test]
+fn nothing_dark_is_sent_when_the_engine_starts_again() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|error| error.into_inner());
+    let socket = receiver();
+    let folder = std::env::temp_dir().join(format!("qlcrs-artnet-{}", std::process::id()));
+    let engine = || {
+        let adapter = env!("CARGO_BIN_EXE_qlcrs-artnet");
+        let mut engine = Engine::new(Show::default(), move |_| Some(adapter.into()));
+        engine.keep_state_in(folder.join("running.json"));
+        engine.open(Some("show.qxw".into()), show());
+        engine
+    };
+    let play = |engine: &mut Engine, time| {
+        let mut received = Vec::new();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(time) {
+            engine.tick(TICK);
+            thread::sleep(TICK);
+            let mut packet = [0; 1024];
+            while socket.recv(&mut packet).is_ok() {
+                received.push(packet[18]);
+            }
+        }
+        received
+    };
+    let mut first = engine();
+    first.act(LiveAction::Start(FADE));
+    let before = *play(&mut first, 2_000).last().unwrap();
+    assert!(before > 50, "{before}");
+    // Like a crash: nothing is written at the end.
+    drop(first);
+    // What was still on its way.
+    let mut packet = [0; 1024];
+    thread::sleep(Duration::from_millis(300));
+    while socket.recv(&mut packet).is_ok() {}
+
+    let after = play(&mut engine(), 1_000);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(after.len() > 10, "{after:?}");
+    assert!(after.iter().all(|&value| value + 5 >= before), "{before}, then {after:?}");
 }

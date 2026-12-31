@@ -203,14 +203,14 @@ pub(crate) struct Move {
 }
 
 /// The progress of a running effect.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct EfxRun {
     elapsed_ms: u32,
     loop_ms: u32,
     entries: Vec<Entry>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Entry {
     elapsed_ms: u32,
     /// On the way back in ping-pong order.

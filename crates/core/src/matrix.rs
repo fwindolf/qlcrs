@@ -194,7 +194,7 @@ fn colours(matrix: &Matrix) -> (Rgb, Option<Rgb>) {
 }
 
 /// The progress of a running matrix.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct MatrixRun {
     step: i32,
     steps: i32,

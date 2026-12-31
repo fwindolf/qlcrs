@@ -1,5 +1,6 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
+mod keeper;
 mod server;
 
 use std::collections::BTreeMap;
@@ -20,6 +21,9 @@ use qlcrs_core::{
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_script::JavaScript;
 
+use keeper::Keeper;
+
+pub use keeper::default_path as default_state_path;
 pub use server::{Clients, Server, serve};
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
@@ -39,6 +43,7 @@ pub struct Engine {
     reports: Receiver<(String, device::Event)>,
     report_sender: Sender<(String, device::Event)>,
     project: Option<PathBuf>,
+    keeper: Option<Keeper>,
     /// Counts the changes of the show.
     number: u64,
     /// The state that clients know.
@@ -120,12 +125,26 @@ impl Engine {
             reports,
             report_sender,
             project: None,
+            keeper: None,
             number: 0,
             live: LiveState::default(),
             events: Vec::new(),
         };
         engine.show_changed();
         engine
+    }
+
+    /// Keeps what is running in this file. If the show that is opened next was running there until a
+    /// moment ago, it goes on.
+    pub fn keep_state_in(&mut self, path: PathBuf) {
+        self.keeper = Some(Keeper::new(path));
+    }
+
+    /// The program ends now, on purpose.
+    pub fn end(&mut self) {
+        if let Some(mut keeper) = self.keeper.take() {
+            keeper.end(&self.playback);
+        }
     }
 
     pub fn show(&self) -> &Show {
@@ -146,13 +165,20 @@ impl Engine {
         }
     }
 
-    /// Replaces the show and stops everything that runs.
+    /// Replaces the show and stops everything that runs. After a restart, see
+    /// [`Self::keep_state_in`].
     pub fn open(&mut self, project: Option<PathBuf>, show: Show) {
+        let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
+        let keeper = self.keeper.as_mut();
+        // Before the first frame, so that the devices hold their last one until then.
+        if let Some(found) = keeper.and_then(|keeper| keeper.opened(project.as_deref(), &show)) {
+            found.restore(&show, &mut playback);
+        }
         self.project = project;
         self.history = History::new(show);
         self.number += 1;
-        self.playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
-        self.live = LiveState::default();
+        self.live = playback.state();
+        self.playback = playback;
         self.show_changed();
         // The snapshot is newer than all of them.
         self.events.clear();
@@ -204,6 +230,9 @@ impl Engine {
     }
 
     fn changed(&mut self, commands: Vec<Command>) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.edited();
+        }
         self.number += 1;
         let history = self.history_state();
         self.events.push(Event::Changed(Change { number: self.number, commands, history }));
@@ -211,12 +240,27 @@ impl Engine {
     }
 
     pub fn act(&mut self, action: LiveAction) {
+        self.touched();
         self.playback.act(action);
     }
 
     /// Uses the virtual console, like the mouse and controllers do.
     pub fn operate(&mut self, action: DeskAction) {
+        self.touched();
         self.playback.operate(action);
+    }
+
+    /// To be called when the project file holds the show with all edits.
+    pub fn project_saved(&mut self) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.saved(self.history.show());
+        }
+    }
+
+    fn touched(&mut self) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.touched();
+        }
     }
 
     /// What happened since the last call.
@@ -298,6 +342,9 @@ impl Engine {
                 frames.get(*universe as usize).map_or_else(|| vec![0; 512], |v| v.to_vec());
             let used = self.plan.used_channels(*universe) as u16;
             adapter.send(line, Frame { values, used });
+        }
+        if let Some(keeper) = &mut self.keeper {
+            keeper.after(elapsed, &self.playback);
         }
     }
 

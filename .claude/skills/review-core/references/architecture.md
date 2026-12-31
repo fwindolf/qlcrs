@@ -11,7 +11,7 @@ One engine owns the show and the output. Clients ask it for changes, adapters ta
 | A3 | Is there one source of truth? | New fields and caches | A state is kept twice without one side being told of every change, or a view remembers what the engine already says |
 | A4 | Does every change of the show go through a command with an exact undo? | New ways to write to the show | A second path; an undo that restores less or in the wrong order; a command that fails after it changed something |
 | A5 | Can the output loop wait or grow? | Everything called from the tick, locks, channels | It can block on a client, adapter, file, script or a lock held during such work; its cost depends on the size of the show; a queue has no limit |
-| A6 | What happens if the other side dies right now? | Each new exchange between programs | The show stops, stays half changed or needs a restart; the new state is missing after an adapter or a client comes back; a restart sends darkness |
+| A6 | What happens if the other side dies right now? | Each new exchange between programs | The show stops, stays half changed or needs a restart; the new state is missing after an adapter or a client comes back; a restart sends darkness; a stored state is restored wrongly after a long time without any action |
 | A7 | Can a later client use it without new work? | New requests, events, permissions | It works only for the window, needs knowledge of a screen, or is protected only by a disabled button |
 | A8 | Is it as small as the task? | New crates, traits, layers, settings, dependencies | A part exists for something nobody uses yet, or a dependency replaces a few lines |
 
