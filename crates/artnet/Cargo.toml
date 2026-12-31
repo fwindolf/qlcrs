@@ -14,7 +14,7 @@ workspace = true
 if-addrs = "0.16"
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 qlcrs-engine.workspace = true
