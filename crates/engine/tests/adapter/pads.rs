@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use qlcrs_device::{Driver, LineState, Replies, Reply, Request, Role, serve};
+use qlcrs_core::{DeviceRef, KnownDevice, Role};
+use qlcrs_device::{Driver, LineState, Replies, Reply, Request, serve};
 
-struct Pads;
+/// Whether it has told the engine which devices there are.
+struct Pads(bool);
 
 impl Driver for Pads {
     const INTERVAL: Duration = Duration::from_secs(1);
@@ -25,9 +27,15 @@ impl Driver for Pads {
         }
     }
 
-    fn idle(&mut self, _: &Replies) {}
+    fn idle(&mut self, replies: &Replies) {
+        if !std::mem::replace(&mut self.0, true) {
+            let device = DeviceRef { id: Some("1".into()), ..DeviceRef::default() };
+            let roles = [(Role::Input, vec![])].into();
+            replies.send(Reply::Devices(vec![KnownDevice { device, name: "Pad".into(), roles }]));
+        }
+    }
 }
 
 fn main() {
-    serve(Pads);
+    serve(Pads(false));
 }

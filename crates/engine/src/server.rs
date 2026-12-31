@@ -318,6 +318,7 @@ struct Client {
     info: ClientInfo,
     outbox: Arc<Outbox>,
     watches_frames: bool,
+    watches_devices: bool,
     /// The widgets that it holds down.
     holds: BTreeSet<WidgetId>,
     keys: BTreeSet<String>,
@@ -371,6 +372,7 @@ impl Clients {
                         info,
                         outbox,
                         watches_frames: false,
+                        watches_devices: false,
                         holds: BTreeSet::new(),
                         keys: BTreeSet::new(),
                     },
@@ -382,6 +384,7 @@ impl Clients {
                 if let Some(mut client) = self.0.remove(&client) {
                     client.release(engine);
                 }
+                self.update_watch(engine);
                 self.tell(engine);
                 self.tell_clients();
             }
@@ -496,6 +499,10 @@ impl Clients {
                 client.watches_frames = watch;
                 client.outbox.forget_frames();
             }
+            Request::WatchDevices(watch) => {
+                client.watches_devices = watch;
+                self.update_watch(engine);
+            }
             Request::Open(_)
             | Request::OpenAgain(_)
             | Request::Save(_)
@@ -508,6 +515,11 @@ impl Clients {
             }
         }
         Ok(Answer::Done)
+    }
+
+    /// Runs the adapters for all devices as long as somebody looks for them.
+    fn update_watch(&self, engine: &mut Engine) {
+        engine.watch_devices(self.0.values().any(|client| client.watches_devices));
     }
 
     fn may_open(&self, client: ClientId) -> bool {
@@ -529,7 +541,9 @@ impl Clients {
             engine.preview(of, None);
         }
         client.outbox.lock().may_open = rights.contains(&Right::Administer);
+        client.watches_devices &= rights.contains(&Right::EditDevices);
         client.info.rights = rights;
+        self.update_watch(engine);
         self.tell_clients();
         Ok(Answer::Done)
     }

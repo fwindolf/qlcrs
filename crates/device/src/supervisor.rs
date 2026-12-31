@@ -7,9 +7,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{Patch, SoundId};
+use qlcrs_core::{KnownDevice, Patch, Role, SoundId};
 
-use crate::{Frame, Light, LineId, LineState, Reply, Request, Role, SoundSettings, SoundState};
+use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
 
 const PING_INTERVAL: Duration = Duration::from_millis(100);
 /// An adapter that takes longer to answer hangs.
@@ -20,6 +20,15 @@ const EXIT_WITHIN: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(5);
 /// After this long, a failure counts as the first one again.
 const STABLE_AFTER: Duration = Duration::from_secs(10);
+
+/// How many names a line can learn from its device, and how long each can be.
+const MOST_NAMES: usize = 4096;
+const LONGEST_NAME: usize = 255;
+/// How many settings of a line and devices the engine hears of.
+const MOST_SETTINGS: usize = 64;
+const MOST_DEVICES: usize = 256;
+/// How many channels of a line are remembered.
+const MOST_HEARD: usize = 1 << 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -38,6 +47,13 @@ pub enum Event {
         channel: u32,
         value: u8,
     },
+    /// See [`Reply::Settings`].
+    Settings {
+        line: LineId,
+        options: BTreeMap<String, String>,
+    },
+    /// See [`Reply::Devices`].
+    Devices(Vec<KnownDevice>),
     Sound {
         sound: SoundId,
         state: SoundState,
@@ -47,8 +63,8 @@ pub enum Event {
 /// An adapter program that is kept running.
 ///
 /// No method waits for the program. What the program has to know after a restart is kept here:
-/// the open lines with the last frame, the lights and the device of each, and the sounds with their
-/// positions.
+/// the open lines with the last frame, the lights, the device, the names and the inputs of each, and the
+/// sounds with their positions.
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<Shared>,
@@ -103,6 +119,9 @@ struct Line {
     settings: LineSettings,
     frame: Option<Frame>,
     lights: BTreeMap<u32, Light>,
+    heard: BTreeMap<u32, u8>,
+    /// The names that came from the device.
+    learned: BTreeMap<u32, String>,
 }
 
 #[derive(Debug)]
@@ -135,6 +154,7 @@ pub struct LineSettings {
     pub role: Role,
     pub patch: Patch,
     pub init: Option<Vec<u8>>,
+    pub names: BTreeMap<u32, String>,
 }
 
 impl Adapter {
@@ -156,7 +176,12 @@ impl Adapter {
     /// Also replaces the line if it is open already.
     pub fn open(&self, line: LineId, settings: LineSettings) {
         let mut state = self.shared.lock();
-        state.lines.insert(line, Line { settings, frame: None, lights: BTreeMap::new() });
+        // What the console has is still from there.
+        let old = state.lines.remove(&line).map(|old| (old.heard, old.learned));
+        let (heard, learned) = old.unwrap_or_default();
+        state
+            .lines
+            .insert(line, Line { settings, frame: None, lights: BTreeMap::new(), heard, learned });
         state.to_send.remove(&line);
         state.to_light.retain(|(id, _)| *id != line);
         state.to_open.insert(line);
@@ -268,8 +293,11 @@ impl State {
         let closed = std::mem::take(&mut self.to_close).into_iter();
         requests.extend(closed.map(|line| Request::Close { line }));
         for id in std::mem::take(&mut self.to_open) {
-            let LineSettings { universe, role, patch, init } = self.lines[&id].settings.clone();
-            requests.push(Request::Open { line: id, universe, role, patch, init });
+            let Line { settings, heard, learned, .. } = &self.lines[&id];
+            let LineSettings { universe, role, patch, init, mut names } = settings.clone();
+            names.extend(learned.clone());
+            let heard = heard.clone();
+            requests.push(Request::Open { line: id, universe, role, patch, init, names, heard });
         }
         for id in std::mem::take(&mut self.to_send) {
             if let Some(frame) = self.lines[&id].frame.clone() {
@@ -429,7 +457,29 @@ impl<R: Fn(Event)> Supervisor<R> {
                         open.settings.patch.device = device;
                     }
                 }
+                Ok(Signal::Reply(Reply::Name { line, channel, name })) => {
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+                        let names = &mut open.learned;
+                        let fits = names.len() < MOST_NAMES || names.contains_key(&channel);
+                        if fits && name.len() <= LONGEST_NAME {
+                            names.insert(channel, name);
+                        }
+                    }
+                }
+                Ok(Signal::Reply(Reply::Settings { line, options })) => {
+                    let options = options.into_iter().take(MOST_SETTINGS).collect();
+                    (self.report)(Event::Settings { line, options });
+                }
+                Ok(Signal::Reply(Reply::Devices(mut devices))) => {
+                    devices.truncate(MOST_DEVICES);
+                    (self.report)(Event::Devices(devices));
+                }
                 Ok(Signal::Reply(Reply::Input { line, channel, value })) => {
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line)
+                        && (open.heard.len() < MOST_HEARD || open.heard.contains_key(&channel))
+                    {
+                        open.heard.insert(channel, value);
+                    }
                     (self.report)(Event::Input { line, channel, value });
                 }
                 Ok(Signal::Reply(Reply::Sound { sound, state })) => {

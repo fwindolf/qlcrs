@@ -73,8 +73,22 @@ sending anything:
 
     target/qlcplus-5.4.0/packets target/qlcplus-5.4.0/build/plugins/artnet/src/libartnet.so < tools/reference/packets/artnet.txt
 
-A test of `qlcrs-artnet` sends the same frames and compares the packets. It leaves out the sequence number, the search
-for devices, and frames that are repeated. E1.31, OSC and the inputs of Art-Net have no adapter in QLCrs yet.
+Tests of `qlcrs-artnet`, `qlcrs-sacn` and `qlcrs-osc` do the same steps and compare the packets and values. They leave
+out the numbers of packets, the address of the network card, the search for devices, and frames that are repeated. The
+inputs of Art-Net have no adapter in QLCrs yet.
+
+QLCrs differs from QLC+ on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The number of the first E1.31 packet is 1, so receivers can ignore the first 20 after a restart. | The first frame goes out twice, with numbers that get past that. |
+| An E1.31 input ignores the multicast address of the project and always listens to the one of its universe. | It listens to the address of the project. |
+| Without a multicast address, universes after 255 have none that works. | They get the one that the standard gives their number. |
+| OSC sends no dark channels at the start. | It sends all channels in use, because the receiver may still have others from before. |
+| An OSC control that was not used yet gets no light if its profile does not know its path. | It gets the light as soon as it is used. |
+| Every OSC name in a profile is used as a path. | Only those that begin with `/` are, for the others the path that came in counts. |
+| An OSC path that ends with `_` and a letter counts as the first part of a control. | It is a control of its own. |
+| Texts and binary data in an OSC message shift the numbers after them. | They are skipped. |
 
 ## Saved projects
 

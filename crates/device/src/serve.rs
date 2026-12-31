@@ -37,6 +37,19 @@ impl Replies {
     }
 }
 
+/// Tells the engine the state of a line when it changes.
+#[derive(Clone, Debug, Default)]
+pub struct Told(Option<LineState>);
+
+impl Told {
+    pub fn tell(&mut self, line: LineId, state: LineState, replies: &Replies) {
+        if self.0.as_ref() != Some(&state) {
+            replies.line(line, state.clone());
+            self.0 = Some(state);
+        }
+    }
+}
+
 /// Runs an adapter until the engine closes the connection.
 ///
 /// Pings are answered between calls to the driver, so a driver that hangs is noticed.

@@ -1,7 +1,9 @@
 //! QLC+ numbers everything a controller can send: control changes from 0, notes from 128 and so on.
 //! Projects and input profiles contain these numbers.
 
-use qlcrs_core::Patch;
+use std::collections::BTreeMap;
+
+use qlcrs_core::{DeviceOption, OptionKind, Patch, Role};
 use qlcrs_device::Light;
 
 const NOTE_OFF: u8 = 0x80;
@@ -32,6 +34,19 @@ pub enum Mode {
     ProgramChange,
 }
 
+impl Mode {
+    const ALL: [Self; 3] = [Self::ControlChange, Self::Note, Self::ProgramChange];
+
+    /// In projects.
+    fn name(self) -> &'static str {
+        match self {
+            Self::ControlChange => "Control Change",
+            Self::Note => "Note Velocity",
+            Self::ProgramChange => "Program Change",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// From 0 to 15, or 16 for all.
@@ -49,13 +64,32 @@ impl Settings {
         Self {
             midi_channel: option("midichannel").and_then(|text| text.parse().ok()).unwrap_or(0),
             mode: match option("mode") {
-                Some("Note Velocity") => Mode::Note,
-                Some("Program Change") => Mode::ProgramChange,
-                _ => Mode::ControlChange,
-            },
+                Some(text) => Mode::ALL.into_iter().find(|mode| mode.name() == text),
+                None => None,
+            }
+            .unwrap_or_default(),
             note_off: !matches!(option("MIDISendNoteOff"), Some("false" | "0")),
         }
     }
+
+    /// As they are in a patch.
+    pub fn options(self, role: Role) -> BTreeMap<String, String> {
+        let channel = ("midichannel".into(), self.midi_channel.to_string());
+        let mode = (role != Role::Input).then(|| ("mode".into(), self.mode.name().into()));
+        [channel].into_iter().chain(mode).collect()
+    }
+}
+
+/// What a patch can set.
+pub fn options(role: Role) -> Vec<DeviceOption> {
+    let channel = OptionKind::Number { min: 0, max: ALL_CHANNELS.into() };
+    let mut options = vec![DeviceOption::new("midichannel", channel)];
+    if role != Role::Input {
+        let modes = Mode::ALL.map(|mode| mode.name().to_owned()).to_vec();
+        options.push(DeviceOption::new("mode", OptionKind::Choice(modes)));
+        options.push(DeviceOption::new("initmessage", OptionKind::MidiTemplate));
+    }
+    options
 }
 
 /// Finds the beats in a MIDI clock.

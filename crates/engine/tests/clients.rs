@@ -12,11 +12,12 @@ use qlcrs_qlc::Library;
 const SCENE: FunctionId = FunctionId(3);
 const FOLLOWER: WidgetId = WidgetId(7);
 
-/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`.
+/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`, also for OSC.
 fn start(test: &str) -> (String, JoinHandle<()>) {
     let socket = format!("qlcrs-test-{test}-{}", std::process::id());
     let server = Server::listen(&socket, Library::default(), None).unwrap();
-    let find = |name: &str| (name == "Pads").then(|| env!("CARGO_BIN_EXE_pads").into());
+    let find =
+        |name: &str| ["Pads", "OSC"].contains(&name).then(|| env!("CARGO_BIN_EXE_pads").into());
     let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
     (socket, engine)
 }
@@ -520,6 +521,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::OpenAgain(show_file())),
         (Right::Administer, Request::Save("/none/show.qxw".into())),
         (Right::Administer, Request::RestartAdapter("Pads".into())),
+        (Right::EditDevices, Request::WatchDevices(true)),
         (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
         (Right::Administer, Request::Shutdown),
     ];
@@ -817,6 +819,26 @@ fn a_client_that_watches_again_gets_the_values_that_did_not_change() {
         anna.wait(|message, _| has_values(message));
         anna.ask(Request::WatchFrames(false)).unwrap();
     }
+}
+
+#[test]
+fn a_client_that_looks_for_devices_gets_those_that_the_show_does_not_use() {
+    let (socket, _) = start("devices");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::WatchDevices(true)).unwrap();
+    anna.until(|now| now.devices.known.get("OSC").is_some_and(|known| known[0].name == "Pad"));
+    // Nobody else would end it.
+    let id = ben.client.id();
+    anna.ask(Request::SetRights { client: id, rights: Rights::new() }).unwrap();
+    let nobody_looks =
+        |now: &Snapshot| now.devices.known.is_empty() && !now.devices.adapters.contains_key("OSC");
+    anna.until(nobody_looks);
+    anna.ask(Request::SetRights { client: id, rights: Right::ALL.into() }).unwrap();
+    ben.ask(Request::WatchDevices(true)).unwrap();
+    anna.until(|now| !nobody_looks(now));
+    drop(ben);
+    anna.until(nobody_looks);
 }
 
 #[test]

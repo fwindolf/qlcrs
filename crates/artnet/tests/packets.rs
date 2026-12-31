@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceRef, Patch, UNIVERSE_SIZE};
-use qlcrs_device::{Adapter, Frame, LineId, LineSettings, Role};
+use qlcrs_core::{DeviceRef, Patch, Role, UNIVERSE_SIZE};
+use qlcrs_device::{Adapter, Frame, LineId, LineSettings};
 use socket2::{Domain, Socket, Type};
 
 /// Made by `tools/reference/packets.cpp`, which describes the format.
@@ -42,7 +42,16 @@ fn frames_give_the_packets_of_qlc() {
             let device = DeviceRef { id: Some(ADDRESS.into()), ..DeviceRef::default() };
             let patch = Patch { adapter: "ArtNet".into(), device, options };
             let universe = universe as u16;
-            adapter.open(line, LineSettings { universe, role: Role::Output, patch, init: None });
+            adapter.open(
+                line,
+                LineSettings {
+                    universe,
+                    role: Role::Output,
+                    patch,
+                    init: None,
+                    names: BTreeMap::new(),
+                },
+            );
             continue;
         }
 

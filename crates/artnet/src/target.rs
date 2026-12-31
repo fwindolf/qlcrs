@@ -1,8 +1,8 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 
-use if_addrs::{IfAddr, get_if_addrs};
 use qlcrs_core::Patch;
 use qlcrs_device::LineState;
+use qlcrs_net::{Interface, find_interface};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -12,30 +12,6 @@ pub struct Target {
     pub every_tick: bool,
     /// Leave out the channels after the last fixture.
     pub partial: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Interface {
-    pub address: Ipv4Addr,
-    pub broadcast: Ipv4Addr,
-}
-
-/// In the order in which QLC+ numbers them.
-pub fn interfaces() -> Vec<Interface> {
-    let mut interfaces: Vec<_> = get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|interface| match interface.addr {
-            IfAddr::V4(v4) => Some(Interface {
-                address: v4.ip,
-                broadcast: v4.broadcast.filter(|_| !v4.ip.is_loopback()).unwrap_or(v4.ip),
-            }),
-            IfAddr::V6(_) => None,
-        })
-        .collect();
-    interfaces.sort_by_key(|interface| interface.address.to_string());
-    interfaces.dedup();
-    interfaces
 }
 
 /// Where to send a universe, or why that is not possible right now.
@@ -66,19 +42,6 @@ pub fn find_target(
     Ok(Target { address, universe, every_tick: partial || mode == "Full", partial })
 }
 
-fn find_interface(patch: &Patch, interfaces: &[Interface]) -> Option<Interface> {
-    let device = &patch.device;
-    if device.id.is_none() && device.name.is_none() {
-        return interfaces.get(device.line? as usize).copied();
-    }
-    // Older files have the address as the name.
-    let names = [&device.id, &device.name];
-    let mut addresses = names.into_iter().flatten().filter_map(|name| name.parse::<IpAddr>().ok());
-    addresses.find_map(|address| {
-        interfaces.iter().find(|interface| IpAddr::V4(interface.address) == address).copied()
-    })
-}
-
 /// Old projects only have the last parts of an address, the rest is that of the interface.
 fn complete(text: &str, interface: Ipv4Addr) -> Option<Ipv4Addr> {
     let parts: Vec<u8> = text.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
@@ -98,8 +61,9 @@ mod tests {
         Interface {
             address: Ipv4Addr::new(10, 1, 2, 3),
             broadcast: Ipv4Addr::new(10, 1, 255, 255),
+            card: None,
         },
-        Interface { address: Ipv4Addr::LOCALHOST, broadcast: Ipv4Addr::LOCALHOST },
+        Interface { address: Ipv4Addr::LOCALHOST, broadcast: Ipv4Addr::LOCALHOST, card: None },
     ];
 
     fn patch(device: DeviceRef, options: &[(&str, &str)]) -> Patch {

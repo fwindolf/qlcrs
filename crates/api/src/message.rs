@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, LiveAction,
-    LiveState, Modifier, Part, Position, Show, SoundInfo, Values,
+    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
+    LiveAction, LiveState, Modifier, Part, Position, Show, SoundInfo, Values,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -73,6 +73,9 @@ pub enum Request {
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
     WatchFrames(bool),
+    /// Whether to look for every device that QLCrs can use, see [`Devices::known`]. It ends when the
+    /// client leaves.
+    WatchDevices(bool),
     /// Gives a client these rights instead of those that it has. What it holds down or shows on
     /// stage ends if it may no longer do so. A fader that it moved with [`DeskAction::Input`] stays,
     /// like that of a controller that is unplugged.
@@ -233,7 +236,7 @@ pub enum Event {
     Positions(Vec<Position>),
     /// The widgets of the console that show something else now.
     Desk(DeskState),
-    Devices(Devices),
+    Devices(Box<Devices>),
     /// A fader or button of a controller was used.
     Input {
         universe: u16,
@@ -292,6 +295,11 @@ pub struct Devices {
     /// By the kind of device, as QLC+ names it.
     pub adapters: BTreeMap<String, AdapterState>,
     pub connections: Vec<(Connection, ConnectionState)>,
+    /// The settings that open connections use, also those that the show does not have.
+    pub settings: Vec<(Connection, BTreeMap<String, String>)>,
+    /// The devices that can be used right now, by their kind. A kind is only complete while the show
+    /// uses it or a client asks with [`Request::WatchDevices`].
+    pub known: BTreeMap<String, Vec<KnownDevice>>,
     /// Why audio functions are silent or play on another device, until they start again.
     pub sound_problems: BTreeMap<FunctionId, String>,
 }

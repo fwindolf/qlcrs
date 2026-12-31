@@ -49,7 +49,7 @@ pub use matrix::{Matrix, MatrixDrives, Pattern, PatternRef, Pixels, ScriptEngine
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use part::Part;
-pub use patch::{DeviceRef, Patch, Universe};
+pub use patch::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role, Universe};
 pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
 };

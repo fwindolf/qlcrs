@@ -93,7 +93,15 @@ impl Rig {
     fn open(&mut self, line: u32, role: Role, device: DeviceRef) {
         let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
         let init = (role == Role::Feedback).then(|| SETUP.to_vec());
-        let request = Request::Open { line: LineId(line), universe: 0, role, patch, init };
+        let request = Request::Open {
+            line: LineId(line),
+            universe: 0,
+            role,
+            patch,
+            init,
+            names: BTreeMap::new(),
+            heard: BTreeMap::new(),
+        };
         self.midi.handle(request, &self.replies);
     }
 

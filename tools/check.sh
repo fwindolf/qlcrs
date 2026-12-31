@@ -93,7 +93,7 @@ finish
 if [ "$(uname)" = Linux ]; then
   # The tests that start programs, and so depend on real time.
   programs=$(cargo test --locked --no-run 2>&1 |
-    sed -nE 's/^ *Executable tests\/(.*)\.rs \((.*\/qlcrs-(artnet|device|engine|midi)\/.*)\)$/\3-\1 \2/p')
+    sed -nE 's/^ *Executable tests\/(.*)\.rs \((.*\/qlcrs-(artnet|device|engine|midi|osc|sacn)\/.*)\)$/\3-\1 \2/p')
   [ -n "$programs" ] || { echo "FAILED  no test programs found for a slow computer"; exit 1; }
   core=0
   while read -r name program; do

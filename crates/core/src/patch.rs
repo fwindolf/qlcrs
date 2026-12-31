@@ -44,3 +44,54 @@ pub struct DeviceRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }
+
+/// What a connection is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Role {
+    /// DMX values go to the device.
+    Output,
+    /// Faders and buttons come from the device.
+    Input,
+    /// The lights of a controller.
+    Feedback,
+}
+
+/// A device that can be used right now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownDevice {
+    /// What a patch for it contains.
+    pub device: DeviceRef,
+    /// For people. Several devices can have the same one.
+    pub name: String,
+    /// What it can be used for, and the settings that a patch can have for that.
+    pub roles: BTreeMap<Role, Vec<DeviceOption>>,
+}
+
+/// One of the [`Patch::options`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceOption {
+    pub name: String,
+    pub kind: OptionKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OptionKind {
+    /// `1` or `0`.
+    Switch,
+    /// Both limits are possible values.
+    Number {
+        min: u32,
+        max: u32,
+    },
+    /// An IPv4 address.
+    Address,
+    Choice(Vec<String>),
+    /// The name of a MIDI template.
+    MidiTemplate,
+}
+
+impl DeviceOption {
+    pub fn new(name: &str, kind: OptionKind) -> Self {
+        Self { name: name.into(), kind }
+    }
+}

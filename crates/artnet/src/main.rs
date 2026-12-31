@@ -7,15 +7,15 @@ mod target;
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use qlcrs_core::Patch;
-use qlcrs_device::{Driver, Frame, LineId, LineState, Replies, Request, serve};
-use socket2::{Domain, Protocol, Socket, Type};
+use qlcrs_device::{Driver, Frame, LineId, LineState, Replies, Request, Told, serve};
+use qlcrs_net::{Interface, bind_shared, interfaces};
 
 use packet::Sequence;
-use target::{Interface, Target, find_target, interfaces};
+use target::{Target, find_target};
 
 /// How often an unchanged universe is sent again.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -27,20 +27,13 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
-/// Art-Net expects both sides to use its port. The port is shared, so that other lighting
-/// software can run on the same computer.
+/// Art-Net expects both sides to use its port.
 fn open_socket() -> io::Result<UdpSocket> {
-    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_broadcast(true)?;
-    socket.set_reuse_address(true)?;
-    #[cfg(all(unix, not(target_os = "linux")))]
-    socket.set_reuse_port(true)?;
-    let address = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, packet::PORT);
-    if let Err(error) = socket.bind(&address.into()) {
+    bind_shared(Ipv4Addr::UNSPECIFIED, packet::PORT).or_else(|error| {
         // Most receivers accept any port.
         eprintln!("Art-Net port {} is taken: {error}", packet::PORT);
-    }
-    Ok(socket.into())
+        bind_shared(Ipv4Addr::UNSPECIFIED, 0)
+    })
 }
 
 struct ArtNet {
@@ -53,8 +46,7 @@ struct Line {
     universe: u16,
     patch: Patch,
     target: Result<Target, LineState>,
-    /// What the engine was told last.
-    state: Option<LineState>,
+    told: Told,
     frame: Option<Frame>,
     sequence: Sequence,
     /// The values that were sent last, and when.
@@ -72,7 +64,7 @@ impl Driver for ArtNet {
                     universe,
                     patch,
                     target,
-                    state: None,
+                    told: Told::default(),
                     frame: None,
                     sequence: Sequence::default(),
                     sent: None,
@@ -130,14 +122,7 @@ impl ArtNet {
 impl Line {
     fn report_target(&mut self, id: LineId, replies: &Replies) {
         let state = self.target.as_ref().err().cloned().unwrap_or(LineState::Connected);
-        self.report(state, id, replies);
-    }
-
-    fn report(&mut self, state: LineState, id: LineId, replies: &Replies) {
-        if self.state.as_ref() != Some(&state) {
-            replies.line(id, state.clone());
-            self.state = Some(state);
-        }
+        self.told.tell(id, state, replies);
     }
 
     fn values(&self) -> Option<&[u8]> {
@@ -164,6 +149,6 @@ impl Line {
             Ok(_) => LineState::Connected,
             Err(error) => LineState::Failed(error.to_string()),
         };
-        self.report(state, id, replies);
+        self.told.tell(id, state, replies);
     }
 }

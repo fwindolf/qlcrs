@@ -22,10 +22,11 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, DeskAction, DeskLight, FunctionKind, History, LiveAction, LiveState,
-    Part, Plan, Playback, Revision, Show, SoundInfo, UNIVERSE_SIZE, UndoError, Values,
+    Command, CommandError, DeskAction, DeskLight, FunctionKind, History, InputProtocol, LiveAction,
+    LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo, UNIVERSE_SIZE, UndoError,
+    Values,
 };
-use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
+use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_qlc::Original;
 use qlcrs_script::JavaScript;
 
@@ -42,8 +43,13 @@ pub use server::{Clients, Server, serve};
 use sounds::Sounds;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 3] =
-    [("ArtNet", "qlcrs-artnet"), ("MIDI", "qlcrs-midi"), (sounds::ADAPTER, "qlcrs-audio")];
+const ADAPTERS: [(&str, &str); 5] = [
+    ("ArtNet", "qlcrs-artnet"),
+    ("E1.31", "qlcrs-sacn"),
+    ("MIDI", "qlcrs-midi"),
+    ("OSC", "qlcrs-osc"),
+    (sounds::ADAPTER, "qlcrs-audio"),
+];
 
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
@@ -55,6 +61,9 @@ pub struct Engine {
     adapters: BTreeMap<String, Adapter>,
     lines: BTreeMap<LineId, LineSettings>,
     devices: Devices,
+    has_sounds: bool,
+    /// See [`Self::watch_devices`].
+    watches_devices: bool,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
     ticked: Option<Instant>,
     /// Together with the kind of device, and when it came.
@@ -141,7 +150,20 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
             {
                 patch.options.entry("MIDISendNoteOff".into()).or_insert_with(|| "false".into());
             }
-            let settings = LineSettings { universe: id, role: role_of(connection), init, patch };
+            let profile = universe.profile.as_ref().and_then(|profile| show.profiles.get(profile));
+            let role = role_of(connection);
+            // Only the lights of OSC need them.
+            let names = match profile
+                .filter(|profile| role == Role::Feedback && profile.protocol == InputProtocol::Osc)
+            {
+                Some(profile) => profile
+                    .controls
+                    .iter()
+                    .map(|(&channel, control)| (channel, control.name.clone()))
+                    .collect(),
+                None => BTreeMap::new(),
+            };
+            let settings = LineSettings { universe: id, role, init, patch, names };
             lines.insert(line_of(connection), settings);
         }
     }
@@ -160,6 +182,8 @@ impl Engine {
             adapters: BTreeMap::new(),
             lines: BTreeMap::new(),
             devices: Devices::default(),
+            has_sounds: false,
+            watches_devices: false,
             ticked: None,
             reports,
             report_sender,
@@ -553,7 +577,7 @@ impl Engine {
         }
         if self.devices != self.told_devices {
             self.told_devices.clone_from(&self.devices);
-            self.events.push(Event::Devices(self.devices.clone()));
+            self.events.push(Event::Devices(Box::new(self.devices.clone())));
         }
         let live = self.playback.state();
         if live != self.live {
@@ -596,6 +620,18 @@ impl Engine {
                         LineState::Failed(reason) => ConnectionState::Failed(reason),
                     };
                 }
+            }
+            device::Event::Settings { line, options } => {
+                if self.lines.contains_key(&line) {
+                    let (connection, settings) = (connection_of(line), &mut self.devices.settings);
+                    match settings.binary_search_by_key(&connection, |(known, _)| *known) {
+                        Ok(at) => settings[at].1 = options,
+                        Err(at) => settings.insert(at, (connection, options)),
+                    }
+                }
+            }
+            device::Event::Devices(devices) => {
+                self.devices.known.insert(adapter, devices);
             }
             device::Event::Sound { sound, state } => {
                 self.sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
@@ -700,23 +736,14 @@ impl Engine {
         }
         self.lines = wanted;
         let functions = &self.history.show().functions;
-        let has_sounds =
+        self.has_sounds =
             functions.values().any(|function| matches!(function.kind, FunctionKind::Audio(_)));
-        if has_sounds {
+        if self.has_sounds {
             self.start_adapter(sounds::ADAPTER);
         }
         let functions = &self.history.show().functions;
         self.devices.sound_problems.retain(|id, _| functions.contains_key(id));
-        let lines = &self.lines;
-        let unused = |name: &String| {
-            let is_for_sounds = has_sounds && name == sounds::ADAPTER;
-            !is_for_sounds && !lines.values().any(|line| line.patch.adapter == *name)
-        };
-        for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
-            // Waits for the program to end, and the show must not.
-            thread::spawn(move || drop(adapter));
-        }
-        self.devices.adapters.retain(|name, _| !unused(name));
+        self.end_unused_adapters();
 
         let known = std::mem::take(&mut self.devices.connections);
         let state = |connection| {
@@ -726,6 +753,41 @@ impl Engine {
         let connections = self.lines.keys().map(|&line| connection_of(line));
         self.devices.connections =
             connections.map(|connection| (connection, state(connection))).collect();
+        let lines = &self.lines;
+        self.devices.settings.retain(|(open, _)| lines.contains_key(&line_of(*open)));
+    }
+
+    /// Runs every adapter, also those that the show does not need, so that [`Devices::known`] is
+    /// complete.
+    pub(crate) fn watch_devices(&mut self, watch: bool) {
+        if self.watches_devices == watch {
+            return;
+        }
+        self.watches_devices = watch;
+        match watch {
+            true => {
+                for (name, _) in ADAPTERS.iter().filter(|(name, _)| *name != sounds::ADAPTER) {
+                    if (self.find_adapter)(name).is_some() {
+                        self.start_adapter(name);
+                    }
+                }
+            }
+            false => self.end_unused_adapters(),
+        }
+    }
+
+    fn end_unused_adapters(&mut self) {
+        let (lines, has_sounds, watches) = (&self.lines, self.has_sounds, self.watches_devices);
+        let unused = |name: &String| match name == sounds::ADAPTER {
+            true => !has_sounds,
+            false => !watches && !lines.values().any(|line| line.patch.adapter == *name),
+        };
+        for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
+            // Waits for the program to end, and the show must not.
+            thread::spawn(move || drop(adapter));
+        }
+        self.devices.adapters.retain(|name, _| !unused(name));
+        self.devices.known.retain(|name, _| !unused(name));
     }
 
     fn start_adapter(&mut self, name: &str) {

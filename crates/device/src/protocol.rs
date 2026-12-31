@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qlcrs_core::{DeviceRef, Patch, SoundId};
+use qlcrs_core::{DeviceRef, KnownDevice, Patch, Role, SoundId};
 use serde::{Deserialize, Serialize};
 
 /// A connection between the engine and one device, numbered by the engine.
@@ -13,17 +14,6 @@ pub struct Frame {
     pub values: Vec<u8>,
     /// How many of the values belong to fixtures. The rest is 0.
     pub used: u16,
-}
-
-/// What a line is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Role {
-    /// DMX values go to the device.
-    Output,
-    /// Faders and buttons come from the device.
-    Input,
-    /// The lights of a controller.
-    Feedback,
 }
 
 /// What a light of a controller shows.
@@ -63,6 +53,11 @@ pub enum Request {
         patch: Patch,
         /// To be sent whenever the device connects.
         init: Option<Vec<u8>>,
+        /// What the controls are called, by channel. Not every channel has a name.
+        names: BTreeMap<u32, String>,
+        /// The last values that came from this line, for devices that tell all of their values again
+        /// and again.
+        heard: BTreeMap<u32, u8>,
     },
     Close {
         line: LineId,
@@ -117,6 +112,19 @@ pub enum Reply {
         channel: u32,
         value: u8,
     },
+    /// The device calls a control like this. The engine names it when it opens the line again.
+    Name {
+        line: LineId,
+        channel: u32,
+        name: String,
+    },
+    /// All settings of a line as they are used, also those that its patch does not have.
+    Settings {
+        line: LineId,
+        options: BTreeMap<String, String>,
+    },
+    /// Every device that could be used, whenever that changes.
+    Devices(Vec<KnownDevice>),
     Sound {
         sound: SoundId,
         state: SoundState,

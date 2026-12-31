@@ -6114,10 +6114,10 @@ dependencies = [
 name = "qlcrs-artnet"
 version = "0.1.0"
 dependencies = [
- "if-addrs",
  "qlcrs-core",
  "qlcrs-device",
  "qlcrs-engine",
+ "qlcrs-net",
  "qlcrs-qlc",
  "socket2",
 ]
@@ -6187,6 +6187,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-net"
+version = "0.1.0"
+dependencies = [
+ "if-addrs",
+ "qlcrs-core",
+ "qlcrs-device",
+ "socket2",
+]
+
+[[package]]
+name = "qlcrs-osc"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "qlcrs-device",
+ "qlcrs-net",
+]
+
+[[package]]
 name = "qlcrs-qlc"
 version = "0.1.0"
 dependencies = [
@@ -6194,6 +6213,16 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "qlcrs-sacn"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "qlcrs-device",
+ "qlcrs-net",
+ "socket2",
 ]
 
 [[package]]

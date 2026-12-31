@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceRef, Patch};
-use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState, Role};
+use qlcrs_core::{DeviceRef, Patch, Role};
+use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState};
 
 const LINE: LineId = LineId(1);
 const CRASH: u8 = 1;
@@ -24,7 +25,7 @@ fn start(program: PathBuf) -> (Adapter, Receiver<Event>) {
 fn settings(options: &[&str]) -> LineSettings {
     let options = options.iter().map(|&option| (option.into(), String::new())).collect();
     let patch = Patch { adapter: "Test".into(), device: DeviceRef::default(), options };
-    LineSettings { universe: 0, role: Role::Output, patch, init: None }
+    LineSettings { universe: 0, role: Role::Output, patch, init: None, names: BTreeMap::new() }
 }
 
 fn frame(value: u8) -> Frame {
