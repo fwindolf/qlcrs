@@ -31,7 +31,7 @@ use qlcrs_core::{
     LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
     SkipWhenStopped, Speed, Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
 };
-use qlcrs_qlc::{Library, Original, Skipped, read_project};
+use qlcrs_qlc::{Companion, Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -205,7 +205,8 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
         edit(&mut import.show, !file.contains("<Version>5."));
         original = import.original;
         let file = original.write(&import.show);
-        let changed = original.read_back(&import.show, &file, &setup.library)?.changed;
+        let companion = Companion::new(&import.show);
+        let changed = original.read_back(&import.show, &file, &setup.library, &companion)?.changed;
         if !changed.is_empty() {
             return Err(format!("not saved: {}", changed.join(", ")).into());
         }

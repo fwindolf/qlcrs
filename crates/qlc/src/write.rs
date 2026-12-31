@@ -19,7 +19,7 @@ use qlcrs_core::{
 };
 
 use crate::xml::number;
-use crate::{Error, Library, read_project};
+use crate::{Companion, Error, Library, read_project_with};
 
 pub(crate) use element::{Element, Part, Parts};
 pub use fixture::write_fixture;
@@ -169,8 +169,14 @@ impl Original {
     }
 
     /// Reads `file`, which was written for `show`, the way it will be read when it is opened.
-    pub fn read_back(&self, show: &Show, file: &str, library: &Library) -> Result<ReadBack, Error> {
-        let again = read_project(file, library)?.show;
+    pub fn read_back(
+        &self,
+        show: &Show,
+        file: &str,
+        library: &Library,
+        companion: &Companion,
+    ) -> Result<ReadBack, Error> {
+        let again = read_project_with(file, library, companion)?.show;
         let ids = Ids::new(&self.file, &self.show, show);
         let wanted = &Writer { show, ids: &ids, file: &self.file, original: &self.show };
         let found =

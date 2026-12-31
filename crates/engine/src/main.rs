@@ -1,12 +1,14 @@
 //! Plays a show and serves its clients. Without a client it keeps playing.
 
+use std::env;
 use std::path::PathBuf;
-use std::{env, fs};
 
 use qlcrs_api::DEFAULT_SOCKET;
 use qlcrs_core::{FunctionId, LiveAction, Show};
-use qlcrs_engine::{Engine, Server, Unsaved, default_state_path, installed_adapter, serve};
-use qlcrs_qlc::{Library, read_project};
+use qlcrs_engine::{
+    Engine, Server, Unsaved, default_state_path, installed_adapter, open_project, serve,
+};
+use qlcrs_qlc::Library;
 
 const USAGE: &str =
     "usage: qlcrs-engine [--socket <name>] <QLC+ resources> [<project.qxw> [function ID]...]";
@@ -28,10 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (path, error) in failed {
         eprintln!("cannot read {}: {error}", path.display());
     }
-    let import = project.as_ref().map(|project| -> Result<_, Box<dyn std::error::Error>> {
-        Ok(read_project(&String::from_utf8_lossy(&fs::read(project)?), &library)?)
-    });
-    let import = import.transpose()?;
+    let import = project.as_ref().map(|project| open_project(project, &library)).transpose()?;
     // Fails if an engine is running already, and its file must stay as it is.
     let state = default_state_path(&socket);
     let server = Server::listen(&socket, library, state.clone())?;

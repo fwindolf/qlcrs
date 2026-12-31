@@ -279,7 +279,11 @@ fn names_what_the_file_cannot_hold() {
     let mut import = open(SHOW);
     let differences = |import: &Import| {
         let file = import.original.write(&import.show);
-        import.original.read_back(&import.show, &file, &library()).unwrap().changed
+        import
+            .original
+            .read_back(&import.show, &file, &library(), &Companion::default())
+            .unwrap()
+            .changed
     };
     assert_eq!(differences(&import), [""; 0]);
     // In QLC+ a step lasts at least as long as its fade in.
@@ -301,7 +305,8 @@ fn names_what_comes_back_from_the_file() {
     assert_eq!(import.show.functions[&FunctionId(1)].name, "One");
     import.show.functions.clear();
     let file = import.original.write(&import.show);
-    let read = import.original.read_back(&import.show, &file, &library()).unwrap();
+    let read =
+        import.original.read_back(&import.show, &file, &library(), &Companion::default()).unwrap();
     assert_eq!(read.changed, ["function Two, which was not in the show"]);
 }
 
@@ -505,7 +510,8 @@ fn nothing_new_takes_the_number_of_something_missing() {
     let look = Function { name: "New".into(), ..show.functions[&FunctionId(1)].clone() };
     show.functions.insert(FunctionId(7), look);
     let file = import.original.write(&import.show);
-    let read = import.original.read_back(&import.show, &file, &library()).unwrap();
+    let read =
+        import.original.read_back(&import.show, &file, &library(), &Companion::default()).unwrap();
     assert_eq!(read.changed, [""; 0]);
     assert!(read.is_renumbered);
     assert_eq!((read.show.fixtures.len(), read.show.startup), (2, None));
@@ -535,7 +541,11 @@ fn says_that_an_edited_dial_of_qlc_5_is_not_complete() {
     let mut import = open(&file);
     let changed = |import: &Import| {
         let file = import.original.write(&import.show);
-        import.original.read_back(&import.show, &file, &library()).unwrap().changed
+        import
+            .original
+            .read_back(&import.show, &file, &library(), &Companion::default())
+            .unwrap()
+            .changed
     };
     assert_eq!(changed(&import), [""; 0]);
     let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();

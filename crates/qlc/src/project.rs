@@ -14,7 +14,7 @@ use crate::console::read_console;
 use crate::function::Functions;
 use crate::write::{Element, Original, Part, Parts};
 use crate::xml::{child, child_name, child_text, elements, number, numbers, parse, text};
-use crate::{Error, Library};
+use crate::{Companion, Error, Library};
 
 /// A project as far as QLCrs understands it.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +34,10 @@ pub enum Skipped {
     Unsupported { what: String, count: usize },
     /// The fixture works as plain dimmers because its definition was not found.
     UnknownFixtureType { fixture: String, def: DefKey },
+    /// The show keeps the definition it was saved with, although the library has another one now.
+    OtherDefinition { def: DefKey },
+    /// The file beside the project could not be read.
+    Companion { error: String },
     /// The response curve was not found, so the channel responds directly.
     UnknownModifier { fixture: String, modifier: String },
     /// The message was not found, so the controller may not light up.
@@ -63,6 +67,15 @@ impl fmt::Display for Skipped {
             Self::Unsupported { what, count } => write!(f, "not supported yet: {what} ({count})"),
             Self::UnknownFixtureType { fixture, def } => {
                 write!(f, "{fixture}: no definition for {}, so it works as plain dimmers", def.0)
+            }
+            Self::OtherDefinition { def } => {
+                write!(f, "{}: the show keeps its own definition, the library has another", def.0)
+            }
+            Self::Companion { error } => {
+                write!(
+                    f,
+                    "the fixture types of the show could not be read, so those of the library are used: {error}"
+                )
             }
             Self::UnknownModifier { fixture, modifier } => {
                 write!(f, "{fixture}: response curve {modifier} not found")
@@ -96,8 +109,17 @@ impl fmt::Display for Skipped {
     }
 }
 
-/// Reads a `.qxw` file.
+/// Reads a `.qxw` file that has no companion.
 pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
+    read_project_with(file, library, &Companion::default())
+}
+
+/// Reads a `.qxw` file. What the companion has comes before the library.
+pub fn read_project_with(
+    file: &str,
+    library: &Library,
+    companion: &Companion,
+) -> Result<Import, Error> {
     let document = parse(file, "Workspace")?;
     let mut import = Import::default();
     let mut unsupported = BTreeMap::new();
@@ -108,8 +130,16 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
             "Creator" => {}
             "Engine" => {
                 // Scenes refer to fixtures, so all fixtures come first.
-                for node in elements(part).filter(|node| node.tag_name().name() == "Fixture") {
-                    import.read_fixture(node, library, &mut skip);
+                let fixtures = || elements(part).filter(|node| node.tag_name().name() == "Fixture");
+                let own = own_definitions(fixtures(), companion, library);
+                for node in fixtures() {
+                    import.read_fixture(node, library, &own, &mut skip);
+                }
+                for (key, def) in &own {
+                    let is_other = library.get(key).is_some_and(|other| other != def);
+                    if is_other && import.show.definitions.contains_key(key) {
+                        import.skipped.push(Skipped::OtherDefinition { def: key.clone() });
+                    }
                 }
                 for node in elements(part).filter(|node| node.tag_name().name() == "FixtureGroup") {
                     import.read_group(node);
@@ -158,6 +188,56 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
     }
     import.original = Original::new(file, import.show.clone());
     Ok(import)
+}
+
+/// Manufacturer, model and mode.
+fn fixture_type<'a>(node: Node<'a, '_>) -> (&'a str, &'a str, &'a str) {
+    let name = |name| child_name(node, name).unwrap_or_default();
+    (name("Manufacturer"), name("Model"), child_text(node, "Mode").unwrap_or_default())
+}
+
+/// The definitions of the companion. QLC+ may have added a fixture since, with a mode that only the
+/// library knows. The definition gets that mode too, and everything else stays as it is.
+fn own_definitions<'a>(
+    fixtures: impl Iterator<Item = Node<'a, 'a>>,
+    companion: &Companion,
+    library: &Library,
+) -> BTreeMap<DefKey, Arc<FixtureDef>> {
+    let mut own = companion.definitions.clone();
+    for (manufacturer, model, mode) in fixtures.map(fixture_type) {
+        let key = DefKey(format!("{manufacturer}/{model}"));
+        let Some(def) = own.get_mut(&key).filter(|def| def.mode(mode).is_none()) else { continue };
+        if let Some(other) = library.get(&key)
+            && let Some(mode) = other.mode(mode)
+        {
+            take_mode(Arc::make_mut(def), other, mode);
+        }
+    }
+    own
+}
+
+/// Adds a mode of another definition, with the channels as they are there.
+fn take_mode(def: &mut FixtureDef, other: &FixtureDef, mode: &FixtureMode) {
+    let mut channels = Vec::new();
+    for channel in mode.channels.iter().filter_map(|&index| other.channels.get(index)) {
+        let known = def.channels.iter().position(|known| known == channel);
+        channels.push(known.unwrap_or_else(|| {
+            let mut channel = channel.clone();
+            // Files refer to channels by their names.
+            let is_taken = |name: &str| def.channels.iter().any(|known| known.name == name);
+            let mut names = (2..).map(|number| format!("{} ({number})", channel.name));
+            if is_taken(&channel.name) {
+                channel.name = names.find(|name| !is_taken(name)).expect("there is no last number");
+            }
+            def.channels.push(channel);
+            def.channels.len() - 1
+        }));
+    }
+    let mut physical = mode.physical.clone();
+    if physical.is_none() && other.physical != def.physical {
+        physical = Some(other.physical.clone());
+    }
+    def.modes.push(FixtureMode { channels, physical, ..mode.clone() });
 }
 
 fn read_beats(node: Node) -> Beats {
@@ -262,7 +342,13 @@ impl Import {
         self.parts.insert(node.id(), Part::Group(GroupId(id)));
     }
 
-    fn read_fixture(&mut self, node: Node, library: &Library, skip: &mut impl FnMut(String)) {
+    fn read_fixture(
+        &mut self,
+        node: Node,
+        library: &Library,
+        own: &BTreeMap<DefKey, Arc<FixtureDef>>,
+        skip: &mut impl FnMut(String),
+    ) {
         let field = |name| child_text(node, name).unwrap_or_default();
         let id = FixtureId(number(field("ID")));
         let name = field("Name").to_owned();
@@ -275,13 +361,13 @@ impl Import {
             skip("Fixture/CrossUniverse".into());
         }
 
-        let exact = |name| child_name(node, name).unwrap_or_default();
-        let (manufacturer, model, mode) = (exact("Manufacturer"), exact("Model"), field("Mode"));
+        let (manufacturer, model, mode) = fixture_type(node);
         let key = DefKey(format!("{manufacturer}/{model}"));
+        let known = own.get(&key).or_else(|| library.get(&key));
         let (def, mode) = match model {
             "Generic" => self.add_mode("Generic", "Generic", dimmers(count)),
             "RGBPanel" => self.add_mode("Generic", "RGBPanel", rgb_panel(mode, count)),
-            _ => match library.get(&key).filter(|def| def.mode(mode).is_some()) {
+            _ => match known.filter(|def| def.mode(mode).is_some()) {
                 Some(def) => {
                     self.show.definitions.entry(key.clone()).or_insert_with(|| def.clone());
                     (key, mode.to_owned())

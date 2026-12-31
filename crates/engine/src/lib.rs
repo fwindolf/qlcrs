@@ -2,6 +2,7 @@
 
 mod journal;
 mod keeper;
+mod project;
 mod save;
 mod server;
 
@@ -29,6 +30,8 @@ use keeper::Keeper;
 
 pub use journal::Unsaved;
 pub use keeper::default_path as default_state_path;
+pub use project::open_project;
+use save::Files;
 pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
 
@@ -57,8 +60,8 @@ pub struct Engine {
     opened: u64,
     /// The number of the show that is in the project file.
     saved: u64,
-    /// What this engine wrote into the project file. Nothing else can be replaced.
-    own: Option<Arc<[u8]>>,
+    /// What this engine wrote for the project. Nothing else can be replaced.
+    own: Option<Arc<Files>>,
     is_saving: bool,
     is_in_use: bool,
     /// Told until the show is edited or saved.
@@ -414,7 +417,7 @@ impl Engine {
         self.is_in_use |= saved.is_some();
         // Another project may have been opened meanwhile.
         let Some(saved) = saved.filter(|saved| saved.number >= self.opened) else { return };
-        self.own = Some(saved.content.clone());
+        self.own = Some(saved.files.clone());
         self.project = Some(saved.path.clone());
         self.saved = saved.number;
         self.recovery = Recovery::default();

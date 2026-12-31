@@ -28,9 +28,9 @@ fn write_channel(channel: &ChannelDef) -> Element {
     if channel.default != 0 {
         element.set("Default", channel.default);
     }
+    let mut usual = ChannelDef { capabilities: Vec::new(), colour: None, ..channel.clone() };
     if !channel.preset.is_empty() {
         element.set("Preset", &channel.preset);
-        let mut usual = ChannelDef { capabilities: Vec::new(), ..channel.clone() };
         apply_preset(&mut usual);
         if usual == *channel {
             return element;
@@ -40,6 +40,8 @@ fn write_channel(channel: &ChannelDef) -> Element {
     element.children.push(group.containing(group_name(channel.group)));
     if let Some(colour) = channel.colour {
         element.field("Colour", colour_name(colour));
+    } else if usual.colour.is_some() {
+        element.field("Colour", "Generic");
     }
     element.children.extend(channel.capabilities.iter().map(write_capability));
     element

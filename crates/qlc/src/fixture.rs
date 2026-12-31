@@ -176,7 +176,8 @@ fn read_mode(node: Node, channels: &[ChannelDef]) -> Option<FixtureMode> {
         };
         if !mode.channels.contains(&index) {
             let at = child.attribute("Number").map_or(0, number) as usize;
-            mode.channels.insert(at.min(mode.channels.len()), index);
+            let at = at.min(mode.channels.len());
+            mode.channels.insert(at, index);
             if let Some(other) = child.attribute("ActsOn") {
                 mode.acts_on.insert(at as u16, number(other) as u16);
             }

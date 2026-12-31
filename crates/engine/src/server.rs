@@ -4,15 +4,16 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
 
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
 use qlcrs_core::{DeskAction, Show, WidgetId};
-use qlcrs_qlc::{Import, Library, Original, read_project};
+use qlcrs_qlc::{Import, Library, Original};
 
+use crate::project::open_project;
 use crate::{Engine, Saved, Unsaved};
 
 const TICK: Duration = Duration::from_millis(20);
@@ -147,7 +148,7 @@ fn listen_to(
     let send = |message| sender.send(message).map_err(|_| io::ErrorKind::BrokenPipe);
     send(Incoming::Joined { client, name, outbox: outbox.clone() })?;
     // The show goes on while the files are read.
-    let open = |id, path: PathBuf, is_again| match load(&path, library) {
+    let open = |id, path: PathBuf, is_again| match open_project(&path, library) {
         Ok(import) => {
             let unsaved = state.map(|state| Unsaved::read(state, Some(&path))).unwrap_or_default();
             let (import, unsaved) = (Box::new(import), Box::new(unsaved));
@@ -174,15 +175,6 @@ fn listen_to(
     }
     outbox.close();
     Ok(())
-}
-
-fn load(path: &PathBuf, library: &Library) -> Result<Import, String> {
-    let error = |error: &dyn std::fmt::Display| format!("cannot open {}: {error}", path.display());
-    if !path.is_absolute() {
-        return Err(error(&"the name of its folder is missing"));
-    }
-    let file = fs::read(path).map_err(|e| error(&e))?;
-    read_project(&String::from_utf8_lossy(&file), library).map_err(|e| error(&e))
 }
 
 /// What a client still has to receive. The engine never waits for a client.

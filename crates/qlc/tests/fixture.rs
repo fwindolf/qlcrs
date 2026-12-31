@@ -155,3 +155,15 @@ fn a_model_whose_name_ends_with_a_space_is_found_and_saved() {
         }
     }
 }
+
+#[test]
+fn unusual_files_stay_the_same_when_they_are_written() {
+    let file = r#"<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>Odd</Model>
+        <Channel Name="A" Preset="IntensityRed"><Group Byte="0">Intensity</Group><Colour>Generic</Colour></Channel>
+        <Channel Name="B"/>
+        <Mode Name="M"><Channel Number="0">Missing</Channel><Channel Number="1">A</Channel>
+        <Channel Number="2" ActsOn="0">B</Channel></Mode></FixtureDefinition>"#;
+    let def = read_fixture(file).unwrap();
+    assert_eq!((def.channels[0].colour, def.modes[0].acts_on.len()), (None, 1));
+    assert_eq!(read_fixture(&write_fixture(&def)).unwrap(), def);
+}

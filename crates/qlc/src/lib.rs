@@ -2,6 +2,7 @@
 //!
 //! Nothing is skipped silently. Whatever QLCrs cannot take over yet ends up in [`Import::skipped`].
 
+mod companion;
 mod console;
 mod fixture;
 mod function;
@@ -13,11 +14,12 @@ mod project;
 mod write;
 mod xml;
 
+pub use companion::Companion;
 pub use fixture::read_fixture;
 pub use library::Library;
 pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;
 pub use profile::read_profile;
-pub use project::{Import, Skipped, read_project};
+pub use project::{Import, Skipped, read_project, read_project_with};
 pub use write::{Original, ReadBack, write_fixture};
 pub use xml::Error;

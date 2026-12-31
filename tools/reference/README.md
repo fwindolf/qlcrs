@@ -53,6 +53,10 @@ what it copies.
 With `--edited` instead, QLCrs first changes every function and widget, and QLC+ plays the original file with
 these edits in it.
 
+Beside a saved `show.qxw` is a `show.qxw.qlcrs`, which QLC+ ignores. It keeps the fixture types as they were, so a
+show still means the same channels when the library changes. QLC+ always takes the types of its library. Delete the
+file to do the same in QLCrs. Whoever copies or renames a show takes both files.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:
