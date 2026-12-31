@@ -1,8 +1,10 @@
 //! Plays projects in QLC+ and in QLCrs and compares every DMX value of every tick.
 //!
-//!     qlcrs-compare [--qlc4] [--console] [--saved | --edited] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!     qlcrs-compare [--qlc4] [--console | --desk] [--saved | --edited] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
 //!
 //! `--qlc4` leaves out what QLCrs does like QLC+ 5 and not like QLC+ 4. See [`differs_on_purpose`].
+//!
+//! `--desk` uses Simple Desk while functions play. With `--edited`, every show also gets cues for it. It needs the reference program for the console, too.
 //!
 //! `--console` uses the buttons and sliders of the virtual console instead, and compares the lights
 //! of controllers too. It needs the reference program for the console.
@@ -17,6 +19,7 @@
 //! See `tools/reference` for the reference programs.
 
 mod console;
+mod simple_desk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +32,8 @@ use std::{env, fs, thread};
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
     LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
-    SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind,
+    SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
+    WidgetKind,
 };
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -80,6 +84,7 @@ struct Setup {
     library: Library,
     qlc4: bool,
     console: bool,
+    desk: bool,
     /// Where to save the shows that QLC+ plays instead of the originals.
     saved: Option<PathBuf>,
     edited: bool,
@@ -91,19 +96,23 @@ struct Setup {
 enum Step {
     Live(LiveAction),
     Desk(DeskAction),
+    SimpleDesk(SimpleDeskAction),
 }
 
 fn main() -> Result<ExitCode, Error> {
     let mut args = env::args_os().skip(1).map(PathBuf::from).peekable();
     let qlc4 = args.next_if(|arg| arg == "--qlc4").is_some();
     let console = args.next_if(|arg| arg == "--console").is_some();
+    let desk = args.next_if(|arg| arg == "--desk").is_some();
     let saved = args.next_if(|arg| arg == "--saved").is_some();
     let edited = !saved && args.next_if(|arg| arg == "--edited").is_some();
     let shrink = args.next_if(|arg| arg == "--shrink").is_some();
     let (Some(reference), Some(resources)) = (args.next(), args.next()) else {
-        return Err("usage: qlcrs-compare [--qlc4] [--console] [--saved | --edited] [--shrink] \
+        return Err(
+            "usage: qlcrs-compare [--qlc4] [--console | --desk] [--saved | --edited] [--shrink] \
              <reference> <QLC+ resources> <show or folder>..."
-            .into());
+                .into(),
+        );
     };
     let mut shows = Vec::new();
     for path in args {
@@ -130,7 +139,7 @@ fn main() -> Result<ExitCode, Error> {
     if let Some(folder) = &saved {
         fs::create_dir(folder)?;
     }
-    let setup = Setup { reference, resources, library, qlc4, console, saved, edited, shrink };
+    let setup = Setup { reference, resources, library, qlc4, console, desk, saved, edited, shrink };
 
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -203,6 +212,9 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     if setup.edited {
         // Dials and cue lists of QLC+ 5 are not saved completely, and saving says so.
         edit(&mut import.show, !file.contains("<Version>5."));
+        if setup.desk {
+            simple_desk::add_cues(&mut import.show);
+        }
         original = import.original;
         let file = original.write(&import.show);
         let companion = original.companion(&import.show);
@@ -222,8 +234,16 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
         // The other reference programs have none, and its sliders hold their channels.
         import.show.console.clear();
     }
+    if setup.console {
+        // The reference operates the show, and then QLC+ does not move groups.
+        for (_, group) in &mut import.show.channels_groups {
+            group.input = None;
+        }
+    }
     let (count, events) = if setup.console {
         console::choose_steps(&import.show, &file, setup.qlc4)
+    } else if setup.desk {
+        simple_desk::choose_steps(&import.show, setup.qlc4)
     } else {
         choose_steps(&import.show, setup.qlc4)
     };
@@ -285,6 +305,13 @@ fn edit(show: &mut Show, with_all: bool) {
         group.name.push_str(" edited");
     }
     show.channels_groups.reverse();
+    for stack in show.cue_stacks.values_mut() {
+        stack.cues.reverse();
+        for cue in &mut stack.cues {
+            cue.name.push_str(" edited");
+            cue.values.values_mut().for_each(|value| *value = 255 - *value);
+        }
+    }
     let is_edited = |widget: &&mut Widget| {
         with_all
             || !matches!(
@@ -363,6 +390,7 @@ fn play_both(
         for (_, step) in events.iter().filter(|(at, _)| *at == tick) {
             match step {
                 Step::Live(action) => playback.act(*action),
+                Step::SimpleDesk(action) => playback.act_simple_desk(action.clone()),
                 Step::Desk(action) => {
                     playback.operate(action.clone());
                     lights.operated(action);
@@ -584,9 +612,19 @@ fn play_reference(
 ) -> Result<Recording, Error> {
     let mut command = Command::new(&setup.reference);
     command.arg(path).arg(&setup.resources).arg(ticks.to_string());
+    if setup.desk {
+        // Leaves out the console, also if no step uses the desk.
+        command.arg("simpledesk:none:0@0");
+    }
     for (tick, step) in events {
         let action = match step {
             Step::Live(action) => action,
+            Step::SimpleDesk(action) => {
+                command.args(
+                    simple_desk::arguments(action)?.iter().map(|text| format!("{text}@{tick}")),
+                );
+                continue;
+            }
             Step::Desk(action) => {
                 command.arg(format!("{}@{tick}", console::argument(show, action)?));
                 continue;

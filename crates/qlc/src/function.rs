@@ -704,7 +704,7 @@ fn read_speed(node: Node) -> Speed {
     Speed { fade_in: field("FadeIn"), fade_out: field("FadeOut"), duration: field("Duration") }
 }
 
-fn child_speed(node: Node) -> Option<Speed> {
+pub(crate) fn child_speed(node: Node) -> Option<Speed> {
     let speed = elements(node).filter(|child| child.tag_name().name() == "Speed").last();
     speed.map(read_speed)
 }

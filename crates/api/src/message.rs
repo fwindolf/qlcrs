@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
-    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, Show, SoundInfo, Values,
-    WidgetId,
+    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, Show, SimpleDeskAction,
+    SimpleDeskState, SoundInfo, Values, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -57,6 +57,8 @@ pub enum Request {
     Act(LiveAction),
     /// Uses the virtual console.
     Operate(DeskAction),
+    /// Uses Simple Desk.
+    SimpleDesk(SimpleDeskAction),
     /// Shows these values on stage while the client edits them, and nothing that it showed before.
     /// They are no edit. It ends with `None`, with another show, and when the client leaves.
     Preview(Option<Values>),
@@ -240,6 +242,7 @@ pub enum Event {
     /// How loud it is for the audio triggers that are on, many times in a second, and when they are
     /// turned off.
     Levels(BTreeMap<WidgetId, Levels>),
+    SimpleDesk(SimpleDeskState),
     Devices(Box<Devices>),
     /// A fader or button of a controller was used.
     Input {
@@ -278,6 +281,7 @@ pub struct Snapshot {
     pub desk: DeskState,
     /// See [`Event::Levels`].
     pub levels: BTreeMap<WidgetId, Levels>,
+    pub simple_desk: SimpleDeskState,
     pub devices: Devices,
 }
 

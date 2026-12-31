@@ -4,9 +4,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, Efx, FixtureDef,
-    FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette, PaletteId, Place,
-    StagePlan, Timeline, Universe, WidgetId,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
+    Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette,
+    PaletteId, Place, StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -343,6 +343,9 @@ pub struct Show {
     /// In the order of heads and copies. Fixtures without a place are not on the stage.
     #[serde(default)]
     pub places: BTreeMap<FixtureId, Vec<Place>>,
+    /// By the playback of Simple Desk.
+    #[serde(default)]
+    pub cue_stacks: BTreeMap<CueStackId, CueStack>,
 }
 
 impl Show {

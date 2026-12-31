@@ -4,7 +4,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelsGroupId, Command, DefKey, FixtureId, FunctionId, GroupId, PaletteId, WidgetId,
+    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId,
+    WidgetId,
 };
 
 /// What an edit can change as a whole. Two edits of different parts do not overwrite each other.
@@ -19,6 +20,7 @@ pub enum Part {
     Script(String),
     Group(GroupId),
     ChannelsGroup(ChannelsGroupId),
+    CueStack(CueStackId),
     Palette(PaletteId),
     Function(FunctionId),
     Startup,
@@ -42,6 +44,7 @@ impl fmt::Display for Part {
             Self::Script(name) => write!(f, "script {name}"),
             Self::Group(id) => write!(f, "fixture group {}", id.0),
             Self::ChannelsGroup(id) => write!(f, "channels group {}", id.0),
+            Self::CueStack(id) => write!(f, "the cues of playback {}", u64::from(id.0) + 1),
             Self::Palette(id) => write!(f, "palette {}", id.0),
             Self::Function(id) => write!(f, "function {}", id.0),
             Self::Startup => write!(f, "the startup function"),
@@ -72,6 +75,7 @@ impl Command {
             Self::PutChannelsGroup(id, _)
             | Self::InsertChannelsGroup { id, .. }
             | Self::RemoveChannelsGroup(id) => Part::ChannelsGroup(*id),
+            Self::PutCueStack(id, _) | Self::RemoveCueStack(id) => Part::CueStack(*id),
             Self::PutPalette(id, _) | Self::RemovePalette(id) => Part::Palette(*id),
             Self::PutFunction(id, _)
             | Self::RemoveFunction(id)

@@ -1,5 +1,5 @@
 use qlcrs_api::{Request, Right, Rights};
-use qlcrs_core::{Command, FunctionKind, Part, Revision, Show};
+use qlcrs_core::{Command, FunctionKind, Part, Revision, Show, SimpleDeskAction};
 
 use crate::Engine;
 
@@ -34,6 +34,18 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             }
         }
         Request::Act(_) | Request::Operate(_) => allow(rights, Right::Operate),
+        Request::SimpleDesk(action) => match action {
+            SimpleDeskAction::Set(_)
+            | SimpleDeskAction::Replace(_)
+            | SimpleDeskAction::Reset(_)
+            | SimpleDeskAction::ResetUniverse(_)
+            | SimpleDeskAction::MoveGroup(..) => allow(rights, Right::SetChannels),
+            SimpleDeskAction::NextCue(_)
+            | SimpleDeskAction::PreviousCue(_)
+            | SimpleDeskAction::StopCues(_)
+            | SimpleDeskAction::MovePlayback(..)
+            | SimpleDeskAction::Flash(..) => allow(rights, Right::Operate),
+        },
         // Whoever may no longer show something may still end it.
         Request::Preview(None) => Ok(()),
         Request::Preview(Some(_)) => allow(rights, Right::SetChannels),
@@ -102,6 +114,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Places(_)
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,
+        Part::CueStack(_) => Right::SetChannels,
         Part::Widget(_) | Part::ConsoleSize => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };

@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::channels_group;
 use crate::console::{PadLights, check_widget};
 use crate::{
-    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, DefKey, Fixture, FixtureDef, FixtureGroup,
-    FixtureId, Function, FunctionId, FunctionKind, GroupId, InputProfile, Matrix, Modifier,
-    Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView, UNIVERSE_SIZE,
-    Universe, Values, Widget, WidgetId,
+    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
+    FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GroupId, InputProfile,
+    Matrix, Modifier, Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView,
+    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -52,6 +52,9 @@ pub enum Command {
     RemoveChannelsGroup(ChannelsGroupId),
     PutPalette(PaletteId, Palette),
     RemovePalette(PaletteId),
+    /// Gives a playback of Simple Desk these cues.
+    PutCueStack(CueStackId, CueStack),
+    RemoveCueStack(CueStackId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
     /// Widgets that start the function stay, but do nothing. It no longer starts with the show.
@@ -116,6 +119,7 @@ pub enum CommandError {
     UnknownGroup(GroupId),
     GroupInUse(GroupId),
     UnknownChannelsGroup(ChannelsGroupId),
+    UnknownCueStack(CueStackId),
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
@@ -184,6 +188,7 @@ impl fmt::Display for CommandError {
             Self::UnknownChannelsGroup(id) => {
                 write!(f, "channels group {} does not exist", id.0)
             }
+            Self::UnknownCueStack(id) => write!(f, "playback {} has no cues", u64::from(id.0) + 1),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
@@ -399,6 +404,16 @@ impl Command {
             Self::RemoveChannelsGroup(id) => channels_group::remove(show, *id),
             Self::InsertChannelsGroup { id, group, before } => {
                 channels_group::insert(show, *id, group, *before)
+            }
+            Self::PutCueStack(id, stack) => {
+                Ok(vec![match show.cue_stacks.insert(*id, stack.clone()) {
+                    Some(old) => Self::PutCueStack(*id, old),
+                    None => Self::RemoveCueStack(*id),
+                }])
+            }
+            Self::RemoveCueStack(id) => {
+                let old = show.cue_stacks.remove(id).ok_or(CommandError::UnknownCueStack(*id))?;
+                Ok(vec![Self::PutCueStack(*id, old)])
             }
             Self::PutPalette(id, palette) => {
                 Ok(vec![match show.palettes.insert(*id, palette.clone()) {

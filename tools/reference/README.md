@@ -266,3 +266,20 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 
 Nothing is edited while the comparison plays. There, one more thing differs: a channel that somebody unticks in the
 scene editor stays lit in QLC+ until the editor closes. In QLCrs, it goes dark at once.
+
+## Simple Desk
+
+    cargo run --release -p qlcrs-compare -- --qlc4 --desk target/qlcplus-4.14.3/reference-console target/qlcplus-4.14.3/resources target/shows
+
+It holds and resets channels and plays cues while functions play. Hardly any public show has cues that fade, so with
+`--edited` every show gets some first.
+
+QLC+ 4 counts channels over all universes here, but reads some of them as addresses in one universe. After the first
+universe, every channel is a dimmer that fades in from 0, and a reset does not bring back its default. `build.sh`
+corrects this. These differences are left out of the comparison instead:
+
+| QLC+ 4.14.3 | QLCrs |
+| --- | --- |
+| Flashing a playback that runs shows nothing, and then its light goes out. | The first cue shows as well, and the playback goes on. |
+| Resetting a channel that Simple Desk does not hold can make it dark for good. | Nothing happens. |
+| Choosing another cue in the list also holds the channels of the cue before. | It holds only those of the chosen cue. |

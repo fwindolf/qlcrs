@@ -19,7 +19,7 @@ Scope: `$ARGUMENTS`
 - Nothing given: `git fetch origin main`, then `git diff $(git merge-base HEAD origin/main)` for everything that is
   not on main yet, uncommitted changes included, and `git status --short` for new files.
 - A commit range: `git diff <range>`. A path: all code under it as it is now, whoever wrote it.
-- No change in scope: say so and stop.
+- No change in scope: `git worktree list` may show another one with the change. If not, say so and stop.
 
 Read each changed file completely, not only the changed lines, and the callers and tests of whatever changed its
 behaviour. Read the files of `.claude/rules/` that match the changed paths. They are the standard; the checks below

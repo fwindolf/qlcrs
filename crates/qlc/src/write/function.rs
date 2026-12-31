@@ -51,13 +51,7 @@ impl Writer<'_> {
             element.set("BoundScene", self.ids.function(sequence.scene));
         }
         if !matches!(function.kind, FunctionKind::Collection(_) | FunctionKind::Timeline(_)) {
-            let Speed { fade_in, fade_out, duration } = function.speed;
-            element.children.push(
-                Element::new("Speed")
-                    .with("FadeIn", fade_in)
-                    .with("FadeOut", fade_out)
-                    .with("Duration", duration),
-            );
+            element.children.push(write_speed(function.speed));
         }
         if function.tempo == Tempo::Beats {
             element.field("Tempo", "Beats");
@@ -309,6 +303,13 @@ impl Writer<'_> {
             .with("Name", name)
             .with("Value", value)
     }
+}
+
+pub(super) fn write_speed(Speed { fade_in, fade_out, duration }: Speed) -> Element {
+    Element::new("Speed")
+        .with("FadeIn", fade_in)
+        .with("FadeOut", fade_out)
+        .with("Duration", duration)
 }
 
 fn step(number: usize, speed: Speed, note: &str) -> Element {

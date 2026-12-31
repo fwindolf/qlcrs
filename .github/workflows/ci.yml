@@ -83,6 +83,12 @@ jobs:
           tools/reference/make-pads.py ~/shows-pads
           tools/reference/make-controllers.py ~/shows-controllers ~/qlcplus/resources
           cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads ~/shows-controllers
+      - name: Use Simple Desk
+        if: ${{ matrix.options }}
+        run: |
+          for saved in '' --saved --edited; do
+            cargo run --locked --release -p qlcrs-compare -- --qlc4 --desk $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows
+          done
       - name: Play what QLCrs saves
         if: ${{ matrix.options }}
         run: |

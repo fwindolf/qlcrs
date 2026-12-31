@@ -54,6 +54,8 @@ fn every_edit_can_be_undone_and_repeated() {
             before: Some(ChannelsGroupId(1)),
         }],
         vec![Command::RemoveChannelsGroup(ChannelsGroupId(1))],
+        vec![Command::PutCueStack(CueStackId(0), CueStack::default())],
+        vec![Command::RemoveCueStack(CueStackId(0))],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
         vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveFunction(SCENE)],
     ];

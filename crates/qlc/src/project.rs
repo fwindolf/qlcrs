@@ -3,18 +3,22 @@ use std::fmt;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ChannelsGroup, ChannelsGroupId, DefKey, DeviceRef, Fixture, FixtureDef,
-    FixtureGroup, FixtureId, FunctionId, GenericMode, GroupHead, GroupId, GroupInput, Merge, Patch,
-    Show, UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, Bpm, ChannelsGroup, ChannelsGroupId, Cue, CueStack, CueStackId, DefKey,
+    DeviceRef, DmxChannel, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FunctionId,
+    GenericMode, GroupHead, GroupId, GroupInput, Merge, Patch, Show, Speed, UNIVERSE_SIZE,
+    Universe,
 };
 use roxmltree::Node;
 
 use crate::console::read_console;
-use crate::function::Functions;
+use crate::function::{Functions, child_speed};
 use crate::stage::read_stage;
 use crate::write::{Element, Original, Part, Parts};
 use crate::xml::{child, child_name, child_text, elements, number, numbers, parse, text};
 use crate::{Companion, Error, Library};
+
+/// Of cues that have no speed in the file.
+const HELD: Speed = Speed { fade_in: 0, fade_out: 0, duration: FOREVER };
 
 /// A project as far as QLCrs understands it.
 #[derive(Clone, Debug, Default)]
@@ -189,6 +193,14 @@ pub fn read_project_with(
                 }
             }
             "VirtualConsole" => read_console(&mut import, part, &mut skip),
+            "SimpleDesk" => {
+                for node in elements(part) {
+                    match node.tag_name().name() {
+                        "Engine" => import.read_cue_stacks(node, &mut skip),
+                        name => skip(format!("SimpleDesk/{name}")),
+                    }
+                }
+            }
             name => skip(name.to_owned()),
         }
     }
@@ -372,6 +384,34 @@ impl Import {
             None => self.show.channels_groups.push((id, group)),
         }
         self.parts.insert(node.id(), Part::ChannelsGroup(id));
+    }
+
+    fn read_cue_stacks(&mut self, engine: Node, skip: &mut impl FnMut(String)) {
+        for node in elements(engine) {
+            let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
+            let Some(id) = id.filter(|id| *id != u32::MAX).map(CueStackId) else {
+                skip("CueStack without a number".into());
+                continue;
+            };
+            let speed = child_speed(node).unwrap_or(HELD);
+            let cues = elements(node).filter(|child| child.tag_name().name() == "Cue");
+            let cues = cues.map(|node| {
+                let values = elements(node).filter(|child| child.tag_name().name() == "Value");
+                let values = values.filter_map(|value| {
+                    let channel = value.attribute("Channel")?.trim().parse().ok()?;
+                    let level: u32 = text(value).trim().parse().ok()?;
+                    Some((DmxChannel(channel), level as u8))
+                });
+                Cue {
+                    name: node.attribute("Name").unwrap_or_default().to_owned(),
+                    speed: child_speed(node).unwrap_or(HELD),
+                    values: values.collect(),
+                }
+            });
+            // QLC+ takes the last one of the same number.
+            self.show.cue_stacks.insert(id, CueStack { speed, cues: cues.collect() });
+            self.parts.insert(node.id(), Part::CueStack(id));
+        }
     }
 
     fn read_fixture(

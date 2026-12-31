@@ -9,6 +9,7 @@ use qlcrs_core::*;
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
+const STACK: CueStackId = CueStackId(0);
 const SCENE: FunctionId = FunctionId(3);
 const FOLLOWER: WidgetId = WidgetId(7);
 
@@ -531,6 +532,9 @@ fn a_client_does_only_what_it_may() {
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
         (Right::SetChannels, Request::Preview(Some(Values::default()))),
+        (Right::SetChannels, edit(vec![Command::PutCueStack(STACK, CueStack::default())])),
+        (Right::SetChannels, Request::SimpleDesk(SimpleDeskAction::ResetUniverse(0))),
+        (Right::Operate, Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))),
         (Right::Administer, Request::New),
         (Right::Administer, Request::Open(show_file())),
         (Right::Administer, Request::OpenAgain(show_file())),
@@ -797,6 +801,22 @@ fn a_flash_ends_with_the_client_that_holds_it() {
         drop(ben);
         anna.wait(shows(ButtonState::Off));
     }
+}
+
+#[test]
+fn a_flash_of_simple_desk_ends_with_its_client() {
+    let (socket, _) = start("simple-desk");
+    let mut anna = Peer::join(&socket, "Anna");
+    let stack = CueStack { cues: vec![Cue::default()], ..CueStack::default() };
+    anna.edit(vec![Command::PutCueStack(STACK, stack)]).unwrap();
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))).unwrap();
+    anna.wait(|_, mirror| {
+        mirror.now.simple_desk.playbacks.get(&STACK).filter(|at| at.is_flashing).map(|_| ())
+    });
+    assert_eq!(Peer::join(&socket, "Later").mirror.now.simple_desk, anna.mirror.now.simple_desk);
+    drop(ben);
+    anna.wait(|_, mirror| mirror.now.simple_desk.playbacks.is_empty().then_some(()));
 }
 
 #[cfg(unix)]

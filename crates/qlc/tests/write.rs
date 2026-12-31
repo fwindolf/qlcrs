@@ -298,6 +298,13 @@ fn names_what_the_file_cannot_hold() {
     let group = ChannelsGroup { name: "\u{1}".into(), ..ChannelsGroup::default() };
     import.show.channels_groups.push((ChannelsGroupId(0), group));
     assert_eq!(differences(&import), ["function Loop", "channels groups", "tempo"]);
+    let cue = Cue { name: "\u{1}".into(), ..Cue::default() };
+    import
+        .show
+        .cue_stacks
+        .insert(CueStackId(2), CueStack { cues: vec![cue], ..CueStack::default() });
+    let expected = ["function Loop", "channels groups", "cues of playback 3", "tempo"];
+    assert_eq!(differences(&import), expected);
 }
 
 #[test]
@@ -740,6 +747,38 @@ fn channels_groups_keep_their_order_and_change_alone() {
         [gone, empty, both, ChannelsGroupId(8)]
     );
     assert!(file.contains(">0,1,9,3<"), "what was not edited stays: {file}");
+}
+
+const SIMPLE_DESK: &str = "<SimpleDesk><Engine><CueStack ID=\"3\">\
+    <Speed FadeIn=\"1\" FadeOut=\"2\" Duration=\"4294967294\"/>\
+    <Cue Name=\"First\"><Value Channel=\"0\">255</Value><Value Channel=\"513\">7</Value>\
+    <Speed FadeIn=\"10\" FadeOut=\"20\" Duration=\"30\"/><Own/></Cue>\
+    <Cue Name=\"Second\"/></CueStack></Engine></SimpleDesk>";
+
+#[test]
+fn cues_of_simple_desk_come_back() {
+    let project = project("", "").replace("</Workspace>", &format!("{SIMPLE_DESK}</Workspace>"));
+    let mut import = open(&project);
+    assert_eq!(import.skipped, []);
+    let stack = &import.show.cue_stacks[&CueStackId(3)];
+    assert_eq!(stack.speed, Speed { fade_in: 1, fade_out: 2, duration: FOREVER });
+    assert_eq!(stack.cues[0].speed, Speed { fade_in: 10, fade_out: 20, duration: 30 });
+    assert_eq!(stack.cues[0].values, [(DmxChannel(0), 255), (DmxChannel(513), 7)].into());
+    assert_eq!(stack.cues[1].name, "Second");
+    assert_eq!(outline(&import.original.write(&import.show)), outline(&project));
+
+    let stack = import.show.cue_stacks.get_mut(&CueStackId(3)).unwrap();
+    stack.speed.fade_out = 9;
+    stack.cues.swap(0, 1);
+    stack.cues[1].values.insert(DmxChannel(1), 8);
+    let copy = stack.clone();
+    import.show.cue_stacks.insert(CueStackId(0), copy);
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.cue_stacks, import.show.cue_stacks);
+    let new = open(&Original::default().write(&import.show)).show;
+    assert_eq!(new.cue_stacks, import.show.cue_stacks);
+    import.show.cue_stacks.clear();
+    assert_eq!(open(&import.original.write(&import.show)).show.cue_stacks.len(), 0);
 }
 
 #[test]

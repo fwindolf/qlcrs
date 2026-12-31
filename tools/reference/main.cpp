@@ -4,6 +4,8 @@
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
 //  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
 //  | pad:ID:move:X:Y|area:LEFT:RIGHT:TOP:BOTTOM|preset:INDEX@TICK
+//  | simpledesk:set:CHANNEL:VALUE|reset:CHANNEL|universe:UNIVERSE|next:STACK|previous:STACK|stop:STACK
+//               |level:STACK:VALUE|flash:STACK:0or1@TICK (without the widgets of the console)
 //  | dial:ID:tap|double|halve|reset|apply|time:MS|preset:INDEX@TICK | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
 #include <algorithm>
 #include <array>
@@ -58,6 +60,8 @@
 #include "vcxypadarea.h"
 #include "vcxypadpreset.h"
 #include "ctkrangeslider.h"
+#include "simpledeskengine.h"
+#include "cuestack.h"
 #include "efx.h"
 #include "scene.h"
 #include <QPushButton>
@@ -272,6 +276,31 @@ static bool movePad(VCXYPad* pad, quint32 universe, quint32 channel, int value)
         return true;
     }
     return false;
+}
+
+// Does what the window of Simple Desk does, whose sliders follow the stacks.
+static QHash<uint, int> g_levels;
+static void moveStack(SimpleDeskEngine& desk, uint id, int level)
+{
+    const int before = std::exchange(g_levels[id], level);
+    if (before == level) return;
+    // The desk is locked while it reports a start or an end.
+    CueStack* stack = desk.m_cueStacks.value(id);
+    if (level == 0 && stack->isRunning()) stack->stop();
+    if (before == 0 && !stack->isRunning()) stack->nextCue();
+    stack->adjustIntensity(level / 255.0);
+}
+static void useDesk(SimpleDeskEngine& desk, const QStringList& c)
+{
+    const uint id = c[2].toUInt();
+    if (c[1] == "set") desk.setValue(id, c[3].toInt());
+    else if (c[1] == "reset") desk.resetChannel(id);
+    else if (c[1] == "universe") desk.resetUniverse(id);
+    else if (c[1] == "next") desk.cueStack(id)->nextCue();
+    else if (c[1] == "previous") desk.cueStack(id)->previousCue();
+    else if (c[1] == "stop") desk.cueStack(id)->stop();
+    else if (c[1] == "level") moveStack(desk, id, c[3].toInt());
+    else if (c[1] == "flash") desk.cueStack(id)->setFlashing(c[3] == "1");
 }
 
 static void operate(VirtualConsole& console, InputOutputMap* map, const QStringList& c)
@@ -506,11 +535,21 @@ int main(int argc, char** argv)
         if (QLCInputProfile* profile = map->profile(controllers[universe]))
             map->universes().at(universe)->setInputPatch(&noDevice, 0, profile);
     VirtualConsole console(nullptr, &doc);
+    const bool usesDesk = a.mid(4).filter(QRegularExpression("^simpledesk:")).size() > 0;
+    SimpleDeskEngine desk(&doc);
+    QObject::connect(&desk, &SimpleDeskEngine::cueStackStarted, [&](uint id) { if (g_levels[id] == 0) moveStack(desk, id, 255); });
+    QObject::connect(&desk, &SimpleDeskEngine::cueStackStopped, [&](uint id) { moveStack(desk, id, 0); });
     f.seek(0);
     x.setDevice(&f);
     x.readNextStartElement();
     while (x.readNextStartElement())
-        if (x.name() == QStringLiteral("VirtualConsole")) console.loadXML(x); else x.skipCurrentElement();
+        if (x.name() == QStringLiteral("VirtualConsole") && !usesDesk) console.loadXML(x);
+        else if (x.name() == QStringLiteral("SimpleDesk"))
+        {
+            while (x.readNextStartElement())
+                if (x.name() == QStringLiteral("Engine")) desk.loadXML(x); else x.skipCurrentElement();
+        }
+        else x.skipCurrentElement();
     console.postLoad();
     // QLCrs does not have the others yet.
     for (VCWidget* widget : console.findChildren<VCWidget*>())
@@ -566,6 +605,7 @@ int main(int argc, char** argv)
             const QStringList c = p[0].split(':');
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
 #ifdef CONSOLE
+            if (c[0] == "simpledesk") { useDesk(desk, c); continue; }
             if (c[0] != "start" && c[0] != "from" && c[0] != "stop" && c[0] != "level") { operate(console, doc.inputOutputMap(), c); continue; }
 #endif
             Function* fn = doc.function(c[1].toUInt());

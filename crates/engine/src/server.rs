@@ -13,7 +13,7 @@ use qlcrs_api::{
     Answer, ClientInfo, Event, FromEngine, LibraryList, Request, Right, Rights, ToEngine, VERSION,
     socket_name,
 };
-use qlcrs_core::{DeskAction, Show, WidgetId};
+use qlcrs_core::{CueStackId, DeskAction, Show, SimpleDeskAction, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
@@ -322,6 +322,8 @@ struct Client {
     /// The widgets that it holds down.
     holds: BTreeSet<WidgetId>,
     keys: BTreeSet<String>,
+    /// The playbacks of Simple Desk that it flashes.
+    flashes: BTreeSet<CueStackId>,
 }
 
 impl Client {
@@ -336,6 +338,15 @@ impl Client {
         engine.operate(action);
     }
 
+    fn act_simple_desk(&mut self, engine: &mut Engine, action: SimpleDeskAction) {
+        match action {
+            SimpleDeskAction::Flash(id, true) => drop(self.flashes.insert(id)),
+            SimpleDeskAction::Flash(id, false) => drop(self.flashes.remove(&id)),
+            _ => {}
+        }
+        engine.act_simple_desk(action);
+    }
+
     /// Nobody else would end its flashes.
     fn release(&mut self, engine: &mut Engine) {
         for id in std::mem::take(&mut self.holds) {
@@ -343,6 +354,9 @@ impl Client {
         }
         for key in std::mem::take(&mut self.keys) {
             engine.operate(DeskAction::Key { key, down: false, page: None });
+        }
+        for id in std::mem::take(&mut self.flashes) {
+            engine.act_simple_desk(SimpleDeskAction::Flash(id, false));
         }
     }
 }
@@ -375,6 +389,7 @@ impl Clients {
                         watches_devices: false,
                         holds: BTreeSet::new(),
                         keys: BTreeSet::new(),
+                        flashes: BTreeSet::new(),
                     },
                 );
                 self.tell_clients();
@@ -489,6 +504,7 @@ impl Clients {
             }
             Request::Act(action) => engine.act(action),
             Request::Operate(action) => client.operate(engine, action),
+            Request::SimpleDesk(action) => client.act_simple_desk(engine, action),
             Request::Preview(values) => engine.preview(id, values),
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());

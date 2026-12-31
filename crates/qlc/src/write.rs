@@ -15,8 +15,8 @@ use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
 use qlcrs_core::{
-    BeatSource, Beats, ChannelsGroup, ChannelsGroupId, Fixture, FixtureId, FunctionId, GroupId,
-    Merge, PaletteId, Patch, Show, UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, ChannelsGroup, ChannelsGroupId, CueStack, CueStackId, DmxChannel, Fixture,
+    FixtureId, FunctionId, GroupId, Merge, PaletteId, Patch, Show, UNIVERSE_SIZE, Universe,
 };
 
 use crate::xml::number;
@@ -25,6 +25,7 @@ use crate::{Companion, Error, Library, read_project_with};
 pub(crate) use element::{Element, Part, Parts};
 pub use fixture::write_fixture;
 pub(crate) use function::saved_tempo;
+use function::write_speed;
 use merge::merge;
 pub(crate) use stage::PlaceId;
 
@@ -168,6 +169,12 @@ impl Original {
             let at = known.unwrap_or_else(|| file.place_for("VirtualConsole", FILE));
             file.children.insert(at, console::write(console, before, after));
         }
+        if self.show.cue_stacks != show.cue_stacks {
+            let desk = file.child_or_new("SimpleDesk", FILE).child_or_new("Engine", &[]);
+            let id = |part| if let Part::CueStack(id) = part { Some(id) } else { None };
+            let stacks = (&self.show.cue_stacks, &show.cue_stacks);
+            update(desk, "CueStack", &[], stacks, id, |_, id, item| write_cue_stack(id, item));
+        }
         if let Some(folder) = &self.folder {
             relocate(&mut file, folder);
         }
@@ -233,6 +240,11 @@ impl Original {
                 names.push(format!("universe {}", universe.name));
             }
         }
+        for (id, stack) in &show.cue_stacks {
+            if again.cue_stacks.get(id) != Some(stack) {
+                names.push(format!("cues of playback {}", u64::from(id.0) + 1));
+            }
+        }
         if again.beats != show.beats {
             names.push("tempo".into());
         }
@@ -249,6 +261,21 @@ impl Original {
     pub fn leave(&mut self, folder: &Path) {
         self.folder = Some(folder.into());
     }
+}
+
+fn write_cue_stack(CueStackId(id): CueStackId, stack: &CueStack) -> Element {
+    let mut element = Element::new("CueStack").with("ID", id);
+    element.children.push(write_speed(stack.speed));
+    for cue in &stack.cues {
+        let mut child = Element::new("Cue").with("Name", &cue.name);
+        let values = cue.values.iter().map(|(DmxChannel(channel), value)| {
+            Element::new("Value").with("Channel", channel).containing(value)
+        });
+        child.children.extend(values);
+        child.children.push(write_speed(cue.speed));
+        element.children.push(child);
+    }
+    element
 }
 
 fn relocate(element: &mut Element, folder: &Path) {

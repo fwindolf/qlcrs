@@ -24,6 +24,16 @@ if [ "$1" = 4.14.3 ]; then
     universe=$out/src/engine/src/universe.cpp
     sed -i 's|(float(value) / pow(255.0, channelCount))|(float(value) / float(pow(256.0, channelCount) - 1))|' "$universe"
     grep -q 'float(pow(256.0, channelCount) - 1)' "$universe"
+    # Simple Desk counts channels over all universes, and these three expect the address in the universe.
+    # After the first universe, everything would be a dimmer, fade in from 0 and reset nothing.
+    fade=$out/src/engine/src/fadechannel.cpp fader=$out/src/engine/src/genericfader.cpp
+    desk=$out/src/ui/src/simpledeskengine.cpp
+    sed -i 's|m_channels\[0\] -= fixture->address()|m_channels[0] -= fixture->universeAddress()|' "$fade"
+    sed -i 's|preGMValue(fc.address()))|preGMValue(fc.addressInUniverse()))|' "$fader"
+    sed -i 's|setChannelDefaultValue(channel, |setChannelDefaultValue(channel \& 0x01FF, |' "$desk"
+    grep -q 'fixture->universeAddress()' "$fade"
+    grep -q 'preGMValue(fc.addressInUniverse())' "$fader"
+    grep -q 'channel & 0x01FF, ' "$desk"
 fi
 # Scripts that use random numbers get the same ones in every run.
 for script in $(grep -l 'Math\.random' "$out"/src/resources/rgbscripts/*.js); do

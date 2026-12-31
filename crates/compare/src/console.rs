@@ -655,10 +655,10 @@ fn named_presets(pad: &XyPad) -> Vec<u16> {
 }
 
 /// SplitMix64.
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
-    fn below(&mut self, limit: usize) -> usize {
+    pub fn below(&mut self, limit: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut random = self.0;
         random = (random ^ random >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);

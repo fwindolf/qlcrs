@@ -25,6 +25,7 @@ mod profile;
 mod rig;
 mod runner;
 mod show;
+mod simple_desk;
 mod sound;
 mod stage;
 mod timeline;
@@ -69,6 +70,9 @@ pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
     UNIVERSE_SIZE, Values,
+};
+pub use simple_desk::{
+    Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,
 };
 pub use sound::{Sound, SoundId, SoundInfo};
 pub use stage::{Place, StagePlan, StageView};

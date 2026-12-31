@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use qlcrs_api::{own_folder, write_whole};
 use qlcrs_core::{
     ClockKind, DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback,
-    Show, WidgetKind, WidgetState,
+    Show, SimpleDeskState, WidgetKind, WidgetState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +52,7 @@ struct Kept<'a> {
     blackout: bool,
     operating: bool,
     desk: &'a DeskState,
+    simple_desk: &'a SimpleDeskState,
     playback: SavedPlayback<'a>,
 }
 
@@ -74,6 +75,8 @@ pub struct Found {
     #[serde(default)]
     operating: bool,
     desk: DeskState,
+    #[serde(default)]
+    simple_desk: SimpleDeskState,
     /// Another version of the program may not be able to read it.
     playback: Value,
 }
@@ -110,6 +113,7 @@ impl Found {
         playback.act(LiveAction::GrandMaster(self.grand_master));
         playback.act(LiveAction::Blackout(self.blackout));
         playback.restore_desk(self.operating, &self.desk);
+        playback.restore_simple_desk(&self.simple_desk);
         for (id, level) in self.started {
             if show.functions.contains_key(&id) {
                 if let Some(level) = level {
@@ -130,7 +134,7 @@ struct Memory {
     /// `None` if the show cannot be written.
     journal: Option<Journal>,
     touched: bool,
-    known: Option<(Started, u8, bool, bool, DeskState)>,
+    known: Option<(Started, u8, bool, bool, DeskState, SimpleDeskState)>,
     /// Since the last look, which is at least `pause` ago when something is written.
     since: Duration,
     pause: Duration,
@@ -176,7 +180,8 @@ impl Memory {
                 state.seconds = 0;
             }
         }
-        let now = (started, live.grand_master, live.blackout, live.operating, desk);
+        let simple_desk = playback.simple_desk().clone();
+        let now = (started, live.grand_master, live.blackout, live.operating, desk, simple_desk);
         if self.known.as_ref() == Some(&now) && !is_time {
             return None;
         }
@@ -199,6 +204,7 @@ impl Memory {
             blackout: live.blackout,
             operating: live.operating,
             desk: playback.desk(),
+            simple_desk: playback.simple_desk(),
             playback: playback.saved(),
         };
         serde_json::to_vec(&kept).inspect_err(|error| eprintln!("cannot keep: {error}")).ok()

@@ -25,8 +25,9 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
-    InputProtocol, LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo,
-    UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
+    InputProtocol, LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show,
+    SimpleDeskAction, SimpleDeskState, SoundInfo, UNIVERSE_SIZE, UndoError, Values, Widget,
+    WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_qlc::Original;
@@ -95,6 +96,7 @@ pub struct Engine {
     ids: Ids,
     /// The state that clients know.
     live: LiveState,
+    simple_desk: SimpleDeskState,
     told_devices: Devices,
     sounds: Sounds,
     /// What clients do not know yet.
@@ -210,6 +212,7 @@ impl Engine {
             changes: Changes::default(),
             ids: Ids::default(),
             live: LiveState::default(),
+            simple_desk: SimpleDeskState::default(),
             told_devices: Devices::default(),
             sounds: Sounds::default(),
             events: Vec::new(),
@@ -249,6 +252,7 @@ impl Engine {
             positions: self.playback.positions(),
             desk: self.playback.desk().clone(),
             levels: self.playback.levels(),
+            simple_desk: self.simple_desk.clone(),
             devices: self.devices.clone(),
         }
     }
@@ -286,6 +290,7 @@ impl Engine {
         self.is_in_use = true;
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
+        self.simple_desk = playback.simple_desk().clone();
         self.playback = playback;
         self.sounds.end_all(self.adapters.get(sounds::ADAPTER));
         self.devices.sound_problems.clear();
@@ -514,6 +519,11 @@ impl Engine {
         self.playback.act(action);
     }
 
+    pub fn act_simple_desk(&mut self, action: SimpleDeskAction) {
+        self.touched();
+        self.playback.act_simple_desk(action);
+    }
+
     /// See [`Playback::preview`].
     pub fn preview(&mut self, editor: u64, values: Option<Values>) {
         self.playback.preview(editor, values);
@@ -605,6 +615,10 @@ impl Engine {
         let levels = self.playback.take_levels();
         if !levels.is_empty() {
             self.events.push(Event::Levels(levels));
+        }
+        if *self.playback.simple_desk() != self.simple_desk {
+            self.simple_desk = self.playback.simple_desk().clone();
+            self.events.push(Event::SimpleDesk(self.simple_desk.clone()));
         }
         self.light_up();
         std::mem::take(&mut self.events)
@@ -706,14 +720,15 @@ impl Engine {
                 weekday: now.weekday().to_monday_zero_offset() as u8,
             });
         }
-        let frames = self.playback.tick(elapsed);
+        self.playback.tick(elapsed);
+        let frames = self.playback.output();
         let outputs = self.lines.iter().filter(|(_, line)| line.role == Role::Output);
         for (&line, LineSettings { universe, patch, .. }) in outputs {
             let Some(adapter) = self.adapters.get(&patch.adapter) else { continue };
             // A universe without fixtures is sent too, as zeros.
             let values =
                 frames.get(*universe as usize).map_or_else(|| vec![0; 512], |v| v.to_vec());
-            let used = self.plan.used_channels(*universe) as u16;
+            let used = self.playback.used_channels(*universe) as u16;
             adapter.send(line, Frame { values, used });
         }
         self.sounds.play(

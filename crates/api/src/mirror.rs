@@ -54,6 +54,7 @@ impl Mirror {
             Event::Positions(positions) => self.now.positions = positions,
             Event::Desk(changes) => self.now.desk.extend(changes),
             Event::Levels(levels) => self.now.levels.extend(levels),
+            Event::SimpleDesk(state) => self.now.simple_desk = state,
             Event::Devices(devices) => self.now.devices = *devices,
             Event::Frames(frames) => self.frames = frames,
             Event::Input { .. } => {}
