@@ -37,6 +37,9 @@ KEEP = 1000
 # of the processor than `nice` says.
 GROUP = {"process_group": 0} if sys.version_info >= (3, 11) else {"start_new_session": True}
 
+# Root may open what is locked or forbidden, and the user that runs the tests in CI may not.
+NOT_AS_ROOT = ["setpriv", "--bounding-set=-all", "--inh-caps=-all"] if LINUX and os.geteuid() == 0 else []
+
 if os.name == "nt":
     sys.exit("The check needs Linux or macOS. On Windows, run it and tools/push.sh in WSL.")
 
@@ -285,6 +288,7 @@ def run_all(jobs, slow):
                 step, group, name, command, folder = job
                 if group:
                     busy.add(group)
+            command = [*NOT_AS_ROOT, *command]
             if slow:
                 # A tenth of the core, about as slow as the macOS machines of CI on a bad day. Tests that are
                 # impatient fail here first.
