@@ -273,7 +273,11 @@ fn edit(show: &mut Show, with_all: bool) {
         }
     }
     let is_edited = |widget: &&mut Widget| {
-        with_all || !matches!(widget.kind, WidgetKind::SpeedDial(_) | WidgetKind::CueList(_))
+        with_all
+            || !matches!(
+                widget.kind,
+                WidgetKind::SpeedDial(_) | WidgetKind::CueList(_) | WidgetKind::XyPad(_)
+            )
     };
     for widget in show.console.values_mut().filter(is_edited) {
         widget.caption.push_str(" edited");
@@ -286,6 +290,10 @@ fn edit(show: &mut Show, with_all: bool) {
                 dial.time = 700;
                 dial.functions.reverse();
                 dial.presets.reverse();
+            }
+            WidgetKind::XyPad(pad) => {
+                pad.inverted ^= true;
+                pad.heads.iter_mut().for_each(|head| head.x.reverse ^= true);
             }
             WidgetKind::CueList(list) => {
                 list.skip = SkipWhenStopped::PlayNext;
@@ -327,7 +335,7 @@ fn play_both(
 ) -> Result<Outcome, Error> {
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
 
-    let theirs = play_reference(setup, path, ticks, events)?;
+    let theirs = play_reference(setup, show, path, ticks, events)?;
     let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
     playback.set_plan(Arc::new(Plan::new(show)));
     let mut lights = console::Lights::new(show, &theirs.lights);
@@ -509,6 +517,7 @@ struct Recording {
 
 fn play_reference(
     setup: &Setup,
+    show: &Show,
     path: &Path,
     ticks: usize,
     events: &[Timed],
@@ -519,7 +528,7 @@ fn play_reference(
         let action = match step {
             Step::Live(action) => action,
             Step::Desk(action) => {
-                command.arg(format!("{}@{tick}", console::argument(action)?));
+                command.arg(format!("{}@{tick}", console::argument(show, action)?));
                 continue;
             }
         };

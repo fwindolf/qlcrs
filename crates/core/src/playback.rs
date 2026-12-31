@@ -10,9 +10,10 @@ use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest};
 use crate::{
-    Beats, Blend, ChannelGroup, Colour, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind,
-    Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, Speed,
-    UNIVERSE_SIZE, Values, Widget, WidgetId, gradient,
+    Beats, Blend, ChannelGroup, Colour, Drives, Efx, Fixture, FixtureId, Function, FunctionId,
+    FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels, PresetAction,
+    Scene, ScriptEngine, Show, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind,
+    gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -34,7 +35,93 @@ pub struct Plan {
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
+    pads: PlannedPads,
     layout: Arc<Layout>,
+}
+
+/// A head, and the 16-bit values of its pan and tilt.
+pub(crate) type HeadPlace = ((FixtureId, u16), (u16, u16));
+
+/// The channels that XY pads move.
+#[derive(Clone, Debug, Default)]
+struct PlannedPads {
+    heads: BTreeMap<(FixtureId, u16), Vec<Mover>>,
+    /// By scene that a pad shifts.
+    scenes: BTreeMap<FunctionId, Vec<Mover>>,
+}
+
+/// A pan or tilt channel.
+#[derive(Clone, Copy, Debug)]
+struct Mover {
+    index: usize,
+    tilt: bool,
+    fine: bool,
+}
+
+impl PlannedPads {
+    fn new(show: &Show, fixtures: &BTreeMap<FixtureId, PlannedFixture>) -> Self {
+        let mut planned = Self::default();
+        let pads = show.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::XyPad(pad) => Some(pad),
+            _ => None,
+        });
+        for pad in pads {
+            for place in pad.heads.iter().map(|head| (head.fixture, head.head)) {
+                planned.heads.insert(place, movers_of_head(show, fixtures, place));
+            }
+            for preset in &pad.presets {
+                if let PresetAction::Scene(Some(id)) = preset.action
+                    && let Some(scene) = show.functions.get(&id).and_then(Function::scene)
+                {
+                    planned.scenes.insert(id, movers_of_scene(show, fixtures, scene));
+                }
+            }
+        }
+        planned
+    }
+}
+
+/// Like in QLC+ 4, a head needs both pan and tilt, and both fine channels or none count.
+fn movers_of_head(
+    show: &Show,
+    fixtures: &BTreeMap<FixtureId, PlannedFixture>,
+    (fixture, head): (FixtureId, u16),
+) -> Vec<Mover> {
+    let Some(PlannedFixture { first_slot, .. }) = fixtures.get(&fixture) else { return vec![] };
+    let Fixture { def, mode, .. } = &show.fixtures[&fixture];
+    let head = show.definitions.get(def).and_then(|def| def.head(mode, head));
+    let mut movers = Vec::new();
+    let Some(head) = head else { return movers };
+    for (fine, pair) in
+        [(false, head.pan.zip(head.tilt)), (true, head.pan_fine.zip(head.tilt_fine))]
+    {
+        let Some((pan, tilt)) = pair else { break };
+        for (tilt, channel) in [(false, pan), (true, tilt)] {
+            movers.push(Mover { index: first_slot + usize::from(channel), tilt, fine });
+        }
+    }
+    movers
+}
+
+fn movers_of_scene(
+    show: &Show,
+    fixtures: &BTreeMap<FixtureId, PlannedFixture>,
+    scene: &Scene,
+) -> Vec<Mover> {
+    let mut movers = Vec::new();
+    for (id, values) in &scene.values {
+        let Some(PlannedFixture { first_slot, .. }) = fixtures.get(id) else { continue };
+        let channels = show.channels(&show.fixtures[id]).unwrap_or_default();
+        for &channel in values.keys() {
+            let Some(def) = channels.get(usize::from(channel)) else { continue };
+            let tilt = def.group == ChannelGroup::Tilt;
+            if tilt || def.group == ChannelGroup::Pan {
+                let index = first_slot + usize::from(channel);
+                movers.push(Mover { index, tilt, fine: def.fine });
+            }
+        }
+    }
+    movers
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -318,6 +405,7 @@ impl Plan {
         });
         let palettes = palettes.collect();
         Self {
+            pads: PlannedPads::new(show, &fixtures),
             universes,
             slots,
             fixtures,
@@ -645,6 +733,10 @@ enum Owner {
     Flash(FunctionId),
     /// A level slider of the console.
     Slider(WidgetId),
+    /// An XY pad of the console.
+    Pad(WidgetId),
+    /// How far an XY pad moves the heads of a scene.
+    Shift(WidgetId),
     /// What somebody is editing right now, see [`Playback::preview`].
     Preview(u64),
 }
@@ -653,7 +745,7 @@ impl Owner {
     fn function(self) -> Option<FunctionId> {
         match self {
             Self::Function(id) | Self::Flash(id) => Some(id),
-            Self::Slider(_) | Self::Preview(_) => None,
+            Self::Slider(_) | Self::Pad(_) | Self::Shift(_) | Self::Preview(_) => None,
         }
     }
 }
@@ -876,6 +968,11 @@ impl Playback {
             fader.paused = function.is_some_and(|id| self.runner.holds(&plan.functions, id));
         }
         for fader in &mut self.faders {
+            if let Owner::Pad(_) | Owner::Shift(_) = fader.owner {
+                // The desk fills it again, below or in the next tick.
+                fader.fades.clear();
+                continue;
+            }
             if let Owner::Slider(id) = fader.owner {
                 // The fixtures may have moved.
                 let channels = self.plan.layout.console.get(&id).map_or(&[][..], Widget::channels);
@@ -941,6 +1038,7 @@ impl Playback {
             // The cues may have moved, and the next action comes before the next tick.
             desk.after_tick(&new, playback);
             desk.fit_cues(&new, playback);
+            desk.hold_pads(&new, playback);
         });
     }
 
@@ -1191,6 +1289,72 @@ impl Playback {
         self.stop_fader(Owner::Slider(slider), 0);
     }
 
+    /// Points heads somewhere, with 16-bit values for pan and tilt.
+    pub(crate) fn hold_heads(&mut self, pad: WidgetId, heads: &[HeadPlace]) {
+        let plan = self.plan.clone();
+        let mut fades = Vec::new();
+        for (place, (x, y)) in heads {
+            let Some(movers) = plan.pads.heads.get(place) else { continue };
+            for mover in movers {
+                let [coarse, fine] = if mover.tilt { y } else { x }.to_be_bytes();
+                fades.push((mover.index, if mover.fine { fine } else { coarse }, false));
+            }
+        }
+        self.hold_pad(Owner::Pad(pad), &fades);
+    }
+
+    /// Moves the heads of a scene away from where it puts them, by a coarse and a fine value for
+    /// pan and for tilt. The middle is 127. Like in QLC+, functions that start later are not moved.
+    pub(crate) fn shift_scene(&mut self, pad: WidgetId, scene: FunctionId, x: [u8; 2], y: [u8; 2]) {
+        let plan = self.plan.clone();
+        let movers = plan.pads.scenes.get(&scene).into_iter().flatten();
+        let fades = movers.map(|mover| {
+            let parts = if mover.tilt { y } else { x };
+            (mover.index, parts[usize::from(mover.fine)], true)
+        });
+        self.hold_pad(Owner::Shift(pad), &fades.collect::<Vec<_>>());
+    }
+
+    fn hold_pad(&mut self, owner: Owner, values: &[(usize, u8, bool)]) {
+        let at = self.fader(owner, Priority::Normal);
+        let fades = values.iter().map(|&(index, value, relative)| Fade {
+            relative,
+            ..Fade::fixed(index, 1, value.into())
+        });
+        self.faders[at].fades = fades.collect();
+    }
+
+    /// Lets go of the channels that a scene has, so that the pad can shift them.
+    pub(crate) fn leave_to_scene(&mut self, pad: WidgetId, scene: FunctionId) {
+        let plan = self.plan.clone();
+        let Some(movers) = plan.pads.scenes.get(&scene) else { return };
+        for fader in self.faders.iter_mut().filter(|fader| fader.owner == Owner::Pad(pad)) {
+            fader.fades.retain(|fade| movers.iter().all(|mover| mover.index != fade.index));
+        }
+    }
+
+    pub(crate) fn release_pad(&mut self, pad: WidgetId) {
+        self.stop_fader(Owner::Pad(pad), 0);
+        self.release_shift(pad);
+    }
+
+    pub(crate) fn release_shift(&mut self, pad: WidgetId) {
+        self.stop_fader(Owner::Shift(pad), 0);
+    }
+
+    /// Lets an effect move inside this area until it ends, instead of its own. Like in QLC+, an
+    /// empty area leaves it alone.
+    pub(crate) fn set_window(&mut self, effect: FunctionId, area: PadRange) {
+        self.runner.set_window(effect, Some(area).filter(|area| !area.is_empty()));
+    }
+
+    /// Changes the area of an effect that has one, also to a line or a point.
+    pub(crate) fn change_window(&mut self, effect: FunctionId, area: PadRange) {
+        if self.runner.has_window(effect) {
+            self.runner.set_window(effect, Some(area));
+        }
+    }
+
     /// Shows values on stage while somebody edits them, without a fade. They replace what the same
     /// `editor` showed before. `None` ends it.
     pub fn preview(&mut self, editor: u64, values: Option<Values>) {
@@ -1361,7 +1525,7 @@ impl Playback {
         let index = index.unwrap_or(self.faders.len());
         let blend = match owner {
             Owner::Function(id) | Owner::Flash(id) => self.plan.functions[&id].blend,
-            Owner::Slider(_) | Owner::Preview(_) => Blend::Normal,
+            Owner::Slider(_) | Owner::Pad(_) | Owner::Shift(_) | Owner::Preview(_) => Blend::Normal,
         };
         self.faders.insert(
             index,
@@ -1388,6 +1552,7 @@ impl Playback {
         for change in self.runner.tick(&self.plan.functions, elapsed_ms) {
             self.change_fader(change);
         }
+        self.with_desk(|desk, playback| desk.pads_follow(&layout, playback));
 
         let slots = &self.plan.slots;
         let values = &mut self.values;

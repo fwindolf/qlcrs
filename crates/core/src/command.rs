@@ -98,6 +98,8 @@ pub enum CommandError {
     NoPads,
     /// The lower limit is above the upper one, or the value is not between them.
     SliderOutOfRange(WidgetId),
+    /// A place on an XY pad has to be from 0 to 256, and a limit of a head from 0 to 1.
+    PadOutOfRange(WidgetId),
     UnknownPage {
         frame: WidgetId,
         page: u16,
@@ -147,6 +149,7 @@ impl fmt::Display for CommandError {
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
             Self::NoPads => write!(f, "no button has a pad with these lights"),
+            Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {
                 write!(f, "the value of slider {} is not between its limits", id.0)
             }
@@ -254,7 +257,7 @@ impl Command {
                     }
                 }
                 for (widget_id, widget) in &mut show.console {
-                    if widget.channels().iter().any(|(fixture, _)| fixture == id) {
+                    if widget.uses_fixture(*id) {
                         undo.push(Self::PutWidget(*widget_id, widget.clone()));
                         widget.remove_fixture(*id);
                     }

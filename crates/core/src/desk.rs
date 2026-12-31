@@ -1,14 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
+use crate::pad::Pad;
 use crate::playback::{Playback, RunEvent};
 use crate::{
     Button, ButtonAction, ClickAndGo, Colour, Console, Control, CueAction, CueList, DialAction,
-    FOREVER, FixtureId, Frame, FunctionId, Level, LiveAction, SideFader, Signal, Slider,
-    SliderDrives, SpeedDial, Trigger, Widget, WidgetId, WidgetKind,
+    FOREVER, FixtureId, Frame, FunctionId, Level, LiveAction, PadAction, PadState, SideFader,
+    Signal, Slider, SliderDrives, SpeedDial, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -32,6 +34,8 @@ pub enum DeskAction {
     Dial(WidgetId, DialAction),
     /// Uses a cue list.
     Cue(WidgetId, CueAction),
+    /// Uses an XY pad.
+    Pad(WidgetId, PadAction),
     /// A button or fader of a controller was used.
     Input {
         universe: u16,
@@ -69,6 +73,7 @@ pub enum WidgetState {
         applied: bool,
     },
     CueList(CueState),
+    XyPad(PadState),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +111,7 @@ pub(crate) struct Layout {
     /// Speed dials that a controller taps, so its button has to blink.
     blinking: Vec<WidgetId>,
     all_cue_lists: Vec<WidgetId>,
+    pads: Vec<WidgetId>,
 }
 
 impl Layout {
@@ -123,6 +129,9 @@ impl Layout {
             }
             if let WidgetKind::CueList(_) = widget.kind {
                 layout.all_cue_lists.push(id);
+            }
+            if let WidgetKind::XyPad(_) = widget.kind {
+                layout.pads.push(id);
             }
             if let WidgetKind::SpeedDial(SpeedDial {
                 tap: Trigger { control: Some(_), .. }, ..
@@ -178,6 +187,8 @@ pub(crate) struct Desk {
     /// The values of the channels that a slider follows.
     followed: BTreeMap<WidgetId, u8>,
     dials: BTreeMap<WidgetId, Dial>,
+    #[serde(default)]
+    pads: BTreeMap<WidgetId, Pad>,
     /// What the controls for the buttons of cue lists sent last, see [`Self::cue_input`].
     #[serde(default)]
     pressed: BTreeMap<WidgetId, [u8; 4]>,
@@ -224,6 +235,7 @@ impl Desk {
             | DeskAction::LetGo(id)
             | DeskAction::Dial(id, _)
             | DeskAction::Cue(id, _)
+            | DeskAction::Pad(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
             DeskAction::Move(id, value) => self.slide(console, playback, id, value),
@@ -239,6 +251,9 @@ impl Desk {
             DeskAction::LetGo(id) => self.let_go(playback, id),
             DeskAction::Dial(id, action) => self.dial(console, playback, id, action),
             DeskAction::Cue(id, action) => self.cue(console, playback, id, action),
+            DeskAction::Pad(id, action) => {
+                self.use_pad(console, id, |own, pad| own.act(id, pad, playback, action));
+            }
         }
     }
 
@@ -371,6 +386,7 @@ impl Desk {
         self.last_input.retain(|id, _| is_same(id));
         self.followed.retain(|id, _| is_same(id));
         self.dials.retain(|id, _| is_same(id));
+        self.pads.retain(|id, _| is_same(id));
         self.pressed.retain(|id, _| is_same(id));
         self.lights.retain(|(id, _), _| is_same(id));
         self.changed.retain(|id| new.contains_key(id));
@@ -428,6 +444,13 @@ impl Desk {
                     }
                     own.state()
                 }
+                WidgetKind::XyPad(pad) => {
+                    let own = self.pads.entry(id).or_insert_with(|| Pad::new(pad));
+                    if let Some(old) = xy_pad(old, id) {
+                        own.change(old, pad);
+                    }
+                    WidgetState::XyPad(own.state())
+                }
                 WidgetKind::CueList(list) => {
                     let had = cue_list(old, id);
                     let is_same = had.is_some_and(|had| {
@@ -462,6 +485,7 @@ impl Desk {
         self.reach(new, new.keys().copied().collect());
         for id in old.keys().filter(|id| !new.contains_key(id)) {
             playback.release_slider(*id);
+            playback.release_pad(*id);
         }
         // Of several sliders with the same channel, the one that is drawn last wins, like in QLC+.
         let mut widgets = Vec::from_iter(new);
@@ -574,6 +598,9 @@ impl Desk {
                 dial.doublings = doublings;
                 self.apply_dial(console, playback, id);
             }
+            if let WidgetState::XyPad(saved) = *state {
+                self.use_pad(console, id, |own, pad| own.take_over(id, pad, playback, saved));
+            }
             let WidgetState::Slider { value, holds, colour } = *state else { continue };
             let Some(WidgetKind::Slider(slider)) = console.get(&id).map(|widget| &widget.kind)
             else {
@@ -679,6 +706,21 @@ impl Desk {
                     light(2 + number, &preset.trigger, &on_off(preset.time == time))
                 });
                 let own = [light(0, &dial.fader, &raw(place)), light(1, &dial.tap, &raw(tapped))];
+                own.into_iter().chain(presets).collect()
+            }
+            (WidgetKind::XyPad(pad), WidgetState::XyPad(state)) => {
+                let place = |at: f64| {
+                    let value = (at as u32 * 255 / 256) as u8;
+                    move |_: &Control| Signal { value, variant: None }
+                };
+                let y = state.position.y;
+                let y = if pad.inverted { 256.0 - 1.0 / 256.0 - y } else { y };
+                let presets = pad.presets.iter().enumerate().map(|(number, preset)| {
+                    let on = [state.active, state.heads].contains(&Some(number as u16));
+                    light(2 + number, &preset.trigger, &on_off(on))
+                });
+                let own =
+                    [light(0, &pad.pan, &place(state.position.x)), light(1, &pad.tilt, &place(y))];
                 own.into_iter().chain(presets).collect()
             }
             (WidgetKind::CueList(list), WidgetState::CueList(state)) => {
@@ -1244,9 +1286,44 @@ impl Desk {
 
     /// The fader of the controller is where the widget is, so it does not have to be told.
     fn is_there_already(&mut self, console: &Console, id: WidgetId) {
-        let mut lights = self.lights_of(console, id).into_iter();
-        let own = lights.find(|(part, _)| *part == 0);
+        self.are_there_already(console, id, 0..1);
+    }
+
+    fn are_there_already(&mut self, console: &Console, id: WidgetId, faders: Range<usize>) {
+        let lights = self.lights_of(console, id).into_iter();
+        let own = lights.filter(|(part, _)| faders.contains(part));
         self.lights.extend(own.map(|(part, light)| ((id, part), light)));
+    }
+
+    fn use_pad<T: Default>(
+        &mut self,
+        console: &Console,
+        id: WidgetId,
+        act: impl FnOnce(&mut Pad, &XyPad) -> T,
+    ) -> T {
+        let (Some(pad), Some(own)) = (xy_pad(console, id), self.pads.get_mut(&id)) else {
+            return T::default();
+        };
+        let result = act(own, pad);
+        let state = own.state();
+        self.set(id, WidgetState::XyPad(state));
+        result
+    }
+
+    /// Between the functions and the faders of a tick.
+    pub fn pads_follow(&mut self, layout: &Layout, playback: &mut Playback) {
+        for &id in &layout.pads {
+            self.use_pad(&layout.console, id, |own, pad| own.follow_functions(id, pad, playback));
+        }
+    }
+
+    /// Every pad sends its heads where they were, whose channels may be others now.
+    pub fn hold_pads(&self, layout: &Layout, playback: &mut Playback) {
+        for id in &layout.pads {
+            if let (Some(pad), Some(own)) = (xy_pad(&layout.console, *id), self.pads.get(id)) {
+                own.write(*id, pad, playback);
+            }
+        }
     }
 
     /// The chasers of cue lists may have other steps now.
@@ -1289,6 +1366,12 @@ impl Desk {
                 let presets = dial.presets.iter().map(|preset| &preset.trigger);
                 own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
             }
+            WidgetKind::XyPad(pad) => {
+                let own =
+                    [&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine, &pad.width, &pad.height];
+                let presets = pad.presets.iter().map(|preset| &preset.trigger);
+                own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
+            }
             WidgetKind::CueList(list) => {
                 (is_used(&list.fader)
                     || cue_buttons(list).iter().any(|(trigger, _)| is_used(trigger)))
@@ -1325,6 +1408,20 @@ impl Desk {
                 }
                 WidgetKind::CueList(list) => {
                     self.cue_input(console, playback, id, list, &is_used, value);
+                }
+                WidgetKind::XyPad(pad) => {
+                    let is_fader = self.use_pad(console, id, |own, pad| {
+                        own.input(id, pad, playback, &is_used, value)
+                    });
+                    if is_fader {
+                        self.are_there_already(console, id, 0..2);
+                    } else if value > 0
+                        && let Some(number) =
+                            pad.presets.iter().position(|preset| is_used(&preset.trigger))
+                    {
+                        let action = PadAction::Preset(number as u16);
+                        self.use_pad(console, id, |own, pad| own.act(id, pad, playback, action));
+                    }
                 }
                 WidgetKind::Button(_) if value > 0 => self.press(console, playback, id),
                 WidgetKind::Button(_) => {
@@ -1423,6 +1520,16 @@ impl Desk {
                         self.cue(console, playback, id, action);
                     }
                 }
+                WidgetKind::XyPad(pad) => {
+                    for (number, preset) in pad.presets.iter().enumerate() {
+                        if down && is_used(&preset.trigger) {
+                            let action = PadAction::Preset(number as u16);
+                            self.use_pad(console, id, |own, pad| {
+                                own.act(id, pad, playback, action)
+                            });
+                        }
+                    }
+                }
                 WidgetKind::Button(_) if down => self.press(console, playback, id),
                 WidgetKind::Button(_) => self.release(console, playback, id),
                 WidgetKind::Slider(_) => self.operate_slider(console, playback, id, down),
@@ -1473,6 +1580,13 @@ fn speed_dial(widget: &Widget) -> Option<&SpeedDial> {
 fn cue_list(console: &Console, id: WidgetId) -> Option<&CueList> {
     match &console.get(&id)?.kind {
         WidgetKind::CueList(list) => Some(list),
+        _ => None,
+    }
+}
+
+fn xy_pad(console: &Console, id: WidgetId) -> Option<&XyPad> {
+    match &console.get(&id)?.kind {
+        WidgetKind::XyPad(pad) => Some(pad),
         _ => None,
     }
 }

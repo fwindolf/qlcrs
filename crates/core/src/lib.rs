@@ -12,6 +12,7 @@ mod efx;
 mod fixture;
 mod history;
 mod matrix;
+mod pad;
 mod palette;
 mod patch;
 mod playback;
@@ -22,9 +23,9 @@ pub use beat::{BeatSource, Beats};
 pub use command::{Command, CommandError};
 pub use console::{
     Area, Button, ButtonAction, ClickAndGo, Console, Control, CueList, DialFunction, DialPart,
-    DialPreset, Feedback, Frame, Level, PadLights, Page, Pages, PlayButtons, SideFader, Signal,
-    SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId,
-    WidgetKind,
+    DialPreset, Feedback, Frame, Level, PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange,
+    Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
@@ -38,6 +39,7 @@ pub use matrix::{
     FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
     ScriptEngine,
 };
+pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use patch::{DeviceRef, Patch, Universe};
 pub use playback::{LiveAction, LiveState, Plan, Playback, RestoredPlayback, SavedPlayback};

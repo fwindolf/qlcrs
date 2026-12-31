@@ -417,6 +417,68 @@ fn cue_lists_survive_an_edit() {
 }
 
 #[test]
+fn xy_pads_survive_an_edit() {
+    let axis = "<Axis ID=\"X\" LowLimit=\"0.1\" HighLimit=\"1\" Reverse=\"True\"/>";
+    let input = "<Input Universe=\"0\" Channel=\"2\"/>";
+    let parts = format!(
+        "<Fixture ID=\"0\" Head=\"1\">{axis}</Fixture>\
+         <Window hMin=\"10\" hMax=\"20\" vMin=\"0\" vMax=\"256\"/>\
+         <Pan Position=\"12\">{input}</Pan><Tilt Position=\"34\"/><Width>{input}</Width>\
+         <Preset ID=\"20\"><Type>EFX</Type><Name>B</Name><FuncID>2</FuncID></Preset>\
+         <Preset ID=\"18\"><Type>Position</Type><Name>A</Name><X>128.004</X><Y>1</Y>{input}</Preset>\
+         <Preset ID=\"21\"><Type>Scene</Type><Name>C</Name><FuncID>1</FuncID><Key>K</Key></Preset>\
+         <Preset ID=\"22\"><Type>FixtureGroup</Type><Name>D</Name><Fixture ID=\"0\" Head=\"1\"/></Preset>"
+    );
+    let old = "<Fixture ID=\"0\" Head=\"0\"/><Position X=\"12\" Y=\"34\"/>";
+    let functions = "<Function ID=\"1\" Type=\"Scene\" Name=\"A\"/>\
+        <Function ID=\"2\" Type=\"EFX\" Name=\"B\"/>";
+    for (parts, presets) in [(&*parts, 4), (old, 0)] {
+        let pad =
+            format!("<XYPad Caption=\"\" ID=\"1\" InvertedAppearance=\"1\">{PLACE}{parts}</XYPad>");
+        let mut import = open(&project(&format!("{DIMMERS}{functions}"), &pad));
+        let known = import.show.clone();
+        assert_eq!(open(&import.original.write(&known)).show, known);
+        let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+        let WidgetKind::XyPad(pad) = &mut widget.kind else { panic!("not an XY pad") };
+        assert_eq!(pad.position, PadPoint { x: 12.0, y: 34.0 });
+        assert_eq!((pad.inverted, pad.presets.len()), (true, presets));
+        assert_eq!(pad.heads.len(), 1);
+        if presets > 0 {
+            assert_eq!(pad.presets[0].name, "A");
+            assert_eq!(pad.presets[1].action, PresetAction::Effect(Some(FunctionId(2))));
+            assert_eq!(pad.range, PadRange { x: (10, 20), y: (0, 256) });
+            assert_eq!(pad.heads[0].x, PadAxis { low: 0.1, high: 1.0, reverse: true });
+        }
+        pad.position = PadPoint { x: 200.0, y: 0.0 };
+        pad.range = PadRange::default();
+        pad.inverted = false;
+        pad.presets.truncate(1);
+        std::mem::swap(&mut pad.pan, &mut pad.tilt_fine);
+        for original in [&import.original, &Original::default()] {
+            let again = open(&original.write(&import.show)).show;
+            assert_eq!(again.console[&WidgetId(1)].kind, import.show.console[&WidgetId(1)].kind);
+        }
+    }
+}
+
+#[test]
+fn xy_pads_of_qlc_5_keep_limits_between_whole_ones() {
+    let file = format!(
+        "<Workspace><Creator><Version>5.4.0</Version></Creator><VirtualConsole><Frame>{PLACE}\
+         <XYPad ID=\"1\">{PLACE}<Window hMin=\"10.5\" hMax=\"100.4\" vMin=\"3\" vMax=\"255\"/>\
+         <Preset ID=\"1\"><Type>FixtureGroup</Type><Name>A</Name><Fixture ID=\"9\" Head=\"0\"/></Preset>\
+         <FloorPosition><Input Universe=\"0\" Channel=\"7\"/></FloorPosition>\
+         </XYPad></Frame></VirtualConsole></Workspace>"
+    );
+    let import = open(&file);
+    let WidgetKind::XyPad(pad) = &import.show.console[&WidgetId(1)].kind else {
+        panic!("not an XY pad")
+    };
+    assert_eq!(pad.range, PadRange { x: (11, 100), y: (3, 256) });
+    assert_eq!(import.skipped.len(), 2, "{:?}", import.skipped);
+}
+
+#[test]
 fn an_edited_fader_of_qlc_5_keeps_the_other_controls() {
     let file = format!(
         "<Workspace><Creator><Version>5.4.0</Version></Creator><VirtualConsole><Frame>{PLACE}\

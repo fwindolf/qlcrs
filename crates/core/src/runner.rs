@@ -7,8 +7,8 @@ use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent};
 use crate::{
-    Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, ScriptEngine, Sequence, Speed,
-    SpeedSource, Tempo, Timing, Values,
+    Chaser, FOREVER, Function, FunctionId, FunctionKind, PadRange, RunOrder, ScriptEngine,
+    Sequence, Speed, SpeedSource, Tempo, Timing, Values,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -26,10 +26,16 @@ pub(crate) struct Runner {
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
+    /// The areas that XY pads give to effects, until those end.
+    #[serde(default)]
+    windows: BTreeMap<FunctionId, PadRange>,
     /// Loaded again after a restart.
     #[serde(skip)]
     matrices: BTreeMap<FunctionId, LoadedMatrix>,
     beats: BeatClock,
+    /// How long the tick before took.
+    #[serde(default)]
+    tick_ms: u32,
     random: u64,
     #[serde(skip)]
     changes: Vec<FaderChange>,
@@ -370,6 +376,17 @@ impl Runner {
         }
     }
 
+    pub fn set_window(&mut self, effect: FunctionId, area: Option<PadRange>) {
+        match area {
+            Some(area) => self.windows.insert(effect, area),
+            None => self.windows.remove(&effect),
+        };
+    }
+
+    pub fn has_window(&self, effect: FunctionId) -> bool {
+        self.windows.contains_key(&effect)
+    }
+
     /// Adapts a running function to its new speed.
     pub fn change_speed(&mut self, functions: &Functions, id: FunctionId, new_duration: bool) {
         let Some(run) = self.runs.get_mut(&id) else { return };
@@ -528,7 +545,8 @@ impl Runner {
             let State::Steps(mut steps) = std::mem::take(&mut run.state) else { unreachable!() };
             let list = StepList::of(&functions[&id]).expect("has steps");
             if index < list.len() {
-                let start = StepStart { index, level, instant, late_ms: 0, end: None };
+                // The tick in which it is started counts, as it does for all other steps.
+                let start = StepStart { index, level, instant, late_ms: self.tick_ms, end: None };
                 self.start_step(functions, id, &list, &mut steps, start);
             }
             self.run(id).state = State::Steps(steps);
@@ -605,6 +623,7 @@ impl Runner {
     /// Moves everything on by one tick and returns what that means for the faders, in order.
     pub fn tick(&mut self, functions: &Functions, elapsed_ms: u32) -> Vec<FaderChange> {
         self.beats.tick(elapsed_ms);
+        self.tick_ms = elapsed_ms;
         let mut first = true;
         loop {
             let mut stopped = Vec::new();
@@ -747,7 +766,8 @@ impl Runner {
                     unreachable!()
                 };
                 let fade_in = run.overrides.fade_in.unwrap_or(speed.fade_in);
-                match progress.advance(efx, fade_in, speed.duration, elapsed_ms) {
+                let window = self.windows.get(&id).copied();
+                match progress.advance(efx, window, fade_in, speed.duration, elapsed_ms) {
                     Some(moves) => self.changes.push(FaderChange::Move { efx: id, moves }),
                     None => self.stop(id),
                 }
@@ -821,6 +841,10 @@ impl Runner {
         }
         let run = self.run(id);
         let restarts = !run.stop;
+        if !restarts {
+            self.windows.remove(&id);
+        }
+        let run = self.run(id);
         run.blend_from = None;
         if !(run.keep_levels || std::mem::take(&mut run.new_level) && restarts) {
             (run.level, run.parent_level) = (None, None);
@@ -1074,6 +1098,7 @@ impl Runner {
         self.running.retain(same_kind);
         self.queue.retain(same_kind);
         self.runs.retain(|id, _| same_kind(id));
+        self.windows.retain(|id, _| same_kind(id));
         self.replaced.retain(|id, _| {
             old.get(id).and_then(Function::scene) == new.get(id).and_then(Function::scene)
         });

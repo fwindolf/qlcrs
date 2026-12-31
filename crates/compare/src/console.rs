@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Button, ButtonAction, Chaser, Control, CueAction, CueList, DeskAction, DeskLight, DialAction,
-    DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, PlayButtons, RunOrder, Show,
-    SideFader, Signal, Slider, SliderDrives, Trigger, Widget, WidgetId, WidgetKind,
+    DialFunction, FOREVER, Frame, Function, FunctionId, FunctionKind, PadAction, PadPoint,
+    PadRange, PlayButtons, RunOrder, Show, SideFader, Signal, Slider, SliderDrives, Trigger,
+    Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use crate::{Error, Step, Timed, any, is_comparable};
@@ -164,6 +165,32 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                     add(0, DeskAction::Cue(id, action));
                 }
             }
+            WidgetKind::XyPad(pad) => {
+                let controls = triggers(widget).into_iter().filter_map(|trigger| trigger.control);
+                let controls: Vec<_> = controls.filter(can_send).collect();
+                if !controls.is_empty() && random.below(3) == 0 {
+                    let Control { universe, channel, .. } = controls[random.below(controls.len())];
+                    let value = [0, 255, random.below(256) as u8][random.below(3)];
+                    add(0, DeskAction::Input { universe, channel, value });
+                    continue;
+                }
+                let mut place = || [0, 0x8000, 0xffff, random.below(0x10000)][random.below(4)];
+                let (x, y) = (place() as f64 / 256.0, place() as f64 / 256.0);
+                let mut limits = || {
+                    let (a, b) = (random.below(257) as u16, random.below(257) as u16);
+                    (a.min(b), a.max(b))
+                };
+                let range = PadRange { x: limits(), y: limits() };
+                let named = named_presets(pad);
+                let action = match random.below(8) {
+                    0 => PadAction::Narrow(range),
+                    1..4 if !named.is_empty() => {
+                        PadAction::Preset(named[random.below(named.len())])
+                    }
+                    _ => PadAction::Move(PadPoint { x, y }),
+                };
+                add(0, DeskAction::Pad(id, action));
+            }
             WidgetKind::Slider(_) => {
                 let value = [0, 255, random.below(256) as u8][random.below(3)];
                 add(0, input(value).unwrap_or(DeskAction::Move(id, value)));
@@ -222,6 +249,10 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                 is_comparable(show, entry.function, qlc4)
                     && !(qlc4 && any(show, entry.function, &is_changed))
             })
+        }
+        WidgetKind::XyPad(pad) => {
+            !starts_elsewhere(pad)
+                && widget.functions().all(|function| is_comparable(show, function, qlc4))
         }
         WidgetKind::CueList(list) => {
             // Without a next cue, the crossfader of QLC+ dims the current one twice.
@@ -291,7 +322,7 @@ fn can_run(show: &Show, id: FunctionId) -> bool {
         || show.console.values().any(|widget| widget.function() == Some(id) && !is_flash(widget))
 }
 
-/// Whether a slider in the frame has a function that other widgets have too. When QLC+ enables or
+/// Whether a slider in the frame has a function that other widgets or functions start too. When QLC+ enables or
 /// dims the frame, the function gets the level of that slider, even if it is 0.
 fn shares_functions(show: &Show, frame: WidgetId) -> bool {
     let is_inside = |id: &WidgetId| {
@@ -303,7 +334,8 @@ fn shares_functions(show: &Show, frame: WidgetId) -> bool {
             && is_inside(id)
             && widget.function().is_some_and(|function| {
                 let users = show.console.values().filter(|w| w.function() == Some(function));
-                users.count() > 1
+                let is_played = |other: &Function| other.children().contains(&function);
+                users.count() > 1 || show.functions.values().any(is_played)
             })
     })
 }
@@ -338,7 +370,7 @@ fn has_submaster(show: &Show, id: WidgetId) -> bool {
 }
 
 /// What the reference program calls it.
-pub fn argument(action: &DeskAction) -> Result<String, Error> {
+pub fn argument(show: &Show, action: &DeskAction) -> Result<String, Error> {
     Ok(match action {
         DeskAction::Press(id) => format!("press:{}", id.0),
         DeskAction::Release(id) => format!("release:{}", id.0),
@@ -362,6 +394,18 @@ pub fn argument(action: &DeskAction) -> Result<String, Error> {
             CueAction::Cue(cue) => format!("cue:{}:play:{cue}", id.0),
             CueAction::Select(cue) => format!("cue:{}:select:{cue}", id.0),
             CueAction::Fade(value) => format!("cue:{}:fade:{value}", id.0),
+        },
+        DeskAction::Pad(id, action) => match action {
+            PadAction::Move(PadPoint { x, y }) => format!("pad:{}:move:{x}:{y}", id.0),
+            PadAction::Narrow(PadRange { x, y }) => {
+                format!("pad:{}:area:{}:{}:{}:{}", id.0, x.0, x.1, y.0, y.1)
+            }
+            PadAction::Preset(number) => {
+                let WidgetKind::XyPad(pad) = &show.console[id].kind else { unreachable!() };
+                let named = named_presets(pad);
+                let place = named.iter().position(|named| named == number);
+                format!("pad:{}:preset:{}", id.0, place.ok_or("a preset without a name")?)
+            }
         },
         DeskAction::Input { universe, channel, value } => {
             format!("input:{universe}:{channel}:{value}")
@@ -389,6 +433,8 @@ pub struct Lights<'a> {
     /// programs send in different orders.
     controls: BTreeSet<(u16, u32)>,
     faders: BTreeSet<(u16, u32)>,
+    /// The controls for fine values of XY pads, with the fader that they belong to.
+    fine: BTreeMap<(u16, u32), (u16, u32)>,
     /// The faders that were moved in this tick.
     moved: Vec<(u16, u32)>,
     recorded: std::iter::Peekable<std::slice::Iter<'a, (isize, DeskLight)>>,
@@ -426,6 +472,17 @@ impl<'a> Lights<'a> {
             {
                 uses.remove(&(control.universe, control.channel));
             }
+            // QLC+ leaves the light of a preset on that is turned off, and never lights one that chooses
+            // heads.
+            if let WidgetKind::XyPad(pad) = &widget.kind {
+                let presets = pad.presets.iter().map(|preset| &preset.trigger);
+                let both = [&pad.pan, &pad.tilt];
+                let presets = presets.chain(both.into_iter().filter(|_| starts_elsewhere(pad)));
+                let others = [&pad.pan_fine, &pad.tilt_fine, &pad.width, &pad.height];
+                for control in presets.chain(others).filter_map(|trigger| trigger.control) {
+                    uses.remove(&(control.universe, control.channel));
+                }
+            }
             // The lights of the tap button and of the fader follow timers in QLC+.
             if let WidgetKind::SpeedDial(dial) = &widget.kind {
                 for control in [&dial.fader, &dial.tap].into_iter().filter_map(|t| t.control) {
@@ -445,11 +502,25 @@ impl<'a> Lights<'a> {
             matches!(widget.kind, WidgetKind::Slider(_) | WidgetKind::CueList(_))
         };
         let faders = show.console.values().filter(is_slider).filter_map(trigger);
-        let faders = faders.filter_map(|trigger| trigger.control);
+        let pads = show.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::XyPad(pad) => Some([&pad.pan, &pad.tilt]),
+            _ => None,
+        });
+        let faders = faders.chain(pads.flatten()).filter_map(|trigger| trigger.control);
+        let at =
+            |trigger: &Trigger| trigger.control.map(|control| (control.universe, control.channel));
+        let fine = show.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::XyPad(pad) => {
+                Some([(&pad.pan_fine, &pad.pan), (&pad.tilt_fine, &pad.tilt)])
+            }
+            _ => None,
+        });
+        let fine = fine.flatten().filter_map(|(fine, coarse)| at(fine).zip(at(coarse)));
         let controls = uses.into_iter().filter(|(_, count)| *count == 1);
         Self {
             controls: controls.map(|(control, _)| control).collect(),
             faders: faders.map(|control| (control.universe, control.channel)).collect(),
+            fine: fine.collect(),
             moved: Vec::new(),
             recorded: recorded.iter().peekable(),
             theirs: Shown::new(),
@@ -463,10 +534,13 @@ impl<'a> Lights<'a> {
 
     /// A moved fader is where it is, whatever it was told before.
     pub fn operated(&mut self, action: &DeskAction) {
-        if let DeskAction::Input { universe, channel, .. } = action
-            && self.faders.contains(&(*universe, *channel))
-        {
-            self.moved.push((*universe, channel & 0xffff));
+        let DeskAction::Input { universe, channel, .. } = action else { return };
+        let control = (*universe, *channel);
+        let coarse = self.fine.get(&control).copied();
+        for (universe, channel) in coarse.into_iter().chain([control]) {
+            if self.faders.contains(&(universe, channel)) {
+                self.moved.push((universe, channel & 0xffff));
+            }
         }
     }
 
@@ -501,7 +575,10 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
         WidgetKind::Button(button) => Some(&button.trigger),
         WidgetKind::Slider(slider) => Some(&slider.trigger),
         WidgetKind::CueList(list) => Some(&list.fader),
-        WidgetKind::Frame(_) | WidgetKind::SpeedDial(_) | WidgetKind::Label => None,
+        WidgetKind::Frame(_)
+        | WidgetKind::SpeedDial(_)
+        | WidgetKind::XyPad(_)
+        | WidgetKind::Label => None,
     }
 }
 
@@ -528,9 +605,25 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
         WidgetKind::CueList(list) => {
             triggers.extend([&list.next, &list.previous, &list.play, &list.stop]);
         }
+        WidgetKind::XyPad(pad) => {
+            triggers.extend([&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine]);
+            triggers.extend([&pad.width, &pad.height]);
+            triggers.extend(pad.presets.iter().map(|preset| &preset.trigger));
+        }
         WidgetKind::Button(_) | WidgetKind::Label => {}
     }
     triggers
+}
+
+/// QLC+ 4 cannot read the fractions of a place from QLC+ 5, and takes 0.
+fn starts_elsewhere(pad: &XyPad) -> bool {
+    pad.position.x.fract() != 0.0 || pad.position.y.fract() != 0.0
+}
+
+/// The positions of the presets that QLC+ keeps.
+fn named_presets(pad: &XyPad) -> Vec<u16> {
+    let presets = pad.presets.iter().zip(0..).filter(|(preset, _)| !preset.name.is_empty());
+    presets.map(|(_, number)| number).collect()
 }
 
 /// SplitMix64.

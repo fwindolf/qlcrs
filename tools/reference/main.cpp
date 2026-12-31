@@ -3,8 +3,10 @@
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
 //  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
+//  | pad:ID:move:X:Y|area:LEFT:RIGHT:TOP:BOTTOM|preset:INDEX@TICK
 //  | dial:ID:tap|double|halve|reset|apply|time:MS|preset:INDEX@TICK | input:UNIVERSE:CHANNEL:VALUE@TICK]... and prints the lights of controllers.
 #include <algorithm>
+#include <array>
 #include <QRegularExpression>
 #include <QGuiApplication>
 #include <QFile>
@@ -46,6 +48,13 @@
 #include "vclabel.h"
 #include "vcslider.h"
 #include "vcspeeddial.h"
+#include "vcxypad.h"
+#include "vcxypadarea.h"
+#include "vcxypadpreset.h"
+#include "ctkrangeslider.h"
+#include "efx.h"
+#include "scene.h"
+#include <QPushButton>
 #include "vcspeeddialpreset.h"
 #include "speeddial.h"
 #undef private
@@ -62,6 +71,118 @@ bool InputOutputMap::sendFeedBack(quint32 universe, quint32 channel, uchar value
     return true;
 }
 
+// The coarse and fine faders of controllers for the axes of XY pads.
+static QHash<VCXYPad*, std::array<int, 4>> g_padFaders;
+
+// QLC+ waits here until the effect of a preset has stopped, which takes a tick of the timer. QLCrs stops
+// it with the next tick.
+static void stopEffect(VCXYPad* pad)
+{
+    if (!pad->m_efx) return;
+    pad->m_efx->stop(FunctionParent::master());
+    pad->m_efx = NULL;
+}
+
+// The faders that pads had before they shifted a scene.
+static QHash<VCXYPad*, QList<QSharedPointer<GenericFader>>> g_heldHeads;
+
+static void releaseHeads(VCXYPad* pad)
+{
+    for (auto& fader : g_heldHeads.take(pad)) fader->requestDelete();
+}
+
+// Before a press on a preset. The faders that a pad already has lie below the scene that it should shift, so
+// nothing would move. In QLCrs, the scene always moves, and the pad still holds everything that is not in it.
+static void preparePreset(VCXYPad* pad, VCXYPadPreset* preset)
+{
+    stopEffect(pad);
+    // At the end of the pad, the light of a fader depends on whether the mouse or a preset went there.
+    const qreal last = 256 - 1.0 / 256;
+    preset->m_dmxPos = QPointF(qMin(preset->m_dmxPos.x(), last), qMin(preset->m_dmxPos.y(), last));
+    if (pad->m_scene) return releaseHeads(pad);
+    if (preset->m_type != VCXYPadPreset::Scene) return;
+    auto* scene = qobject_cast<Scene*>(pad->m_doc->function(preset->m_funcID));
+    if (!scene) return;
+    for (auto& fader : pad->m_fadersMap)
+    {
+        if (!fader) continue;
+        for (const SceneValue& value : scene->values())
+        {
+            const Fixture* fixture = pad->m_doc->fixture(value.fxi);
+            const QLCChannel* channel = fixture ? fixture->channel(value.channel) : NULL;
+            if (channel && (channel->group() == QLCChannel::Pan || channel->group() == QLCChannel::Tilt))
+                fader->m_channels.remove(GenericFader::channelHash(value.fxi, value.channel));
+        }
+        g_heldHeads[pad].append(fader);
+    }
+    pad->m_fadersMap.clear();
+}
+
+// Without a scene, QLC+ forgets the area until somebody changes it, and the button of an effect or scene that
+// a preset for heads has stopped stays down, so its next press does nothing. In QLCrs, neither happens.
+static void settlePresets(VCXYPad* pad)
+{
+    if (pad->m_scene) return;
+    releaseHeads(pad);
+    if (pad->m_efx) return;
+    pad->m_area->setRangeWindow(
+        QRectF(QPointF(pad->m_hRangeSlider->minimumPosition(), pad->m_vRangeSlider->minimumPosition()),
+               QPointF(pad->m_hRangeSlider->maximumPosition(), pad->m_vRangeSlider->maximumPosition())));
+    for (auto it = pad->m_presets.begin(); it != pad->m_presets.end(); ++it)
+        if (it.value()->m_type == VCXYPadPreset::EFX || it.value()->m_type == VCXYPadPreset::Scene)
+        {
+            it.key()->blockSignals(true);
+            static_cast<QPushButton*>(it.key())->setChecked(false);
+            it.key()->blockSignals(false);
+        }
+}
+
+// After its effect or scene has ended for another reason, a pad would still wait for it. QLCrs does not.
+static void forgetEnded(VCXYPad* pad)
+{
+    const bool scene = pad->m_scene && !pad->m_scene->isRunning();
+    if (pad->m_efx && !pad->m_efx->isRunning()) pad->m_efx = NULL;
+    else if (!scene) return;
+    if (scene)
+    {
+        pad->m_scene = NULL;
+        for (auto& fader : pad->m_fadersMap) if (fader) fader->requestDelete();
+        pad->m_fadersMap.clear();
+        pad->m_area->position();
+    }
+    settlePresets(pad);
+}
+
+// The faders of a controller. In QLC+, a coarse one changes the fine value, so the end is out of reach,
+// and it moves the other axis back to where its own fader is. In QLCrs, it does neither.
+static bool movePad(VCXYPad* pad, quint32 universe, quint32 channel, int value)
+{
+    const quint8 ids[] = { VCXYPad::panInputSourceId, VCXYPad::panFineInputSourceId,
+                           VCXYPad::tiltInputSourceId, VCXYPad::tiltFineInputSourceId };
+    for (int i = 0; i < 4; i++)
+    {
+        const auto source = pad->inputSource(ids[i]);
+        if (!source || source->universe() != universe || (source->channel() & 0xffff) != channel) continue;
+        if (pad->m_efx) return false;
+        auto& faders = g_padFaders[pad];
+        faders[i] = value;
+        pad->m_lastPos = QRect(faders[0], faders[2], faders[1], faders[3]);
+        const QPointF before = pad->m_area->position(false);
+        // Only the last position decides whether something is sent.
+        const bool changed = pad->m_area->m_changed;
+        pad->m_area->blockSignals(true);
+        pad->updatePosition();
+        QPointF after = pad->m_area->position(false);
+        if (i < 2) after.setY(before.y()); else after.setX(before.x());
+        pad->m_area->setPosition(before);
+        pad->m_area->m_changed = changed;
+        pad->m_area->blockSignals(false);
+        pad->m_area->setPosition(after);
+        return true;
+    }
+    return false;
+}
+
 static void operate(VirtualConsole& console, InputOutputMap* map, const QStringList& c)
 {
     if (c[0] == "input")
@@ -75,7 +196,23 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
             for (const auto& source : cues->m_inputs)
                 if (cues->acceptsInput() && source && source->universe() == universe && (source->channel() & 0xffff) == channel)
                     g_cued.insert(cues->chaserID());
+        QList<VCXYPad*> moved;
+        for (VCXYPad* pad : console.findChildren<VCXYPad*>())
+        {
+            if (!pad->acceptsInput()) continue;
+            if (movePad(pad, universe, channel, c[3].toInt())) moved.append(pad);
+            // Letting go of a button presses the preset again. In QLCrs, it does not.
+            for (auto it = pad->m_presets.cbegin(); it != pad->m_presets.cend(); ++it)
+            {
+                const auto& source = it.value()->m_inputSource;
+                if (!source || source->universe() != universe || (source->channel() & 0xffff) != channel) continue;
+                if (c[3] == "0") moved.append(pad); else preparePreset(pad, it.value());
+            }
+        }
+        for (VCXYPad* pad : moved) pad->setAttribute(Qt::WA_Disabled, true);
         emit map->inputValueChanged(universe, channel, uchar(c[3].toUInt()));
+        for (VCXYPad* pad : moved) pad->setAttribute(Qt::WA_Disabled, false);
+        for (VCXYPad* pad : console.findChildren<VCXYPad*>()) settlePresets(pad);
         // QLC+ ignores the value that a slider had before. QLCrs takes it.
         for (VCSlider* slider : console.findChildren<VCSlider*>())
         {
@@ -117,6 +254,23 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
     if (auto* button = qobject_cast<VCButton*>(widget))
     {
         if (c[0] == "press") button->pressFunction(); else button->releaseFunction();
+    }
+    else if (auto* pad = qobject_cast<VCXYPad*>(widget))
+    {
+        if (c[2] == "move") pad->m_area->setPosition(QPointF(c[3].toDouble(), c[4].toDouble()));
+        else if (c[2] == "area")
+        {
+            pad->m_hRangeSlider->setPositions(c[3].toInt(), c[4].toInt());
+            pad->m_vRangeSlider->setPositions(c[5].toInt(), c[6].toInt());
+            pad->slotRangeValueChanged();
+        }
+        else
+        {
+            VCXYPadPreset* preset = pad->presets().at(c[3].toInt());
+            preparePreset(pad, preset);
+            static_cast<QPushButton*>(pad->m_presets.key(preset))->click();
+            settlePresets(pad);
+        }
     }
     else if (auto* dial = qobject_cast<VCSpeedDial*>(widget))
     {
@@ -237,7 +391,7 @@ int main(int argc, char** argv)
     for (VCWidget* widget : console.findChildren<VCWidget*>())
         if (!qobject_cast<VCFrame*>(widget) && !qobject_cast<VCButton*>(widget) &&
             !qobject_cast<VCSlider*>(widget) && !qobject_cast<VCSpeedDial*>(widget) &&
-            !qobject_cast<VCCueList*>(widget) && !qobject_cast<VCLabel*>(widget))
+            !qobject_cast<VCCueList*>(widget) && !qobject_cast<VCLabel*>(widget) && !qobject_cast<VCXYPad*>(widget))
         {
             console.m_widgetsMap.remove(console.m_widgetsMap.key(widget));
             for (VCFrame* frame : console.findChildren<VCFrame*>()) frame->m_pagesMap.remove(widget);
@@ -361,6 +515,9 @@ int main(int argc, char** argv)
             }
 #endif
         timer->timerTick();
+#ifdef CONSOLE
+        for (VCXYPad* pad : console.findChildren<VCXYPad*>()) forgetEnded(pad);
+#endif
         // A function that a chaser starts twice in a row loses the level of its chaser. In QLCrs, it keeps it.
         // All of them are found first, because QLC+ gives the same ids out again.
         QList<QPair<Chaser*, ChaserRunnerStep*>> lost;

@@ -58,6 +58,7 @@ pub enum WidgetKind {
     Slider(Slider),
     SpeedDial(SpeedDial),
     CueList(CueList),
+    XyPad(XyPad),
     /// Only shows its caption.
     Label,
 }
@@ -364,6 +365,123 @@ pub enum SideFader {
     Steps,
 }
 
+/// Moves the heads of fixtures with one point.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XyPad {
+    /// Heads without pan and tilt stay where they are.
+    pub heads: Vec<PadHead>,
+    /// Where it is when the show is opened. The heads only follow once it moves.
+    pub position: PadPoint,
+    /// The area for controllers and effects.
+    pub range: PadRange,
+    /// Up on the pad is up on stage.
+    pub inverted: bool,
+    pub presets: Vec<PadPreset>,
+    /// Of these, only the controls count. While an effect of a preset runs, pan and tilt set the
+    /// start of its area, and width and height the end.
+    pub pan: Trigger,
+    pub pan_fine: Trigger,
+    pub tilt: Trigger,
+    pub tilt_fine: Trigger,
+    pub width: Trigger,
+    pub height: Trigger,
+}
+
+/// A place on an XY pad, from 0 to 256, with the origin at the top left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PadPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+// Commands with other numbers are refused.
+impl Eq for PadPoint {}
+
+/// Where an area of an XY pad starts and ends, from 0 to 256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadRange {
+    pub x: (u16, u16),
+    pub y: (u16, u16),
+}
+
+impl Default for PadRange {
+    fn default() -> Self {
+        Self { x: (0, 256), y: (0, 256) }
+    }
+}
+
+impl PadRange {
+    pub(crate) fn is_empty(self) -> bool {
+        self.x.0 >= self.x.1 || self.y.0 >= self.y.1
+    }
+
+    pub(crate) fn ordered(self) -> Self {
+        let order = |(from, to): (u16, u16)| (from.min(to).min(256), from.max(to).min(256));
+        Self { x: order(self.x), y: order(self.y) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadHead {
+    pub fixture: FixtureId,
+    pub head: u16,
+    pub x: PadAxis,
+    pub y: PadAxis,
+}
+
+/// How far a head follows an XY pad on one axis, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PadAxis {
+    pub low: f64,
+    pub high: f64,
+    pub reverse: bool,
+}
+
+// Commands with other numbers are refused.
+impl Eq for PadAxis {}
+
+impl Default for PadAxis {
+    fn default() -> Self {
+        Self { low: 0.0, high: 1.0, reverse: false }
+    }
+}
+
+impl PadAxis {
+    /// The 16-bit value for a place from 0 to 1. The order of the arithmetic is that of QLC+.
+    pub(crate) fn at(self, part: f64) -> u16 {
+        let (from, to) = if self.reverse { (self.high, self.low) } else { (self.low, self.high) };
+        ((to - from) * 65535.0 * part + from * 65535.0 + 0.5).floor() as u16
+    }
+}
+
+/// A button of an XY pad.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadPreset {
+    pub name: String,
+    pub action: PresetAction,
+    pub trigger: Trigger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresetAction {
+    Position(PadPoint),
+    /// Runs an effect inside the area of the pad.
+    Effect(Option<FunctionId>),
+    /// Starts a scene, whose heads the pad then moves away from where the scene puts them.
+    Scene(Option<FunctionId>),
+    /// Moves only these heads from now on.
+    Heads(Vec<(FixtureId, u16)>),
+}
+
+impl PresetAction {
+    pub(crate) fn function(&self) -> Option<FunctionId> {
+        match self {
+            Self::Effect(function) | Self::Scene(function) => *function,
+            Self::Position(_) | Self::Heads(_) => None,
+        }
+    }
+}
+
 /// What the button above a level slider offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickAndGo {
@@ -420,18 +538,33 @@ impl Widget {
     }
 
     /// Every function that the widget has to do with.
-    pub(crate) fn functions(&self) -> impl Iterator<Item = FunctionId> {
+    pub fn functions(&self) -> impl Iterator<Item = FunctionId> {
         let dial = match &self.kind {
             WidgetKind::SpeedDial(dial) => &dial.functions[..],
             _ => &[],
         };
-        self.function().into_iter().chain(dial.iter().map(|entry| entry.function))
+        let presets = match &self.kind {
+            WidgetKind::XyPad(pad) => &pad.presets[..],
+            _ => &[],
+        };
+        let dial = dial.iter().map(|entry| entry.function);
+        let presets = presets.iter().filter_map(|preset| preset.action.function());
+        self.function().into_iter().chain(dial).chain(presets)
     }
 
     /// Leaves the widget without the function, as QLC+ does when the function is deleted.
     pub(crate) fn remove_function(&mut self, id: FunctionId) {
         if let WidgetKind::SpeedDial(dial) = &mut self.kind {
             dial.functions.retain(|entry| entry.function != id);
+        }
+        if let WidgetKind::XyPad(pad) = &mut self.kind {
+            for preset in &mut pad.presets {
+                if let PresetAction::Effect(function) | PresetAction::Scene(function) =
+                    &mut preset.action
+                {
+                    *function = function.filter(|function| *function != id);
+                }
+            }
         }
         if self.function() != Some(id) {
             return;
@@ -460,11 +593,30 @@ impl Widget {
         }
     }
 
+    pub(crate) fn uses_fixture(&self, fixture: FixtureId) -> bool {
+        let WidgetKind::XyPad(pad) = &self.kind else {
+            return self.channels().iter().any(|(id, _)| *id == fixture);
+        };
+        let is_in = |preset: &PadPreset| match &preset.action {
+            PresetAction::Heads(heads) => heads.iter().any(|(id, _)| *id == fixture),
+            _ => false,
+        };
+        pad.heads.iter().any(|head| head.fixture == fixture) || pad.presets.iter().any(is_in)
+    }
+
     pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
         if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
             &mut self.kind
         {
             level.channels.retain(|(id, _)| *id != fixture);
+        }
+        if let WidgetKind::XyPad(pad) = &mut self.kind {
+            pad.heads.retain(|head| head.fixture != fixture);
+            for preset in &mut pad.presets {
+                if let PresetAction::Heads(heads) = &mut preset.action {
+                    heads.retain(|(id, _)| *id != fixture);
+                }
+            }
         }
     }
 }
@@ -507,6 +659,9 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     {
         return Err(CommandError::SliderOutOfRange(id));
     }
+    if let WidgetKind::XyPad(pad) = &widget.kind {
+        check_pad(show, id, pad)?;
+    }
     if let Some(pages) = widget.frame().and_then(|frame| frame.pages.as_ref())
         && usize::from(pages.first) >= pages.pages.len()
     {
@@ -522,4 +677,34 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
         }
     }
     Ok(())
+}
+
+fn check_pad(show: &Show, id: WidgetId, pad: &XyPad) -> Result<(), CommandError> {
+    let is_inside = |point: &PadPoint| {
+        let range = 0.0..=256.0;
+        range.contains(&point.x) && range.contains(&point.y)
+    };
+    let is_valid = |axis: &PadAxis| {
+        let range = 0.0..=1.0;
+        range.contains(&axis.low) && range.contains(&axis.high)
+    };
+    let points = pad.presets.iter().filter_map(|preset| match &preset.action {
+        PresetAction::Position(point) => Some(point),
+        _ => None,
+    });
+    if !points.chain([&pad.position]).all(is_inside)
+        || !pad.heads.iter().all(|head| is_valid(&head.x) && is_valid(&head.y))
+        || pad.range != pad.range.ordered()
+    {
+        return Err(CommandError::PadOutOfRange(id));
+    }
+    let chosen = pad.presets.iter().flat_map(|preset| match &preset.action {
+        PresetAction::Heads(heads) => &heads[..],
+        _ => &[],
+    });
+    let mut fixtures = pad.heads.iter().map(|head| head.fixture).chain(chosen.map(|(id, _)| *id));
+    match fixtures.find(|id| !show.fixtures.contains_key(id)) {
+        Some(fixture) => Err(CommandError::UnknownFixture(fixture)),
+        None => Ok(()),
+    }
 }

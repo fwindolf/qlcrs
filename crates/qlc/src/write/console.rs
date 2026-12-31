@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Colour, Control, CueList, Frame, Level, PlayButtons,
-    SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
-    WidgetId, WidgetKind,
+    Area, Button, ButtonAction, ClickAndGo, Colour, Control, CueList, Frame, Level, PadAxis,
+    PadRange, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives,
+    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
@@ -13,7 +13,7 @@ use super::{Writer, relocate};
 use crate::console::{DIAL_FACTORS, DIAL_PARTS};
 
 const NONE: u32 = u32::MAX;
-/// QLC+ has the numbers below for the other controls of a speed dial.
+/// QLC+ has the numbers below for the other controls of speed dials and XY pads.
 const FIRST_PRESET: u32 = 16;
 
 /// What a frame of the original file contains, in its order.
@@ -122,8 +122,10 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
             is_in_place && found.widget(id, other) == element
         });
         // QLCrs does not write all that this version has for these.
-        let is_partly = matches!(widget.kind, WidgetKind::SpeedDial(_) | WidgetKind::CueList(_))
-            && wanted.is_qlc5()
+        let is_partly = matches!(
+            widget.kind,
+            WidgetKind::SpeedDial(_) | WidgetKind::CueList(_) | WidgetKind::XyPad(_)
+        ) && wanted.is_qlc5()
             && wanted.original.console.get(&id).is_some_and(|original| original != widget);
         if !is_same || is_partly {
             names.push(name(&element));
@@ -228,6 +230,9 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
         (WidgetKind::CueList(before), WidgetKind::CueList(after)) if before != after => {
             &["Key", "Next"]
         }
+        (WidgetKind::XyPad(before), WidgetKind::XyPad(after)) if before != after => {
+            &["Position", "Window", "Fixture", "Preset"]
+        }
         _ => &[],
     }
 }
@@ -242,6 +247,7 @@ impl Writer<'_> {
             WidgetKind::Slider(_) => "Slider",
             WidgetKind::SpeedDial(_) => "SpeedDial",
             WidgetKind::CueList(_) => "CueList",
+            WidgetKind::XyPad(_) => "XYPad",
             WidgetKind::Label => "Label",
         };
         let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
@@ -276,6 +282,11 @@ impl Writer<'_> {
             WidgetKind::SpeedDial(dial) => {
                 element.children.extend([area(widget.area), style(&widget.style, "None")]);
                 self.speed_dial(&mut element, widget, dial);
+            }
+            WidgetKind::XyPad(pad) => {
+                element.set("InvertedAppearance", u8::from(pad.inverted));
+                element.children.extend([area(widget.area), style(&widget.style, "Sunken")]);
+                self.xy_pad(&mut element, widget, pad);
             }
             WidgetKind::CueList(list) => {
                 element.children.extend([area(widget.area), style(&widget.style, "None")]);
@@ -409,6 +420,80 @@ impl Writer<'_> {
             own.field("Name", &preset.name);
             // Endless is -2.
             own.field("Value", preset.time.cast_signed());
+            own.children.extend(input(widget, &preset.trigger));
+            if let Some(key) = &preset.trigger.key {
+                own.field("Key", key);
+            }
+            element.children.push(own);
+        }
+    }
+
+    fn xy_pad(&self, element: &mut Element, widget: &Widget, pad: &XyPad) {
+        for head in &pad.heads {
+            let fixture = Element::new("Fixture").with("ID", self.ids.fixture(head.fixture));
+            let mut fixture = fixture.with("Head", head.head);
+            for (id, PadAxis { low, high, reverse }) in [("X", head.x), ("Y", head.y)] {
+                let axis = Element::new("Axis").with("ID", id).with("LowLimit", low);
+                let axis = axis.with("HighLimit", high);
+                fixture.children.push(axis.with("Reverse", if reverse { "True" } else { "False" }));
+            }
+            element.children.push(fixture);
+        }
+        if pad.range != PadRange::default() {
+            let PadRange { x, y } = pad.range;
+            let window = Element::new("Window").with("hMin", x.0).with("hMax", x.1);
+            element.children.push(window.with("vMin", y.0).with("vMax", y.1));
+        }
+        for (name, source, position) in
+            [("Pan", &pad.pan, pad.position.x), ("Tilt", &pad.tilt, pad.position.y)]
+        {
+            let part = trigger(name, widget, source);
+            // QLC+ 4 cannot read fractions here.
+            element.children.push(if self.is_qlc5() {
+                part.with("Position", position as f32)
+            } else {
+                part.with("Position", position as u32)
+            });
+        }
+        for (name, source) in [
+            ("PanFine", &pad.pan_fine),
+            ("TiltFine", &pad.tilt_fine),
+            ("Width", &pad.width),
+            ("Height", &pad.height),
+        ] {
+            if *source != Trigger::default() {
+                element.children.push(trigger(name, widget, source));
+            }
+        }
+        for (preset, id) in pad.presets.iter().zip(FIRST_PRESET..) {
+            let mut own = Element::new("Preset").with("ID", id);
+            own.field(
+                "Type",
+                match preset.action {
+                    PresetAction::Position(_) => "Position",
+                    PresetAction::Effect(_) => "EFX",
+                    PresetAction::Scene(_) => "Scene",
+                    PresetAction::Heads(_) => "FixtureGroup",
+                },
+            );
+            // QLC+ 4 drops presets without a name.
+            own.field("Name", if preset.name.is_empty() { "Preset" } else { &preset.name });
+            match &preset.action {
+                PresetAction::Position(point) => {
+                    own.field("X", point.x as f32);
+                    own.field("Y", point.y as f32);
+                }
+                PresetAction::Effect(function) | PresetAction::Scene(function) => {
+                    own.field("FuncID", function.map_or(NONE, |id| self.ids.function(id)));
+                }
+                PresetAction::Heads(heads) => {
+                    for (fixture, head) in heads {
+                        let fixture =
+                            Element::new("Fixture").with("ID", self.ids.fixture(*fixture));
+                        own.children.push(fixture.with("Head", head));
+                    }
+                }
+            }
             own.children.extend(input(widget, &preset.trigger));
             if let Some(key) = &preset.trigger.key {
                 own.field("Key", key);

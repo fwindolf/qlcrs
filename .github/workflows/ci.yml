@@ -69,11 +69,13 @@ jobs:
       - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ${{ !matrix.options && '~/shows-beats' || '' }}
       - name: Use the virtual console
         if: ${{ matrix.options }}
-        run: cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows
+        run: |
+          tools/reference/make-pads.py ~/shows-pads
+          cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads
       - name: Play what QLCrs saves
         if: ${{ matrix.options }}
         run: |
           for saved in --saved --edited; do
             cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows
-            cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows
+            cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads
           done

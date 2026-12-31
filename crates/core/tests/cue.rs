@@ -231,6 +231,26 @@ fn a_crossfade_back_keeps_the_cue() {
 }
 
 #[test]
+fn a_cue_that_the_crossfader_starts_lasts_as_long_as_any_other() {
+    let mut history = show(CueList { side_fader: SideFader::Crossfade, ..list() });
+    let timed =
+        Function { speed: Speed { duration: 200, ..Speed::default() }, ..cues(Timing::default()) };
+    history.apply("test", "Edit", vec![Command::PutFunction(CUES, timed)]).unwrap();
+    // How many ticks the second cue gives light for, alone.
+    let ticks_of = |start: &dyn Fn(&mut Playback)| {
+        let mut playback = playing(&history);
+        start(&mut playback);
+        (0..50).take_while(|_| idle(&mut playback, 1) == 90).count()
+    };
+    let pressed = ticks_of(&|playback| playback.operate(DeskAction::Cue(LIST, CueAction::Cue(1))));
+    let faded = ticks_of(&|playback| {
+        after(playback, CueAction::Play);
+        playback.operate(DeskAction::Cue(LIST, CueAction::Fade(0)));
+    });
+    assert_eq!((pressed, faded), (9, 9));
+}
+
+#[test]
 fn a_submaster_dims_both_cues_of_a_crossfade() {
     let mut history = show(CueList { side_fader: SideFader::Crossfade, ..list() });
     let submaster = slider_for(DESK, SliderDrives::Submaster { value: 255 }, Trigger::default());

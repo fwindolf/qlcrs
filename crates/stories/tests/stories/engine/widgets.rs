@@ -1,5 +1,7 @@
 //! Using the virtual console.
 
+use std::collections::BTreeSet;
+
 use qlcrs_core::DeskAction::*;
 use qlcrs_core::*;
 
@@ -51,6 +53,15 @@ pub fn tests() -> Vec<Test> {
         cue_jump,
         cue_crossfade,
         cue_steps_fader,
+        pad_fixtures,
+        pad_move,
+        pad_by_controller,
+        pad_window,
+        pad_position_preset,
+        pad_effect_preset,
+        pad_scene_preset,
+        pad_group_preset,
+        pad_inverted,
     ]
 }
 
@@ -691,4 +702,119 @@ fn cue_steps_fader() {
     let mut stage = cues(|list| list.side_fader = SideFader::Steps);
     let actions = [(CueAction::Play, 10), (CueAction::Fade(0), 30), (CueAction::Fade(128), 20)];
     use_cues(&mut stage, &actions);
+}
+
+/// A pad for both moving heads, with a control for each part.
+fn pad(presets: Vec<PresetAction>, change: impl FnOnce(&mut XyPad)) -> Stage {
+    let head = |fixture| PadHead { fixture, head: 0, x: PadAxis::default(), y: PadAxis::default() };
+    let preset =
+        |(at, action)| PadPreset { name: String::new(), action, trigger: control(10 + at) };
+    let mut pad = XyPad {
+        heads: vec![head(HEAD), head(HEAD_2)],
+        presets: (0u32..).zip(presets).map(preset).collect(),
+        pan: control(1),
+        tilt: control(2),
+        ..XyPad::default()
+    };
+    change(&mut pad);
+    let mut stage = console(plain(), vec![]);
+    let head = EfxFixture {
+        fixture: HEAD,
+        head: 0,
+        drives: Drives::Position,
+        backward: false,
+        start_offset: 0,
+    };
+    let efx = Efx { shape: Shape::SquareJump, fixtures: vec![head], ..Efx::default() };
+    stage.edit(vec![
+        Command::PutFunction(EFFECT, timed(0, 0, 400, function(FunctionKind::Efx(efx)))),
+        Command::PutFunction(LOOK, scene(&[(HEAD, 0, 100), (HEAD, 2, 50)])),
+        Command::PutWidget(A, widget(Some(FRAME), WidgetKind::XyPad(pad))),
+    ]);
+    stage
+}
+
+const EFFECT: FunctionId = FunctionId(20);
+const LOOK: FunctionId = FunctionId(21);
+
+/// Pan and tilt of both heads.
+fn aims(stage: &mut Stage) -> [[u8; 2]; 2] {
+    [20, 30].map(|address| {
+        let [pan, _, tilt] = stage.look(address);
+        [pan, tilt]
+    })
+}
+
+fn move_to(x: f64, y: f64) -> DeskAction {
+    Pad(A, PadAction::Move(PadPoint { x, y }))
+}
+
+fn pad_fixtures() {
+    let mut stage = pad(vec![], |pad| {
+        pad.heads[1].x = PadAxis { low: 0.0, high: 0.5, reverse: true };
+    });
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32], [96, 32]]);
+}
+
+fn pad_move() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32]; 2]);
+    stage.operate(move_to(65.0, 32.0));
+    assert_eq!(aims(&mut stage), [[65, 32]; 2]);
+}
+
+fn pad_by_controller() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(input(1, 40));
+    stage.operate(input(2, 90));
+    assert_eq!(aims(&mut stage), [[40, 90]; 2]);
+}
+
+fn pad_window() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(Pad(A, PadAction::Narrow(PadRange { x: (100, 150), y: (20, 30) })));
+    for (value, pan) in [(255, 149), (0, 100)] {
+        stage.operate(input(1, value));
+        assert_eq!(aims(&mut stage)[0][0], pan);
+    }
+}
+
+fn pad_position_preset() {
+    let place = PresetAction::Position(PadPoint { x: 200.0, y: 10.0 });
+    let mut stage = pad(vec![place], |_| {});
+    stage.operate(input(10, 255));
+    assert_eq!(aims(&mut stage), [[199, 10]; 2]);
+}
+
+fn pad_effect_preset() {
+    let mut stage = pad(vec![PresetAction::Effect(Some(EFFECT))], |_| {});
+    stage.operate(Pad(A, PadAction::Narrow(PadRange { x: (100, 120), y: (0, 256) })));
+    stage.operate(input(10, 255));
+    let pans: BTreeSet<u8> = stage.play(20, 12).into_iter().skip(1).collect();
+    assert_eq!(pans, [100, 120].into());
+    stage.operate(input(10, 255));
+    assert_eq!(stage.running(), []);
+}
+
+fn pad_scene_preset() {
+    let mut stage = pad(vec![PresetAction::Scene(Some(LOOK))], |_| {});
+    stage.operate(input(10, 255));
+    let [start, _] = aims(&mut stage);
+    stage.operate(move_to(138.0, 118.0));
+    assert_eq!(aims(&mut stage)[0], [start[0] + 10, start[1] - 10]);
+}
+
+fn pad_group_preset() {
+    let mut stage = pad(vec![PresetAction::Heads(vec![(HEAD, 0)])], |_| {});
+    stage.operate(input(10, 255));
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32], [0, 0]]);
+}
+
+fn pad_inverted() {
+    let mut stage = pad(vec![], |pad| pad.inverted = true);
+    stage.operate(move_to(10.0, 0.0));
+    assert_eq!(aims(&mut stage)[0], [10, 255]);
 }

@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use qlcrs_core::{
     Area, Blend, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Control, CueList,
     DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
-    FunctionKind, Level, Page, Pages, PlayButtons, SideFader, Signal, SkipWhenStopped, Slider,
-    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
-    WidgetId, WidgetKind,
+    FunctionKind, Level, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons,
+    PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial,
+    SpeedSource, Style, Tempo, Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
@@ -66,6 +66,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "Slider" => WidgetKind::Slider(self.read_slider(node)),
             "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
             "CueList" => WidgetKind::CueList(self.read_cue_list(node)),
+            "XYPad" => WidgetKind::XyPad(self.read_xy_pad(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -306,6 +307,117 @@ impl<F: FnMut(String)> Reader<'_, F> {
         id
     }
 
+    fn read_xy_pad(&mut self, node: Node) -> XyPad {
+        let set = |name| node.attribute(name).is_some_and(|value| value != "0");
+        if set("FloorControl") {
+            (self.skip)("VirtualConsole/XYPad/FloorControl".into());
+        }
+        let named =
+            |name: &'static str| elements(node).filter(move |node| node.tag_name().name() == name);
+        if named("FloorPosition").any(|node| elements(node).next().is_some()) {
+            (self.skip)("VirtualConsole/XYPad/FloorPosition".into());
+        }
+        if named("Group").next().is_some() {
+            (self.skip)("VirtualConsole/XYPad/Group".into());
+        }
+        let mut heads: Vec<PadHead> = Vec::new();
+        let mut count = 0;
+        for node in named("Fixture") {
+            let Some((fixture, head)) = self.read_head(node) else {
+                count += 1;
+                continue;
+            };
+            // QLC+ only takes the first one too.
+            if heads.iter().any(|known| (known.fixture, known.head) == (fixture, head)) {
+                continue;
+            }
+            let axis = |id| {
+                let axis = elements(node).filter(|node| node.attribute("ID") == Some(id)).last();
+                axis.map(read_axis).unwrap_or_default()
+            };
+            heads.push(PadHead { fixture, head, x: axis("X"), y: axis("Y") });
+        }
+        let mut presets: Vec<_> = named("Preset")
+            .map(|preset| {
+                let function = child_text(preset, "FuncID").and_then(|id| self.function(node, id));
+                let kind = function.map(|id| &self.import.show.functions[&id].kind);
+                let is_scene = matches!(kind, Some(FunctionKind::Scene(_)));
+                let is_effect = matches!(kind, Some(FunctionKind::Efx(_)));
+                let action = match child_text(preset, "Type") {
+                    Some("EFX") => PresetAction::Effect(function.filter(|_| is_effect)),
+                    Some("Scene") => PresetAction::Scene(function.filter(|_| is_scene)),
+                    Some("FixtureGroup") => {
+                        if child(preset, "Group").is_some() {
+                            (self.skip)("VirtualConsole/XYPad/Preset/Group".into());
+                        }
+                        let all = elements(preset);
+                        let all = all.filter(|node| node.tag_name().name() == "Fixture");
+                        let heads: Vec<_> = all.map(|node| self.read_head(node)).collect();
+                        count += heads.iter().filter(|head| head.is_none()).count();
+                        PresetAction::Heads(heads.into_iter().flatten().collect())
+                    }
+                    _ => {
+                        // QLC+ reads them with this precision.
+                        let place = |name| {
+                            let place = child_text(preset, name).map(str::trim);
+                            let place = place.and_then(|place| place.parse::<f32>().ok());
+                            pad_place(place.unwrap_or(0.0).into())
+                        };
+                        PresetAction::Position(PadPoint { x: place("X"), y: place("Y") })
+                    }
+                };
+                let name = child_text(preset, "Name").unwrap_or_default().into();
+                let id = preset.attribute("ID").map_or(0, number);
+                (id, PadPreset { name, action, trigger: read_trigger(preset) })
+            })
+            .collect();
+        presets.sort_by_key(|(id, _)| *id);
+        if count > 0 {
+            let widget = name_of(node);
+            self.import.skipped.push(Skipped::WidgetChannels { widget, count });
+        }
+        // Old files have both in one element.
+        let place = |name, old| {
+            let place = child(node, name).and_then(|node| node.attribute("Position"));
+            let old = || child(node, "Position")?.attribute(old);
+            pad_place(place.or_else(old).and_then(|at| at.trim().parse().ok()).unwrap_or(0.0))
+        };
+        let window = child(node, "Window");
+        let limit = |name, default| {
+            let limit = window.and_then(|node| node.attribute(name));
+            // QLC+ 5 also has limits between two whole ones.
+            let limit = limit.and_then(|limit| limit.trim().parse::<f32>().ok());
+            let limit = limit.map_or(default, |limit| limit.round().clamp(0.0, 256.0) as u16);
+            // The whole pad ends here in QLC+ 5.
+            if self.is_qlc5 && limit == 255 { 256 } else { limit }
+        };
+        let order = |a: u16, b: u16| (a.min(b), a.max(b));
+        let trigger = |name| child(node, name).map(read_trigger).unwrap_or_default();
+        XyPad {
+            heads,
+            position: PadPoint { x: place("Pan", "X"), y: place("Tilt", "Y") },
+            range: PadRange {
+                x: order(limit("hMin", 0), limit("hMax", 256)),
+                y: order(limit("vMin", 0), limit("vMax", 256)),
+            },
+            inverted: set("InvertedAppearance"),
+            presets: presets.into_iter().map(|(_, preset)| preset).collect(),
+            pan: trigger("Pan"),
+            pan_fine: trigger("PanFine"),
+            tilt: trigger("Tilt"),
+            tilt_fine: trigger("TiltFine"),
+            width: trigger("Width"),
+            height: trigger("Height"),
+        }
+    }
+
+    /// `None` if the fixture is missing.
+    fn read_head(&self, node: Node) -> Option<(FixtureId, u16)> {
+        let id = FixtureId(node.attribute("ID")?.trim().parse().ok()?);
+        let head = node.attribute("Head").map_or(0, number) as u16;
+        self.import.show.fixtures.contains_key(&id).then_some((id, head))
+    }
+
     fn read_slider(&mut self, node: Node) -> Slider {
         let mode = child(node, "SliderMode");
         let mode_is = |name, value| mode.and_then(|node| node.attribute(name)) == Some(value);
@@ -393,6 +505,19 @@ pub(crate) const DIAL_PARTS: [(u32, DialPart); 9] = [
     (1 << 16, DialPart::Factor),
     (1 << 17, DialPart::Apply),
 ];
+
+fn pad_place(place: f64) -> f64 {
+    if place.is_nan() { 0.0 } else { place.clamp(0.0, 256.0) }
+}
+
+fn read_axis(node: Node) -> PadAxis {
+    let limit = |name| {
+        let limit = node.attribute(name).and_then(|limit| limit.trim().parse::<f64>().ok());
+        limit.filter(|limit| !limit.is_nan()).unwrap_or(0.0).clamp(0.0, 1.0)
+    };
+    let reverse = node.attribute("Reverse") == Some("True");
+    PadAxis { low: limit("LowLimit"), high: limit("HighLimit"), reverse }
+}
 
 /// QLC+ writes -2 for endless.
 fn dial_time(time: i32) -> u32 {

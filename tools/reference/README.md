@@ -18,7 +18,8 @@ Scenes, collections, chasers, sequences, effects (EFX) and RGB matrices are comp
 Functions that QLCrs cannot play yet are left out, for example the ones that have their times in
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
-speeds, because real ones mostly count whole beats.
+speeds, because real ones mostly count whole beats. `make-pads.py` makes projects for the virtual console with an XY
+pad that has every kind of preset, because real pads hardly use them.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
 dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
@@ -50,13 +51,16 @@ It presses buttons, moves sliders, turns pages, switches frames off and on, and 
 controllers. The DMX values and the lights that controllers get have to be the same. `--shrink`
 prints the fewest steps that still make a difference, for single projects.
 
-Frames, buttons, sliders, speed dials, cue lists and labels are compared. The reference program deletes other
+Frames, buttons, sliders, speed dials, cue lists, XY pads and labels are compared. The reference program deletes other
 widgets, because QLCrs does not have them yet, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
 because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
 fader are not compared either, because QLC+ sends them from timers. Neither are the lights of a cue
 list's fader in steps mode, and of its play button if it has light values of its own, because QLC+
-leaves both out. The crossfader is not moved while a cue list pauses.
+leaves both out. The crossfader is not moved while a cue list pauses. Of an XY pad, only the lights of its pan and
+tilt faders are compared: QLC+ keeps those of presets on after their effect has ended, never lights those of head
+presets, and sends none for the other controls. Pads of QLC+ 5 files that start between two whole positions are left
+out, because QLC+ 4 reads those as 0.
 
 QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+:
 
@@ -80,6 +84,15 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | The position of the crossfader also dims the chaser when something else starts it. | It only counts for the cue list. |
 | A cue list ignores the button that starts it again right after its last cue. | It starts. |
 | After a new speed, a cue list forgets which cue is selected. | It does not. |
+| A fader for pan or tilt without one for the fine value reaches 254 and changes the fine value. | It reaches 255 and leaves the fine value alone. |
+| A fader for pan also moves tilt back to where its own fader is, and the other way round. | Tilt stays where the mouse left it. |
+| Letting go of the button of an XY pad preset presses it again. | Only pressing counts. |
+| An XY pad stays in a preset whose effect or scene was stopped elsewhere, and then does not move its heads. | The preset ends. |
+| An XY pad stops its effect one tick late. | It stops at once. |
+| After a scene preset is turned off, the area of an XY pad is shown, but its faders ignore it. | They keep to it. |
+| A preset for the end of an XY pad gives the light of the fader one step more than the mouse there. | The light is the same. |
+| A scene preset does not follow an XY pad that has moved its heads before. | It always does. |
+| After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 
