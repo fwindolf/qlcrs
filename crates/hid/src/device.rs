@@ -1,9 +1,15 @@
 use std::io;
 use std::time::Duration;
 
+use qlcrs_core::{DeviceOption, OptionKind, Role};
+use qlcrs_device::plugged;
+
 /// Digital Enlightenment USB DMX, FX5, and Nodle U1 and R4S.
 const DMX: [(u16, u16); 4] =
     [(0x04b4, 0x0f1f), (0x16c0, 0x088b), (0x16d0, 0x0830), (0x16d0, 0x0833)];
+
+/// The K8062 of Velleman, also sold as VM116.
+const VELLEMAN: (u16, u16) = (0x10cf, 0x8062);
 
 /// A device that can be used, as the operating system describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,12 +28,44 @@ pub struct Device {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Dmx,
+    Velleman,
     /// A joystick with the events that Linux makes.
     LinuxJoystick,
     /// A joystick that describes its own reports, with the axes in the order of Windows.
     WindowsJoystick,
     /// The same, with the axes as the device lists them.
     MacJoystick,
+}
+
+impl plugged::Device for Device {
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn place(&self) -> &str {
+        &self.place
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn other_name(&self) -> &str {
+        &self.model
+    }
+
+    fn can(&self, role: Role) -> bool {
+        match role {
+            Role::Input => self.kind != Kind::Velleman,
+            Role::Output => matches!(self.kind, Kind::Dmx | Kind::Velleman),
+            Role::Feedback => false,
+        }
+    }
+
+    fn options(&self) -> Vec<DeviceOption> {
+        let merger = || DeviceOption::new("merger", OptionKind::Switch);
+        (self.kind == Kind::Dmx).then(merger).into_iter().collect()
+    }
 }
 
 /// An open device.
@@ -51,8 +89,13 @@ pub struct Label {
 }
 
 impl Label {
-    pub fn is_dmx(&self) -> bool {
-        DMX.contains(&(self.vendor, self.product))
+    /// `joystick` is the kind that it has if it is no device for DMX.
+    pub fn kind(&self, joystick: Option<Kind>) -> Option<Kind> {
+        match (self.vendor, self.product) {
+            VELLEMAN => Some(Kind::Velleman),
+            product if DMX.contains(&product) => Some(Kind::Dmx),
+            _ => joystick,
+        }
     }
 
     pub fn without_maker(&self) -> Self {
@@ -62,8 +105,10 @@ impl Label {
     /// The name that QLC+ gives it.
     pub fn name(&self) -> String {
         let Self { vendor, product, maker, model, serial } = self;
-        if self.is_dmx() {
-            return format!("{maker} {model} ({serial})");
+        match self.kind(None) {
+            Some(Kind::Velleman) => return "Velleman Device".into(),
+            Some(_) => return format!("{maker} {model} ({serial})"),
+            None => {}
         }
         let name = if maker.trim().is_empty() && model.trim().is_empty() {
             format!("HID Input Device ({vendor:X}:{product:X})")
@@ -85,6 +130,7 @@ mod tests {
             Label { vendor, product, maker, model, serial }.name()
         };
         assert_eq!(label(0x16c0, 0x088b, ["FX5", "USB DMX", ""]), "FX5 USB DMX ()");
+        assert_eq!(label(0x10cf, 0x8062, ["Velleman", "DMX", ""]), "Velleman Device");
         assert_eq!(label(0x46d, 0xc215, ["Acme", "Stick", ""]), "Acme Stick");
         assert_eq!(label(0x46d, 0xc215, ["", "Stick", "7"]), " Stick (7)");
         assert_eq!(label(0x46d, 0xc215, ["", "", ""]), "HID Input Device (46D:C215)");

@@ -33,7 +33,7 @@ fn devices_in(classes: &Path) -> Vec<Device> {
             }
         }
     }
-    devices.sort_by_key(|(number, device)| (device.kind != Kind::Dmx, *number));
+    devices.sort_by_key(|(number, device)| (device.kind == Kind::LinuxJoystick, *number));
     let mut devices: Vec<_> = devices.into_iter().map(|(_, device)| device).collect();
     // An adapter for several joysticks can have them all in one USB interface.
     let mut seen = BTreeMap::new();
@@ -76,14 +76,15 @@ fn device(entry: &Path, name: &str) -> Option<(u32, Device)> {
     let numbered = if is_joystick { folder.parent()? } else { &folder };
     let number = numbered.file_name()?.to_string_lossy();
     let number = number.trim_start_matches(|char: char| !char.is_ascii_digit()).parse().ok()?;
+    let kind = label.kind(is_joystick.then_some(Kind::LinuxJoystick))?;
     let device = Device {
         path: if is_joystick { format!("/dev/input/{name}") } else { format!("/dev/{name}") },
         place,
         name: label.name(),
         model: label.without_maker().name(),
-        kind: if is_joystick { Kind::LinuxJoystick } else { Kind::Dmx },
+        kind,
     };
-    (is_joystick || label.is_dmx()).then_some((number, device))
+    Some((number, device))
 }
 
 /// The kind of connection and the label, if this folder has them.
@@ -105,20 +106,21 @@ fn described(folder: &Path, [id, name, serial]: [&str; 3]) -> Option<(u16, Label
 }
 
 pub fn open(device: &Device) -> io::Result<Box<dyn Port>> {
-    let is_dmx = device.kind == Kind::Dmx;
+    let is_output = device.kind != Kind::LinuxJoystick;
     let file = File::options()
         .read(true)
-        .write(is_dmx)
+        .write(is_output)
         .custom_flags(NEVER_WAIT)
         .open(&device.path)
         .map_err(|error| {
             let help = match error.kind() {
-                io::ErrorKind::PermissionDenied if is_dmx => {
-                    "Not allowed. Install the file z65-fx5-hid.rules of QLC+"
-                }
-                io::ErrorKind::PermissionDenied => {
-                    "Not allowed. Add your user to the group \"input\" and sign in again"
-                }
+                io::ErrorKind::PermissionDenied => match device.kind {
+                    Kind::Dmx => "Not allowed. Install the file z65-fx5-hid.rules of QLC+",
+                    Kind::Velleman => {
+                        "Not allowed. Linux needs a udev rule, see README.md of QLCrs"
+                    }
+                    _ => "Not allowed. Add your user to the group \"input\" and sign in again",
+                },
                 _ => return error,
             };
             io::Error::new(error.kind(), help)

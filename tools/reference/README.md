@@ -143,6 +143,24 @@ Their tests expect what is in the sources and unit tests of QLC+ 4.14.3. QLCrs d
 | A button that is down when a wing is first heard counts once it is pressed again. | It counts at once. |
 | Only the last universe that opened a loop as input gets it. | All of them. |
 
+## uDMX, Peperoni and Velleman
+
+Their tests expect the bytes in the sources of QLC+ 4.14.3. QLC+ sends to a Velleman K8062 with a library of the maker,
+so those bytes come from a [description of its protocol](https://k8062forlinux.sourceforge.net/usbproto.php). QLCrs
+differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The speed and the number of channels of a uDMX belong to the computer. | They are the settings `frequency` and `channels` of a patch, which QLC+ ignores. |
+| A device that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| Of several equal devices, the position decides. | The setting `port` of the patch decides. |
+| A uDMX gets zeros when QLC+ starts. | It gets nothing before the first frame. |
+| A wrong number of channels of a uDMX means all 512. | The user is told, and nothing is sent. |
+| On Windows, a Peperoni needs the driver of the maker. | It needs the driver WinUSB. |
+| On macOS, every Peperoni gets requests, which only reach the first universe. | A USBDMX21 gets what it gets on other systems, but may have to be plugged in again first. |
+| A USBDMX21 has two inputs, and the second one never gets anything. | It has one. |
+| A Velleman works on Windows only, with its library. | It works everywhere, without it. |
+
 ## Saved projects
 
 With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the

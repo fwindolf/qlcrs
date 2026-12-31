@@ -49,7 +49,7 @@ use sounds::Sounds;
 const MOST_REPORTS: usize = 4096;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 10] = [
+const ADAPTERS: [(&str, &str); 13] = [
     ("ArtNet", "qlcrs-artnet"),
     ("DMX USB", "qlcrs-usbdmx"),
     ("E1.31", "qlcrs-sacn"),
@@ -59,7 +59,10 @@ const ADAPTERS: [(&str, &str); 10] = [
     ("MIDI", "qlcrs-midi"),
     ("OS2L", "qlcrs-os2l"),
     ("OSC", "qlcrs-osc"),
+    ("Peperoni", "qlcrs-peperoni"),
     (sounds::ADAPTER, "qlcrs-audio"),
+    ("Velleman", "qlcrs-velleman"),
+    ("uDMX", "qlcrs-udmx"),
 ];
 
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;

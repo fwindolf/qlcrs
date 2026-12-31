@@ -9,7 +9,9 @@ fn main() {
         let list = std::fs::read_to_string(&list).unwrap_or_default();
         Some(list.lines().map(simulated::device).collect())
     };
-    qlcrs_device::serve(qlcrs_hid::Hid::new(find, simulated::open));
+    let is_velleman = std::path::Path::new(&program).ends_with("velleman");
+    let adapter = if is_velleman { qlcrs_hid::velleman } else { qlcrs_hid::hid };
+    qlcrs_device::serve(adapter(find, simulated::open));
 }
 
 #[cfg(not(unix))]
@@ -30,6 +32,7 @@ mod simulated {
         };
         let kind = match kind {
             "dmx" => Kind::Dmx,
+            "velleman" => Kind::Velleman,
             "linux" => Kind::LinuxJoystick,
             "mac" => Kind::MacJoystick,
             _ => panic!("{kind} is no kind"),

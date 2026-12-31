@@ -37,12 +37,8 @@ pub fn devices() -> Option<Vec<Device>> {
             serial: text(found.serial_number()),
         };
         let is_joystick = found.usage_page() == DESKTOP && JOYSTICKS.contains(&found.usage());
-        let kind = match label.is_dmx() {
-            true => Kind::Dmx,
-            false if !is_joystick => continue,
-            false if cfg!(windows) => Kind::WindowsJoystick,
-            false => Kind::MacJoystick,
-        };
+        let joystick = if cfg!(windows) { Kind::WindowsJoystick } else { Kind::MacJoystick };
+        let Some(kind) = label.kind(is_joystick.then_some(joystick)) else { continue };
         let path = found.path().to_string_lossy().into_owned();
         if paths.insert(path.clone()) {
             let (name, model) = (label.name(), label.without_maker().name());

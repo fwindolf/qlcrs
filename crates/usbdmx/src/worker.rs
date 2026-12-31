@@ -22,7 +22,7 @@ const READ_WAIT: Duration = Duration::from_millis(5);
 const RECEIVED: u8 = 5;
 
 /// What a cable has to do right now.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Orders {
     pub frequency: u32,
     /// By the number of the output. It is missing until the first frame, because a dark one would
@@ -32,8 +32,7 @@ pub struct Orders {
 }
 
 /// Talks to a cable as long as its worker exists.
-pub fn start(cable: Cable, widget: Widget, replies: Replies) -> Worker<Orders> {
-    let orders = Orders { frequency: widget.frequency, ..Orders::default() };
+pub fn start(cable: Cable, widget: Widget, orders: Orders, replies: Replies) -> Worker<Orders> {
     Worker::start(orders, move |job| talk(job, &mut *cable.open()?, &widget, &replies))
 }
 

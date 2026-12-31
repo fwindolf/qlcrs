@@ -38,6 +38,11 @@ It keeps playing without a client. Clients such as the user interface connect to
 
 Every kind of device has its own adapter program, which the engine restarts when it fails.
 
+On Linux, a USB device often needs a udev rule before a program may use it. Those of QLC+ are enough, except for
+a Velleman K8062, which QLC+ only knows on Windows. It needs this line in `/etc/udev/rules.d/z65-velleman.rules`:
+
+    KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="10cf", ATTRS{idProduct}=="8062", MODE="0666"
+
 QLC+ decides what is correct: [tools/reference](tools/reference/README.md) compares the DMX output of
 both programs on public projects.
 

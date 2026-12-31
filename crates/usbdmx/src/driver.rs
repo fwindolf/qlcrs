@@ -241,35 +241,40 @@ impl UsbDmx {
             _ => "This cable cannot do that in this mode",
         };
         self.refuse(&others, problem, replies);
-        if !self.workers.get(path).is_some_and(|(used, _)| *used == widget) {
-            // The old one has to let go of the port first. The new one tries until it does.
-            self.workers.remove(path);
-            let worker = start(known.cable.clone(), widget.clone(), replies.clone());
-            self.workers.insert(path.clone(), (widget.clone(), worker));
-        }
-        let Some((_, worker)) = self.workers.get(path) else { return };
-        let mut orders = worker.orders();
-        orders.frequency = frequency.unwrap_or(widget.frequency);
+        let worker = self.workers.get(path).filter(|(used, _)| *used == widget);
+        let mut frames =
+            worker.map(|(_, worker)| worker.orders().frames.clone()).unwrap_or_default();
+        let frequency = frequency.unwrap_or(widget.frequency);
+        let mut listeners = BTreeMap::new();
         let settings = BTreeMap::from([
             ("mode".into(), widget.mode.name().into()),
-            ("frequency".into(), orders.frequency.to_string()),
+            ("frequency".into(), frequency.to_string()),
         ]);
         let mut used = BTreeSet::new();
-        orders.listeners.clear();
         for id in fits {
             let Some(line) = self.lines.get_mut(&id) else { continue };
             if line.role == Role::Input {
-                orders.listeners.insert(id, line.heard.clone());
+                listeners.insert(id, line.heard.clone());
             } else if let (Some((_, number)), Some(values)) = (&line.place, &line.frame) {
                 used.insert(*number);
-                orders.frames.entry(*number).or_insert_with(|| values.clone());
+                frames.entry(*number).or_insert_with(|| values.clone());
             }
             if line.settings != settings {
                 replies.send(Reply::Settings { line: id, options: settings.clone() });
                 line.settings.clone_from(&settings);
             }
         }
-        orders.frames.retain(|number, _| used.contains(number));
+        frames.retain(|number, _| used.contains(number));
+        let orders = Orders { frequency, frames, listeners };
+        if let Some((_, worker)) = self.workers.get(path).filter(|(used, _)| *used == widget) {
+            *worker.orders() = orders;
+            return;
+        }
+        // The old one has to let go of the port first. The new one tries until it does. It has its
+        // orders from the start, or what the cable says at once would be lost.
+        self.workers.remove(path);
+        let worker = start(known.cable.clone(), widget.clone(), orders, replies.clone());
+        self.workers.insert(path.clone(), (widget, worker));
     }
 
     fn refuse(&mut self, ids: &[LineId], problem: &str, replies: &Replies) {

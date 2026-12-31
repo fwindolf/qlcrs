@@ -22,10 +22,15 @@ struct Setup {
 
 impl Setup {
     fn new(name: &str) -> Self {
+        Self::with_program(name, "hid")
+    }
+
+    /// The name of the program says which adapter it is.
+    fn with_program(name: &str, program: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("qlcrs-hid-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         // It looks for the list beside itself.
-        let program = folder.join("adapter");
+        let program = folder.join(program);
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_simulated-hid"), &program).unwrap();
         let (sender, events) = mpsc::channel();
         let adapter = Adapter::start(program, move |event| {
@@ -60,9 +65,13 @@ impl Setup {
     }
 
     fn send(&self, line: u32, first: &[u8]) {
+        self.send_used(line, first, 512);
+    }
+
+    fn send_used(&self, line: u32, first: &[u8], used: u16) {
         let mut values = first.to_vec();
         values.resize(512, 0);
-        self.adapter.send(LineId(line), Frame { values, used: 512 });
+        self.adapter.send(LineId(line), Frame { values, used });
     }
 
     fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
@@ -247,4 +256,41 @@ fn two_equal_joysticks_need_a_choice() {
     second.opened();
     second.send(&[10, 0]);
     assert_eq!(setup.inputs(1), [(1, 0)]);
+}
+
+#[test]
+fn a_velleman_interface_gets_all_channels_again_and_again() {
+    let setup = Setup::with_program("velleman", "velleman");
+    let (device, stick) = (setup.device("k8062"), setup.device("js0"));
+    let list = [(&stick, "1-1|Acme Stick|linux"), (&device, "1-2|Velleman Device|velleman")];
+    setup.plug(&list);
+    setup.open(0, Role::Input, "Acme Stick", &[]);
+    setup.wait_for(0, |state| *state == LineState::Missing);
+    setup.open(1, Role::Output, "Velleman Device", &[]);
+    device.opened();
+    let mut values = [0; 512];
+    values[0] = 1;
+    values[5] = 2;
+    values[6] = 3;
+    values[511] = 4;
+    setup.send(1, &values);
+    for _ in 0..2 {
+        assert_eq!(device.receive(), [0, 4, 1, 1, 0, 0, 0, 0, 2]);
+        assert_eq!(device.receive(), [0, 2, 3, 0, 0, 0, 0, 0, 0]);
+        for _ in 1..72 {
+            assert_eq!(device.receive(), [0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(device.receive(), [0, 3, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(device.receive(), [0, 3, 4, 0, 0, 0, 0, 0, 0]);
+    }
+    setup.send_used(1, &values[..7], 7);
+    setup.adapter.restart();
+    device.opened();
+    // Only what is used, but not less than 22 channels.
+    for _ in 0..2 {
+        assert_eq!(device.receive(), [0, 4, 1, 1, 0, 0, 0, 0, 2]);
+        assert_eq!(device.receive(), [0, 2, 3, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(device.receive(), [0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(device.receive(), [0, 2, 0, 0, 0, 0, 0, 0, 0]);
+    }
 }

@@ -10,6 +10,7 @@ paths:
   - "crates/os2l/**/*.rs"
   - "crates/osc/**/*.rs"
   - "crates/sacn/**/*.rs"
+  - "crates/usb/**/*.rs"
   - "crates/usbdmx/**/*.rs"
   - "crates/wing/**/*.rs"
 ---
@@ -24,6 +25,7 @@ goes on.
   of zeros or a message that ends the stream: receivers would go dark.
 - A device that disappears is a normal state, not a failure of the adapter. It is reported and used again as soon
   as it is back, without anything the user has to do.
+- A line that fails is reported even if others of the same device work.
 - Silence is not an answer. A device that says nothing is asked again, because it may still be starting.
 - A device is recognised by its identity, never by its position in a list. If several fit equally well, or a
   different one is in its place, the adapter reports that and does not pick one: a wrong guess moves the wrong

@@ -5,6 +5,7 @@
 //! handed to [`serve`]. They exchange one JSON message per line over standard input and output.
 
 mod heard;
+pub mod plugged;
 mod protocol;
 mod serve;
 mod supervisor;

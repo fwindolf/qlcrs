@@ -1,0 +1,30 @@
+[package]
+name = "qlcrs-usb"
+description = "Device adapters for DMX interfaces with a USB protocol of their own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qlcrs-udmx"
+path = "src/udmx_main.rs"
+
+[[bin]]
+name = "qlcrs-peperoni"
+path = "src/peperoni_main.rs"
+
+# Only for the tests.
+[[bin]]
+name = "simulated-usb"
+path = "tests/adapter/simulated.rs"
+test = false
+
+[dependencies]
+nusb = "0.2"
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true

@@ -1,13 +1,13 @@
-use std::collections::BTreeMap;
 use std::io;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use qlcrs_core::UNIVERSE_SIZE;
-use qlcrs_device::{Heard, Job, LineId, Replies, Reply, Worker};
+use qlcrs_device::plugged::Orders;
+use qlcrs_device::{Job, Replies, Worker};
 
 use crate::device::{Device, Kind, Port};
 use crate::reports::Decoder;
+use crate::velleman;
 
 /// New values for the lights wait no longer than this.
 const READ_WAIT: Duration = Duration::from_millis(5);
@@ -30,23 +30,11 @@ const RECEIVES: u8 = 4;
 /// Opens a device. A function, because tests have devices of their own.
 pub type Open = fn(&Device) -> io::Result<Box<dyn Port>>;
 
-/// What a device has to do right now.
-#[derive(Debug)]
-pub struct Orders {
-    pub is_output: bool,
-    /// Sends what comes in, too.
-    pub merges: bool,
-    /// Missing until the first one, because a dark one would be seen.
-    pub frame: Option<Vec<u8>>,
-    pub listeners: BTreeMap<LineId, Arc<Mutex<Heard>>>,
-    /// Nobody needs the device any more, so it has to stop.
-    pub is_over: bool,
-}
-
 pub fn start(device: Device, open: Open, orders: Orders, replies: Replies) -> Worker<Orders> {
     Worker::start(orders, move |job| {
         let result = open(&device).and_then(|mut port| match device.kind {
             Kind::Dmx => exchange(job, &mut *port, &replies),
+            Kind::Velleman => velleman::send(job, &mut *port),
             kind => listen(job, &mut *port, kind, &replies),
         });
         // Nobody has to know that a device failed that is not needed any more.
@@ -77,10 +65,12 @@ fn exchange(job: &Job<Orders>, port: &mut dyn Port, replies: &Replies) -> io::Re
     let mut mode = None;
     let opened = Instant::now();
     job.connected();
-    while let Some((wanted, frame, is_over)) =
-        job.orders(|orders| (orders.mode(), orders.frame.clone(), orders.is_over))
-    {
-        let blocks = frame.as_ref().map(|frame| frame.as_chunks::<BLOCK>().0).unwrap_or_default();
+    while let Some((wanted, frame, is_over)) = job.orders(|orders| {
+        let frame = orders.outputs.values().flatten().next();
+        (wanted_mode(orders), frame.cloned(), orders.is_over)
+    }) {
+        let blocks =
+            frame.as_ref().map(|frame| frame.values.as_chunks::<BLOCK>().0).unwrap_or_default();
         for ((number, block), sent) in (0..).zip(blocks).zip(&mut sent) {
             if *sent != Some(*block) {
                 write(port, number, block)?;
@@ -120,29 +110,18 @@ fn write(port: &mut dyn Port, number: u8, values: &[u8]) -> io::Result<()> {
     port.write(&bytes)
 }
 
-impl Orders {
-    /// `None` while an output waits for its first values.
-    fn mode(&self) -> Option<u8> {
-        if self.is_over {
-            return Some(0);
-        }
-        if self.is_output && self.frame.is_none() {
-            return None;
-        }
-        let part = |is_on, bit| if is_on { bit } else { 0 };
-        let receives = part(!self.listeners.is_empty(), RECEIVES);
-        Some(part(self.merges, MERGES) | part(self.is_output, SENDS) | receives)
+/// `None` while an output waits for its first values.
+fn wanted_mode(orders: &Orders) -> Option<u8> {
+    if orders.is_over {
+        return Some(0);
     }
-
-    fn hear(&self, values: impl IntoIterator<Item = (u32, u8)>, replies: &Replies) {
-        for (channel, value) in values {
-            for (&line, heard) in &self.listeners {
-                if heard.lock().expect("nobody panics here").set(channel, value) {
-                    replies.send(Reply::Input { line, channel, value });
-                }
-            }
-        }
+    if orders.outputs.values().any(Option::is_none) {
+        return None;
     }
+    let part = |is_on, bit| if is_on { bit } else { 0 };
+    let merges = part(orders.option("merger").any(|value| value == "1"), MERGES);
+    let sends = part(!orders.outputs.is_empty(), SENDS);
+    Some(merges | sends | part(!orders.listeners.is_empty(), RECEIVES))
 }
 
 #[cfg(test)]
