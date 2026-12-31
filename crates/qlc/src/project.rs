@@ -138,11 +138,7 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 // QLC+ writes the highest number for none.
                 if let Some(id) = startup.filter(|id| *id != u32::MAX).map(FunctionId) {
                     match import.show.functions.contains_key(&id) {
-                        true => {
-                            import.show.startup = Some(id);
-                            // The window cannot switch to operating yet, which would start it.
-                            skip("Engine/Autostart".into());
-                        }
+                        true => import.show.startup = Some(id),
                         false => import.skipped.push(Skipped::Startup { id }),
                     }
                 }

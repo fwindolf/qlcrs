@@ -42,6 +42,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     well = "well",
     line = "line",
     edge = "edge",
+    hover = "hover",
     ink = "ink",
     ink_muted = "ink-muted",
     live_ink = "live-ink",
@@ -57,7 +58,11 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
 
 // The sizes grow with the text when the interface is enlarged.
 tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
+    control_sm = "control-sm",
+    control = "control",
     control_lg = "control-lg",
+    row_sm = "row-sm",
+    row = "row",
     row_lg = "row-lg",
     bar = "bar",
     radius_sm = "radius-sm",
@@ -211,12 +216,19 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn follow_system(cx: &mut App) {
-    Theme::change(ThemeMode::from(cx.window_appearance()), None, cx);
+    use_mode(ThemeMode::from(cx.window_appearance()), cx);
 }
 
 pub fn toggle(cx: &mut App) {
     let mode = if Theme::global(cx).is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
+    use_mode(mode, cx);
+}
+
+fn use_mode(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
+    let selected = colours(cx).edit_soft.into();
+    // The kit makes this one so transparent that nobody sees what is selected.
+    Theme::update(cx, |theme| theme.list_active = selected);
 }
 
 /// Digits of one width, so a number that changes does not jitter.

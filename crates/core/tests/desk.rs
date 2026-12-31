@@ -169,6 +169,24 @@ fn a_flash_lasts_as_long_as_the_button_is_held() {
 }
 
 #[test]
+fn a_flash_after_a_blind_edit_has_the_new_values() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, flash(LOOK), control(1))),
+        (B, button_for(DESK, toggle(LOOK), Trigger::default())),
+    ]);
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 200);
+    let set = Command::SetSceneChannel { scene: LOOK, fixture: PAR, channel: 0, value: Some(30) };
+    rig.history.apply("test", "Edit", vec![set]).unwrap();
+    rig.playback.set_plan_blind(Arc::new(Plan::new(rig.history.show())));
+    assert_eq!(rig.output()[DIMMER], 200);
+    rig.after(DeskAction::Release(B));
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 0);
+    rig.after(DeskAction::Release(B));
+    assert_eq!(rig.input(1, 127)[DIMMER], 30);
+}
+
+#[test]
 fn a_forced_flash_beats_higher_values() {
     let dark = FunctionId(4);
     let forced =

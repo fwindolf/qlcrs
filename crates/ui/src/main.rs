@@ -5,7 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf, absolute};
 
 use gpui_kit::*;
-use qlcrs_ui::app::{self, Options, may_close};
+use qlcrs_ui::app::{self, Options};
 use qlcrs_ui::launch::{Launch, has_fixtures, installed_resources};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::{init, theme};
@@ -56,8 +56,6 @@ fn main() {
         gpui_kit::open_window(window_options, cx, |window, cx| {
             window.observe_window_appearance(|_, cx| theme::follow_system(cx)).detach();
             let session = cx.new(|cx| Session::new(options.launch, options.project, cx));
-            let closing = session.clone();
-            window.on_window_should_close(cx, move |window, cx| may_close(&closing, window, cx));
             cx.new(|cx| app::App::new(session, window, cx))
         })
         .detach_and_log_err(cx);

@@ -41,6 +41,8 @@ pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
     let window = cx.open_window(size(px(1200.0), px(800.0)), |window, cx| {
         let view = cx.new(|cx| App::new(session.clone(), window, cx));
         app = Some(view.clone());
+        // Fields only notice that they are left in an active window.
+        window.activate_window();
         Root::new(view, window, cx)
     });
     let screen = Screen { window: window.into(), app: app.unwrap(), session };

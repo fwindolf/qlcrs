@@ -543,3 +543,14 @@ fn says_that_an_edited_dial_of_qlc_5_is_not_complete() {
     dial.time = 900;
     assert_eq!(changed(&import), ["speeddial Speed"]);
 }
+
+#[test]
+fn a_fixture_without_values_stays_in_its_scene() {
+    let functions = "<Function ID=\"2\" Type=\"Scene\" Name=\"\"><FixtureVal ID=\"0\"/></Function>";
+    let mut import = open(&project(&format!("{DIMMERS}{functions}"), ""));
+    let values = |show: &Show| show.functions[&FunctionId(2)].scene().unwrap().values.clone();
+    let empty = Values::from([(FixtureId(0), Default::default())]);
+    assert_eq!(values(&import.show), empty);
+    import.show.functions.get_mut(&FunctionId(2)).unwrap().name = "Changed".into();
+    assert_eq!(values(&open(&import.original.write(&import.show)).show), empty);
+}

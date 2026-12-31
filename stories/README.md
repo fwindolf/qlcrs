@@ -33,7 +33,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | Story | In QLC+ 4 | Here | Reason |
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
-| `edit-function-from-list` | a click on a function selects it | a click starts or stops it | none, it goes once there are editors |
+| `delete-functions`, `scene-remove-fixtures` | a question comes first | it is done at once | undo brings everything back |
 
 ## Tests
 

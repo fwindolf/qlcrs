@@ -132,6 +132,28 @@ fn a_sequence_writes_its_steps_into_the_scene() {
 }
 
 #[test]
+fn a_blind_edit_of_the_scene_of_a_sequence_arrives_with_the_next_step() {
+    let step = |channel, duration| SequenceStep {
+        values: values(&[(PAR, 2, channel)]),
+        speed: Speed { duration, ..Speed::default() },
+        note: String::new(),
+    };
+    let timing = Timing { duration: SpeedSource::Step, ..Timing::default() };
+    let sequence = Sequence { scene: A, steps: vec![step(1, 300), step(2, 300)], timing };
+    let (mut history, mut playback) = rig_with(function(FunctionKind::Sequence(sequence)));
+    playback.act(Start(PARENT));
+    assert_eq!(dimmer(&mut playback, 1), [10]);
+    let set = Command::SetSceneChannel { scene: A, fixture: PAR, channel: 0, value: Some(99) };
+    history.apply("test", "Edit", vec![set]).unwrap();
+    playback.set_plan_blind(Arc::new(Plan::new(history.show())));
+    assert_eq!(dimmer(&mut playback, 4), [10, 10, 99, 99]);
+    playback.act(Stop(PARENT));
+    dimmer(&mut playback, 2);
+    playback.act(Start(A));
+    assert_eq!(dimmer(&mut playback, 1), [99]);
+}
+
+#[test]
 fn removing_the_running_step_goes_on_with_the_rest() {
     let (mut history, mut playback) = rig_with(chaser(RunOrder::Loop, &[(A, FOREVER), (B, 100)]));
     playback.act(Start(PARENT));

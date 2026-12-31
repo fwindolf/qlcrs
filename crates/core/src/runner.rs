@@ -26,6 +26,9 @@ pub(crate) struct Runner {
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
+    /// What scenes that run go on with after a blind edit, until they start again or end.
+    #[serde(default)]
+    held: BTreeMap<FunctionId, Values>,
     /// The areas that XY pads give to effects, until those end.
     #[serde(default)]
     windows: BTreeMap<FunctionId, PadRange>,
@@ -617,7 +620,7 @@ impl Runner {
     pub fn scene_values<'a>(&'a self, functions: &'a Functions, id: FunctionId) -> &'a Values {
         static EMPTY: Values = Values::new();
         let own = || Some(&functions.get(&id)?.scene()?.values);
-        self.replaced.get(&id).or_else(own).unwrap_or(&EMPTY)
+        self.held.get(&id).or(self.replaced.get(&id)).or_else(own).unwrap_or(&EMPTY)
     }
 
     /// Moves everything on by one tick and returns what that means for the faders, in order.
@@ -653,6 +656,8 @@ impl Runner {
                 self.advance(functions, id, elapsed_ms);
             }
         }
+        // Not earlier, because the next step of a chaser fades from them.
+        self.held.retain(|id, _| self.running.contains(id));
         self.take_changes()
     }
 
@@ -747,16 +752,18 @@ impl Runner {
             }
             State::Idle => {
                 let (overrides, from) = (run.overrides, run.blend_from);
+                let blend_from = from.map(|from| self.scene_values(functions, from).clone());
+                self.held.remove(&id);
                 let values = self.scene_values(functions, id).clone();
                 let scene = functions[&id].scene().expect("checked above");
-                if values.is_empty() && scene.palettes.is_empty() {
+                if values.values().all(BTreeMap::is_empty) && scene.palettes.is_empty() {
                     return self.stop(id);
                 }
                 let fade_in = overrides.fade_in.unwrap_or(functions[&id].speed.fade_in);
                 self.changes.push(FaderChange::Start {
                     function: id,
                     fade_in_ms: self.beats.fade_in_ms(fade_in, functions[&id].tempo),
-                    blend_from: from.map(|from| self.scene_values(functions, from).clone()),
+                    blend_from,
                     values,
                 });
                 self.run(id).state = State::Scene;
@@ -998,6 +1005,7 @@ impl Runner {
         if let StepKind::Sequence(sequence) = list.kind
             && !runs
         {
+            self.held.remove(&function);
             let mut values = self.scene_values(functions, function).clone();
             for (&fixture, step) in &sequence.steps[index].values {
                 values.entry(fixture).or_default().extend(step);
@@ -1091,7 +1099,13 @@ impl Runner {
     }
 
     /// Adapts everything that runs to an edited show.
-    pub fn change_plan(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+    pub fn change_plan(
+        &mut self,
+        old: &Functions,
+        plan: &Plan,
+        blind: bool,
+        scripts: &mut dyn ScriptEngine,
+    ) {
         self.beats.set(plan.beats);
         self.load_matrices(old, plan, scripts);
         let new = &plan.functions;
@@ -1105,9 +1119,20 @@ impl Runner {
         self.queue.retain(same_kind);
         self.runs.retain(|id, _| same_kind(id));
         self.windows.retain(|id, _| same_kind(id));
-        self.replaced.retain(|id, _| {
-            old.get(id).and_then(Function::scene) == new.get(id).and_then(Function::scene)
-        });
+        let is_changed = |id: &FunctionId| {
+            old.get(id).and_then(Function::scene) != new.get(id).and_then(Function::scene)
+        };
+        if blind {
+            let running = self.runs.iter().filter(|(_, run)| matches!(run.state, State::Scene));
+            let changed: Vec<_> = running.map(|(&id, _)| id).filter(is_changed).collect();
+            for id in changed {
+                let values = self.scene_values(old, id).clone();
+                self.held.insert(id, values);
+            }
+        }
+        self.held.retain(|id, _| blind || !is_changed(id));
+        self.replaced.retain(|id, _| !is_changed(id));
+        self.held.retain(|id, _| same_kind(id));
 
         let mut orphans = Vec::new();
         let mut ended = Vec::new();

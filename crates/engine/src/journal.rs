@@ -44,7 +44,13 @@ impl Fingerprint {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Edit<'a> {
-    Apply { author: Cow<'a, str>, label: Cow<'a, str>, commands: Cow<'a, [Command]> },
+    Apply {
+        author: Cow<'a, str>,
+        label: Cow<'a, str>,
+        commands: Cow<'a, [Command]>,
+        #[serde(default)]
+        blind: bool,
+    },
     Undo,
     Redo,
 }
@@ -52,8 +58,8 @@ pub enum Edit<'a> {
 impl Edit<'_> {
     fn repeat(self, history: &mut History) -> bool {
         match self {
-            Edit::Apply { author, label, commands } => {
-                history.apply(&author, &label, commands.into_owned()).is_ok()
+            Edit::Apply { author, label, commands, blind } => {
+                history.edit(&author, &label, commands.into_owned(), blind).is_ok()
             }
             Edit::Undo => history.undo().is_some(),
             Edit::Redo => history.redo().is_some(),

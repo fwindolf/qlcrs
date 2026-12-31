@@ -583,8 +583,7 @@ fn reads_the_function_that_starts_with_the_show() {
         let import = read_project(&file, &library()).unwrap();
         (import.show.startup, import.skipped)
     };
-    let not_yet = Skipped::Unsupported { what: "Engine/Autostart".into(), count: 1 };
-    assert_eq!(read("3"), (Some(FunctionId(3)), vec![not_yet]));
+    assert_eq!(read("3"), (Some(FunctionId(3)), vec![]));
     assert_eq!(read("4"), (None, vec![Skipped::Startup { id: FunctionId(4) }]));
     assert_eq!(read("4294967295"), (None, vec![]));
 }

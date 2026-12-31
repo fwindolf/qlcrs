@@ -1,13 +1,15 @@
 //! What the user interface knows about the engine, and how it asks for changes.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Request, Snapshot};
-use qlcrs_core::{FunctionId, LiveAction};
+use qlcrs_core::{Command, FunctionId, LiveAction, Values};
 
 use crate::launch::{Launch, LaunchError};
 
@@ -23,6 +25,23 @@ pub enum Status {
     Lost(String),
 }
 
+/// The parts of a project that did not make it from one side to the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Losses {
+    /// QLCrs does not support them yet.
+    Opened(Vec<String>),
+    /// QLC+ will read them differently.
+    Saved(Vec<String>),
+}
+
+impl Losses {
+    pub fn parts(&self) -> &[String] {
+        match self {
+            Self::Opened(parts) | Self::Saved(parts) => parts,
+        }
+    }
+}
+
 pub struct Session {
     pub status: Status,
     pub mirror: Mirror,
@@ -30,14 +49,24 @@ pub struct Session {
     pub notice: Option<String>,
     /// What [`Self::notice`] said about the show that is open.
     told_recovery: Option<String>,
-    /// What the project contains but QLCrs does not support yet, until it is dismissed.
-    pub unsupported: Vec<String>,
+    /// What got lost while a project was opened or saved, until it is dismissed.
+    pub losses: Option<Losses>,
     pub launch: Launch,
     client: Option<Client>,
     /// The ID of the request to open a project, while it is being read.
     opening: Option<u64>,
     /// That project was open before the engine was lost.
     opens_again: bool,
+    /// The ID of the request to save, and who waits for it to succeed.
+    saving: Option<(u64, oneshot::Sender<()>)>,
+    /// Edits that the engine has not answered yet.
+    edits: BTreeSet<u64>,
+    /// Who shows values on stage before they are saved, and which.
+    preview: Option<(EntityId, Values)>,
+    /// Counts the projects that were opened.
+    pub opened: u64,
+    /// The project that can be written again, because it was written here.
+    own: Option<PathBuf>,
     /// Opened once there is an engine.
     open_next: Option<PathBuf>,
     /// Opened if the next engine has no project, because the last one ended.
@@ -55,11 +84,16 @@ impl Session {
             mirror: Mirror::default(),
             notice: None,
             told_recovery: None,
-            unsupported: Vec::new(),
+            losses: None,
             launch,
             client: None,
             opening: None,
             opens_again: false,
+            saving: None,
+            edits: BTreeSet::new(),
+            preview: None,
+            opened: 0,
+            own: None,
             open_next: project,
             reopen: None,
             watching: false,
@@ -90,17 +124,71 @@ impl Session {
         self.ask(Request::Act(action), cx);
     }
 
-    pub fn toggle(&mut self, id: FunctionId, cx: &mut Context<Self>) {
-        let action = match self.is_active(id) {
-            true => LiveAction::Stop(id),
-            false => LiveAction::Start(id),
+    /// Changes the show in one step for undo.
+    pub fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
+        self.apply(label, commands, false, cx);
+    }
+
+    /// The same, but scenes that run stay as they are until they start again.
+    pub fn edit_blind(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
+        self.apply(label, commands, true, cx);
+    }
+
+    fn apply(
+        &mut self,
+        label: String,
+        commands: Vec<Command>,
+        blind: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = self.ask(Request::Apply { label, commands, blind }, cx);
+        self.edits.extend(asked);
+    }
+
+    /// Whether an editor lights the stage.
+    pub fn is_previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// Shows values on stage without an edit, instead of what another editor showed. `None` ends
+    /// it, but only for the editor that shows something.
+    pub fn preview(&mut self, by: EntityId, values: Option<&Values>, cx: &mut Context<Self>) {
+        let shown = self.preview.as_ref();
+        let is_done = match values {
+            Some(values) => shown.is_some_and(|(owner, shown)| *owner == by && shown == values),
+            None => shown.is_none_or(|(owner, _)| *owner != by),
         };
-        self.act(action, cx);
+        // Without an engine it would look as if it had been sent.
+        if !is_done && self.client.is_some() {
+            self.preview = values.map(|values| (by, values.clone()));
+            self.ask(Request::Preview(values.cloned()), cx);
+        }
     }
 
     pub fn open(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         (self.opening, self.opens_again) = (self.ask(Request::Open(project), cx), false);
         cx.notify();
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        self.now().number != self.now().saved || !self.edits.is_empty()
+    }
+
+    /// What it returns is told once the show is in the file, and dropped if that fails.
+    pub fn save(&mut self, project: PathBuf, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+        let (saved, wait) = oneshot::channel();
+        self.saving = self.ask(Request::Save(project), cx).map(|id| (id, saved));
+        cx.notify();
+        wait
+    }
+
+    /// Where the project is saved without asking. A project of QLC+ is never replaced.
+    pub fn own_project(&self) -> Option<&PathBuf> {
+        self.now().project.as_ref().filter(|project| self.own.as_ref() == Some(project))
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
     }
 
     pub fn watch(&mut self, watching: bool, cx: &mut Context<Self>) {
@@ -122,12 +210,12 @@ impl Session {
         cx.notify();
     }
 
-    pub fn dismiss_unsupported(&mut self, cx: &mut Context<Self>) {
-        self.unsupported.clear();
+    pub fn dismiss_losses(&mut self, cx: &mut Context<Self>) {
+        self.losses = None;
         cx.notify();
     }
 
-    fn tell(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+    pub fn tell(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
         cx.notify();
     }
@@ -183,7 +271,12 @@ impl Session {
 
     fn connected(&mut self, client: Client, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.status = Status::Connected;
+        let before = self.now().project.clone();
         self.mirror = Mirror::new(snapshot);
+        let current = &self.now().project;
+        // The next engine may have something else by now.
+        self.opened += u64::from(*current != before && current.is_some());
+        self.preview = None;
         self.tell_recovery();
         self.client = Some(client);
         if self.watching {
@@ -198,6 +291,13 @@ impl Session {
             (self.opening, self.opens_again) = (self.ask(Request::OpenAgain(project), cx), true);
         }
         cx.notify();
+    }
+
+    /// As after a connection that broke while the engine went on.
+    #[cfg(test)]
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.lost(None, cx);
+        self._connection = Self::keep_connected(cx);
     }
 
     /// Whether to try again.
@@ -232,6 +332,10 @@ impl Session {
         self.status = Status::Lost(reason);
         self.client = None;
         self.opening = None;
+        self.saving = None;
+        self.edits.clear();
+        self.preview = None;
+        self.own = None;
         self.reopen = self.now().project.clone();
         self.mirror.now.live.active.clear();
         self.mirror.frames.clear();
@@ -245,6 +349,15 @@ impl Session {
             match message {
                 FromEngine::Event(event) => {
                     let is_opened = matches!(event, Event::Opened(_));
+                    match &event {
+                        Event::Saved { project, .. } => self.own = Some(project.clone()),
+                        Event::Opened(_) => {
+                            self.preview = None;
+                            // After a lost engine it is the same project.
+                            self.opened += u64::from(!self.opens_again);
+                        }
+                        _ => {}
+                    }
                     let taken = self.mirror.take(event);
                     taken.map_err(|_| "This window missed a change of the show.")?;
                     if is_opened {
@@ -260,15 +373,25 @@ impl Session {
     }
 
     fn answered(&mut self, id: u64, result: Result<Answer, String>, cx: &mut Context<Self>) {
+        self.edits.remove(&id);
         let opened = self.opening == Some(id);
         if opened {
             self.opening = None;
         }
+        let opens_again = opened && std::mem::take(&mut self.opens_again);
+        let saved = self.saving.take_if(|(saving, _)| *saving == id);
         match result {
+            Ok(Answer::Saved { changed }) => {
+                self.losses = (!changed.is_empty()).then_some(Losses::Saved(changed));
+                if let Some((_, saved)) = saved {
+                    // Nobody has to wait for it.
+                    let _ = saved.send(());
+                }
+            }
             Ok(Answer::Opened { skipped }) if opened => {
                 // After a lost engine, the user has seen them already.
-                if !self.opens_again {
-                    self.unsupported = skipped;
+                if !opens_again {
+                    self.losses = (!skipped.is_empty()).then_some(Losses::Opened(skipped));
                 }
             }
             Ok(_) => {}

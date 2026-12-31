@@ -6,7 +6,7 @@ QLCrs is used next to a stage, often in the dark, by someone who looks at the li
 
 ## Principles
 
-1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console is the exception: its borders use the green and orange of QLC+ 4. An item can be both: selected and running are separate signs.
+1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console and the function tree are the exception: they use the green and orange of QLC+ 4. An item can be both: selected and running are separate signs.
 2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, not by hue.
 3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
 4. **The console looks as it was built.** Widgets keep the colours, fonts and pictures the user gave them. Only the border shows the state, as in QLC+.
@@ -20,7 +20,8 @@ Every state has a shape, icon or word as well as a colour. Each has one look eve
 | State | Look | Applies to |
 | --- | --- | --- |
 | Off | Neutral fill, `line` border | everything that can run |
-| Running | `live-soft` fill, 2px solid `live-ink` border, play icon in `live-ink` | cards, rows, cues |
+| Running | `live-soft` fill, 2px solid `live-ink` border, play icon in `live-ink` | cards, cues |
+| Running in a tree | Green play icon in `ok-ink` after the name, as in QLC+ 4 | functions, folders with one inside |
 | Running on the console | Green border, as in QLC+ 4 | console buttons |
 | Started elsewhere | Orange border, as in QLC+ 4 | console buttons |
 | Next | 1px solid `live-ink` border, the word "Next" | cues, chaser steps |
@@ -69,7 +70,7 @@ The arrangement is that of QLC+ 4.
 - **Second toolbar**: the buttons of QLC+ 4 for this tab, in the same order, with the same icons and names.
 - **Functions**: a tree by type, then folder. The scene editor opens below it, the other editors on the right.
 - **Virtual Console**: the grand master as a vertical fader on the left. Double-click or the context menu opens the properties of a widget in a window.
-- **Fixtures**: groups and universes in the tree on the left, details or the grid of the group on the right.
+- **Fixtures**: universes first, then groups, in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
 - Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end.
 
@@ -94,6 +95,7 @@ Functions are in folders, collections and chasers contain functions, fixtures ar
 ## Selecting
 
 - A click selects one, Ctrl or Cmd adds, Shift takes the range, dragging over empty space draws a frame around several. Ctrl A takes all that the filter shows. Escape clears.
+- Ctrl or Cmd and a click on a checkbox of a channel changes that channel on all fixtures of the same type and mode in the scene, and on no others.
 - One click on a function also opens its editor. Test in the editor starts it.
 - The arrow keys move the selection, F2 renames, Delete deletes.
 - An action on several items is one step for undo.
@@ -144,28 +146,23 @@ Opening one window per widget is slow for eight buttons. With several widgets se
 
 ## Icons
 
-What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. They are in [icons](icons/README.md). A tree shows the kind of function with its icon, and the colours it sends beside it. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |
-| Scene | `Lightbulb` | Running | `Play` |
-| Collection | `Layers` | Stop | `Square` |
-| Chaser | `ListOrdered` | Blackout | `EyeOff` |
-| Sequence | `ListVideo` | Alert | `TriangleAlert` |
-| Effect (EFX) | `Orbit` | Connected | `Check` |
-| RGB matrix | `Grid3x3` | Disconnected | `Unplug` |
-| Audio | `AudioLines` | Fixture | `LampCeiling` |
-| Script | `ScrollText` | Device | `Cable` |
-| Show | `ChartNoAxesGantt` | Strobe | `Zap` |
+| Running | `Play` | Connected | `Check` |
+| Alert | `TriangleAlert` | Disconnected | `Unplug` |
+| Device | `Cable` | Strobe | `Zap` |
 
 ## Controls
 
 These follow what audio software already taught its users.
 
-- Drag a fader or knob to change it, hold Shift for fine steps, double-click to type a value. Alt-click sets the default. The wheel and the arrow keys work too.
+- Drag a fader or knob to change it, hold Shift for fine steps, double-click to type a value. Alt-click sets the default. The arrow keys work too. The wheel only scrolls, because a stray turn must not change light.
 - A knob turns with vertical dragging.
 - Values are shown in the unit the user picked, percent or 0 to 255, and always next to the control.
-- A picker remembers its filter and search until the project is closed.
+- The function picker has a search, starts in the folder that was used last, and keeps the chosen types, also after a restart.
+- What is the same for most buttons, such as how a pad shows on and off, is set once for the project. A button only has a setting of its own where it differs, and its window shows which ones do.
 - Several selected items can be changed at once. Fields with different values show "Mixed".
 - Escape cancels a drag, a dialog or a selection, the topmost first. It never stops the show.
 - Undo covers editing. Starting, stopping and faders are not undone.

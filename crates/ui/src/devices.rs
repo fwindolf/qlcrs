@@ -7,7 +7,7 @@ use gpui_kit::*;
 use qlcrs_api::{AdapterState, Connection, ConnectionState, Request, Snapshot};
 use qlcrs_core::Patch;
 
-use crate::parts::{empty, panel, title};
+use crate::parts::{empty, panel, title, universe_name};
 use crate::session::Session;
 use crate::theme::{colours, sizes};
 
@@ -54,10 +54,7 @@ fn describe(now: &Snapshot, connection: Connection) -> (String, String) {
         Connection::Input(universe) => (universe, "Input"),
         Connection::Feedback(universe) => (universe, "Feedback"),
     };
-    let name = match now.show.universes.get(&universe) {
-        Some(universe) if !universe.name.is_empty() => universe.name.clone(),
-        _ => format!("Universe {}", universe + 1),
-    };
+    let name = universe_name(&now.show, universe);
     let device = patch_of(now, connection).map_or(String::new(), |patch| {
         match (&patch.device.name, &patch.device.id) {
             (Some(device), _) | (None, Some(device)) => format!("{}, {device}", patch.adapter),
@@ -71,7 +68,7 @@ impl Render for Devices {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let now = self.session.read(cx).now();
-        let content = v_flex().size_full().gap_4().child(title("Devices"));
+        let content = v_flex().size_full().p_4().gap_4().child(title("Inputs/Outputs"));
         if now.devices.adapters.is_empty() {
             return content.child(empty("No devices", None, cx)).into_any_element();
         }

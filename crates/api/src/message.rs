@@ -6,7 +6,7 @@ use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show, Va
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -34,6 +34,8 @@ pub enum Request {
     Apply {
         label: String,
         commands: Vec<Command>,
+        /// Scenes that run keep the values they have on stage, until they start again.
+        blind: bool,
     },
     Undo,
     Redo,

@@ -254,7 +254,7 @@ impl Functions {
             return;
         };
         let scene = &mut scene.values;
-        if scene.is_empty() {
+        if scene.values().all(BTreeMap::is_empty) {
             if let Some(first) = sequence.steps.first() {
                 *scene = first.values.clone();
                 scene.values_mut().flat_map(BTreeMap::values_mut).for_each(|value| *value = 0);
@@ -367,6 +367,8 @@ fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
                 *lost += set_all(show, values, fixture, &numbers(text(child)));
                 let id = FixtureId(fixture);
                 if show.fixtures.contains_key(&id) && !scene.palette_fixtures.contains(&id) {
+                    // It is in the scene even without a value.
+                    values.entry(id).or_default();
                     scene.palette_fixtures.push(id);
                 }
             }

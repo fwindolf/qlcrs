@@ -942,6 +942,15 @@ impl Playback {
 
     /// Switches to an edited show. Running functions go on with their new values.
     pub fn set_plan(&mut self, plan: Arc<Plan>) {
+        self.change_plan(plan, false);
+    }
+
+    /// The same, but scenes that run keep their old values until they start again.
+    pub fn set_plan_blind(&mut self, plan: Arc<Plan>) {
+        self.change_plan(plan, true);
+    }
+
+    fn change_plan(&mut self, plan: Arc<Plan>, blind: bool) {
         let plan = self.with_live_speeds(plan);
         // Never drop a universe, so that its fixtures go dark instead of keeping their last frame.
         let universes = plan.universes.max(self.output.len());
@@ -955,7 +964,7 @@ impl Playback {
             }
         }
 
-        self.runner.change_plan(&self.plan.functions, &plan, self.scripts.as_mut());
+        self.runner.change_plan(&self.plan.functions, &plan, blind, self.scripts.as_mut());
         self.faders.retain(|fader| {
             let Some(function) = fader.owner.function() else { return true };
             match plan.functions.get(&function).map(|function| &function.kind) {

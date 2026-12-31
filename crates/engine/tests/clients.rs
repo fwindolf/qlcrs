@@ -82,7 +82,7 @@ fn show_file() -> PathBuf {
 
 fn remove(id: u32) -> Request {
     let commands = vec![Command::RemoveFunction(FunctionId(id))];
-    Request::Apply { label: "Remove".into(), commands }
+    Request::Apply { label: "Remove".into(), commands, blind: false }
 }
 
 /// The real program, with a folder of its own for its state.
@@ -385,7 +385,7 @@ fn a_controller_operates_the_console() {
     let universe =
         Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
     let commands = vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)];
-    anna.ask(Request::Apply { label: "Pads".into(), commands }).unwrap();
+    anna.ask(Request::Apply { label: "Pads".into(), commands, blind: false }).unwrap();
 
     let shows = |button: ButtonState, light: &str| {
         let light = (Connection::Feedback(0), ConnectionState::Failed(light.into()));
@@ -409,7 +409,7 @@ fn a_controller_operates_the_console() {
     let mut label = anna.mirror.now.show.console[&id].clone();
     label.kind = WidgetKind::Label;
     let commands = vec![Command::PutWidget(id, label)];
-    anna.ask(Request::Apply { label: "Label".into(), commands }).unwrap();
+    anna.ask(Request::Apply { label: "Label".into(), commands, blind: false }).unwrap();
     assert_eq!(Peer::join(&socket, "Later").mirror.now.desk, anna.mirror.now.desk);
 }
 
@@ -424,7 +424,7 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     button.action =
         ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
     let commands = vec![Command::PutWidget(id, stop)];
-    anna.ask(Request::Apply { label: "Flash".into(), commands }).unwrap();
+    anna.ask(Request::Apply { label: "Flash".into(), commands, blind: false }).unwrap();
 
     let shows = |button| {
         move |_: &FromEngine, mirror: &Mirror| {
@@ -483,7 +483,7 @@ fn a_show_without_a_file_comes_back_after_a_crash() {
     let mut anna = program.join();
     let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
     let is_back = |peer: &Peer| peer.mirror.now.show.midi_templates.contains_key("Pad");
-    anna.ask(Request::Apply { label: "Add".into(), commands }).unwrap();
+    anna.ask(Request::Apply { label: "Add".into(), commands, blind: false }).unwrap();
     program.wait_for_file("edits", "Add");
     program.crash();
 
@@ -504,7 +504,7 @@ fn a_show_without_a_file_comes_back_after_a_crash() {
 fn a_new_show_that_somebody_uses_does_not_give_way() {
     let mut program = Program::start("used");
     let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
-    program.join().ask(Request::Apply { label: "Add".into(), commands }).unwrap();
+    program.join().ask(Request::Apply { label: "Add".into(), commands, blind: false }).unwrap();
     program.wait_for_file("edits", "Add");
     let file = program.folder.join("used.qxw");
     for request in [Request::Act(LiveAction::GrandMaster(77)), Request::Save(file)] {
@@ -567,7 +567,7 @@ impl Drop for Folder {
 fn rename_scene(show: &Show, name: &str) -> Request {
     let scene = Function { name: name.into(), ..show.functions[&SCENE].clone() };
     let commands = vec![Command::PutFunction(SCENE, scene)];
-    Request::Apply { label: "Rename".into(), commands }
+    Request::Apply { label: "Rename".into(), commands, blind: false }
 }
 
 #[test]

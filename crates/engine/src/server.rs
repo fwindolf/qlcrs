@@ -368,9 +368,11 @@ impl Clients {
         let id = client;
         let client = self.0.get_mut(&client).ok_or("the client is gone")?;
         match request {
-            Request::Apply { label, commands } => {
-                engine.apply(&client.name, &label, commands).map_err(|error| error.to_string())?
+            Request::Apply { label, commands, blind } => match blind {
+                true => engine.apply_blind(&client.name, &label, commands),
+                false => engine.apply(&client.name, &label, commands),
             }
+            .map_err(|error| error.to_string())?,
             Request::Undo if !engine.undo() => return Err("there is nothing to undo".into()),
             Request::Redo if !engine.redo() => return Err("there is nothing to redo".into()),
             Request::Undo | Request::Redo => {}

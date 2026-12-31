@@ -6,6 +6,8 @@ pub struct Revision {
     pub label: String,
     /// The client that made the edit.
     pub author: String,
+    /// Whether scenes that run keep their old values, also when it is undone or repeated.
+    pub blind: bool,
     redo: Vec<Command>,
     undo: Vec<Command>,
 }
@@ -66,6 +68,17 @@ impl History {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
+        self.edit(author, label, commands, false)
+    }
+
+    /// The same, and remembers whether the edit is blind.
+    pub fn edit(
+        &mut self,
+        author: &str,
+        label: &str,
+        commands: Vec<Command>,
+        blind: bool,
+    ) -> Result<(), CommandError> {
         if commands.is_empty() {
             return Ok(());
         }
@@ -74,6 +87,7 @@ impl History {
         self.done.push(Revision {
             label: label.to_owned(),
             author: author.to_owned(),
+            blind,
             redo: commands,
             undo,
         });

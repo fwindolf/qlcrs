@@ -162,7 +162,7 @@ impl Engine {
             live: LiveState::default(),
             events: Vec::new(),
         };
-        engine.show_changed();
+        engine.show_changed(false);
         engine
     }
 
@@ -232,7 +232,7 @@ impl Engine {
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
         self.playback = playback;
-        self.show_changed();
+        self.show_changed(false);
         // The snapshot is newer than all of them.
         self.events.clear();
         self.playback.take_desk_changes();
@@ -274,38 +274,66 @@ impl Engine {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
+        self.apply_edit(author, label, commands, false)
+    }
+
+    /// The same, but scenes that run keep their old values until they start again.
+    pub fn apply_blind(
+        &mut self,
+        author: &str,
+        label: &str,
+        commands: Vec<Command>,
+    ) -> Result<(), CommandError> {
+        self.apply_edit(author, label, commands, true)
+    }
+
+    fn apply_edit(
+        &mut self,
+        author: &str,
+        label: &str,
+        commands: Vec<Command>,
+        blind: bool,
+    ) -> Result<(), CommandError> {
         if commands.is_empty() {
             return Ok(());
         }
-        self.history.apply(author, label, commands)?;
+        self.history.edit(author, label, commands, blind)?;
         let revision = self.history.done().last().expect("it was just applied");
         let commands = revision.redo_commands();
-        let edit =
-            Edit::Apply { author: author.into(), label: label.into(), commands: commands.into() };
+        let edit = Edit::Apply {
+            author: author.into(),
+            label: label.into(),
+            commands: commands.into(),
+            blind,
+        };
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
-        self.changed(commands.to_vec());
+        self.changed(commands.to_vec(), blind);
         Ok(())
     }
 
     /// Undoes the latest edit, whoever made it. Returns false if there is none.
     pub fn undo(&mut self) -> bool {
-        let commands = self.history.undo().map(|revision| revision.undo_commands().to_vec());
-        commands.map(|commands| self.changed_back(Edit::Undo, commands)).is_some()
+        let Some(revision) = self.history.undo() else { return false };
+        let (commands, blind) = (revision.undo_commands().to_vec(), revision.blind);
+        self.changed_back(Edit::Undo, commands, blind);
+        true
     }
 
     /// Repeats the latest undone edit. Returns false if there is none.
     pub fn redo(&mut self) -> bool {
-        let commands = self.history.redo().map(|revision| revision.redo_commands().to_vec());
-        commands.map(|commands| self.changed_back(Edit::Redo, commands)).is_some()
+        let Some(revision) = self.history.redo() else { return false };
+        let (commands, blind) = (revision.redo_commands().to_vec(), revision.blind);
+        self.changed_back(Edit::Redo, commands, blind);
+        true
     }
 
-    fn changed_back(&mut self, edit: Edit, commands: Vec<Command>) {
+    fn changed_back(&mut self, edit: Edit, commands: Vec<Command>, blind: bool) {
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
-        self.changed(commands);
+        self.changed(commands, blind);
     }
 
     /// The edits that can be undone, oldest first.
@@ -322,13 +350,13 @@ impl Engine {
         HistoryState { undo: label(self.history.done()), redo: label(self.history.undone()) }
     }
 
-    fn changed(&mut self, commands: Vec<Command>) {
+    fn changed(&mut self, commands: Vec<Command>, blind: bool) {
         self.is_in_use = true;
         self.recovery = Recovery::default();
         self.number += 1;
         let history = self.history_state();
         self.events.push(Event::Changed(Change { number: self.number, commands, history }));
-        self.show_changed();
+        self.show_changed(blind);
     }
 
     pub fn act(&mut self, action: LiveAction) {
@@ -501,10 +529,13 @@ impl Engine {
         }
     }
 
-    fn show_changed(&mut self) {
+    fn show_changed(&mut self, blind: bool) {
         let devices = self.devices.clone();
         self.plan = Arc::new(Plan::new(self.history.show()));
-        self.playback.set_plan(self.plan.clone());
+        match blind {
+            true => self.playback.set_plan_blind(self.plan.clone()),
+            false => self.playback.set_plan(self.plan.clone()),
+        }
 
         let wanted = wanted_lines(self.history.show());
         for (&line, LineSettings { patch, .. }) in &self.lines {

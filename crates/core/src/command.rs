@@ -432,6 +432,13 @@ impl Command {
                 }
                 let function = show.functions.get_mut(scene_id);
                 let function = function.ok_or(CommandError::UnknownFunction(*scene_id))?;
+                let before = function.scene().ok_or(CommandError::NotAScene(*scene_id))?;
+                // To undo it has to take the fixture out again, too.
+                let undo_new = match (before.values.contains_key(fixture), value) {
+                    (true, _) => None,
+                    (false, None) => return Ok(vec![self.clone()]),
+                    (false, Some(_)) => Some(Self::PutFunction(*scene_id, function.clone())),
+                };
                 let FunctionKind::Scene(scene) = &mut function.kind else {
                     return Err(CommandError::NotAScene(*scene_id));
                 };
@@ -440,15 +447,12 @@ impl Command {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
-                if values.is_empty() {
-                    scene.values.remove(fixture);
-                }
-                Ok(vec![Self::SetSceneChannel {
+                Ok(vec![undo_new.unwrap_or(Self::SetSceneChannel {
                     scene: *scene_id,
                     fixture: *fixture,
                     channel: *channel,
                     value: old,
-                }])
+                })])
             }
         }
     }

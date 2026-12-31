@@ -1,9 +1,15 @@
 //! Small pieces that several views share.
 
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::theme::{colours, tabular};
+use qlcrs_core::{Fixture, Show};
+
+use crate::icons::QlcIcon;
+use crate::theme::{colours, sizes, tabular};
 
 pub fn title(text: &'static str) -> Div {
     div().text_xl().font_semibold().child(text)
@@ -30,35 +36,57 @@ pub fn count(number: usize, what: &str) -> String {
     format!("{number} {what}{}", if number == 1 { "" } else { "s" })
 }
 
-/// A filter that is on or off.
-pub fn chip(
-    label: &'static str,
-    number: usize,
+pub fn universe_name(show: &Show, universe: u16) -> String {
+    match show.universes.get(&universe) {
+        Some(universe) if !universe.name.is_empty() => universe.name.clone(),
+        _ => format!("Universe {}", u32::from(universe) + 1),
+    }
+}
+
+/// Universe and address, both counted from 1.
+pub fn address_of(fixture: &Fixture) -> String {
+    format!("{}.{:03}", u32::from(fixture.universe) + 1, u32::from(fixture.address) + 1)
+}
+
+/// A button with an icon of QLC+, named by its tooltip.
+pub fn tool(id: &'static str, icon: QlcIcon, name: &'static str, enabled: bool) -> Button {
+    let icon = icon.image().when(!enabled, |icon| icon.opacity(0.35));
+    Button::new(id).ghost().tooltip(name).accessibility_label(name).disabled(!enabled).child(icon)
+}
+
+/// A tool that stays on. The kit's `toggled` alone only tells screen readers.
+pub fn switch(
+    id: &'static str,
+    icon: QlcIcon,
+    name: &'static str,
+    enabled: bool,
     on: bool,
     cx: &App,
-) -> impl StatefulInteractiveElement + IntoElement + use<> {
-    let theme = cx.theme();
-    let colours = colours(cx);
+) -> Button {
+    let look = |button: Button| {
+        button.bg(colours(cx).edit_soft).border_1().border_color(colours(cx).edit_ink)
+    };
+    tool(id, icon, name, enabled).toggled(on).when(on, look)
+}
+
+pub fn toolbar(cx: &App) -> Div {
     h_flex()
-        .id(label)
-        .role(Role::Button)
-        .aria_label(label)
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .tab_index(0)
-        .test_support()
-        .h_8()
-        .px_3()
-        .gap_2()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(if on { colours.edit_ink } else { colours.line })
-        .bg(if on { colours.edit_soft } else { colours.surface })
-        .text_color(if on { colours.edit_ink } else { colours.ink_muted })
-        .text_sm()
-        .font_medium()
-        .focus_visible(|style| style.shadow(focus_ring(cx)))
-        .child(label)
-        .child(self::number(number.to_string()).text_xs())
+        .h(sizes().row)
+        .flex_shrink_0()
+        .px_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(colours(cx).line)
+        .bg(colours(cx).surface)
+}
+
+/// Between groups of a toolbar.
+pub fn divider(cx: &App) -> Div {
+    div().w(px(1.0)).h_6().mx_1().flex_shrink_0().bg(colours(cx).line)
+}
+
+pub fn tree_row(row: usize) -> ListItem {
+    ListItem::new(row).h(sizes().row_sm).px_2().py_0()
 }
 
 /// What stands in place of a list without entries. The text is for what the user has to do.

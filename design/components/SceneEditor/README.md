@@ -1,13 +1,19 @@
 # SceneEditor
 
-Sets what fixtures do in a scene, and which of their channels the scene controls at all.
+Sets what fixtures do in a scene, and which of their channels the scene controls at all. It opens below the function
+tree, as in QLC+ 4.
 
-- One row for each fixture, one column for each type of channel: dimmer, colour, position, strobe, gobo and what else the fixtures have. A cell has a checkbox and the value.
-- A ticked cell is controlled and shows its value, also when that is 0. A cell with an empty checkbox has no value: the scene leaves that channel to whatever else plays. Without a checkbox, the fixture has no such channel.
-- The checkbox in the row of a group sets the type for the whole group. A dash means some of them.
-- With several rows selected, a checkbox or value of one changes all of them that have the type.
-- The panel on the right edits the selection, with one section and checkbox for each type. Changing the value of a type that is not controlled ticks it.
-- "All channels" ticks and sets single channels, for example red without white. Its count says how many are controlled. A type with only some of its channels shows a dash.
+- "All fixtures" shows a strip for each fixture, with a column for each channel: checkbox, icon or colour, value, fader,
+  number and name. "General" lists the fixtures of the scene, to add and remove them.
+- A ticked channel is controlled, also when its value is 0. A channel without a tick is at 45% opacity: the scene leaves
+  it to whatever else plays. Moving its fader or typing a value ticks it. Only looking at it does not.
+- Ctrl or Cmd and a click on a checkbox changes the channel on all fixtures of the same type and mode, and on no others.
+- "Channels" ticks a kind of channel, such as dimmer, colour or position, for the selected fixtures, or for all if none
+  is selected. It says "(some)" where only a part is ticked.
+- With several fixtures selected, a change of one changes the same channel of all of them.
+- A fader follows the hand and never jumps to it. The scene gets the value when it is let go, as one step for undo.
+- A click on a value types it. Tab goes to the next channel, also into the next fixture.
 - Clearing a checkbox keeps the last value until the editor is closed, so ticking it again brings it back.
-- "Live" shows the scene on stage while editing. It is off when the editor opens during a show.
-- "Colours in this show" collects what other scenes use.
+- Copy, paste and copy to all take ticks and values.
+
+The preview shows an earlier arrangement with one row for each fixture. Take its colours and states only.

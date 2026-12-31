@@ -14,6 +14,9 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::PutFunction(SCENE, scene(&[(PAR, 0, 255), (PAR_2, 1, 9)]))],
         vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR, channel: 1, value: Some(0) }],
         vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR_2, channel: 1, value: None }],
+        vec![Command::PutFunction(SCENE, scene(&[(PAR, 0, 255)]))],
+        // Brings a new fixture into the scene.
+        vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR_2, channel: 1, value: Some(3) }],
         vec![Command::PutFixture(PAR, fixture(100))],
         vec![Command::PutUniverse(0, Universe { name: "Stage".into(), ..Universe::default() })],
         vec![Command::RemoveUniverse(0)],
