@@ -37,8 +37,8 @@ pub fn tests() -> Vec<Test> {
         switch_areas but "shows and simple desk are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
-        new_function but "only scenes",
-        edit_function_from_list but "only scenes can be edited, others only be renamed",
+        new_function but "not effects, shows, scripts, audio and video",
+        edit_function_from_list but "effects, shows, scripts, audio and video can only be renamed",
         rename_function,
         clone_functions,
         delete_functions,
@@ -98,31 +98,31 @@ pub fn tests() -> Vec<Test> {
 /// "Warm" in the test project, which the list hides. "Loop" is a chaser that starts it.
 const WARM: FunctionId = FunctionId(3);
 /// A scene with [`FRONT`] and [`DIMMERS`].
-const PALETTES: FunctionId = FunctionId(23);
+pub const PALETTES: FunctionId = FunctionId(23);
 /// A scene without fixtures. Only tests that add it have it.
 const BLANK: FunctionId = FunctionId(60);
-const LOOP: FunctionId = FunctionId(6);
+pub const LOOP: FunctionId = FunctionId(6);
 /// What the user knows as Ctrl.
-const CTRL: Modifiers = Modifiers {
+pub const CTRL: Modifiers = Modifiers {
     control: !cfg!(target_os = "macos"),
     platform: cfg!(target_os = "macos"),
     alt: false,
     shift: false,
     function: false,
 };
-const EFFECT: FunctionId = FunctionId(11);
-const SEQUENCE: FunctionId = FunctionId(9);
+pub const EFFECT: FunctionId = FunctionId(11);
+pub const SEQUENCE: FunctionId = FunctionId(9);
 /// The hidden scene of [`SEQUENCE`].
 const BOUND: FunctionId = FunctionId(10);
 /// Has [`LOOP`] as a member. Only tests that add it have it.
 const COLLECTION: FunctionId = FunctionId(61);
 const FRONT: FixtureId = FixtureId(0);
-const DIMMERS: FixtureId = FixtureId(1);
+pub const DIMMERS: FixtureId = FixtureId(1);
 /// Of the same type and mode as [`FRONT`]. Only tests that add it have it.
 const TWIN: FixtureId = FixtureId(50);
 
 /// Opens the test project in a window. The name keeps the engines of the tests apart.
-fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     // What the macro for GPUI tests does, which only makes tests for the harness of Rust.
     run_test(
         1,
@@ -146,11 +146,11 @@ fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwin
     );
 }
 
-fn row(id: FunctionId) -> (&'static str, usize) {
+pub fn row(id: FunctionId) -> (&'static str, usize) {
     ("function", id.0 as usize)
 }
 
-fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
+pub fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
         window.click_with_modifiers(SharedString::from(id), modifiers, cx);
@@ -158,7 +158,7 @@ fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAp
     .unwrap();
 }
 
-fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+pub fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
     cx.run_until_parked();
     let id = id.into();
     cx.update_window(screen.window, |_, window, cx| {
@@ -177,7 +177,7 @@ fn view(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
     .unwrap();
 }
 
-fn apply(screen: &Screen, commands: Vec<Command>, cx: &mut TestAppContext) {
+pub fn apply(screen: &Screen, commands: Vec<Command>, cx: &mut TestAppContext) {
     screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
 }
 
@@ -489,16 +489,19 @@ fn functions_by_type() {
 
 fn new_function() {
     in_window("story-new", |screen, cx| {
-        let scenes = |session: &Session| {
-            let functions = session.now().show.functions.values();
-            functions.filter(|function| function.scene().is_some()).count()
+        let count = |session: &Session| {
+            session.now().show.functions.values().filter(|function| !function.hidden).count()
         };
-        let before = screen.session.read_with(cx, |session, _| scenes(session));
-        screen.click("new-scene", cx);
-        screen.wait(cx, |session| scenes(session) == before + 1);
-        assert!(is_there(screen, "name", cx));
-        screen.press(&["main-1"], cx);
-        screen.wait(cx, |session| scenes(session) == before + 2);
+        let mut before = screen.session.read_with(cx, |session, _| count(session));
+        let buttons = ["new-scene", "new-chaser", "new-sequence", "new-collection", "new-matrix"];
+        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "5", "6"]) {
+            screen.click(button, cx);
+            screen.wait(cx, |session| count(session) == before + 1);
+            assert!(is_there(screen, "name", cx), "{button}");
+            screen.press(&[&format!("main-{key}")], cx);
+            screen.wait(cx, |session| count(session) == before + 2);
+            before += 2;
+        }
     });
 }
 

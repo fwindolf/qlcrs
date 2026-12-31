@@ -231,8 +231,11 @@ pub fn apply(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     let selected = colours(cx).edit_soft.into();
-    // The kit makes this one so transparent that nobody sees what is selected.
-    Theme::update(cx, |theme| theme.list_active = selected);
+    // The kit makes these so transparent that nobody sees what is selected.
+    Theme::update(cx, |theme| {
+        theme.list_active = selected;
+        theme.table_active = selected;
+    });
 }
 
 /// From then on the window no longer follows the system, which might change during a show.

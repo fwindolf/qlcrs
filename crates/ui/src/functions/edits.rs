@@ -2,9 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use qlcrs_core::{Command, Function, FunctionId, FunctionKind, Scene, Show};
+use qlcrs_core::{
+    Chaser, Command, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
+    Sequence, Show, Speed, SpeedSource, Timing,
+};
 
-use crate::shared::function_tree::name_of;
+use crate::icons::QlcIcon;
+use crate::shared::function_tree::{kind_of, name_of};
 
 /// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
 /// the hidden scene of a sequence goes with the last sequence that uses it.
@@ -86,34 +90,124 @@ fn scene_of(kind: &FunctionKind) -> Option<FunctionId> {
     if let FunctionKind::Sequence(sequence) = kind { Some(sequence.scene) } else { None }
 }
 
-pub fn new_scene(show: &Show, folder: String) -> (Command, FunctionId) {
-    let id = show.next_function_id();
-    let function = Function {
-        name: format!("New Scene {}", id.0),
-        folder,
+/// What the user can make, in the order of the toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum New {
+    Scene,
+    Chaser,
+    Sequence,
+    Collection,
+    Matrix,
+}
+
+impl New {
+    pub const ALL: [Self; 5] =
+        [Self::Scene, Self::Chaser, Self::Sequence, Self::Collection, Self::Matrix];
+
+    /// The ID of its button, its icon, the tooltip and what the edit is called.
+    pub fn look(self) -> (&'static str, QlcIcon, &'static str, &'static str) {
+        match self {
+            Self::Scene => ("new-scene", QlcIcon::Scene, "New scene", "Add scene"),
+            Self::Chaser => ("new-chaser", QlcIcon::Chaser, "New chaser", "Add chaser"),
+            Self::Sequence => ("new-sequence", QlcIcon::Sequence, "New sequence", "Add sequence"),
+            Self::Collection => {
+                ("new-collection", QlcIcon::Collection, "New collection", "Add collection")
+            }
+            Self::Matrix => ("new-matrix", QlcIcon::Matrix, "New RGB matrix", "Add RGB matrix"),
+        }
+    }
+}
+
+/// The pattern of new matrices, as in QLC+.
+const FIRST_PATTERN: &str = "Stripes";
+
+/// Makes a function and names it as QLC+ does.
+pub fn new(show: &Show, folder: String, new: New) -> (Vec<Command>, FunctionId) {
+    let mut id = show.next_function_id();
+    let mut commands = Vec::new();
+    let mut speed = Speed::default();
+    let kind = match new {
+        New::Scene => FunctionKind::Scene(Scene::default()),
+        New::Collection => FunctionKind::Collection(Vec::new()),
+        New::Chaser => FunctionKind::Chaser(Chaser { steps: Vec::new(), timing: TIMING }),
+        New::Sequence => {
+            let scene = id;
+            id = FunctionId(scene.0 + 1);
+            let kind = FunctionKind::Scene(Scene::default());
+            commands.push(Command::PutFunction(
+                scene,
+                Function { hidden: true, ..function(format!("New Scene {}", scene.0), kind) },
+            ));
+            FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
+        }
+        New::Matrix => {
+            speed.duration = 500;
+            FunctionKind::Matrix(Matrix {
+                group: None,
+                pattern: match show.scripts.contains_key(FIRST_PATTERN) {
+                    true => PatternRef::Script(FIRST_PATTERN.into()),
+                    false => PatternRef::Plain,
+                },
+                properties: Default::default(),
+                colours: vec![Some(0xff_0000)],
+                drives: Default::default(),
+                order: Default::default(),
+                backward: false,
+            })
+        }
+    };
+    let name = format!("New {} {}", kind_of(&kind).name, id.0);
+    let function = Function { folder, speed, ..function(name, kind) };
+    commands.push(Command::PutFunction(id, function));
+    (commands, id)
+}
+
+/// Steps keep the fades of their functions and share a duration.
+const TIMING: Timing = Timing {
+    order: RunOrder::Loop,
+    backward: false,
+    fade_in: SpeedSource::Function,
+    fade_out: SpeedSource::Function,
+    duration: SpeedSource::Common,
+};
+
+fn function(name: String, kind: FunctionKind) -> Function {
+    Function {
+        name,
+        folder: String::new(),
         hidden: false,
         speed: Default::default(),
         tempo: Default::default(),
         blend: Default::default(),
-        kind: FunctionKind::Scene(Scene::default()),
-    };
-    (Command::PutFunction(id, function), id)
+        kind,
+    }
+}
+
+/// What a chaser or collection cannot take, because it would start itself: the function and
+/// everything that leads to it.
+pub fn leading_to(show: &Show, id: FunctionId) -> BTreeSet<FunctionId> {
+    let mut found = BTreeSet::from([id]);
+    let mut waiting = vec![id];
+    while let Some(id) = waiting.pop() {
+        for (&user, function) in &show.functions {
+            if function.children().contains(&id) && found.insert(user) {
+                waiting.push(user);
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{Chaser, ChaserStep, Sequence, Speed, Timing};
+    use qlcrs_core::ChaserStep;
 
     use super::*;
 
     fn show(kinds: impl IntoIterator<Item = FunctionKind>) -> Show {
         let mut show = Show::default();
         for (id, kind) in (1..).zip(kinds) {
-            let (_, scene) = match new_scene(&show, "Folder".into()).0 {
-                Command::PutFunction(id, function) => (id, function),
-                other => panic!("{other:?}"),
-            };
-            let function = Function { name: format!("F{id}"), kind, ..scene };
+            let function = Function { folder: "Folder".into(), ..function(format!("F{id}"), kind) };
             show.apply(&[Command::PutFunction(FunctionId(id), function)]).unwrap();
         }
         show
@@ -163,5 +257,12 @@ mod tests {
         assert_eq!(copies, [FunctionId(3), FunctionId(4)]);
         let copy = &show.functions[&FunctionId(4)];
         assert_eq!((copy.name.as_str(), copy.folder.as_str()), ("F2 (Copy)", "Folder"));
+    }
+
+    #[test]
+    fn a_function_cannot_start_itself() {
+        let collection = |id| FunctionKind::Collection(vec![FunctionId(id)]);
+        let show = show([scene(), collection(1), collection(2)]);
+        assert_eq!(leading_to(&show, FunctionId(2)), [FunctionId(2), FunctionId(3)].into());
     }
 }

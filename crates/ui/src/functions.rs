@@ -1,10 +1,18 @@
 //! The functions as a tree by type and folder. The one that is selected opens in its editor: a
 //! scene below the tree and everything else beside it, as in QLC+.
 
+mod choice;
+mod collection;
+mod duration;
 mod editor;
-mod edits;
+pub mod edits;
+mod matrix;
+mod order;
 mod player;
 mod scene;
+mod speeds;
+mod steps;
+mod tester;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +29,7 @@ use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
 
 use self::editor::Editor;
+use self::edits::New;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
@@ -30,22 +39,34 @@ use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
 use crate::shared::tree::{item_of, search_field, tree_row};
 use crate::theme::colours;
 
-actions!(functions, [NewScene, CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection]);
+/// Makes a function from any place on the page.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = functions, no_json)]
+pub struct NewFunction(pub New);
+
+actions!(functions, [CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection]);
 
 /// Where the shortcuts for the selected functions work.
 const LIST: &str = "FunctionList";
 
 /// The shortcuts of this page.
 pub fn bindings() -> Vec<KeyBinding> {
-    let list = Some(LIST);
+    let (list, page) = (Some(LIST), Some("QLCrs"));
     let mut keys = vec![
-        KeyBinding::new(main_key!("1"), NewScene, Some("QLCrs")),
         KeyBinding::new(main_key!("c"), CloneFunctions, list),
         KeyBinding::new("delete", DeleteFunctions, list),
         KeyBinding::new("f2", RenameFunction, list),
         KeyBinding::new("escape", ClearSelection, list),
     ];
+    // As in QLC+.
+    keys.push(KeyBinding::new(main_key!("1"), NewFunction(New::Scene), page));
+    keys.push(KeyBinding::new(main_key!("2"), NewFunction(New::Chaser), page));
+    keys.push(KeyBinding::new(main_key!("3"), NewFunction(New::Sequence), page));
+    keys.push(KeyBinding::new(main_key!("5"), NewFunction(New::Collection), page));
+    keys.push(KeyBinding::new(main_key!("6"), NewFunction(New::Matrix), page));
     keys.extend(scene::bindings());
+    keys.extend(steps::bindings());
+    keys.extend(collection::bindings());
     keys
 }
 
@@ -281,7 +302,7 @@ impl Functions {
         }
     }
 
-    pub fn new_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_function(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
         // A search would hide the new one.
         if !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -294,9 +315,9 @@ impl Functions {
             Some(folder) => folder.id.split_once('/').map_or("", |(_, folder)| folder).to_owned(),
             None => beside.map_or(String::new(), |function| function.folder.clone()),
         };
-        let (command, id) = edits::new_scene(&self.rows.show, folder);
+        let (commands, id) = edits::new(&self.rows.show, folder, new);
         self.awaited = BTreeSet::from([id]);
-        self.edit("Add scene".into(), vec![command], cx);
+        self.edit(new.look().3.into(), commands, cx);
     }
 
     fn clone_selected(&mut self, cx: &mut Context<Self>) {
@@ -348,10 +369,12 @@ impl Functions {
         let one = targets.first().copied().filter(|_| targets.len() == 1);
         let is_startup = one.is_some() && self.rows.show.startup == one;
         toolbar(cx)
-            .child(
-                tool("new-scene", QlcIcon::Scene, "New scene", true)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_scene(window, cx))),
-            )
+            .children(New::ALL.map(|new| {
+                let (id, icon, name, _) = new.look();
+                tool(id, icon, name, true).on_click(
+                    cx.listener(move |this, _, window, cx| this.new_function(new, window, cx)),
+                )
+            }))
             .child(divider(cx))
             .child(
                 switch(
@@ -499,15 +522,25 @@ impl Render for Functions {
         let height = window.viewport_size().height;
         let rem = |rems: f32| gpui_kit::rems(rems).to_pixels(window.rem_size());
         let tree = if height < rem(40.0) { rem(6.0) } else { (height * 0.28).min(rem(16.0)) };
-        let content = match &self.editor {
-            None => list.into_any_element(),
-            Some((_, editor)) if editor.is_below() => v_resizable("editor-below")
-                .child(resizable_panel().size(tree).size_range(px(80.0)..Pixels::MAX).child(list))
-                .child(resizable_panel().child(editor.view()))
+        let editor = self.editor.as_ref().map(|(_, editor)| editor);
+        let beside = editor.and_then(Editor::beside);
+        let below = editor.and_then(|editor| editor.below(cx));
+        // A list of steps needs more room than the tree alone.
+        let part = if height < rem(40.0) { 0.55 } else { 0.4 };
+        let above = if beside.is_some() { (height * part).max(tree) } else { tree };
+        let left = (window.viewport_size().width * 0.3).min(rem(30.0));
+        let list = match beside {
+            None => list,
+            Some(editor) => h_resizable("editor-beside")
+                .child(resizable_panel().size(left).child(list))
+                .child(resizable_panel().child(editor))
                 .into_any_element(),
-            Some((_, editor)) => h_resizable("editor-beside")
-                .child(resizable_panel().size(px(480.0)).child(list))
-                .child(resizable_panel().child(editor.view()))
+        };
+        let content = match below {
+            None => list,
+            Some(editor) => v_resizable("editor-below")
+                .child(resizable_panel().size(above).size_range(px(80.0)..Pixels::MAX).child(list))
+                .child(resizable_panel().child(editor))
                 .into_any_element(),
         };
         v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))

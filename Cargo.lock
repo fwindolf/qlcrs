@@ -6304,12 +6304,14 @@ dependencies = [
 name = "qlcrs-ui"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "futures",
  "gpui-kit",
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-engine",
  "qlcrs-qlc",
+ "qlcrs-script",
  "serde",
  "serde_json",
 ]

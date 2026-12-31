@@ -19,10 +19,12 @@ test-support = ["dep:qlcrs-engine", "dep:qlcrs-qlc", "gpui-kit/test-support"]
 workspace = true
 
 [dependencies]
+fastrand = "2"
 futures = "0.3"
 gpui-kit = "1.2"
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
+qlcrs-script.workspace = true
 qlcrs-engine = { workspace = true, optional = true }
 qlcrs-qlc = { workspace = true, optional = true }
 serde.workspace = true

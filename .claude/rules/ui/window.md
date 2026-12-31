@@ -8,7 +8,9 @@ The window is one client of the engine. It shows what the engine says and asks f
 
 - The engine's state is read from the one copy that the connection keeps up to date. A view keeps only what
   belongs to the view: a selection, a search text, an open panel. It shows a change when the engine confirms it,
-  because others change the show too. While a control is being dragged, it follows the hand.
+  because others change the show too. While a control is being dragged, it follows the hand. An editor shows its
+  own edits at once, through `Session::draft` or `ahead`, because the next edit would take them back otherwise, and only
+  until the engine has answered them, so that it never keeps showing what the show does not have.
 - What can be computed from the show is computed when the show changes, not stored a second time and not computed
   while drawing. `render` only describes the screen: it asks for nothing, changes nothing and creates no entity,
   subscription or focus handle, because it runs for every frame.

@@ -10,7 +10,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
-use qlcrs_core::{Command, FunctionId, LiveAction, Show, Values};
+use qlcrs_core::{Command, Function, FunctionId, LiveAction, Show, Values};
 
 use crate::launch::{Launch, LaunchError};
 
@@ -128,6 +128,16 @@ impl Session {
         show
     }
 
+    /// One function of [`Self::ahead`], as its editor shows and changes it.
+    pub fn draft(&self, id: FunctionId) -> Option<&Function> {
+        let edits = self.edits.values().rev().flat_map(|commands| commands.iter().rev());
+        let put = |command: &Command| matches!(command, Command::PutFunction(put, _) if *put == id);
+        match edits.into_iter().find(|command| put(command)) {
+            Some(Command::PutFunction(_, function)) => Some(function),
+            _ => self.now().show.functions.get(&id),
+        }
+    }
+
     /// An edit or action. Its effect arrives as an event, like that of any other client.
     pub fn ask(&mut self, request: Request, cx: &mut Context<Self>) -> Option<u64> {
         let asked = self.client.as_mut()?.ask(request);
@@ -171,7 +181,10 @@ impl Session {
     ) {
         let edit = Proposal { label, commands: commands.clone(), blind, number: self.now().number };
         let asked = self.ask(Request::Apply(edit), cx);
-        self.edits.extend(asked.map(|id| (id, commands)));
+        if let Some(asked) = asked {
+            self.edits.insert(asked, commands);
+            cx.notify();
+        }
     }
 
     /// Whether an editor lights the stage.

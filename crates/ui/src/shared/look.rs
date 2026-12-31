@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Capability, ChannelDef, ChannelGroup, Drives, Efx, Fixture, FixtureId, FunctionId,
-    FunctionKind, Show, Shows,
+    FunctionKind, Show, Shows, Values,
 };
 
 /// The channels of a head that make its light, as positions in the fixture.
@@ -122,40 +122,68 @@ pub enum Hint {
     Mixed,
 }
 
+#[derive(Default)]
+struct Found {
+    colours: Vec<Light>,
+    sets_colour: bool,
+    sets_position: bool,
+}
+
+impl Found {
+    /// `None` if the values set anything else than colours and positions.
+    fn add(&mut self, looks: &BTreeMap<FixtureId, Look>, values: &Values) -> Option<()> {
+        for (id, values) in values {
+            let Some(look) = looks.get(id) else { continue };
+            let mut lights = look.colours(values);
+            for (&at, &value) in values {
+                match look.channels.get(usize::from(at)) {
+                    Some(Sets::Mix) => self.sets_colour = true,
+                    Some(Sets::Position) => self.sets_position = true,
+                    // At 0 the colour is mixed, if the fixture can do that.
+                    Some(Sets::Wheel(_)) if value == 0 && look.can_mix() => {}
+                    Some(Sets::Wheel(ranges)) => {
+                        lights.extend(picked(ranges, value)?);
+                        self.sets_colour = true;
+                    }
+                    Some(Sets::Other) => return None,
+                    // The fixture no longer has this channel, so it is not sent either.
+                    None => {}
+                }
+            }
+            for light in lights {
+                let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
+                let dark = light.iter().all(|&part| part < 0.05);
+                if !dark && self.colours.len() < SHOWN && !self.colours.iter().any(same) {
+                    self.colours.push(light);
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn hint(self) -> Hint {
+        match (self.sets_colour, self.sets_position) {
+            (true, false) => Hint::Colours(self.colours),
+            (false, true) => Hint::Position,
+            _ => Hint::Mixed,
+        }
+    }
+}
+
+pub fn hint_of_values(looks: &BTreeMap<FixtureId, Look>, values: &Values) -> Hint {
+    let mut found = Found::default();
+    found.add(looks, values).map(|()| found.hint()).unwrap_or_default()
+}
+
 pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -> Hint {
-    let mut found: Vec<Light> = Vec::new();
-    let (mut sets_colour, mut sets_position) = (false, false);
+    let mut found = Found::default();
     let mut seen = BTreeSet::new();
     let mut waiting = vec![id];
     while let Some(id) = waiting.pop() {
         let Some(function) = show.functions.get(&id).filter(|_| seen.insert(id)) else { continue };
         for values in show.sent_values(function) {
-            for (id, values) in values.iter() {
-                let Some(look) = looks.get(id) else { continue };
-                let mut lights = look.colours(values);
-                for (&at, &value) in values {
-                    match look.channels.get(usize::from(at)) {
-                        Some(Sets::Mix) => sets_colour = true,
-                        Some(Sets::Position) => sets_position = true,
-                        // At 0 the colour is mixed, if the fixture can do that.
-                        Some(Sets::Wheel(_)) if value == 0 && look.can_mix() => {}
-                        Some(Sets::Wheel(ranges)) => {
-                            let Some(picked) = picked(ranges, value) else { return Hint::Mixed };
-                            sets_colour = true;
-                            lights.extend(picked);
-                        }
-                        Some(Sets::Other) => return Hint::Mixed,
-                        // The fixture no longer has this channel, so it is not sent either.
-                        None => {}
-                    }
-                }
-                for light in lights {
-                    let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
-                    let dark = light.iter().all(|&part| part < 0.05);
-                    if !dark && found.len() < SHOWN && !found.iter().any(same) {
-                        found.push(light);
-                    }
-                }
+            if found.add(looks, &values).is_none() {
+                return Hint::Mixed;
             }
         }
         match &function.kind {
@@ -164,17 +192,13 @@ pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -
             FunctionKind::Collection(_) | FunctionKind::Chaser(_) | FunctionKind::Timeline(_) => {
                 waiting.extend(function.children().into_iter().rev());
             }
-            FunctionKind::Efx(efx) if only_moves(efx) => sets_position = true,
+            FunctionKind::Efx(efx) if only_moves(efx) => found.sets_position = true,
             FunctionKind::Efx(_) | FunctionKind::Matrix(_) | FunctionKind::Audio(_) => {
                 return Hint::Mixed;
             }
         }
     }
-    match (sets_colour, sets_position) {
-        (true, false) => Hint::Colours(found),
-        (false, true) => Hint::Position,
-        _ => Hint::Mixed,
-    }
+    found.hint()
 }
 
 /// One colour of a wheel, or two if it stands between them. `None` for a program or an unknown range.
@@ -227,7 +251,7 @@ impl HeadLight {
 mod tests {
     use qlcrs_core::{
         Colour, DefKey, FixtureDef, FixtureMode, Function, Scene, Sequence, SequenceStep, Timeline,
-        TimelineItem, Track, Values,
+        TimelineItem, Track,
     };
 
     use super::*;

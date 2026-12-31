@@ -75,6 +75,10 @@ icons! {
     Left = "back",
     Up = "up",
     Down = "down",
+    Square = "square",
+    Close = "fileclose",
+    Cut = "editcut",
+    Shuffle = "random",
 }
 
 impl QlcIcon {

@@ -22,9 +22,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Show, Values};
+use qlcrs_core::{
+    Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Sequence, Show, Values,
+};
 
 use self::channels::{Aspect, Channel, Copied, Ticked};
+use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::channel_mark::channel_mark;
@@ -70,9 +73,20 @@ enum View {
     Fixtures,
 }
 
+/// Whose values the faders set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    Scene(FunctionId),
+    /// Without a step, the values that new steps start with.
+    Step {
+        sequence: FunctionId,
+        step: Option<usize>,
+    },
+}
+
 pub struct SceneEditor {
     session: Entity<Session>,
-    scene: FunctionId,
+    edited: Edited,
     pub name: Entity<NameField>,
     view: View,
     /// Changes of one of them change all of them.
@@ -111,6 +125,13 @@ struct Drag {
     value: f32,
 }
 
+fn sequence_of(session: &Session, id: FunctionId) -> Option<&Sequence> {
+    match &session.draft(id)?.kind {
+        FunctionKind::Sequence(sequence) => Some(sequence),
+        _ => None,
+    }
+}
+
 /// In rems, with the gap to the next one.
 fn strip_width(show: &Show, id: FixtureId) -> f32 {
     let columns = show.fixtures.get(&id).map_or(0, |fixture| show.channel_count(fixture));
@@ -121,7 +142,7 @@ fn strip_width(show: &Show, id: FixtureId) -> f32 {
 impl SceneEditor {
     pub fn new(
         session: Entity<Session>,
-        scene: FunctionId,
+        edited: Edited,
         is_shown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -135,9 +156,9 @@ impl SceneEditor {
         })
         .detach();
         let operating = session.read(cx).now().live.operating;
-        let name = cx.new(|cx| {
-            NameField::new(session.clone(), Named::Function(scene), "Scene name", window, cx)
-        });
+        let (Edited::Scene(id) | Edited::Step { sequence: id, .. }) = edited;
+        let named = Named::Function(id);
+        let name = cx.new(|cx| NameField::new(session.clone(), named, "Scene name", window, cx));
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
@@ -161,7 +182,7 @@ impl SceneEditor {
         });
         let mut this = Self {
             session,
-            scene,
+            edited,
             name,
             view: View::Fixtures,
             selected: BTreeSet::new(),
@@ -204,7 +225,12 @@ impl SceneEditor {
 
     fn put_on_stage(&mut self, cx: &mut Context<Self>) {
         let mut values = None;
-        if self.is_live && self.is_shown {
+        // A running sequence shows its steps itself.
+        let runs = match self.edited {
+            Edited::Step { sequence, .. } => self.session.read(cx).is_active(sequence),
+            Edited::Scene(_) => false,
+        };
+        if self.is_live && self.is_shown && !runs {
             values = self.values(cx).cloned();
             if let (Some(values), Some(drag)) = (&mut values, &self.drag) {
                 channels::set(values, &drag.channels, Some(drag.value.round() as u8));
@@ -239,16 +265,42 @@ impl SceneEditor {
         &self.session.read(cx).now().show
     }
 
+    /// Shows the values of another step.
+    pub fn show_step(&mut self, new: Option<usize>, cx: &mut Context<Self>) {
+        let Edited::Step { sequence, step } = self.edited else { return };
+        if step != new {
+            self.take_typed(false, cx);
+            self.drag = None;
+            self.edited = Edited::Step { sequence, step: new };
+        }
+        self.put_on_stage(cx);
+        cx.notify();
+    }
+
+    /// The scene, or the hidden one that a sequence writes into.
+    fn scene<'a>(&self, cx: &'a App) -> Option<&'a Scene> {
+        let session = self.session.read(cx);
+        match self.edited {
+            Edited::Scene(id) => session.now().show.functions.get(&id)?.scene(),
+            Edited::Step { sequence, .. } => {
+                session.draft(sequence_of(session, sequence)?.scene)?.scene()
+            }
+        }
+    }
+
     fn values<'a>(&self, cx: &'a App) -> Option<&'a Values> {
-        let scene = self.show(cx).functions.get(&self.scene)?.scene()?;
-        Some(&scene.values)
+        if let Edited::Step { sequence, step: Some(step) } = self.edited {
+            let sequence = sequence_of(self.session.read(cx), sequence)?;
+            return sequence.steps.get(step).map(|step| &step.values);
+        }
+        Some(&self.scene(cx)?.values)
     }
 
     /// In the order of their addresses.
     fn fixtures(&self, cx: &App) -> Vec<FixtureId> {
         let show = self.show(cx);
-        let scene = show.functions.get(&self.scene).and_then(|function| function.scene());
-        let ids: BTreeSet<_> = scene
+        let ids: BTreeSet<_> = self
+            .scene(cx)
             .into_iter()
             .flat_map(|scene| scene.values.keys().chain(&scene.palette_fixtures))
             .copied()
@@ -278,7 +330,13 @@ impl SceneEditor {
         change: impl FnOnce(&Show, &mut Values),
     ) {
         let show = self.show(cx).clone();
-        let Some(function) = show.functions.get(&self.scene) else { return };
+        let id = match self.edited {
+            Edited::Scene(id) => id,
+            Edited::Step { sequence, step } => {
+                return self.change_step(sequence, step, what, cx, change);
+            }
+        };
+        let Some(function) = show.functions.get(&id) else { return };
         let FunctionKind::Scene(scene) = &function.kind else { return };
         let fixtures = &scene.palette_fixtures;
         let mut values = scene.values.clone();
@@ -293,7 +351,7 @@ impl SceneEditor {
         if values.keys().eq(before.keys()) {
             // Channel by channel, because an edit before this one may still be on its way.
             let changes = channels::changes(&before, &values).map(|((fixture, channel), value)| {
-                Command::SetSceneChannel { scene: self.scene, fixture, channel, value }
+                Command::SetSceneChannel { scene: id, fixture, channel, value }
             });
             let commands = changes.collect();
             return self.session.update(cx, |session, cx| match blind {
@@ -308,10 +366,52 @@ impl SceneEditor {
             palette_fixtures.extend(values.keys().filter(|id| !fixtures.contains(id)));
         }
         let kind = FunctionKind::Scene(Scene { values, palette_fixtures, ..scene.clone() });
-        let command = Command::PutFunction(self.scene, Function { kind, ..function.clone() });
+        let command = Command::PutFunction(id, Function { kind, ..function.clone() });
         self.session.update(cx, |session, cx| match blind {
             true => session.edit_blind(label, vec![command], cx),
             false => session.edit(label, vec![command], cx),
+        });
+    }
+
+    fn change_step(
+        &mut self,
+        id: FunctionId,
+        step: Option<usize>,
+        what: &str,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&Show, &mut Values),
+    ) {
+        let session = self.session.read(cx);
+        let Some(mut function) = session.draft(id).cloned() else { return };
+        let FunctionKind::Sequence(sequence) = &mut function.kind else { return };
+        let Some(mut scene) = session.draft(sequence.scene).cloned() else { return };
+        let FunctionKind::Scene(Scene { values: bound, .. }) = &mut scene.kind else { return };
+        let mut values = match step {
+            Some(step) => match sequence.steps.get(step) {
+                Some(step) => step.values.clone(),
+                None => return,
+            },
+            None => bound.clone(),
+        };
+        // Also the fixtures without channels, which only the scene knows.
+        bound.keys().for_each(|id| _ = values.entry(*id).or_default());
+        let before = values.clone();
+        change(&session.now().show, &mut values);
+        if values == before {
+            return;
+        }
+        let label = match step {
+            Some(step) => format!("{what} in step {} of {}", step + 1, function.name),
+            None => format!("{what} in {}", function.name),
+        };
+        let bound_id = sequence.scene;
+        set_values(sequence, bound, step, values);
+        let commands =
+            vec![Command::PutFunction(bound_id, scene), Command::PutFunction(id, function)];
+        let blind = !self.is_live;
+        self.session.update(cx, |session, cx| match blind {
+            true => session.edit_blind(label, commands, cx),
+            false => session.edit(label, commands, cx),
         });
     }
 
@@ -572,7 +672,17 @@ impl SceneEditor {
                 }),
             ))
             .child(divider(cx))
-            .child(self.name.clone())
+            .child(match self.edited {
+                Edited::Scene(_) => self.name.clone().into_any_element(),
+                Edited::Step { step, .. } => div()
+                    .text_sm()
+                    .text_color(colours(cx).ink_muted)
+                    .child(match step {
+                        Some(step) => format!("Values of step {}", step + 1),
+                        None => "Values of new steps".into(),
+                    })
+                    .into_any_element(),
+            })
     }
 
     /// Ticks one kind of channel for several fixtures at once.

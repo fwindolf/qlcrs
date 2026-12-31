@@ -76,6 +76,14 @@ pub fn switch(
     tool(id, icon, name, enabled).toggled(on).when(on, look)
 }
 
+/// Tries a function out on stage, or ends that.
+pub fn test_switch(enabled: bool, runs: bool, cx: &App) -> Button {
+    let look = |button: Button| {
+        button.bg(colours(cx).live_soft).border_1().border_color(colours(cx).live_ink)
+    };
+    tool("test", QlcIcon::Play, "Test", enabled).toggled(runs).when(runs, look)
+}
+
 pub fn toolbar(cx: &App) -> Div {
     h_flex()
         .h(sizes().row)

@@ -3,13 +3,20 @@
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind};
 
+use crate::functions::collection::CollectionEditor;
+use crate::functions::matrix::MatrixEditor;
 use crate::functions::player::Player;
-use crate::functions::scene::SceneEditor;
+use crate::functions::scene::{Edited, SceneEditor};
+use crate::functions::steps::StepsEditor;
 use crate::session::Session;
 use crate::shared::name_field::NameField;
 
 pub enum Editor {
     Scene(Entity<SceneEditor>),
+    Chaser(Entity<StepsEditor>),
+    Sequence(Entity<StepsEditor>),
+    Collection(Entity<CollectionEditor>),
+    Matrix(Entity<MatrixEditor>),
     /// For everything that has no editor of its own yet.
     Other(Entity<Player>),
 }
@@ -26,7 +33,23 @@ impl Editor {
     ) -> Self {
         match function.kind {
             FunctionKind::Scene(_) => {
-                Self::Scene(cx.new(|cx| SceneEditor::new(session, id, is_shown, window, cx)))
+                let edited = Edited::Scene(id);
+                Self::Scene(cx.new(|cx| SceneEditor::new(session, edited, is_shown, window, cx)))
+            }
+            FunctionKind::Chaser(_) => {
+                Self::Chaser(cx.new(|cx| StepsEditor::new(session, id, None, window, cx)))
+            }
+            FunctionKind::Sequence(_) => {
+                let edited = Edited::Step { sequence: id, step: None };
+                let of = session.clone();
+                let values = cx.new(|cx| SceneEditor::new(of, edited, is_shown, window, cx));
+                Self::Sequence(cx.new(|cx| StepsEditor::new(session, id, Some(values), window, cx)))
+            }
+            FunctionKind::Collection(_) => {
+                Self::Collection(cx.new(|cx| CollectionEditor::new(session, id, window, cx)))
+            }
+            FunctionKind::Matrix(_) => {
+                Self::Matrix(cx.new(|cx| MatrixEditor::new(session, id, is_shown, window, cx)))
             }
             _ => Self::Other(cx.new(|cx| Player::new(session, id, window, cx))),
         }
@@ -34,12 +57,22 @@ impl Editor {
 
     /// Whether it can still show the function, which others may have replaced.
     pub fn fits(&self, function: &Function) -> bool {
-        matches!(self, Self::Scene(_)) == function.scene().is_some()
+        match function.kind {
+            FunctionKind::Scene(_) => matches!(self, Self::Scene(_)),
+            FunctionKind::Chaser(_) => matches!(self, Self::Chaser(_)),
+            FunctionKind::Sequence(_) => matches!(self, Self::Sequence(_)),
+            FunctionKind::Collection(_) => matches!(self, Self::Collection(_)),
+            FunctionKind::Matrix(_) => matches!(self, Self::Matrix(_)),
+            _ => matches!(self, Self::Other(_)),
+        }
     }
 
     pub fn name(&self, cx: &App) -> Entity<NameField> {
         match self {
             Self::Scene(editor) => editor.read(cx).name.clone(),
+            Self::Chaser(editor) | Self::Sequence(editor) => editor.read(cx).name.clone(),
+            Self::Collection(editor) => editor.read(cx).name.clone(),
+            Self::Matrix(editor) => editor.read(cx).name.clone(),
             Self::Other(player) => player.read(cx).name.clone(),
         }
     }
@@ -48,33 +81,54 @@ impl Editor {
     pub fn finish_typing(&self, cx: &mut App) {
         match self {
             Self::Scene(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
-            Self::Other(_) => self.name(cx).update(cx, |name, cx| name.finish(cx)),
+            Self::Chaser(editor) | Self::Sequence(editor) => {
+                editor.update(cx, |editor, cx| editor.finish_typing(cx));
+            }
+            Self::Matrix(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
+            Self::Collection(_) | Self::Other(_) => {
+                self.name(cx).update(cx, |name, cx| name.finish(cx));
+            }
+        }
+    }
+
+    /// The faders, if it has some.
+    fn faders(&self, cx: &App) -> Option<Entity<SceneEditor>> {
+        match self {
+            Self::Scene(editor) => Some(editor.clone()),
+            Self::Sequence(editor) => editor.read(cx).values.clone(),
+            _ => None,
         }
     }
 
     /// Ends what it shows on stage without a function.
     pub fn go_blind(&self, cx: &mut App) {
-        if let Self::Scene(editor) = self {
-            editor.update(cx, |editor, cx| editor.go_blind(cx));
+        if let Some(faders) = self.faders(cx) {
+            faders.update(cx, |faders, cx| faders.go_blind(cx));
         }
     }
 
     /// What is edited is only on stage as long as somebody sees the editor.
     pub fn show_on_stage(&self, is_shown: bool, cx: &mut App) {
-        if let Self::Scene(editor) = self {
-            editor.update(cx, |editor, cx| editor.show_on_stage(is_shown, cx));
+        if let Some(faders) = self.faders(cx) {
+            faders.update(cx, |faders, cx| faders.show_on_stage(is_shown, cx));
+        }
+        if let Self::Matrix(editor) = self {
+            editor.update(cx, |editor, cx| editor.show_on_page(is_shown, cx));
+        }
+    }
+
+    pub fn beside(&self) -> Option<AnyView> {
+        match self {
+            Self::Scene(_) => None,
+            Self::Chaser(editor) | Self::Sequence(editor) => Some(editor.clone().into()),
+            Self::Collection(editor) => Some(editor.clone().into()),
+            Self::Matrix(editor) => Some(editor.clone().into()),
+            Self::Other(player) => Some(player.clone().into()),
         }
     }
 
     /// Below the list and not beside it, as in QLC+: faders need the whole width.
-    pub fn is_below(&self) -> bool {
-        matches!(self, Self::Scene(_))
-    }
-
-    pub fn view(&self) -> AnyView {
-        match self {
-            Self::Scene(editor) => editor.clone().into(),
-            Self::Other(player) => player.clone().into(),
-        }
+    pub fn below(&self, cx: &App) -> Option<AnyView> {
+        self.faders(cx).map(Into::into)
     }
 }

@@ -1,0 +1,839 @@
+//! The editor of a chaser or sequence: its steps, their times and their order. A sequence has the
+//! faders of its steps below.
+
+pub mod rules;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
+use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{Command, FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
+
+use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
+use self::table::{Cell, Rows};
+use crate::functions::edits::leading_to;
+use crate::functions::order::{Towards, insert, shift, take};
+use crate::functions::scene::SceneEditor;
+use crate::functions::speeds::{self, SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
+use crate::functions::tester::Tester;
+use crate::icons::QlcIcon;
+use crate::main_key;
+use crate::session::Session;
+use crate::shared::function_picker::{Pick, pick_functions};
+use crate::shared::function_tree::name_of;
+use crate::shared::name_field::{NameField, Named};
+use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
+use crate::theme::{colours, sizes};
+
+actions!(
+    steps_editor,
+    [CutSteps, CopySteps, PasteSteps, RemoveSteps, TypeCell, NextCell, PreviousCell, CancelCell]
+);
+
+/// Where the keys for steps work, and those for what is typed into one.
+const LIST: &str = "StepList";
+
+pub fn bindings() -> [KeyBinding; 8] {
+    // The kit has keys of its own at the same places, and what comes later wins.
+    let list = format!("{LIST} > DataTable");
+    let list = Some(list.as_str());
+    let cell = format!("{LIST} > DataTable > Input");
+    let cell = Some(cell.as_str());
+    [
+        KeyBinding::new(main_key!("x"), CutSteps, list),
+        KeyBinding::new(main_key!("c"), CopySteps, list),
+        KeyBinding::new(main_key!("v"), PasteSteps, list),
+        KeyBinding::new("delete", RemoveSteps, list),
+        KeyBinding::new("enter", TypeCell, list),
+        KeyBinding::new("tab", NextCell, cell),
+        KeyBinding::new("shift-tab", PreviousCell, cell),
+        KeyBinding::new("escape", CancelCell, cell),
+    ]
+}
+
+/// In a smaller window, the choices for all steps are menus.
+const NARROW: Size<Rems> = size(rems(75.0), rems(42.0));
+
+pub struct StepsEditor {
+    session: Entity<Session>,
+    id: FunctionId,
+    pub name: Entity<NameField>,
+    tester: Entity<Tester>,
+    speeds: Entity<Speeds>,
+    shows_speeds: bool,
+    /// The faders of a sequence.
+    pub values: Option<Entity<SceneEditor>>,
+    /// What the list was made from.
+    show: Arc<Show>,
+    steps: Steps,
+    list: Entity<TableState<Rows>>,
+    /// The steps whose times the speed dial shows.
+    dialled: BTreeSet<usize>,
+    /// What is typed at the moment, and the text that was put there first.
+    typing: Option<(usize, Cell, String)>,
+    input: Entity<InputState>,
+}
+
+/// Steps that were cut or copied, for all chasers and sequences of the project.
+#[derive(Default)]
+struct Copied {
+    /// [`Session::opened`] of the project they are from.
+    project: u64,
+    steps: Vec<Step>,
+}
+
+impl Global for Copied {}
+
+/// A choice for all steps.
+struct Choice {
+    id: &'static str,
+    title: &'static str,
+    /// As in QLC+, and what each sets.
+    options: &'static [(&'static str, Set)],
+}
+
+#[derive(Clone, Copy)]
+enum Set {
+    Order(RunOrder),
+    Backward(bool),
+    FadeIn(SpeedSource),
+    FadeOut(SpeedSource),
+    Duration(SpeedSource),
+}
+
+const CHOICES: [Choice; 5] = [
+    Choice {
+        id: "run-order",
+        title: "Run Order",
+        options: &[
+            ("Loop", Set::Order(RunOrder::Loop)),
+            ("Single Shot", Set::Order(RunOrder::Once)),
+            ("Ping Pong", Set::Order(RunOrder::PingPong)),
+            ("Random", Set::Order(RunOrder::Random)),
+        ],
+    },
+    Choice {
+        id: "direction",
+        title: "Direction",
+        options: &[("Forward", Set::Backward(false)), ("Backward", Set::Backward(true))],
+    },
+    Choice {
+        id: "fade-in-speed",
+        title: "Fade In Speed",
+        options: &[
+            ("Common", Set::FadeIn(SpeedSource::Common)),
+            ("Per Step", Set::FadeIn(SpeedSource::Step)),
+            ("Default", Set::FadeIn(SpeedSource::Function)),
+        ],
+    },
+    Choice {
+        id: "fade-out-speed",
+        title: "Fade Out Speed",
+        options: &[
+            ("Common", Set::FadeOut(SpeedSource::Common)),
+            ("Per Step", Set::FadeOut(SpeedSource::Step)),
+            ("Default", Set::FadeOut(SpeedSource::Function)),
+        ],
+    },
+    Choice {
+        id: "step-duration",
+        title: "Step Duration",
+        options: &[
+            ("Common", Set::Duration(SpeedSource::Common)),
+            ("Per Step", Set::Duration(SpeedSource::Step)),
+        ],
+    },
+];
+
+impl Set {
+    fn is_set(self, timing: &Timing) -> bool {
+        match self {
+            Self::Order(order) => timing.order == order,
+            Self::Backward(backward) => timing.backward == backward,
+            Self::FadeIn(source) => timing.fade_in == source,
+            Self::FadeOut(source) => timing.fade_out == source,
+            // A duration of the function means the common one.
+            Self::Duration(source) => {
+                (timing.duration == SpeedSource::Step) == (source == SpeedSource::Step)
+            }
+        }
+    }
+
+    fn put_into(self, timing: &mut Timing) {
+        match self {
+            Self::Order(order) => timing.order = order,
+            Self::Backward(backward) => timing.backward = backward,
+            Self::FadeIn(source) => timing.fade_in = source,
+            Self::FadeOut(source) => timing.fade_out = source,
+            Self::Duration(source) => timing.duration = source,
+        }
+    }
+}
+
+fn part_of(part: SpeedPart) -> Part {
+    match part {
+        SpeedPart::FadeIn => Part::FadeIn,
+        SpeedPart::Hold => Part::Hold,
+        SpeedPart::FadeOut => Part::FadeOut,
+    }
+}
+
+impl StepsEditor {
+    /// `values` are the faders if it is a sequence.
+    pub fn new(
+        session: Entity<Session>,
+        id: FunctionId,
+        values: Option<Entity<SceneEditor>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
+        let label = if values.is_some() { "Sequence name" } else { "Chaser name" };
+        let named = Named::Function(id);
+        let name = cx.new(|cx| NameField::new(session.clone(), named, label, window, cx));
+        let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
+        let speeds = cx.new(|cx| Speeds::new(window, cx));
+        cx.subscribe(&speeds, |this, _, _: &SpeedsChanged, cx| this.take_speeds(cx)).detach();
+        let input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            match event {
+                InputEvent::PressEnter { .. } => {
+                    this.take_typed(cx);
+                    this.focus_list(window, cx);
+                }
+                InputEvent::Blur => this.take_typed(cx),
+                _ => return,
+            }
+            this.show_list(cx);
+        })
+        .detach();
+        let editor = cx.weak_entity();
+        let list = cx.new(|cx| {
+            let state =
+                TableState::new(Rows::new(editor, input.clone(), window.rem_size()), window, cx);
+            state.multiple(true).col_movable(false).col_selectable(false).sortable(false)
+        });
+        let selection = list.read(cx).selection_events().clone();
+        cx.subscribe_in(&selection, window, |this, _, _: &SelectionChange, window, cx| {
+            this.follow_selection(window, cx);
+        })
+        .detach();
+        let mut this = Self {
+            session,
+            id,
+            name,
+            tester,
+            speeds,
+            shows_speeds: false,
+            values,
+            show: Arc::default(),
+            steps: Steps::default(),
+            list,
+            dialled: BTreeSet::new(),
+            typing: None,
+            input,
+        };
+        this.follow(window, cx);
+        this.select([0].into(), cx);
+        this.follow_selection(window, cx);
+        this
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let show = session.now().show.clone();
+        let steps = session.draft(self.id).and_then(Steps::of).unwrap_or_default();
+        let current = session.now().live.steps.get(&self.id).map(|&step| step as usize);
+        let follows = self.typing.is_none();
+        self.list.update(cx, |list, cx| {
+            let before = list.delegate().current();
+            if before == current {
+                return;
+            }
+            list.delegate_mut().mark(current);
+            let visible = list.visible_range().rows();
+            // Whoever has scrolled away looks at something else.
+            let follows = follows && before.is_none_or(|before| visible.contains(&before));
+            if let Some(row) = current.filter(|row| follows && !visible.contains(row)) {
+                list.scroll_to_row(row, cx);
+            }
+            cx.notify();
+        });
+        if !Arc::ptr_eq(&show, &self.show) || steps != self.steps {
+            // What is typed belongs to a place that may hold another step now.
+            if steps.list.len() != self.steps.list.len() {
+                self.typing = None;
+            }
+            (self.show, self.steps) = (show, steps);
+            self.show_list(cx);
+            self.follow_selection(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_list(&mut self, cx: &mut Context<Self>) {
+        let typing = self.typing.as_ref().map(|(row, cell, _)| (*row, *cell));
+        let (show, steps, tempo) = (self.show.clone(), self.steps.clone(), self.tempo(cx));
+        self.list.update(cx, |list, cx| {
+            let before = list.delegate().len();
+            list.delegate_mut().show(&show, steps, tempo, typing);
+            if list.delegate().len() == before {
+                return cx.notify();
+            }
+            // The columns are made again and forget how wide the user made them.
+            let widths =
+                (0..list.delegate().columns_count(cx)).map(|column| list.col_width(column));
+            let widths = widths.collect();
+            list.delegate_mut().keep_widths(widths);
+            list.refresh(cx);
+        });
+    }
+
+    fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.list.focus_handle(cx), cx);
+    }
+
+    fn tempo(&self, cx: &App) -> Tempo {
+        self.session.read(cx).draft(self.id).map(|function| function.tempo).unwrap_or_default()
+    }
+
+    fn take_speeds(&mut self, cx: &mut Context<Self>) {
+        for SpeedSet(part, time) in self.speeds.update(cx, |speeds, cx| speeds.typed(cx)) {
+            let steps = self.dialled.clone();
+            self.change("Change the speed", cx, |all| all.set_time(&steps, part_of(part), time));
+        }
+    }
+
+    fn selected(&self, cx: &App) -> BTreeSet<usize> {
+        self.list.read(cx).selected_rows(cx).into_iter().collect()
+    }
+
+    fn select(&mut self, rows: BTreeSet<usize>, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            let last = rows.last().copied();
+            list.set_selected_rows(rows, cx);
+            if let Some(last) = last.filter(|&last| last < list.delegate().len()) {
+                list.scroll_to_row(last, cx);
+            }
+        });
+    }
+
+    fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.steps.list.len();
+        let selected: BTreeSet<_> =
+            self.selected(cx).into_iter().filter(|&row| row < count).collect();
+        let first = selected.first().copied();
+        if let Some(values) = &self.values {
+            values.update(cx, |values, cx| values.show_step(first, cx));
+        }
+        if selected != self.dialled {
+            // What was typed belongs to the steps that were selected then.
+            self.take_speeds(cx);
+            self.dialled = selected;
+        }
+        let tempo = self.tempo(cx);
+        let times = |part| match self.dialled.is_empty() {
+            true => Time::of([self.steps.time(None, part_of(part))]),
+            false => {
+                let time = |&step| self.steps.time(Some(step), part_of(part));
+                Time::of(self.dialled.iter().map(time))
+            }
+        };
+        self.speeds.update(cx, |speeds, cx| speeds.show(times, tempo, window, cx));
+        cx.notify();
+    }
+
+    fn change(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Steps)) {
+        let Some(old) = self.session.read(cx).draft(self.id) else { return };
+        let Some(mut steps) = Steps::of(old) else { return };
+        change(&mut steps);
+        let mut new = old.clone();
+        steps.put_into(&mut new);
+        if new != *old {
+            let label = format!("{what} of {}", name_of(self.id, old));
+            let command = Command::PutFunction(self.id, new);
+            self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
+        }
+    }
+
+    /// Changes the list and selects these places in it.
+    fn change_list(
+        &mut self,
+        what: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Vec<Step>, &BTreeSet<usize>) -> Option<BTreeSet<usize>>,
+    ) {
+        self.finish_typing(cx);
+        let marked = self.selected(cx);
+        let mut then = None;
+        self.change(what, cx, |steps| then = change(&mut steps.list, &marked));
+        if let Some(then) = then {
+            self.follow(window, cx);
+            self.select(then, cx);
+            self.follow_selection(window, cx);
+        }
+    }
+
+    /// Adds a step of a sequence. It starts with the values of the selected one.
+    fn add_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.selected(cx).first().copied();
+        let copied = first.and_then(|step| self.steps.list.get(step)).map(|step| &step.plays);
+        let plays = copied.cloned().or_else(|| Some(Plays::Values(self.channels(cx)?)));
+        let Some(plays) = plays else { return };
+        let step = self.steps.new_step(plays);
+        self.change_list("Add a step", window, cx, |list, marked| {
+            Some(insert(list, marked, vec![step]))
+        });
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.values.is_some() {
+            return self.add_step(window, cx);
+        }
+        self.finish_typing(cx);
+        let pick = Pick {
+            session: self.session.clone(),
+            title: "Add functions".into(),
+            several: true,
+            fits: |_| true,
+            without: leading_to(&self.show, self.id),
+            extra: None,
+        };
+        let this = cx.weak_entity();
+        pick_functions(pick, window, cx, move |functions, window, cx| {
+            // The editor may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                let step = |id| this.steps.new_step(Plays::Function(id));
+                let steps: Vec<_> = functions.into_iter().map(step).collect();
+                this.change_list("Add steps", window, cx, |list, marked| {
+                    Some(insert(list, marked, steps))
+                });
+            });
+        });
+    }
+
+    /// The values of the hidden scene, which has all channels of a sequence.
+    fn channels(&self, cx: &App) -> Option<qlcrs_core::Values> {
+        let session = self.session.read(cx);
+        let FunctionKind::Sequence(sequence) = &session.draft(self.id)?.kind else { return None };
+        let mut values = session.draft(sequence.scene)?.scene()?.values.clone();
+        values.retain(|_, channels| !channels.is_empty());
+        Some(values)
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        let selected = self.selected(cx);
+        // The list does not show yet what was typed last.
+        let now = self.session.read(cx).draft(self.id).and_then(Steps::of).unwrap_or_default();
+        let steps = selected.iter().filter_map(|&step| now.list.get(step).cloned());
+        let steps: Vec<_> = steps.collect();
+        if !steps.is_empty() {
+            let project = self.session.read(cx).opened;
+            cx.set_global(Copied { project, steps });
+            cx.notify();
+        }
+    }
+
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_list("Remove steps", window, cx, |list, marked| {
+            take(list, marked);
+            Some(BTreeSet::new())
+        });
+    }
+
+    fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy(cx);
+        self.remove(window, cx);
+    }
+
+    /// The copied steps that can be here: functions in a chaser, values in a sequence.
+    fn copied(&self, cx: &App) -> Vec<Step> {
+        let project = self.session.read(cx).opened;
+        let Some(copied) = cx.try_global::<Copied>().filter(|copied| copied.project == project)
+        else {
+            return Vec::new();
+        };
+        let fits = |step: &&Step| match step.plays {
+            Plays::Function(function) => {
+                self.values.is_none() && self.show.functions.contains_key(&function)
+            }
+            Plays::Values(_) => self.values.is_some(),
+        };
+        copied.steps.iter().filter(fits).cloned().collect()
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let copied = self.copied(cx);
+        let steps = match self.channels(cx) {
+            None => Some(copied),
+            Some(channels) => fit(copied, &channels),
+        };
+        let Some(steps) = steps else {
+            let text = "The copied steps have channels that this sequence does not have.";
+            return self.session.update(cx, |session, cx| session.tell(text, cx));
+        };
+        self.change_list("Paste steps", window, cx, |list, marked| {
+            Some(insert(list, marked, steps))
+        });
+    }
+
+    fn shift(&mut self, towards: Towards, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_list("Change the order", window, cx, |list, marked| {
+            shift(list, marked, towards)
+        });
+    }
+
+    fn shuffle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_list("Shuffle steps", window, cx, |list, marked| {
+            shuffle(list, marked, |below| fastrand::usize(..below));
+            Some(marked.clone())
+        });
+    }
+
+    fn begin_typing(
+        &mut self,
+        row: usize,
+        cell: Cell,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.take_typed(cx);
+        self.follow(window, cx);
+        let Some(text) = self.list.read(cx).delegate().text(row, cell) else { return };
+        self.typing = Some((row, cell, text.clone()));
+        self.show_list(cx);
+        self.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Types into the first cell of the selected step that can be changed.
+    fn type_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.selected(cx).first().copied() else { return };
+        let first = self.list.read(cx).delegate().cells_from(row).next();
+        if let Some((row, cell)) = first {
+            self.begin_typing(row, cell, window, cx);
+        }
+    }
+
+    fn type_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((row, cell, _)) = self.typing else { return };
+        let next = {
+            let rows = self.list.read(cx).delegate();
+            match forward {
+                true => rows.cells_from(row).skip_while(|&it| it != (row, cell)).nth(1),
+                false => {
+                    let first = row.saturating_sub(1);
+                    rows.cells_from(first).take_while(|&it| it != (row, cell)).last()
+                }
+            }
+        };
+        match next {
+            Some((row, cell)) => self.begin_typing(row, cell, window, cx),
+            None => {
+                self.take_typed(cx);
+                self.focus_list(window, cx);
+                self.show_list(cx);
+            }
+        }
+    }
+
+    fn cancel_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing = None;
+        self.focus_list(window, cx);
+        self.show_list(cx);
+    }
+
+    fn take_typed(&mut self, cx: &mut Context<Self>) {
+        let Some((row, cell, before)) = self.typing.take() else { return };
+        let typed = self.input.read(cx).value().to_string();
+        cx.notify();
+        if typed == before {
+            return;
+        }
+        match cell {
+            Cell::Note => self.change("Change a note", cx, |steps| {
+                if let Some(step) = steps.list.get_mut(row) {
+                    step.note = typed;
+                }
+            }),
+            Cell::Time(part) => match speeds::read(&typed, self.tempo(cx)) {
+                Some(time) => self.change("Change the speed", cx, |steps| {
+                    steps.set_time(&[row].into(), part, time);
+                }),
+                None => self.session.update(cx, |session, cx| {
+                    session.tell(format!("\u{201c}{typed}\u{201d} is not a time."), cx);
+                }),
+            },
+        }
+    }
+
+    pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        self.take_typed(cx);
+        self.take_speeds(cx);
+        self.name.update(cx, |name, cx| name.finish(cx));
+        if let Some(values) = &self.values {
+            values.update(cx, |values, cx| values.finish_typing(cx));
+        }
+    }
+
+    /// Starts at the first selected step.
+    fn test(&mut self, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        let step = self.selected(cx).first().copied();
+        self.tester.update(cx, |tester, cx| match step {
+            Some(step) => tester.start_at(step, cx),
+            None => tester.start(cx),
+        });
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let runs = self.tester.read(cx).is_running(cx);
+        let designing = !self.session.read(cx).now().live.operating;
+        let can_test = designing && !self.steps.list.is_empty();
+        let can_skip = designing && runs;
+        let selected = self.selected(cx).len();
+        let can_shuffle = selected != 1 && self.steps.list.len() > 1;
+        toolbar(cx)
+            .child(
+                switch("speeds", QlcIcon::Speed, "Speed dial", true, self.shows_speeds, cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_speeds = !this.shows_speeds;
+                        cx.notify();
+                    })),
+            )
+            .child(divider(cx))
+            .child(
+                tool("test", QlcIcon::Play, "Test", can_test && !runs)
+                    .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
+            )
+            .child(tool("stop-test", QlcIcon::Stop, "Stop", runs).on_click(
+                cx.listener(|this, _, _, cx| this.tester.update(cx, |tester, cx| tester.stop(cx))),
+            ))
+            .child(tool("previous-step", QlcIcon::Left, "Previous step", can_skip).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.tester.update(cx, |tester, cx| tester.previous_step(cx));
+                }),
+            ))
+            .child(tool("next-step", QlcIcon::Right, "Next step", can_skip).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tester.update(cx, |tester, cx| tester.next_step(cx));
+                },
+            )))
+            .child(divider(cx))
+            .child(
+                tool("cut-steps", QlcIcon::Cut, "Cut", selected > 0)
+                    .on_click(cx.listener(|this, _, window, cx| this.cut(window, cx))),
+            )
+            .child(
+                tool("copy-steps", QlcIcon::Copy, "Copy", selected > 0)
+                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
+            )
+            .child(
+                tool("paste-steps", QlcIcon::Paste, "Paste", !self.copied(cx).is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
+            )
+            .child(divider(cx))
+            .child(
+                tool("shuffle", QlcIcon::Shuffle, "Shuffle the steps", can_shuffle)
+                    .on_click(cx.listener(|this, _, window, cx| this.shuffle(window, cx))),
+            )
+            .when(selected > 1, |bar| {
+                let text = div().ml_2().text_sm().text_color(colours(cx).ink_muted);
+                bar.child(text.child(format!("{} selected", count(selected, "step"))))
+            })
+    }
+
+    fn side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.selected(cx);
+        let any = !selected.is_empty();
+        let up = any && !selected.contains(&0);
+        let down = any && !selected.contains(&self.steps.list.len().saturating_sub(1));
+        v_flex()
+            .id("step-tools")
+            .overflow_y_scroll()
+            .flex_shrink_0()
+            .p_1()
+            .gap_1()
+            .border_l_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .child(
+                tool("add-steps", QlcIcon::Add, self.adds(), true)
+                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+            )
+            .child(
+                tool("remove-steps", QlcIcon::Remove, "Remove", any)
+                    .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
+            )
+            .child(tool("step-up", QlcIcon::Up, "Move up", up).on_click(
+                cx.listener(|this, _, window, cx| this.shift(Towards::Start, window, cx)),
+            ))
+            .child(
+                tool("step-down", QlcIcon::Down, "Move down", down).on_click(
+                    cx.listener(|this, _, window, cx| this.shift(Towards::End, window, cx)),
+                ),
+            )
+    }
+
+    /// What the button to add something says.
+    fn adds(&self) -> &'static str {
+        if self.values.is_some() { "Add a step" } else { "Add functions" }
+    }
+
+    fn choose(&mut self, title: &str, set: Set, cx: &mut Context<Self>) {
+        self.change(&format!("Change the {}", title.to_lowercase()), cx, |steps| {
+            set.put_into(&mut steps.timing);
+        });
+    }
+
+    fn choices(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = |choice: &Choice| {
+            choice.options.iter().position(|(_, set)| set.is_set(&self.steps.timing))
+        };
+        let (room, small) =
+            (window.viewport_size(), NARROW.map(|side| side.to_pixels(window.rem_size())));
+        let is_narrow = room.width < small.width || room.height < small.height;
+        if self.values.is_none() && !is_narrow {
+            let group = |choice: &'static Choice| {
+                v_flex()
+                    .flex_1()
+                    .gap_2()
+                    .child(div().text_sm().font_semibold().truncate().child(choice.title))
+                    .child(
+                        RadioGroup::vertical(choice.id)
+                            .children(choice.options.iter().map(|(name, _)| {
+                                Radio::new(SharedString::from(format!("{}-{name}", choice.id)))
+                                    .label(*name)
+                            }))
+                            .selected_index(chosen(choice))
+                            .on_change(cx.listener(move |this, index: &usize, _, cx| {
+                                this.choose(choice.title, choice.options[*index].1, cx);
+                            })),
+                    )
+            };
+            let groups: Vec<_> = CHOICES.iter().map(group).collect();
+            return h_flex()
+                .flex_shrink_0()
+                .items_stretch()
+                .p_3()
+                .gap_3()
+                .border_t_1()
+                .border_color(colours(cx).line)
+                .bg(colours(cx).surface)
+                .children(groups)
+                .into_any_element();
+        }
+        // The list needs the room, and for a sequence the faders below it, too.
+        let this = cx.entity();
+        let button = |choice: &'static Choice| {
+            let chosen = chosen(choice);
+            let now = chosen.map_or("", |index| choice.options[index].0);
+            let this = this.clone();
+            Button::new(choice.id)
+                .ghost()
+                .small()
+                .label(format!("{}: {now}", choice.title))
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    choice.options.iter().enumerate().fold(menu, |menu, (index, &(name, set))| {
+                        let this = this.clone();
+                        let item = PopupMenuItem::new(name).checked(chosen == Some(index));
+                        menu.item(item.on_click(move |_, _, cx| {
+                            this.update(cx, |this, cx| this.choose(choice.title, set, cx));
+                        }))
+                    })
+                })
+        };
+        h_flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .border_t_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .children(CHOICES.iter().map(button))
+            .into_any_element()
+    }
+}
+
+impl Render for StepsEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let list = match self.steps.list.is_empty() {
+            true => empty("No steps", None, cx)
+                .size_full()
+                .child(
+                    Button::new("add-first-steps")
+                        .primary()
+                        .label(self.adds())
+                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                )
+                .into_any_element(),
+            false => DataTable::new(&self.list)
+                .bordered(false)
+                .with_size(component::Size::Size(row))
+                .accessibility_label("Steps")
+                .into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .child(toolbar(cx).child(self.name.clone()))
+            .child(self.tools(cx))
+            .when(self.shows_speeds, |all| all.child(self.speeds.clone()))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .key_context(LIST)
+                            .on_action(cx.listener(|this, _: &CutSteps, window, cx| {
+                                this.cut(window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &CopySteps, _, cx| this.copy(cx)))
+                            .on_action(cx.listener(|this, _: &PasteSteps, window, cx| {
+                                this.paste(window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &RemoveSteps, window, cx| {
+                                this.remove(window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &TypeCell, window, cx| {
+                                this.type_cell(window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &NextCell, window, cx| {
+                                this.type_beside(true, window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &PreviousCell, window, cx| {
+                                this.type_beside(false, window, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &CancelCell, window, cx| {
+                                this.cancel_typing(window, cx);
+                            }))
+                            .flex_1()
+                            .min_w_0()
+                            .child(list),
+                    )
+                    .child(self.side(cx)),
+            )
+            .child(self.choices(window, cx))
+    }
+}

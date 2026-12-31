@@ -40,7 +40,7 @@ pub fn function_of(item: &str) -> Option<FunctionId> {
 }
 
 /// As wide without a hint, so that the names stand in one line.
-fn hint_sign(hint: &Hint, colours: &Colours) -> Div {
+pub fn hint_sign(hint: &Hint, colours: &Colours) -> Div {
     let sign = h_flex().w_6().h_4().flex_shrink_0().justify_center();
     match hint {
         Hint::Colours(shown) if !shown.is_empty() => {

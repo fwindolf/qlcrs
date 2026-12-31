@@ -25,7 +25,7 @@ use self::saving::{ask_to_save, may_close, save};
 use crate::console::Console;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
-use crate::functions::{Functions, NewScene};
+use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
 use crate::session::{Losses, Session, Status};
 use crate::shared::parts::{divider, empty, focus_ring, number, tool};
@@ -669,9 +669,10 @@ impl Render for App {
                 this.act(LiveAction::StopAll { fade_out: 0 }, cx);
             }))
             // Also right after a click outside the page, as in QLC+.
-            .on_action(cx.listener(|this, _: &NewScene, window, cx| {
+            .on_action(cx.listener(|this, &NewFunction(new): &NewFunction, window, cx| {
                 if this.page == Page::Functions {
-                    this.functions.update(cx, |functions, cx| functions.new_scene(window, cx));
+                    this.functions
+                        .update(cx, |functions, cx| functions.new_function(new, window, cx));
                 } else {
                     // The console may use the same key.
                     cx.propagate();

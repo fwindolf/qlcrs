@@ -1,0 +1,750 @@
+//! Stories in the editors of collections, chasers, sequences and matrices.
+
+use std::collections::BTreeSet;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, Modifiers, SharedString, TestAppContext, point, px};
+use qlcrs_core::{
+    Blend, Chaser, ChaserStep, Command, FOREVER, FixtureGroup, FixtureId, Function, FunctionId,
+    FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives, PatternRef, RunOrder, Scene, Sequence,
+    Speed, SpeedSource, Timing,
+};
+use qlcrs_ui::session::Session;
+use qlcrs_ui::testing::Screen;
+
+use crate::window::{
+    CTRL, DIMMERS, EFFECT, LOOP, PALETTES, SEQUENCE, apply, click_with, in_window, is_there, row,
+};
+use crate::{Test, tests};
+
+pub fn tests() -> Vec<Test> {
+    tests![
+        collection_add,
+        collection_remove,
+        collection_order,
+        collection_not_itself,
+        collection_test,
+        chaser_add_steps,
+        chaser_remove_steps,
+        chaser_move_steps,
+        chaser_cut_copy_paste,
+        chaser_shuffle,
+        chaser_step_note but "there is no cue list yet",
+        chaser_common_times,
+        chaser_times_per_step,
+        chaser_times_of_functions,
+        chaser_type_times,
+        chaser_hold_duration,
+        chaser_several_steps_times,
+        chaser_endless_step,
+        chaser_speed_dial,
+        chaser_run_order,
+        chaser_direction,
+        chaser_test_from_step,
+        chaser_test_step_through,
+        sequence_create,
+        sequence_step_values,
+        sequence_new_step_copies,
+        sequence_channels,
+        matrix_group,
+        matrix_pattern but "only plain colour and the scripts of the project",
+        matrix_colours,
+        matrix_reset_colour,
+        matrix_pattern_options,
+        matrix_blend_mode,
+        matrix_control_mode,
+        matrix_run_order,
+        matrix_speed,
+        matrix_to_sequence,
+        matrix_test,
+    ]
+}
+
+/// The function that the tests here edit.
+const EDITED: FunctionId = FunctionId(900);
+const SECOND: Speed = Speed { fade_in: 0, fade_out: 0, duration: 1000 };
+
+fn open_editor(
+    screen: &Screen,
+    prepare: Vec<Command>,
+    kind: FunctionKind,
+    cx: &mut TestAppContext,
+) {
+    let function = Function {
+        name: "Edited".into(),
+        folder: String::new(),
+        hidden: false,
+        speed: SECOND,
+        tempo: Default::default(),
+        blend: Default::default(),
+        kind,
+    };
+    let edit = Command::PutFunction(EDITED, function);
+    apply(screen, prepare.into_iter().chain([edit]).collect(), cx);
+    wait_for(screen, |_| true, cx);
+    screen.click(row(EDITED), cx);
+}
+
+fn wait_for(screen: &Screen, wanted: impl Fn(&Function) -> bool, cx: &mut TestAppContext) {
+    screen.wait(cx, |session| session.now().show.functions.get(&EDITED).is_some_and(&wanted));
+}
+
+fn key(text: impl Into<String>) -> SharedString {
+    text.into().into()
+}
+
+/// Opens one of the lists of a field and takes the entry that is so many further down.
+fn choose(screen: &Screen, field: &str, down: usize, cx: &mut TestAppContext) {
+    screen.click(key(field), cx);
+    screen.press(&vec!["down"; down], cx);
+    screen.press(&["enter"], cx);
+}
+
+fn in_collection(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let kind = FunctionKind::Collection(vec![PALETTES, LOOP, EFFECT]);
+        open_editor(screen, Vec::new(), kind, cx);
+        story(screen, cx);
+    });
+}
+
+fn wait_for_members(screen: &Screen, members: &[FunctionId], cx: &mut TestAppContext) {
+    let wanted = FunctionKind::Collection(members.to_vec());
+    wait_for(screen, |function| function.kind == wanted, cx);
+}
+
+fn collection_remove() {
+    in_collection("story-collection-remove", |screen, cx| {
+        screen.click(("member", LOOP.0 as usize), cx);
+        screen.click("remove-members", cx);
+        wait_for_members(screen, &[PALETTES, EFFECT], cx);
+    });
+}
+
+fn collection_order() {
+    in_collection("story-collection-order", |screen, cx| {
+        screen.click(("member", EFFECT.0 as usize), cx);
+        screen.click("member-up", cx);
+        wait_for_members(screen, &[PALETTES, EFFECT, LOOP], cx);
+        screen.click(("member", PALETTES.0 as usize), cx);
+        screen.click("member-down", cx);
+        wait_for_members(screen, &[EFFECT, PALETTES, LOOP], cx);
+    });
+}
+
+fn name_of(screen: &Screen, id: FunctionId, cx: &mut TestAppContext) -> String {
+    let session = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    session.functions[&id].name.clone()
+}
+
+/// Chooses the function that the search finds.
+fn pick(screen: &Screen, search: &str, cx: &mut TestAppContext) {
+    screen.write(search, cx);
+    screen.press(&["down", "enter"], cx);
+}
+
+fn collection_add() {
+    in_collection("story-collection-add", |screen, cx| {
+        screen.click("add-members", cx);
+        let name = name_of(screen, SEQUENCE, cx);
+        pick(screen, &name, cx);
+        wait_for_members(screen, &[PALETTES, LOOP, EFFECT, SEQUENCE], cx);
+    });
+}
+
+fn collection_not_itself() {
+    in_collection("story-collection-itself", |screen, cx| {
+        screen.click("add-members", cx);
+        pick(screen, "Edited", cx);
+        assert!(is_there(screen, "take", cx), "there is nothing to choose");
+        screen.press(&["escape"], cx);
+        screen.settle(cx);
+        wait_for_members(screen, &[PALETTES, LOOP, EFFECT], cx);
+    });
+}
+
+fn collection_test() {
+    in_collection("story-collection-test", |screen, cx| {
+        let all = |session: &Session| [PALETTES, LOOP, EFFECT].map(|id| session.is_active(id));
+        screen.click("test", cx);
+        screen.wait(cx, |session| all(session) == [true; 3]);
+        screen.click("test", cx);
+        screen.wait(cx, |session| all(session) == [false; 3]);
+    });
+}
+
+/// Opens a chaser where each step has its own times, which are a second without fades.
+fn in_chaser(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let step = |function| ChaserStep { function, speed: SECOND, note: String::new() };
+        let steps = [PALETTES, LOOP, EFFECT].map(step).to_vec();
+        let own = SpeedSource::Step;
+        let timing = Timing { fade_in: own, fade_out: own, duration: own, ..Timing::default() };
+        open_editor(screen, Vec::new(), FunctionKind::Chaser(Chaser { steps, timing }), cx);
+        story(screen, cx);
+    });
+}
+
+fn chaser_of(function: &Function) -> &Chaser {
+    match &function.kind {
+        FunctionKind::Chaser(chaser) => chaser,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn wait_for_steps(screen: &Screen, steps: &[FunctionId], cx: &mut TestAppContext) {
+    let is =
+        |chaser: &Chaser| chaser.steps.iter().map(|step| step.function).eq(steps.iter().copied());
+    wait_for(screen, |function| is(chaser_of(function)), cx);
+}
+
+fn wait_for_speeds(screen: &Screen, wanted: impl Fn(&[Speed]) -> bool, cx: &mut TestAppContext) {
+    let speeds = |function: &Function| -> Vec<Speed> {
+        chaser_of(function).steps.iter().map(|step| step.speed).collect()
+    };
+    wait_for(screen, |function| wanted(&speeds(function)), cx);
+}
+
+fn step(place: usize) -> (&'static str, usize) {
+    ("step", place)
+}
+
+/// Double-clicks a cell of the list and types into it.
+fn type_cell(screen: &Screen, column: &str, row: usize, text: &str, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.double_click(key(format!("{column}-{row}")), cx);
+    })
+    .unwrap();
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
+}
+
+fn also_click(screen: &Screen, place: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(step(place), CTRL, cx);
+    })
+    .unwrap();
+}
+
+fn chaser_add_steps() {
+    in_chaser("story-chaser-add", |screen, cx| {
+        screen.click(step(0), cx);
+        screen.click("add-steps", cx);
+        let name = name_of(screen, SEQUENCE, cx);
+        pick(screen, &name, cx);
+        wait_for_steps(screen, &[PALETTES, SEQUENCE, LOOP, EFFECT], cx);
+    });
+}
+
+fn chaser_remove_steps() {
+    in_chaser("story-chaser-remove", |screen, cx| {
+        screen.click(step(1), cx);
+        screen.click("remove-steps", cx);
+        wait_for_steps(screen, &[PALETTES, EFFECT], cx);
+        let stays = |session: &Session| session.now().show.functions.contains_key(&LOOP);
+        assert!(screen.session.read_with(cx, |session, _| stays(session)));
+    });
+}
+
+fn chaser_move_steps() {
+    in_chaser("story-chaser-move", |screen, cx| {
+        screen.click(step(1), cx);
+        also_click(screen, 2, cx);
+        screen.click("step-up", cx);
+        wait_for_steps(screen, &[LOOP, EFFECT, PALETTES], cx);
+        screen.click("step-down", cx);
+        wait_for_steps(screen, &[PALETTES, LOOP, EFFECT], cx);
+    });
+}
+
+fn chaser_cut_copy_paste() {
+    in_chaser("story-chaser-paste", |screen, cx| {
+        screen.click(step(0), cx);
+        screen.click("cut-steps", cx);
+        wait_for_steps(screen, &[LOOP, EFFECT], cx);
+        // Nothing is selected, so it comes last.
+        screen.click("paste-steps", cx);
+        wait_for_steps(screen, &[LOOP, EFFECT, PALETTES], cx);
+        screen.click(step(1), cx);
+        screen.click("copy-steps", cx);
+        screen.click(step(0), cx);
+        screen.click("paste-steps", cx);
+        wait_for_steps(screen, &[LOOP, EFFECT, EFFECT, PALETTES], cx);
+    });
+}
+
+fn chaser_shuffle() {
+    in_chaser("story-chaser-shuffle", |screen, cx| {
+        let steps = |function: &Function| -> Vec<_> {
+            chaser_of(function).steps.iter().map(|step| step.function).collect()
+        };
+        screen.click(step(0), cx);
+        also_click(screen, 1, cx);
+        // Two steps change places every other time.
+        for _ in 0..64 {
+            screen.click("shuffle", cx);
+            screen.settle(cx);
+            let now = screen
+                .session
+                .read_with(cx, |session, _| steps(&session.now().show.functions[&EDITED]));
+            assert_eq!(now[2], EFFECT, "it is not selected");
+            if now == [LOOP, PALETTES, EFFECT] {
+                return;
+            }
+        }
+        panic!("the order stays");
+    });
+}
+
+fn chaser_step_note() {
+    in_chaser("story-chaser-note", |screen, cx| {
+        type_cell(screen, "Notes", 1, "curtain", cx);
+        wait_for(screen, |function| chaser_of(function).steps[1].note == "curtain", cx);
+    });
+}
+
+fn chaser_common_times() {
+    in_chaser("story-chaser-common", |screen, cx| {
+        for choice in ["fade-in-speed", "fade-out-speed", "step-duration"] {
+            screen.click(key(format!("{choice}-Common")), cx);
+        }
+        type_cell(screen, "Fade In", 0, "200ms", cx);
+        type_cell(screen, "Fade Out", 1, "300ms", cx);
+        type_cell(screen, "Hold", 2, "2s", cx);
+        let wanted = Speed { fade_in: 200, fade_out: 300, duration: 2200 };
+        wait_for(screen, |function| function.speed == wanted, cx);
+    });
+}
+
+fn chaser_times_per_step() {
+    in_chaser("story-chaser-per-step", |screen, cx| {
+        type_cell(screen, "Fade Out", 0, "300ms", cx);
+        type_cell(screen, "Duration", 2, "5s", cx);
+        let wanted =
+            [Speed { fade_out: 300, ..SECOND }, SECOND, Speed { duration: 5000, ..SECOND }];
+        wait_for_speeds(screen, |speeds| speeds == wanted, cx);
+    });
+}
+
+fn chaser_times_of_functions() {
+    in_chaser("story-chaser-default", |screen, cx| {
+        screen.click("fade-in-speed-Default", cx);
+        screen.click("fade-out-speed-Default", cx);
+        wait_for(
+            screen,
+            |function| {
+                let timing = chaser_of(function).timing;
+                [timing.fade_in, timing.fade_out] == [SpeedSource::Function; 2]
+            },
+            cx,
+        );
+    });
+}
+
+fn chaser_type_times() {
+    in_chaser("story-chaser-type", |screen, cx| {
+        type_cell(screen, "Duration", 0, "1m12s.80", cx);
+        type_cell(screen, "Duration", 1, "2.5", cx);
+        let is = |speeds: &[Speed]| speeds[0].duration == 72_800 && speeds[1].duration == 2500;
+        wait_for_speeds(screen, is, cx);
+    });
+}
+
+fn chaser_hold_duration() {
+    in_chaser("story-chaser-hold", |screen, cx| {
+        type_cell(screen, "Fade In", 0, "500", cx);
+        wait_for_speeds(screen, |speeds| speeds[0].duration == 1500, cx);
+        type_cell(screen, "Hold", 0, "2s", cx);
+        wait_for_speeds(screen, |speeds| speeds[0].duration == 2500, cx);
+        type_cell(screen, "Duration", 0, "3s", cx);
+        let wanted = Speed { fade_in: 500, fade_out: 0, duration: 3000 };
+        wait_for_speeds(screen, |speeds| speeds[0] == wanted, cx);
+    });
+}
+
+/// Types into a field of the speed dials.
+fn dial(screen: &Screen, field: usize, text: &str, cx: &mut TestAppContext) {
+    screen.click(("speed", field), cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
+}
+
+fn chaser_several_steps_times() {
+    in_chaser("story-chaser-several", |screen, cx| {
+        screen.click(step(0), cx);
+        also_click(screen, 2, cx);
+        screen.click("speeds", cx);
+        dial(screen, 0, "250ms", cx);
+        let is = |speeds: &[Speed]| speeds.iter().map(|speed| speed.fade_in).eq([250, 0, 250]);
+        wait_for_speeds(screen, is, cx);
+    });
+}
+
+fn chaser_endless_step() {
+    in_chaser("story-chaser-endless", |screen, cx| {
+        screen.click(step(1), cx);
+        screen.click("speeds", cx);
+        screen.click(("endless", 2_usize), cx);
+        let is = |speeds: &[Speed]| {
+            speeds.iter().map(|speed| speed.duration == FOREVER).eq([false, true, false])
+        };
+        wait_for_speeds(screen, is, cx);
+    });
+}
+
+fn chaser_speed_dial() {
+    in_chaser("story-chaser-dial", |screen, cx| {
+        screen.click(step(1), cx);
+        screen.click("speeds", cx);
+        dial(screen, 1, "4s", cx);
+        wait_for_speeds(screen, |speeds| speeds[1].fade_out == 4000, cx);
+        screen.click("tap", cx);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        screen.click("tap", cx);
+        // A slow computer takes longer between the taps.
+        let is = |speeds: &[Speed]| speeds[1].duration >= 400 && speeds[1].duration != 1000;
+        wait_for_speeds(screen, is, cx);
+    });
+}
+
+fn wait_for_current(screen: &Screen, step: Option<u32>, cx: &mut TestAppContext) {
+    screen.wait(cx, |session| session.now().live.steps.get(&EDITED).copied() == step);
+}
+
+/// Makes every step stay until somebody goes on.
+fn stay(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("speeds", cx);
+    for place in 0..3 {
+        screen.click(step(place), cx);
+        screen.click(("endless", 2_usize), cx);
+        let is = |speeds: &[Speed]| speeds[place].duration == FOREVER;
+        wait_for_speeds(screen, is, cx);
+    }
+}
+
+fn chaser_test_from_step() {
+    in_chaser("story-chaser-test", |screen, cx| {
+        stay(screen, cx);
+        screen.click(step(1), cx);
+        screen.click("test", cx);
+        wait_for_current(screen, Some(1), cx);
+        assert!(screen.session.read_with(cx, |session, _| session.is_active(LOOP)));
+        screen.click("stop-test", cx);
+        wait_for_current(screen, None, cx);
+    });
+}
+
+fn chaser_test_step_through() {
+    in_chaser("story-chaser-through", |screen, cx| {
+        stay(screen, cx);
+        screen.click("test", cx);
+        wait_for_current(screen, Some(2), cx);
+        for (button, current) in [("previous-step", 1), ("previous-step", 0), ("next-step", 1)] {
+            screen.click(button, cx);
+            wait_for_current(screen, Some(current), cx);
+        }
+    });
+}
+
+fn chaser_run_order() {
+    in_chaser("story-chaser-order", |screen, cx| {
+        let orders = [
+            ("Single Shot", RunOrder::Once),
+            ("Ping Pong", RunOrder::PingPong),
+            ("Random", RunOrder::Random),
+            ("Loop", RunOrder::Loop),
+        ];
+        for (name, order) in orders {
+            screen.click(key(format!("run-order-{name}")), cx);
+            wait_for(screen, |function| chaser_of(function).timing.order == order, cx);
+        }
+    });
+}
+
+fn chaser_direction() {
+    in_chaser("story-chaser-direction", |screen, cx| {
+        for (name, backward) in [("Backward", true), ("Forward", false)] {
+            screen.click(key(format!("direction-{name}")), cx);
+            wait_for(screen, |function| chaser_of(function).timing.backward == backward, cx);
+        }
+    });
+}
+
+/// The hidden scene of the sequence in the tests.
+const HIDDEN: FunctionId = FunctionId(899);
+
+fn in_sequence(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let values = [(DIMMERS, [(0, 10), (1, 20)].into())].into();
+        let hidden = Function {
+            name: String::new(),
+            folder: String::new(),
+            hidden: true,
+            speed: Speed::default(),
+            tempo: Default::default(),
+            blend: Default::default(),
+            kind: FunctionKind::Scene(Scene { values, ..Scene::default() }),
+        };
+        let sequence = Sequence { scene: HIDDEN, steps: Vec::new(), timing: Timing::default() };
+        let prepare = vec![Command::PutFunction(HIDDEN, hidden)];
+        open_editor(screen, prepare, FunctionKind::Sequence(sequence), cx);
+        screen.click("add-steps", cx);
+        screen.click("add-steps", cx);
+        wait_for_values(screen, &[&[(0, 10), (1, 20)], &[(0, 10), (1, 20)]], cx);
+        story(screen, cx);
+    });
+}
+
+fn wait_for_values(screen: &Screen, wanted: &[&[(u16, u8)]], cx: &mut TestAppContext) {
+    let is = |function: &Function| match &function.kind {
+        FunctionKind::Sequence(sequence) => {
+            sequence.steps.len() == wanted.len()
+                && sequence.steps.iter().zip(wanted).all(|(step, wanted)| {
+                    step.values.values().flatten().map(|(a, b)| (*a, *b)).eq(wanted.iter().copied())
+                })
+        }
+        _ => false,
+    };
+    wait_for(screen, is, cx);
+}
+
+fn sequence_create() {
+    in_window("story-sequence-create", |screen, cx| {
+        let sequences = |session: &Session| -> BTreeSet<FunctionId> {
+            let functions = session.now().show.functions.iter();
+            let is = |function: &Function| matches!(function.kind, FunctionKind::Sequence(_));
+            functions.filter(|(_, function)| is(function)).map(|(&id, _)| id).collect()
+        };
+        let before = screen.session.read_with(cx, |session, _| sequences(session));
+        screen.click("new-sequence", cx);
+        screen.wait(cx, |session| sequences(session).len() > before.len());
+        let scene = screen.session.read_with(cx, |session, _| {
+            let functions = &session.now().show.functions;
+            let new = *sequences(session).difference(&before).next().unwrap();
+            let scene = functions[&new].children()[0];
+            assert!(functions[&scene].hidden && functions[&scene].scene().is_some());
+            scene
+        });
+        assert!(!is_there(screen, row(scene), cx));
+        assert!(is_there(screen, "add-first-fixtures", cx));
+    });
+}
+
+fn sequence_new_step_copies() {
+    in_sequence("story-sequence-copies", |screen, cx| {
+        set_value(screen, 0, "99", cx);
+        screen.click("add-steps", cx);
+        let (old, new): (&[_], &[_]) = (&[(0, 10), (1, 20)], &[(0, 99), (1, 20)]);
+        wait_for_values(screen, &[old, new, new], cx);
+    });
+}
+
+fn set_value(screen: &Screen, channel: u16, text: &str, cx: &mut TestAppContext) {
+    let field = format!("value-{}-{channel}", DIMMERS.0);
+    click_with(screen, field, Modifiers::none(), cx);
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
+}
+
+fn sequence_step_values() {
+    in_sequence("story-sequence-values", |screen, cx| {
+        screen.click(step(0), cx);
+        set_value(screen, 1, "77", cx);
+        wait_for_values(screen, &[&[(0, 10), (1, 77)], &[(0, 10), (1, 20)]], cx);
+        // It is on stage as long as nothing else is edited.
+        screen.wait(cx, |session| session.is_previewing());
+        screen.click(step(1), cx);
+        set_value(screen, 1, "5", cx);
+        wait_for_values(screen, &[&[(0, 10), (1, 77)], &[(0, 10), (1, 5)]], cx);
+    });
+}
+
+fn sequence_channels() {
+    in_sequence("story-sequence-channels", |screen, cx| {
+        click_with(screen, format!("tick-{}-2", DIMMERS.0), Modifiers::none(), cx);
+        let both: &[_] = &[(0, 10), (1, 20), (2, 0)];
+        wait_for_values(screen, &[both, both], cx);
+    });
+}
+
+const GROUP: GroupId = GroupId(90);
+const OTHER_GROUP: GroupId = GroupId(91);
+const GREY: u32 = 0x80_8080;
+/// Draws a column of the first colour.
+const COLUMN: &str = r#"({
+    apiVersion: 2, name: "Column", acceptColors: 2, wide: 1,
+    properties: ["name:wide|type:list|display:Width|values:One,Two|write:setWide|read:getWide"],
+    setWide: function (wide) { this.wide = wide === "Two" ? 2 : 1; },
+    getWide: function () { return this.wide === 2 ? "Two" : "One"; },
+    rgbMapStepCount: function (width, height) { return width; },
+    rgbMap: function (width, height, rgb, step) {
+        var line = [];
+        for (var x = 0; x < width; x++) { line[x] = x === step ? rgb : 0; }
+        return [line];
+    },
+})"#;
+
+fn in_matrix(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let head =
+            |head: u16| GroupHead { x: head.into(), y: 0, fixture: FixtureId(DIMMERS.0), head };
+        let group = FixtureGroup {
+            name: "Row".into(),
+            width: 3,
+            height: 1,
+            heads: (0..3).map(head).collect(),
+        };
+        let matrix = Matrix {
+            group: Some(GROUP),
+            pattern: PatternRef::Script("Column".into()),
+            properties: Default::default(),
+            colours: vec![Some(GREY), Some(0)],
+            drives: MatrixDrives::Dimmer,
+            order: RunOrder::Loop,
+            backward: false,
+        };
+        let prepare = vec![
+            Command::PutScript("Column".into(), COLUMN.into()),
+            Command::PutGroup(GROUP, group.clone()),
+            Command::PutGroup(OTHER_GROUP, FixtureGroup { name: "Same row".into(), ..group }),
+        ];
+        open_editor(screen, prepare, FunctionKind::Matrix(matrix), cx);
+        cx.run_until_parked();
+        story(screen, cx);
+    });
+}
+
+fn wait_for_matrix(screen: &Screen, wanted: impl Fn(&Matrix) -> bool, cx: &mut TestAppContext) {
+    let is = |function: &Function| match &function.kind {
+        FunctionKind::Matrix(matrix) => wanted(matrix),
+        _ => false,
+    };
+    wait_for(screen, is, cx);
+}
+
+fn matrix_group() {
+    in_matrix("story-matrix-group", |screen, cx| {
+        choose(screen, "fixture-group", 1, cx);
+        wait_for_matrix(screen, |matrix| matrix.group == Some(OTHER_GROUP), cx);
+    });
+}
+
+fn matrix_pattern() {
+    in_matrix("story-matrix-pattern", |screen, cx| {
+        screen.click("pattern", cx);
+        screen.press(&["up", "enter"], cx);
+        wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
+    });
+}
+
+fn matrix_colours() {
+    in_matrix("story-matrix-colours", |screen, cx| {
+        for place in 0..3_usize {
+            assert_eq!(is_there(screen, ("color", place), cx), place < 2, "colour {place}");
+        }
+        screen.click(("color", 0_usize), cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            // The colours can't be found by an id. The first one is below the first tab.
+            let tab =
+                window.within(("color", 0_usize)).find(gpui_kit::ElementId::Integer(0)).bounds();
+            let first = tab.bottom_left() + point(px(8.0), px(27.0));
+            window.drag(first, first, cx);
+        })
+        .unwrap();
+        let is = |matrix: &Matrix| ![None, Some(GREY)].contains(&matrix.colours[0]);
+        wait_for_matrix(screen, is, cx);
+    });
+}
+
+fn matrix_reset_colour() {
+    in_matrix("story-matrix-reset", |screen, cx| {
+        screen.click("reset-color-2", cx);
+        wait_for_matrix(screen, |matrix| matrix.colours == [Some(GREY), None], cx);
+    });
+}
+
+fn matrix_pattern_options() {
+    in_matrix("story-matrix-options", |screen, cx| {
+        choose(screen, "Width", 1, cx);
+        wait_for_matrix(
+            screen,
+            |matrix| matrix.properties.get("wide").is_some_and(|wide| wide == "Two"),
+            cx,
+        );
+    });
+}
+
+fn matrix_blend_mode() {
+    in_matrix("story-matrix-blend", |screen, cx| {
+        for blend in [Blend::Mask, Blend::Add, Blend::Subtract] {
+            choose(screen, "Blend mode", 1, cx);
+            wait_for(screen, |function| function.blend == blend, cx);
+        }
+    });
+}
+
+fn matrix_control_mode() {
+    in_matrix("story-matrix-control", |screen, cx| {
+        choose(screen, "Control mode", 1, cx);
+        wait_for_matrix(screen, |matrix| matrix.drives == MatrixDrives::Shutter, cx);
+    });
+}
+
+fn matrix_run_order() {
+    in_matrix("story-matrix-order", |screen, cx| {
+        for (name, order) in [("Single Shot", RunOrder::Once), ("Ping Pong", RunOrder::PingPong)] {
+            screen.click(key(name), cx);
+            wait_for_matrix(screen, |matrix| matrix.order == order, cx);
+        }
+        screen.click("Backward", cx);
+        wait_for_matrix(screen, |matrix| matrix.backward, cx);
+    });
+}
+
+fn matrix_speed() {
+    in_matrix("story-matrix-speed", |screen, cx| {
+        screen.click("speeds", cx);
+        dial(screen, 0, "100ms", cx);
+        dial(screen, 1, "200ms", cx);
+        dial(screen, 2, "300ms", cx);
+        let wanted = Speed { fade_in: 100, fade_out: 200, duration: 400 };
+        wait_for(screen, |function| function.speed == wanted, cx);
+    });
+}
+
+fn matrix_to_sequence() {
+    in_matrix("story-matrix-sequence", |screen, cx| {
+        // The pattern would fade to it and be dark in the end.
+        screen.click("reset-color-2", cx);
+        screen.click("save-as-sequence", cx);
+        screen.wait(cx, |session| {
+            let functions = session.now().show.functions.values();
+            let mut saved = functions.filter(|function| function.name == "Edited Sequence");
+            saved.next().is_some_and(|function| match &function.kind {
+                FunctionKind::Sequence(sequence) => {
+                    let lit = |place: usize| {
+                        let values = &sequence.steps[place].values[&DIMMERS];
+                        values.values().map(|&value| value > 0).collect::<Vec<_>>()
+                    };
+                    sequence.steps.len() == 3
+                        && lit(0) == [true, false, false]
+                        && lit(2) == [false, false, true]
+                }
+                _ => false,
+            })
+        });
+    });
+}
+
+fn matrix_test() {
+    in_matrix("story-matrix-test", |screen, cx| {
+        for runs in [true, false] {
+            screen.click("test", cx);
+            screen.wait(cx, |session| session.is_active(EDITED) == runs);
+        }
+    });
+}

@@ -4,8 +4,9 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Function, FunctionId, FunctionKind, LiveAction, Show};
+use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
 
+use crate::functions::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::function_tree::{kind_of, name_of};
@@ -17,16 +18,7 @@ pub struct Player {
     session: Entity<Session>,
     function: FunctionId,
     pub name: Entity<NameField>,
-    test: Test,
-}
-
-/// Whether the function was started here, so that it ends with this editor.
-#[derive(Clone, Copy, PartialEq)]
-enum Test {
-    No,
-    /// The engine has not started it yet.
-    Asked,
-    Runs,
+    tester: Entity<Tester>,
 }
 
 impl Player {
@@ -36,34 +28,15 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let show = &session.read(cx).now().show;
         let kind =
             show.functions.get(&id).map_or("Function", |function| kind_of(&function.kind).name);
         let label = format!("{kind} name");
         let name =
             cx.new(|cx| NameField::new(session.clone(), Named::Function(id), label, window, cx));
-        cx.on_release(|this, cx| {
-            if this.test != Test::No {
-                this.session.update(cx, |session, cx| {
-                    session.act(LiveAction::Stop(this.function), cx);
-                });
-            }
-        })
-        .detach();
-        Self { session, function: id, name, test: Test::No }
-    }
-
-    /// Once the test has ended or a show has begun, somebody else decides about the function.
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        let session = self.session.read(cx);
-        self.test = match (self.test, session.is_active(self.function)) {
-            _ if session.now().live.operating => Test::No,
-            (Test::Asked | Test::Runs, true) => Test::Runs,
-            (Test::Asked, false) => Test::Asked,
-            _ => Test::No,
-        };
-        cx.notify();
+        let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
+        Self { session, function: id, name, tester }
     }
 
     fn row(&self, index: usize, line: Line, cx: &App) -> impl IntoElement + use<> {
@@ -167,16 +140,10 @@ impl Render for Player {
                 toolbar(cx)
                     .child(self.name.clone())
                     .child(tool("test", QlcIcon::Play, "Test", !runs).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.test = Test::Asked;
-                            this.act(LiveAction::Start(id), cx);
-                        },
+                        |this, _, _, cx| this.tester.update(cx, |tester, cx| tester.start(cx)),
                     )))
                     .child(tool("stop-test", QlcIcon::Stop, "Stop", runs).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.test = Test::No;
-                            this.act(LiveAction::Stop(id), cx);
-                        },
+                        |this, _, _, cx| this.tester.update(cx, |tester, cx| tester.stop(cx)),
                     ))),
             )
             .child(
@@ -189,11 +156,5 @@ impl Render for Player {
                     .child(heading),
             )
             .child(v_flex().id("parts").flex_1().min_h_0().overflow_y_scroll().children(parts))
-    }
-}
-
-impl Player {
-    fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
-        self.session.update(cx, |session, cx| session.act(action, cx));
     }
 }
