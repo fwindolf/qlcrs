@@ -4,15 +4,17 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::ClockRun;
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
 use crate::pad::Pad;
 use crate::playback::{Playback, RunEvent};
 use crate::profile::Handling;
 use crate::{
-    Button, ButtonAction, ClickAndGo, Colour, Console, Control, CueAction, CueList, DialAction,
-    FOREVER, FixtureId, Frame, FunctionId, Level, LiveAction, PadAction, PadState, Show, SideFader,
-    Signal, Slider, SliderDrives, SpeedDial, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Button, ButtonAction, ClickAndGo, Clock, ClockAction, ClockKind, ClockState, Colour, Console,
+    Control, CueAction, CueList, DialAction, FOREVER, FixtureId, Frame, FunctionId, Level,
+    LiveAction, PadAction, PadState, Show, SideFader, Signal, Slider, SliderDrives, SpeedDial,
+    Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 /// Uses the console, with the mouse, a key or a controller. Like a [`LiveAction`], it is not an
@@ -38,6 +40,8 @@ pub enum DeskAction {
     Cue(WidgetId, CueAction),
     /// Uses an XY pad.
     Pad(WidgetId, PadAction),
+    /// Uses a clock.
+    Clock(WidgetId, ClockAction),
     /// A button or fader of a controller was used.
     Input {
         universe: u16,
@@ -76,6 +80,7 @@ pub enum WidgetState {
     },
     CueList(CueState),
     XyPad(PadState),
+    Clock(ClockState),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,9 +161,14 @@ pub(crate) struct Layout {
     blinking: Vec<WidgetId>,
     all_cue_lists: Vec<WidgetId>,
     pads: Vec<WidgetId>,
+    clocks: Vec<WidgetId>,
 }
 
 impl Layout {
+    pub fn has_clocks(&self) -> bool {
+        !self.clocks.is_empty()
+    }
+
     pub fn new(show: &Show) -> Self {
         let mut layout = Self { console: show.console.clone(), ..Self::default() };
         let profiles = show.universes.iter().filter_map(|(&id, universe)| {
@@ -191,6 +201,9 @@ impl Layout {
             }
             if let WidgetKind::CueList(_) = widget.kind {
                 layout.all_cue_lists.push(id);
+            }
+            if let WidgetKind::Clock(_) = widget.kind {
+                layout.clocks.push(id);
             }
             if let WidgetKind::XyPad(_) = widget.kind {
                 layout.pads.push(id);
@@ -251,7 +264,9 @@ pub(crate) struct Desk {
     dials: BTreeMap<WidgetId, Dial>,
     #[serde(default)]
     pads: BTreeMap<WidgetId, Pad>,
-    /// What the controls for the buttons of cue lists sent last, see [`Self::cue_input`].
+    #[serde(default)]
+    clocks: BTreeMap<WidgetId, ClockRun>,
+    /// What the controls for the buttons of cue lists and clocks sent last, see [`Self::is_press`].
     #[serde(default)]
     pressed: BTreeMap<WidgetId, [u8; 4]>,
     /// The encoders and relative controls that were used.
@@ -302,6 +317,7 @@ impl Desk {
             | DeskAction::Dial(id, _)
             | DeskAction::Cue(id, _)
             | DeskAction::Pad(id, _)
+            | DeskAction::Clock(id, _)
                 if !self.is_usable(console, id) => {}
             DeskAction::Press(id) => self.press(console, playback, id),
             DeskAction::Move(id, value) => self.slide(console, playback, id, value),
@@ -317,6 +333,7 @@ impl Desk {
             DeskAction::LetGo(id) => self.let_go(playback, id),
             DeskAction::Dial(id, action) => self.dial(console, playback, id, action),
             DeskAction::Cue(id, action) => self.cue(console, playback, id, action),
+            DeskAction::Clock(id, action) => self.use_clock(console, playback, id, action),
             DeskAction::Pad(id, action) => {
                 self.use_pad(console, id, |own, pad| own.act(id, pad, playback, action));
             }
@@ -330,6 +347,13 @@ impl Desk {
         let before = (now - i64::from(elapsed_ms)).div_euclid(TURN_INTERVAL);
         for _ in before..now.div_euclid(TURN_INTERVAL) {
             self.keep_turning(layout, playback);
+        }
+        for &id in &layout.clocks {
+            if let (Some(clock), Some(run)) = (clock(console, id), self.clocks.get_mut(&id)) {
+                run.tick(clock, playback, elapsed_ms, playback.is_operating());
+                let state = run.state(clock);
+                self.set(id, WidgetState::Clock(state));
+            }
         }
         for id in self.moved.clone() {
             if self.value(id) > 0 {
@@ -459,6 +483,7 @@ impl Desk {
         self.followed.retain(|id, _| is_same(id));
         self.dials.retain(|id, _| is_same(id));
         self.pads.retain(|id, _| is_same(id));
+        self.clocks.retain(|id, _| is_same(id));
         self.pressed.retain(|id, _| is_same(id));
         self.turns.retain(|id, _| is_same(id));
         self.lights.retain(|(id, _), _| is_same(id));
@@ -516,6 +541,13 @@ impl Desk {
                         own.applied = false;
                     }
                     own.state()
+                }
+                WidgetKind::Clock(new) => {
+                    let run = self.clocks.entry(id).or_insert_with(|| ClockRun::new(new));
+                    if let Some(old) = clock(old, id) {
+                        run.change(old, new, playback);
+                    }
+                    WidgetState::Clock(run.state(new))
                 }
                 WidgetKind::XyPad(pad) => {
                     let own = self.pads.entry(id).or_insert_with(|| Pad::new(pad));
@@ -674,6 +706,13 @@ impl Desk {
                 dial.doublings = doublings;
                 self.apply_dial(console, playback, id);
             }
+            if let WidgetState::Clock(saved) = *state
+                && let (Some(clock), Some(run)) = (clock(console, id), self.clocks.get_mut(&id))
+            {
+                run.take_over(saved);
+                let state = run.state(clock);
+                self.set(id, WidgetState::Clock(state));
+            }
             if let WidgetState::XyPad(saved) = *state {
                 self.use_pad(console, id, |own, pad| own.take_over(id, pad, playback, saved));
             }
@@ -783,6 +822,17 @@ impl Desk {
                 });
                 let own = [light(0, &dial.fader, &raw(place)), light(1, &dial.tap, &raw(tapped))];
                 own.into_iter().chain(presets).collect()
+            }
+            (WidgetKind::Clock(clock), WidgetState::Clock(state)) => {
+                let (plays, is_reset) = match clock.kind {
+                    ClockKind::TimeOfDay => (state.enabled, false),
+                    ClockKind::Stopwatch => (state.running, state.seconds == 0),
+                    ClockKind::Countdown(from) => (state.running, state.seconds == from),
+                };
+                vec![
+                    light(0, &clock.play, &on_off(plays)),
+                    light(1, &clock.reset, &on_off(is_reset)),
+                ]
             }
             (WidgetKind::XyPad(pad), WidgetState::XyPad(state)) => {
                 let place = |at: f64| {
@@ -1340,7 +1390,6 @@ impl Desk {
         is_used: &dyn Fn(&Trigger) -> bool,
         value: u8,
     ) {
-        const NOISE: u8 = 3;
         let Some(number) = cue_buttons(list).iter().position(|(trigger, _)| is_used(trigger))
         else {
             if list.side_fader != SideFader::None {
@@ -1350,13 +1399,34 @@ impl Desk {
             }
             return;
         };
+        if self.is_press(id, number, value) {
+            self.cue(console, playback, id, cue_buttons(list)[number].1);
+        }
+    }
+
+    /// Whether a fader or button that is used as one of the buttons of a widget is pressed now. It
+    /// has to go back to 0 before it counts again.
+    fn is_press(&mut self, id: WidgetId, number: usize, value: u8) -> bool {
+        const NOISE: u8 = 3;
         let last = &mut self.pressed.entry(id).or_default()[number];
         let is_press = *last == 0 && value > 0;
         if value > NOISE || is_press || *last > NOISE && value == 0 {
             *last = value;
         }
-        if is_press {
-            self.cue(console, playback, id, cue_buttons(list)[number].1);
+        is_press
+    }
+
+    fn use_clock(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        id: WidgetId,
+        action: ClockAction,
+    ) {
+        if let (Some(clock), Some(run)) = (clock(console, id), self.clocks.get_mut(&id)) {
+            run.act(clock, playback, action);
+            let state = run.state(clock);
+            self.set(id, WidgetState::Clock(state));
         }
     }
 
@@ -1456,6 +1526,9 @@ impl Desk {
                     [&dial.fader, &dial.tap, &dial.double, &dial.halve, &dial.reset, &dial.apply];
                 let presets = dial.presets.iter().map(|preset| &preset.trigger);
                 own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
+            }
+            WidgetKind::Clock(clock) => {
+                [&clock.play, &clock.reset].into_iter().any(is_used) && self.is_usable(console, id)
             }
             WidgetKind::XyPad(pad) => {
                 let own =
@@ -1598,6 +1671,13 @@ impl Desk {
             WidgetKind::CueList(list) => {
                 self.cue_input(console, playback, id, list, &is_used, value);
             }
+            WidgetKind::Clock(clock) => {
+                for (number, (trigger, action)) in clock_buttons(clock).into_iter().enumerate() {
+                    if is_used(trigger) && self.is_press(id, number, value) {
+                        self.use_clock(console, playback, id, action);
+                    }
+                }
+            }
             WidgetKind::XyPad(pad) => {
                 let is_fader = self
                     .use_pad(console, id, |own, pad| own.input(id, pad, playback, &is_used, value));
@@ -1707,6 +1787,13 @@ impl Desk {
                         self.cue(console, playback, id, action);
                     }
                 }
+                WidgetKind::Clock(clock) => {
+                    let mut buttons = clock_buttons(clock).into_iter();
+                    if let Some((_, action)) = buttons.find(|(trigger, _)| down && is_used(trigger))
+                    {
+                        self.use_clock(console, playback, id, action);
+                    }
+                }
                 WidgetKind::XyPad(pad) => {
                     for (number, preset) in pad.presets.iter().enumerate() {
                         if down && is_used(&preset.trigger) {
@@ -1766,6 +1853,17 @@ fn speed_dial(widget: &Widget) -> Option<&SpeedDial> {
         WidgetKind::SpeedDial(dial) => Some(dial),
         _ => None,
     }
+}
+
+fn clock(console: &Console, id: WidgetId) -> Option<&Clock> {
+    match &console.get(&id)?.kind {
+        WidgetKind::Clock(clock) => Some(clock),
+        _ => None,
+    }
+}
+
+fn clock_buttons(clock: &Clock) -> [(&Trigger, ClockAction); 2] {
+    [(&clock.play, ClockAction::Toggle), (&clock.reset, ClockAction::Reset)]
 }
 
 fn cue_list(console: &Console, id: WidgetId) -> Option<&CueList> {

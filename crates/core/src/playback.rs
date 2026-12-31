@@ -10,10 +10,10 @@ use crate::matrix::{Canvas, NoScripts, Part};
 use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::{
-    Beats, Blend, ChannelGroup, Colour, Drives, Efx, Fixture, FixtureId, Function, FunctionId,
-    FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels, PresetAction,
-    Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId,
-    WidgetKind, gradient,
+    Beats, Blend, ChannelGroup, Colour, DayTime, Drives, Efx, Fixture, FixtureId, Function,
+    FunctionId, FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels,
+    PresetAction, Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget,
+    WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -798,6 +798,7 @@ pub struct Playback {
     grand_master: u8,
     blackout: bool,
     operating: bool,
+    time: Option<DayTime>,
     /// The speeds that were set by hand, until somebody edits them.
     speeds: BTreeMap<FunctionId, LiveSpeed>,
     /// How long it plays already.
@@ -873,6 +874,7 @@ impl Default for Playback {
             grand_master: 255,
             blackout: false,
             operating: false,
+            time: None,
             speeds: BTreeMap::new(),
             now_ms: 0,
             offset_ms: 0,
@@ -1150,6 +1152,24 @@ impl Playback {
     pub fn restore_cues(&mut self, saved: &DeskState) {
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.go_on(&layout.console, playback, saved));
+    }
+
+    /// Tells the local time, for clocks. They stand still without it.
+    pub fn set_time(&mut self, time: DayTime) {
+        self.time = Some(time);
+    }
+
+    /// Whether something in the show depends on [`Self::set_time`].
+    pub fn needs_time(&self) -> bool {
+        self.plan.layout.has_clocks()
+    }
+
+    pub(crate) fn time(&self) -> Option<DayTime> {
+        self.time
+    }
+
+    pub(crate) fn is_operating(&self) -> bool {
+        self.operating
     }
 
     pub fn desk(&self) -> &DeskState {

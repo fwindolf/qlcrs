@@ -1,4 +1,4 @@
-use qlcrs_core::{DeskAction, WidgetId};
+use qlcrs_core::{DayTime, DeskAction, WidgetId};
 use qlcrs_qlc::{Library, read_project};
 
 use super::*;
@@ -50,7 +50,8 @@ fn a_show_that_runs_by_itself_is_written_twice_a_minute() {
 
 #[test]
 fn a_controller_that_changes_nothing_writes_nothing_more() {
-    let written = an_hour(|_, playback| {
+    let written = an_hour(|tick, playback| {
+        playback.set_time(DayTime { seconds: tick / 50, weekday: 0 });
         playback.operate(DeskAction::Input { universe: 0, channel: 7, value: 1 });
         true
     });

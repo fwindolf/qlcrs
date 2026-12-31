@@ -255,6 +255,9 @@
    <Clock Caption="" ID="11" Type="Clock">
     <WindowState Visible="True" X="0" Y="440" Width="100" Height="30"/>
    </Clock>
+   <AudioTriggers Caption="" ID="20" BarsNumber="5">
+    <WindowState Visible="True" X="0" Y="480" Width="100" Height="30"/>
+   </AudioTriggers>
   </Frame>
   <Properties>
    <Size Width="1920" Height="1080"/>

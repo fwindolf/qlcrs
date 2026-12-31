@@ -126,7 +126,7 @@ controllers. The DMX values and the lights that controllers get have to be the s
 prints the fewest steps that still make a difference, for single projects.
 
 Frames, buttons, sliders, speed dials, cue lists, XY pads and labels are compared. The reference program deletes other
-widgets, because QLCrs does not have them yet, and starts no function with the show. Buttons that
+widgets, because QLCrs does not have them yet or, for clocks, because QLC+ counts real seconds there, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
 because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
 fader are not compared either, because QLC+ sends them from timers. Neither are the lights of a cue
@@ -170,11 +170,23 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | After a scene preset is turned off, the area of an XY pad is shown, but its faders ignore it. | They keep to it. |
 | A preset for the end of an XY pad gives the light of the fader one step more than the mouse there. | The light is the same. |
 | A scene preset does not follow an XY pad that has moved its heads before. | It always does. |
+| A clock skips a planned function if it misses its second, and stops planning when two have the same time. | It starts all of them, up to ten seconds late. |
 | A control that latches presses and releases with its two light values. If the lower one is not 0, that is two presses. | It is always one press and one release. |
 | An encoder that repeats its value gets stuck near it, and ignores where the mouse has moved its slider. QLC+ 5 corrects this. | Like in QLC+ 5. |
 | Opening the page of a frame that is open already rounds where the sliders with relative controls are. | Nothing happens. |
 | The page buttons of a frame that is off keep the light of the page before. | They show the page. |
 | After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
+
+Clocks also do what QLC+ 5 adds: planned functions can have days, an end and repeats, a countdown can start functions,
+and a control turns the plan on or off. These parts are different there:
+
+| QLC+ 5.4.0 | QLCrs |
+| --- | --- |
+| A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
+| A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
+| A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
+
+QLC+ 4 drops these additions when it saves a show.
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 

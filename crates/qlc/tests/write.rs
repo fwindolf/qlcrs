@@ -470,6 +470,73 @@ fn xy_pads_survive_an_edit() {
 }
 
 #[test]
+fn clocks_survive_an_edit() {
+    let clock = |version: &str, clock: &str| {
+        let function = r#"<Function ID="7" Type="Scene" Name="Look"/>"#;
+        format!(
+            "<Workspace><Creator><Version>{version}</Version></Creator><Engine>{function}</Engine>\
+             <VirtualConsole><Frame Caption=\"\">{clock}</Frame></VirtualConsole></Workspace>"
+        )
+    };
+    let read = |text: &str| {
+        let import = read_project(text, &Library::default()).unwrap();
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        import
+    };
+    let kind = |import: &Import| match &import.show.console[&WidgetId(1)].kind {
+        WidgetKind::Clock(clock) => clock.clone(),
+        other => panic!("{other:?}"),
+    };
+    let input = r#"<PlayPause><Key>P</Key><Input Universe="0" Channel="5"/></PlayPause><Reset/>"#;
+    let plan = r#"<Schedule Function="7" Time="18:05:09"/>"#;
+    let plan_5 =
+        r#"<Schedule Function="7" StartTime="18:05:09" StopTime="19:00:00" WeekFlags="129"/>"#;
+    let time = (18 * 60 + 5) * 60 + 9;
+    for (version, attributes, inside, expected, enabled) in [
+        ("4.14.3", r#"Type="Clock""#, plan, ClockKind::TimeOfDay, true),
+        ("4.14.3", r#"Type="Stopwatch""#, input, ClockKind::Stopwatch, false),
+        (
+            "4.14.3",
+            r#"Type="Countdown" Hours="30" Minutes="1" Seconds="2""#,
+            input,
+            ClockKind::Countdown(30 * 3600 + 62),
+            false,
+        ),
+        ("5.4.0", r#"Type="Clock" Enable="False""#, plan_5, ClockKind::TimeOfDay, false),
+        ("5.4.0", r#"Type="Countdown" Time="01:00:02""#, plan_5, ClockKind::Countdown(3602), true),
+    ] {
+        let text = clock(
+            version,
+            &format!("<Clock Caption=\"\" ID=\"1\" {attributes}>{PLACE}{inside}</Clock>"),
+        );
+        let mut import = read(&text);
+        let mut own = kind(&import);
+        assert_eq!((own.kind, own.enabled), (expected, enabled));
+        if let Some(entry) = own.entries.first() {
+            assert_eq!(entry.start, time);
+            assert_eq!(entry.stop.is_some(), version == "5.4.0");
+            assert_eq!((entry.days[0], entry.repeats), (version == "5.4.0", version == "5.4.0"));
+        } else {
+            assert_eq!(own.play.key.as_deref(), Some("P"));
+            assert_eq!(own.play.control.unwrap().channel, 5);
+        }
+        own.enabled ^= true;
+        own.entries.push(ClockEntry {
+            function: FunctionId(7),
+            start: 61,
+            stop: Some(3600),
+            days: [false, true, false, false, false, false, true],
+            repeats: false,
+        });
+        import.show.console.get_mut(&WidgetId(1)).unwrap().kind = WidgetKind::Clock(own.clone());
+        for original in [&import.original, &Original::default()] {
+            let written = original.write(&import.show);
+            assert_eq!(kind(&read(&written)), own, "{written}");
+        }
+    }
+}
+
+#[test]
 fn xy_pads_of_qlc_5_keep_limits_between_whole_ones() {
     let file = format!(
         "<Workspace><Creator><Version>5.4.0</Version></Creator><VirtualConsole><Frame>{PLACE}\

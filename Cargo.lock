@@ -6167,6 +6167,7 @@ name = "qlcrs-engine"
 version = "0.1.0"
 dependencies = [
  "interprocess",
+ "jiff 1.1.1",
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-device",

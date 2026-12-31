@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::DAY;
 use crate::{CommandError, FixtureId, FunctionId, Show};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -59,6 +60,7 @@ pub enum WidgetKind {
     SpeedDial(SpeedDial),
     CueList(CueList),
     XyPad(XyPad),
+    Clock(Clock),
     /// Only shows its caption.
     Label,
 }
@@ -267,6 +269,39 @@ pub struct Level {
     /// The slider follows the channels until it is moved.
     pub follows: Option<Trigger>,
     pub colour: ClickAndGo,
+}
+
+/// Shows the time, and can start functions at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clock {
+    pub kind: ClockKind,
+    /// The functions start at their times. A countdown starts all of them at its end.
+    pub enabled: bool,
+    pub entries: Vec<ClockEntry>,
+    /// Starts and pauses it, see [`ClockAction::Toggle`](crate::ClockAction::Toggle).
+    pub play: Trigger,
+    pub reset: Trigger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClockKind {
+    TimeOfDay,
+    Stopwatch,
+    /// From this many seconds.
+    Countdown(u32),
+}
+
+/// A function that a clock starts. The times are seconds since midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockEntry {
+    pub function: FunctionId,
+    pub start: u32,
+    /// Until then, the function also starts late, for example when the show is opened.
+    pub stop: Option<u32>,
+    /// From Monday on. None of them means every day.
+    pub days: [bool; 7],
+    /// Starts again when it ends, until `stop` or midnight.
+    pub repeats: bool,
 }
 
 /// Sets the speeds of functions, by hand or by tapping the beat.
@@ -547,6 +582,7 @@ impl Widget {
                 let presets = presets.iter_mut().map(|preset| &mut preset.trigger);
                 [fader, tap, double, halve, reset, apply].into_iter().chain(presets).collect()
             }
+            WidgetKind::Clock(clock) => vec![&mut clock.play, &mut clock.reset],
             WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
                 vec![play, stop, next, previous, fader]
             }
@@ -616,15 +652,23 @@ impl Widget {
             WidgetKind::XyPad(pad) => &pad.presets[..],
             _ => &[],
         };
+        let clock = match &self.kind {
+            WidgetKind::Clock(clock) => &clock.entries[..],
+            _ => &[],
+        };
+        let clock = clock.iter().map(|entry| entry.function);
         let dial = dial.iter().map(|entry| entry.function);
         let presets = presets.iter().filter_map(|preset| preset.action.function());
-        self.function().into_iter().chain(dial).chain(presets)
+        self.function().into_iter().chain(dial).chain(presets).chain(clock)
     }
 
     /// Leaves the widget without the function, as QLC+ does when the function is deleted.
     pub(crate) fn remove_function(&mut self, id: FunctionId) {
         if let WidgetKind::SpeedDial(dial) = &mut self.kind {
             dial.functions.retain(|entry| entry.function != id);
+        }
+        if let WidgetKind::Clock(clock) = &mut self.kind {
+            clock.entries.retain(|entry| entry.function != id);
         }
         if let WidgetKind::XyPad(pad) = &mut self.kind {
             for preset in &mut pad.presets {
@@ -727,6 +771,13 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
         && !(level.low..=level.high).contains(&level.value)
     {
         return Err(CommandError::SliderOutOfRange(id));
+    }
+    if let WidgetKind::Clock(clock) = &widget.kind {
+        let is_time =
+            |entry: &ClockEntry| entry.start < DAY && entry.stop.is_none_or(|at| at < DAY);
+        if !clock.entries.iter().all(is_time) {
+            return Err(CommandError::NotATime(id));
+        }
     }
     if let WidgetKind::XyPad(pad) = &widget.kind {
         check_pad(show, id, pad)?;

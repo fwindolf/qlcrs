@@ -4,6 +4,7 @@
 
 mod beat;
 mod channels_group;
+mod clock;
 mod command;
 mod console;
 mod cue;
@@ -28,12 +29,14 @@ mod timeline;
 
 pub use beat::{BeatSource, Beats, Bpm};
 pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
+pub use clock::{ClockAction, ClockState, DayTime};
 pub use command::{Command, CommandError};
 pub use console::{
-    Area, Button, ButtonAction, ClickAndGo, Console, Control, CueList, DialFunction, DialPart,
-    DialPreset, Feedback, Frame, Level, PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange,
-    Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
-    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Button, ButtonAction, ClickAndGo, Clock, ClockEntry, ClockKind, Console, Control,
+    CueList, DialFunction, DialPart, DialPreset, Feedback, Frame, Level, PadAxis, PadHead,
+    PadLights, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader,
+    Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad,
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};

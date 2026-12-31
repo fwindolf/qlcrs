@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    Area, Blend, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Control, CueList,
-    DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
-    FunctionKind, Level, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons,
-    PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial,
-    SpeedSource, Style, Tempo, Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Blend, Button, ButtonAction, Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry,
+    ClockKind, Control, CueList, DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId,
+    Frame, Function, FunctionId, FunctionKind, Level, PadAxis, PadHead, PadPoint, PadPreset,
+    PadRange, Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
@@ -67,6 +68,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
             "CueList" => WidgetKind::CueList(self.read_cue_list(node)),
             "XYPad" => WidgetKind::XyPad(self.read_xy_pad(node)),
+            "Clock" => WidgetKind::Clock(self.read_clock(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -232,6 +234,45 @@ impl<F: FnMut(String)> Reader<'_, F> {
             apply: trigger("Apply", 5),
             resets_factor: is_true(node, "ResetFactorOnDialChange"),
             parts: parts.collect(),
+        }
+    }
+
+    fn read_clock(&mut self, node: Node) -> Clock {
+        let part = |name| node.attribute(name).map_or(0, number);
+        let kind = match node.attribute("Type") {
+            Some("Stopwatch") => ClockKind::Stopwatch,
+            Some("Countdown") => {
+                let time = node.attribute("Time").and_then(read_time);
+                ClockKind::Countdown(time.unwrap_or_else(|| {
+                    let minutes = part("Hours").saturating_mul(60).saturating_add(part("Minutes"));
+                    minutes.saturating_mul(60).saturating_add(part("Seconds"))
+                }))
+            }
+            _ => ClockKind::TimeOfDay,
+        };
+        let mut entries = Vec::new();
+        for entry in elements(node).filter(|node| node.tag_name().name() == "Schedule") {
+            let function = entry.attribute("Function").and_then(|id| self.function(node, id));
+            let Some(function) = function else { continue };
+            let time = |name| entry.attribute(name).and_then(read_time);
+            let flags = entry.attribute("WeekFlags").map_or(0, number);
+            entries.push(ClockEntry {
+                function,
+                start: time("Time").or(time("StartTime")).unwrap_or(0),
+                // Like in QLC+, midnight is no end.
+                stop: time("StopTime").filter(|stop| *stop > 0),
+                days: std::array::from_fn(|day| flags & 1 << day != 0),
+                repeats: flags & REPEATS != 0,
+            });
+        }
+        // Only the clocks of QLC+ 5 start functions at the end of a countdown.
+        let can_start = self.is_qlc5 || kind == ClockKind::TimeOfDay;
+        Clock {
+            kind,
+            enabled: node.attribute("Enable").map_or(can_start, |enabled| enabled != "False"),
+            entries,
+            play: child(node, "PlayPause").map(read_trigger).unwrap_or_default(),
+            reset: child(node, "Reset").map(read_trigger).unwrap_or_default(),
         }
     }
 
@@ -494,6 +535,9 @@ impl<F: FnMut(String)> Reader<'_, F> {
 pub(crate) const DIAL_FACTORS: [u32; 11] =
     [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
 
+/// Among the days of a planned function of a clock.
+pub(crate) const REPEATS: u32 = 0x80;
+
 pub(crate) const DIAL_PARTS: [(u32, DialPart); 9] = [
     (1, DialPart::PlusMinus),
     (1 << 1, DialPart::Dial),
@@ -593,6 +637,14 @@ fn read_style(node: Node) -> Style {
         picture: set("BackgroundImage", "None").map(Into::into),
         font: set("Font", "Default").map(Into::into),
     }
+}
+
+/// Seconds since midnight, from `HH:mm:ss`.
+fn read_time(text: &str) -> Option<u32> {
+    let mut parts = text.trim().split(':').map(|part| part.parse::<u32>().ok());
+    let (hours, minutes, seconds) = (parts.next()??, parts.next()??, parts.next()??);
+    let is_time = hours < 24 && minutes < 60 && seconds < 60 && parts.next().is_none();
+    is_time.then_some((hours * 60 + minutes) * 60 + seconds)
 }
 
 /// The `<Input>` and `<Key>` in a widget or in one of its parts.

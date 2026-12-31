@@ -54,7 +54,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
             Some(DeskAction::Input { universe, channel, value })
         };
         match &widget.kind {
-            WidgetKind::Label => {}
+            WidgetKind::Label | WidgetKind::Clock(_) => {}
             WidgetKind::Frame(Frame { pages: Some(pages), .. }) if random.below(4) > 0 => {
                 add(0, DeskAction::Turn(id, random.below(pages.pages.len()) as u16));
             }
@@ -237,7 +237,8 @@ fn cannot_fade(show: &Show, list: &CueList) -> bool {
 fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
     let function = widget.function();
     match &widget.kind {
-        WidgetKind::Label => false,
+        // The reference would wait for real seconds.
+        WidgetKind::Label | WidgetKind::Clock(_) => false,
         WidgetKind::SpeedDial(dial) => {
             // QLC+ 4 differs in effects and matrices with fades, see `differs_on_purpose`.
             let fades = |entry: &DialFunction| entry.fade_in.is_some() || entry.fade_out.is_some();
@@ -601,6 +602,7 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
         WidgetKind::Frame(_)
         | WidgetKind::SpeedDial(_)
         | WidgetKind::XyPad(_)
+        | WidgetKind::Clock(_)
         | WidgetKind::Label => None,
     }
 }
@@ -633,6 +635,7 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
             triggers.extend([&pad.width, &pad.height]);
             triggers.extend(pad.presets.iter().map(|preset| &preset.trigger));
         }
+        WidgetKind::Clock(clock) => triggers.extend([&clock.play, &clock.reset]),
         WidgetKind::Button(_) | WidgetKind::Label => {}
     }
     triggers

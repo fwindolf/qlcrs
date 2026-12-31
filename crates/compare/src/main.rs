@@ -304,6 +304,7 @@ fn edit(show: &mut Show, with_all: bool) {
                 dial.functions.reverse();
                 dial.presets.reverse();
             }
+            WidgetKind::Clock(clock) => clock.enabled ^= true,
             WidgetKind::XyPad(pad) => {
                 pad.inverted ^= true;
                 pad.heads.iter_mut().for_each(|head| head.x.reverse ^= true);

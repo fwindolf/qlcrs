@@ -66,6 +66,7 @@ icons! {
     Blind = "blind",
     CueList = "cuelist",
     XyPad = "xypad",
+    Clock = "clock",
     Flash = "flash",
 }
 

@@ -30,6 +30,13 @@ struct Peer {
 }
 
 impl Peer {
+    /// What it knows, without the clock in the show, which goes on meanwhile.
+    fn now(&self) -> Snapshot {
+        let mut now = self.mirror.now.clone();
+        now.desk.retain(|_, state| !matches!(state, WidgetState::Clock(_)));
+        now
+    }
+
     fn join(socket: &str, name: &str) -> Self {
         Self::join_with(socket, name, Right::ALL.into())
     }
@@ -292,7 +299,7 @@ fn all_clients_see_the_same_show() {
     let number = bot.mirror.now.number;
     anna.wait(|_, mirror| (mirror.now.number == number).then_some(()));
     assert!(!anna.mirror.now.show.functions.contains_key(&first));
-    assert_eq!(anna.mirror.now, bot.mirror.now);
+    assert_eq!(anna.now(), bot.now());
     let Ok(Answer::Revisions(edits)) = anna.ask(Request::Revisions) else { panic!() };
     let [edit] = &edits[..] else { panic!("{edits:?}") };
     assert_eq!((&*edit.label, &*edit.author), ("Edit", "Bot"));
@@ -305,7 +312,7 @@ fn all_clients_see_the_same_show() {
     assert_eq!(anna.ask(Request::Undo), Err("There is nothing to undo.".into()));
 
     // Somebody who joins later knows the same.
-    assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+    assert_eq!(Peer::join(&socket, "Late").now(), anna.now());
 }
 
 #[test]
@@ -387,7 +394,7 @@ fn tells_what_an_edit_would_change() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
     anna.settle();
-    let before = anna.mirror.now.clone();
+    let before = anna.now();
     let fixture = *before.show.fixtures.keys().next().unwrap();
     let remove = anna.proposal(vec![Command::RemoveFixture(fixture)]);
     let Ok(Answer::Checked(parts)) = anna.ask(Request::Check(remove)) else { panic!() };
@@ -396,7 +403,7 @@ fn tells_what_an_edit_would_change() {
     let unknown = anna.proposal(vec![Command::RemoveFunction(FunctionId(9999))]);
     let error = anna.ask(Request::Check(unknown)).unwrap_err();
     assert_eq!(error, "function 9999 does not exist");
-    assert_eq!(anna.mirror.now, before);
+    assert_eq!(anna.now(), before);
 }
 
 #[test]
@@ -629,10 +636,10 @@ fn a_failed_edit_changes_nothing_for_anybody() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
     anna.settle();
-    let before = anna.mirror.now.clone();
+    let before = anna.now();
     assert_eq!(anna.remove(9999), Err("function 9999 does not exist".into()));
     assert!(anna.ask(Request::Open("does-not-exist.qxw".into())).is_err());
-    assert_eq!(anna.mirror.now, before);
+    assert_eq!(anna.now(), before);
 }
 
 #[test]
@@ -738,7 +745,7 @@ fn a_controller_operates_the_console() {
     anna.wait(shows(ButtonState::Off, "5 shows 1 2"));
     anna.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
     anna.wait(shows(ButtonState::Elsewhere, "5 shows 5 6"));
-    assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+    assert_eq!(Peer::join(&socket, "Late").now(), anna.now());
 
     // A label has no state, for those who saw the button too.
     let mut label = anna.mirror.now.show.console[&id].clone();

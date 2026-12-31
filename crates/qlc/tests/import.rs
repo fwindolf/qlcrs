@@ -191,7 +191,7 @@ fn reports_everything_it_leaves_out() {
         unsupported("Function/Video", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
-        unsupported("VirtualConsole/Clock", 1),
+        unsupported("VirtualConsole/AudioTriggers", 1),
         unsupported("VirtualConsole/GrandMaster/Input", 1),
     ];
     assert_eq!(import.skipped, expected);
@@ -286,7 +286,7 @@ fn reads_frames_with_pages() {
     let show = read_project(SHOW, &library()).unwrap().show;
     // The outer frame has no ID, so it gets a new one.
     let console = WidgetId(0);
-    assert_eq!((show.console[&console].parent, show.console.len()), (None, 10));
+    assert_eq!((show.console[&console].parent, show.console.len()), (None, 11));
     let songs = &show.console[&WidgetId(2)];
     assert_eq!((songs.parent, songs.caption.as_str()), (Some(console), "Songs"));
     assert_eq!(songs.area, Area { x: 10, y: 20, width: 400, height: 300 });

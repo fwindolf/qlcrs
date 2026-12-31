@@ -17,14 +17,16 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use qlcrs_api::{
     AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, IdKind,
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, DeskAction, DeskLight, FunctionKind, History, InputProtocol, LiveAction,
-    LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo, UNIVERSE_SIZE, UndoError,
-    Values,
+    Command, CommandError, DayTime, DeskAction, DeskLight, FunctionKind, History, InputProtocol,
+    LiveAction, LiveState, Part, Plan, Playback, Revision, Role, Show, SoundInfo, UNIVERSE_SIZE,
+    UndoError, Values,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_qlc::Original;
@@ -82,6 +84,8 @@ pub struct Engine {
     is_in_use: bool,
     /// Told until the show is edited or saved.
     recovery: Recovery,
+    /// Looked up once, because that can read files.
+    zone: TimeZone,
     keeper: Option<Keeper>,
     /// Counts the changes of the show.
     number: u64,
@@ -195,6 +199,10 @@ impl Engine {
             is_saving: false,
             is_in_use: false,
             recovery: Recovery::default(),
+            zone: TimeZone::try_system().unwrap_or_else(|error| {
+                eprintln!("clocks show UTC, because the time zone is unknown: {error}");
+                TimeZone::UTC
+            }),
             keeper: None,
             number: 0,
             changes: Changes::default(),
@@ -672,6 +680,16 @@ impl Engine {
 
     /// Advances the show and sends the result to the devices. Never waits for a device.
     pub fn tick(&mut self, elapsed: Duration) {
+        if self.playback.needs_time() {
+            let now = self.zone.to_datetime(Timestamp::now());
+            let time = now.time();
+            self.playback.set_time(DayTime {
+                seconds: (i32::from(time.hour()) * 3600
+                    + i32::from(time.minute()) * 60
+                    + i32::from(time.second())) as u32,
+                weekday: now.weekday().to_monday_zero_offset() as u8,
+            });
+        }
         let frames = self.playback.tick(elapsed);
         let outputs = self.lines.iter().filter(|(_, line)| line.role == Role::Output);
         for (&line, LineSettings { universe, patch, .. }) in outputs {

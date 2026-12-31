@@ -2,15 +2,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Colour, Control, CueList, Frame, Level, PadAxis,
-    PadRange, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider, SliderDrives,
-    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Button, ButtonAction, ClickAndGo, Clock, ClockKind, Colour, Control, CueList, Frame,
+    Level, PadAxis, PadRange, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped,
+    Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
 use super::merge::merge;
 use super::{Writer, relocate};
-use crate::console::{DIAL_FACTORS, DIAL_PARTS};
+use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS};
 
 const NONE: u32 = u32::MAX;
 /// QLC+ has the numbers below for the other controls of speed dials and XY pads.
@@ -230,6 +230,7 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
         (WidgetKind::CueList(before), WidgetKind::CueList(after)) if before != after => {
             &["Key", "Next"]
         }
+        (WidgetKind::Clock(before), WidgetKind::Clock(after)) if before != after => &["Schedule"],
         (WidgetKind::XyPad(before), WidgetKind::XyPad(after)) if before != after => {
             &["Position", "Window", "Fixture", "Preset"]
         }
@@ -248,6 +249,7 @@ impl Writer<'_> {
             WidgetKind::SpeedDial(_) => "SpeedDial",
             WidgetKind::CueList(_) => "CueList",
             WidgetKind::XyPad(_) => "XYPad",
+            WidgetKind::Clock(_) => "Clock",
             WidgetKind::Label => "Label",
         };
         let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
@@ -282,6 +284,9 @@ impl Writer<'_> {
             WidgetKind::SpeedDial(dial) => {
                 element.children.extend([area(widget.area), style(&widget.style, "None")]);
                 self.speed_dial(&mut element, widget, dial);
+            }
+            WidgetKind::Clock(clock) => {
+                self.clock(&mut element, widget, clock);
             }
             WidgetKind::XyPad(pad) => {
                 element.set("InvertedAppearance", u8::from(pad.inverted));
@@ -499,6 +504,55 @@ impl Writer<'_> {
                 own.field("Key", key);
             }
             element.children.push(own);
+        }
+    }
+
+    fn clock(&self, element: &mut Element, widget: &Widget, clock: &Clock) {
+        let time = |time: u32| format!("{:02}:{:02}:{:02}", time / 3600, time / 60 % 60, time % 60);
+        // QLC+ 4 ignores what it does not know.
+        let can_start = self.is_qlc5() || clock.kind == ClockKind::TimeOfDay;
+        if self.is_qlc5() || clock.enabled != can_start {
+            element.set("Enable", if clock.enabled { "True" } else { "False" });
+        }
+        element.set(
+            "Type",
+            match clock.kind {
+                ClockKind::TimeOfDay => "Clock",
+                ClockKind::Stopwatch => "Stopwatch",
+                ClockKind::Countdown(_) => "Countdown",
+            },
+        );
+        if let ClockKind::Countdown(from) = clock.kind {
+            // QLC+ 5 only knows times of a day there, and reads the others as well without it.
+            if self.is_qlc5() && from < 24 * 3600 {
+                element.set("Time", time(from));
+            } else {
+                element.set("Hours", from / 3600);
+                element.set("Minutes", from / 60 % 60);
+                element.set("Seconds", from % 60);
+            }
+        }
+        element.children.extend([area(widget.area), style(&widget.style, "None")]);
+        for entry in &clock.entries {
+            let schedule =
+                Element::new("Schedule").with("Function", self.ids.function(entry.function));
+            let start = if self.is_qlc5() { "StartTime" } else { "Time" };
+            let mut schedule = schedule.with(start, time(entry.start));
+            if let Some(stop) = entry.stop {
+                schedule.set("StopTime", time(stop));
+            }
+            let days = entry.days.iter().enumerate();
+            let days = days.fold(0, |flags, (day, is_on)| flags | u32::from(*is_on) << day);
+            let flags = days | if entry.repeats { REPEATS } else { 0 };
+            if flags != 0 {
+                schedule.set("WeekFlags", flags);
+            }
+            element.children.push(schedule);
+        }
+        for (name, source) in [("PlayPause", &clock.play), ("Reset", &clock.reset)] {
+            if clock.kind != ClockKind::TimeOfDay || *source != Trigger::default() {
+                element.children.push(trigger(name, widget, source));
+            }
         }
     }
 

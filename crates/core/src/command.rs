@@ -123,6 +123,8 @@ pub enum CommandError {
     NoPads,
     /// The lower limit is above the upper one, or the value is not between them.
     SliderOutOfRange(WidgetId),
+    /// A clock has a time that no day has.
+    NotATime(WidgetId),
     /// A place on an XY pad has to be from 0 to 256, and a limit of a head from 0 to 1.
     PadOutOfRange(WidgetId),
     UnknownPage {
@@ -184,6 +186,7 @@ impl fmt::Display for CommandError {
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
             Self::NoPads => write!(f, "no button has a pad with these lights"),
+            Self::NotATime(id) => write!(f, "clock {} has a time after midnight", id.0),
             Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {
                 write!(f, "the value of slider {} is not between its limits", id.0)

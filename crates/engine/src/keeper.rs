@@ -14,7 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qlcrs_api::{own_folder, write_whole};
 use qlcrs_core::{
-    DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback, Show,
+    ClockKind, DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback,
+    Show, WidgetKind, WidgetState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -149,14 +150,14 @@ impl Memory {
         }
         self.since = Duration::ZERO;
         let (step, step_bytes) = self.journal.as_mut().and_then(|it| it.step(show)).unzip();
-        let content = self.next_content(playback);
+        let content = self.next_content(playback, show);
         let bytes = step_bytes.unwrap_or(0) + content.as_ref().map_or(0, Vec::len);
         self.pause = PAUSE.max(Duration::from_millis(bytes as u64 * 1_000 / BYTES_PER_SECOND));
         Batch { steps: step.into_iter().collect(), content }
     }
 
     /// The next content of the state file, if there is something new.
-    fn next_content(&mut self, playback: &Playback) -> Option<Vec<u8>> {
+    fn next_content(&mut self, playback: &Playback, show: &Show) -> Option<Vec<u8>> {
         let started = playback.started();
         // A function can also end by itself.
         let ended = self.known.as_ref().is_some_and(|(known, ..)| *known != started);
@@ -165,8 +166,17 @@ impl Memory {
             return None;
         }
         let live = playback.state();
-        let now =
-            (started, live.grand_master, live.blackout, live.operating, playback.desk().clone());
+        let mut desk = playback.desk().clone();
+        for (id, state) in &mut desk {
+            // The time goes on by itself.
+            if let WidgetState::Clock(state) = state
+                && let Some(WidgetKind::Clock(clock)) = show.console.get(id).map(|it| &it.kind)
+                && (state.running || clock.kind == ClockKind::TimeOfDay)
+            {
+                state.seconds = 0;
+            }
+        }
+        let now = (started, live.grand_master, live.blackout, live.operating, desk);
         if self.known.as_ref() == Some(&now) && !is_time {
             return None;
         }
