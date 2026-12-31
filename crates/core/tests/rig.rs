@@ -151,3 +151,60 @@ fn a_smaller_mode_takes_away_what_has_no_channel_any_more() {
     };
     assert_eq!(triggers.bars[&0].drives, BarDrives::Channels(vec![(id, 0), (other, 3)]));
 }
+
+/// Three columns and two rows from the top left. All fixtures are one row.
+fn panel() -> NewPanel {
+    NewPanel {
+        name: "Wall".into(),
+        universe: 0,
+        address: 0,
+        columns: 3,
+        rows: 2,
+        pixel: "GRB".into(),
+        first: Corner::TopLeft,
+        snake: false,
+        vertical: false,
+        size_mm: (300, 100),
+    }
+}
+
+/// The cells in the order of the wire, as column and row.
+fn wire(panel: &NewPanel) -> Vec<(u32, u32)> {
+    let mut show = Show::default();
+    let (group, commands) = panel.commands(&show).unwrap();
+    show.apply(&commands).unwrap();
+    let mut heads = show.groups[&group].heads.clone();
+    heads.sort_by_key(|head| (head.fixture, head.head));
+    heads.iter().map(|head| (head.x, head.y)).collect()
+}
+
+#[test]
+fn pixels_of_a_panel_are_where_they_hang() {
+    assert_eq!(wire(&panel()), [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]);
+    let snake = NewPanel { snake: true, ..panel() };
+    assert_eq!(wire(&snake), [(0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1)]);
+    let corner = NewPanel { first: Corner::BottomRight, ..snake.clone() };
+    assert_eq!(wire(&corner), [(2, 1), (1, 1), (0, 1), (0, 0), (1, 0), (2, 0)]);
+    let vertical = NewPanel { vertical: true, ..snake };
+    assert_eq!(wire(&vertical), [(0, 0), (0, 1), (1, 1), (1, 0), (2, 0), (2, 1)]);
+    let corner = NewPanel { first: Corner::TopRight, ..vertical };
+    assert_eq!(wire(&corner), [(2, 0), (2, 1), (1, 1), (1, 0), (0, 0), (0, 1)]);
+}
+
+#[test]
+fn a_large_panel_goes_on_in_the_next_universe() {
+    let large = NewPanel { columns: 100, rows: 3, address: 100, ..panel() };
+    assert_eq!(large.places(), Some(vec![(0, 100), (1, 0), (2, 0)]));
+    let mut show = Show::default();
+    assert!(large.fits(&show));
+    let (_, commands) = large.commands(&show).unwrap();
+    show.apply(&commands).unwrap();
+    let last = &show.fixtures[&FixtureId(3)];
+    assert_eq!((last.name.as_str(), last.universe, last.address), ("Wall - Row 3", 2, 0));
+    assert_eq!(show.channel_count(last), 300);
+    let physical = show.definitions[&last.def].physical(&last.mode);
+    assert_eq!((physical.width_mm, physical.height_mm), (300, 33));
+    assert!(show.definitions.contains_key(&DefKey::new("Generic", "RGBPanel")));
+    assert!(!large.fits(&show));
+    assert_eq!(NewPanel { columns: 171, ..large }.places(), None);
+}

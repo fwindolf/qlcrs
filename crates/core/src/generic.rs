@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::{ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode};
+use crate::{ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Physical};
 
 /// A mode that brings its own channels, in heads of the same size.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,10 +11,11 @@ pub struct GenericMode {
     pub name: String,
     pub channels: Vec<ChannelDef>,
     head_size: usize,
+    physical: Option<Physical>,
 }
 
 /// The orders of colours that QLC+ offers for a panel.
-const PIXEL_ORDERS: [&str; 7] = ["RGB", "BGR", "BRG", "GBR", "GRB", "RBG", "RGBW"];
+pub const PIXEL_ORDERS: [&str; 7] = ["RGB", "BGR", "BRG", "GBR", "GRB", "RBG", "RGBW"];
 
 fn intensity(name: String, colour: Option<Colour>, fine: bool) -> ChannelDef {
     let group = ChannelGroup::Intensity;
@@ -31,7 +32,12 @@ fn pixel(mode: &str) -> (&'static str, &'static [bool]) {
 impl GenericMode {
     pub fn dimmers(count: usize) -> Self {
         let channels = (1..=count).map(|at| intensity(format!("Dimmer {at}"), None, false));
-        Self { name: format!("{count} channels"), channels: channels.collect(), head_size: 1 }
+        Self {
+            name: format!("{count} channels"),
+            channels: channels.collect(),
+            head_size: 1,
+            physical: None,
+        }
     }
 
     /// As many whole pixels as fit into `count` channels. `mode` is the order of the colours, such
@@ -59,7 +65,21 @@ impl GenericMode {
                 }
             }
         }
-        Self { name: format!("{mode}, {pixels} pixels"), channels, head_size }
+        Self { name: format!("{mode}, {pixels} pixels"), channels, head_size, physical: None }
+    }
+
+    /// In millimetres. Modes of other sizes are other modes.
+    pub fn with_size(mut self, width: u32, height: u32) -> Self {
+        self.name = format!("{}, {width} x {height} mm", self.name);
+        let heads = (self.channels.len() / self.head_size) as u16;
+        self.physical = Some(Physical {
+            width_mm: width,
+            height_mm: height,
+            depth_mm: height,
+            layout: Some((heads, 1)),
+            ..Physical::default()
+        });
+        self
     }
 
     /// Adds the mode with its channels, unless the definition has it.
@@ -73,7 +93,8 @@ impl GenericMode {
         let heads = heads.chunks(self.head_size).map(<[u16]>::to_vec).collect();
         def.channels.extend(self.channels);
         let channels = (first..def.channels.len()).collect();
-        def.modes.push(FixtureMode { name: self.name, channels, heads, ..FixtureMode::default() });
+        let (name, physical) = (self.name, self.physical);
+        def.modes.push(FixtureMode { name, channels, heads, physical, ..FixtureMode::default() });
     }
 }
 

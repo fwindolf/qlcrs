@@ -51,7 +51,7 @@ pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,
 };
-pub use generic::GenericMode;
+pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
 pub use matrix::{
@@ -70,7 +70,7 @@ pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
 };
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
-pub use rig::{NewFixtures, Obstacle, change_fixture};
+pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, change_fixture};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,

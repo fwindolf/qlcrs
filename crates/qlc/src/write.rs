@@ -474,9 +474,11 @@ impl Writer<'_> {
             ("Generic", "RGBPanel", _) => {
                 let mode = fixture.mode.split_once(", ").map_or(&*fixture.mode, |(mode, _)| mode);
                 let def = self.show.definitions.get(&fixture.def);
-                let heads =
-                    def.and_then(|def| def.mode(&fixture.mode)).map(|mode| mode.heads.len());
-                size = heads;
+                // QLC+ needs a size, also if nobody knows it.
+                size = def.and_then(|def| def.mode(&fixture.mode)).map(|mode| {
+                    let physical = mode.physical.as_ref();
+                    physical.map_or((mode.heads.len() as u32, 1), |it| (it.width_mm, it.height_mm))
+                });
                 (manufacturer, model, mode)
             }
             _ => (manufacturer, model, fixture.mode.as_str()),
@@ -484,9 +486,9 @@ impl Writer<'_> {
         element.field("Manufacturer", manufacturer);
         element.field("Model", model);
         element.field("Mode", mode);
-        if let Some(pixels) = size {
-            element.field("Width", pixels);
-            element.field("Height", 1);
+        if let Some((width, height)) = size {
+            element.field("Width", width);
+            element.field("Height", height);
         }
         element.field("ID", self.ids.fixture(id));
         element.field("Name", &fixture.name);

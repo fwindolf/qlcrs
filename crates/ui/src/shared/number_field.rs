@@ -10,10 +10,8 @@ use gpui_kit::component::input::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::shared::parts::FORM_LABEL;
 use crate::theme::colours;
-
-/// How wide the labels before the fields of a form are.
-pub const FORM_LABEL: Rems = rems(5.0);
 
 /// The user is done with choosing this number.
 pub struct Chosen(pub u32);

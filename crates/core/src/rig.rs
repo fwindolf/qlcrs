@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    ChannelsGroup, Command, DefKey, Fixture, FixtureDef, FixtureId, GroupId, Show, UNIVERSE_SIZE,
+    ChannelsGroup, Command, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, GenericMode,
+    GroupHead, GroupId, Show, UNIVERSE_SIZE,
 };
 
 impl Show {
@@ -202,4 +203,120 @@ pub fn change_fixture(
     after.modifiers.retain(|&channel, _| channel < channels);
     commands.push(Command::PutFixture(id, after));
     commands
+}
+
+/// Where the first pixel of a panel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// A panel of pixels: one fixture for each row, and a group with every pixel in its place.
+#[derive(Clone, Debug)]
+pub struct NewPanel {
+    pub name: String,
+    pub universe: u16,
+    pub address: u16,
+    pub columns: u16,
+    pub rows: u16,
+    /// The order of the colours, such as `GRB` or `RGBW 16bit`.
+    pub pixel: String,
+    pub first: Corner,
+    /// Every second row runs back. Otherwise all start on the same side.
+    pub snake: bool,
+    /// The pixels run along the columns, and one fixture is a column.
+    pub vertical: bool,
+    /// Width and height of the whole panel.
+    pub size_mm: (u32, u32),
+}
+
+impl NewPanel {
+    /// How many fixtures it takes, and the pixels of each.
+    fn lines(&self) -> (u16, u16) {
+        if self.vertical { (self.columns, self.rows) } else { (self.rows, self.columns) }
+    }
+
+    fn mode(&self) -> GenericMode {
+        let (lines, pixels) = self.lines();
+        let (width, height) = self.size_mm;
+        let lines = u32::from(lines.max(1));
+        // A fixture is as wide as its line is long, also one that stands.
+        let size = if self.vertical { (height, width / lines) } else { (width, height / lines) };
+        GenericMode::pixels(&self.pixel, pixels.into()).with_size(size.0, size.1)
+    }
+
+    /// The channels of one line. Nothing if that is more than a universe.
+    pub fn line_channels(&self) -> Option<usize> {
+        Some(self.mode().channels.len()).filter(|&channels| channels <= UNIVERSE_SIZE)
+    }
+
+    /// The universe and address of each line. One that does not fit into the rest of a universe
+    /// starts the next one. Nothing if a line is longer than a universe.
+    pub fn places(&self) -> Option<Vec<(u16, u16)>> {
+        let channels = self.line_channels()?;
+        let (mut universe, mut address) = (self.universe, usize::from(self.address));
+        let place = |_| {
+            if address + channels > UNIVERSE_SIZE {
+                (universe, address) = (universe.checked_add(1)?, 0);
+            }
+            let place = (universe, address as u16);
+            address += channels;
+            Some(place)
+        };
+        (0..self.lines().0).map(place).collect()
+    }
+
+    pub fn fits(&self, show: &Show) -> bool {
+        let channels = self.mode().channels.len();
+        self.places().is_some_and(|places| {
+            places.into_iter().all(|(universe, address)| {
+                channels > 0 && show.is_free(universe, address, channels, None)
+            })
+        })
+    }
+
+    /// Nothing if [`Self::places`] has nothing.
+    pub fn commands(&self, show: &Show) -> Option<(GroupId, Vec<Command>)> {
+        let places = self.places()?;
+        let generic = self.mode();
+        let mode = generic.name.clone();
+        let mut def = Arc::new(FixtureDef::generic("Generic", "RGBPanel"));
+        generic.add_to(&mut def);
+
+        let (lines, pixels) = self.lines();
+        let right = matches!(self.first, Corner::TopRight | Corner::BottomRight);
+        let bottom = matches!(self.first, Corner::BottomLeft | Corner::BottomRight);
+        let (lines_back, pixels_back) =
+            if self.vertical { (right, bottom) } else { (bottom, right) };
+        let kind = if self.vertical { "Column" } else { "Row" };
+        let mut commands: Vec<_> = show.put_definition(&def, &mode).into_iter().collect();
+        let mut heads = Vec::new();
+        for ((line, (universe, address)), id) in
+            (0..lines).zip(places).zip(show.next_fixture_id().0..)
+        {
+            let id = FixtureId(id);
+            let name = format!("{} - {kind} {}", self.name, line + 1);
+            commands.push(Command::PutFixture(id, fixture(name, &def, &mode, universe, address)));
+            let along = if lines_back { lines - 1 - line } else { line };
+            let back = pixels_back != (self.snake && line % 2 == 1);
+            heads.extend((0..pixels).map(|head| {
+                let pixel = if back { pixels - 1 - head } else { head };
+                let (x, y) = if self.vertical { (along, pixel) } else { (pixel, along) };
+                GroupHead { x: x.into(), y: y.into(), fixture: id, head }
+            }));
+        }
+        heads.sort_by_key(|head| (head.y, head.x));
+        let group = FixtureGroup {
+            name: self.name.clone(),
+            width: self.columns.into(),
+            height: self.rows.into(),
+            heads,
+        };
+        let id = show.next_group_id();
+        commands.push(Command::PutGroup(id, group));
+        Some((id, commands))
+    }
 }

@@ -438,7 +438,15 @@ impl Import {
         let known = own.get(&key).or_else(|| library.get(&key));
         let (def, mode) = match model {
             "Generic" => self.add_mode("Generic", "Generic", GenericMode::dimmers(count)),
-            "RGBPanel" => self.add_mode("Generic", "RGBPanel", GenericMode::pixels_in(mode, count)),
+            "RGBPanel" => {
+                let mut pixels = GenericMode::pixels_in(mode, count);
+                if let [Some(width), Some(height)] =
+                    ["Width", "Height"].map(|it| child_text(node, it))
+                {
+                    pixels = pixels.with_size(number(width), number(height));
+                }
+                self.add_mode("Generic", "RGBPanel", pixels)
+            }
             _ => match known.filter(|def| def.mode(mode).is_some()) {
                 Some(def) => {
                     self.show.definitions.entry(key.clone()).or_insert_with(|| def.clone());

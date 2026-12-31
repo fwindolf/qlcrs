@@ -22,8 +22,8 @@ use qlcrs_core::{
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::dialog::ask_when;
-use crate::shared::number_field::{FORM_LABEL, NumberField};
-use crate::shared::parts::{count, empty, number, universe_name};
+use crate::shared::number_field::NumberField;
+use crate::shared::parts::{count, empty, form_line, number, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::colours;
 
@@ -130,6 +130,19 @@ fn by_maker(library: &[FixtureType], show: &Show) -> Vec<(String, Vec<String>)> 
     makers
 }
 
+/// The last one that has a name, a line or a fixture.
+pub(super) fn last_universe(show: &Show) -> Option<u16> {
+    let known = show.universes.keys().copied();
+    known.chain(show.fixtures.values().map(|fixture| fixture.universe)).max()
+}
+
+/// For a field that chooses one of them, up to `at` at least.
+pub(super) fn universe_names(show: &Show, at: u16) -> Vec<SharedString> {
+    let last = last_universe(show).max(Some(at));
+    let many = last.map_or(0, |last| last.saturating_add(1)).max(UNIVERSES);
+    (0..many).map(|universe| universe_name(show, universe).into()).collect()
+}
+
 impl FixtureForm {
     fn new(
         session: Entity<Session>,
@@ -188,8 +201,7 @@ impl FixtureForm {
             }
         })
         .detach();
-        let used = show.universes.keys().copied();
-        let used = used.chain(show.fixtures.values().map(|fixture| fixture.universe)).max();
+        let used = last_universe(&show);
         // The first one with room, if the last one that was used is full.
         let at = match &before {
             Some(fixture) => fixture.universe,
@@ -199,9 +211,7 @@ impl FixtureForm {
                 last.or_else(|| Some(show.free_address(1)?.0)).unwrap_or(0)
             }
         };
-        let universes = used.max(Some(at)).map_or(0, |last| last.saturating_add(1)).max(UNIVERSES);
-        let universes: Vec<SharedString> =
-            (0..universes).map(|universe| universe_name(&show, universe).into()).collect();
+        let universes = universe_names(&show, at);
         let at = Some(IndexPath::default().row(at.into()));
         let universe = cx.new(|cx| SelectState::new(universes, at, window, cx));
         cx.subscribe_in(&universe, window, |this, _, _: &SelectEvent<Vec<SharedString>>, w, cx| {
@@ -496,13 +506,6 @@ fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
     true
 }
 
-/// A label and a field beside it.
-fn line(label_text: &'static str, field: impl IntoElement, cx: &App) -> impl IntoElement {
-    let label = div().w(FORM_LABEL).flex_shrink_0().text_sm();
-    let label = label.text_color(colours(cx).ink_muted).child(label_text);
-    h_flex().gap_2().child(label).child(div().flex_1().min_w_0().child(field))
-}
-
 impl Render for FixtureForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
@@ -597,12 +600,12 @@ impl Render for FixtureForm {
         let name = div().id("fixture-name").test_support();
         let properties = v_flex()
             .gap_2()
-            .child(line("Name", name.child(Input::new(&self.name).aria_label("Name")), cx))
+            .child(form_line("Name", name.child(Input::new(&self.name).aria_label("Name")), cx))
             .when(!is_dimmer, |form| {
                 let mode = Select::new(&self.mode).id("fixture-mode").accessibility_label("Mode");
-                form.child(line("Mode", mode, cx))
+                form.child(form_line("Mode", mode, cx))
             })
-            .child(line(
+            .child(form_line(
                 "Universe",
                 Select::new(&self.universe).id("fixture-universe").accessibility_label("Universe"),
                 cx,
@@ -626,7 +629,7 @@ impl Render for FixtureForm {
             ))
             .map(|form| match is_dimmer {
                 true => form.child(self.channels.clone()),
-                false => form.child(line("Channels", number(many.to_string()), cx)),
+                false => form.child(form_line("Channels", number(many.to_string()), cx)),
             })
             .child(channel_list.h(rems(channel_rows)));
         let names = new.as_ref().filter(|new| new.amount > 1).map(|new| {

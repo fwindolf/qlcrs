@@ -7,6 +7,7 @@ mod edits;
 mod group;
 mod new_fixture;
 mod new_group;
+mod new_panel;
 mod options;
 mod rows;
 #[cfg(test)]
@@ -30,6 +31,7 @@ use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
 use self::group::GroupEditor;
 use self::new_fixture::{Purpose, Remembered, ask_for_fixture};
 use self::new_group::ask_for_group;
+use self::new_panel::ask_for_panel;
 use self::rows::{Branch, Row, branches, in_order, members};
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -384,6 +386,14 @@ impl Fixtures {
         self.ask_for_fixture(Purpose::Add(group), window, cx);
     }
 
+    fn add_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        ask_for_panel(self.session.clone(), window, cx, move |group, cx| {
+            // The window may be closed by now.
+            _ = this.update(cx, |this, _| this.awaited = Some(Row::Group(group)));
+        });
+    }
+
     /// The one that is selected, also in several groups.
     fn one_fixture(&self) -> Option<FixtureId> {
         self.fixtures().first().copied().filter(|_| self.fixtures().len() == 1)
@@ -449,6 +459,10 @@ impl Fixtures {
             .child(
                 tool("add-fixture", QlcIcon::Add, name("Add fixture"), can_edit)
                     .on_click(cx.listener(|this, _, window, cx| this.add_fixture(window, cx))),
+            )
+            .child(
+                tool("add-panel", QlcIcon::Panel, name("Add RGB panel"), can_edit)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_panel(window, cx))),
             )
             .child(
                 tool("delete", QlcIcon::Remove, name("Delete"), can_edit && (fixtures || groups))

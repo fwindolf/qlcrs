@@ -117,3 +117,13 @@ pub fn panel(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.colors.list)
 }
+
+/// How wide the labels before the fields of a form are.
+pub const FORM_LABEL: Rems = rems(5.0);
+
+/// A label and a field beside it.
+pub fn form_line(label_text: &'static str, field: impl IntoElement, cx: &App) -> impl IntoElement {
+    let label = div().w(FORM_LABEL).flex_shrink_0().text_sm();
+    let label = label.text_color(colours(cx).ink_muted).child(label_text);
+    h_flex().gap_2().child(label).child(div().flex_1().min_w_0().child(field))
+}

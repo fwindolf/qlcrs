@@ -73,6 +73,8 @@ pub fn tests() -> Vec<Test> {
         add_generic_rgb,
         first_free_address,
         address_in_use,
+        add_rgb_panel,
+        rgb_panel_across_universes,
         edit_fixture,
         change_fixture_type,
         search_fixtures but "not by channel",
@@ -1038,6 +1040,47 @@ fn address_in_use() {
         screen.settle(cx);
         assert!(is_there(screen, "address-used", cx), "the form stays open");
         assert_eq!(screen.session.read_with(cx, |session, _| count(session)), before);
+    });
+}
+
+fn add_rgb_panel() {
+    in_fixtures("story-add-panel", |screen, cx| {
+        screen.click("add-panel", cx);
+        type_into(screen, "panel-columns", "4", cx);
+        type_into(screen, "panel-rows", "2", cx);
+        screen.click("Bottom-right", cx);
+        screen.click("components", cx);
+        choose(screen, 1, cx);
+        let rows = add(screen, 2, cx);
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["RGB Panel - Row 1", "RGB Panel - Row 2"]);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&rows[0].def].mode_channels(&rows[0].mode).unwrap();
+            assert_eq!(channels[0].colour, Some(Colour::Blue), "BGR");
+            let group = &show.groups[&NEW_GROUP];
+            assert_eq!((group.width, group.height), (4, 2));
+            // The wire starts at the bottom right and runs back in the second row.
+            let ids: Vec<_> = show.fixtures.iter().rev().take(2).map(|(&id, _)| id).collect();
+            let first = [(0, 1, 3), (1, 1, 2), (2, 1, 1), (3, 1, 0)];
+            assert_eq!(cells(session, NEW_GROUP, ids[1]), first);
+            let second = [(0, 0, 0), (1, 0, 1), (2, 0, 2), (3, 0, 3)];
+            assert_eq!(cells(session, NEW_GROUP, ids[0]), second);
+        });
+    });
+}
+
+fn rgb_panel_across_universes() {
+    in_fixtures("story-large-panel", |screen, cx| {
+        screen.click("add-panel", cx);
+        type_into(screen, "panel-columns", "100", cx);
+        type_into(screen, "panel-rows", "3", cx);
+        screen.click("panel-universe", cx);
+        choose(screen, 2, cx);
+        type_into(screen, "address", "1", cx);
+        let rows = add(screen, 3, cx);
+        let places: Vec<_> = rows.iter().map(|row| (row.universe, row.address)).collect();
+        assert_eq!(places, [(2, 0), (3, 0), (4, 0)]);
     });
 }
 

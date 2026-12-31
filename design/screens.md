@@ -14,7 +14,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 6 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 7 |
 | [Functions](#functions) | 19 | 7 | 11 | 1 | 10 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 10 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 33 |
+| **All** | 124 | 52 | 40 | 32 | 34 |
 
 ## Main window
 
@@ -48,7 +48,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Tab RDM | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
 | Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | partly |
 | Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
-| Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | no |
+| Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | yes |
 | Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | partly |
 | Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | Fixtures: channel modifier editor | no |
 | Add or edit a channel group | dialog | addchannelsgroup | `add-channel-group`, `channel-group-same-type`, `channel-group-input` | Fixtures: channel groups | no |
