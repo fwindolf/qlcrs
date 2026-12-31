@@ -1,0 +1,233 @@
+//! All functions as cards. A click starts or stops one.
+
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
+
+use crate::parts::{chip, count, empty, title};
+use crate::session::Session;
+use crate::theme::kind_colour;
+
+const CARD_WIDTH: f32 = 230.0;
+const GAP: f32 = 12.0;
+
+pub struct Functions {
+    session: Entity<Session>,
+    search: Entity<InputState>,
+    kind: Option<&'static str>,
+    /// What the list below was made from.
+    show: Arc<Show>,
+    /// By name, only what the filters let through.
+    listed: Vec<FunctionId>,
+    scroll: UniformListScrollHandle,
+}
+
+struct Kind {
+    name: &'static str,
+    plural: &'static str,
+    icon: IconName,
+}
+
+fn kind_of(kind: &FunctionKind) -> Kind {
+    let (name, plural, icon) = match kind {
+        FunctionKind::Scene(_) => ("Scene", "Scenes", IconName::Lightbulb),
+        FunctionKind::Collection(_) => ("Collection", "Collections", IconName::Layers),
+        FunctionKind::Chaser(_) => ("Chaser", "Chasers", IconName::ListOrdered),
+        FunctionKind::Sequence(_) => ("Sequence", "Sequences", IconName::ListVideo),
+        FunctionKind::Efx(_) => ("Effect", "Effects", IconName::Orbit),
+        FunctionKind::Matrix(_) => ("RGB matrix", "RGB matrices", IconName::Grid3x3),
+    };
+    Kind { name, plural, icon }
+}
+
+/// In the order of the filters.
+const KINDS: [&str; 6] = ["Scene", "Collection", "Chaser", "Sequence", "Effect", "RGB matrix"];
+
+fn content_of(function: &Function, show: &Show) -> String {
+    match &function.kind {
+        FunctionKind::Scene(scene) => count(scene.values.len(), "fixture"),
+        FunctionKind::Collection(functions) => count(functions.len(), "function"),
+        FunctionKind::Chaser(chaser) => count(chaser.steps.len(), "step"),
+        FunctionKind::Sequence(sequence) => count(sequence.steps.len(), "step"),
+        FunctionKind::Efx(efx) => count(efx.fixtures.len(), "fixture"),
+        FunctionKind::Matrix(matrix) => {
+            let group = matrix.group.and_then(|group| show.groups.get(&group));
+            group.map_or("no group".into(), |group| group.name.clone())
+        }
+    }
+}
+
+impl Functions {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search functions"));
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.list(cx);
+            }
+        })
+        .detach();
+        cx.observe(&session, |this, session, cx| {
+            if !Arc::ptr_eq(&this.show, &session.read(cx).now().show) {
+                this.list(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let mut this = Self {
+            session,
+            search,
+            kind: None,
+            show: Arc::default(),
+            listed: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+        };
+        this.list(cx);
+        this
+    }
+
+    fn list(&mut self, cx: &mut Context<Self>) {
+        self.show = self.session.read(cx).now().show.clone();
+        let search = self.search.read(cx).value().to_lowercase();
+        let mut listed: Vec<_> = (self.show.functions.iter())
+            .filter(|(_, function)| {
+                self.kind.is_none_or(|kind| kind_of(&function.kind).name == kind)
+            })
+            .map(|(&id, function)| (function.name.to_lowercase(), id))
+            .filter(|(name, _)| search.split_whitespace().all(|word| name.contains(word)))
+            .collect();
+        listed.sort();
+        self.listed = listed.into_iter().map(|(_, id)| id).collect();
+        cx.notify();
+    }
+
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut filters = vec![(None, "All", self.show.functions.len())];
+        for kind in KINDS {
+            let mut of_kind =
+                self.show.functions.values().map(|f| kind_of(&f.kind)).filter(|k| k.name == kind);
+            if let Some(first) = of_kind.next() {
+                filters.push((Some(kind), first.plural, of_kind.count() + 1));
+            }
+        }
+        h_flex().flex_wrap().gap_2().children(filters.into_iter().map(|(kind, label, count)| {
+            chip(label, count, self.kind == kind, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.kind = kind;
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.list(cx);
+                },
+            ))
+        }))
+    }
+
+    fn card(&self, id: FunctionId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let function = self.show.functions.get(&id)?;
+        let active = self.session.read(cx).is_active(id);
+        let Kind { name, icon, .. } = kind_of(&function.kind);
+        let label = match function.name.trim() {
+            "" => format!("{name} {}", id.0),
+            name => name.to_owned(),
+        };
+        let colour = kind_colour(&function.kind, cx);
+        let theme = cx.theme();
+        let session = self.session.clone();
+        let card = h_flex()
+            .id(("function", id.0 as usize))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_toggled(if active { Toggled::True } else { Toggled::False })
+            .tab_index(0)
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h(px(64.0))
+            .px_3()
+            .gap_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(if active { theme.primary } else { theme.border })
+            .bg(if active { theme.colors.list_active } else { theme.colors.list })
+            .cursor_pointer()
+            .hover(|style| style.border_color(theme.primary.opacity(0.6)))
+            .focus_visible(|style| style.border_color(theme.ring))
+            .child(
+                h_flex()
+                    .size(px(36.0))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .rounded(px(9.0))
+                    .bg(if active { colour } else { colour.opacity(0.14) })
+                    .text_color(if active { theme.background } else { colour })
+                    .child(Icon::new(icon).with_size(px(18.0))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().font_medium().child(label))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("{name} · {}", content_of(function, &self.show))),
+                    ),
+            )
+            .when(active, |card| {
+                let sign = Icon::new(IconName::AudioLines).small().text_color(theme.primary);
+                card.child(sign)
+            })
+            .on_click(move |_, _, cx| session.update(cx, |session, cx| session.toggle(id, cx)));
+        Some(card)
+    }
+
+    fn row(&self, row: usize, columns: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let first = row * columns;
+        h_flex().w_full().gap(px(GAP)).pb(px(GAP)).children((first..first + columns).map(|index| {
+            let card = self.listed.get(index).and_then(|&id| self.card(id, cx));
+            // Keeps the cards of the last row as wide as the others.
+            card.map_or_else(|| div().flex_1().into_any_element(), |card| card.into_any_element())
+        }))
+    }
+}
+
+impl Render for Functions {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width) - crate::app::AROUND_CONTENT;
+        let columns = (((width + GAP) / (CARD_WIDTH + GAP)) as usize).max(1);
+        let rows = self.listed.len().div_ceil(columns);
+        v_flex()
+            .size_full()
+            .gap_4()
+            .child(
+                h_flex().justify_between().gap_4().child(title("Functions")).child(
+                    Input::new(&self.search)
+                        .prefix(Icon::new(IconName::Search).small())
+                        .cleanable(true)
+                        .bg(cx.theme().colors.list)
+                        .w(px(280.0)),
+                ),
+            )
+            .child(self.filters(cx))
+            .child(match rows {
+                0 => empty("No function fits", "Try another word or another kind.", cx)
+                    .into_any_element(),
+                _ => uniform_list(
+                    "functions",
+                    rows,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range.map(|row| this.row(row, columns, cx)).collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .flex_1()
+                .min_h_0()
+                .into_any_element(),
+            })
+    }
+}

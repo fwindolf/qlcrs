@@ -172,7 +172,9 @@ impl Outbox {
             state.queue.push_back(message);
         } else {
             state.queue.clear();
-            state.queue.push_back(FromEngine::Refused("the client does not keep up".into()));
+            state.queue.push_back(FromEngine::Refused(
+                "The program was too slow to follow the show.".into(),
+            ));
             state.closed = true;
         }
         self.changed.notify_all();
@@ -325,7 +327,11 @@ pub fn serve(engine: &mut Engine, server: &Server) {
             match server.incoming.recv_timeout(pause) {
                 Ok(incoming) => {
                     if !clients.take(engine, incoming) {
-                        // So that the last answer still gets out.
+                        for client in clients.0.values() {
+                            client.outbox.push(FromEngine::Refused("The engine was ended.".into()));
+                            client.outbox.close();
+                        }
+                        // So that the last messages still get out.
                         thread::sleep(TICK);
                         return;
                     }

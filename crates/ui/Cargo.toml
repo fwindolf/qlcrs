@@ -1,0 +1,27 @@
+[package]
+name = "qlcrs-ui"
+description = "The desktop user interface. A client of the engine like any other."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "qlcrs"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+futures = "0.3"
+gpui-kit = "1.2"
+qlcrs-api.workspace = true
+qlcrs-core.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "1.2", features = ["test-support"] }
+qlcrs-engine.workspace = true
+qlcrs-qlc.workspace = true

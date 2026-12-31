@@ -9,14 +9,19 @@ Status: early development, not ready for shows.
 
     cargo test
 
-Linux needs the headers of ALSA for MIDI (`libasound2-dev` on Debian and Ubuntu).
+Linux needs some headers (`libasound2-dev libxkbcommon-x11-dev` on Debian and Ubuntu).
 
-Play functions of a project on its Art-Net and MIDI devices, with the resources folder of QLC+:
+Start the user interface. It uses the fixtures of an installed QLC+, or of the folder you name:
 
     cargo build --workspace
-    target/debug/qlcrs-engine <QLC+ resources> <project.qxw> [function ID]...
+    target/debug/qlcrs [--resources <QLC+ folder>] [<project.qxw>]
 
-The engine keeps playing without a client. Clients such as the user interface connect to it through
+It starts the engine, which plays the show, or joins the one that runs already. The engine also works
+alone:
+
+    target/debug/qlcrs-engine <QLC+ folder> <project.qxw> [function ID]...
+
+It keeps playing without a client. Clients such as the user interface connect to it through
 `crates/api`.
 
 Every kind of device has its own adapter program, which the engine restarts when it fails.
