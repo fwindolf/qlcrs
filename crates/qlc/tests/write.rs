@@ -107,6 +107,29 @@ fn changes_only_what_was_edited() {
 }
 
 #[test]
+fn a_panel_keeps_its_size() {
+    let mut import = open(SHOW);
+    let panel = NewPanel {
+        name: "Wall".into(),
+        universe: 3,
+        address: 0,
+        columns: 5,
+        rows: 2,
+        pixel: "GRB".into(),
+        first: Corner::TopLeft,
+        snake: false,
+        vertical: false,
+        size_mm: (900, 500),
+    };
+    let (_, commands) = panel.commands(&import.show).unwrap();
+    import.show.apply(&commands).unwrap();
+    let file = import.original.write(&import.show);
+    assert_eq!(file.matches("<Width>900</Width>").count(), 2);
+    assert_eq!(file.matches("<Height>250</Height>").count(), 2);
+    assert_eq!(open(&file).show, import.show);
+}
+
+#[test]
 fn writes_a_show_without_its_file() {
     let show = open(SHOW).show;
     let again = open(&Original::default().write(&show)).show;

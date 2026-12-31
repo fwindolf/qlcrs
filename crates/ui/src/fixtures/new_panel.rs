@@ -1,12 +1,14 @@
 //! The window that adds a panel of pixels, as fixtures and a group.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::group_box::GroupBox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Corner, GroupId, NewPanel, PIXEL_ORDERS, Show, UNIVERSE_SIZE};
@@ -27,6 +29,9 @@ const HEAD_AND_FOOT: f32 = 13.0;
 const SIDE: u32 = 10;
 const SIZE_MM: u32 = 100;
 const LARGEST_MM: u32 = 99_999;
+
+/// Behind the order of the colours, when each has two channels.
+const FINE: &str = " 16bit";
 
 type Choice = SelectState<Vec<SharedString>>;
 
@@ -49,21 +54,32 @@ struct PanelForm {
     vertical: bool,
 }
 
-/// Where a new panel fits: in the first gap that is large enough, or from the start of a universe.
-fn free_place(show: &Show, panel: &NewPanel) -> (u16, u16) {
+/// Where a panel fits, in this universe or a later one: in the first gap that is large enough. One
+/// that needs several universes goes behind the other fixtures.
+fn free_place(show: &Show, panel: &NewPanel, from: u16) -> Option<(u16, u16)> {
     let lines = if panel.vertical { panel.columns } else { panel.rows };
-    let all = panel.line_channels().map(|channels| channels * usize::from(lines));
-    let first = all.and_then(|channels| show.free_address(channels));
-    let end = last_universe(show).map_or(0, |last| last.saturating_add(1));
-    let mut places = first.into_iter().chain((0..=end).map(|universe| (universe, 0)));
-    let fits = |&(universe, address): &(u16, u16)| {
-        NewPanel { universe, address, ..panel.clone() }.fits(show)
-    };
-    places.find(fits).unwrap_or_default()
+    let all = panel.line_channels()? * usize::from(lines);
+    let end = last_universe(show).map_or(0, |last| last.saturating_add(1)).max(from);
+    let places = (from..=end).flat_map(|universe| {
+        let fixtures = show.fixtures.values().filter(move |it| it.universe == universe);
+        let ends = fixtures.map(|it| usize::from(it.address) + show.channel_count(it));
+        let starts: BTreeSet<_> = ends.chain([0]).filter(|&at| at < UNIVERSE_SIZE).collect();
+        starts.into_iter().map(move |address| (universe, address))
+    });
+    let is_whole = |address| all > UNIVERSE_SIZE || address + all <= UNIVERSE_SIZE;
+    let mut places = places
+        .filter(|&(_, address)| is_whole(address))
+        .map(|(universe, address)| (universe, address as u16));
+    places.find(|&(universe, address)| NewPanel { universe, address, ..panel.clone() }.fits(show))
 }
 
 impl PanelForm {
-    fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        session: Entity<Session>,
+        last: Option<NewPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&session, |this, session, cx| {
             let session = session.read(cx);
             if this.opened == session.opened {
@@ -74,8 +90,9 @@ impl PanelForm {
         .detach();
         let show = session.read(cx).now().show.clone();
         let side = SIDE as u16;
-        let panel = NewPanel {
-            name: "RGB Panel".into(),
+        // A wall has many panels of the same kind.
+        let panel = last.unwrap_or_else(|| NewPanel {
+            name: String::new(),
             universe: 0,
             address: 0,
             columns: side,
@@ -85,8 +102,10 @@ impl PanelForm {
             snake: true,
             vertical: false,
             size_mm: (SIZE_MM, SIZE_MM),
-        };
-        let (universe, address) = free_place(&show, &panel);
+        });
+        let (universe, address) = free_place(&show, &panel, 0).unwrap_or_default();
+        let order = panel.pixel.trim_end_matches(FINE);
+        let order_at = PIXEL_ORDERS.iter().position(|&known| known == order).unwrap_or(0);
         let mut choice = |items: Vec<SharedString>, at: usize| {
             let at = Some(IndexPath::default().row(at));
             let choice = cx.new(|cx| SelectState::new(items, at, window, cx));
@@ -94,7 +113,11 @@ impl PanelForm {
             choice
         };
         let universe = choice(universe_names(&show, universe), universe.into());
-        let pixel = choice(PIXEL_ORDERS.map(SharedString::from).to_vec(), 0);
+        let pixel = choice(PIXEL_ORDERS.map(SharedString::from).to_vec(), order_at);
+        cx.subscribe_in(&universe, window, |this, _, _: &SelectEvent<Vec<SharedString>>, w, cx| {
+            this.take_free_place(w, cx);
+        })
+        .detach();
         let mut field = |id, label, value, range| {
             let field =
                 cx.new(|cx| NumberField::new(id, label, value, range, window, cx).aligned());
@@ -103,17 +126,17 @@ impl PanelForm {
         };
         Self {
             address: field("address", "Address", u32::from(address) + 1, 1..=UNIVERSE_SIZE as u32),
-            columns: field("panel-columns", "Columns", SIDE, SIDES),
-            rows: field("panel-rows", "Rows", SIDE, SIDES),
-            width: field("panel-width", "Width", SIZE_MM, 1..=LARGEST_MM),
-            height: field("panel-height", "Height", SIZE_MM, 1..=LARGEST_MM),
+            columns: field("panel-columns", "Columns", panel.columns.into(), SIDES),
+            rows: field("panel-rows", "Rows", panel.rows.into(), SIDES),
+            width: field("panel-width", "Width", panel.size_mm.0, 1..=LARGEST_MM),
+            height: field("panel-height", "Height", panel.size_mm.1, 1..=LARGEST_MM),
             opened: session.read(cx).opened,
             session,
             show,
-            name: cx.new(|cx| InputState::new(window, cx).default_value(panel.name)),
+            name: cx.new(|cx| InputState::new(window, cx).default_value("RGB Panel")),
             universe,
             pixel,
-            fine: false,
+            fine: panel.pixel.ends_with(FINE),
             first: panel.first,
             snake: panel.snake,
             vertical: panel.vertical,
@@ -131,11 +154,25 @@ impl PanelForm {
             address: number(&self.address).saturating_sub(1) as u16,
             columns: number(&self.columns) as u16,
             rows: number(&self.rows) as u16,
-            pixel: if self.fine { format!("{order} 16bit") } else { order.to_owned() },
+            pixel: if self.fine { format!("{order}{FINE}") } else { order.to_owned() },
             first: self.first,
             snake: self.snake,
             vertical: self.vertical,
             size_mm: (number(&self.width), number(&self.height)),
+        }
+    }
+
+    /// In the universe that is chosen, or the next one with room.
+    fn take_free_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.panel(cx);
+        if let Some((universe, address)) = free_place(&self.show, &panel, panel.universe) {
+            let names = universe_names(&self.show, universe);
+            let at = Some(IndexPath::default().row(universe.into()));
+            self.universe.update(cx, |choice, cx| {
+                choice.set_items(names, window, cx);
+                choice.set_selected_index(at, window, cx);
+            });
+            self.address.update(cx, |field, cx| field.set(u32::from(address) + 1, window, cx));
         }
     }
 
@@ -192,7 +229,13 @@ impl Render for PanelForm {
                 Select::new(&self.universe).id("panel-universe").accessibility_label("Universe"),
                 cx,
             ))
-            .child(self.address.clone())
+            .child(
+                h_flex().gap_2().child(self.address.clone()).child(
+                    Button::new("next-free").label("Next free").on_click(
+                        cx.listener(|this, _, window, cx| this.take_free_place(window, cx)),
+                    ),
+                ),
+            )
             .child(form_line(
                 "Components",
                 Select::new(&self.pixel).id("components").accessibility_label("Components"),
@@ -252,14 +295,15 @@ impl Render for PanelForm {
     }
 }
 
-/// `then` gets the group of the new panel.
+/// Starts with the kind of the `last` one. `then` gets the new panel and its group.
 pub fn ask_for_panel(
     session: Entity<Session>,
+    last: Option<NewPanel>,
     window: &mut Window,
     cx: &mut App,
-    then: impl Fn(GroupId, &mut App) + 'static,
+    then: impl Fn(GroupId, NewPanel, &mut App) + 'static,
 ) {
-    let form = cx.new(|cx| PanelForm::new(session, window, cx));
+    let form = cx.new(|cx| PanelForm::new(session, last, window, cx));
     let (asked, filled) = (form.clone(), form.clone());
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
@@ -272,7 +316,7 @@ pub fn ask_for_panel(
         let Some((group, commands)) = panel.commands(&form.show) else { return false };
         let label = format!("Add {}", panel.name);
         form.session.clone().update(cx, |session, cx| session.edit(label, commands, cx));
-        then(group, cx);
+        then(group, panel, cx);
         true
     });
     form.read(cx).name.clone().update(cx, |name, cx| {

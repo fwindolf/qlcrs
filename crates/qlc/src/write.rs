@@ -8,6 +8,7 @@ mod element;
 mod fixture;
 mod function;
 mod merge;
+mod modifier;
 mod stage;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +28,7 @@ pub use fixture::write_fixture;
 pub(crate) use function::saved_tempo;
 use function::write_speed;
 use merge::merge;
+pub use modifier::write_modifier;
 pub(crate) use stage::PlaceId;
 
 /// The order that QLC+ writes.

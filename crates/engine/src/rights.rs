@@ -54,6 +54,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::WatchDevices(false) => Ok(()),
         // It starts the program for every kind of device.
         Request::WatchDevices(true) => allow(rights, Right::EditDevices),
+        Request::SaveModifier(_) => allow(rights, Right::EditFixtures),
         Request::New
         | Request::Open(_)
         | Request::OpenAgain(_)

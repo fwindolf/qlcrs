@@ -167,3 +167,52 @@ fn unusual_files_stay_the_same_when_they_are_written() {
     assert_eq!((def.channels[0].colour, def.modes[0].acts_on.len()), (None, 1));
     assert_eq!(read_fixture(&write_fixture(&def)).unwrap(), def);
 }
+
+#[test]
+fn what_the_user_adds_counts_as_in_qlc() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-library-{}", std::process::id()));
+    let put = |path: String, content: String| {
+        let path = folder.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    let [fixtures, curves] = match cfg!(any(windows, target_os = "macos")) {
+        true => ["Fixtures", "ModifiersTemplates"],
+        false => ["fixtures", "modifierstemplates"],
+    };
+    let mut lamp = read_fixture(LAMP).unwrap();
+    let mut library = Library::default();
+    library.add(lamp.clone());
+    let curve = |name: &str, end| Modifier { name: name.into(), points: vec![(0, 0), (255, end)] };
+    library.add_modifier(curve("Linear", 255));
+    lamp.author = "Me".into();
+    put(format!("{fixtures}/lamp.qxf"), write_fixture(&lamp));
+    put(format!("{curves}/a.qxmt"), write_modifier(&curve("Linear", 1)));
+    put(format!("{curves}/b.qxmt"), write_modifier(&curve("A/B", 2)));
+    put(format!("{curves}/c.qxmt"), "no curve".into());
+    let failed = library.read_own_of_qlc(&folder);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(library.get(&DefKey::of(&lamp)).unwrap().author, "Me", "own types win");
+    assert_eq!(**library.modifier("Linear").unwrap(), curve("Linear", 255), "own curves do not");
+    assert_eq!(**library.modifier("A/B").unwrap(), curve("A/B", 2));
+    assert!(library.own_modifiers().eq(["A/B"]) && !library.can_change_modifier("Linear"));
+
+    // The same in the folder of QLCrs, which goes before that of QLC+.
+    assert_eq!(library.file_of_modifier("A/B"), None);
+    let below = folder.join("qlcrs");
+    put(format!("qlcrs/{curves}/b.qxmt"), write_modifier(&curve("A/B", 3)));
+    put(format!("qlcrs/{curves}/d.qxmt"), write_modifier(&curve("Linear", 3)));
+    assert_eq!(library.keep_own_in(below.clone()), []);
+    assert_eq!(**library.modifier("Linear").unwrap(), curve("Linear", 255));
+    assert_eq!(**library.modifier("A/B").unwrap(), curve("A/B", 3));
+    assert!(library.qlc_has(&curve("A/B", 2)) && !library.qlc_has(&curve("A/B", 3)));
+    // A new one never replaces the file of another one, or leaves the folder.
+    let file = |name| library.file_of_modifier(name).unwrap();
+    let below = below.join(curves);
+    assert_eq!(file("A/B"), below.join("b.qxmt"));
+    assert_eq!(file("b"), below.join("b 2.qxmt"));
+    // Without a name in front of it, ".qxmt" would be no extension, and nobody would read the file.
+    assert_eq!(file("..."), below.join("_.qxmt"));
+    assert_eq!(file("../C:x"), below.join("_C_x.qxmt"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

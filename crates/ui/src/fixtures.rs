@@ -2,6 +2,8 @@
 //! opens as its grid.
 
 mod channels;
+mod curve;
+mod curve_editor;
 mod details;
 mod edits;
 mod group;
@@ -24,7 +26,7 @@ use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
 use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FixtureId, GroupId, Show};
+use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Show};
 
 use self::channels::ask_for_channels;
 use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
@@ -80,6 +82,7 @@ pub struct Fixtures {
     awaited: Option<Row>,
     /// For the next form for a new fixture.
     remembered: Remembered,
+    last_panel: Option<NewPanel>,
     /// Scroll to the selected row when the page is drawn next.
     reveal: bool,
     beside: Beside,
@@ -142,6 +145,7 @@ impl Fixtures {
             selected: BTreeSet::new(),
             awaited: None,
             remembered: Remembered::default(),
+            last_panel: None,
             reveal: false,
             beside: Beside::Totals(String::new(), Totals::default()),
             listed: None,
@@ -388,9 +392,13 @@ impl Fixtures {
 
     fn add_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        ask_for_panel(self.session.clone(), window, cx, move |group, cx| {
+        let last = self.last_panel.clone();
+        ask_for_panel(self.session.clone(), last, window, cx, move |group, panel, cx| {
             // The window may be closed by now.
-            _ = this.update(cx, |this, _| this.awaited = Some(Row::Group(group)));
+            _ = this.update(cx, |this, _| {
+                this.awaited = Some(Row::Group(group));
+                this.last_panel = Some(panel);
+            });
         });
     }
 

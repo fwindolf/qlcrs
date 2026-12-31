@@ -3,12 +3,12 @@
 use std::env;
 use std::path::PathBuf;
 
-use qlcrs_api::DEFAULT_SOCKET;
+use qlcrs_api::{DEFAULT_SOCKET, own_folder};
 use qlcrs_core::{FunctionId, LiveAction, Show};
 use qlcrs_engine::{
     Engine, Server, Unsaved, default_state_path, installed_adapter, open_project, serve,
 };
-use qlcrs_qlc::Library;
+use qlcrs_qlc::{Library, own_folder_of_qlc};
 
 const USAGE: &str =
     "usage: qlcrs-engine [--socket <name>] <QLC+ resources> [<project.qxw> [function ID]...]";
@@ -26,7 +26,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|id| id.to_str().and_then(|id| id.parse().ok()).map(FunctionId).ok_or(USAGE))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let (library, failed) = Library::read_folder(&resources)?;
+    let (mut library, mut failed) = Library::read_folder(&resources)?;
+    if let Some(folder) = own_folder_of_qlc() {
+        failed.extend(library.read_own_of_qlc(&folder));
+    }
+    if let Some(folder) = own_folder() {
+        failed.extend(library.keep_own_in(folder.join("library")));
+    }
     for (path, error) in failed {
         eprintln!("cannot read {}: {error}", path.display());
     }

@@ -147,7 +147,7 @@ pub fn read_project_with(
                 let fixtures = || elements(part).filter(|node| node.tag_name().name() == "Fixture");
                 let own = own_definitions(fixtures(), companion, library);
                 for node in fixtures() {
-                    import.read_fixture(node, library, &own, &mut skip);
+                    import.read_fixture(node, library, companion, &own, &mut skip);
                 }
                 for (key, def) in &own {
                     let is_other = library.get(key).is_some_and(|other| other != def);
@@ -418,6 +418,7 @@ impl Import {
         &mut self,
         node: Node,
         library: &Library,
+        companion: &Companion,
         own: &BTreeMap<DefKey, Arc<FixtureDef>>,
         skip: &mut impl FnMut(String),
     ) {
@@ -468,7 +469,8 @@ impl Import {
         for child in elements(node).filter(|child| child.tag_name().name() == "Modifier") {
             let modifier = child.attribute("Name").unwrap_or_default();
             let channel = child.attribute("Channel").map_or(0, number) as u16;
-            if let Some(found) = library.modifier(modifier) {
+            let own = companion.modifiers.iter().find(|own| own.name == modifier);
+            if let Some(found) = own.or_else(|| library.modifier(modifier)) {
                 self.show.modifiers.entry(modifier.into()).or_insert_with(|| found.clone());
                 modifiers.insert(channel, modifier.into());
             } else {

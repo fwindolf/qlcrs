@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{
-    Answer, ClientInfo, Event, FromEngine, LibraryList, Request, Right, Rights, ToEngine, VERSION,
-    socket_name,
+    Answer, ClientInfo, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION, socket_name,
 };
 use qlcrs_core::{CueStackId, DeskAction, Show, SimpleDeskAction, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
+use crate::library::{self, Shelf};
 use crate::project::open_project;
-use crate::{Engine, Saved, Unsaved, library, rights};
+use crate::{Engine, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -74,7 +74,7 @@ pub struct Server {
     incoming: Receiver<Incoming>,
     /// For what the engine starts itself.
     sender: Sender<Incoming>,
-    library: Arc<Library>,
+    library: Arc<Shelf>,
 }
 
 impl Server {
@@ -99,7 +99,7 @@ impl Server {
             }
         };
         let (sender, incoming) = mpsc::channel();
-        let library = Arc::new(library);
+        let library = Arc::new(Shelf::new(library));
         let (clients, definitions) = (sender.clone(), library.clone());
         thread::spawn(move || accept(&listener, &clients, &definitions, state.as_deref()));
         Ok(Self { incoming, sender, library })
@@ -109,20 +109,18 @@ impl Server {
 fn accept(
     listener: &Listener,
     sender: &Sender<Incoming>,
-    library: &Arc<Library>,
+    library: &Arc<Shelf>,
     state: Option<&Path>,
 ) {
-    let list = Arc::new(library::list(library));
     for (client, stream) in (0..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
-                let (sender, library, list) = (sender.clone(), library.clone(), list.clone());
+                let (sender, library) = (sender.clone(), library.clone());
                 let state = state.map(Path::to_path_buf);
                 thread::spawn(move || {
                     // An error ends the connection, just like a client that leaves.
-                    let library = (&*library, &list);
                     let _ =
-                        listen_to(client, &Arc::new(stream), &sender, library, state.as_deref());
+                        listen_to(client, &Arc::new(stream), &sender, &library, state.as_deref());
                     let _ = sender.send(Incoming::Left(client));
                 });
             }
@@ -146,7 +144,7 @@ fn listen_to(
     client: ClientId,
     stream: &Arc<Stream>,
     sender: &Sender<Incoming>,
-    (library, list): (&Library, &Arc<LibraryList>),
+    library: &Shelf,
     state: Option<&Path>,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(&**stream).lines();
@@ -180,7 +178,7 @@ fn listen_to(
         if !may_open {
             rights::allow(&Rights::new(), Right::Administer)?;
         }
-        open_project(path, library)
+        open_project(path, &library.library())
     };
     let open = |id, path: PathBuf, is_again| match read(&path) {
         Ok(import) => {
@@ -200,10 +198,10 @@ fn listen_to(
             Ok(ToEngine::Ask { id, request: Request::OpenAgain(path) }) => open(id, path, true)?,
             // Neither of them concerns the show, so they do not take any of its time.
             Ok(ToEngine::Ask { id, request: Request::Library }) => {
-                outbox.push(FromEngine::Answer { id, result: Ok(Answer::Library(list.clone())) });
+                outbox.push(FromEngine::Answer { id, result: Ok(Answer::Library(library.list())) });
             }
             Ok(ToEngine::Ask { id, request: Request::LibraryItem(key) }) => {
-                let result = library::item(library, &key).map(Answer::LibraryItem);
+                let result = library::item(&library.library(), &key).map(Answer::LibraryItem);
                 outbox.push(FromEngine::Answer { id, result });
             }
             Ok(ToEngine::Ask { id, request }) => send(Incoming::Ask { client, id, request })?,
@@ -424,6 +422,13 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::SaveModifier(modifier) } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                thread::spawn(move || {
+                    let result = library.save_modifier(modifier).map(|()| Answer::Done);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Done { client, id, result } => self.answer(client, id, result),
             Incoming::Ask { client, id, request: Request::SetRights { client: of, rights } } => {
                 let result = self.set_rights(engine, of, rights);
@@ -436,7 +441,7 @@ impl Clients {
                         let (sender, library) = (server.sender.clone(), server.library.clone());
                         thread::spawn(move || {
                             // Without an answer nothing could be saved any more.
-                            let write = AssertUnwindSafe(|| saving.write(&library));
+                            let write = AssertUnwindSafe(|| saving.write(&library.library()));
                             let result = catch_unwind(write).unwrap_or_else(|_| {
                                 Err("The show was not saved, because of a mistake in QLCrs.".into())
                             });
@@ -523,6 +528,7 @@ impl Clients {
             | Request::OpenAgain(_)
             | Request::Save(_)
             | Request::SoundInfo(_)
+            | Request::SaveModifier(_)
             | Request::SetRights { .. }
             | Request::Library
             | Request::LibraryItem(_)

@@ -72,6 +72,9 @@ pub enum Request {
     Library,
     /// One item of it.
     LibraryItem(LibraryKey),
+    /// Keeps a curve for all projects. Those that came with QLC+ stay as they are, and nothing is
+    /// ever written into the folders of QLC+.
+    SaveModifier(Arc<Modifier>),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
@@ -168,6 +171,8 @@ pub enum Answer {
 pub struct LibraryList {
     pub fixtures: Vec<FixtureType>,
     pub modifiers: Vec<String>,
+    /// The ones among them that the user made and can change.
+    pub own_modifiers: BTreeSet<String>,
     pub scripts: Vec<String>,
     pub profiles: Vec<String>,
     pub midi_templates: Vec<String>,

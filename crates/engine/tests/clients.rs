@@ -1151,3 +1151,30 @@ fn a_client_can_look_into_the_library() {
     let missing = anna.ask(Request::LibraryItem(LibraryKey::Script("Waves".into())));
     assert_eq!(missing, Err("\u{201c}Waves\u{201d} is not in the library of QLC+.".into()));
 }
+
+#[test]
+fn a_curve_is_saved_for_all_projects() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-curves-{}", std::process::id()));
+    let mut library = Library::default();
+    let curve = |name: &str| Modifier { name: name.into(), points: vec![(0, 255), (255, 0)] };
+    library.add_modifier(curve("Built in"));
+    assert!(library.keep_own_in(folder.clone()).is_empty(), "nobody has it at first");
+    let socket = format!("qlcrs-test-curves-{}", std::process::id());
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut save = |curve: Modifier| anna.ask(Request::SaveModifier(curve.into()));
+    assert!(save(curve("Built in")).unwrap_err().contains("came with QLC+"));
+    assert!(save(curve(" ")).is_err());
+    assert_eq!(save(curve("Mine")), Ok(Answer::Done));
+    let bent = Modifier { points: vec![(0, 0), (100, 10), (255, 255)], ..curve("Mine") };
+    assert_eq!(save(bent.clone()), Ok(Answer::Done));
+
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    assert_eq!(list.modifiers, ["Built in", "Mine"]);
+    assert!(list.own_modifiers.iter().eq(["Mine"]));
+    let mut again = Library::default();
+    again.keep_own_in(folder.clone());
+    assert_eq!(**again.modifier("Mine").unwrap(), bent);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

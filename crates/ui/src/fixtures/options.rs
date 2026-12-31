@@ -1,8 +1,9 @@
 //! How channels fade and mix, while the window for it is open. Nothing is an edit until "OK".
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use qlcrs_core::{ChannelDef, Command, FixtureId, Merge, Show};
+use qlcrs_core::{ChannelDef, Command, FixtureId, Merge, Modifier, Show};
 
 /// A channel of a fixture, as its position there.
 pub type Channel = (FixtureId, u16);
@@ -12,6 +13,10 @@ pub type Channel = (FixtureId, u16);
 pub struct Changes {
     fades: BTreeMap<Channel, bool>,
     merges: BTreeMap<Channel, Merge>,
+    /// The names of curves.
+    curves: BTreeMap<Channel, Option<String>>,
+    /// The curves with these names. There is one version of each, as in the show.
+    modifiers: BTreeMap<String, Arc<Modifier>>,
 }
 
 fn def_of(show: &Show, (id, channel): Channel) -> Option<&ChannelDef> {
@@ -42,6 +47,26 @@ impl Changes {
         self.merges.extend(channels.iter().map(|&channel| (channel, merge)));
     }
 
+    /// The curve that changes what the channel sends.
+    pub fn curve(&self, show: &Show, channel: Channel) -> Option<Arc<Modifier>> {
+        let saved = || show.fixtures.get(&channel.0)?.modifiers.get(&channel.1);
+        let name = self.curves.get(&channel).map_or_else(saved, Option::as_ref)?;
+        self.modifiers.get(name).or_else(|| show.modifiers.get(name)).cloned()
+    }
+
+    pub fn set_curve(&mut self, channels: &[Channel], curve: Option<Arc<Modifier>>) {
+        let name = curve.as_ref().map(|curve| curve.name.clone());
+        self.curves.extend(channels.iter().map(|&channel| (channel, name.clone())));
+        self.modifiers.extend(curve.map(|curve| (curve.name.clone(), curve)));
+    }
+
+    /// The curve was saved. Whoever chose it before gets it as it is now.
+    pub fn update_curve(&mut self, curve: Arc<Modifier>) {
+        if let Some(known) = self.modifiers.get_mut(&curve.name) {
+            *known = curve;
+        }
+    }
+
     pub fn commands(&self, show: &Show) -> Vec<Command> {
         let mut fixtures = BTreeMap::new();
         let known = |id: &FixtureId| show.fixtures.get(id).cloned();
@@ -64,11 +89,31 @@ impl Changes {
                 false => fixture.merge.insert(channel, merge),
             };
         }
-        fixtures
+        let mut modifiers = BTreeMap::new();
+        for (&(id, channel), curve) in &self.curves {
+            let Some(before) = known(&id).filter(|_| def_of(show, (id, channel)).is_some()) else {
+                continue;
+            };
+            let fixture = fixtures.entry(id).or_insert(before);
+            match curve {
+                None => drop(fixture.modifiers.remove(&channel)),
+                Some(name) => {
+                    fixture.modifiers.insert(channel, name.clone());
+                    let curve = self.modifiers.get(name);
+                    if let Some(curve) =
+                        curve.filter(|&curve| show.modifiers.get(name) != Some(curve))
+                    {
+                        modifiers.insert(name, Command::PutModifier(curve.clone()));
+                    }
+                }
+            }
+        }
+        let fixtures = fixtures
             .into_iter()
             .filter(|(id, fixture)| show.fixtures.get(id) != Some(fixture))
-            .map(|(id, fixture)| Command::PutFixture(id, fixture))
-            .collect()
+            .map(|(id, fixture)| Command::PutFixture(id, fixture));
+        // A fixture can only use a curve that is there.
+        modifiers.into_values().chain(fixtures).collect()
     }
 }
 
@@ -91,8 +136,6 @@ pub fn on_same_type(show: &Show, (id, channel): Channel) -> Vec<Channel> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use qlcrs_core::{ChannelGroup, DefKey, Fixture, FixtureDef, FixtureMode};
 
     use super::*;
@@ -169,5 +212,45 @@ mod tests {
         show.apply(&back.commands(&show)).unwrap();
         let fixture = &show.fixtures[&PAN.0];
         assert!(fixture.no_fade.is_empty() && fixture.merge.is_empty());
+    }
+
+    #[test]
+    fn a_curve_comes_into_the_show_with_the_first_channel_that_has_it() {
+        let mut show = show();
+        let curve = Arc::new(Modifier { name: "Half".into(), points: vec![(0, 0), (255, 127)] });
+        let mut changes = Changes::default();
+        changes.set_curve(&[DIMMER, PAN], Some(curve.clone()));
+        assert_eq!(changes.curve(&show, PAN), Some(curve.clone()));
+        let commands = changes.commands(&show);
+        assert_eq!(commands.len(), 3, "{commands:?}");
+        show.apply(&commands).unwrap();
+        assert_eq!(show.fixtures[&DIMMER.0].modifiers[&0], "Half");
+        assert_eq!(changes.commands(&show), []);
+
+        let mut back = Changes::default();
+        assert_eq!(back.curve(&show, DIMMER), Some(curve));
+        back.set_curve(&[DIMMER], None);
+        show.apply(&back.commands(&show)).unwrap();
+        assert!(show.fixtures[&DIMMER.0].modifiers.is_empty());
+        assert_eq!(show.fixtures[&PAN.0].modifiers.len(), 1);
+    }
+
+    #[test]
+    fn all_channels_get_the_latest_version_of_a_curve() {
+        let curve =
+            |end| Arc::new(Modifier { name: "Mine".into(), points: vec![(0, 0), (255, end)] });
+        for is_chosen in [true, false] {
+            let mut show = show();
+            let mut changes = Changes::default();
+            changes.set_curve(&[PAN], Some(curve(100)));
+            // Saved again for another channel, which then may keep another one.
+            match is_chosen {
+                true => changes.set_curve(&[DIMMER], Some(curve(200))),
+                false => changes.update_curve(curve(200)),
+            }
+            assert_eq!(changes.curve(&show, PAN), Some(curve(200)));
+            show.apply(&changes.commands(&show)).unwrap();
+            assert_eq!(show.modifiers["Mine"], curve(200));
+        }
     }
 }

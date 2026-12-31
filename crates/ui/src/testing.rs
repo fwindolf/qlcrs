@@ -1,6 +1,6 @@
 //! Opens the real window with a real engine, but without a screen and without devices.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
-use qlcrs_core::{ChannelDef, FixtureDef, FixtureMode, GenericMode, LiveAction, Show};
+use qlcrs_core::{ChannelDef, FixtureDef, FixtureMode, GenericMode, LiveAction, Modifier, Show};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
@@ -22,8 +22,13 @@ pub struct Screen {
     pub session: Entity<Session>,
 }
 
+/// The folder for what the user adds to the library. It is only there after something was.
+pub fn own_library(socket: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{socket}-library"))
+}
+
 /// "Spot" and "Wash" have a small and a large mode, "Generic RGB" one for each order of colours.
-fn library() -> Library {
+fn library(socket: &str) -> Library {
     let mut library = Library::default();
     for model in ["Spot", "Wash"] {
         let mut def = FixtureDef {
@@ -47,11 +52,16 @@ fn library() -> Library {
         mode.add_to(&mut rgb);
     }
     library.add(Arc::unwrap_or_clone(rgb));
+    for (name, points) in [("Half", vec![(0, 0), (255, 127)]), ("Invert", vec![(0, 255), (255, 0)])]
+    {
+        library.add_modifier(Modifier { name: name.into(), points });
+    }
+    library.keep_own_in(own_library(socket));
     library
 }
 
 pub(crate) fn start_engine(socket: &str) {
-    let server = Server::listen(socket, library(), None).unwrap();
+    let server = Server::listen(socket, library(socket), None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
 }
 

@@ -17,10 +17,10 @@ mod xml;
 
 pub use companion::Companion;
 pub use fixture::read_fixture;
-pub use library::Library;
+pub use library::{Library, curves_of_qlc, file_names, own_folder_of_qlc};
 pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;
 pub use profile::read_profile;
 pub use project::{Import, Skipped, read_project, read_project_with};
-pub use write::{Original, ReadBack, write_fixture};
+pub use write::{Original, ReadBack, write_fixture, write_modifier};
 pub use xml::Error;

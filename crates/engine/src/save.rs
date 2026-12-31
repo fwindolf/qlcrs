@@ -6,8 +6,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use qlcrs_core::Show;
-use qlcrs_qlc::{Companion, Library, Original};
+use qlcrs_core::{Modifier, Show};
+use qlcrs_qlc::{
+    Companion, Library, Original, curves_of_qlc, file_names, read_modifier, write_modifier,
+};
 
 use crate::journal::Fingerprint;
 
@@ -64,6 +66,10 @@ impl Saving {
             format!("{name} was not saved, because QLC+ could not read it: {error}")
         })?;
 
+        let mut changed = read.changed;
+        let curves: Vec<_> =
+            companion.modifiers.iter().filter(|curve| !library.qlc_has(curve)).cloned().collect();
+
         let own = self.own.unwrap_or_default();
         let is_needed = own.companion.is_some() || !companion.is_empty();
         let files = Files {
@@ -83,15 +89,44 @@ impl Saving {
                 };
             },
         )?;
+        changed.extend(curves.iter().map(|curve| save_curve_beside(&self.path, curve)));
         Ok(Saved {
             path: self.path,
             number: self.number,
             files: files.into(),
             fingerprint: Fingerprint::new(&read.show),
             is_renumbered: read.is_renumbered,
-            changed: read.changed,
+            changed,
         })
     }
+}
+
+/// QLC+ only finds a curve in its own folder, where QLCrs never writes. So the user gets the file for
+/// it, and is told.
+fn save_curve_beside(project: &Path, curve: &Modifier) -> String {
+    let name = &curve.name;
+    let content = write_modifier(curve);
+    // An earlier one of this curve, but never a file that somebody else made.
+    let own = |path: &Path| {
+        let known = fs::read_to_string(path).ok()?;
+        let is_same = read_modifier(&known).is_ok_and(|known| known.name == *name);
+        (is_same && known.contains("<Name>QLCrs</Name>")).then_some(known)
+    };
+    let mut files = file_names(name, "qxmt").map(|file| project.with_file_name(file));
+    let Some(path) = files.find(|path| !path.exists() || own(path).is_some()) else {
+        return format!("curve {name}, and there are too many files with that name");
+    };
+    let file = path.file_name().unwrap_or_default().display();
+    let known = own(&path);
+    let known = known.as_ref().map(String::as_bytes);
+    if known != Some(content.as_bytes())
+        && let Err(error) = write_file(&path, content.as_bytes(), known)
+    {
+        return format!("curve {name}, and {file} cannot be saved beside the show: {error}");
+    }
+    let folder = curves_of_qlc()
+        .map_or("the folder of QLC+ for curves".into(), |folder| folder.display().to_string());
+    format!("curve {name}, until {file} is copied from the folder of the show to {folder}")
 }
 
 /// Writes a file, or makes sure that there is none.

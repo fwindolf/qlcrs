@@ -3,6 +3,7 @@
 mod console;
 
 use std::panic::RefUnwindSafe;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -12,10 +13,10 @@ use gpui_kit::{
 use qlcrs_api::Request;
 use qlcrs_core::{
     ChannelGroup, Colour, Command, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupId,
-    LiveAction, Merge, Scene,
+    LiveAction, Merge, Modifier, Scene,
 };
 use qlcrs_ui::session::Session;
-use qlcrs_ui::testing::{Screen, open};
+use qlcrs_ui::testing::{Screen, open, own_library};
 
 use crate::{Test, tests};
 
@@ -84,6 +85,9 @@ pub fn tests() -> Vec<Test> {
         channel_does_not_fade,
         channel_forced_htp_ltp,
         channel_options_for_type,
+        channel_modifier,
+        remove_channel_modifier,
+        edit_modifier,
         add_fixture_group,
         add_to_fixture_group,
         remove_from_fixture_group,
@@ -1067,6 +1071,14 @@ fn add_rgb_panel() {
             let second = [(0, 0, 0), (1, 0, 1), (2, 0, 2), (3, 0, 3)];
             assert_eq!(cells(session, NEW_GROUP, ids[0]), second);
         });
+
+        // The next one of a wall is of the same kind. This size fits into the first gap.
+        screen.click("add-panel", cx);
+        type_into(screen, "address", "1", cx);
+        screen.click("next-free", cx);
+        let next = add(screen, 2, cx);
+        assert_eq!((next[0].universe, next[0].address), (0, 4));
+        assert_eq!(next[0].mode, rows[0].mode);
     });
 }
 
@@ -1219,6 +1231,118 @@ fn channel_options_for_type() {
             let jumps = |id| session.now().show.fixtures[&id].no_fade.contains(&1);
             jumps(FRONT) && jumps(TWIN) && !jumps(DIMMERS)
         });
+    });
+}
+
+/// The curve of the first channel of the dimmers.
+fn curve_of_dimmer(session: &Session) -> Option<Vec<(u8, u8)>> {
+    let show = &session.now().show;
+    let name = show.fixtures[&DIMMERS].modifiers.get(&0)?;
+    Some(show.modifiers[name].points.clone())
+}
+
+/// Accepts the curve, and then the channels.
+fn take_curve(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("curve", cx);
+    screen.press(&["enter"], cx);
+    cx.run_until_parked();
+    assert!(!is_there(screen, "curve", cx), "the window of the curve closes");
+    screen.click("take", cx);
+}
+
+fn channel_modifier() {
+    in_fixtures("story-modifier", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        click(screen, "curve Invert", cx);
+        screen.settle(cx);
+        take_curve(screen, cx);
+        screen.wait(cx, |session| curve_of_dimmer(session) == Some(vec![(0, 255), (255, 0)]));
+        screen.click("undo", cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_none());
+    });
+}
+
+fn remove_channel_modifier() {
+    in_fixtures("story-no-modifier", |screen, cx| {
+        let curve = Modifier { name: "Mine".into(), points: vec![(0, 9), (255, 90)] };
+        let mut dimmers = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.fixtures[&DIMMERS].clone());
+        dimmers.modifiers.insert(0, curve.name.clone());
+        let commands =
+            vec![Command::PutModifier(Arc::new(curve)), Command::PutFixture(DIMMERS, dimmers)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_some());
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "curve Mine", cx), "also one that only the show has");
+        screen.click("unset-curve", cx);
+        cx.run_until_parked();
+        screen.click("take", cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_none());
+    });
+}
+
+fn edit_modifier() {
+    let name = "story-edit-modifier";
+    in_fixtures(name, |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        // The one that is there to begin with, with a point more.
+        screen.click("add-point", cx);
+        type_into(screen, "curve-input", "100", cx);
+        type_into(screen, "curve-output", "7", cx);
+        screen.press(&["tab"], cx);
+        screen.click("add-point", cx);
+        screen.click("remove-point", cx);
+        screen.click("curve", cx);
+        screen.press(&["up"], cx);
+        assert!(sees(screen, "curve-taken", cx), "what came with QLC+ stays as it is");
+        // Looking at others does not lose it.
+        click(screen, "curve Invert", cx);
+        screen.settle(cx);
+        screen.click("draft", cx);
+        type_into(screen, "curve-name", "Mine", cx);
+        assert!(!sees(screen, "curve-taken", cx) && !sees(screen, "curve-replaces", cx));
+        screen.click("save-curve", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "curve Mine", cx));
+        take_curve(screen, cx);
+        let drawn = vec![(0, 0), (100, 8), (255, 127)];
+        screen.wait(cx, |session| curve_of_dimmer(session).as_ref() == Some(&drawn));
+
+        // Changed later, it changes for every channel that has it. The first point goes as high as
+        // the one in the middle.
+        screen.click("channels", cx);
+        screen.write("dimmers", cx);
+        screen.click("expand-all", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("curve-point", 0_usize), ("curve-point", 1_usize), cx);
+        })
+        .unwrap();
+        screen.click("save-curve", cx);
+        screen.wait(cx, |session| {
+            let points = curve_of_dimmer(session).unwrap();
+            // The screen has fewer dots than the curve has steps.
+            points[0].0 == 0 && (7..=9).contains(&points[0].1) && points[1..] == drawn[1..]
+        });
+        screen.settle(cx);
+        assert!(!sees(screen, "curve-replaces", cx), "it is the one that is changed");
+        // Another one with its name would replace it.
+        screen.click("templates", cx);
+        screen.press(&["home", "up", "up", "up"], cx);
+        screen.settle(cx);
+        type_into(screen, "curve-name", "Mine", cx);
+        assert!(sees(screen, "curve-replaces", cx));
+        std::fs::remove_dir_all(own_library(&format!("qlcrs-ui-{name}-{}", std::process::id())))
+            .unwrap();
     });
 }
 

@@ -13,6 +13,8 @@ pub enum Error {
     Missing(&'static str),
     /// Elements in elements in elements, more than any program writes.
     TooDeep,
+    /// The file could not be opened.
+    File(String),
 }
 
 /// Everything that reads or writes a file goes into elements by recursion, which needs stack.
@@ -26,6 +28,7 @@ impl fmt::Display for Error {
                 write!(f, "expected a <{expected}> file, found <{found}>")
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
+            Self::File(error) => write!(f, "{error}"),
             Self::TooDeep => write!(f, "more than {MAX_DEPTH} elements are inside each other"),
         }
     }

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{env, fs};
 
-use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Place, Show};
+use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Modifier, Place, Show};
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
-use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture};
+use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture, read_modifier};
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
  <Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Small</Mode>
@@ -300,9 +300,13 @@ fn reads_all_versions() {
     let fixtures = r#""fixtures": ["<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Spot</Model></FixtureDefinition>"]"#;
     let places = r#""places": [{"fixture": 0, "def": "Acme/Spot", "name": "Left", "head": 0, "copy": 0, "z": 1.5,
         "rotation_x": 0.0, "rotation_z": 9.0, "zoom": 20, "is_locked": true}]"#;
+    let beats = r#""beats": {"source": "Internal", "bpm": 120500}"#;
+    let curves = r#""modifiers": [{"name": "Mine", "points": [[0, 0], [255, 9]]}]"#;
     for file in [
         format!(r#"{{"version": 1, {fixtures}}}"#),
         format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
+        format!(r#"{{"version": 3, {fixtures}, {places}, {beats}}}"#),
+        format!(r#"{{"version": 4, {fixtures}, {places}, {beats}, {curves}}}"#),
     ] {
         let companion = Companion::read(&file).unwrap();
         assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
@@ -311,5 +315,50 @@ fn reads_all_versions() {
             as_json(&companion.write())["places"].as_array().unwrap().len(),
             file.matches("rotation_x").count()
         );
+        assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
+        assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
     }
+}
+
+#[test]
+fn an_own_curve_goes_along_with_the_show() {
+    let folder = Folder::new("curve");
+    let mut mine = library("Dimmer", &["Small"]);
+    let curve = |end| Modifier { name: "Mine".into(), points: vec![(0, 0), (255, end)] };
+    mine.put_own_modifier(curve(200).into(), "unused".into());
+    let mut running = folder.engine("old.qxw", &mine);
+    let use_curve = |running: &mut Running, end| {
+        let mut lamp = running.engine.show().fixtures[&FixtureId(1)].clone();
+        lamp.modifiers.insert(0, "Mine".into());
+        let commands =
+            vec![Command::PutModifier(curve(end).into()), Command::PutFixture(FixtureId(1), lamp)];
+        running.engine.apply("Test", "Bend", commands).unwrap();
+    };
+    use_curve(&mut running, 200);
+    let told = running.save("new.qxw", &mine).unwrap().changed;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Mine.qxmt"), "{told:?}");
+    assert_eq!(read_modifier(&folder.read("Mine.qxmt")), Ok(curve(200)));
+
+    // Another computer has neither the file nor the curve.
+    let import = folder.open("new.qxw", &library("Dimmer", &["Small"]));
+    assert_eq!(import.skipped, []);
+    assert_eq!(*import.show.modifiers["Mine"], curve(200));
+
+    // The file follows the curve, but one of somebody else stays.
+    use_curve(&mut running, 100);
+    running.save("new.qxw", &mine).unwrap();
+    assert_eq!(read_modifier(&folder.read("Mine.qxmt")), Ok(curve(100)));
+    folder.write("Mine.qxmt", "other");
+    for _ in 0..2 {
+        let told = running.save("new.qxw", &mine).unwrap().changed;
+        assert!(told[0].contains("Mine 2.qxmt"), "{told:?}");
+    }
+    assert_eq!(folder.read("Mine.qxmt"), "other");
+    assert_eq!(read_modifier(&folder.read("Mine 2.qxmt")), Ok(curve(100)));
+
+    // Nobody has to copy what QLC+ has.
+    let mut known = library("Dimmer", &["Small"]);
+    known.add_modifier(curve(100));
+    assert_eq!(running.save("new.qxw", &known).unwrap().changed, [""; 0]);
 }

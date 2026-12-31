@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Merge, Show};
 
+use super::curve_editor::{Done, ask_for_curve};
 use super::options::{Changes, Channel, on_same_type};
 use super::rows::{Row, in_order};
 use crate::icons::QlcIcon;
@@ -177,9 +178,9 @@ impl ChannelProperties {
         let found = channel_of(&item.id).and_then(|channel| {
             let fixture = self.show.fixtures.get(&channel.0)?;
             let def = *self.show.channels(fixture)?.get(usize::from(channel.1))?;
-            Some((channel, fixture, def, self.changes.merge(&self.show, channel)?))
+            Some((channel, def, self.changes.merge(&self.show, channel)?))
         });
-        let Some((channel, fixture, def, merge)) = found else {
+        let Some((channel, def, merge)) = found else {
             let icon = match Row::of(&item.id) {
                 Some(Row::Universe(_)) => QlcIcon::InputOutput,
                 _ => QlcIcon::Fixture,
@@ -219,7 +220,40 @@ impl ChannelProperties {
                     });
                 })
         };
-        let modifier = fixture.modifiers.get(&channel.1).cloned().unwrap_or_default();
+        let curve = self.changes.curve(&self.show, channel);
+        let modifier = Button::new(key("curve"))
+            .small()
+            .w_full()
+            .label(curve.as_ref().map_or("...".into(), |curve| curve.name.clone()))
+            .accessibility_label(format!("{}: modifier", item.label))
+            // The column is narrow.
+            .when_some(curve.as_ref(), |button, curve| button.tooltip(curve.name.clone()))
+            .on_click({
+                let (this, session) = (this.downgrade(), self.session.clone());
+                let name = format!("{}, {}", self.show.fixtures[&channel.0].name, item.label);
+                move |_, window, cx| {
+                    let this = this.clone();
+                    ask_for_curve(
+                        session.clone(),
+                        (name.clone(), curve.clone()),
+                        window,
+                        cx,
+                        move |done, cx| {
+                            // The window may be closed by now.
+                            _ = this.update(cx, |this, cx| {
+                                match done {
+                                    Done::Saved(curve) => this.changes.update_curve(curve),
+                                    Done::Chosen(curve) => {
+                                        let channels = this.scope(channel);
+                                        this.changes.set_curve(&channels, curve);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        },
+                    );
+                }
+            });
         line.child(columns(
             row,
             [
@@ -231,7 +265,7 @@ impl ChannelProperties {
                     .child(choice("HTP", Merge::Htp))
                     .child(choice("LTP", Merge::Ltp))
                     .into_any_element(),
-                div().truncate().child(modifier).into_any_element(),
+                modifier.into_any_element(),
             ],
         ))
         .into_any_element()

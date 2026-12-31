@@ -158,6 +158,9 @@ It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when
 of the three rotations, the fixed zoom and the lock.
 QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
 the beats start, and every change of tempo. What somebody changes in QLC+ counts more than the file.
+The curves of channels are in the file, too, and count more than those of the library, because another computer may
+not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
+have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.
 
 ## Fixture groups
 
@@ -172,6 +175,12 @@ The arrows in the editor of a fixture group put fixtures into a row or column of
 A fixture that is changed to a mode with fewer channels loses the values of the channels it no longer has, in scenes,
 sequences, sliders and channel groups. QLC+ 4 keeps them in scenes and sends them to the addresses behind the fixture,
 where they move another one.
+
+An RGB panel is wired as in QLC+ 4, but
+
+- the fixtures of a panel that is wired along its columns are called "Column 1", not "Row 1", because that is what
+  each of them is. Their size is that of a column, where QLC+ divides the height by the number of columns.
+- a fixture never goes on in the next universe. QLC+ offers that as an experiment.
 
 ## Virtual console
 

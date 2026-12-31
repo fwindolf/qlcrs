@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, FunctionId, FunctionKind,
-    Place, Show, TempoMap, Timeline,
+    Modifier, Place, Show, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ use crate::{read_fixture, write_fixture};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -22,6 +22,8 @@ pub struct Companion {
     /// The fixture types as they were when the show was saved. The library may change later, and
     /// then the channels could mean something else.
     pub definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
+    /// The curves of channels, for the same reason, and because another computer may not have them.
+    pub modifiers: Vec<Arc<Modifier>>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -92,6 +94,8 @@ struct File {
     #[serde(default)]
     fixtures: Vec<String>,
     #[serde(default)]
+    modifiers: Vec<Arc<Modifier>>,
+    #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
     tempos: Vec<TempoRest>,
@@ -130,7 +134,10 @@ impl Companion {
         });
         let tempos = tempos.collect();
         let beats = Some(show.beats).filter(|beats| *beats != saved_beats(*beats));
-        Self { definitions, places, tempos, beats }
+        let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
+        let modifiers: BTreeSet<_> = modifiers.collect();
+        let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
+        Self { definitions, modifiers: modifiers.collect(), places, tempos, beats }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
@@ -189,8 +196,13 @@ impl Companion {
             return Err("it needs a newer QLCrs".into());
         }
         let file: File = serde_json::from_str(file).map_err(damaged)?;
-        let mut companion =
-            Self { places: file.places, tempos: file.tempos, beats: file.beats, ..Self::default() };
+        let mut companion = Self {
+            modifiers: file.modifiers,
+            places: file.places,
+            tempos: file.tempos,
+            beats: file.beats,
+            ..Self::default()
+        };
         for fixture in &file.fixtures {
             let def = read_fixture(fixture).map_err(|error| format!("it is damaged: {error}"))?;
             companion.definitions.insert(DefKey::of(&def), Arc::new(def));
@@ -203,6 +215,7 @@ impl Companion {
         let file = File {
             version: VERSION,
             fixtures,
+            modifiers: self.modifiers.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             beats: self.beats,
@@ -212,6 +225,7 @@ impl Companion {
 
     pub fn is_empty(&self) -> bool {
         self.definitions.is_empty()
+            && self.modifiers.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.beats.is_none()
