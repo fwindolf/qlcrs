@@ -132,30 +132,33 @@ impl Hid {
             }
         }
         for (path, device) in wanted {
-            let worker = self
-                .workers
-                .entry(path.clone())
-                .or_insert_with(|| start(device.clone(), self.open, replies.clone()));
-            let mut orders = worker.orders();
-            // One that has to stop gets nothing new until another one takes its place.
-            if orders.is_over {
-                continue;
-            }
             let lines = || {
                 self.lines.iter().filter(|(_, line)| line.place.as_deref() == Some(path.as_str()))
             };
             let outputs = || lines().filter(|(_, line)| line.role == Role::Output);
-            orders.is_output = outputs().next().is_some();
-            orders.merges = lines().any(|(_, line)| {
-                line.patch.options.get("merger").is_some_and(|value| value == "1")
-            });
-            if !orders.is_output {
-                orders.frame = None;
-            } else if let Some(frame) = outputs().find_map(|(_, line)| line.frame.as_ref()) {
-                orders.frame = Some(frame.clone());
-            }
             let inputs = lines().filter(|(_, line)| line.role == Role::Input);
-            orders.listeners = inputs.map(|(&id, line)| (id, line.heard.clone())).collect();
+            let orders = Orders {
+                is_output: outputs().next().is_some(),
+                merges: lines().any(|(_, line)| {
+                    line.patch.options.get("merger").is_some_and(|value| value == "1")
+                }),
+                frame: outputs().find_map(|(_, line)| line.frame.clone()),
+                listeners: inputs.map(|(&id, line)| (id, line.heard.clone())).collect(),
+                is_over: false,
+            };
+            let Some(worker) = self.workers.get(&path) else {
+                // With its listeners from the start, or what the device sends first gets lost.
+                let worker = start(device.clone(), self.open, orders, replies.clone());
+                self.workers.insert(path, worker);
+                continue;
+            };
+            let mut before = worker.orders();
+            // One that has to stop gets nothing new until another one takes its place.
+            if before.is_over {
+                continue;
+            }
+            let last_frame = before.frame.take().filter(|_| orders.is_output);
+            *before = Orders { frame: orders.frame.or(last_frame), ..orders };
         }
     }
 }

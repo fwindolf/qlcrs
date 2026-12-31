@@ -31,7 +31,7 @@ const RECEIVES: u8 = 4;
 pub type Open = fn(&Device) -> io::Result<Box<dyn Port>>;
 
 /// What a device has to do right now.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Orders {
     pub is_output: bool,
     /// Sends what comes in, too.
@@ -43,8 +43,8 @@ pub struct Orders {
     pub is_over: bool,
 }
 
-pub fn start(device: Device, open: Open, replies: Replies) -> Worker<Orders> {
-    Worker::start(Orders::default(), move |job| {
+pub fn start(device: Device, open: Open, orders: Orders, replies: Replies) -> Worker<Orders> {
+    Worker::start(orders, move |job| {
         let result = open(&device).and_then(|mut port| match device.kind {
             Kind::Dmx => exchange(job, &mut *port, &replies),
             kind => listen(job, &mut *port, kind, &replies),

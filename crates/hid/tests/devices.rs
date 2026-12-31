@@ -191,6 +191,11 @@ fn a_new_output_waits_for_its_own_values_while_the_input_stays() {
     assert_eq!(device.receive(), block(16, &[4]));
     setup.open(3, Role::Output, "FX5 USB DMX ()", &[]);
     setup.wait_for(3, |state| *state == LineState::Connected);
+    // The device is still served, and what it was sent before is not sent for the new line.
+    for value in [1, 2] {
+        device.send(&block(0, &[value])[1..]);
+        assert_eq!(setup.inputs(1), [(0, value)]);
+    }
     setup.send(3, &[8]);
     assert_eq!(device.receive(), block(0, &[8]));
     assert_eq!(device.receive(), block(16, &[6]));
