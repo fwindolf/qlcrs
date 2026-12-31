@@ -439,6 +439,20 @@ fn a_flash_ends_with_the_client_that_holds_it() {
 }
 
 #[test]
+fn a_client_that_watches_again_gets_the_values_that_did_not_change() {
+    let (socket, _) = start("watch-again");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let has_values =
+        |message: &FromEngine| matches!(message, FromEngine::Event(Event::Frames(_))).then_some(());
+    for _ in 0..2 {
+        anna.ask(Request::WatchFrames(true)).unwrap();
+        anna.wait(|message, _| has_values(message));
+        anna.ask(Request::WatchFrames(false)).unwrap();
+    }
+}
+
+#[test]
 fn a_preview_ends_with_the_client_that_edits() {
     let (socket, _) = start("preview");
     let mut anna = Peer::join(&socket, "Anna");

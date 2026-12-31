@@ -189,6 +189,8 @@ struct OutboxState {
     queue: VecDeque<FromEngine>,
     /// Only the latest is worth sending.
     frames: Option<Vec<Vec<u8>>>,
+    /// The latest ones that were waiting. The same again would only make the client draw again.
+    latest_frames: Option<Vec<Vec<u8>>>,
     closed: bool,
 }
 
@@ -204,7 +206,7 @@ impl Outbox {
         }
         if matches!(message, FromEngine::Event(Event::Opened(_))) {
             // They belong to the show before it, and would arrive after it.
-            state.frames = None;
+            (state.frames, state.latest_frames) = (None, None);
         }
         if state.queue.len() < LONGEST_QUEUE {
             state.queue.push_back(message);
@@ -219,8 +221,17 @@ impl Outbox {
     }
 
     fn set_frames(&self, frames: Vec<Vec<u8>>) {
-        self.lock().frames = Some(frames);
-        self.changed.notify_all();
+        let mut state = self.lock();
+        if state.latest_frames.as_ref() != Some(&frames) {
+            state.latest_frames = Some(frames.clone());
+            state.frames = Some(frames);
+            self.changed.notify_all();
+        }
+    }
+
+    /// Sends the next frames in any case.
+    fn forget_frames(&self) {
+        self.lock().latest_frames = None;
     }
 
     fn close(&self) {
@@ -383,7 +394,10 @@ impl Clients {
             }
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
-            Request::WatchFrames(watch) => client.watches_frames = watch,
+            Request::WatchFrames(watch) => {
+                client.watches_frames = watch;
+                client.outbox.forget_frames();
+            }
             Request::Open(_) | Request::OpenAgain(_) | Request::Save(_) | Request::Shutdown => {
                 unreachable!("handled before")
             }
@@ -466,6 +480,27 @@ mod tests {
         outbox.push(FromEngine::Event(Event::Opened(Box::default())));
         assert!(matches!(outbox.next(), Some(FromEngine::Event(Event::Opened(_)))));
         assert!(outbox.lock().frames.is_none());
+    }
+
+    #[test]
+    fn frames_are_only_sent_when_they_change() {
+        let outbox = Outbox::default();
+        let is_sent = |value: u8| {
+            outbox.set_frames(vec![vec![value]]);
+            let waits = outbox.lock().frames.is_some();
+            waits && outbox.next() == Some(FromEngine::Event(Event::Frames(vec![vec![value]])))
+        };
+        for (at, (value, expected)) in
+            [(1, true), (1, false), (2, true), (2, false), (1, true)].into_iter().enumerate()
+        {
+            assert_eq!(is_sent(value), expected, "step {at}");
+        }
+        // For somebody who begins to watch.
+        outbox.forget_frames();
+        assert!(is_sent(1));
+        outbox.push(FromEngine::Event(Event::Opened(Box::default())));
+        assert!(matches!(outbox.next(), Some(FromEngine::Event(Event::Opened(_)))));
+        assert!(is_sent(1));
     }
 
     #[cfg(unix)]

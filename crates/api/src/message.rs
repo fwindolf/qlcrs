@@ -109,7 +109,8 @@ pub enum Event {
         channel: u32,
         value: u8,
     },
-    /// The DMX values of all universes. A client that is slow gets the latest only.
+    /// The DMX values of all universes: once when the client begins to watch or another show opens,
+    /// then when they change. A client that is slow gets the latest only.
     Frames(Vec<Vec<u8>>),
 }
 
