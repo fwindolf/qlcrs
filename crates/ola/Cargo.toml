@@ -1,0 +1,25 @@
+[package]
+name = "qlcrs-ola"
+description = "Device adapter for the Open Lighting Architecture."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qlcrs-ola"
+path = "src/main.rs"
+
+# Only for the tests.
+[[bin]]
+name = "simulated-ola"
+path = "tests/adapter/simulated.rs"
+test = false
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true

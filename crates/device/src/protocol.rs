@@ -14,8 +14,11 @@ pub struct LineId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
     pub values: Vec<u8>,
-    /// How many of the values belong to fixtures. The rest is 0.
+    /// How many of the values can be something else than 0.
     pub used: u16,
+    /// How far the fixtures reach, without what only Simple Desk uses. Unlike `used`, it does not
+    /// change during a show.
+    pub patched: u16,
 }
 
 /// What a light of a controller shows.

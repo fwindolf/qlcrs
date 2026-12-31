@@ -1,0 +1,37 @@
+[package]
+name = "qlcrs-board"
+description = "Device adapters for the pins of small computers, and for DMX drivers of Linux."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qlcrs-dmx4linux"
+path = "src/bin/dmx4linux.rs"
+
+[[bin]]
+name = "qlcrs-gpio"
+path = "src/bin/gpio.rs"
+
+[[bin]]
+name = "qlcrs-spi"
+path = "src/bin/spi.rs"
+
+# Only for the tests.
+[[bin]]
+name = "simulated-board"
+path = "tests/adapter/simulated.rs"
+test = false
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpiocdev = { version = "0.8", default-features = false, features = ["uapi_v2"] }
+spidev = "0.7"

@@ -2,125 +2,15 @@
 
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
-use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use qlcrs_core::Role;
+use qlcrs_device::LineState;
+use setup::Setup;
 
-use qlcrs_core::{DeviceRef, Patch, Role};
-use qlcrs_device::{Adapter, Event, Frame, LineId, LineSettings, LineState};
+#[path = "../../device/tests/shared/setup.rs"]
+mod setup;
 
-const LONGEST: Duration = Duration::from_secs(20);
-
-/// An adapter that sees the devices of the test.
-struct Setup {
-    folder: PathBuf,
-    adapter: Adapter,
-    events: Receiver<Event>,
-}
-
-impl Setup {
-    /// The name of the program says which adapter it is.
-    fn new(name: &str, program: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("qlcrs-usb-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        // It looks for the list beside itself.
-        let program = folder.join(program);
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_simulated-usb"), &program).unwrap();
-        let (sender, events) = mpsc::channel();
-        let adapter = Adapter::start(program, move |event| {
-            let _ = sender.send(event);
-        });
-        Self { folder, adapter, events }
-    }
-
-    /// Plugs in a device, which `about` describes, such as `1-1|uDMX|16c0|05dc|0100`.
-    fn device(&self, name: &str) -> Device {
-        let path = self.folder.join(name);
-        let _ = std::fs::remove_file(&path);
-        let socket = UnixDatagram::bind(&path).unwrap();
-        socket.set_read_timeout(Some(LONGEST)).unwrap();
-        Device { path, socket }
-    }
-
-    fn plug(&self, devices: &[(&Device, &str)]) {
-        let lines = devices.iter().map(|(it, about)| format!("{}|{about}", it.path.display()));
-        // The adapter must never see half of it.
-        let new = self.folder.join("new");
-        std::fs::write(&new, lines.collect::<Vec<_>>().join("\n")).unwrap();
-        std::fs::rename(new, self.folder.join("devices")).unwrap();
-    }
-
-    fn open(&self, line: u32, role: Role, name: &str, options: &[(&str, &str)]) {
-        let device = DeviceRef { id: Some(name.into()), ..DeviceRef::default() };
-        let options = options.iter().map(|&(name, value)| (name.into(), value.into())).collect();
-        let patch = Patch { adapter: "USB".into(), device, options };
-        let (universe, names) = (line as u16, BTreeMap::new());
-        self.adapter.open(LineId(line), LineSettings { universe, role, patch, init: None, names });
-    }
-
-    fn send(&self, line: u32, first: &[u8]) {
-        let mut values = first.to_vec();
-        values.resize(512, 0);
-        self.adapter.send(LineId(line), Frame { values, used: 512 });
-    }
-
-    fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
-        let until = Instant::now() + LONGEST;
-        let mut others = Vec::new();
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let Ok(event) = self.events.recv_timeout(left) else { panic!("only {others:?}") };
-            match &event {
-                Event::Line { line: found, state } if found.0 == line && is_wanted(state) => return,
-                _ => others.push(event),
-            }
-        }
-    }
-
-    /// The next values of inputs: the channel and the value.
-    fn inputs(&self, count: usize) -> Vec<(u32, u8)> {
-        let until = Instant::now() + LONGEST;
-        let mut values = Vec::new();
-        while values.len() < count {
-            let left = until.saturating_duration_since(Instant::now());
-            match self.events.recv_timeout(left) {
-                Ok(Event::Input { channel, value, .. }) => values.push((channel, value)),
-                Ok(_) => {}
-                Err(_) => panic!("only {values:?}"),
-            }
-        }
-        values
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
-    }
-}
-
-struct Device {
-    path: PathBuf,
-    socket: UnixDatagram,
-}
-
-impl Device {
-    /// Waits until the adapter opens the device.
-    fn opened(&self) {
-        while self.receive() != b"open" {}
-    }
-
-    fn receive(&self) -> Vec<u8> {
-        let mut bytes = [0; 600];
-        let length = self.socket.recv(&mut bytes).expect("the adapter sends something");
-        bytes[..length].to_vec()
-    }
-
-    fn send(&self, bytes: &[u8]) {
-        self.socket.send_to(bytes, format!("{}.adapter", self.path.display())).unwrap();
-    }
+fn start(name: &str, adapter: &str) -> Setup {
+    Setup::new(name, env!("CARGO_BIN_EXE_simulated-usb"), adapter)
 }
 
 /// All 512 channels, after what comes before them.
@@ -134,7 +24,7 @@ fn frame(head: &[&[u8]], first: &[u8]) -> Vec<u8> {
 
 #[test]
 fn udmx_sends_the_wanted_channels_again_and_again() {
-    let setup = Setup::new("udmx", "udmx");
+    let setup = start("udmx", "udmx");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|uDMX|16c0|05dc|0100")]);
     setup.open(0, Role::Output, "uDMX", &[]);
@@ -156,7 +46,7 @@ fn udmx_sends_the_wanted_channels_again_and_again() {
 
 #[test]
 fn udmx_refuses_settings_that_make_no_sense() {
-    let setup = Setup::new("settings", "udmx");
+    let setup = start("settings", "udmx");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|uDMX|16c0|05dc|0100")]);
     setup.open(0, Role::Output, "uDMX", &[("channels", "513")]);
@@ -166,7 +56,7 @@ fn udmx_refuses_settings_that_make_no_sense() {
 
 #[test]
 fn an_old_peperoni_gets_requests() {
-    let setup = Setup::new("request", "peperoni");
+    let setup = start("request", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|Rodin|0ce1|0002|0300")]);
     // The name of QLC+ on Windows.
@@ -181,7 +71,7 @@ fn an_old_peperoni_gets_requests() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_newer_peperoni_waits_for_the_answer_and_recovers_from_a_failure() {
-    let setup = Setup::new("new", "peperoni");
+    let setup = start("new", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|Rodin|0ce1|0013|0500")]);
     setup.open(0, Role::Output, "Rodin", &[]);
@@ -211,7 +101,7 @@ fn new_frame(universe: u8, first: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_peperoni_with_two_universes_sends_both() {
-    let setup = Setup::new("two", "peperoni");
+    let setup = start("two", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|USBDMX21|0ce1|0004|0410")]);
     setup.open(0, Role::Output, "USBDMX21 - Universe 1", &[]);
@@ -226,7 +116,7 @@ fn a_peperoni_with_two_universes_sends_both() {
 
 #[test]
 fn a_peperoni_receives() {
-    let setup = Setup::new("receive", "peperoni");
+    let setup = start("receive", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|X-Switch|0ce1|0001|0300")]);
     setup.open(0, Role::Input, "X-Switch", &[]);
@@ -249,7 +139,7 @@ fn a_peperoni_receives() {
 
 #[test]
 fn an_input_that_does_not_answer_is_told_while_the_output_goes_on() {
-    let setup = Setup::new("deaf", "peperoni");
+    let setup = start("deaf", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|Rodin|0ce1|0002|0300")]);
     setup.open(0, Role::Output, "Rodin", &[]);
@@ -277,7 +167,7 @@ fn an_input_that_does_not_answer_is_told_while_the_output_goes_on() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_universe_that_fails_is_told_although_the_other_one_works() {
-    let setup = Setup::new("half", "peperoni");
+    let setup = start("half", "peperoni");
     let device = setup.device("a");
     setup.plug(&[(&device, "1-1|USBDMX21|0ce1|0004|0500")]);
     // The name of QLC+ on Windows.

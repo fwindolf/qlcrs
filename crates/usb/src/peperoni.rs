@@ -58,7 +58,7 @@ pub fn talk(
     replies: &Replies,
 ) -> io::Result<()> {
     let way = Way::of(device);
-    job.orders(|orders| orders.mute.clear());
+    job.orders(|orders| orders.problems.clear());
     // Light is the usual one, so QLC+ goes on if a device refuses, too.
     unless_gone(port.write(SENT_START_CODE, 0, &[], WRITE_TIMEOUT))?;
     // An adapter that ended in the middle of something leaves the device stuck.
@@ -89,7 +89,7 @@ pub fn talk(
                     true
                 }
             };
-            job.orders(|orders| orders.mute.clone_from(&mute));
+            tell(job, Some(output), mute.contains(&output));
         }
         if listens {
             let received = receive(port).map(|values| {
@@ -100,11 +100,23 @@ pub fn talk(
                 Err(error) if error.kind() == io::ErrorKind::NotConnected => return Err(error),
                 counted => counted.is_err(),
             };
-            job.orders(|orders| orders.is_deaf = is_deaf);
+            tell(job, None, is_deaf);
         }
         thread::sleep(next.saturating_duration_since(Instant::now()));
     }
     Ok(())
+}
+
+/// Tells whether an output, or the input, does not work while the others do.
+fn tell(job: &Job<Orders>, output: Option<usize>, is_broken: bool) {
+    let problem = match output {
+        Some(_) => "The device does not take the values of this output",
+        None => "The input does not answer",
+    };
+    job.orders(|orders| match is_broken {
+        true => orders.problems.insert(output, problem.into()),
+        false => orders.problems.remove(&output),
+    });
 }
 
 fn clear(way: Way, port: &mut dyn Port) -> io::Result<()> {

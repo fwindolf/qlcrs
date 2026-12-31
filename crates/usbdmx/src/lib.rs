@@ -9,8 +9,10 @@ mod cable;
 mod driver;
 mod find;
 mod pro;
+mod uart;
 mod widget;
 mod worker;
 
 pub use cable::{Cable, cables};
 pub use driver::UsbDmx;
+pub use uart::{uart, uarts};

@@ -11,11 +11,15 @@ const PATIENCE: Duration = Duration::from_secs(2);
 fn main() {
     let program = std::env::args().next().unwrap();
     let list = Path::new(&program).with_file_name("cables");
-    let adapter = UsbDmx::new(move || {
+    let find = move || {
         let list = std::fs::read_to_string(&list).unwrap_or_default();
         Some(list.lines().map(cable).collect())
-    });
-    qlcrs_device::serve(adapter.with_patience(PATIENCE));
+    };
+    if Path::new(&program).ends_with("uart") {
+        qlcrs_device::serve(qlcrs_usbdmx::uart(find));
+    } else {
+        qlcrs_device::serve(UsbDmx::new(find).with_patience(PATIENCE));
+    }
 }
 
 /// Such as `/dev/pts/1|0403|6001|DMX USB PRO|EN1`.

@@ -1448,6 +1448,11 @@ impl Playback {
         self.plan.used_channels(universe).max(by_desk)
     }
 
+    /// How many channels of a universe reach to the end of its last fixture, whatever Simple Desk does.
+    pub fn patched_channels(&self, universe: u16) -> usize {
+        self.plan.used_channels(universe)
+    }
+
     /// Simple Desk wins over everything else on these channels, and holds no others.
     pub(crate) fn hold_channels(&mut self, values: &BTreeMap<DmxChannel, u8>) {
         if values.is_empty() {

@@ -161,6 +161,25 @@ differs on purpose here:
 | A USBDMX21 has two inputs, and the second one never gets anything. | It has one. |
 | A Velleman works on Windows only, with its library. | It works everywhere, without it. |
 
+## OLA, SPI, UART, GPIO and DMX4Linux
+
+Their tests expect what the sources of QLC+ 4.14.3 and of OLA say. `qlcrs-ola` was also tried by hand with the server
+of OLA 0.10.9, which got the right values. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| It can run a server of OLA by itself. | `olad` has to run on the same computer. |
+| A server of OLA that is not there when QLC+ starts is never used. | It is used as soon as it is there. |
+| The speed of SPI and the chip of GPIO belong to the computer. | They are the settings `frequency` and `port` of a patch, which QLC+ ignores. |
+| Of several GPIO chips, the first one is used. | The user has to choose one. |
+| Universes on SPI can move while they get their first values. | Nothing is sent before each one has its values. |
+| On SPI, a universe keeps its length when its last fixture is removed, until the project is opened again. | It gets shorter at once. |
+| Of a universe on SPI, Simple Desk overwrites the next one with channels after the last fixture. | They are left out. |
+| A GPIO output is left as it is until its channel first reaches 128. | It gets its level with the first frame. |
+| A GPIO input that is low at the start is told. | It is not, because nobody has pressed anything. |
+| A GPIO input that is high is told again and again. | Only a change is told. |
+| UART, SPI, GPIO and DMX4Linux get zeros or nothing before the first frame. | They get nothing. |
+
 ## Saved projects
 
 With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the

@@ -102,6 +102,7 @@ fn sends_channels_that_have_no_fixture() {
     assert_eq!(playback.simple_desk().values.len(), 1, "there is no second universe");
     assert!(used < 300);
     assert_eq!(playback.used_channels(0), 301);
+    assert_eq!(playback.patched_channels(0), used);
     playback.act_simple_desk(SimpleDeskAction::Reset(DmxChannel(300)));
     assert_eq!(playback.tick(TICK)[0][300], 0);
     assert_eq!(playback.used_channels(0), 301, "the device has to hear about the 0");

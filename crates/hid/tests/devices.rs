@@ -2,133 +2,15 @@
 
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
-use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use qlcrs_core::Role;
+use qlcrs_device::{LineId, LineState};
+use setup::Setup;
 
-use qlcrs_core::{DeviceRef, Patch, Role};
-use qlcrs_device::{Adapter, Event, Frame, LineId, LineSettings, LineState};
+#[path = "../../device/tests/shared/setup.rs"]
+mod setup;
 
-const LONGEST: Duration = Duration::from_secs(20);
-
-/// An adapter that sees the devices of the test.
-struct Setup {
-    folder: PathBuf,
-    adapter: Adapter,
-    events: Receiver<Event>,
-}
-
-impl Setup {
-    fn new(name: &str) -> Self {
-        Self::with_program(name, "hid")
-    }
-
-    /// The name of the program says which adapter it is.
-    fn with_program(name: &str, program: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("qlcrs-hid-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        // It looks for the list beside itself.
-        let program = folder.join(program);
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_simulated-hid"), &program).unwrap();
-        let (sender, events) = mpsc::channel();
-        let adapter = Adapter::start(program, move |event| {
-            let _ = sender.send(event);
-        });
-        Self { folder, adapter, events }
-    }
-
-    /// Plugs in a device, which `about` describes, such as `1-1|Acme Pad|linux`.
-    fn device(&self, name: &str) -> Device {
-        let path = self.folder.join(name);
-        let _ = std::fs::remove_file(&path);
-        let socket = UnixDatagram::bind(&path).unwrap();
-        socket.set_read_timeout(Some(LONGEST)).unwrap();
-        Device { path, socket }
-    }
-
-    fn plug(&self, devices: &[(&Device, &str)]) {
-        let lines = devices.iter().map(|(it, about)| format!("{}|{about}", it.path.display()));
-        // The adapter must never see half of it.
-        let new = self.folder.join("new");
-        std::fs::write(&new, lines.collect::<Vec<_>>().join("\n")).unwrap();
-        std::fs::rename(new, self.folder.join("devices")).unwrap();
-    }
-
-    fn open(&self, line: u32, role: Role, name: &str, options: &[(&str, &str)]) {
-        let device = DeviceRef { id: Some(name.into()), ..DeviceRef::default() };
-        let options = options.iter().map(|&(name, value)| (name.into(), value.into())).collect();
-        let patch = Patch { adapter: "HID".into(), device, options };
-        let (universe, names) = (line as u16, BTreeMap::new());
-        self.adapter.open(LineId(line), LineSettings { universe, role, patch, init: None, names });
-    }
-
-    fn send(&self, line: u32, first: &[u8]) {
-        self.send_used(line, first, 512);
-    }
-
-    fn send_used(&self, line: u32, first: &[u8], used: u16) {
-        let mut values = first.to_vec();
-        values.resize(512, 0);
-        self.adapter.send(LineId(line), Frame { values, used });
-    }
-
-    fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
-        let until = Instant::now() + LONGEST;
-        let mut others = Vec::new();
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let Ok(event) = self.events.recv_timeout(left) else { panic!("only {others:?}") };
-            match &event {
-                Event::Line { line: found, state } if found.0 == line && is_wanted(state) => return,
-                _ => others.push(event),
-            }
-        }
-    }
-
-    /// The next values of inputs: the channel and the value.
-    fn inputs(&self, count: usize) -> Vec<(u32, u8)> {
-        let until = Instant::now() + LONGEST;
-        let mut values = Vec::new();
-        while values.len() < count {
-            let left = until.saturating_duration_since(Instant::now());
-            match self.events.recv_timeout(left) {
-                Ok(Event::Input { channel, value, .. }) => values.push((channel, value)),
-                Ok(_) => {}
-                Err(_) => panic!("only {values:?}"),
-            }
-        }
-        values
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
-    }
-}
-
-struct Device {
-    path: PathBuf,
-    socket: UnixDatagram,
-}
-
-impl Device {
-    /// Waits until the adapter opens the device.
-    fn opened(&self) {
-        while !self.receive().is_empty() {}
-    }
-
-    fn receive(&self) -> Vec<u8> {
-        let mut bytes = [0; 64];
-        let length = self.socket.recv(&mut bytes).expect("the adapter sends something");
-        bytes[..length].to_vec()
-    }
-
-    fn send(&self, bytes: &[u8]) {
-        self.socket.send_to(bytes, format!("{}.adapter", self.path.display())).unwrap();
-    }
+fn hid(name: &str) -> Setup {
+    Setup::new(name, env!("CARGO_BIN_EXE_simulated-hid"), "hid")
 }
 
 /// Every message has 34 bytes: 0, the number of the block, and 32 values.
@@ -142,7 +24,7 @@ const FX5: &str = "1-1|FX5 USB DMX ()|dmx";
 
 #[test]
 fn a_dmx_interface_gets_only_what_changes_and_never_a_dark_block() {
-    let setup = Setup::new("dmx");
+    let setup = hid("dmx");
     let device = setup.device("fx5");
     setup.plug(&[(&device, FX5)]);
     setup.open(0, Role::Output, "FX5 USB DMX ()", &[]);
@@ -169,7 +51,7 @@ fn a_dmx_interface_gets_only_what_changes_and_never_a_dark_block() {
 
 #[test]
 fn a_dmx_interface_receives_and_merges_until_it_is_no_longer_used() {
-    let setup = Setup::new("receive");
+    let setup = hid("receive");
     let device = setup.device("fx5");
     setup.plug(&[(&device, FX5)]);
     setup.open(1, Role::Input, "FX5 USB DMX ()", &[("merger", "1")]);
@@ -189,7 +71,7 @@ fn a_dmx_interface_receives_and_merges_until_it_is_no_longer_used() {
 
 #[test]
 fn a_new_output_waits_for_its_own_values_while_the_input_stays() {
-    let setup = Setup::new("both");
+    let setup = hid("both");
     let device = setup.device("fx5");
     setup.plug(&[(&device, FX5)]);
     setup.open(1, Role::Output, "FX5 USB DMX ()", &[]);
@@ -212,7 +94,7 @@ fn a_new_output_waits_for_its_own_values_while_the_input_stays() {
 
 #[test]
 fn a_joystick_of_linux_keeps_its_place_when_it_is_plugged_in_again() {
-    let setup = Setup::new("linux");
+    let setup = hid("linux");
     let event = |value: i16, kind: u8, number: u8| {
         let [low, high] = value.to_ne_bytes();
         [0, 0, 0, 0, low, high, kind, number]
@@ -242,7 +124,7 @@ fn a_joystick_of_linux_keeps_its_place_when_it_is_plugged_in_again() {
 
 #[test]
 fn two_equal_joysticks_need_a_choice() {
-    let setup = Setup::new("equal");
+    let setup = hid("equal");
     let (first, second) = (setup.device("a"), setup.device("b"));
     setup.plug(&[(&first, "1-1|Acme Pad|mac"), (&second, "1-2|Acme Pad|mac")]);
     setup.open(0, Role::Input, "Acme Pad", &[]);
@@ -260,7 +142,7 @@ fn two_equal_joysticks_need_a_choice() {
 
 #[test]
 fn a_velleman_interface_gets_all_channels_again_and_again() {
-    let setup = Setup::with_program("velleman", "velleman");
+    let setup = Setup::new("velleman", env!("CARGO_BIN_EXE_simulated-hid"), "velleman");
     let (device, stick) = (setup.device("k8062"), setup.device("js0"));
     let list = [(&stick, "1-1|Acme Stick|linux"), (&device, "1-2|Velleman Device|velleman")];
     setup.plug(&list);

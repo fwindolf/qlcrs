@@ -92,7 +92,7 @@ impl plugged::Device for Device {
         }
     }
 
-    fn output(&self) -> usize {
+    fn output(&self, _: u16) -> usize {
         self.output
     }
 

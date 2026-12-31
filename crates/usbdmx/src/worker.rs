@@ -115,13 +115,7 @@ impl Session {
         match self {
             Self::Open => {
                 if let Some(values) = frames.values().next() {
-                    port.set_break()?;
-                    thread::sleep(BREAK);
-                    port.clear_break()?;
-                    thread::sleep(MARK_AFTER_BREAK);
-                    port.write_all(&[&[0], &values[..]].concat())?;
-                    // The next break would cut off what is still in the chip.
-                    port.flush()?;
+                    send_plain(port, values)?;
                 }
                 Ok(None)
             }
@@ -179,6 +173,17 @@ impl Session {
             }
         }
     }
+}
+
+/// For a cable without a program of its own.
+pub fn send_plain(port: &mut dyn SerialPort, values: &[u8]) -> io::Result<()> {
+    port.set_break()?;
+    thread::sleep(BREAK);
+    port.clear_break()?;
+    thread::sleep(MARK_AFTER_BREAK);
+    port.write_all(&[&[0], values].concat())?;
+    // The next break would cut off what is still in the chip.
+    port.flush()
 }
 
 /// The channels to send, those first that are certainly wrong. One that is not known yet, like all

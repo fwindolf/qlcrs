@@ -1,6 +1,7 @@
 //! For adapters of devices that the operating system lists by itself.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -27,8 +28,9 @@ pub trait Device: Clone + Send + 'static {
     /// What it writes on other systems.
     fn other_name(&self) -> &str;
     fn can(&self, role: Role) -> bool;
-    /// Which of its outputs this one is.
-    fn output(&self) -> usize {
+    /// Which of its outputs a line for this universe gets. Lines with the same one share it, and
+    /// the latest values count.
+    fn output(&self, _universe: u16) -> usize {
         0
     }
     fn options(&self) -> Vec<DeviceOption> {
@@ -42,31 +44,52 @@ pub struct Orders {
     /// By the number of the output. `None` until the first frame, because a dark one would be seen.
     pub outputs: BTreeMap<usize, Option<Frame>>,
     pub listeners: BTreeMap<LineId, Arc<Mutex<Heard>>>,
-    /// Those of each patch.
-    pub options: Vec<BTreeMap<String, String>>,
-    /// The other way round: the device does not answer when asked for its input.
-    pub is_deaf: bool,
-    /// The outputs that the device does not take, while others work.
-    pub mute: BTreeSet<usize>,
+    /// Those of each patch, with its output if it has one.
+    pub options: Vec<(Option<usize>, BTreeMap<String, String>)>,
+    /// What does not work while the rest does, by the number of the output. `None` is the input.
+    pub problems: BTreeMap<Option<usize>, String>,
     /// Nobody needs the device any more, so it has to stop.
     pub is_over: bool,
 }
 
 impl Orders {
+    /// Like [`Heard::begin`].
+    pub fn begin(&self, channel: u32, value: u8, replies: &Replies) {
+        self.tell(channel, value, Heard::begin, replies);
+    }
+
     pub fn hear(&self, values: impl IntoIterator<Item = (u32, u8)>, replies: &Replies) {
         for (channel, value) in values {
-            for (&line, heard) in &self.listeners {
-                if heard.lock().expect("nobody panics here").set(channel, value) {
-                    replies.send(Reply::Input { line, channel, value });
-                }
+            self.tell(channel, value, Heard::set, replies);
+        }
+    }
+
+    fn tell(
+        &self,
+        channel: u32,
+        value: u8,
+        is_new: fn(&mut Heard, u32, u8) -> bool,
+        replies: &Replies,
+    ) {
+        for (&line, heard) in &self.listeners {
+            if is_new(&mut heard.lock().expect("nobody panics here"), channel, value) {
+                replies.send(Reply::Input { line, channel, value });
             }
         }
     }
 
     /// What the patches say, without those that say nothing.
     pub fn option<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
-        let texts = self.options.iter().filter_map(move |options| options.get(name));
+        let texts = self.options.iter().filter_map(move |(_, options)| options.get(name));
         texts.map(|text| text.trim()).filter(|text| !text.is_empty())
+    }
+
+    /// The number that the first patch says, or `usual`.
+    pub fn number(&self, name: &str, (min, max): (u32, u32), usual: u32) -> io::Result<u32> {
+        let Some(text) = self.option(name).next() else { return Ok(usual) };
+        let number = text.parse().ok().filter(|number| (min..=max).contains(number));
+        number
+            .ok_or_else(|| io::Error::other(format!("{text} is not from {min} to {max} ({name})")))
     }
 }
 
@@ -85,6 +108,7 @@ pub struct Plugged<D> {
 }
 
 struct Line {
+    universe: u16,
     role: Role,
     patch: Patch,
     /// The path of the device, and the number of the output.
@@ -99,7 +123,7 @@ impl<D: Device> Driver for Plugged<D> {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line: id, role, patch, heard: known, .. } => {
+            Request::Open { line: id, universe, role, patch, heard: known, .. } => {
                 // Newer than what the engine knew when it wrote the request.
                 let before = self.lines.remove(&id).filter(|line| line.role == Role::Input);
                 let heard = before.map_or_else(
@@ -107,7 +131,10 @@ impl<D: Device> Driver for Plugged<D> {
                     |line| line.heard.clone(),
                 );
                 let told = Told::default();
-                self.lines.insert(id, Line { role, patch, place: None, told, frame: None, heard });
+                self.lines.insert(
+                    id,
+                    Line { universe, role, patch, place: None, told, frame: None, heard },
+                );
                 self.connect(replies);
             }
             Request::Close { line } => {
@@ -178,24 +205,18 @@ impl<D: Device> Plugged<D> {
                     LineState::Failed("Devices of this kind have no lights to control".into())
                 }
                 Found::Device(device) => {
-                    line.place = Some((device.path().to_owned(), device.output()));
+                    line.place = Some((device.path().to_owned(), device.output(line.universe)));
                     wanted.entry(device.path().to_owned()).or_insert(device);
                     // The state of the device follows.
                     if let Some(worker) = self.workers.get(device.path())
                         && let Some(mut state) = worker.state()
                     {
-                        let orders = worker.orders();
-                        let problem = match line.role {
-                            Role::Input => orders.is_deaf.then_some("The input does not answer"),
-                            _ => orders
-                                .mute
-                                .contains(&device.output())
-                                .then_some("The device does not take the values of this output"),
-                        };
-                        if let Some(problem) = problem
-                            && state == LineState::Connected
+                        let output = device.output(line.universe);
+                        let place = (line.role == Role::Output).then_some(output);
+                        if state == LineState::Connected
+                            && let Some(problem) = worker.orders().problems.get(&place)
                         {
-                            state = LineState::Failed(problem.into());
+                            state = LineState::Failed(problem.clone());
                         }
                         line.told.tell(id, state, replies);
                     }
@@ -222,7 +243,7 @@ impl<D: Device> Plugged<D> {
             // One that has to stop gets nothing new until another one takes its place.
             if !now.is_over {
                 let new = orders(&path, &self.lines, std::mem::take(&mut now.outputs));
-                *now = Orders { is_deaf: now.is_deaf, mute: std::mem::take(&mut now.mute), ..new };
+                *now = Orders { problems: std::mem::take(&mut now.problems), ..new };
             }
         }
     }
@@ -236,17 +257,18 @@ fn orders(
 ) -> Orders {
     let mut orders = Orders::default();
     for (&id, line) in lines {
-        let Some((_, output)) = line.place.as_ref().filter(|(place, _)| place == path) else {
+        let Some((_, own)) = line.place.as_ref().filter(|(place, _)| place == path) else {
             continue;
         };
-        orders.options.push(line.patch.options.clone());
+        let output = (line.role == Role::Output).then_some(*own);
+        orders.options.push((output, line.patch.options.clone()));
         if line.role == Role::Input {
             orders.listeners.insert(id, line.heard.clone());
             continue;
         }
         // A new output goes on with what the old one sent.
-        let frame = line.frame.clone().or_else(|| before.remove(output).flatten());
-        let shown = orders.outputs.entry(*output).or_default();
+        let frame = line.frame.clone().or_else(|| before.remove(own).flatten());
+        let shown = orders.outputs.entry(*own).or_default();
         *shown = shown.take().or(frame);
     }
     orders
@@ -260,9 +282,15 @@ fn known_devices(devices: &[impl Device]) -> Vec<KnownDevice> {
         if !names.insert(device.name().trim()) {
             continue;
         }
-        let mut options = device.options();
-        let same = devices.iter().filter(|other| other.name().trim() == device.name().trim());
-        let places: Vec<_> = same.map(|other| other.place().to_owned()).collect();
+        let same = || devices.iter().filter(|other| other.name().trim() == device.name().trim());
+        // They can have different ones.
+        let mut options: Vec<DeviceOption> = Vec::new();
+        for option in same().flat_map(Device::options) {
+            if !options.iter().any(|known| known.name == option.name) {
+                options.push(option);
+            }
+        }
+        let places: Vec<_> = same().map(|other| other.place().to_owned()).collect();
         if places.len() > 1 {
             options.push(DeviceOption::new("port", OptionKind::Choice(places)));
         }
@@ -313,6 +341,7 @@ mod tests {
         let device = DeviceRef { id: Some("Pad".into()), ..DeviceRef::default() };
         let patch = Patch { adapter: "Pad".into(), device, options: BTreeMap::new() };
         let line = Line {
+            universe: 0,
             role: Role::Input,
             patch,
             place: None,

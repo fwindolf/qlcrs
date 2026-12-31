@@ -29,7 +29,7 @@ fn settings(options: &[&str]) -> LineSettings {
 }
 
 fn frame(value: u8) -> Frame {
-    Frame { values: vec![value; 512], used: 512 }
+    Frame { values: vec![value; 512], used: 512, patched: 512 }
 }
 
 fn wait_for(events: &Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {

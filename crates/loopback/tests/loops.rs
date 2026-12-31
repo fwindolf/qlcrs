@@ -77,7 +77,7 @@ fn an_output_comes_back_on_the_input_with_the_same_number() {
         let mut values = first.to_vec();
         values.resize(512, 0);
         values[20] = 100;
-        rig.adapter.send(LineId(0), Frame { values, used: 512 });
+        rig.adapter.send(LineId(0), Frame { values, used: 512, patched: 512 });
     };
     let light = |line, value| {
         rig.adapter.light(LineId(line), 9, Light { value, variant: 0 });

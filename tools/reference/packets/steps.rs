@@ -68,7 +68,7 @@ impl Step {
         let mut values = bytes(&self.words);
         let used = values.len() as u16;
         values.resize(UNIVERSE_SIZE, 0);
-        Frame { values, used }
+        Frame { values, used, patched: used }
     }
 }
 

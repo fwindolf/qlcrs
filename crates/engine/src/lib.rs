@@ -49,18 +49,23 @@ use sounds::Sounds;
 const MOST_REPORTS: usize = 4096;
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 13] = [
+const ADAPTERS: [(&str, &str); 18] = [
     ("ArtNet", "qlcrs-artnet"),
     ("DMX USB", "qlcrs-usbdmx"),
+    ("DMX4Linux", "qlcrs-dmx4linux"),
     ("E1.31", "qlcrs-sacn"),
     ("ENTTEC Wing", "qlcrs-wing"),
+    ("GPIO", "qlcrs-gpio"),
     ("HID", "qlcrs-hid"),
     ("Loopback", "qlcrs-loopback"),
     ("MIDI", "qlcrs-midi"),
+    ("OLA", "qlcrs-ola"),
     ("OS2L", "qlcrs-os2l"),
     ("OSC", "qlcrs-osc"),
     ("Peperoni", "qlcrs-peperoni"),
+    ("SPI", "qlcrs-spi"),
     (sounds::ADAPTER, "qlcrs-audio"),
+    ("UART", "qlcrs-uart"),
     ("Velleman", "qlcrs-velleman"),
     ("uDMX", "qlcrs-udmx"),
 ];
@@ -750,7 +755,8 @@ impl Engine {
             let values =
                 frames.get(*universe as usize).map_or_else(|| vec![0; 512], |v| v.to_vec());
             let used = self.playback.used_channels(*universe) as u16;
-            adapter.send(line, Frame { values, used });
+            let patched = self.playback.patched_channels(*universe) as u16;
+            adapter.send(line, Frame { values, used, patched });
         }
         self.sounds.play(
             elapsed,

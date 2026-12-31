@@ -25,11 +25,16 @@ struct Setup {
 
 impl Setup {
     fn new(name: &str, cables: &[&Device]) -> Self {
+        Self::with_program(name, cables, "adapter")
+    }
+
+    /// The name of the program says which adapter it is.
+    fn with_program(name: &str, cables: &[&Device], program: &str) -> Self {
         let folder =
             std::env::temp_dir().join(format!("qlcrs-usbdmx-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         // It looks for the list beside itself.
-        let program = folder.join("adapter");
+        let program = folder.join(program);
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_simulated-usbdmx"), &program).unwrap();
         plug(&folder, cables);
         let (sender, events) = mpsc::channel();
@@ -48,7 +53,7 @@ impl Setup {
     }
 
     fn send(&self, line: u32, first: &[u8]) {
-        self.adapter.send(LineId(line), Frame { values: universe(first), used: 512 });
+        self.adapter.send(LineId(line), Frame { values: universe(first), used: 512, patched: 512 });
     }
 
     fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
@@ -199,6 +204,21 @@ fn an_open_cable_gets_the_plain_frame_again_and_again_and_never_a_dark_one() {
 }
 
 #[test]
+fn a_port_without_usb_gets_the_same_as_an_open_cable() {
+    let mut device = Device::new("0000|0000|ttyAMA0|");
+    let setup = Setup::with_program("uart", &[&device], "uart");
+    setup.open(0, Role::Output, "ttyAMA0", &[]);
+    setup.connected(0);
+    setup.send(0, &[7, 8, 9]);
+    let frame = [&[0], &universe(&[7, 8, 9])[..]].concat();
+    device.expect(&frame);
+    device.expect(&frame);
+    setup.restart(&device);
+    setup.connected(0);
+    device.expect(&frame);
+}
+
+#[test]
 fn a_pro_sends_and_receives() {
     let mut device = Device::new("0403|6001|DMX USB PRO|EN1");
     let setup = Setup::new("pro", &[&device]);
@@ -262,7 +282,7 @@ fn a_dmx4all_cable_gets_single_channels() {
     setup.connected(0);
     let mut values = universe(&[0, 5]);
     values[300] = 6;
-    setup.adapter.send(LineId(0), Frame { values, used: 512 });
+    setup.adapter.send(LineId(0), Frame { values, used: 512, patched: 512 });
     device.expect(&[0xe2, 1, 5]);
     device.port.write_all(b"G").unwrap();
     device.expect(&[0xe3, 44, 6]);

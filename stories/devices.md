@@ -37,7 +37,7 @@ In QLC+ 4: `inputoutputmanager.cpp`, `inputoutputpatcheditor.cpp`, `inputprofile
 | midi-clock | 4 5 | sends MIDI clock to the program | beat, start and stop can be used |
 | usb-dmx | 4 5 | uses a USB DMX adapter (Open, Pro, uDMX, Peperoni, Velleman) | the values arrive |
 | hid | 4 5 | uses a joystick or a HID controller | its controls can be used |
-| other-devices | 4 5 | uses Enttec Wing, OLA, SPI, UART or GPIO | they work |
+| other-devices | 4 5 | uses Enttec Wing, OLA, SPI, UART, GPIO or DMX4Linux | they work |
 | os2l | 4 5 | receives beats and buttons from DJ software | they can be used |
 | loopback | 4 5 | leads the output of a universe back as input | values arrive |
 

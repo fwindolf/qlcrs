@@ -46,8 +46,7 @@ mod simulated {
         let _ = std::fs::remove_file(&own);
         let socket = UnixDatagram::bind(own)?;
         socket.connect(&device.path)?;
-        // So the device knows that it is open.
-        socket.send(&[])?;
+        socket.send(b"open")?;
         Ok(Box::new(Socket(socket)))
     }
 

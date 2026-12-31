@@ -2,11 +2,13 @@
 paths:
   - "crates/device/**/*.rs"
   - "crates/artnet/**/*.rs"
+  - "crates/board/**/*.rs"
   - "crates/hid/**/*.rs"
   - "crates/loopback/**/*.rs"
   - "crates/midi/**/*.rs"
   - "crates/audio/**/*.rs"
   - "crates/net/**/*.rs"
+  - "crates/ola/**/*.rs"
   - "crates/os2l/**/*.rs"
   - "crates/osc/**/*.rs"
   - "crates/sacn/**/*.rs"

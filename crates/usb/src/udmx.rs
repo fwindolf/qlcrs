@@ -1,5 +1,4 @@
 use std::io;
-use std::str::FromStr;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,8 +21,9 @@ pub fn talk(job: &Job<Orders>, _: &Device, port: &mut dyn Port, _: &Replies) -> 
     let mut misses = Misses::default();
     while let Some((frame, settings, false)) = job.orders(|orders| {
         let frame = orders.outputs.values().flatten().next().cloned();
-        let settings = number(orders, "frequency", FREQUENCIES, USUAL_FREQUENCY)
-            .and_then(|frequency| Ok((frequency, number(orders, "channels", CHANNELS, 512)?)));
+        let settings = orders
+            .number("frequency", FREQUENCIES, USUAL_FREQUENCY)
+            .and_then(|frequency| Ok((frequency, orders.number("channels", CHANNELS, 512)?)));
         (frame, settings, orders.is_over)
     }) {
         let (frequency, channels) = settings?;
@@ -38,10 +38,4 @@ pub fn talk(job: &Job<Orders>, _: &Device, port: &mut dyn Port, _: &Replies) -> 
         thread::sleep(next.saturating_duration_since(Instant::now()));
     }
     Ok(())
-}
-
-fn number(orders: &Orders, name: &str, (min, max): (u32, u32), usual: u32) -> io::Result<u32> {
-    let Some(text) = orders.option(name).next() else { return Ok(usual) };
-    let number = u32::from_str(text).ok().filter(|number| (min..=max).contains(number));
-    number.ok_or_else(|| io::Error::other(format!("{text} is not from {min} to {max} ({name})")))
 }

@@ -324,7 +324,7 @@ fn dmx_values_are_only_sent_when_they_change() {
     rig.open(0, Role::Output, named("Synth", 0));
     rig.look();
     let mut send = |values: [u8; 3]| {
-        let frame = Frame { values: values.to_vec(), used: 3 };
+        let frame = Frame { values: values.to_vec(), used: 3, patched: 3 };
         rig.midi.handle(Request::Frame { line: LineId(0), frame }, &rig.replies);
         rig.desk.received("a")
     };
