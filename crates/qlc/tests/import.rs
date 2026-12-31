@@ -35,7 +35,7 @@ fn reads_fixtures_and_scenes() {
         ("Warm", 500, 1000)
     );
     let values: Vec<_> =
-        scene.scene().unwrap()[&FixtureId(0)].iter().map(|(c, v)| (*c, *v)).collect();
+        scene.scene().unwrap().values[&FixtureId(0)].iter().map(|(c, v)| (*c, *v)).collect();
     assert_eq!(values, [(0, 255), (1, 0), (4, 200)], "0 is kept, and channel 9 does not exist");
 }
 
@@ -84,6 +84,25 @@ fn reads_matrices() {
     assert_eq!(function.kind, FunctionKind::Matrix(matrix));
     assert_eq!(function.blend, Blend::Mask);
     assert_eq!(function.speed, Speed { fade_in_ms: 10, fade_out_ms: 20, duration_ms: 300 });
+}
+
+#[test]
+fn reads_palettes_and_their_scenes() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let looks: Vec<_> = show.palettes.values().map(|palette| palette.look.clone()).collect();
+    let expected = [
+        Look::Dimmer(127),
+        Look::Colour { rgb: 0xff_8000, white_amber_uv: Some(0x10_2030) },
+        Look::Position { pan: Some(180), tilt: Some(-20) },
+        Look::Shutter { preset: "StrobeSlowToFast".into(), percent: 50 },
+    ];
+    assert_eq!(looks, expected);
+    let scene = show.functions[&FunctionId(23)].scene().unwrap();
+    assert_eq!(scene.palettes, [PaletteId(2), PaletteId(1)], "in the order of the file");
+    assert_eq!(scene.palette_fixtures, [FixtureId(0), FixtureId(1)]);
+    assert_eq!(scene.palette_groups, [GroupId(4)]);
+    let scene = show.functions[&FunctionId(3)].scene().unwrap();
+    assert!(scene.palette_fixtures.is_empty(), "only scenes with palettes need them");
 }
 
 #[test]
@@ -165,9 +184,16 @@ fn reports_everything_it_leaves_out() {
             name: "Letters".into(),
             uses: "text matrix".into(),
         },
+        Skipped::Function {
+            id: FunctionId(24),
+            name: "Zoomed".into(),
+            uses: "zoom palette".into(),
+        },
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         unsupported("Function/Show", 1),
+        unsupported("Palette/Dimmer", 1),
+        unsupported("Palette/Zoom", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);

@@ -38,6 +38,7 @@ fn moving_head() -> FixtureDef {
             name: "4ch".into(),
             channels: vec![0, 1, 2, 3],
             heads: vec![vec![3]],
+            ..FixtureMode::default()
         }],
     }
 }

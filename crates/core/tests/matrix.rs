@@ -39,6 +39,7 @@ fn bar() -> FixtureDef {
             name: "9ch".into(),
             channels: (0..9).collect(),
             heads: vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]],
+            ..FixtureMode::default()
         }],
     }
 }

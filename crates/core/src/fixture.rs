@@ -82,6 +82,9 @@ pub struct Capability {
     pub min: u8,
     pub max: u8,
     pub name: String,
+    /// What the range does, in the words of QLC+, such as `StrobeSlowToFast`. Can be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preset: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +108,7 @@ impl ChannelDef {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixtureMode {
     pub name: String,
     /// Indices into [`FixtureDef::channels`], in DMX order.
@@ -114,6 +117,11 @@ pub struct FixtureMode {
     /// channels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heads: Vec<Vec<u16>>,
+    /// How far it can turn, or 0 if that is not known.
+    #[serde(default)]
+    pub pan_degrees: u16,
+    #[serde(default)]
+    pub tilt_degrees: u16,
 }
 
 /// Where a head has its channels, as positions in the mode.

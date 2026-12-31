@@ -66,6 +66,24 @@
    <Bus Role="Fade">2</Bus>
   </Function>
   <Function ID="5" Type="Show" Name="Rainbow"/>
+  <Palette ID="1" Type="Dimmer" Name="Half" Value="127"/>
+  <Palette ID="2" Type="Color" Name="Mix" Value="#ff8000102030"/>
+  <Palette ID="3" Type="PanTilt" Name="Stage" Value="180,-20"/>
+  <Palette ID="4" Type="Shutter" Name="Strobe" Value="9,50"/>
+  <Palette ID="5" Type="Zoom" Name="Wide" Value="30"/>
+  <Palette ID="6" Type="Dimmer" Name="Fan" Value="0" Fan="Linear" Layout="XAscending" Amount="100" FanValue="255"/>
+  <Function ID="23" Type="Scene" Name="Palettes">
+   <FixtureVal ID="0">1,9</FixtureVal>
+   <FixtureVal ID="1"/>
+   <FixtureGroup ID="4"/>
+   <Palette ID="2"/>
+   <Palette ID="1"/>
+   <Palette ID="77"/>
+  </Function>
+  <Function ID="24" Type="Scene" Name="Zoomed">
+   <Palette ID="1"/>
+   <Palette ID="5"/>
+  </Function>
   <Function ID="20" Type="RGBMatrix" Name="Stripes" BlendMode="Mask">
    <Speed FadeIn="10" FadeOut="20" Duration="300"/>
    <Direction>Backward</Direction>

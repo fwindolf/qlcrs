@@ -16,7 +16,7 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     Function, FunctionId, FunctionKind, LiveAction, Matrix, MatrixDrives, PatternRef, Plan,
-    Playback, RunOrder, Show, Speed, UNIVERSE_SIZE,
+    Playback, RunOrder, Scene, Show, Speed, UNIVERSE_SIZE,
 };
 use qlcrs_qlc::{Library, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -208,7 +208,7 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
     let mut by_type: [Vec<FunctionId>; 6] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
-            FunctionKind::Scene(values) if values.is_empty() => continue,
+            FunctionKind::Scene(scene) if *scene == Scene::default() => continue,
             FunctionKind::Scene(_) => 0,
             FunctionKind::Collection(_) => 1,
             FunctionKind::Chaser(_) => 2,
@@ -250,6 +250,8 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
     let efx = match &function.kind {
         FunctionKind::Efx(efx) => efx,
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
+        // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
+        FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),
         _ => return false,
     };
     // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as

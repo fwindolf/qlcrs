@@ -28,8 +28,8 @@ pub fn par() -> FixtureDef {
             channel("Wheel", ChannelGroup::Colour, None, 7),
         ],
         modes: vec![
-            FixtureMode { name: "3ch".into(), channels: vec![0, 1, 2], heads: vec![] },
-            FixtureMode { name: "1ch".into(), channels: vec![0], heads: vec![] },
+            FixtureMode { name: "3ch".into(), channels: vec![0, 1, 2], ..FixtureMode::default() },
+            FixtureMode { name: "1ch".into(), channels: vec![0], ..FixtureMode::default() },
         ],
     }
 }
@@ -60,7 +60,7 @@ pub fn function(kind: FunctionKind) -> Function {
 }
 
 pub fn scene(list: &[(FixtureId, u16, u8)]) -> Function {
-    function(FunctionKind::Scene(values(list)))
+    function(FunctionKind::Scene(Scene { values: values(list), ..Scene::default() }))
 }
 
 pub fn with_fades(fade_in_ms: u32, fade_out_ms: u32, function: Function) -> Function {

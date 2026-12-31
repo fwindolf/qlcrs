@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoScripts, Part};
+use crate::palette::palette_values;
 use crate::runner::Runner;
 use crate::{
     Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head, Matrix,
@@ -23,6 +24,8 @@ pub struct Plan {
     fixtures: BTreeMap<FixtureId, PlannedFixture>,
     pub(crate) functions: BTreeMap<FunctionId, Function>,
     efx: BTreeMap<FunctionId, PlannedEfx>,
+    /// What the palettes of scenes add below their own values.
+    palettes: BTreeMap<FunctionId, Values>,
     pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
@@ -293,8 +296,22 @@ impl Plan {
                 matrices.insert(id, pixels);
             }
         }
+        let palettes = show.functions.iter().filter_map(|(&id, function)| {
+            let scene = function.scene().filter(|scene| !scene.palettes.is_empty())?;
+            Some((id, palette_values(show, scene)))
+        });
+        let palettes = palettes.collect();
         let functions = show.functions.clone();
-        Self { universes, slots, fixtures, functions, efx, canvases, matrices, curves }
+        Self { universes, slots, fixtures, functions, efx, palettes, canvases, matrices, curves }
+    }
+
+    fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {
+        let Some(palettes) = self.palettes.get(&scene) else { return values };
+        let mut all = palettes.clone();
+        for (fixture, channels) in values {
+            all.entry(fixture).or_default().extend(channels);
+        }
+        all
     }
 
     /// `from` holds the values of the scene before, if a chaser goes from one to the next.
@@ -595,9 +612,10 @@ impl Playback {
                 continue;
             }
             let old = std::mem::take(&mut fader.fades);
-            let values = self.runner.scene_values(&plan.functions, fader.function);
+            let values = self.runner.scene_values(&plan.functions, fader.function).clone();
+            let values = plan.with_palettes(fader.function, values);
             fader.fades = plan
-                .fades(values, None)
+                .fades(&values, None)
                 .iter()
                 .map(|planned| {
                     let same =
@@ -633,6 +651,7 @@ impl Playback {
     fn change_fader(&mut self, change: FaderChange) {
         match change {
             FaderChange::Start { function, fade_in_ms, blend_from, values } => {
+                let values = self.plan.with_palettes(function, values);
                 let fades = self.plan.fades(&values, blend_from.as_ref());
                 let fades =
                     fades.iter().map(|fade| Fade::new(fade, fade_in_ms, &self.values)).collect();

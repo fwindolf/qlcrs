@@ -143,7 +143,7 @@ impl Runner {
 
     pub fn scene_values<'a>(&'a self, functions: &'a Functions, id: FunctionId) -> &'a Values {
         static EMPTY: Values = Values::new();
-        let own = || functions.get(&id).and_then(Function::scene);
+        let own = || Some(&functions.get(&id)?.scene()?.values);
         self.replaced.get(&id).or_else(own).unwrap_or(&EMPTY)
     }
 
@@ -249,7 +249,8 @@ impl Runner {
             State::Idle => {
                 let (overrides, from) = (run.overrides, run.blend_from);
                 let values = self.scene_values(functions, id).clone();
-                if values.is_empty() {
+                let scene = functions[&id].scene().expect("checked above");
+                if values.is_empty() && scene.palettes.is_empty() {
                     return self.stop(id);
                 }
                 self.changes.push(FaderChange::Start {

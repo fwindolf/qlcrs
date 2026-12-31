@@ -7,6 +7,7 @@ mod efx;
 mod fixture;
 mod history;
 mod matrix;
+mod palette;
 mod playback;
 mod runner;
 mod show;
@@ -21,9 +22,10 @@ pub use matrix::{
     FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
     ScriptEngine,
 };
+pub use palette::{Look, Palette, PaletteId};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
 pub use show::{
     Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
-    FunctionKind, RunOrder, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing,
+    FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing,
     UNIVERSE_SIZE, Values,
 };

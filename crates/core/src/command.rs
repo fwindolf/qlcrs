@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
-    GroupId, Matrix, Modifier, PatternRef, Show, UNIVERSE_SIZE, Values,
+    GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show, UNIVERSE_SIZE, Values,
 };
 
 /// The only way to change a [`Show`].
@@ -30,6 +30,8 @@ pub enum Command {
     RemoveScript(String),
     PutGroup(GroupId, FixtureGroup),
     RemoveGroup(GroupId),
+    PutPalette(PaletteId, Palette),
+    RemovePalette(PaletteId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
     RemoveFunction(FunctionId),
@@ -65,6 +67,8 @@ pub enum CommandError {
     ScriptInUse(String),
     UnknownGroup(GroupId),
     GroupInUse(GroupId),
+    UnknownPalette(PaletteId),
+    PaletteInUse(PaletteId),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
@@ -99,6 +103,8 @@ impl fmt::Display for CommandError {
             Self::ScriptInUse(name) => write!(f, "script {name} is still in use"),
             Self::UnknownGroup(id) => write!(f, "fixture group {} does not exist", id.0),
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
+            Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
+            Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
@@ -222,11 +228,25 @@ impl Command {
                 }])
             }
             Self::RemoveGroup(id) => {
-                if matrices(show).any(|matrix| matrix.group == Some(*id)) {
+                let in_scene = scenes(show).any(|scene| scene.palette_groups.contains(id));
+                if in_scene || matrices(show).any(|matrix| matrix.group == Some(*id)) {
                     return Err(CommandError::GroupInUse(*id));
                 }
                 let old = show.groups.remove(id).ok_or(CommandError::UnknownGroup(*id))?;
                 Ok(vec![Self::PutGroup(*id, old)])
+            }
+            Self::PutPalette(id, palette) => {
+                Ok(vec![match show.palettes.insert(*id, palette.clone()) {
+                    Some(old) => Self::PutPalette(*id, old),
+                    None => Self::RemovePalette(*id),
+                }])
+            }
+            Self::RemovePalette(id) => {
+                if scenes(show).any(|scene| scene.palettes.contains(id)) {
+                    return Err(CommandError::PaletteInUse(*id));
+                }
+                let old = show.palettes.remove(id).ok_or(CommandError::UnknownPalette(*id))?;
+                Ok(vec![Self::PutPalette(*id, old)])
             }
             Self::PutFunction(id, function) => {
                 check_function(show, *id, function)?;
@@ -257,13 +277,13 @@ impl Command {
                 let FunctionKind::Scene(scene) = &mut function.kind else {
                     return Err(CommandError::NotAScene(*scene_id));
                 };
-                let values = scene.entry(*fixture).or_default();
+                let values = scene.values.entry(*fixture).or_default();
                 let old = match value {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
                 if values.is_empty() {
-                    scene.remove(fixture);
+                    scene.values.remove(fixture);
                 }
                 Ok(vec![Self::SetSceneChannel {
                     scene: *scene_id,
@@ -274,6 +294,10 @@ impl Command {
             }
         }
     }
+}
+
+fn scenes(show: &Show) -> impl Iterator<Item = &Scene> {
+    show.functions.values().filter_map(Function::scene)
 }
 
 fn matrices(show: &Show) -> impl Iterator<Item = &Matrix> {
@@ -344,6 +368,18 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
             efx.fixtures.iter().find(|entry| !show.fixtures.contains_key(&entry.fixture))
     {
         return Err(CommandError::UnknownFixture(entry.fixture));
+    }
+    if let Some(scene) = function.scene() {
+        let fixtures = &mut scene.palette_fixtures.iter();
+        if let Some(&id) = fixtures.find(|id| !show.fixtures.contains_key(id)) {
+            return Err(CommandError::UnknownFixture(id));
+        }
+        if let Some(&id) = scene.palette_groups.iter().find(|id| !show.groups.contains_key(id)) {
+            return Err(CommandError::UnknownGroup(id));
+        }
+        if let Some(&id) = scene.palettes.iter().find(|id| !show.palettes.contains_key(id)) {
+            return Err(CommandError::UnknownPalette(id));
+        }
     }
     if let FunctionKind::Matrix(matrix) = &function.kind {
         if let Some(id) = matrix.group.filter(|id| !show.groups.contains_key(id)) {

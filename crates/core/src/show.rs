@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier};
+use crate::{
+    ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier, Palette, PaletteId,
+};
 
 pub const UNIVERSE_SIZE: usize = 512;
 
@@ -85,7 +87,7 @@ pub struct Speed {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FunctionKind {
-    Scene(Values),
+    Scene(Scene),
     /// Functions that run at the same time.
     Collection(Vec<FunctionId>),
     /// Functions that run one after the other.
@@ -93,6 +95,18 @@ pub enum FunctionKind {
     Sequence(Sequence),
     Efx(Efx),
     Matrix(Matrix),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scene {
+    pub values: Values,
+    /// Applied before the values, in this order, to the fixtures and groups below.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palettes: Vec<PaletteId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_fixtures: Vec<FixtureId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_groups: Vec<GroupId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,9 +171,9 @@ pub enum SpeedSource {
 }
 
 impl Function {
-    pub fn scene(&self) -> Option<&Values> {
+    pub fn scene(&self) -> Option<&Scene> {
         match &self.kind {
-            FunctionKind::Scene(values) => Some(values),
+            FunctionKind::Scene(scene) => Some(scene),
             _ => None,
         }
     }
@@ -177,7 +191,7 @@ impl Function {
     /// All channel values in the function itself, not in its children.
     pub fn values(&self) -> Vec<&Values> {
         match &self.kind {
-            FunctionKind::Scene(values) => vec![values],
+            FunctionKind::Scene(scene) => vec![&scene.values],
             FunctionKind::Sequence(sequence) => {
                 sequence.steps.iter().map(|step| &step.values).collect()
             }
@@ -189,6 +203,7 @@ impl Function {
     pub fn uses(&self, fixture: FixtureId) -> bool {
         match &self.kind {
             FunctionKind::Efx(efx) => efx.fixtures.iter().any(|entry| entry.fixture == fixture),
+            FunctionKind::Scene(scene) if scene.palette_fixtures.contains(&fixture) => true,
             _ => self.values().iter().any(|values| values.contains_key(&fixture)),
         }
     }
@@ -197,6 +212,9 @@ impl Function {
         if let FunctionKind::Efx(efx) = &mut self.kind {
             efx.fixtures.retain(|entry| entry.fixture != fixture);
         }
+        if let FunctionKind::Scene(scene) = &mut self.kind {
+            scene.palette_fixtures.retain(|&id| id != fixture);
+        }
         for values in self.values_mut() {
             values.remove(&fixture);
         }
@@ -204,7 +222,7 @@ impl Function {
 
     fn values_mut(&mut self) -> Vec<&mut Values> {
         match &mut self.kind {
-            FunctionKind::Scene(values) => vec![values],
+            FunctionKind::Scene(scene) => vec![&mut scene.values],
             FunctionKind::Sequence(sequence) => {
                 sequence.steps.iter_mut().map(|step| &mut step.values).collect()
             }
@@ -228,6 +246,8 @@ pub struct Show {
     pub fixtures: BTreeMap<FixtureId, Fixture>,
     #[serde(default)]
     pub groups: BTreeMap<GroupId, FixtureGroup>,
+    #[serde(default)]
+    pub palettes: BTreeMap<PaletteId, Palette>,
     pub functions: BTreeMap<FunctionId, Function>,
 }
 

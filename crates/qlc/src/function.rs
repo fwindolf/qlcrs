@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Axis, Blend, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, Matrix, MatrixDrives, PatternRef, RunOrder, Sequence, SequenceStep,
-    Shape, Show, Speed, SpeedSource, Spread, Timing, Values,
+    FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder,
+    Scene, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Timing, Values,
 };
 use roxmltree::Node;
 
@@ -25,11 +25,33 @@ pub(crate) struct Functions {
     unsupported: BTreeMap<FunctionId, String>,
     /// Functions with values for channels that do not exist, and how many.
     lost_values: BTreeMap<FunctionId, usize>,
+    /// Palettes that are not supported yet, and why.
+    left_out_palettes: BTreeMap<PaletteId, &'static str>,
     /// The scripts that matrices use.
     scripts: BTreeMap<String, Arc<str>>,
 }
 
 impl Functions {
+    pub fn read_palette(&mut self, show: &mut Show, node: Node, skip: &mut impl FnMut(String)) {
+        let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };
+        let id = PaletteId(id);
+        let field = |name| node.attribute(name).unwrap_or_default();
+        let look = read_look(field("Type"), field("Value")).and_then(|look| {
+            // Spreads the values over the positions of the fixtures.
+            let fans = !matches!(field("Fan"), "" | "Flat");
+            if fans { Err("palette with fanning") } else { Ok(look) }
+        });
+        match look {
+            Ok(look) => {
+                _ = show.palettes.insert(id, Palette { name: field("Name").into(), look });
+            }
+            Err(reason) => {
+                skip(format!("Palette/{}", field("Type")));
+                self.left_out_palettes.insert(id, reason);
+            }
+        }
+    }
+
     pub fn read(
         &mut self,
         show: &Show,
@@ -66,7 +88,13 @@ impl Functions {
         };
 
         let name = node.attribute("Name").unwrap_or_default().to_owned();
-        let uses = unsupported_parts(node);
+        let mut uses = unsupported_parts(node);
+        let is_scene = matches!(kind, FunctionKind::Scene(_));
+        for palette in elements(node).filter(|node| is_scene && node.tag_name().name() == "Palette")
+        {
+            let id = PaletteId(palette.attribute("ID").map_or(0, number));
+            uses.extend(self.left_out_palettes.get(&id));
+        }
         if let FunctionKind::Matrix(Matrix { pattern: PatternRef::Script(script), .. }) = &kind
             && uses.is_empty()
         {
@@ -115,7 +143,7 @@ impl Functions {
         if base.is_none() {
             self.before_scene.push(id);
         }
-        let base = base.cloned().unwrap_or_default();
+        let base = base.map(|scene| scene.values.clone()).unwrap_or_default();
         let steps = read_steps(node, |step, speed, note| {
             let mut values = base.clone();
             // "fixture:channel,value,channel,value:fixture:..."
@@ -208,6 +236,7 @@ impl Functions {
         else {
             return;
         };
+        let scene = &mut scene.values;
         if scene.is_empty() {
             if let Some(first) = sequence.steps.first() {
                 *scene = first.values.clone();
@@ -246,7 +275,6 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
                 Some("Audio") => uses.insert("audio matrix"),
                 _ => false,
             },
-            "Palette" => uses.insert("Palette"),
             // Sequences before QLC+ 4.12, which newer versions do not read either.
             "Sequence" => uses.insert("old sequence"),
             _ => false,
@@ -255,24 +283,104 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
     uses
 }
 
-fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Values {
-    let mut values = Values::new();
+/// The numbers that QLC+ gives to the presets of shutter channels, starting at 1.
+const PRESETS: [&str; 27] = [
+    "SlowToFast",
+    "FastToSlow",
+    "NearToFar",
+    "FarToNear",
+    "BigToSmall",
+    "SmallToBig",
+    "ShutterOpen",
+    "ShutterClose",
+    "StrobeSlowToFast",
+    "StrobeFastToSlow",
+    "StrobeRandom",
+    "StrobeRandomSlowToFast",
+    "StrobeRandomFastToSlow",
+    "StrobeFrequency",
+    "StrobeFreqRange",
+    "PulseSlowToFast",
+    "PulseFastToSlow",
+    "PulseFrequency",
+    "PulseFreqRange",
+    "RampUpSlowToFast",
+    "RampUpFastToSlow",
+    "RampDownSlowToFast",
+    "RampDownFastToSlow",
+    "RampUpFrequency",
+    "RampUpFreqRange",
+    "RampDownFrequency",
+    "RampDownFreqRange",
+];
+
+/// Returns what is not supported if it cannot read it.
+fn read_look(kind: &str, value: &str) -> Result<Look, &'static str> {
+    let degrees = |text: &str| Some(text.trim().parse().unwrap_or(0));
+    let hex = |text| u32::from_str_radix(text, 16).unwrap_or(0);
+    let pair = value.split_once(',');
+    Ok(match (kind, pair) {
+        ("Dimmer", _) => Look::Dimmer(value.trim().parse::<f32>().unwrap_or(0.0).round() as u8),
+        // "#rrggbb" or "#rrggbbwwaauv"
+        ("Color", _) if value.is_ascii() && matches!(value.len(), 7 | 13) => Look::Colour {
+            rgb: hex(&value[1..7]),
+            white_amber_uv: value.get(7..).filter(|rest| !rest.is_empty()).map(hex),
+        },
+        ("Pan", _) => Look::Position { pan: degrees(value), tilt: None },
+        ("Tilt", _) => Look::Position { pan: None, tilt: degrees(value) },
+        ("PanTilt", Some((pan, tilt))) => Look::Position { pan: degrees(pan), tilt: degrees(tilt) },
+        ("Shutter", Some((preset, percent))) => {
+            let preset = (number(preset) as usize).checked_sub(1).and_then(|at| PRESETS.get(at));
+            let preset = preset.ok_or("shutter palette without a preset")?;
+            Look::Shutter { preset: (*preset).into(), percent: number(percent) as u8 }
+        }
+        ("Zoom", _) => return Err("zoom palette"),
+        ("Position3D", _) => return Err("3D position palette"),
+        ("Gobo", _) => return Err("gobo palette"),
+        _ => return Err("unknown palette"),
+    })
+}
+
+fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
+    let mut scene = Scene::default();
+    let values = &mut scene.values;
     for child in elements(node) {
         match child.tag_name().name() {
             "FixtureVal" => {
                 let fixture = child.attribute("ID").map_or(0, number);
-                *lost += set_all(show, &mut values, fixture, &numbers(text(child)));
+                *lost += set_all(show, values, fixture, &numbers(text(child)));
+                let id = FixtureId(fixture);
+                if show.fixtures.contains_key(&id) && !scene.palette_fixtures.contains(&id) {
+                    scene.palette_fixtures.push(id);
+                }
             }
             // Written by old versions.
             "Value" => {
                 let field = |name| child.attribute(name).map_or(0, number);
                 let pair = [field("Channel"), number(text(child))];
-                *lost += set_all(show, &mut values, field("Fixture"), &pair);
+                *lost += set_all(show, values, field("Fixture"), &pair);
+            }
+            // References to what does not exist are dropped, as in QLC+.
+            "Palette" => {
+                let id = PaletteId(child.attribute("ID").map_or(0, number));
+                if show.palettes.contains_key(&id) && !scene.palettes.contains(&id) {
+                    scene.palettes.push(id);
+                }
+            }
+            "FixtureGroup" => {
+                let id = GroupId(child.attribute("ID").map_or(0, number));
+                if show.groups.contains_key(&id) && !scene.palette_groups.contains(&id) {
+                    scene.palette_groups.push(id);
+                }
             }
             _ => {}
         }
     }
-    values
+    if scene.palettes.is_empty() {
+        scene.palette_fixtures.clear();
+        scene.palette_groups.clear();
+    }
+    scene
 }
 
 /// Takes channels and values in turns. Returns how many were for fixtures or channels that do not

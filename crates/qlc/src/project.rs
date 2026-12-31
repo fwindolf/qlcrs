@@ -57,9 +57,12 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                     import.read_group(node);
                 }
                 let mut functions = Functions::default();
+                for node in elements(part).filter(|node| node.tag_name().name() == "Palette") {
+                    functions.read_palette(&mut import.show, node, &mut skip);
+                }
                 for node in elements(part) {
                     match node.tag_name().name() {
-                        "Fixture" | "FixtureGroup" => {}
+                        "Fixture" | "FixtureGroup" | "Palette" => {}
                         "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
                     }
@@ -215,7 +218,12 @@ impl Import {
             let heads = heads.chunks(head_size).map(<[u16]>::to_vec).collect();
             def.channels.extend(channels);
             let channels = (first..def.channels.len()).collect();
-            def.modes.push(FixtureMode { name: name.clone(), channels, heads });
+            def.modes.push(FixtureMode {
+                name: name.clone(),
+                channels,
+                heads,
+                ..FixtureMode::default()
+            });
         }
         (key, name)
     }

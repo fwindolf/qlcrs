@@ -2,7 +2,7 @@ use qlcrs_core::{Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, Fixtu
 use roxmltree::Node;
 
 use crate::Error;
-use crate::xml::{child_text, elements, number, parse, text};
+use crate::xml::{child, child_text, elements, number, parse, text};
 
 /// Reads a `.qxf` file.
 pub fn read_fixture(file: &str) -> Result<FixtureDef, Error> {
@@ -20,8 +20,18 @@ pub fn read_fixture(file: &str) -> Result<FixtureDef, Error> {
     for node in elements(root).filter(|node| node.tag_name().name() == "Channel") {
         def.channels.extend(read_channel(node));
     }
+    let turns = |node| {
+        let focus = child(child(node, "Physical")?, "Focus")?;
+        let degrees = |name| focus.attribute(name).map_or(0, number) as u16;
+        Some((degrees("PanMax"), degrees("TiltMax")))
+    };
     for node in elements(root).filter(|node| node.tag_name().name() == "Mode") {
-        def.modes.extend(read_mode(node, &def.channels));
+        if let Some(mut mode) = read_mode(node, &def.channels) {
+            // A mode can have its own physical data.
+            let turns = turns(node).or_else(|| turns(root)).unwrap_or_default();
+            (mode.pan_degrees, mode.tilt_degrees) = turns;
+            def.modes.push(mode);
+        }
     }
     Ok(def)
 }
@@ -51,6 +61,7 @@ fn read_channel(node: Node) -> Option<ChannelDef> {
                 min: child.attribute("Min").map_or(0, |value| number(value) as u8),
                 max: child.attribute("Max").map_or(0, |value| number(value) as u8),
                 name: text(child).into(),
+                preset: child.attribute("Preset").unwrap_or_default().into(),
             }),
             _ => {}
         }
@@ -60,7 +71,7 @@ fn read_channel(node: Node) -> Option<ChannelDef> {
 
 fn read_mode(node: Node, channels: &[ChannelDef]) -> Option<FixtureMode> {
     let name = node.attribute("Name").filter(|name| !name.is_empty())?;
-    let mut mode = FixtureMode { name: name.into(), channels: Vec::new(), heads: Vec::new() };
+    let mut mode = FixtureMode { name: name.into(), ..FixtureMode::default() };
     for child in elements(node).filter(|child| child.tag_name().name() == "Channel") {
         // Not trimmed, because some names end with a space.
         let name = child.text().unwrap_or("");
