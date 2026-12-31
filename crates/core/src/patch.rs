@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,15 @@ pub struct KnownDevice {
     pub name: String,
     /// What it can be used for, and the settings that a patch can have for that.
     pub roles: BTreeMap<Role, Vec<DeviceOption>>,
+}
+
+/// Another device in the network that answered a search, such as a converter to DMX.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Node {
+    pub address: Ipv4Addr,
+    /// As it calls itself.
+    pub name: String,
+    pub description: String,
 }
 
 /// One of the [`Patch::options`].

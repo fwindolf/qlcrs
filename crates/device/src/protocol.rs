@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Patch, Role, SoundId};
+use qlcrs_core::{DeviceRef, KnownDevice, Node, Patch, Role, SoundId};
 use serde::{Deserialize, Serialize};
 
 /// A connection between the engine and one device, numbered by the engine.
@@ -125,6 +125,8 @@ pub enum Reply {
     },
     /// Every device that could be used, whenever that changes.
     Devices(Vec<KnownDevice>),
+    /// Everything that answers in the network, whenever that changes.
+    Nodes(Vec<Node>),
     Sound {
         sound: SoundId,
         state: SoundState,

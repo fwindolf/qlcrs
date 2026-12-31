@@ -27,6 +27,11 @@ fn receiver() -> UdpSocket {
     socket
 }
 
+/// The adapter also looks for receivers.
+fn is_search(packet: &[u8]) -> bool {
+    packet[8..10] == [0, 0x20]
+}
+
 /// One dimmer that takes 5 seconds to full.
 fn show() -> Show {
     let dimmer = ChannelDef {
@@ -107,6 +112,9 @@ fn restart_during_a_fade() -> Duration {
         thread::sleep(TICK);
         let mut packet = [0; 1024];
         while let Ok(length) = socket.recv(&mut packet) {
+            if is_search(&packet) {
+                continue;
+            }
             assert_eq!(length, 18 + 512);
             assert_eq!(packet[14..16], [3, 0], "the universe");
             if before.is_some() && packet[12] == 1 {
@@ -156,7 +164,9 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
             thread::sleep(TICK);
             let mut packet = [0; 1024];
             while socket.recv(&mut packet).is_ok() {
-                received.push(packet[18]);
+                if !is_search(&packet) {
+                    received.push(packet[18]);
+                }
             }
         }
         received

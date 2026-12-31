@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::{Patch, Role, UNIVERSE_SIZE};
 use qlcrs_device::{Driver, Frame, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Interface, Listener, bind_shared, interfaces, known_devices};
+use qlcrs_net::{Heard, Interface, Listener, bind_shared, interfaces, known_devices};
 use socket2::SockRef;
 
 use crate::packet::{self, Sequence};
@@ -36,7 +36,7 @@ struct Line {
     /// Only while the line works.
     connection: Option<Connection>,
     /// The last values, because only changes matter. While it is connected, they are with the source.
-    heard: [u8; UNIVERSE_SIZE],
+    heard: Heard,
     told: Told,
 }
 
@@ -51,7 +51,7 @@ type Listeners = Arc<Mutex<BTreeMap<LineId, Ear>>>;
 struct Ear {
     /// The number in the network.
     universe: u16,
-    heard: [u8; UNIVERSE_SIZE],
+    heard: Heard,
 }
 
 impl Driver for Sacn {
@@ -63,7 +63,7 @@ impl Driver for Sacn {
                 self.disconnect(id);
                 // Newer than what the engine knew when it wrote the request.
                 let before = self.lines.remove(&id).filter(|line| line.role == Role::Input);
-                let heard = before.map_or_else(|| values(&known), |line| line.heard);
+                let heard = before.map_or_else(|| Heard::new(&known), |line| line.heard);
                 let (settings, connection, told) = (None, None, Told::default());
                 let line = Line { universe, role, patch, settings, connection, heard, told };
                 self.lines.insert(id, line);
@@ -238,25 +238,12 @@ fn input_socket(source: Source) -> io::Result<UdpSocket> {
     }
 }
 
-fn values(known: &BTreeMap<u32, u8>) -> [u8; UNIVERSE_SIZE] {
-    let mut values = [0; UNIVERSE_SIZE];
-    for (&channel, &value) in known {
-        if let Some(known) = values.get_mut(channel as usize) {
-            *known = value;
-        }
-    }
-    values
-}
-
 fn hear(listeners: &Listeners, packet: &[u8], replies: &Replies) {
     let Some((universe, values)) = packet::read(packet) else { return };
     let mut listeners = listeners.lock().expect("listening does not panic");
     for (&line, ear) in listeners.iter_mut().filter(|(_, ear)| ear.universe == universe) {
-        for ((channel, &value), heard) in (0..).zip(values).zip(&mut ear.heard) {
-            if *heard != value {
-                *heard = value;
-                replies.send(Reply::Input { line, channel, value });
-            }
-        }
+        ear.heard.hear(values, |channel, value| {
+            replies.send(Reply::Input { line, channel, value });
+        });
     }
 }

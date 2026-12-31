@@ -96,6 +96,7 @@ mod tests {
         let address = Ipv4Addr::new(10, 1, 2, 3);
         let interfaces = [address, Ipv4Addr::LOCALHOST].map(|address| Interface {
             address,
+            mask: Ipv4Addr::BROADCAST,
             broadcast: Ipv4Addr::BROADCAST,
             card: None,
         });

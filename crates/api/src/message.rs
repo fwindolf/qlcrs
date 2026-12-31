@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
-    LiveAction, LiveState, Modifier, Part, Position, Show, SoundInfo, Values,
+    LiveAction, LiveState, Modifier, Node, Part, Position, Show, SoundInfo, Values,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -300,6 +300,9 @@ pub struct Devices {
     /// The devices that can be used right now, by their kind. A kind is only complete while the show
     /// uses it or a client asks with [`Request::WatchDevices`].
     pub known: BTreeMap<String, Vec<KnownDevice>>,
+    /// What answers in the network, by the kind of device. They are looked for while the show has an
+    /// output of that kind.
+    pub nodes: BTreeMap<String, Vec<Node>>,
     /// Why audio functions are silent or play on another device, until they start again.
     pub sound_problems: BTreeMap<FunctionId, String>,
 }

@@ -641,6 +641,9 @@ impl Engine {
             device::Event::Devices(devices) => {
                 self.devices.known.insert(adapter, devices);
             }
+            device::Event::Nodes(nodes) => {
+                self.devices.nodes.insert(adapter, nodes);
+            }
             device::Event::Sound { sound, state } => {
                 self.sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
             }
@@ -806,6 +809,7 @@ impl Engine {
         }
         self.devices.adapters.retain(|name, _| !unused(name));
         self.devices.known.retain(|name, _| !unused(name));
+        self.devices.nodes.retain(|name, _| !unused(name));
     }
 
     fn start_adapter(&mut self, name: &str) {

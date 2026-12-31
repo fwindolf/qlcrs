@@ -8,9 +8,17 @@ use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, Patch, Role};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interface {
     pub address: Ipv4Addr,
+    pub mask: Ipv4Addr,
     pub broadcast: Ipv4Addr,
     /// The hardware address of the network card.
     pub card: Option<[u8; 6]>,
+}
+
+impl Interface {
+    /// Whether the address is in the network that this one leads to.
+    pub fn reaches(&self, address: Ipv4Addr) -> bool {
+        self.address & self.mask == address & self.mask
+    }
 }
 
 /// In the order in which QLC+ numbers them.
@@ -21,6 +29,7 @@ pub fn interfaces() -> Vec<Interface> {
         .filter_map(|interface| match interface.addr {
             IfAddr::V4(v4) => Some(Interface {
                 address: v4.ip,
+                mask: v4.netmask,
                 broadcast: v4.broadcast.filter(|_| !v4.ip.is_loopback()).unwrap_or(v4.ip),
                 card: interface.mac_addr.map(|card| card.0),
             }),

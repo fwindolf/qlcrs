@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{KnownDevice, Patch, Role, SoundId};
+use qlcrs_core::{KnownDevice, Node, Patch, Role, SoundId};
 
 use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
 
@@ -24,9 +24,10 @@ const STABLE_AFTER: Duration = Duration::from_secs(10);
 /// How many names a line can learn from its device, and how long each can be.
 const MOST_NAMES: usize = 4096;
 const LONGEST_NAME: usize = 255;
-/// How many settings of a line and devices the engine hears of.
+/// How many settings of a line, devices and nodes the engine hears of.
 const MOST_SETTINGS: usize = 64;
 const MOST_DEVICES: usize = 256;
+const MOST_NODES: usize = 256;
 /// How many channels of a line are remembered.
 const MOST_HEARD: usize = 1 << 16;
 
@@ -54,6 +55,7 @@ pub enum Event {
     },
     /// See [`Reply::Devices`].
     Devices(Vec<KnownDevice>),
+    Nodes(Vec<Node>),
     Sound {
         sound: SoundId,
         state: SoundState,
@@ -473,6 +475,10 @@ impl<R: Fn(Event)> Supervisor<R> {
                 Ok(Signal::Reply(Reply::Devices(mut devices))) => {
                     devices.truncate(MOST_DEVICES);
                     (self.report)(Event::Devices(devices));
+                }
+                Ok(Signal::Reply(Reply::Nodes(mut nodes))) => {
+                    nodes.truncate(MOST_NODES);
+                    (self.report)(Event::Nodes(nodes));
                 }
                 Ok(Signal::Reply(Reply::Input { line, channel, value })) => {
                     if let Some(open) = self.shared.lock().lines.get_mut(&line)

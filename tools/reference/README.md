@@ -74,8 +74,8 @@ sending anything:
     target/qlcplus-5.4.0/packets target/qlcplus-5.4.0/build/plugins/artnet/src/libartnet.so < tools/reference/packets/artnet.txt
 
 Tests of `qlcrs-artnet`, `qlcrs-sacn` and `qlcrs-osc` do the same steps and compare the packets and values. They leave
-out the numbers of packets, the address of the network card, the search for devices, and frames that are repeated. The
-inputs of Art-Net have no adapter in QLCrs yet.
+out the numbers of packets, the address of the network card, what the program calls itself, and frames that are
+repeated.
 
 QLCrs differs from QLC+ on purpose here:
 
@@ -84,6 +84,12 @@ QLCrs differs from QLC+ on purpose here:
 | The number of the first E1.31 packet is 1, so receivers can ignore the first 20 after a restart. | The first frame goes out twice, with numbers that get past that. |
 | An E1.31 input ignores the multicast address of the project and always listens to the one of its universe. | It listens to the address of the project. |
 | Without a multicast address, universes after 255 have none that works. | They get the one that the standard gives their number. |
+| Answers to a search for Art-Net devices name the universe of QLC+, even if the patch sets another. | They name the one in the network. |
+| If an Art-Net universe is an input and an output, the answer names the input only. | There is an answer for each. |
+| An Art-Net input gets nothing if the last byte of its universe in the network is 128 or more. | It gets its values. |
+| Answers to a search for Art-Net devices have 8 bits of the universe where the standard has 4. | They have 4. |
+| Only the first of several inputs for the same Art-Net universe gets values. | All of them do. |
+| An Art-Net node stays in the list for good. | It goes when it has not answered for 10 seconds. |
 | OSC sends no dark channels at the start. | It sends all channels in use, because the receiver may still have others from before. |
 | An OSC control that was not used yet gets no light if its profile does not know its path. | It gets the light as soon as it is used. |
 | Every OSC name in a profile is used as a path. | Only those that begin with `/` are, for the others the path that came in counts. |

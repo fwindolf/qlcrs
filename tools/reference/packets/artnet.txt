@@ -1,6 +1,9 @@
 # Art-Net. The first frame of a universe is never dark, because QLC+ sends nothing for it.
 output 0 outputIP=127.0.0.2
 sent 127.0.0.1:6454 41 72 74 2d 4e 65 74 00*2 20 00 0e 02 00
+# Somebody looks for devices.
+receive 6454 41 72 74 2d 4e 65 74 00 00 20 00 0e 02 00
+sent 127.0.0.1:6454 41 72 74 2d 4e 65 74 00*2 21 7f 00*2 01 36 19 04 20 00*2 ff*2 00 f0 ff*2 51 4c 43 2b 00*14 51 20 4c 69 67 68 74 20 43 6f 6e 74 72 6f 6c*2 65 72 20 50 6c 75 73 20 2d 20 41 72 74 4e 65 74 20 69 6e 74 65 72 66 61 63 65 00*87 01 80 00*7 80 00*18 11 22 33 44 55 66 00*32
 output 1 outputIP=127.0.0.2 outputUni=259 transmitMode=Full
 output 2 outputIP=127.0.0.2 outputUni=16 transmitMode=Partial
 output 3

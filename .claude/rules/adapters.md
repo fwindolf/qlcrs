@@ -24,5 +24,6 @@ goes on.
   light.
 - An adapter answers the engine while a device or the network blocks. A call that can hang runs on its own thread
   or with a time limit.
+- An input begins with what arrives after it was opened. Nothing that waited in a socket or port from before counts.
 - An adapter translates between the engine and one protocol and decides nothing about the show.
 - What the protocol or a well-known device expects (a rate, a start-up message, a size) is stated with its source.

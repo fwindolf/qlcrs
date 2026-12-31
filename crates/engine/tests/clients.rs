@@ -835,11 +835,15 @@ fn a_client_that_looks_for_devices_gets_those_that_the_show_does_not_use() {
     let mut ben = Peer::join(&socket, "Ben");
     ben.ask(Request::WatchDevices(true)).unwrap();
     anna.until(|now| now.devices.known.get("OSC").is_some_and(|known| known[0].name == "Pad"));
+    anna.until(|now| now.devices.nodes.get("OSC").is_some_and(|nodes| nodes[0].name == "Node"));
     // Nobody else would end it.
     let id = ben.client.id();
     anna.ask(Request::SetRights { client: id, rights: Rights::new() }).unwrap();
-    let nobody_looks =
-        |now: &Snapshot| now.devices.known.is_empty() && !now.devices.adapters.contains_key("OSC");
+    let nobody_looks = |now: &Snapshot| {
+        now.devices.known.is_empty()
+            && now.devices.nodes.is_empty()
+            && !now.devices.adapters.contains_key("OSC")
+    };
     anna.until(nobody_looks);
     anna.ask(Request::SetRights { client: id, rights: Right::ALL.into() }).unwrap();
     ben.ask(Request::WatchDevices(true)).unwrap();

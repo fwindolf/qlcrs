@@ -1,4 +1,92 @@
+use qlcrs_net::Interface;
+
 pub const PORT: u16 = 6454;
+/// How this program calls itself to others.
+pub const NAME: &str = "QLCrs";
+const LONG_NAME: &str = "QLCrs lighting control";
+
+const HEADER: [u8; 8] = *b"Art-Net\0";
+const DMX: u16 = 0x5000;
+const POLL: u16 = 0x2000;
+const POLL_REPLY: u16 = 0x2100;
+const VERSION: u16 = 14;
+
+/// What others send.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Packet<'a> {
+    Dmx { universe: u16, values: &'a [u8] },
+    Poll,
+    PollReply { name: String, description: String },
+}
+
+/// `None` if it is something else or damaged.
+pub fn read(packet: &[u8]) -> Option<Packet<'_>> {
+    let (kind, rest) = packet.strip_prefix(&HEADER)?.split_first_chunk()?;
+    match u16::from_le_bytes(*kind) {
+        DMX => {
+            let (&[_, _, _, _, low, high, long, short], values) = rest.split_first_chunk()?;
+            let length = usize::from(u16::from_be_bytes([long, short]));
+            let values = &values[..length.min(values.len())];
+            Some(Packet::Dmx { universe: u16::from_le_bytes([low, high]), values })
+        }
+        POLL => Some(Packet::Poll),
+        POLL_REPLY => Some(Packet::PollReply {
+            name: text(rest.get(16..34)?),
+            description: text(rest.get(34..98)?),
+        }),
+        _ => None,
+    }
+}
+
+/// It ends at the first zero.
+fn text(bytes: &[u8]) -> String {
+    let text = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
+    String::from_utf8_lossy(text).trim().to_owned()
+}
+
+fn start(kind: u16) -> Vec<u8> {
+    [&HEADER[..], &kind.to_le_bytes()].concat()
+}
+
+/// Asks everybody to answer.
+pub fn poll() -> Vec<u8> {
+    let mut packet = start(POLL);
+    packet.extend(VERSION.to_be_bytes());
+    // Answer again on every change, and send no messages of low priority.
+    packet.extend([2, 0]);
+    packet
+}
+
+/// Tells others about a universe that this program sends or takes.
+pub fn poll_reply(interface: Interface, universe: u16, is_input: bool) -> Vec<u8> {
+    let [high, low] = universe.to_be_bytes();
+    // The parts of the port in use: what it is, the input, the output, and the number of each.
+    let port = match is_input {
+        true => [0x40, 0x80, 0, low & 15, 0],
+        false => [0x80, 0, 0x80, 0, low & 15],
+    };
+    let mut packet = start(POLL_REPLY);
+    packet.extend(interface.address.octets());
+    packet.extend(PORT.to_le_bytes());
+    // The version of the program, the same as that of QLC+.
+    packet.extend([4, 0x20]);
+    packet.extend([high, low >> 4]);
+    // No registered maker, and ready.
+    packet.extend([0xff, 0xff, 0, 0xf0, 0xff, 0xff]);
+    for (name, length) in [(NAME, 18), (LONG_NAME, 64), ("", 64)] {
+        let end = packet.len() + length;
+        packet.extend(name.bytes());
+        packet.resize(end, 0);
+    }
+    packet.extend(1u16.to_be_bytes());
+    for part in port {
+        packet.extend([part, 0, 0, 0]);
+    }
+    packet.extend([0; 7]);
+    packet.extend(interface.card.unwrap_or_default());
+    packet.extend([0; 32]);
+    packet
+}
 
 /// The number of a packet, by which receivers sort out late ones. It counts from 1 to 255.
 #[derive(Clone, Copy, Debug, Default)]
@@ -24,9 +112,8 @@ impl Sequence {
 /// An ArtDmx packet. The length is always even and at least 2, as the protocol demands.
 pub fn dmx(sequence: u8, universe: u16, values: &[u8]) -> Vec<u8> {
     let length = values.len().next_multiple_of(2).max(2);
-    let mut packet = b"Art-Net\0".to_vec();
-    packet.extend(0x5000u16.to_le_bytes());
-    packet.extend(14u16.to_be_bytes());
+    let mut packet = start(DMX);
+    packet.extend(VERSION.to_be_bytes());
     packet.extend([sequence, 0]);
     packet.extend(universe.to_le_bytes());
     packet.extend((length as u16).to_be_bytes());
@@ -66,5 +153,52 @@ mod tests {
             assert!(first[2], "after {remembered}: {first:?}");
             assert!((0..600).all(|_| sequence.advance().into_iter().all(&mut accepts)));
         }
+    }
+
+    #[test]
+    fn others_learn_the_universe_and_whether_it_is_an_input() {
+        let interface = Interface {
+            address: [10, 1, 2, 3].into(),
+            mask: [255, 0, 0, 0].into(),
+            broadcast: [10, 255, 255, 255].into(),
+            card: Some([1, 2, 3, 4, 5, 6]),
+        };
+        let input = poll_reply(interface, 0x1234, true);
+        assert_eq!(input[10..14], [10, 1, 2, 3]);
+        assert_eq!(input[18..20], [0x12, 3]);
+        // The kind, the states of input and output, then the last part of the numbers.
+        assert_eq!(
+            [input[174], input[178], input[182], input[186], input[190]],
+            [0x40, 0x80, 0, 4, 0]
+        );
+        assert_eq!(input[201..207], [1, 2, 3, 4, 5, 6]);
+        let output = poll_reply(interface, 0x1234, false);
+        assert_eq!(
+            [output[174], output[178], output[182], output[186], output[190]],
+            [0x80, 0, 0x80, 0, 4]
+        );
+        let (name, description) = (NAME.into(), LONG_NAME.into());
+        assert_eq!(read(&output), Some(Packet::PollReply { name, description }));
+    }
+
+    #[test]
+    fn damaged_packets_are_no_problem() {
+        let whole = [dmx(1, 3, &[5; 512]), poll_reply_of_nobody(), poll()];
+        for packet in &whole {
+            for length in 0..packet.len() {
+                read(&packet[..length]);
+            }
+        }
+        // It says that there is more than there is.
+        let values = &[5; 100][..];
+        assert_eq!(read(&whole[0][..118]), Some(Packet::Dmx { universe: 3, values }));
+        assert_eq!(read(b"Art-Net\0\x00\x99"), None);
+        assert_eq!(read(b"Something else"), None);
+    }
+
+    fn poll_reply_of_nobody() -> Vec<u8> {
+        let address = std::net::Ipv4Addr::UNSPECIFIED;
+        let interface = Interface { address, mask: address, broadcast: address, card: None };
+        poll_reply(interface, 0, false)
     }
 }

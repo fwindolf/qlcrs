@@ -149,6 +149,7 @@ mod tests {
 
     const INTERFACES: [Interface; 1] = [Interface {
         address: Ipv4Addr::new(10, 1, 2, 3),
+        mask: Ipv4Addr::new(255, 255, 0, 0),
         broadcast: Ipv4Addr::new(10, 1, 255, 255),
         card: None,
     }];

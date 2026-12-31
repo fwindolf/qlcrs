@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Role};
+use qlcrs_core::{DeviceRef, KnownDevice, Node, Role};
 use qlcrs_device::{Driver, LineState, Replies, Reply, Request, serve};
 
 /// Whether it has told the engine which devices there are.
@@ -32,6 +32,9 @@ impl Driver for Pads {
             let device = DeviceRef { id: Some("1".into()), ..DeviceRef::default() };
             let roles = [(Role::Input, vec![])].into();
             replies.send(Reply::Devices(vec![KnownDevice { device, name: "Pad".into(), roles }]));
+            let address = std::net::Ipv4Addr::LOCALHOST;
+            let (name, description) = ("Node".into(), String::new());
+            replies.send(Reply::Nodes(vec![Node { address, name, description }]));
         }
     }
 }
