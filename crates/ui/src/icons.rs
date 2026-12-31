@@ -79,6 +79,22 @@ icons! {
     Close = "fileclose",
     Cut = "editcut",
     Shuffle = "random",
+    Button = "button",
+    ButtonMatrix = "buttonmatrix",
+    Slider = "slider",
+    Knob = "knob",
+    Animation = "animation",
+    Frame = "frame",
+    SoloFrame = "soloframe",
+    Label = "label",
+    AudioTriggers = "audioinput",
+    Edit = "edit",
+    Rename = "editclear",
+    Colour = "color",
+    Picture = "image",
+    TextColour = "fontcolor",
+    Font = "fonts",
+    Wizard = "wizard",
 }
 
 impl QlcIcon {

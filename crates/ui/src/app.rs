@@ -22,7 +22,7 @@ use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
 use self::saving::{ask_to_save, may_close, save};
-use crate::console::Console;
+use crate::console::{self, Console};
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewFunction};
@@ -644,9 +644,15 @@ impl App {
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let mut context = KeyContext::default();
+        context.add("QLCrs");
+        let designs = !self.session.read(cx).now().live.operating;
+        if designs && self.page == Page::Console {
+            context.add(console::CONTEXT);
+        }
         v_flex()
             .track_focus(&self.focus)
-            .key_context("QLCrs")
+            .key_context(context)
             // After all shortcuts, but before a control that has the focus takes Enter or Space.
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.page == Page::Console && !window.has_focused_input(cx) {
@@ -675,6 +681,12 @@ impl Render for App {
                         .update(cx, |functions, cx| functions.new_function(new, window, cx));
                 } else {
                     // The console may use the same key.
+                    cx.propagate();
+                }
+            }))
+            // Wherever the focus is, as in QLC+.
+            .on_action(cx.listener(|this, edit: &console::Edit, window, cx| {
+                if !this.console.update(cx, |console, cx| console.act(edit.0, window, cx)) {
                     cx.propagate();
                 }
             }))

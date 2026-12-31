@@ -1,5 +1,7 @@
 //! Using the virtual console with the mouse and the keyboard.
 
+mod editing;
+
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, px,
@@ -12,7 +14,7 @@ use qlcrs_core::{
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![
+    let mut all = tests![
         input_key,
         button_toggle,
         button_flash,
@@ -39,7 +41,9 @@ pub fn tests() -> Vec<Test> {
         slider_override,
         slider_wheel,
         label_text but "it cannot be edited in the window yet",
-    ]
+    ];
+    all.extend(editing::tests());
+    all
 }
 
 const FRAME: WidgetId = WidgetId(100);

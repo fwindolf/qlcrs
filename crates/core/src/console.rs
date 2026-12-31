@@ -748,6 +748,33 @@ impl Widget {
         }
     }
 
+    /// Without the functions and channels that the show does not have, such as a copy from before
+    /// they were deleted.
+    pub fn only_existing(mut self, show: &Show) -> Self {
+        let functions: Vec<_> = self.functions().collect();
+        for id in functions.into_iter().filter(|id| !show.functions.contains_key(id)) {
+            self.remove_function(id);
+        }
+        let count = |id| show.fixtures.get(&id).map(|fixture| show.channel_count(fixture));
+        if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
+            &mut self.kind
+        {
+            level.channels.retain(|&(id, channel)| Some(usize::from(channel)) < count(id));
+        }
+        if let WidgetKind::XyPad(pad) = &self.kind {
+            let mut fixtures: Vec<_> = pad.heads.iter().map(|head| head.fixture).collect();
+            for preset in &pad.presets {
+                if let PresetAction::Heads(heads) = &preset.action {
+                    fixtures.extend(heads.iter().map(|(id, _)| *id));
+                }
+            }
+            for id in fixtures.into_iter().filter(|id| !show.fixtures.contains_key(id)) {
+                self.remove_fixture(id);
+            }
+        }
+        self
+    }
+
     pub(crate) fn channels(&self) -> &[(FixtureId, u16)] {
         match &self.kind {
             WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {

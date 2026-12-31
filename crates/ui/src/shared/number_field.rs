@@ -7,6 +7,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{
     InputEvent, InputState, MaskPattern, NumberInput, NumberInputEvent, StepAction,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::colours;
@@ -25,7 +26,7 @@ pub struct NumberField {
     /// The number in the show. A project can have one that nobody could type here.
     shown: u32,
     disabled: bool,
-    aligned: bool,
+    label_width: Option<Rems>,
 }
 
 impl EventEmitter<Chosen> for NumberField {}
@@ -44,7 +45,11 @@ impl NumberField {
                 .default_value(value.to_string())
                 .mask_pattern(MaskPattern::number(None))
         });
-        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Focus) {
+                // What is typed replaces the number, as in QLC+.
+                input.update(cx, |input, cx| input.select_all(window, cx));
+            }
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.finish(cx);
                 // Also forgets the typing, so that undo is for the show again.
@@ -65,13 +70,21 @@ impl NumberField {
             this.finish(cx);
         })
         .detach();
-        Self { id, label, input, range, shown: value, disabled: false, aligned: false }
+        Self { id, label, input, range, shown: value, disabled: false, label_width: None }
     }
 
     /// Below other lines of a form, with labels as wide as [`FORM_LABEL`].
-    pub fn aligned(mut self) -> Self {
-        self.aligned = true;
+    pub fn aligned(self) -> Self {
+        self.aligned_to(FORM_LABEL)
+    }
+
+    pub fn aligned_to(mut self, label: Rems) -> Self {
+        self.label_width = Some(label);
         self
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn clamp(&self, value: u32) -> u32 {
@@ -132,7 +145,7 @@ impl NumberField {
 impl Render for NumberField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted);
-        let label = if self.aligned { label.w(FORM_LABEL) } else { label };
+        let label = label.when_some(self.label_width, |label, width| label.w(width));
         h_flex().flex_shrink_0().gap_2().child(label.child(self.label)).child(
             div().id(self.id).test_support().w(rems(8.0)).child(
                 NumberInput::new(&self.input)

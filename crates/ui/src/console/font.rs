@@ -18,6 +18,70 @@ const PIXELS_PER_POINT: f32 = 96.0 / 72.0;
 const SIZES: std::ops::RangeInclusive<f32> = 1.0..=500.0;
 
 impl QtFont {
+    pub fn new(family: &str, points: u32) -> Self {
+        let mut font = Self {
+            family: family.to_owned(),
+            size: 0.0,
+            weight: 400.0,
+            italic: false,
+            underline: false,
+            strikeout: false,
+        };
+        font.set_points(points);
+        font
+    }
+
+    pub fn points(&self) -> u32 {
+        (self.size / PIXELS_PER_POINT).round() as u32
+    }
+
+    /// Keeps the exact size if it is this one already.
+    pub fn set_points(&mut self, points: u32) {
+        if self.points() != points {
+            self.size = points as f32 * PIXELS_PER_POINT;
+        }
+    }
+
+    pub fn is_bold(&self) -> bool {
+        self.weight >= 600.0
+    }
+
+    pub fn set_bold(&mut self, bold: bool) {
+        self.weight = if bold { 700.0 } else { 400.0 };
+    }
+
+    /// Takes over what is different in `new`, and keeps the rest.
+    pub fn take_changes(&mut self, old: &Self, new: &Self) {
+        if new.family != old.family {
+            self.family.clone_from(&new.family);
+        }
+        if new.size != old.size {
+            self.size = new.size;
+        }
+        if new.weight != old.weight {
+            self.weight = new.weight;
+        }
+        if new.italic != old.italic {
+            self.italic = new.italic;
+        }
+        if new.underline != old.underline {
+            self.underline = new.underline;
+        }
+    }
+
+    /// In the notation of Qt 5, which every version of QLC+ reads.
+    pub fn write(&self) -> String {
+        let points = self.size / PIXELS_PER_POINT;
+        let points = (points * 100.0).round() / 100.0;
+        let weight = QT5.iter().rev().find(|(_, weight)| self.weight >= *weight);
+        let weight = weight.map_or(50.0, |(weight, _)| *weight);
+        let [italic, underline, strikeout] =
+            [self.italic, self.underline, self.strikeout].map(u8::from);
+        // A comma would end the name.
+        let family = self.family.replace(',', " ");
+        format!("{family},{points},-1,5,{weight},{italic},{underline},{strikeout},0,0")
+    }
+
     /// `None` if it is no font.
     pub fn read(text: &str) -> Option<Self> {
         let parts: Vec<_> = text.split(',').map(str::trim).collect();
@@ -38,19 +102,21 @@ impl QtFont {
     }
 }
 
+/// The weights of Qt 5, and what they are elsewhere.
+const QT5: [(f32, f32); 9] = [
+    (0.0, 100.0),
+    (12.0, 200.0),
+    (25.0, 300.0),
+    (50.0, 400.0),
+    (57.0, 500.0),
+    (63.0, 600.0),
+    (75.0, 700.0),
+    (81.0, 800.0),
+    (87.0, 900.0),
+];
+
 /// Qt 5 counts from 0 to 99 and writes at most 11 parts. Qt 6 counts up to 1000 and writes more.
 fn weight(weight: f32, parts: usize) -> f32 {
-    const QT5: [(f32, f32); 9] = [
-        (0.0, 100.0),
-        (12.0, 200.0),
-        (25.0, 300.0),
-        (50.0, 400.0),
-        (57.0, 500.0),
-        (63.0, 600.0),
-        (75.0, 700.0),
-        (81.0, 800.0),
-        (87.0, 900.0),
-    ];
     if parts > 11 {
         return weight.clamp(100.0, 900.0);
     }
@@ -70,6 +136,23 @@ mod tests {
         let new = "Segoe UI,-1,20,5,700,0,1,0,0,0,0,0,0,0,0,1";
         let new = QtFont::read(new).unwrap();
         assert_eq!((new.size, new.weight, new.underline), (20.0, 700.0, true));
+    }
+
+    #[test]
+    fn a_font_is_written_as_it_is_read() {
+        for text in ["Arial,12,-1,5,75,1,0,0,0,0", "Open Sans,9,-1,5,50,0,1,1,0,0"] {
+            assert_eq!(QtFont::read(text).unwrap().write(), text);
+        }
+        assert_eq!(QtFont::new("Arial", 9).write(), "Arial,9,-1,5,50,0,0,0,0,0");
+    }
+
+    #[test]
+    fn only_changed_parts_are_taken_over() {
+        let old = QtFont::new("Arial", 9);
+        let bold = QtFont { weight: 700.0, ..old.clone() };
+        let mut other = QtFont { italic: true, ..QtFont::new("Open Sans", 20) };
+        other.take_changes(&old, &bold);
+        assert_eq!(other.write(), "Open Sans,20,-1,5,75,1,0,0,0,0");
     }
 
     #[test]

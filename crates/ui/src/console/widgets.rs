@@ -73,7 +73,7 @@ impl Around {
         Self { background, is_coloured: false, font: None, enabled: true }
     }
 
-    fn inside(&self, style: &Style, enabled: bool) -> Self {
+    pub fn inside(&self, style: &Style, enabled: bool) -> Self {
         let chosen = style.background.map(rgb).or_else(|| {
             // The text was readable on the background that QLC+ has.
             let text = rgb(style.foreground?);
@@ -112,7 +112,7 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
 }
 
 /// Black or white, whichever can be read better.
-fn readable_on(background: Rgba) -> Rgba {
+pub fn readable_on(background: Rgba) -> Rgba {
     let (black, white) = (rgb(0x00_0000), rgb(0xff_ffff));
     if contrast(black, background) > contrast(white, background) { black } else { white }
 }
@@ -160,7 +160,10 @@ impl Console {
                 Some(_) => widget.page == page,
                 None => !is_page(widget) || self.page == Some(*id),
             })
-            .map(|(id, widget)| self.draw(id, widget, around, cx))
+            .map(|(id, widget)| match self.editing.areas.get(&id) {
+                Some(&area) => self.draw(id, &Widget { area, ..widget.clone() }, around, cx),
+                None => self.draw(id, widget, around, cx),
+            })
             .collect()
     }
 
@@ -260,9 +263,10 @@ impl Console {
         around: &Around,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (enabled, page) = match self.session.read(cx).now().desk.get(&id) {
-            Some(&WidgetState::Frame { enabled, page }) => (enabled, page),
-            _ => (frame.enabled, frame.pages.as_ref().map_or(0, |pages| pages.first)),
+        let page = self.open_page(Some(id), cx);
+        let enabled = match self.session.read(cx).now().desk.get(&id) {
+            Some(&WidgetState::Frame { enabled, .. }) => enabled,
+            _ => frame.enabled,
         };
         // The header stays readable, because it turns the frame on again.
         let own = around.inside(&widget.style, true);
@@ -603,7 +607,7 @@ impl Console {
                         }
                     }))
                     .on_scroll(cx.listener(move |this, event, _, cx| {
-                        if this.takes_wheel(id) {
+                        if this.takes_wheel(id, cx) {
                             cx.stop_propagation();
                             this.wheel(id, value, event, cx);
                         }
@@ -727,6 +731,7 @@ impl Console {
                 |this, index: &usize, _, cx| {
                     this.end_hold(cx);
                     this.page = this.layers.pages.get(*index).copied();
+                    this.deselect_hidden(cx);
                 },
             ))
         })

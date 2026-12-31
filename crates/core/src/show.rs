@@ -377,6 +377,10 @@ impl Show {
         mode.map_or(1, |mode| mode.heads.len().max(1) as u16)
     }
 
+    pub fn next_widget_id(&self) -> WidgetId {
+        WidgetId(self.console.keys().last().map_or(1, |id| id.0 + 1))
+    }
+
     pub fn channels(&self, fixture: &Fixture) -> Option<Vec<&ChannelDef>> {
         self.definitions.get(&fixture.def)?.mode_channels(&fixture.mode)
     }

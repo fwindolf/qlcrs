@@ -34,11 +34,13 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
-| `delete-functions`, `scene-remove-fixtures`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group` | a question comes first | it is done at once | undo brings everything back |
+| `delete-functions`, `scene-remove-fixtures`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete` | a question comes first | it is done at once | undo brings everything back |
 | `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `chaser-test-from-step` | the step on stage is also selected | it is marked, and the selected one stays | edits must not land on another step because the test goes on |
 | `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
+| `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |
+| `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
 
 ## Tests
 

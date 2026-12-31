@@ -17,12 +17,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 6 |
 | [Functions](#functions) | 19 | 7 | 11 | 1 | 8 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
-| [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 6 |
+| [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 10 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 27 |
+| **All** | 124 | 52 | 40 | 32 | 31 |
 
 ## Main window
 
@@ -99,14 +99,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Console with its toolbar | tab | virtualconsole/virtualconsole<br>virtualconsole/vcwidget | `console-add-widget`, `console-add-by-key`, `console-select-several`, `console-move`, `console-resize`, `console-copy-paste`, `console-cut-paste`, `console-delete`, `console-stacking`, `console-rename`, `console-background`, `console-picture`, `console-text-colour`, `console-font`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | Virtual Console: design, partly: without `console-add-by-key`, `console-resize`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | partly |
-| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | no |
-| Dialogs for colour, font, picture and name | dialog | virtualconsole/virtualconsole | `console-background`, `console-text-colour`, `console-font`, `console-picture`, `console-rename` | Virtual Console: design | no |
+| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | partly |
+| Dialogs for colour, font, picture and name | dialog | virtualconsole/virtualconsole | `console-background`, `console-text-colour`, `console-font`, `console-picture`, `console-rename` | Virtual Console: design | yes |
 | Grand master beside the console | panel | grandmasterslider<br>virtualconsole/vcdockarea | `grand-master`, `grand-master-hidden` | Window and toolbar | partly |
 | Settings, tab General | dialog | virtualconsole/vcproperties | `console-size` | Virtual Console: settings | no |
 | Settings, tab Widgets | dialog | virtualconsole/vcproperties | `console-default-sizes`, `console-button-status-style` | Virtual Console: settings | no |
 | Settings, tab Grand Master | dialog | virtualconsole/vcproperties | `grand-master-limit`, `grand-master-all-channels`, `grand-master-by-controller`, `grand-master-inverted`, `grand-master-hidden` | Virtual Console: settings | no |
-| Add a button matrix | dialog | virtualconsole/addvcbuttonmatrix | `console-add-button-matrix` | Virtual Console: design | no |
-| Add a slider matrix | dialog | virtualconsole/addvcslidermatrix | `console-add-slider-matrix` | Virtual Console: design | no |
+| Add a button matrix | dialog | virtualconsole/addvcbuttonmatrix | `console-add-button-matrix` | Virtual Console: design | yes |
+| Add a slider matrix | dialog | virtualconsole/addvcslidermatrix | `console-add-slider-matrix` | Virtual Console: design | yes |
 | External input and key, a part of all settings | panel | inputselectionwidget | `input-detect`, `input-choose`, `input-remove`, `input-key` | Virtual Console: button properties, partly: without `input-remove` | no |
 | Key combination | dialog | assignhotkey | `input-key` | Virtual Console: button properties | no |
 | Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | no |

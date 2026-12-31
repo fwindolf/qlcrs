@@ -1,14 +1,20 @@
 //! What must not happen by accident while a show runs. What works is tested by the user stories.
 
+use std::path::Path;
+use std::time::Duration;
+
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, point,
 };
 use qlcrs_core::{
-    Area, Button, ButtonAction, ButtonState, Command, Frame, FunctionId, LiveAction, Slider,
-    SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+    Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, LiveAction,
+    Page, Pages, Slider, SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
 };
+
+use qlcrs_api::Request;
 
 use crate::session::Session;
 use crate::testing::{Screen, open};
@@ -148,12 +154,14 @@ fn the_wheel_does_not_move_what_it_scrolls_to(cx: &mut TestAppContext) {
         })
     };
     scroll(&screen, A, 3.0, cx);
-    assert_eq!(value(A, cx), 1);
-    // This scrolls the console, and what comes right after it belongs to the same turn.
+    // This scrolls the console, and what comes right after it belongs to the same turn. The clock
+    // stands still meanwhile, but not while the test waits for the engine.
     scroll(&screen, B, 3.0, cx);
-    assert_eq!(value(B, cx), 0);
     scroll(&screen, A, 3.0, cx);
-    assert_eq!(value(A, cx), 1);
+    assert_eq!((value(A, cx), value(B, cx)), (1, 0));
+    cx.executor().advance_clock(super::WHEEL_REST);
+    scroll(&screen, A, 3.0, cx);
+    assert_eq!(value(A, cx), 2);
 }
 
 #[gpui_kit::test]
@@ -234,4 +242,220 @@ fn a_sign_with_shift_ends_with_shift(cx: &mut TestAppContext) {
     // The key goes up later, but under another name.
     shift(false, cx);
     screen.wait(cx, |session| !is_lit(session));
+}
+
+/// Leaves these widgets alone on the console, in design mode.
+fn design(test: &str, widgets: Vec<(WidgetId, Widget)>, cx: &mut TestAppContext) -> Screen {
+    let (screen, _) = open(test, cx);
+    screen.session.update(cx, |session, cx| {
+        let console = &session.now().show.console;
+        let top = console.iter().filter(|(_, widget)| widget.parent.is_none());
+        let mut commands: Vec<_> = top.map(|(id, _)| Command::RemoveWidget(*id)).collect();
+        commands.extend(widgets.into_iter().map(|(id, widget)| Command::PutWidget(id, widget)));
+        session.edit("Prepare".into(), commands, cx);
+    });
+    screen.settle(cx);
+    screen.click("Virtual Console", cx);
+    screen
+}
+
+#[gpui_kit::test]
+fn the_first_widgets_of_a_console_can_be_taken_away_again(cx: &mut TestAppContext) {
+    let screen = design("console-empty", Vec::new(), cx);
+    screen.press(&["main-shift-m", "enter"], cx);
+    // The frame around everything, the one of the matrix, and its buttons.
+    screen.wait(cx, |session| session.now().show.console.len() == 27);
+    // The keys only work again when the dialog has faded out.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 1);
+}
+
+#[gpui_kit::test]
+fn what_is_on_another_page_is_not_selected(cx: &mut TestAppContext) {
+    let page = |layer| {
+        let mut frame = widget((0, 0), layer, WidgetKind::Frame(super::edits::frame(false)));
+        if let WidgetKind::Frame(frame) = &mut frame.kind {
+            frame.show_header = false;
+        }
+        frame
+    };
+    let on_first = Widget { parent: Some(A), ..widget((10, 10), 0, button(WARM, "J")) };
+    let widgets = vec![(A, page(0)), (B, page(1)), (WidgetId(102), on_first)];
+    let screen = design("console-hidden", widgets, cx);
+    screen.click(("widget", 102_usize), cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("console-pages").click(1_usize, cx);
+    })
+    .unwrap();
+    screen.press(&["delete", "main-shift-l"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 4);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert!(console.contains_key(&WidgetId(102)));
+        assert_eq!(console[&WidgetId(103)].parent, Some(B));
+    });
+}
+
+/// Two buttons beside each other, of which the second one is selected.
+fn two_buttons(test: &str, cx: &mut TestAppContext) -> Screen {
+    let other = widget((900, 20), 51, button(PALETTES, "F10"));
+    let screen = design(test, vec![(A, widget((720, 20), 50, button(WARM, "J"))), (B, other)], cx);
+    screen.click(on(B), cx);
+    screen
+}
+
+fn caption(screen: &Screen, id: WidgetId, cx: &mut TestAppContext) -> String {
+    let caption = |session: &Session| session.now().show.console[&id].caption.clone();
+    screen.session.read_with(cx, |session, _| caption(session))
+}
+
+#[gpui_kit::test]
+fn quick_edits_build_on_each_other(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-quick", cx);
+    // The engine has answered none of them when the next one comes.
+    screen.press(&["right", "right", "shift-up", "main-shift-b", "main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert_eq!(console[&B].area.x, 910);
+        // With the frame around everything.
+        assert_eq!(console.len(), 5);
+        assert!(matches!(console[&WidgetId(103)].kind, WidgetKind::Button(_)));
+        assert!(matches!(console[&WidgetId(104)].kind, WidgetKind::Label));
+    });
+}
+
+#[gpui_kit::test]
+fn only_one_frame_goes_around_everything(cx: &mut TestAppContext) {
+    let screen = design("console-first", Vec::new(), cx);
+    screen.press(&["main-shift-b", "main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let parents: Vec<_> = session.now().show.console.values().map(|it| it.parent).collect();
+        assert_eq!(parents, [None, Some(WidgetId(1)), Some(WidgetId(1))]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_matrix_has_a_limit(cx: &mut TestAppContext) {
+    let screen = design("console-limit", Vec::new(), cx);
+    screen.press(&["main-shift-m"], cx);
+    // What is typed replaces the number.
+    screen.write("500", cx);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert!(session.now().show.console.is_empty()));
+    screen.press(&["main-a"], cx);
+    screen.write("2", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 12);
+    // A new widget does not go into the matrix, which is selected.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert_eq!(console.values().last().unwrap().parent, Some(WidgetId(1)));
+    });
+}
+
+#[gpui_kit::test]
+fn too_much_is_not_pasted(cx: &mut TestAppContext) {
+    let label = |id: u32| (WidgetId(id), widget((0, 0), id, WidgetKind::Label));
+    let screen = design("console-paste-limit", (200..1200).map(label).collect(), cx);
+    screen.press(&["main-a", "main-c", "main-v"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.console.len(), 1000);
+        assert!(session.notice.as_ref().unwrap().contains("1000"));
+    });
+}
+
+#[gpui_kit::test]
+fn several_fonts_keep_what_is_not_changed(cx: &mut TestAppContext) {
+    let with_font = |x, font: &str| {
+        let mut widget = widget((x, 20), 50, WidgetKind::Label);
+        widget.style.font = Some(font.into());
+        widget
+    };
+    let one = with_font(720, "Arial,9,-1,5,50,0,0,0,0,0");
+    let other = with_font(900, "Open Sans,20,-1,5,50,1,0,0,0,0");
+    let screen = design("console-fonts", vec![(A, one), (B, other)], cx);
+    screen.press(&["main-a"], cx);
+    screen.click("font", cx);
+    screen.click("Bold", cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let font = |id| session.now().show.console[&id].style.font.clone().unwrap();
+        assert_eq!(font(A), "Arial,9,-1,5,75,0,0,0,0,0");
+        assert_eq!(font(B), "Open Sans,20,-1,5,75,1,0,0,0,0");
+    });
+}
+
+#[gpui_kit::test]
+fn an_open_window_does_not_change_the_show_in_operate_mode(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-late", cx);
+    let before = caption(&screen, B, cx);
+    screen.click("rename", cx);
+    screen.write("Late", cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), before);
+    screen.session.read_with(cx, |session, _| assert!(session.notice.is_some()));
+}
+
+#[gpui_kit::test]
+fn nothing_of_the_last_project_reaches_the_next(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-next", cx);
+    screen.press(&["main-c"], cx);
+    screen.click("picture", cx);
+    screen.click("rename", cx);
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.session.update(cx, |session, cx| session.open(project, cx));
+    screen.wait(cx, |session| session.opened != opened);
+    cx.simulate_path_prompt_response(|_| Some(vec!["/pictures/stage.png".into()]));
+    screen.settle(cx);
+    let is_open =
+        cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(!is_open);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["main-v", "delete"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.console, before.console);
+        assert!(before.console.values().all(|widget| widget.style.picture.is_none()));
+    });
+}
+
+#[gpui_kit::test]
+fn a_page_that_someone_else_turns_is_not_selected(cx: &mut TestAppContext) {
+    let pages = Pages {
+        pages: vec![Page::default(); 2],
+        first: 0,
+        wrap: false,
+        next: Trigger::default(),
+        previous: Trigger::default(),
+    };
+    let frame = Frame { pages: Some(pages), ..Frame::default() };
+    let mut frame = widget((720, 20), 50, WidgetKind::Frame(frame));
+    (frame.area.width, frame.area.height) = (300, 300);
+    let inside = Widget { parent: Some(A), ..widget((20, 60), 0, button(WARM, "J")) };
+    let screen = design("console-turned", vec![(A, frame), (B, inside)], cx);
+    screen.click(on(B), cx);
+    let turn = Request::Operate(DeskAction::Turn(A, 1));
+    screen.session.update(cx, |session, cx| session.ask(turn, cx));
+    screen.settle(cx);
+    screen.press(&["delete"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console.len(), 2));
 }

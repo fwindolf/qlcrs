@@ -1,10 +1,15 @@
 //! The virtual console: shows it as it was built, and operates it with the mouse and the keyboard.
-//! What a widget does is decided by the engine.
+//! What a widget does is decided by the engine. In design mode, the same view builds it.
 
+mod editing;
+mod edits;
 mod font;
 mod keys;
+mod looks;
+mod matrix;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod widgets;
 
 use std::cell::RefCell;
@@ -13,6 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder;
@@ -20,6 +26,8 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind};
 
+use self::editing::Editing;
+pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use crate::session::{Session, Status};
 
@@ -53,6 +61,11 @@ pub struct Console {
     /// How far the handle of each slider can go.
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
     operating: bool,
+    editing: Editing,
+    /// [`Session::opened`] of the project that is shown.
+    opened: u64,
+    /// Whether a window asked something about this project.
+    has_asked: bool,
     scroll: ScrollHandle,
     _window: Subscription,
 }
@@ -122,7 +135,7 @@ impl Layers {
 
 impl Console {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
+        cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
         // Another window gets the events that would end what is held.
         let active = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
@@ -140,27 +153,42 @@ impl Console {
             page: None,
             lengths: Rc::default(),
             operating: false,
+            editing: Editing::default(),
+            opened: 0,
+            has_asked: false,
             scroll: ScrollHandle::new(),
             _window: active,
         };
-        this.follow(cx);
+        this.follow(window, cx);
         this
     }
 
-    fn follow(&mut self, cx: &mut Context<Self>) {
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let now = session.now();
         let operating = now.live.operating;
+        let opened = session.opened;
         if self.layers.of.as_ptr() != Arc::as_ptr(&now.show) {
             self.layers = Layers::new(&now.show);
+            self.editing.follow(&now.show);
         }
         if !self.page.is_some_and(|page| self.layers.pages.contains(&page)) {
             self.page = self.layers.pages.first().copied();
         }
-        if self.operating && !operating {
+        if std::mem::replace(&mut self.opened, opened) != opened {
+            // The same numbers mean other widgets now.
+            self.forget_project(window, cx);
+        }
+        if self.operating != operating {
             self.let_go(cx);
         }
         self.operating = operating;
+        if self.session.read(cx).status != Status::Connected {
+            // Nobody will answer where they are.
+            self.editing.stop_waiting();
+        }
+        // Someone else, or a controller, may have turned the page.
+        self.deselect_hidden(cx);
         cx.notify();
     }
 
@@ -224,8 +252,8 @@ impl Console {
 
     /// Whether a turn of the wheel is for the slider, and not for the console that it scrolls. A
     /// turn that began by scrolling must not change the light when a slider gets under the pointer.
-    fn takes_wheel(&self, id: WidgetId) -> bool {
-        let scrolls = self.scrolled.is_some_and(|at| at.elapsed() < WHEEL_REST);
+    fn takes_wheel(&self, id: WidgetId, cx: &App) -> bool {
+        let scrolls = self.scrolled.is_some_and(|at| is_same_turn(at, cx));
         self.under == Some(id) && !scrolls
     }
 
@@ -245,10 +273,10 @@ impl Console {
         let (step, step_with_ctrl) = if slider.knob { KNOB_STEPS } else { FADER_STEPS };
         let step = if event.modifiers.secondary(cx) { step_with_ctrl } else { step };
         let steps = lines / NOTCH * if slider.inverted { -step } else { step };
-        let last = self.wheel.take().filter(|last| last.id == id && last.at.elapsed() < WHEEL_REST);
+        let last = self.wheel.take().filter(|last| last.id == id && is_same_turn(last.at, cx));
         let before = last.map_or(f32::from(shown), |last| last.value);
         let value = (before + steps).clamp(f32::from(low), f32::from(high));
-        self.wheel = Some(Wheel { id, value, at: Instant::now() });
+        self.wheel = Some(Wheel { id, value, at: cx.background_executor().now() });
         if value.round() != before.round() {
             self.operate(DeskAction::Move(id, value.round() as u8), cx);
         }
@@ -263,6 +291,7 @@ impl Console {
 
     /// Ends everything that is held, because its end may not be noticed.
     pub fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.editing.stop_dragging();
         self.end_hold(cx);
         for key in std::mem::take(&mut self.keys).into_values() {
             self.send_key(key.names, false, cx);
@@ -327,28 +356,46 @@ impl Console {
     /// released before the next frame.
     fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
+        let is_designing = self.is_designing();
         canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let moving = this.clone();
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                // The console may be closed when one of these comes.
+                let (moving, grabbing) = (this.clone(), this.clone());
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase.capture() {
-                        // The console may be closed by now.
                         _ = moving.update(cx, |this, cx| {
                             this.drag_to(event.position.y, event.modifiers.shift, cx);
+                            this.drag_widgets(event, cx);
                         });
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, cx| this.end_hold(cx));
+                        _ = this.update(cx, |this, cx| {
+                            this.end_hold(cx);
+                            this.drop_widgets(cx);
+                        });
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    let is_ours = matches!(event.button, MouseButton::Left | MouseButton::Right);
+                    if is_designing && is_ours && phase.bubble() && hitbox.is_hovered(window) {
+                        _ = grabbing.update(cx, |this, cx| this.grab(event, cx));
                     }
                 });
             },
         )
-        .size_0()
+        .size_full()
+        .top_0()
+        .left_0()
         .absolute()
     }
+}
+
+/// Whether the wheel was moved so short ago that the user has not stopped turning it.
+fn is_same_turn(last: Instant, cx: &App) -> bool {
+    cx.background_executor().now().duration_since(last) < WHEEL_REST
 }
 
 impl Render for Console {
@@ -363,26 +410,31 @@ impl Render for Console {
             .h(px(height as f32))
             // It may not be true any more.
             .when(!is_connected, |board| board.opacity(OFF))
-            .children(self.draw_inside(None, 0, &around, cx));
-        v_flex().size_full().children(self.page_tabs(cx)).child(
+            .children(self.draw_inside(None, 0, &around, cx))
+            .children(self.draw_selection(cx));
+        let tools = self.is_designing().then(|| self.tools(cx));
+        let scrolled = div()
+            .id("console")
+            .test_support()
+            .size_full()
+            .overflow_scroll()
+            .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                this.scrolled = Some(cx.background_executor().now());
+            }))
+            .child(board);
+        let this = cx.entity();
+        v_flex().size_full().children(tools).children(self.page_tabs(cx)).child(
             div()
+                .id("console-area")
                 .flex_1()
                 .min_h_0()
                 .relative()
-                .child(
-                    div()
-                        .id("console")
-                        .test_support()
-                        .size_full()
-                        .overflow_scroll()
-                        .track_scroll(&self.scroll)
-                        .on_scroll(cx.listener(|this, _, _, _| {
-                            this.scrolled = Some(Instant::now());
-                        }))
-                        .child(board),
-                )
+                .child(scrolled)
+                // Before the scroll bars, so that they get their clicks first.
+                .child(self.follow_pointer(cx))
                 .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
-                .child(self.follow_pointer(cx)),
+                .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
         )
     }
 }
