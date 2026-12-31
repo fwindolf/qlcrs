@@ -13,6 +13,7 @@ pub fn ask(
     title: impl Into<SharedString>,
     content: impl Into<AnyView>,
     action: impl Into<SharedString>,
+    width: Pixels,
     window: &mut Window,
     cx: &mut App,
     take: impl Fn(&mut Window, &mut App) -> bool + 'static,
@@ -27,6 +28,7 @@ pub fn ask(
                 DialogAction::new().child(Button::new("take").primary().label(action.clone())),
             ));
         dialog
+            .w(width)
             .title(title.clone())
             .child(content.clone())
             .button_props(DialogButtonProps::default().on_ok(move |_, window, cx| take(window, cx)))

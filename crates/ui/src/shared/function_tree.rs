@@ -25,6 +25,15 @@ pub fn kind_of(kind: &FunctionKind) -> Kind {
     Kind { name, icon }
 }
 
+/// The types that the show has functions of, each with one of them.
+pub fn kinds_of(show: &Show) -> impl Iterator<Item = (Kind, &FunctionKind)> {
+    let listed = || show.functions.values().filter(|function| !function.hidden);
+    KINDS.iter().filter_map(move |&name| {
+        let function = listed().find(|function| kind_of(&function.kind).name == name)?;
+        Some((kind_of(&function.kind), &function.kind))
+    })
+}
+
 /// In the order of QLC+.
 const KINDS: [&str; 8] =
     ["Scene", "Chaser", "Sequence", "EFX", "Collection", "RGB Matrix", "Show", "Audio"];
@@ -62,9 +71,18 @@ pub fn name_of(id: FunctionId, function: &Function) -> String {
 /// The functions with all words of the search in their name, in any order. Types and folders
 /// without one are left out.
 pub fn functions_by_type(show: &Show, search: &str) -> Vec<Folder> {
+    wanted_by_type(show, search, |_, _| true)
+}
+
+/// Like [`functions_by_type`], but only those that are wanted.
+pub fn wanted_by_type(
+    show: &Show,
+    search: &str,
+    wanted: impl Fn(FunctionId, &Function) -> bool,
+) -> Vec<Folder> {
     let search = search.to_lowercase();
     let mut fitting: Vec<_> = (show.functions.iter())
-        .filter(|(_, function)| !function.hidden)
+        .filter(|&(&id, function)| !function.hidden && wanted(id, function))
         .map(|(&id, function)| (name_of(id, function).to_lowercase(), id, function))
         .filter(|(name, ..)| search.split_whitespace().all(|word| name.contains(word)))
         .collect();

@@ -144,7 +144,8 @@ pub fn pick_fixtures(
 ) {
     let picker = cx.new(|cx| FixturePicker::new(show, without, window, cx));
     let shown = picker.clone();
-    ask("Add fixtures", picker.clone(), "Add", window, cx, move |_, cx| {
+    let width = rems(28.0).to_pixels(window.rem_size());
+    ask("Add fixtures", picker.clone(), "Add", width, window, cx, move |_, cx| {
         let chosen = shown.read(cx).chosen(cx);
         let any = !chosen.is_empty();
         if any {
