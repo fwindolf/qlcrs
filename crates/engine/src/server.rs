@@ -385,14 +385,19 @@ impl Clients {
         let id = client;
         let client = self.0.get_mut(&client).ok_or("the client is gone")?;
         match request {
-            Request::Apply { label, commands, blind } => match blind {
-                true => engine.apply_blind(&client.name, &label, commands),
-                false => engine.apply(&client.name, &label, commands),
+            Request::Apply(edit) => engine.propose(id, &client.name, edit)?,
+            Request::Check(edit) => return engine.check(id, &edit).map(Answer::Checked),
+            Request::Undo => engine.undo(Some(id))?,
+            Request::Redo => engine.redo(Some(id))?,
+            Request::UndoEdit(edit) => engine.undo_edit(id, &client.name, edit)?,
+            Request::NewIds { kind, count } => {
+                return engine.new_ids(id, kind, count).map(Answer::NewIds);
             }
-            .map_err(|error| error.to_string())?,
-            Request::Undo if !engine.undo() => return Err("there is nothing to undo".into()),
-            Request::Redo if !engine.redo() => return Err("there is nothing to redo".into()),
-            Request::Undo | Request::Redo => {}
+            Request::Revision(edit) => {
+                let revision = engine.revision(edit)?;
+                let (redo, undo) = (revision.redo_commands(), revision.undo_commands());
+                return Ok(Answer::Revision { redo: redo.to_vec(), undo: undo.to_vec() });
+            }
             Request::Act(action) => engine.act(action),
             Request::Operate(action) => {
                 match action {

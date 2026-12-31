@@ -71,10 +71,11 @@ fn read_place(node: Node) -> Place {
         |name: &'static str| node.attribute(name).map(|value| finite(decimal(value) as f32));
     let three = |names: [&'static str; 3]| names.map(|name| decimal(name).unwrap_or(0.0));
     let is_set = |name| node.has_attribute(name);
+    let copy = whole("Linked");
     Place {
         head: whole("Head"),
-        copy: whole("Linked"),
-        name: node.attribute("Name").filter(|_| is_set("Linked")).unwrap_or_default().into(),
+        copy,
+        name: node.attribute("Name").filter(|_| copy > 0).unwrap_or_default().into(),
         position: three(["XPos", "YPos", "ZPos"]),
         // Older files have only one, and then QLC+ does not look at the others.
         rotation: match decimal("Rotation") {

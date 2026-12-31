@@ -8,7 +8,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::channel::oneshot;
 use gpui_kit::*;
-use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Request, Snapshot};
+use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
 use qlcrs_core::{Command, FunctionId, LiveAction, Values};
 
 use crate::launch::{Launch, LaunchError};
@@ -141,7 +141,8 @@ impl Session {
         blind: bool,
         cx: &mut Context<Self>,
     ) {
-        let asked = self.ask(Request::Apply { label, commands, blind }, cx);
+        let edit = Proposal { label, commands, blind, number: self.now().number };
+        let asked = self.ask(Request::Apply(edit), cx);
         self.edits.extend(asked);
     }
 

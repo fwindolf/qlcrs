@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix,
-    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline, Universe,
+    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -329,6 +329,19 @@ pub struct Show {
 impl Show {
     pub fn next_fixture_id(&self) -> FixtureId {
         FixtureId(self.fixtures.keys().last().map_or(1, |id| id.0 + 1))
+    }
+
+    /// Everything in a frame, also in the frames inside it. Frames come before what is in them.
+    pub fn widgets_inside(&self, frame: WidgetId) -> Vec<WidgetId> {
+        let mut found = Vec::new();
+        let mut open = vec![frame];
+        while let Some(frame) = open.pop() {
+            let inside = self.console.iter().filter(|(_, widget)| widget.parent == Some(frame));
+            let first = found.len();
+            found.extend(inside.map(|(&id, _)| id));
+            open.extend(&found[first..]);
+        }
+        found
     }
 
     pub fn next_function_id(&self) -> FunctionId {

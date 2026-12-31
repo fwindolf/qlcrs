@@ -269,7 +269,7 @@ fn undo_redo() {
         let is_there = |session: &Session| session.now().show.functions.contains_key(&EFFECT);
         screen.session.update(cx, |session, cx| {
             let commands = vec![Command::RemoveFunction(EFFECT)];
-            session.ask(Request::Apply { label: "Remove".into(), commands, blind: false }, cx);
+            session.edit("Remove".into(), commands, cx);
         });
         screen.wait(cx, |session| !is_there(session));
         press(screen, "main-z", cx);

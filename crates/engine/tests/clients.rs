@@ -49,6 +49,12 @@ impl Peer {
         }
     }
 
+    fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
+        if !is_so(&self.mirror.now) {
+            self.wait(|_, mirror| is_so(&mirror.now).then_some(()));
+        }
+    }
+
     /// Until the slider that follows its channel shows the first tick after the show opened.
     /// Before that, what clients know changes by itself.
     fn settle(&mut self) {
@@ -58,6 +64,19 @@ impl Peer {
         if !follows(&self.mirror) {
             self.wait(|_, mirror| follows(mirror).then_some(()));
         }
+    }
+
+    /// An edit for the show that this client knows.
+    fn proposal(&self, commands: Vec<Command>) -> Proposal {
+        Proposal { label: "Edit".into(), commands, blind: false, number: self.mirror.now.number }
+    }
+
+    fn edit(&mut self, commands: Vec<Command>) -> Result<Answer, String> {
+        self.ask(Request::Apply(self.proposal(commands)))
+    }
+
+    fn remove(&mut self, id: u32) -> Result<Answer, String> {
+        self.edit(vec![Command::RemoveFunction(FunctionId(id))])
     }
 
     fn ask(&mut self, request: Request) -> Result<Answer, String> {
@@ -78,11 +97,6 @@ impl Peer {
 
 fn show_file() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
-}
-
-fn remove(id: u32) -> Request {
-    let commands = vec![Command::RemoveFunction(FunctionId(id))];
-    Request::Apply { label: "Remove".into(), commands, blind: false }
 }
 
 /// The real program, with a folder of its own for its state.
@@ -228,7 +242,7 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let mut anna = program.join();
     anna.open_show();
     let last = *anna.mirror.now.show.functions.keys().last().unwrap();
-    anna.ask(remove(last.0)).unwrap();
+    anna.remove(last.0).unwrap();
     program.wait_for_file("edits", "Remove");
     program.crash();
 
@@ -270,22 +284,215 @@ fn all_clients_see_the_same_show() {
     assert!(skipped.iter().any(|line| line.contains("VirtualConsole")), "{skipped:?}");
 
     let first = *anna.mirror.now.show.functions.keys().last().unwrap();
-    assert_eq!(bot.ask(remove(first.0)), Ok(Answer::Done));
+    assert_eq!(bot.remove(first.0), Ok(Answer::Done));
     let number = bot.mirror.now.number;
     anna.wait(|_, mirror| (mirror.now.number == number).then_some(()));
     assert!(!anna.mirror.now.show.functions.contains_key(&first));
     assert_eq!(anna.mirror.now, bot.mirror.now);
-    let info = RevisionInfo { label: "Remove".into(), author: "Bot".into() };
-    assert_eq!(anna.ask(Request::Revisions), Ok(Answer::Revisions(vec![info])));
+    let Ok(Answer::Revisions(edits)) = anna.ask(Request::Revisions) else { panic!() };
+    let [edit] = &edits[..] else { panic!("{edits:?}") };
+    assert_eq!((&*edit.label, &*edit.author), ("Edit", "Bot"));
+    assert!(edit.at_s > 0 && edit.parts.contains(&Part::Function(first)), "{edit:?}");
 
     // Anna takes back what the bot did.
     assert_eq!(anna.ask(Request::Undo), Ok(Answer::Done));
     assert!(anna.mirror.now.show.functions.contains_key(&first));
-    assert_eq!(anna.mirror.now.history.redo.as_deref(), Some("Remove"));
-    assert_eq!(anna.ask(Request::Undo), Err("there is nothing to undo".into()));
+    assert_eq!(anna.mirror.now.history.redo.as_deref(), Some("Edit"));
+    assert_eq!(anna.ask(Request::Undo), Err("There is nothing to undo.".into()));
 
     // Somebody who joins later knows the same.
     assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+}
+
+#[test]
+fn nobody_overwrites_what_they_have_not_seen() {
+    let (socket, _) = start("overwrite");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    let rename = |peer: &Peer, name: &str| peer.proposal(rename_scene(&peer.mirror.now.show, name));
+    let stale = "Somebody else has changed function 3 in the meantime.".to_owned();
+
+    // The bot thinks for a while, and Anna goes on.
+    bot.until(|now| now.show.functions.contains_key(&SCENE));
+    let slow = rename(&bot, "Bot");
+    let startup = bot.proposal(vec![Command::SetStartup(Some(SCENE))]);
+    anna.ask(Request::Apply(rename(&anna, "Anna"))).unwrap();
+    assert_eq!(bot.ask(Request::Check(slow.clone())), Err(stale.clone()));
+    assert_eq!(bot.ask(Request::Apply(slow)), Err(stale.clone()));
+    assert_eq!(bot.mirror.now.show.functions[&SCENE].name, "Anna");
+    // Something else is fine, and so is a second try with the new show.
+    bot.ask(Request::Apply(startup)).unwrap();
+    let again = rename(&bot, "Bot");
+    bot.ask(Request::Apply(again)).unwrap();
+
+    // Nobody has to wait for the answer to their own edit.
+    let (first, second) = (rename(&bot, "First"), rename(&bot, "Second"));
+    bot.ask(Request::Apply(first)).unwrap();
+    bot.ask(Request::Apply(second)).unwrap();
+
+    // An undo counts as well.
+    let before = rename(&anna, "Late");
+    bot.ask(Request::Undo).unwrap();
+    let mut late = Proposal { number: bot.mirror.now.number - 1, ..before };
+    assert_eq!(anna.ask(Request::Apply(late.clone())), Err(stale));
+
+    // Nor does an edit end up in another show.
+    anna.open_show();
+    late.number = bot.mirror.now.number;
+    let error = anna.ask(Request::Apply(late)).unwrap_err();
+    assert_eq!(error, "This edit belongs to another show.");
+}
+
+#[test]
+fn a_frame_is_not_removed_with_what_somebody_just_put_in() {
+    let (socket, _) = start("frame");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    bot.until(|now| !now.show.console.is_empty());
+    let console = &anna.mirror.now.show.console;
+    let is_frame = |widget: &Widget| matches!(widget.kind, WidgetKind::Frame(_));
+    let (&frame, _) = console.iter().find(|(_, widget)| is_frame(widget)).unwrap();
+    let label = Widget { parent: Some(frame), kind: WidgetKind::Label, ..console[&frame].clone() };
+    let remove = bot.proposal(vec![Command::RemoveWidget(frame)]);
+    anna.edit(vec![Command::PutWidget(WidgetId(900), label)]).unwrap();
+    let error = bot.ask(Request::Apply(remove)).unwrap_err();
+    assert_eq!(error, "Somebody else has changed widget 900 in the meantime.");
+}
+
+#[test]
+fn a_moving_fader_does_not_outdate_the_edits_of_others() {
+    let (socket, _) = start("fader");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    bot.until(|now| now.show.functions.contains_key(&SCENE));
+    let startup = bot.proposal(vec![Command::SetStartup(Some(SCENE))]);
+    for number in 0..1100 {
+        let rename = rename_scene(&anna.mirror.now.show, &number.to_string());
+        anna.client.ask(Request::Apply(anna.proposal(rename))).unwrap();
+    }
+    anna.ask(Request::Revisions).unwrap();
+    bot.ask(Request::Apply(startup)).unwrap();
+}
+
+#[test]
+fn tells_what_an_edit_would_change() {
+    let (socket, _) = start("check");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.settle();
+    let before = anna.mirror.now.clone();
+    let fixture = *before.show.fixtures.keys().next().unwrap();
+    let remove = anna.proposal(vec![Command::RemoveFixture(fixture)]);
+    let Ok(Answer::Checked(parts)) = anna.ask(Request::Check(remove)) else { panic!() };
+    // The fixture leaves the scene, too.
+    assert!(parts.contains(&Part::Fixture(fixture)) && parts.contains(&Part::Function(SCENE)));
+    let unknown = anna.proposal(vec![Command::RemoveFunction(FunctionId(9999))]);
+    let error = anna.ask(Request::Check(unknown)).unwrap_err();
+    assert_eq!(error, "function 9999 does not exist");
+    assert_eq!(anna.mirror.now, before);
+}
+
+#[test]
+fn undoes_one_edit_of_several() {
+    let (socket, _) = start("undo-one");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.settle();
+    let name = |peer: &Peer| peer.mirror.now.show.functions[&SCENE].name.clone();
+    let before = name(&anna);
+    let rename = rename_scene(&anna.mirror.now.show, "New");
+    anna.edit(rename.clone()).unwrap();
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let Ok(Answer::Revisions(edits)) = anna.ask(Request::Revisions) else { panic!() };
+    let number = anna.mirror.now.number;
+    let [renamed, started] = [0, 1].map(|index| RevisionRef { id: edits[index].id, number });
+    let Ok(Answer::Revision { redo, .. }) = anna.ask(Request::Revision(renamed)) else { panic!() };
+    assert_eq!(redo, rename);
+
+    anna.ask(Request::UndoEdit(renamed)).unwrap();
+    assert_eq!(name(&anna), before);
+    assert_eq!(anna.mirror.now.show.startup, Some(SCENE));
+    assert_eq!(anna.mirror.now.history.undo.as_deref(), Some("Undo: Edit"));
+    let error = anna.ask(Request::UndoEdit(renamed)).unwrap_err();
+    assert_eq!(error, "a later edit, \"Undo: Edit\", changed function 3");
+
+    // It is an edit like others.
+    anna.ask(Request::Undo).unwrap();
+    assert_eq!(name(&anna), "New");
+    anna.ask(Request::UndoEdit(started)).unwrap();
+    assert_eq!(anna.mirror.now.show.startup, None);
+
+    // Another project counts from the beginning.
+    anna.open_show();
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let error = anna.ask(Request::UndoEdit(renamed)).unwrap_err();
+    assert_eq!(error, "This edit belongs to another show.");
+}
+
+#[test]
+fn new_ids_are_only_given_once() {
+    let (socket, _) = start("ids");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    let last = anna.mirror.now.show.functions.keys().last().unwrap().0;
+    let new = |peer: &mut Peer, kind, count| match peer.ask(Request::NewIds { kind, count }) {
+        Ok(Answer::NewIds(first)) => first,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(new(&mut anna, IdKind::Function, 2), last + 1);
+    assert_eq!(new(&mut bot, IdKind::Function, 1), last + 3);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(FunctionId(last + 10), scene)]).unwrap();
+    assert_eq!(new(&mut bot, IdKind::Function, 1), last + 11);
+
+    // Somebody takes a number without asking.
+    let id = FunctionId(last + 11);
+    let put = |peer: &mut Peer, name: &str| {
+        let scene =
+            Function { name: name.into(), ..peer.mirror.now.show.functions[&SCENE].clone() };
+        peer.edit(vec![Command::PutFunction(id, scene)])
+    };
+    put(&mut anna, "Anna").unwrap();
+    bot.until(|now| now.show.functions.contains_key(&id));
+    let error = put(&mut bot, "Bot").unwrap_err();
+    assert_eq!(error, format!("Somebody else has used the number {} already.", id.0));
+    put(&mut bot, "On purpose").unwrap();
+
+    // Something comes back under a number that was free.
+    let id = FunctionId(last + 20);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(id, scene.clone())]).unwrap();
+    anna.remove(id.0).unwrap();
+    assert_eq!(new(&mut bot, IdKind::Function, 9), last + 12);
+    anna.ask(Request::Undo).unwrap();
+    bot.until(|now| now.show.functions.contains_key(&id));
+    let check = bot.proposal(vec![Command::PutFunction(id, scene)]);
+    assert!(bot.ask(Request::Check(check.clone())).is_err());
+    bot.ask(Request::Check(check)).unwrap();
+    assert!(bot.ask(Request::NewIds { kind: IdKind::Widget, count: u32::MAX }).is_err());
+}
+
+#[test]
+fn nothing_that_plays_is_removed_in_operate_mode() {
+    let (socket, _) = start("operate");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let unused = FunctionId(4000);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(unused, scene)]).unwrap();
+    anna.ask(Request::Act(LiveAction::Operate(true))).unwrap();
+    anna.ask(Request::Act(LiveAction::Start(unused))).unwrap();
+    anna.until(|now| now.live.active.contains(&unused));
+    let error = "Function 4000 is running in operate mode.".to_owned();
+    assert_eq!(anna.remove(unused.0), Err(error.clone()));
+    assert_eq!(anna.ask(Request::Undo), Err(error));
+    anna.ask(Request::Act(LiveAction::Stop(unused))).unwrap();
+    anna.until(|now| !now.live.active.contains(&unused));
+    anna.remove(unused.0).unwrap();
 }
 
 #[test]
@@ -295,7 +502,7 @@ fn a_failed_edit_changes_nothing_for_anybody() {
     anna.open_show();
     anna.settle();
     let before = anna.mirror.now.clone();
-    assert_eq!(anna.ask(remove(9999)), Err("function 9999 does not exist".into()));
+    assert_eq!(anna.remove(9999), Err("function 9999 does not exist".into()));
     assert!(anna.ask(Request::Open("does-not-exist.qxw".into())).is_err());
     assert_eq!(anna.mirror.now, before);
 }
@@ -385,7 +592,7 @@ fn a_controller_operates_the_console() {
     let universe =
         Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
     let commands = vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)];
-    anna.ask(Request::Apply { label: "Pads".into(), commands, blind: false }).unwrap();
+    anna.edit(commands).unwrap();
 
     let shows = |button: ButtonState, light: &str| {
         let light = (Connection::Feedback(0), ConnectionState::Failed(light.into()));
@@ -409,7 +616,7 @@ fn a_controller_operates_the_console() {
     let mut label = anna.mirror.now.show.console[&id].clone();
     label.kind = WidgetKind::Label;
     let commands = vec![Command::PutWidget(id, label)];
-    anna.ask(Request::Apply { label: "Label".into(), commands, blind: false }).unwrap();
+    anna.edit(commands).unwrap();
     assert_eq!(Peer::join(&socket, "Later").mirror.now.desk, anna.mirror.now.desk);
 }
 
@@ -424,7 +631,7 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     button.action =
         ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
     let commands = vec![Command::PutWidget(id, stop)];
-    anna.ask(Request::Apply { label: "Flash".into(), commands, blind: false }).unwrap();
+    anna.edit(commands).unwrap();
 
     let shows = |button| {
         move |_: &FromEngine, mirror: &Mirror| {
@@ -497,8 +704,8 @@ fn a_show_without_a_file_comes_back_after_a_crash() {
     let mut anna = program.join();
     let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
     let is_back = |peer: &Peer| peer.mirror.now.show.midi_templates.contains_key("Pad");
-    anna.ask(Request::Apply { label: "Add".into(), commands, blind: false }).unwrap();
-    program.wait_for_file("edits", "Add");
+    anna.edit(commands).unwrap();
+    program.wait_for_file("edits", "PutMidiTemplate");
     program.crash();
 
     // It is there without a question, and gives way to a project that a window had open.
@@ -518,8 +725,8 @@ fn a_show_without_a_file_comes_back_after_a_crash() {
 fn a_new_show_that_somebody_uses_does_not_give_way() {
     let mut program = Program::start("used");
     let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
-    program.join().ask(Request::Apply { label: "Add".into(), commands, blind: false }).unwrap();
-    program.wait_for_file("edits", "Add");
+    program.join().edit(commands).unwrap();
+    program.wait_for_file("edits", "PutMidiTemplate");
     let file = program.folder.join("used.qxw");
     for request in [Request::Act(LiveAction::GrandMaster(77)), Request::Save(file)] {
         program.crash();
@@ -578,10 +785,9 @@ impl Drop for Folder {
     }
 }
 
-fn rename_scene(show: &Show, name: &str) -> Request {
+fn rename_scene(show: &Show, name: &str) -> Vec<Command> {
     let scene = Function { name: name.into(), ..show.functions[&SCENE].clone() };
-    let commands = vec![Command::PutFunction(SCENE, scene)];
-    Request::Apply { label: "Rename".into(), commands, blind: false }
+    vec![Command::PutFunction(SCENE, scene)]
 }
 
 #[test]
@@ -594,7 +800,7 @@ fn saves_the_show_into_a_new_file() {
     assert!(is_saved(&anna.mirror));
 
     let edit = rename_scene(&anna.mirror.now.show, "Cold");
-    anna.ask(edit).unwrap();
+    anna.edit(edit).unwrap();
     assert!(!is_saved(&anna.mirror));
     let path = folder.0.join("show.qxw");
     let saved = Ok(Answer::Saved { changed: Vec::new() });
@@ -607,7 +813,7 @@ fn saves_the_show_into_a_new_file() {
     assert!(file.contains("Name=\"Cold\"") && file.contains("<Clock "), "{file}");
 
     let edit = rename_scene(&anna.mirror.now.show, "Colder");
-    anna.ask(edit).unwrap();
+    anna.edit(edit).unwrap();
     assert_eq!(anna.ask(Request::Save(path.clone())), saved, "its own file can be replaced");
     assert!(std::fs::read_to_string(&path).unwrap().contains("Name=\"Colder\""));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing else is left behind");
@@ -625,7 +831,7 @@ fn never_replaces_a_file_of_somebody_else() {
     std::fs::copy(&show, &original).unwrap();
     anna.ask(Request::Open(original.clone())).unwrap();
     let edit = rename_scene(&anna.mirror.now.show, "Cold");
-    anna.ask(edit).unwrap();
+    anna.edit(edit).unwrap();
     for path in [original.clone(), PathBuf::from("show.qxw")] {
         assert!(anna.ask(Request::Save(path.clone())).is_err(), "{}", path.display());
     }

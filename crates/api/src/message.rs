@@ -1,15 +1,15 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, DeskAction, DeskState, FunctionId, LiveAction, LiveState, Position, Show, SoundInfo,
-    Values,
+    Command, DeskAction, DeskState, FunctionId, LiveAction, LiveState, Part, Position, Show,
+    SoundInfo, Values,
 };
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -34,14 +34,21 @@ pub enum Request {
     /// needed. Only a project that this engine saved is replaced.
     Save(PathBuf),
     /// Applies all commands as one edit, or none of them.
-    Apply {
-        label: String,
-        commands: Vec<Command>,
-        /// Scenes that run keep the values they have on stage, until they start again.
-        blind: bool,
-    },
+    Apply(Proposal),
+    /// Tells what an edit would change, or why it is refused, and changes nothing.
+    Check(Proposal),
+    /// Undoes the latest edit, whoever made it.
     Undo,
     Redo,
+    /// Undoes one edit as a new edit, unless a later one builds on it.
+    UndoEdit(RevisionRef),
+    /// Numbers for something new that no other client gets. It is fine not to use them. If somebody
+    /// used one without asking, the first edit or check that puts something there is refused. So wait
+    /// for that answer before you send the next edit for this number.
+    NewIds {
+        kind: IdKind,
+        count: u32,
+    },
     Act(LiveAction),
     /// Uses the virtual console.
     Operate(DeskAction),
@@ -50,6 +57,8 @@ pub enum Request {
     Preview(Option<Values>),
     /// The edits that can be undone, oldest first.
     Revisions,
+    /// The commands of one of them.
+    Revision(RevisionRef),
     /// What an audio file is, or why it cannot be played. The full path is needed.
     SoundInfo(PathBuf),
     /// Restarts the adapter for one kind of device.
@@ -58,6 +67,36 @@ pub enum Request {
     WatchFrames(bool),
     /// Ends the engine, and with it all output.
     Shutdown,
+}
+
+/// An edit that a client asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub label: String,
+    pub commands: Vec<Command>,
+    /// Scenes that run keep the values they have on stage, until they start again.
+    pub blind: bool,
+    /// The show that it was made for, see [`Snapshot::number`]. It is refused if another client has
+    /// changed the same since.
+    pub number: u64,
+}
+
+/// One of the edits that can be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionRef {
+    /// See [`RevisionInfo::id`].
+    pub id: u64,
+    /// The number of any show in which the client saw it, because another project counts again.
+    pub number: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum IdKind {
+    Fixture,
+    Function,
+    Group,
+    Palette,
+    Widget,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,14 +123,29 @@ pub enum Answer {
     Saved {
         changed: Vec<String>,
     },
+    /// Everything that would change.
+    Checked(BTreeSet<Part>),
+    /// The first of the new numbers. The others follow it.
+    NewIds(u32),
     Revisions(Vec<RevisionInfo>),
+    Revision {
+        /// What changes the show from before the edit to after it.
+        redo: Vec<Command>,
+        undo: Vec<Command>,
+    },
     SoundInfo(SoundInfo),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevisionInfo {
+    /// It stays the same through undo and redo, until the engine restarts or opens a show.
+    pub id: u64,
     pub label: String,
     pub author: String,
+    /// In seconds since 1970, or 0 if nobody knows.
+    pub at_s: u64,
+    /// Everything that it changed.
+    pub parts: BTreeSet<Part>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

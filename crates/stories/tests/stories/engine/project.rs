@@ -43,7 +43,7 @@ fn choose_startup_function() {
 
     stage.edit(vec![Command::RemoveFunction(TEN)]);
     assert_eq!(stage.engine.show().startup, None);
-    assert!(stage.engine.undo());
+    stage.engine.undo(None).unwrap();
     assert_eq!(stage.engine.show().startup, Some(TEN));
     stage.edit(vec![Command::SetStartup(None)]);
     assert_eq!(stage.engine.show().startup, None);
@@ -157,9 +157,9 @@ fn undo_redo() {
         Command::RemoveFixture(PAR_2),
     ]);
     let after = stage.engine.show().clone();
-    assert!(stage.engine.undo());
+    stage.engine.undo(None).unwrap();
     assert_eq!(*stage.engine.show(), before, "the whole edit is gone");
-    assert!(stage.engine.redo());
+    stage.engine.redo(None).unwrap();
     assert_eq!(*stage.engine.show(), after);
 }
 

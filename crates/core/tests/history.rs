@@ -28,11 +28,19 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::SetStagePlan(StagePlan { size: [9, 9, 9], ..StagePlan::default() })],
         vec![Command::PutPlaces(PAR, vec![Place::default()])],
         vec![Command::PutPlaces(PAR, vec![Place { zoom: Some(9), ..Place::default() }])],
+        vec![Command::SetStagePlan(StagePlan { view: StageView::Top, ..StagePlan::default() })],
+        vec![Command::PutPlaces(
+            PAR,
+            vec![Place { position: [1.0, 2.0, 3.0], ..Place::default() }],
+        )],
+        vec![Command::SetStagePlan(StagePlan::default())],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
         vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveFunction(SCENE)],
     ];
     let mut states = vec![history.show().clone()];
     for edit in edits {
+        history.check(&edit).unwrap();
+        assert_eq!(Some(history.show()), states.last(), "a check changes nothing");
         history.apply("test", "Edit", edit).unwrap();
         states.push(history.show().clone());
     }
@@ -144,4 +152,60 @@ fn a_curve_in_use_cannot_be_removed() {
 
     history.undo().unwrap();
     assert_eq!(*history.show(), before);
+}
+
+#[test]
+fn one_edit_can_be_undone_alone() {
+    let mut history = rig();
+    let edits = [
+        vec![Command::PutFunction(SCENE, scene(&[(PAR, 0, 255)]))],
+        vec![Command::SetStagePlan(StagePlan { size: [9, 9, 9], ..StagePlan::default() })],
+        vec![Command::SetStartup(Some(SCENE))],
+    ];
+    for edit in edits {
+        history.apply("test", "Edit", edit).unwrap();
+    }
+    let before = history.show().clone();
+    let ids: Vec<_> = history.done().iter().rev().map(|revision| revision.id).collect();
+    let (first, second) = (ids[2], ids[1]);
+    // Without its scene, the show would also lose the startup function.
+    let built_on = UndoError::BuiltOn { part: Part::Startup, by: "Edit".into() };
+    assert_eq!(history.undo_alone(first), Err(built_on));
+    assert_eq!(history.undo_alone(99), Err(UndoError::Unknown(99)));
+    assert_eq!(history.show(), &before);
+
+    let undo = history.undo_alone(second).unwrap();
+    history.apply("test", "Undo", undo).unwrap();
+    assert_eq!(history.show(), &Show { stage: StagePlan::default(), ..before });
+
+    // A collection cannot do without its member.
+    let members = function(FunctionKind::Collection(vec![SCENE]));
+    history.apply("test", "Edit", vec![Command::SetStartup(None)]).unwrap();
+    history.apply("test", "Edit", vec![Command::PutFunction(FunctionId(2), members)]).unwrap();
+    assert!(history.undo_alone(first).is_err());
+}
+
+#[test]
+fn an_edit_that_later_ones_need_is_not_undone_alone() {
+    let mut history = rig();
+    let edit = |history: &mut History, command| {
+        history.apply("test", "Edit", vec![command]).unwrap();
+        history.done().last().unwrap().id
+    };
+    let profile = Arc::new(InputProfile { model: "Pads".into(), ..InputProfile::default() });
+    let added = edit(&mut history, Command::PutProfile(profile.clone()));
+    let mut wide = par();
+    wide.channels.swap(0, 1);
+    let changed = edit(&mut history, Command::PutDefinition(Arc::new(wide)));
+    let moved = edit(&mut history, Command::PutFixture(PAR, fixture(100)));
+    history.undo_alone(added).unwrap();
+    history.undo_alone(changed).unwrap();
+
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    edit(&mut history, Command::PutUniverse(0, universe));
+    edit(&mut history, Command::PutFunction(SCENE, scene(&[(PAR, 0, 255)])));
+    let built_on = |part| Err(UndoError::BuiltOn { part, by: "Edit".into() });
+    assert_eq!(history.undo_alone(added), built_on(Part::Profile(profile.name())));
+    assert_eq!(history.undo_alone(changed), built_on(Part::Fixture(PAR)));
+    history.undo_alone(moved).unwrap();
 }

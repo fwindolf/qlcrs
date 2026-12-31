@@ -294,7 +294,13 @@ impl Command {
                 }
                 let old = std::mem::replace(&mut show.stage, plan.clone());
                 let is_unfolded = old.view == StageView::Flat && plan.view != StageView::Flat;
+                let is_folded = old.view != StageView::Flat && plan.view == StageView::Flat;
                 let mut undo = vec![Self::SetStagePlan(old)];
+                if is_folded {
+                    // The command before unfolds them, although they are in place.
+                    let places = show.places.iter();
+                    undo.extend(places.map(|(id, places)| Self::PutPlaces(*id, places.clone())));
+                }
                 if is_unfolded {
                     for (id, places) in &mut show.places {
                         undo.push(Self::PutPlaces(*id, places.clone()));
@@ -417,17 +423,12 @@ impl Command {
                 }])
             }
             Self::RemoveWidget(id) => {
+                let inside = show.widgets_inside(*id);
                 let old = show.console.remove(id).ok_or(CommandError::UnknownWidget(*id))?;
                 let mut undo = vec![Self::PutWidget(*id, old)];
-                let mut open = vec![*id];
-                while let Some(frame) = open.pop() {
-                    let inside = show.console.iter().filter(|(_, w)| w.parent == Some(frame));
-                    let inside: Vec<_> = inside.map(|(&id, _)| id).collect();
-                    for id in inside {
-                        let widget = show.console.remove(&id).expect("found just now");
-                        undo.push(Self::PutWidget(id, widget));
-                        open.push(id);
-                    }
+                for id in inside {
+                    let widget = show.console.remove(&id).expect("found just now");
+                    undo.push(Self::PutWidget(id, widget));
                 }
                 Ok(undo)
             }

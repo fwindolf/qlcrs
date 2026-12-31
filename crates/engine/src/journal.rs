@@ -50,6 +50,8 @@ pub enum Edit<'a> {
         commands: Cow<'a, [Command]>,
         #[serde(default)]
         blind: bool,
+        #[serde(default)]
+        at_s: u64,
     },
     Undo,
     Redo,
@@ -58,8 +60,8 @@ pub enum Edit<'a> {
 impl Edit<'_> {
     fn repeat(self, history: &mut History) -> bool {
         match self {
-            Edit::Apply { author, label, commands, blind } => {
-                history.edit(&author, &label, commands.into_owned(), blind).is_ok()
+            Edit::Apply { author, label, commands, blind, at_s } => {
+                history.edit(&author, &label, commands.into_owned(), blind, at_s).is_ok()
             }
             Edit::Undo => history.undo().is_some(),
             Edit::Redo => history.redo().is_some(),

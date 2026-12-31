@@ -1,5 +1,6 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
+mod edits;
 mod journal;
 mod keeper;
 mod project;
@@ -7,25 +8,26 @@ mod save;
 mod server;
 mod sounds;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use qlcrs_api::{
-    AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, Recovery,
-    RevisionInfo, Snapshot,
+    AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, IdKind,
+    Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
     Command, CommandError, DeskAction, DeskLight, FunctionKind, History, LiveAction, LiveState,
-    Plan, Playback, Revision, Show, SoundInfo, UNIVERSE_SIZE, Values,
+    Part, Plan, Playback, Revision, Show, SoundInfo, UNIVERSE_SIZE, UndoError, Values,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
 use qlcrs_qlc::Original;
 use qlcrs_script::JavaScript;
 
+use edits::{Changes, Ids};
 use journal::{Edit, Recovered};
 use keeper::Keeper;
 
@@ -72,6 +74,8 @@ pub struct Engine {
     keeper: Option<Keeper>,
     /// Counts the changes of the show.
     number: u64,
+    changes: Changes,
+    ids: Ids,
     /// The state that clients know.
     live: LiveState,
     told_devices: Devices,
@@ -167,6 +171,8 @@ impl Engine {
             recovery: Recovery::default(),
             keeper: None,
             number: 0,
+            changes: Changes::default(),
+            ids: Ids::default(),
             live: LiveState::default(),
             told_devices: Devices::default(),
             sounds: Sounds::default(),
@@ -239,6 +245,7 @@ impl Engine {
             // Not what is in the file.
             self.number += 1;
         }
+        (self.changes, self.ids) = Default::default();
         self.is_in_use = true;
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
@@ -287,21 +294,57 @@ impl Engine {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
-        self.apply_edit(author, label, commands, false)
+        self.apply_edit(None, author, label, commands, false)
     }
 
-    /// The same, but scenes that run keep their old values until they start again.
-    pub fn apply_blind(
-        &mut self,
-        author: &str,
-        label: &str,
-        commands: Vec<Command>,
-    ) -> Result<(), CommandError> {
-        self.apply_edit(author, label, commands, true)
+    /// Applies what a client asks for. `by` tells clients apart, also with the same name.
+    pub(crate) fn propose(&mut self, by: u64, author: &str, edit: Proposal) -> Result<(), String> {
+        let checked = self.check_proposal(by, &edit);
+        self.ids.forget_lost(by, &edit.commands);
+        checked?;
+        let Proposal { label, commands, blind, .. } = edit;
+        self.apply_edit(Some(by), author, &label, commands, blind)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn check(&mut self, by: u64, edit: &Proposal) -> Result<BTreeSet<Part>, String> {
+        let checked = self.check_proposal(by, edit);
+        self.ids.forget_lost(by, &edit.commands);
+        checked?;
+        self.history.check(&edit.commands).map_err(|error| error.to_string())
+    }
+
+    /// Whether a client can have seen this show.
+    fn check_number(&self, number: u64) -> Result<(), String> {
+        match (self.opened..=self.number).contains(&number) {
+            true => Ok(()),
+            false => Err("This edit belongs to another show.".into()),
+        }
+    }
+
+    fn check_proposal(&self, by: u64, edit: &Proposal) -> Result<(), String> {
+        self.check_number(edit.number)?;
+        self.ids.check(by, &edit.commands)?;
+        self.changes.check(by, edit, self.show())?;
+        self.check_running(&edit.commands)
+    }
+
+    /// Like in QLC+ 4, nothing that plays disappears in operate mode.
+    fn check_running(&self, commands: &[Command]) -> Result<(), String> {
+        let live = self.playback.state();
+        let removed = commands.iter().find_map(|command| match command {
+            Command::RemoveFunction(id) if live.active.contains(id) => Some(id),
+            _ => None,
+        });
+        match removed.filter(|_| live.operating) {
+            Some(id) => Err(format!("Function {} is running in operate mode.", id.0)),
+            None => Ok(()),
+        }
     }
 
     fn apply_edit(
         &mut self,
+        by: Option<u64>,
         author: &str,
         label: &str,
         commands: Vec<Command>,
@@ -310,7 +353,8 @@ impl Engine {
         if commands.is_empty() {
             return Ok(());
         }
-        self.history.edit(author, label, commands, blind)?;
+        let at_s = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+        self.history.edit(author, label, commands, blind, at_s)?;
         let revision = self.history.done().last().expect("it was just applied");
         let commands = revision.redo_commands();
         let edit = Edit::Apply {
@@ -318,28 +362,73 @@ impl Engine {
             label: label.into(),
             commands: commands.into(),
             blind,
+            at_s,
         };
+        let parts = revision.parts();
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
-        self.changed(commands.to_vec(), blind);
+        let commands = commands.to_vec();
+        self.remember(by, parts, &commands);
+        self.changed(commands, blind);
         Ok(())
     }
 
-    /// Undoes the latest edit, whoever made it. Returns false if there is none.
-    pub fn undo(&mut self) -> bool {
-        let Some(revision) = self.history.undo() else { return false };
-        let (commands, blind) = (revision.undo_commands().to_vec(), revision.blind);
-        self.changed_back(Edit::Undo, commands, blind);
-        true
+    /// So that others do not overwrite it unseen.
+    fn remember(&mut self, by: Option<u64>, parts: BTreeSet<Part>, commands: &[Command]) {
+        self.changes.add(self.number + 1, by, parts);
+        self.ids.used(by, commands);
     }
 
-    /// Repeats the latest undone edit. Returns false if there is none.
-    pub fn redo(&mut self) -> bool {
-        let Some(revision) = self.history.redo() else { return false };
+    /// Undoes the latest edit, whoever made it. `by` is the client that asks for it.
+    pub fn undo(&mut self, by: Option<u64>) -> Result<(), String> {
+        let last = self.history.done().last().ok_or("There is nothing to undo.")?;
+        self.check_running(last.undo_commands())?;
+        let revision = self.history.undo().expect("there is one");
+        let (commands, blind) = (revision.undo_commands().to_vec(), revision.blind);
+        let parts = revision.parts();
+        self.remember(by, parts, &commands);
+        self.changed_back(Edit::Undo, commands, blind);
+        Ok(())
+    }
+
+    /// Repeats the latest undone edit.
+    pub fn redo(&mut self, by: Option<u64>) -> Result<(), String> {
+        let next = self.history.undone().last().ok_or("There is nothing to redo.")?;
+        self.check_running(next.redo_commands())?;
+        let revision = self.history.redo().expect("there is one");
         let (commands, blind) = (revision.redo_commands().to_vec(), revision.blind);
+        let parts = revision.parts();
+        self.remember(by, parts, &commands);
         self.changed_back(Edit::Redo, commands, blind);
-        true
+        Ok(())
+    }
+
+    /// Undoes one edit as a new edit, unless a later one builds on it.
+    pub(crate) fn undo_edit(
+        &mut self,
+        by: u64,
+        author: &str,
+        edit: RevisionRef,
+    ) -> Result<(), String> {
+        let id = edit.id;
+        let (label, blind) =
+            self.revision(edit).map(|it| (format!("Undo: {}", it.label), it.blind))?;
+        let commands = self.history.undo_alone(id).map_err(|error| error.to_string())?;
+        self.check_running(&commands)?;
+        self.apply_edit(Some(by), author, &label, commands, blind)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn new_ids(&mut self, by: u64, kind: IdKind, count: u32) -> Result<u32, String> {
+        self.ids.take(by, self.history.show(), kind, count)
+    }
+
+    /// One of the edits that can be undone.
+    pub(crate) fn revision(&self, edit: RevisionRef) -> Result<&Revision, String> {
+        self.check_number(edit.number)?;
+        let found = self.history.done().iter().find(|revision| revision.id == edit.id);
+        found.ok_or_else(|| UndoError::Unknown(edit.id).to_string())
     }
 
     fn changed_back(&mut self, edit: Edit, commands: Vec<Command>, blind: bool) {
@@ -352,6 +441,9 @@ impl Engine {
     /// The edits that can be undone, oldest first.
     pub fn revisions(&self) -> Vec<RevisionInfo> {
         let info = |revision: &Revision| RevisionInfo {
+            id: revision.id,
+            at_s: revision.at_s,
+            parts: revision.parts(),
             label: revision.label.clone(),
             author: revision.author.clone(),
         };

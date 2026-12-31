@@ -78,7 +78,7 @@ fn reads_what_both_versions_write() {
 #[test]
 fn strange_values_do_no_harm() {
     let places = r#"<Monitor DisplayMode="1"><Grid POV="99" Width="0" Height="3" Depth="5000"/><FxItem XPos="1"/>
-        <FxItem ID="0" XPos="1e99" YPos="NaN" GelColor="none"/><FxItem ID="0" XPos="5" YPos="6"/></Monitor>"#;
+        <FxItem ID="0" XPos="1e99" YPos="NaN" GelColor="none"/><FxItem ID="0" Linked="0" Name="Copy" XPos="5" YPos="6"/></Monitor>"#;
     let show = read(places).show;
     assert_eq!(show.stage, StagePlan { size: [1, 3, 1000], ..StagePlan::default() });
     // The last of the same place counts, as in QLC+.

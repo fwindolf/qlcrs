@@ -14,6 +14,7 @@ mod history;
 mod matrix;
 mod pad;
 mod palette;
+mod part;
 mod patch;
 mod playback;
 mod profile;
@@ -39,13 +40,14 @@ pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,
 };
-pub use history::{History, Revision};
+pub use history::{History, Revision, UndoError};
 pub use matrix::{
     FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
     ScriptEngine,
 };
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
+pub use part::Part;
 pub use patch::{DeviceRef, Patch, Universe};
 pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,

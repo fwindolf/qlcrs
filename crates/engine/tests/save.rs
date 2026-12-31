@@ -273,7 +273,7 @@ fn edits_and_the_running_show_come_back_after_a_crash() {
     rename(&mut engine, "One");
     rename(&mut engine, "Two");
     rename(&mut engine, "Three");
-    engine.undo();
+    engine.undo(None).unwrap();
     run(&mut engine, 75);
     assert_eq!(engine.frames()[0][0], 200, "the second look");
     // Ends like any other, but without saving.
@@ -287,9 +287,11 @@ fn edits_and_the_running_show_come_back_after_a_crash() {
     assert_eq!(name(&engine), "Two");
     run(&mut engine, 1);
     assert_eq!(engine.frames()[0][0], 200, "not from the start");
-    assert!(engine.redo());
+    engine.redo(None).unwrap();
     assert_eq!(name(&engine), "Three");
-    assert!(engine.undo() && engine.undo() && engine.undo());
+    for _ in 0..3 {
+        engine.undo(None).unwrap();
+    }
     assert_eq!(name(&engine), "Both");
 }
 
@@ -357,15 +359,15 @@ fn edits_during_and_after_a_save_come_back() {
 
     folder.save(&mut engine, "newer.qxw").unwrap();
     engine.apply("Test", "Delete", vec![Command::RemoveWidget(WidgetId(12))]).unwrap();
-    engine.undo();
+    engine.undo(None).unwrap();
     rename(&mut engine, "After");
-    engine.undo();
+    engine.undo(None).unwrap();
     engine.end();
     let mut engine = folder.next_engine();
     // The show is what the file holds, but the edit can be repeated.
     assert!(!folder.open(&mut engine, "newer.qxw").has_unsaved);
     assert_eq!(name(&engine), "During");
-    assert!(engine.redo());
+    engine.redo(None).unwrap();
     assert_eq!(name(&engine), "After");
 }
 
@@ -376,7 +378,7 @@ fn undoing_what_was_saved_comes_back() {
     folder.open(&mut engine, "old/show.qxw");
     rename(&mut engine, "Saved");
     folder.save(&mut engine, "new.qxw").unwrap();
-    engine.undo();
+    engine.undo(None).unwrap();
     engine.end();
     let mut engine = folder.next_engine();
     assert!(folder.open(&mut engine, "new.qxw").has_unsaved);
