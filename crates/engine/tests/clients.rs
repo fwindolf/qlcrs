@@ -121,10 +121,17 @@ struct Program {
 impl Program {
     fn start(test: &str) -> Self {
         let socket = format!("qlcrs-test-{test}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(&socket);
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&socket);
         std::fs::create_dir_all(folder.join("resources/fixtures")).unwrap();
+        // It starts the adapters that are beside it. The real ones would find real devices, and take
+        // the ports that their own tests need.
+        std::fs::hard_link(env!("CARGO_BIN_EXE_qlcrs-engine"), Self::path(&folder)).unwrap();
         let running = Self::spawn(&socket, &folder);
         Self { socket, folder, running }
+    }
+
+    fn path(folder: &Path) -> PathBuf {
+        folder.join("qlcrs-engine").with_extension(std::env::consts::EXE_EXTENSION)
     }
 
     fn spawn(socket: &str, folder: &Path) -> Child {
@@ -132,7 +139,7 @@ impl Program {
     }
 
     fn command(socket: &str, folder: &Path) -> std::process::Command {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_qlcrs-engine"));
+        let mut command = std::process::Command::new(Self::path(folder));
         for variable in ["XDG_STATE_HOME", "LOCALAPPDATA", "HOME"] {
             command.env(variable, folder);
         }
