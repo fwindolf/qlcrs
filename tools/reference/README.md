@@ -14,7 +14,7 @@ For QLC+ 4.14.3, add `--qlc4` before the paths. It leaves out effects that QLC+ 
 matrices that QLC+ 5 draws differently, functions that count in beats, which QLC+ 4 reads as
 milliseconds, and palettes, which only the UI of QLC+ 5 has.
 
-Scenes, collections, chasers, sequences, effects (EFX) and RGB matrices are compared so far.
+Scenes, collections, chasers, sequences, effects (EFX), RGB matrices and shows are compared so far.
 Functions that QLCrs cannot play yet are left out, for example the ones that have their times in
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
@@ -26,6 +26,21 @@ Functions run at different levels, which change halfway. QLC+ leaves the scene o
 dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
 list plays again, loses the level of the chaser and shows at full. QLCrs does neither, so the
 reference program corrects both.
+
+Shows, which are `Timeline` in the code, play from the beginning, and with 5.4.0 also from the start of some items.
+Audio makes no sound in QLCrs yet and is not compared. The reference program ignores the end of a sound, because
+4.14.3 crashes there without the file. These differences are left out:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The level of a show only dims its first track. | It dims all of them. |
+| From the middle of an item, a chaser that loops starts with its first step. | It is where it would be. |
+| 4.14.3 runs the steps of an item one tick early if the item does not start exactly on a tick. | Like in 5.4.0. |
+| 4.14.3 adds up the durations in a collection to know how long it lasts in a show. | Like in 5.4.0, the longest one counts. |
+| In 4.14.3, a function does not play again if its next item follows at once, and the first of two items that overlap ends it for both. | Like in 5.4.0. |
+| A show inside a show stops after a tick if its next item follows at once. | It plays again. |
+| An item that never ends is over at once if it starts later than 0. | It never ends. |
+| A running show ignores that it should start from another position. | It goes there. |
 
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
@@ -58,6 +73,8 @@ show still means the same channels when the library changes. QLC+ always takes t
 file to do the same in QLCrs. Whoever copies or renames a show takes both files.
 It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when it saves: the third coordinate, two
 of the three rotations, the fixed zoom and the lock.
+QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
+the beats start, and every change of tempo. What somebody changes in QLC+ counts more than the file.
 
 ## Virtual console
 

@@ -188,7 +188,8 @@ impl CueState {
             SideFader::Crossfade => self.crossfade().0,
             SideFader::None | SideFader::Steps => 1.0,
         };
-        playback.go_to_step(function, StepRequest { to, level, instant: self.is_halfway(list) });
+        let instant = self.is_halfway(list);
+        playback.go_to_step(function, StepRequest { to, level, instant, begun_ms: None });
     }
 
     /// The levels of the current and the next cue.

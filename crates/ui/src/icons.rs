@@ -39,6 +39,7 @@ icons! {
     Efx = "efx",
     Collection = "collection",
     Matrix = "rgbmatrix",
+    Audio = "audio",
     Folder = "folder",
     Startup = "autostart",
     Copy = "editcopy",

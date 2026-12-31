@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, ChannelDef, ChannelGroup, Colour, DefKey, DeviceRef, Fixture, FixtureDef,
-    FixtureGroup, FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Patch, Show,
-    UNIVERSE_SIZE, Universe,
+    BeatSource, Beats, Bpm, ChannelDef, ChannelGroup, Colour, DefKey, DeviceRef, Fixture,
+    FixtureDef, FixtureGroup, FixtureId, FixtureMode, FunctionId, GroupHead, GroupId, Merge, Patch,
+    Show, UNIVERSE_SIZE, Universe,
 };
 use roxmltree::Node;
 
@@ -196,6 +195,7 @@ pub fn read_project_with(
     import.original = Original::new(file, import.show.clone());
     // The original does not have it, so the next file gets it again.
     companion.complete(&mut import.show, &import.original.places_from_qlc4());
+    companion.complete_tempos(&mut import.show);
     Ok(import)
 }
 
@@ -257,8 +257,8 @@ fn read_beats(node: Node) -> Beats {
         // QLC+ ignores the BPM too.
         _ => return Beats::default(),
     };
-    let bpm = node.attribute("BPM").and_then(|bpm| bpm.trim().parse::<NonZeroU16>().ok());
-    Beats { source, bpm: bpm.unwrap_or(Beats::default().bpm) }
+    let bpm = node.attribute("BPM").and_then(|bpm| bpm.trim().parse().ok());
+    Beats { source, bpm: bpm.and_then(Bpm::whole).unwrap_or_default() }
 }
 
 fn read_patch(node: Node) -> Option<Patch> {

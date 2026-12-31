@@ -19,12 +19,15 @@ pub fn kind_of(kind: &FunctionKind) -> Kind {
         FunctionKind::Efx(_) => ("EFX", QlcIcon::Efx),
         FunctionKind::Collection(_) => ("Collection", QlcIcon::Collection),
         FunctionKind::Matrix(_) => ("RGB Matrix", QlcIcon::Matrix),
+        FunctionKind::Timeline(_) => ("Show", QlcIcon::Show),
+        FunctionKind::Audio(_) => ("Audio", QlcIcon::Audio),
     };
     Kind { name, icon }
 }
 
 /// In the order of QLC+.
-const KINDS: [&str; 6] = ["Scene", "Chaser", "Sequence", "EFX", "Collection", "RGB Matrix"];
+const KINDS: [&str; 8] =
+    ["Scene", "Chaser", "Sequence", "EFX", "Collection", "RGB Matrix", "Show", "Audio"];
 
 /// Between a type, its folders and their subfolders.
 const SEPARATOR: char = '/';

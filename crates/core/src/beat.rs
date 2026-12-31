@@ -1,15 +1,49 @@
-use std::num::NonZeroU16;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{FOREVER, Tempo};
 
+/// Beats per minute, in thousandths, so that it can follow music.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Bpm(NonZeroU32);
+
+impl Bpm {
+    /// `None` for 0.
+    pub fn whole(bpm: u16) -> Option<Self> {
+        Self::from_thousandths(u32::from(bpm) * 1000)
+    }
+
+    pub fn from_thousandths(thousandths: u32) -> Option<Self> {
+        NonZeroU32::new(thousandths).map(Self)
+    }
+
+    pub fn thousandths(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The nearest that QLC+ can have.
+    pub fn rounded(self) -> u16 {
+        (self.thousandths().saturating_add(500) / 1000).clamp(1, u16::MAX.into()) as u16
+    }
+
+    pub(crate) fn beat_ms(self) -> f64 {
+        60_000_000.0 / f64::from(self.thousandths())
+    }
+}
+
+impl Default for Bpm {
+    fn default() -> Self {
+        Self(const { NonZeroU32::new(120_000).unwrap() })
+    }
+}
+
 /// What functions with [`Tempo::Beats`] follow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Beats {
     pub source: BeatSource,
     /// Sources outside of QLCrs replace this once they send beats.
-    pub bpm: NonZeroU16,
+    pub bpm: Bpm,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,12 +59,6 @@ pub enum BeatSource {
     Audio,
 }
 
-impl Default for Beats {
-    fn default() -> Self {
-        Self { source: BeatSource::Off, bpm: const { NonZeroU16::new(120).unwrap() } }
-    }
-}
-
 /// Counts the time between beats.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct BeatClock {
@@ -39,13 +67,22 @@ pub(crate) struct BeatClock {
     since_ms: u32,
     /// By how much the last beat came late, because ticks do not fall exactly on beats.
     late_ms: u32,
+    /// What the lengths of the beats so far have left out, in parts of a millisecond.
+    #[serde(default)]
+    rest: u32,
     is_beat: bool,
 }
 
 impl Default for BeatClock {
     fn default() -> Self {
-        let mut clock =
-            Self { beats: Beats::default(), length_ms: 0, since_ms: 0, late_ms: 0, is_beat: false };
+        let mut clock = Self {
+            beats: Beats::default(),
+            length_ms: 0,
+            since_ms: 0,
+            late_ms: 0,
+            rest: 0,
+            is_beat: false,
+        };
         clock.restart();
         clock
     }
@@ -60,8 +97,29 @@ impl BeatClock {
     }
 
     fn restart(&mut self) {
-        self.length_ms = (60_000 / u32::from(self.beats.bpm.get())).max(1);
+        self.rest = 0;
         self.since_ms = 0;
+        self.next_length();
+    }
+
+    /// QLC+ cuts off parts of a millisecond, so whole tempos have to do that as well. All others
+    /// make up for them.
+    fn next_length(&mut self) {
+        const MINUTE: u32 = 60_000_000;
+        let bpm = self.beats.bpm.thousandths();
+        self.length_ms = MINUTE / bpm;
+        if !bpm.is_multiple_of(1000) {
+            self.rest += MINUTE % bpm;
+            if self.rest >= bpm {
+                self.rest -= bpm;
+                self.length_ms += 1;
+            }
+        }
+        self.length_ms = self.length_ms.max(1);
+    }
+
+    pub fn length_ms(&self) -> u32 {
+        self.length_ms
     }
 
     fn runs(&self) -> bool {
@@ -77,6 +135,7 @@ impl BeatClock {
                 self.is_beat = true;
                 self.late_ms = total - self.length_ms;
                 self.since_ms = 0;
+                self.next_length();
             }
         }
     }

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use qlcrs_core::{
     Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, Function, FunctionId, FunctionKind,
     GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder, Scene, Shape,
-    Speed, SpeedSource, Spread, Tempo, Timing, Values,
+    Speed, SpeedSource, Spread, Tempo, Timeline, Timing, Values,
 };
 
 use super::Writer;
@@ -11,6 +11,13 @@ use super::element::Element;
 use crate::function::PRESETS;
 
 const NONE: u32 = u32::MAX;
+
+/// The beats of a bar, if the timeline shows bars, and the tempo, as far as QLC+ can save them.
+pub(crate) fn saved_tempo(timeline: &Timeline) -> (Option<u8>, u16) {
+    let first = timeline.tempo.first;
+    let beats = Some(first.beats_per_bar.get()).filter(|beats| (2..=4).contains(beats));
+    (timeline.is_in_bars.then(|| beats.unwrap_or(4)), first.bpm.rounded())
+}
 
 impl Writer<'_> {
     pub(super) fn function(&self, id: FunctionId, function: &Function) -> Element {
@@ -21,6 +28,8 @@ impl Writer<'_> {
             FunctionKind::Sequence(_) => "Sequence",
             FunctionKind::Efx(_) => "EFX",
             FunctionKind::Matrix(_) => "RGBMatrix",
+            FunctionKind::Timeline(_) => "Show",
+            FunctionKind::Audio(_) => "Audio",
         };
         let mut element = Element::new("Function")
             .with("ID", self.ids.function(id))
@@ -41,7 +50,7 @@ impl Writer<'_> {
         if let FunctionKind::Sequence(sequence) = &function.kind {
             element.set("BoundScene", self.ids.function(sequence.scene));
         }
-        if !matches!(function.kind, FunctionKind::Collection(_)) {
+        if !matches!(function.kind, FunctionKind::Collection(_) | FunctionKind::Timeline(_)) {
             let Speed { fade_in, fade_out, duration } = function.speed;
             element.children.push(
                 Element::new("Speed")
@@ -80,8 +89,53 @@ impl Writer<'_> {
             }
             FunctionKind::Efx(efx) => self.efx(&mut element, efx),
             FunctionKind::Matrix(matrix) => self.matrix(&mut element, matrix),
+            FunctionKind::Timeline(timeline) => self.timeline(&mut element, timeline),
+            FunctionKind::Audio(audio) => {
+                let order = if audio.loops { RunOrder::Loop } else { RunOrder::Once };
+                element.field("RunOrder", run_order(order));
+                let mut source = Element::new("Source");
+                if !audio.device.is_empty() {
+                    source.set("Device", &audio.device);
+                }
+                if audio.volume < 100 {
+                    source.set("Volume", f64::from(audio.volume) / 100.0);
+                }
+                element.children.push(source.containing(&audio.file));
+            }
         }
         element
+    }
+
+    fn timeline(&self, element: &mut Element, timeline: &Timeline) {
+        let (beats_per_bar, bpm) = saved_tempo(timeline);
+        let grid = match beats_per_bar {
+            None => "Time".into(),
+            Some(beats) => format!("BPM_{beats}_4"),
+        };
+        element.children.push(Element::new("TimeDivision").with("Type", grid).with("BPM", bpm));
+        for (number, track) in timeline.tracks.iter().enumerate() {
+            let mut node = Element::new("Track").with("ID", number).with("Name", &track.name);
+            if let Some(scene) = track.scene {
+                node.set("SceneID", self.ids.function(scene));
+            }
+            node.set("isMute", u8::from(track.is_muted));
+            for item in &track.items {
+                let mut child = Element::new("ShowFunction")
+                    .with("ID", self.ids.function(item.function))
+                    .with("StartTime", item.start);
+                if let Some(duration) = item.duration {
+                    child.set("Duration", duration);
+                }
+                if let Some(colour) = item.colour {
+                    child.set("Color", format!("#{colour:06x}"));
+                }
+                if item.is_locked {
+                    child.set("Locked", 1);
+                }
+                node.children.push(child);
+            }
+            element.children.push(node);
+        }
     }
 
     fn scene(&self, element: &mut Element, scene: &Scene) {

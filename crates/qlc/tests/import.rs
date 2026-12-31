@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::num::NonZeroU16;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,7 +37,7 @@ fn reads_chasers() {
     let FunctionKind::Chaser(chaser) = &function.kind else { panic!("not a chaser") };
     assert_eq!(function.speed, Speed { fade_in: 100, fade_out: 0, duration: 900 });
     assert_eq!(function.tempo, Tempo::Beats);
-    let bpm = NonZeroU16::new(97).unwrap();
+    let bpm = Bpm::whole(97).unwrap();
     assert_eq!(show.beats, Beats { source: BeatSource::Internal, bpm });
     let timing = Timing {
         order: RunOrder::PingPong,
@@ -159,7 +159,7 @@ fn reports_everything_it_leaves_out() {
     let left_out = |id, name: &str| Skipped::Function {
         id: FunctionId(id),
         name: name.into(),
-        uses: "Show".into(),
+        uses: "Video".into(),
     };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
@@ -188,7 +188,7 @@ fn reports_everything_it_leaves_out() {
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         Skipped::WidgetFunction { widget: "Button Gone".into(), id: FunctionId(999) },
         Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
-        unsupported("Function/Show", 1),
+        unsupported("Function/Video", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
         unsupported("VirtualConsole/Clock", 1),

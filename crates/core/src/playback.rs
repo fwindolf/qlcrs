@@ -483,6 +483,8 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LiveAction {
     Start(FunctionId),
+    /// Starts a function as if it had started this many milliseconds ago, also when it runs.
+    StartFrom(FunctionId, u32),
     Stop(FunctionId),
     /// From 0 to 1, until the function ends. It can be set before the function starts. A function
     /// that starts others passes its level on to them.
@@ -1196,6 +1198,11 @@ impl Playback {
         self.runner.stop_step(&self.plan.functions, function, index)
     }
 
+    /// How far a timeline has come.
+    pub fn timeline_ms(&self, function: FunctionId) -> Option<u32> {
+        self.runner.timeline_ms(function)
+    }
+
     pub(crate) fn is_paused(&self, function: FunctionId) -> bool {
         self.runner.is_paused(function)
     }
@@ -1397,6 +1404,16 @@ impl Playback {
             LiveAction::Start(id) => {
                 if self.plan.functions.contains_key(&id) {
                     self.runner.start(id);
+                }
+            }
+            LiveAction::StartFrom(id, start_ms) => {
+                if self.plan.functions.contains_key(&id) {
+                    let level = self.runner.own_level(id).filter(|_| self.runner.is_running(id));
+                    self.runner.stop(id);
+                    if let Some(level) = level {
+                        self.runner.set_level(&self.plan.functions, id, level);
+                    }
+                    self.runner.start_at(id, start_ms);
                 }
             }
             LiveAction::Stop(id) => self.runner.stop(id),

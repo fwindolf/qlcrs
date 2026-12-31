@@ -139,7 +139,13 @@ fn parts_of(show: &Show, function: &Function) -> (&'static str, Vec<Line>) {
             };
             ("Fixture group", group.map(line).into_iter().collect())
         }
-        FunctionKind::Scene(_) => ("", Vec::new()),
+        FunctionKind::Timeline(timeline) => {
+            let items = timeline.tracks.iter().flat_map(|track| {
+                track.items.iter().map(|item| of_function(item.function, &track.name))
+            });
+            ("Functions", items.collect())
+        }
+        FunctionKind::Scene(_) | FunctionKind::Audio(_) => ("", Vec::new()),
     }
 }
 

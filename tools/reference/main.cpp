@@ -1,5 +1,5 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
-// reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
+// reference show.qxw resources/ TICKS [start:ID@TICK | from:ID:MS@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
 //  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
@@ -29,6 +29,7 @@
 #undef protected
 #include "inputoutputmap.h"
 #include "sequence.h"
+#include "audio.h"
 #include "fixture.h"
 #include "function.h"
 #include "functionparent.h"
@@ -450,6 +451,10 @@ template <class U> void process(U* u, uint ms)
     if constexpr (requires { u->processFaders(ms); }) u->processFaders(ms); else u->processFaders();
 }
 
+// The music of a project is not there, and QLC+ 4 crashes when a function without its file ends. This
+// takes the place of the function in the library.
+void Audio::slotEndOfStream() {}
+
 int main(int argc, char** argv)
 {
 #ifdef CONSOLE
@@ -561,11 +566,12 @@ int main(int argc, char** argv)
             const QStringList c = p[0].split(':');
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
 #ifdef CONSOLE
-            if (c[0] != "start" && c[0] != "stop" && c[0] != "level") { operate(console, doc.inputOutputMap(), c); continue; }
+            if (c[0] != "start" && c[0] != "from" && c[0] != "stop" && c[0] != "level") { operate(console, doc.inputOutputMap(), c); continue; }
 #endif
             Function* fn = doc.function(c[1].toUInt());
             if (c[0] == "level") { fn->requestAttributeOverride(Function::Intensity, c[2].toDouble()); continue; }
             if (c[0] == "start") fn->start(timer, FunctionParent::master());
+            else if (c[0] == "from") fn->start(timer, FunctionParent::master(), c[2].toUInt());
             else fn->stop(FunctionParent::master());
         }
 #ifdef CONSOLE

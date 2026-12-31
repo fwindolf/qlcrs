@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix,
-    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Universe,
+    Merge, Modifier, Palette, PaletteId, Place, StagePlan, Timeline, Universe,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -115,6 +115,9 @@ pub enum FunctionKind {
     Sequence(Sequence),
     Efx(Efx),
     Matrix(Matrix),
+    Timeline(Timeline),
+    /// It has no sound yet.
+    Audio(Audio),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +160,19 @@ pub struct SequenceStep {
     pub speed: Speed,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+}
+
+/// Music from a file. The duration of the function is how long the file plays, or 0 if it is not
+/// known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Audio {
+    /// The path as it is in the project, which can be relative to the folder of the project.
+    pub file: String,
+    /// The name of the output. Empty for the one of the system.
+    pub device: String,
+    /// In percent.
+    pub volume: u8,
+    pub loops: bool,
 }
 
 /// The order of the steps of a chaser or sequence, and where their speeds come from.
@@ -213,7 +229,14 @@ impl Function {
     /// The functions that this one starts.
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {
-            FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Matrix(_) => Vec::new(),
+            FunctionKind::Scene(_)
+            | FunctionKind::Efx(_)
+            | FunctionKind::Matrix(_)
+            | FunctionKind::Audio(_) => Vec::new(),
+            FunctionKind::Timeline(timeline) => {
+                let items = timeline.tracks.iter().flat_map(|track| &track.items);
+                items.map(|item| item.function).collect()
+            }
             FunctionKind::Collection(members) => members.clone(),
             FunctionKind::Chaser(chaser) => chaser.steps.iter().map(|step| step.function).collect(),
             FunctionKind::Sequence(sequence) => vec![sequence.scene],

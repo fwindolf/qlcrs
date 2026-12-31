@@ -29,7 +29,7 @@ use std::{env, fs, thread};
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
     LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
-    SkipWhenStopped, Speed, Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
+    SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind,
 };
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
@@ -271,6 +271,14 @@ fn edit(show: &mut Show, with_all: bool) {
                     *colour ^= 0x00ff_ffff;
                 }
             }
+            FunctionKind::Timeline(timeline) => {
+                timeline.tracks.reverse();
+                for item in timeline.tracks.iter_mut().flat_map(|track| &mut track.items) {
+                    item.start += 500;
+                    item.duration = item.duration.map(|duration| duration / 2 + 1);
+                }
+            }
+            FunctionKind::Audio(_) => {}
         }
     }
     let is_edited = |widget: &&mut Widget| {
@@ -382,6 +390,9 @@ fn play_both(
     })
 }
 
+/// From how many of its items a timeline starts.
+const TIMELINE_STARTS: usize = 6;
+
 /// Starts functions one after the other. Also returns how many.
 fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
     let functions = choose_functions(show, qlc4);
@@ -394,7 +405,30 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
             _ => LENGTH,
         };
         let start = index * STEP;
-        let (level, later) = LEVELS[index % LEVELS.len()];
+        if let FunctionKind::Timeline(timeline) = &show.functions[id].kind {
+            // From the beginning, and from the middle of some items. QLC+ dims only the first track.
+            events.push((start, LiveAction::Start(*id)));
+            let mut items: Vec<_> = timeline.tracks.iter().flat_map(|track| &track.items).collect();
+            // QLC+ 4 is a tick ahead with steps that start in the middle. QLC+ ignores the start of a
+            // timeline that runs already, and QLCrs goes to the new position.
+            let is_part = show.functions.values().any(|other| other.children().contains(id));
+            if qlc4 || is_part {
+                items.clear();
+            }
+            let every = items.len().div_ceil(TIMELINE_STARTS).max(1);
+            for (part, item) in items.iter().step_by(every).enumerate() {
+                let start = start + (part + 1) * LENGTH;
+                let middle = item.start + item.duration.unwrap_or(0) / 2;
+                events.push((start, LiveAction::Stop(*id)));
+                events.push((start + 1, LiveAction::StartFrom(*id, middle)));
+            }
+            let end = start + (items.len().div_ceil(every) + 1) * LENGTH + MATRIX_LENGTH;
+            events.push((end, LiveAction::Stop(*id)));
+            continue;
+        }
+        let is_timeline = |function: &Function| matches!(function.kind, FunctionKind::Timeline(_));
+        let (level, later) =
+            if any(show, *id, &is_timeline) { (1.0, 1.0) } else { LEVELS[index % LEVELS.len()] };
         events.push((start, LiveAction::Level(*id, level)));
         events.push((start, LiveAction::Start(*id)));
         events.push((start + length / 2, LiveAction::Level(*id, later)));
@@ -408,7 +442,7 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
 }
 
 fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
-    let mut by_type: [Vec<FunctionId>; 6] = Default::default();
+    let mut by_type: [Vec<FunctionId>; 7] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
             FunctionKind::Scene(_) => 0,
@@ -417,6 +451,9 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
             FunctionKind::Sequence(_) => 3,
             FunctionKind::Efx(_) => 4,
             FunctionKind::Matrix(_) => 5,
+            FunctionKind::Timeline(_) => 6,
+            // It has no light.
+            FunctionKind::Audio(_) => continue,
         };
         if is_comparable(show, id, qlc4) {
             by_type[kind].push(id);
@@ -462,6 +499,21 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
         // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
         FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),
+        // QLC+ 4 is a tick ahead with steps that do not start exactly on one.
+        FunctionKind::Timeline(timeline) => {
+            let mut items = timeline.tracks.iter().flat_map(|track| &track.items);
+            let is_late = |item: &TimelineItem| {
+                let kind = &show.functions[&item.function].kind;
+                let has_steps = matches!(kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_));
+                has_steps && !u128::from(item.start).is_multiple_of(TICK.as_millis())
+            };
+            // QLC+ 4 adds up what a collection plays at the same time.
+            let is_longer = |item: &TimelineItem| {
+                let kind = &show.functions[&item.function].kind;
+                item.duration.is_none() && matches!(kind, FunctionKind::Collection(_))
+            };
+            return qlc4 && items.any(|item| is_late(item) || is_longer(item));
+        }
         _ => return false,
     };
     // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as
@@ -534,6 +586,7 @@ fn play_reference(
         };
         command.arg(match action {
             LiveAction::Start(id) => format!("start:{}@{tick}", id.0),
+            LiveAction::StartFrom(id, ms) => format!("from:{}:{ms}@{tick}", id.0),
             LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
             LiveAction::Level(id, level) => format!("level:{}:{level}@{tick}", id.0),
             LiveAction::GrandMaster(value) => format!("gm:{value}@{tick}"),

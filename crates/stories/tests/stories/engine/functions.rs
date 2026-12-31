@@ -1,5 +1,3 @@
-use std::num::NonZeroU16;
-
 use qlcrs_core::*;
 
 use super::stage::*;
@@ -166,7 +164,7 @@ fn chaser_endless_step() {
 fn chaser_in_beats() {
     let mut stage = Stage::new();
     // 120 beats a minute, so a beat takes 5 ticks. The speed counts thousandths of a beat.
-    let beats = Beats { source: BeatSource::Internal, bpm: NonZeroU16::new(120).unwrap() };
+    let beats = Beats { source: BeatSource::Internal, bpm: Bpm::whole(120).unwrap() };
     stage.edit(vec![Command::SetBeats(beats)]);
     let every_beat = timed(0, 0, 1000, chaser(&[TEN, TWENTY], RunOrder::Loop, false));
     stage.put(Function { tempo: Tempo::Beats, ..every_beat });

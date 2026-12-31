@@ -82,6 +82,8 @@ pub enum CommandError {
     UnknownFixture(FixtureId),
     UnknownFunction(FunctionId),
     NotAScene(FunctionId),
+    /// The anchors of its tempo are not in order.
+    InvalidTempo(FunctionId),
     FunctionInUse {
         function: FunctionId,
         by: FunctionId,
@@ -145,6 +147,7 @@ impl fmt::Display for CommandError {
             Self::UnknownDefinition(key) => write!(f, "fixture type {} is not in the show", key.0),
             Self::UnknownFixture(id) => write!(f, "fixture {} does not exist", id.0),
             Self::UnknownFunction(id) => write!(f, "function {} does not exist", id.0),
+            Self::InvalidTempo(id) => write!(f, "function {} has tempo changes out of order", id.0),
             Self::NotAScene(id) => write!(f, "function {} is not a scene", id.0),
             Self::FunctionInUse { function, by } => {
                 write!(f, "function {} is still used by function {}", function.0, by.0)
@@ -382,6 +385,18 @@ impl Command {
                 }
                 let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
                 let mut undo = vec![Self::PutFunction(*id, old)];
+                for (&other_id, other) in &mut show.functions {
+                    let FunctionKind::Timeline(timeline) = &other.kind else { continue };
+                    if timeline.tracks.iter().all(|track| track.scene != Some(*id)) {
+                        continue;
+                    }
+                    undo.push(Self::PutFunction(other_id, other.clone()));
+                    if let FunctionKind::Timeline(timeline) = &mut other.kind {
+                        let tracks = timeline.tracks.iter_mut();
+                        let mut of_scene = tracks.filter(|track| track.scene == Some(*id));
+                        of_scene.by_ref().for_each(|track| track.scene = None);
+                    }
+                }
                 if show.startup == Some(*id) {
                     show.startup = None;
                     undo.push(Self::SetStartup(Some(*id)));
@@ -613,12 +628,30 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
             return Err(CommandError::UnknownScript(name.clone()));
         }
     }
+    if let FunctionKind::Timeline(timeline) = &function.kind {
+        if !timeline.tempo.is_valid() {
+            return Err(CommandError::InvalidTempo(id));
+        }
+        for scene in timeline.tracks.iter().filter_map(|track| track.scene) {
+            let function =
+                show.functions.get(&scene).ok_or(CommandError::UnknownFunction(scene))?;
+            if function.scene().is_none() {
+                return Err(CommandError::NotAScene(scene));
+            }
+        }
+    }
     if let FunctionKind::Sequence(sequence) = &function.kind
         && show.functions.get(&sequence.scene).is_some_and(|scene| scene.scene().is_none())
     {
         return Err(CommandError::NotAScene(sequence.scene));
     }
-    let is_bound = |other: &Function| matches!(&other.kind, FunctionKind::Sequence(sequence) if sequence.scene == id);
+    let is_bound = |other: &Function| match &other.kind {
+        FunctionKind::Sequence(sequence) => sequence.scene == id,
+        FunctionKind::Timeline(timeline) => {
+            timeline.tracks.iter().any(|track| track.scene == Some(id))
+        }
+        _ => false,
+    };
     if function.scene().is_none() && show.functions.values().any(is_bound) {
         return Err(CommandError::NotAScene(id));
     }

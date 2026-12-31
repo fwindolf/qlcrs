@@ -248,8 +248,9 @@ fn delay_ms(efx: &Efx, loop_ms: u32) -> u32 {
 }
 
 impl EfxRun {
-    pub fn new(efx: &Efx) -> Self {
-        Self { elapsed_ms: 0, entries: vec![Entry::default(); efx.fixtures.len()] }
+    /// `start_ms` only shortens the fade in, like in QLC+.
+    pub fn new(efx: &Efx, start_ms: u32) -> Self {
+        Self { elapsed_ms: start_ms, entries: vec![Entry::default(); efx.fixtures.len()] }
     }
 
     /// Goes on from the same point after an edit.

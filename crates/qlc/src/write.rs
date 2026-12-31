@@ -24,6 +24,7 @@ use crate::{Companion, Error, Library, read_project_with};
 
 pub(crate) use element::{Element, Part, Parts};
 pub use fixture::write_fixture;
+pub(crate) use function::saved_tempo;
 use merge::merge;
 pub(crate) use stage::PlaceId;
 
@@ -175,7 +176,8 @@ impl Original {
     /// What belongs beside the file that [`Self::write`] returns.
     pub fn companion(&self, show: &Show) -> Companion {
         let ids = Ids::new(&self.file, &self.show, show);
-        Companion::new(show, |id| FixtureId(ids.fixture(id)))
+        let function = |id| FunctionId(ids.function(id));
+        Companion::new(show, |id| FixtureId(ids.fixture(id)), function)
     }
 
     /// Reads `file`, which was written for `show`, the way it will be read when it is opened.
@@ -328,7 +330,7 @@ impl Used {
             _ => {}
         }
         self.fixtures.extend(attribute("Fixture"));
-        for name in ["Autostart", "BoundScene", "Function", "FunctionID"] {
+        for name in ["Autostart", "BoundScene", "SceneID", "Function", "FunctionID"] {
             self.functions.extend(attribute(name));
         }
         element.children.iter().for_each(|child| self.collect(child));
@@ -501,7 +503,7 @@ fn write_beats(beats: Beats) -> Element {
         BeatSource::Input => "Plugin",
         BeatSource::Audio => "Audio",
     };
-    element.with("BeatType", source).with("BPM", beats.bpm)
+    element.with("BeatType", source).with("BPM", beats.bpm.rounded())
 }
 
 fn write_universe(id: u16, universe: &Universe) -> Element {

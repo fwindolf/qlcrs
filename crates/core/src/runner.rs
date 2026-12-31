@@ -6,9 +6,10 @@ use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent};
+use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, PadRange, RunOrder, ScriptEngine,
-    Sequence, Speed, SpeedSource, Tempo, Timing, Values,
+    Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, Values,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -56,6 +57,9 @@ enum Source {
 struct Run {
     /// Who wants the function to run. It stops when nobody does.
     sources: Vec<Source>,
+    /// It starts as if it had started this long ago.
+    #[serde(default)]
+    start_ms: u32,
     stop: bool,
     overrides: Overrides,
     state: State,
@@ -87,6 +91,9 @@ pub(crate) struct StepRequest {
     pub level: f64,
     /// The step does not fade by itself, because somebody fades by hand.
     pub instant: bool,
+    /// How much of the step is over already, for a function that starts in the middle of it.
+    #[serde(default)]
+    pub begun_ms: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,6 +128,10 @@ enum State {
     Steps(Steps),
     Efx(EfxRun),
     Matrix(MatrixRun),
+    Timeline(TimelineRun),
+    Audio {
+        elapsed_ms: u32,
+    },
 }
 
 /// The position in a chaser or sequence.
@@ -237,6 +248,18 @@ impl Steps {
     }
 }
 
+/// The functions that decide how long this one takes.
+fn parts_with_length(function: &Function) -> impl Iterator<Item = FunctionId> {
+    let (members, tracks) = match &function.kind {
+        FunctionKind::Collection(members) => (&members[..], &[][..]),
+        FunctionKind::Timeline(timeline) => (&[][..], &timeline.tracks[..]),
+        _ => (&[][..], &[][..]),
+    };
+    let items = tracks.iter().flat_map(|track| &track.items);
+    let items = items.filter(|item| item.duration.is_none()).map(|item| item.function);
+    members.iter().copied().chain(items)
+}
+
 impl Runner {
     pub fn new(seed: u64) -> Self {
         Self { random: seed, ..Self::default() }
@@ -249,7 +272,11 @@ impl Runner {
 
     /// Does nothing when the function is already running.
     pub fn start(&mut self, id: FunctionId) {
-        self.start_from(id, Source::User, Overrides::default());
+        self.start_at(id, 0);
+    }
+
+    pub fn start_at(&mut self, id: FunctionId, start_ms: u32) {
+        self.start_from(id, Source::User, Overrides::default(), start_ms);
     }
 
     pub fn stop(&mut self, id: FunctionId) {
@@ -298,7 +325,7 @@ impl Runner {
         std::mem::take(&mut self.events)
     }
 
-    fn start_from(&mut self, id: FunctionId, source: Source, overrides: Overrides) {
+    fn start_from(&mut self, id: FunctionId, source: Source, overrides: Overrides, start_ms: u32) {
         let run = self.runs.entry(id).or_default();
         if run.sources.contains(&source) {
             return;
@@ -306,6 +333,7 @@ impl Runner {
         run.sources.push(source);
         if run.sources.len() == 1 {
             run.overrides = overrides;
+            run.start_ms = start_ms;
             run.stop = false;
             // A matrix that still runs draws its step again before it restarts. That matters for
             // scripts that remember their earlier steps.
@@ -354,6 +382,12 @@ impl Runner {
                     self.adjust_level(functions, child, level);
                 }
             }
+            State::Timeline(run) => {
+                for child in Vec::from_iter(run.running()) {
+                    self.adjust_level(functions, child, level);
+                }
+            }
+            State::Audio { .. } => {}
             State::Steps(steps) => {
                 for step in steps.running.clone() {
                     self.dim_step(functions, step, level);
@@ -427,7 +461,12 @@ impl Runner {
                     && steps.running.last().is_some_and(counts)
                 {
                     let level = steps.level;
-                    run.request = Some(StepRequest { to: StepTarget::Next, level, instant: false });
+                    run.request = Some(StepRequest {
+                        to: StepTarget::Next,
+                        level,
+                        instant: false,
+                        begun_ms: None,
+                    });
                 }
             }
             State::Matrix(progress) => {
@@ -467,7 +506,8 @@ impl Runner {
         run.paused = on;
         let mut inside = Vec::new();
         match &mut run.state {
-            State::Idle | State::Efx(_) | State::Matrix(_) => {}
+            State::Idle | State::Efx(_) | State::Matrix(_) | State::Audio { .. } => {}
+            State::Timeline(run) => inside.extend(run.running()),
             State::Scene => self.changes.push(FaderChange::Pause { function: id, on }),
             State::Collection { active, .. } => inside.extend(active.iter().copied()),
             State::Steps(steps) => {
@@ -662,11 +702,12 @@ impl Runner {
     }
 
     fn begin(&mut self, functions: &Functions, id: FunctionId) {
+        let start_ms = std::mem::take(&mut self.run(id).start_ms);
         let state = match &functions[&id].kind {
             FunctionKind::Scene(_) => State::Idle,
-            FunctionKind::Efx(efx) => State::Efx(EfxRun::new(efx)),
+            FunctionKind::Efx(efx) => State::Efx(EfxRun::new(efx, start_ms)),
             FunctionKind::Matrix(matrix) => match self.matrices.get_mut(&id) {
-                Some(loaded) => State::Matrix(loaded.start(matrix)),
+                Some(loaded) => State::Matrix(loaded.start(matrix, start_ms)),
                 // There is nothing to draw on.
                 None => {
                     self.stop(id);
@@ -678,12 +719,15 @@ impl Runner {
                 let level = self.level(id);
                 for &member in members {
                     self.set_level(functions, member, level);
-                    self.start_from(member, Source::Function(id), overrides);
+                    self.start_from(member, Source::Function(id), overrides, 0);
                 }
                 State::Collection { active: members.iter().copied().collect(), young: 2 }
             }
             FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
                 let list = StepList::of(&functions[&id]).expect("has steps");
+                let request = list.step_at(start_ms).filter(|_| start_ms > 0);
+                let run = self.run(id);
+                run.request = run.request.or(request);
                 State::Steps(Steps {
                     running: Vec::new(),
                     last_index: None,
@@ -697,6 +741,11 @@ impl Runner {
                     new_speed: false,
                 })
             }
+            FunctionKind::Timeline(timeline) => {
+                let slots = self.slots(functions, timeline);
+                State::Timeline(TimelineRun::new(start_ms, self.beats.length_ms(), slots))
+            }
+            FunctionKind::Audio(_) => State::Audio { elapsed_ms: start_ms },
         };
         self.events.push(RunEvent::Started(id));
         let run = self.run(id);
@@ -786,7 +835,33 @@ impl Runner {
                 }
             }
             // It is about to start again, and a request for a step is for that.
-            State::Steps(_) if self.queue.contains(&id) => {}
+            State::Steps(_) | State::Timeline(_) | State::Audio { .. }
+                if self.queue.contains(&id) => {}
+            State::Timeline(progress) => {
+                let (moves, goes_on) = progress.advance(self.beats.is_beat(), elapsed_ms);
+                for function in moves.stop {
+                    self.stop_from(function, Source::Function(id), false);
+                }
+                let level = self.level(id);
+                for (function, late_ms) in moves.start {
+                    self.set_level(functions, function, level);
+                    let overrides = Overrides::default();
+                    self.start_from(function, Source::Function(id), overrides, late_ms);
+                }
+                if !goes_on {
+                    self.stop(id);
+                }
+            }
+            State::Audio { elapsed_ms: position_ms } => {
+                *position_ms = position_ms.saturating_add(elapsed_ms);
+                let Function { speed, kind: FunctionKind::Audio(audio), .. } = &functions[&id]
+                else {
+                    unreachable!()
+                };
+                if !audio.loops && speed.duration > 0 && *position_ms >= speed.duration {
+                    self.stop(id);
+                }
+            }
             State::Steps(_) => {
                 let State::Steps(mut steps) = std::mem::take(&mut run.state) else {
                     unreachable!()
@@ -813,7 +888,12 @@ impl Runner {
         let run = self.run(id);
         let least_fade_out = std::mem::take(&mut run.least_fade_out);
         match std::mem::take(&mut run.state) {
-            State::Idle => {}
+            State::Idle | State::Audio { .. } => {}
+            State::Timeline(run) => {
+                for function in run.running() {
+                    self.stop_from(function, Source::Function(id), false);
+                }
+            }
             State::Scene | State::Matrix(_) => {
                 let Function { speed, tempo, .. } = &functions[&id];
                 let fade_out = run.overrides.fade_out.unwrap_or(speed.fade_out);
@@ -894,10 +974,13 @@ impl Runner {
                     index,
                     level: request.level,
                     instant: request.instant,
-                    late_ms: 0,
+                    late_ms: request.begun_ms.unwrap_or(0),
                     end: None,
                 };
                 self.enter_step(functions, id, &list, steps, start, elapsed_ms);
+                if request.begun_ms.is_some() {
+                    return true;
+                }
             }
         }
 
@@ -1042,7 +1125,7 @@ impl Runner {
             return;
         }
         let overrides = Overrides { duration: None, ..speed };
-        self.start_from(function, Source::Function(id), overrides);
+        self.start_from(function, Source::Function(id), overrides, 0);
         // The function of the step before may be the same one. QLC+ would show it at full now.
         self.run(function).keep_levels = true;
     }
@@ -1078,6 +1161,87 @@ impl Runner {
             order.swap(last, (random % (last as u64 + 1)) as usize);
         }
         order
+    }
+
+    /// How far a timeline has come.
+    pub fn timeline_ms(&self, id: FunctionId) -> Option<u32> {
+        match &self.runs.get(&id)?.state {
+            State::Timeline(run) => Some(run.now_ms()),
+            _ => None,
+        }
+    }
+
+    fn slots(&self, functions: &Functions, timeline: &Timeline) -> Slots {
+        let mut lengths = BTreeMap::new();
+        let mut slots = Slots::default();
+        for item in timeline.tracks.iter().filter(|track| !track.is_muted).flat_map(|t| &t.items) {
+            let function = item.function;
+            let own = |lengths: &mut _| self.length(functions, function, lengths);
+            let duration = item.duration.unwrap_or_else(|| own(&mut lengths));
+            let slot =
+                Slot { function, start: item.start, end: item.start.saturating_add(duration) };
+            match functions[&function].tempo {
+                Tempo::Time => slots.time.push(slot),
+                Tempo::Beats => slots.beats.push(slot),
+            }
+        }
+        slots
+    }
+
+    /// How long a function takes to go through everything once.
+    fn length(
+        &self,
+        functions: &Functions,
+        id: FunctionId,
+        known: &mut BTreeMap<FunctionId, u32>,
+    ) -> u32 {
+        // Without calling itself, because files can nest functions as deep as they like.
+        let mut open = vec![id];
+        while let Some(&next) = open.last() {
+            let before = open.len();
+            if !known.contains_key(&next) {
+                let parts = parts_with_length(&functions[&next]);
+                open.extend(parts.filter(|part| !known.contains_key(part)));
+            }
+            if open.len() == before {
+                let length = self.length_of(functions, next, known);
+                known.insert(next, length);
+                open.pop();
+            }
+        }
+        known[&id]
+    }
+
+    /// For a function whose parts are known.
+    fn length_of(
+        &self,
+        functions: &Functions,
+        id: FunctionId,
+        known: &BTreeMap<FunctionId, u32>,
+    ) -> u32 {
+        let function = &functions[&id];
+        let own = function.speed.duration;
+        match &function.kind {
+            FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Audio(_) => own,
+            FunctionKind::Matrix(_) => {
+                self.matrices.get(&id).map_or(0, |loaded| own.saturating_mul(loaded.steps()))
+            }
+            FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
+                let list = StepList::of(function).expect("has steps");
+                list.durations().fold(0, u32::saturating_add)
+            }
+            FunctionKind::Collection(members) => {
+                members.iter().map(|member| known[member]).max().unwrap_or(0)
+            }
+            FunctionKind::Timeline(timeline) => {
+                let items = timeline.tracks.iter().flat_map(|track| &track.items);
+                let ends = items.map(|item| {
+                    let duration = item.duration.unwrap_or_else(|| known[&item.function]);
+                    item.start.saturating_add(duration)
+                });
+                ends.max().unwrap_or(0)
+            }
+        }
     }
 
     fn load_matrices(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
@@ -1134,6 +1298,14 @@ impl Runner {
         self.replaced.retain(|id, _| !is_changed(id));
         self.held.retain(|id, _| same_kind(id));
 
+        let mut timelines = BTreeMap::new();
+        for (&id, run) in &self.runs {
+            if let (State::Timeline(_), FunctionKind::Timeline(timeline)) =
+                (&run.state, &new[&id].kind)
+            {
+                timelines.insert(id, self.slots(new, timeline));
+            }
+        }
         let mut orphans = Vec::new();
         let mut ended = Vec::new();
         let mut orders = Vec::new();
@@ -1145,7 +1317,11 @@ impl Runner {
             run.stop |= run.sources.is_empty();
             run.blend_from = run.blend_from.filter(same_kind);
             match &mut run.state {
-                State::Idle | State::Scene | State::Matrix(_) => {}
+                State::Idle | State::Scene | State::Matrix(_) | State::Audio { .. } => {}
+                State::Timeline(progress) => {
+                    let gone = progress.set(timelines.remove(&id).expect("made above"));
+                    orphans.extend(gone.into_iter().map(|function| (function, id)));
+                }
                 State::Efx(progress) => {
                     let speed = new[&id].speed;
                     if let FunctionKind::Efx(efx) = &new[&id].kind {
@@ -1256,6 +1432,33 @@ impl<'a> StepList<'a> {
             StepKind::Chaser(chaser) => chaser.timing,
             StepKind::Sequence(sequence) => sequence.timing,
         }
+    }
+
+    fn durations(&self) -> impl Iterator<Item = u32> {
+        let is_common = self.timing().duration == SpeedSource::Common;
+        (0..self.len()).map(move |index| match self.kind {
+            _ if is_common => self.speed.duration,
+            StepKind::Chaser(chaser) => chaser.steps[index].speed.duration,
+            StepKind::Sequence(sequence) => sequence.steps[index].speed.duration,
+        })
+    }
+
+    /// The step that would run if the function had started this long ago.
+    fn step_at(&self, start_ms: u32) -> Option<StepRequest> {
+        let whole = self.durations().fold(0, u32::saturating_add);
+        let mut late_ms = match self.timing().order {
+            RunOrder::Loop => start_ms.checked_rem(whole)?,
+            _ => start_ms,
+        };
+        for (index, duration) in self.durations().enumerate() {
+            if late_ms < duration {
+                let to = StepTarget::Step(index);
+                let begun_ms = Some(late_ms);
+                return Some(StepRequest { to, level: 1.0, instant: false, begun_ms });
+            }
+            late_ms -= duration;
+        }
+        None
     }
 
     fn function(&self, index: usize) -> FunctionId {

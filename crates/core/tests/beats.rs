@@ -1,6 +1,5 @@
 mod common;
 
-use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +27,7 @@ fn chaser(duration: u32) -> Function {
 }
 
 fn beats(source: BeatSource, bpm: u16) -> Command {
-    Command::SetBeats(Beats { source, bpm: NonZeroU16::new(bpm).unwrap() })
+    Command::SetBeats(Beats { source, bpm: Bpm::whole(bpm).unwrap() })
 }
 
 fn play(beats: Command, function: Function) -> (History, Playback) {

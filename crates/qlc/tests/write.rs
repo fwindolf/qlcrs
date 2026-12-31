@@ -162,12 +162,12 @@ fn new_functions_do_not_replace_what_is_not_supported() {
         blend: Blend::Normal,
         kind,
     };
-    // In the file, 5 is a show and 4 is a scene of QLC+ 3.
+    // In the file, 5 is a video and 4 is a scene of QLC+ 3.
     let functions = &mut import.show.functions;
     functions.insert(FunctionId(5), function(FunctionKind::Scene(Scene::default())));
     functions.insert(FunctionId(30), function(FunctionKind::Collection(vec![FunctionId(5)])));
     let file = import.original.write(&import.show);
-    assert!(file.contains("<Function ID=\"5\" Type=\"Show\" Name=\"Rainbow\"/>"), "{file}");
+    assert!(file.contains("<Function ID=\"5\" Type=\"Video\" Name=\"Rainbow\"/>"), "{file}");
     let show = open(&file).show;
     let FunctionKind::Collection(members) = &show.functions[&FunctionId(30)].kind else {
         panic!("not a collection")
@@ -292,7 +292,7 @@ fn names_what_the_file_cannot_hold() {
     chaser.steps[0].speed = Speed { fade_in: 500, fade_out: 0, duration: 100 };
     assert_eq!(differences(&import), ["function Loop"]);
     // QLC+ has no tempo without a beat.
-    let bpm = 97.try_into().unwrap();
+    let bpm = Bpm::whole(97).unwrap();
     import.show.beats = Beats { source: BeatSource::Off, bpm };
     assert_eq!(differences(&import), ["function Loop", "tempo"]);
 }

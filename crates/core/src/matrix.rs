@@ -156,11 +156,15 @@ impl LoadedMatrix {
         Self { canvas, pattern, steps, fades_colour, pixels: Pixels::new() }
     }
 
+    pub fn steps(&self) -> u32 {
+        self.steps.max(0) as u32
+    }
+
     pub fn canvas(&self) -> &Canvas {
         &self.canvas
     }
 
-    pub fn start(&mut self, matrix: &Matrix) -> MatrixRun {
+    pub fn start(&mut self, matrix: &Matrix, start_ms: u32) -> MatrixRun {
         if let Some(pattern) = &mut self.pattern {
             for (name, value) in &matrix.properties {
                 pattern.set_property(name, value);
@@ -174,7 +178,7 @@ impl LoadedMatrix {
             steps: self.steps,
             colour,
             backward: matrix.backward,
-            elapsed_ms: 0,
+            elapsed_ms: start_ms,
             step_ms: 0,
             beats: 0,
             repaint: true,
