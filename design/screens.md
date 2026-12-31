@@ -14,15 +14,15 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 2 | 7 | 5 |
-| [Fixtures](#fixtures) | 13 | 2 | 2 | 9 | 1 |
-| [Functions](#functions) | 19 | 3 | 7 | 9 | 3 |
+| [Fixtures](#fixtures) | 14 | 3 | 3 | 8 | 1 |
+| [Functions](#functions) | 19 | 3 | 9 | 7 | 3 |
 | [Shows](#shows) | 7 | 0 | 0 | 7 | 0 |
-| [Virtual Console](#virtual-console) | 39 | 7 | 6 | 26 | 1 |
+| [Virtual Console](#virtual-console) | 39 | 7 | 7 | 25 | 1 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 1 | 0 | 6 | 0 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 0 | 0 | 14 | 2 |
-| [Fixture definition editor](#fixture-definition-editor) | 11 | 0 | 0 | 11 | 0 |
+| [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 123 | 14 | 17 | 92 | 12 |
+| **All** | 124 | 19 | 25 | 80 | 12 |
 
 ## Main window
 
@@ -46,7 +46,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Tab Fixture Groups: tree by group and by universe, with details beside it | tab | fixturemanager<br>fixturetreewidget | `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `add-to-fixture-group`, `remove-from-fixture-group`, `delete-fixture-group`, `export-fixtures` | Fixtures: group grid, partly: without `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `delete-fixture-group`, `export-fixtures` | partly |
 | Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | no | no |
 | Tab RDM | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
-| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win` | no | no |
+| Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches` | no |
+| Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
 | Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | no | no |
 | Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties, partly: without `remove-channel-modifier` | no |
 | Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | no | no |
@@ -62,7 +63,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Function tree with toolbar and menu | tab | functionmanager<br>functionstreewidget | `functions-by-type`, `new-function`, `edit-function-from-list`, `rename-function`, `clone-functions`, `clone-sequence`, `delete-functions`, `delete-sequence-with-scene`, `select-several-functions`, `choose-startup-function`, `add-folder`, `rename-folder`, `move-to-folder`, `delete-folder`, `see-running-functions` | Functions: tree, partly: without `rename-function`, `clone-sequence`, `delete-sequence-with-scene`, `select-several-functions`, `rename-folder`, `delete-folder` | partly |
-| Select function | dialog | functionselection | `pick-function`, `pick-several-functions`, `pick-filter-types`, `pick-remembers-types`, `pick-running-only`, `pick-no-function`, `new-function-while-picking` | no | no |
+| Select function | dialog | functionselection | `pick-function`, `pick-several-functions`, `pick-filter-types`, `pick-remembers-types`, `pick-running-only`, `pick-no-function`, `new-function-while-picking`, `pick-remembers` | Functions: select function, partly: without `new-function-while-picking` | no |
 | Function wizard: Introduction, Fixtures, Functions, Virtual Console | dialog | functionwizard | `wizard-functions`, `wizard-odd-even`, `wizard-widgets` | no | no |
 | Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | partly |
 | Scene editor, tab of a fixture, and tab All fixtures | editor | sceneeditor<br>fixtureconsole<br>consolechannel | `scene-one-tab-per-fixture`, `scene-all-channels-view`, `scene-tick-channel`, `scene-untick-channel`, `scene-fader`, `scene-type-value`, `scene-copy-selected-channels` | Functions: scene editor, partly: without `scene-copy-selected-channels` | partly |
@@ -71,7 +72,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Position tool | dialog | positiontool | `scene-position-tool` | Functions: scene editor | no |
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | no |
 | Chaser editor | editor | chasereditor | `chaser-add-steps`, `chaser-remove-steps`, `chaser-move-steps`, `chaser-cut-copy-paste`, `chaser-shuffle`, `chaser-step-note`, `chaser-common-times`, `chaser-times-per-step`, `chaser-times-of-functions`, `chaser-type-times`, `chaser-hold-duration`, `chaser-several-steps-times`, `chaser-endless-step`, `chaser-speed-dial`, `chaser-run-order`, `chaser-direction`, `chaser-test-from-step`, `chaser-test-step-through`, `test-function` | Functions: chaser, partly: without `chaser-type-times`, `chaser-several-steps-times`, `chaser-endless-step` | no |
-| Sequence editor: steps, with the scene editor beside it | editor | chasereditor<br>sceneeditor | `sequence-create`, `sequence-step-values`, `sequence-new-step-copies`, `sequence-channels`, `sequence-play` | no | no |
+| Sequence editor: steps, with the scene editor beside it | editor | chasereditor<br>sceneeditor | `sequence-create`, `sequence-step-values`, `sequence-new-step-copies`, `sequence-channels`, `sequence-play` | Functions: sequence, partly: without `sequence-create` | no |
 | Effect (EFX) editor, tab General | editor | efxeditor | `effect-add-heads`, `effect-remove-heads`, `effect-order-heads`, `effect-mode-per-head`, `effect-reverse-head`, `effect-offset-per-head`, `effect-fixture-order`, `effect-test` | no | no |
 | Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab, partly: without `effect-lissajous` | no |
 | Collection editor | editor | collectioneditor | `collection-add`, `collection-remove`, `collection-order`, `collection-not-itself`, `collection-test`, `test-function` | Functions: collection, partly: without `collection-not-itself` | no |
@@ -112,13 +113,13 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | no |
 | Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | no | no |
 | Button in operation, with its menu | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-attributes`, `button-icon` | no | no |
-| Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | no |
+| Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | no |
 | Slider or knob in operation, with its click and go menu | widget | virtualconsole/vcslider<br>clickandgowidget | `slider-level`, `slider-playback`, `slider-playback-flash`, `slider-submaster`, `slider-click-and-go`, `slider-monitor`, `slider-override`, `slider-wheel`, `slider-catch-up` | no | no |
 | Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | no | no |
 | Slider properties, tab Level | dialog | virtualconsole/vcsliderproperties | `slider-level`, `slider-level-channels`, `slider-level-range`, `slider-click-and-go`, `slider-monitor`, `slider-override` | Virtual Console: slider properties, Level tab, partly: without `slider-override` | no |
 | Slider properties, tab Playback | dialog | virtualconsole/vcsliderproperties | `slider-playback`, `slider-playback-flash` | no | no |
 | Slider properties, tab Submaster | dialog | virtualconsole/vcsliderproperties | `slider-submaster` | no | no |
-| Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | no | no |
+| Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | Virtual Console: frames in operation, partly: without `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | no |
 | Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `frame-disable` | no | no |
 | Frame properties, tab Pages | dialog | virtualconsole/vcframeproperties | `frame-pages`, `frame-pages-wrap`, `frame-page-names`, `frame-clone-first-page` | Virtual Console: frame properties, Pages tab | no |
 | Cue list in operation | widget | virtualconsole/vccuelist | `cue-play-stop`, `cue-pause`, `cue-next-previous`, `cue-jump`, `cue-progress`, `cue-crossfade`, `cue-steps-fader`, `cue-edit-note`, `cue-columns` | no | no |
@@ -172,16 +173,16 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Window with open, save and new | window | fixtureeditor/app | `new-fixture-type`, `open-fixture-type` | no | no |
-| Tab General | tab | fixtureeditor/fixtureeditor | `new-fixture-type` | no | no |
-| Tab Physical | tab | fixtureeditor/editphysical | `edit-physical` | no | no |
-| Tab Channels | tab | fixtureeditor/fixtureeditor | `add-type-channel`, `copy-type-channel` | no | no |
-| Tab Modes | tab | fixtureeditor/fixtureeditor | `clone-mode` | no | no |
+| Window with open, save and new | window | fixtureeditor/app | `new-fixture-type`, `open-fixture-type`, `offer-fixture-type` | Fixtures: fixture definition editor, partly: without `open-fixture-type` | no |
+| Tab General | tab | fixtureeditor/fixtureeditor | `new-fixture-type` | Fixtures: fixture definition editor | no |
+| Tab Physical | tab | fixtureeditor/editphysical | `edit-physical` | Fixtures: fixture definition editor | no |
+| Tab Channels | tab | fixtureeditor/fixtureeditor | `add-type-channel`, `copy-type-channel` | Fixtures: fixture definition editor, partly: without `copy-type-channel` | no |
+| Tab Modes | tab | fixtureeditor/fixtureeditor | `clone-mode` | Fixtures: fixture definition editor | no |
 | Tab Aliases | tab | fixtureeditor/fixtureeditor | `alias-channel` | no | no |
-| Edit channel | dialog | fixtureeditor/editchannel | `add-type-channel`, `channel-presets`, `edit-capabilities`, `capabilities-overlap` | no | no |
+| Edit channel | dialog | fixtureeditor/editchannel | `add-type-channel`, `channel-presets`, `edit-capabilities`, `capabilities-overlap` | Fixtures: fixture definition editor, in the tab Channels, partly: without `channel-presets`, `capabilities-overlap` | no |
 | Capability wizard | dialog | fixtureeditor/capabilitywizard | `capability-wizard` | no | no |
-| Edit mode: Channels, Heads, Physical | dialog | fixtureeditor/editmode | `edit-mode`, `edit-heads`, `channel-acts-on`, `mode-physical` | no | no |
-| Channels of a mode | dialog | fixtureeditor/addchannelsdialog | `edit-mode` | no | no |
+| Edit mode: Channels, Heads, Physical | dialog | fixtureeditor/editmode | `edit-mode`, `edit-heads`, `channel-acts-on`, `mode-physical` | Fixtures: fixture definition editor, in the tab Modes, partly: without `edit-heads`, `channel-acts-on`, `mode-physical` | no |
+| Channels of a mode | dialog | fixtureeditor/addchannelsdialog | `edit-mode` | Fixtures: fixture definition editor, in the tab Modes | no |
 | Edit head | dialog | fixtureeditor/edithead | `edit-heads` | no | no |
 
 ## Web page
