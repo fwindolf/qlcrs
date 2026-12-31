@@ -3,6 +3,7 @@
 mod edits;
 mod journal;
 mod keeper;
+mod library;
 mod project;
 mod rights;
 mod save;

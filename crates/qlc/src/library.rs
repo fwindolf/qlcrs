@@ -109,4 +109,20 @@ impl Library {
     pub fn definitions(&self) -> impl ExactSizeIterator<Item = &Arc<FixtureDef>> {
         self.definitions.values()
     }
+
+    pub fn modifiers(&self) -> impl Iterator<Item = &String> {
+        self.modifiers.keys()
+    }
+
+    pub fn scripts(&self) -> impl Iterator<Item = &String> {
+        self.scripts.keys()
+    }
+
+    pub fn profiles(&self) -> impl Iterator<Item = &String> {
+        self.profiles.keys()
+    }
+
+    pub fn midi_templates(&self) -> impl Iterator<Item = &String> {
+        self.midi_templates.keys()
+    }
 }

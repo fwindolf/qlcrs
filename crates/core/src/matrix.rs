@@ -5,28 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::beat::BeatClock;
-use crate::{FixtureId, Function, RunOrder, Tempo};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct GroupId(pub u32);
-
-/// Heads of fixtures on a grid, which matrices draw on.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FixtureGroup {
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    /// Row by row. The order decides which head wins when several share a dimmer.
-    pub heads: Vec<GroupHead>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GroupHead {
-    pub x: u32,
-    pub y: u32,
-    pub fixture: FixtureId,
-    pub head: u16,
-}
+use crate::{Function, GroupId, RunOrder, Tempo};
 
 /// Draws a pattern on a fixture group. A step lasts as long as the duration of the function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

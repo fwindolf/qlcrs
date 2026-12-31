@@ -47,7 +47,8 @@ Run what decides a question instead of arguing about it. Run only what the chang
 this session if nothing changed since.
 
 - Tests of the changed crates and of those that use them: `cargo test --locked -p <crate>`.
-- `cargo fmt --check` and `cargo clippy --locked --all-targets -p <crate> -- -D warnings`.
+- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`, because a change can also
+  break a crate that uses it.
 - The comparison with QLC+, when [qlc-compatibility.md](references/qlc-compatibility.md) asks for it.
 - For a suspected bug, a small test or a call that shows it. Work in a copy (`git worktree add`) if you have to
   change code for that, and remove the copy.

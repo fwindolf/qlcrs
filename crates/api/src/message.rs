@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, DeskAction, DeskState, FunctionId, LiveAction, LiveState, Part, Position, Show,
-    SoundInfo, Values,
+    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, LiveAction,
+    LiveState, Modifier, Part, Position, Show, SoundInfo, Values,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -65,6 +65,10 @@ pub enum Request {
     Revision(RevisionRef),
     /// What an audio file is, or why it cannot be played. The full path is needed.
     SoundInfo(PathBuf),
+    /// What can be taken into a show from the files of QLC+.
+    Library,
+    /// One item of it.
+    LibraryItem(LibraryKey),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
@@ -148,6 +152,52 @@ pub enum Answer {
         undo: Vec<Command>,
     },
     SoundInfo(SoundInfo),
+    Library(Arc<LibraryList>),
+    LibraryItem(LibraryItem),
+}
+
+/// The names of everything in the library, sorted. A show only has what it uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryList {
+    pub fixtures: Vec<FixtureType>,
+    pub modifiers: Vec<String>,
+    pub scripts: Vec<String>,
+    pub profiles: Vec<String>,
+    pub midi_templates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixtureType {
+    pub manufacturer: String,
+    pub model: String,
+    /// In the words of QLC+, such as `Moving Head`.
+    pub kind: String,
+}
+
+impl FixtureType {
+    pub fn key(&self) -> DefKey {
+        DefKey::new(&self.manufacturer, &self.model)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LibraryKey {
+    Definition(DefKey),
+    Modifier(String),
+    Script(String),
+    Profile(String),
+    MidiTemplate(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LibraryItem {
+    Definition(Arc<FixtureDef>),
+    Modifier(Arc<Modifier>),
+    /// The source.
+    Script(Arc<str>),
+    Profile(Arc<InputProfile>),
+    /// The message that it sends.
+    MidiTemplate(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

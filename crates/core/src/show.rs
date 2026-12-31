@@ -21,8 +21,12 @@ pub struct FunctionId(pub u32);
 pub struct DefKey(pub String);
 
 impl DefKey {
+    pub fn new(manufacturer: &str, model: &str) -> Self {
+        Self(format!("{manufacturer}/{model}"))
+    }
+
     pub fn of(def: &FixtureDef) -> Self {
-        Self(format!("{}/{}", def.manufacturer, def.model))
+        Self::new(&def.manufacturer, &def.model)
     }
 }
 

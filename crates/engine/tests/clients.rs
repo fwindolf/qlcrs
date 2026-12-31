@@ -1014,3 +1014,43 @@ fn a_file_is_finished_before_the_engine_ends() {
     engine.join().unwrap();
     assert!(path.exists());
 }
+
+#[test]
+fn a_client_can_look_into_the_library() {
+    let mut library = Library::default();
+    let def = FixtureDef {
+        manufacturer: "Maker".into(),
+        model: "Spot/2".into(),
+        kind: "Moving Head".into(),
+        ..FixtureDef::default()
+    };
+    library.add(def.clone());
+    let curve = Modifier { name: "Inverted".into(), points: vec![(0, 255), (255, 0)] };
+    library.add_modifier(curve.clone());
+    let script = "algo.name = \"Stripes\";";
+    library.add_script(script);
+    library.add_midi_template("Pads".into(), vec![0xf0, 0xf7]);
+    let profile = InputProfile { manufacturer: "Maker".into(), ..InputProfile::default() };
+    library.add_profile(profile.clone());
+
+    let socket = format!("qlcrs-test-library-{}", std::process::id());
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    let items = [
+        (LibraryKey::Definition(list.fixtures[0].key()), LibraryItem::Definition(def.into())),
+        (LibraryKey::Modifier(list.modifiers[0].clone()), LibraryItem::Modifier(curve.into())),
+        (LibraryKey::Script(list.scripts[0].clone()), LibraryItem::Script(script.into())),
+        (LibraryKey::Profile(list.profiles[0].clone()), LibraryItem::Profile(profile.into())),
+        (
+            LibraryKey::MidiTemplate(list.midi_templates[0].clone()),
+            LibraryItem::MidiTemplate(vec![0xf0, 0xf7]),
+        ),
+    ];
+    for (key, item) in items {
+        assert_eq!(anna.ask(Request::LibraryItem(key)), Ok(Answer::LibraryItem(item)));
+    }
+    let missing = anna.ask(Request::LibraryItem(LibraryKey::Script("Waves".into())));
+    assert_eq!(missing, Err("\u{201c}Waves\u{201d} is not in the library of QLC+.".into()));
+}

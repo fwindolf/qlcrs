@@ -10,9 +10,9 @@ mod rights;
 
 pub use client::{Client, DEFAULT_SOCKET, socket_name};
 pub use message::{
-    AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FromEngine,
-    HistoryState, IdKind, Proposal, Recovery, Request, RevisionInfo, RevisionRef, Snapshot,
-    ToEngine, VERSION,
+    AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,
+    FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, Proposal, Recovery,
+    Request, RevisionInfo, RevisionRef, Snapshot, ToEngine, VERSION,
 };
 pub use mirror::{Mirror, OutOfStep};
 pub use rights::{ClientInfo, Right, Rights};

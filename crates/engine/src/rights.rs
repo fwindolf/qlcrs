@@ -46,7 +46,11 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         | Request::RestartAdapter(_)
         | Request::SetRights { .. }
         | Request::Shutdown => allow(rights, Right::Administer),
-        Request::Revisions | Request::Revision(_) | Request::WatchFrames(_) => Ok(()),
+        Request::Revisions
+        | Request::Revision(_)
+        | Request::Library
+        | Request::LibraryItem(_)
+        | Request::WatchFrames(_) => Ok(()),
     }
 }
 

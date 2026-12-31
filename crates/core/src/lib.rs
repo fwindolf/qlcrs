@@ -10,6 +10,7 @@ mod desk;
 mod dial;
 mod efx;
 mod fixture;
+mod group;
 mod history;
 mod matrix;
 mod pad;
@@ -40,11 +41,9 @@ pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,
 };
+pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
-pub use matrix::{
-    FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
-    ScriptEngine,
-};
+pub use matrix::{Matrix, MatrixDrives, Pattern, PatternRef, Pixels, ScriptEngine};
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use part::Part;

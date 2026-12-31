@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{
-    Answer, ClientInfo, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION, socket_name,
+    Answer, ClientInfo, Event, FromEngine, LibraryList, Request, Right, Rights, ToEngine, VERSION,
+    socket_name,
 };
 use qlcrs_core::{DeskAction, Show, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
 use crate::project::open_project;
-use crate::{Engine, Saved, Unsaved, rights};
+use crate::{Engine, Saved, Unsaved, library, rights};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -111,15 +112,17 @@ fn accept(
     library: &Arc<Library>,
     state: Option<&Path>,
 ) {
+    let list = Arc::new(library::list(library));
     for (client, stream) in (0..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
-                let (sender, library) = (sender.clone(), library.clone());
+                let (sender, library, list) = (sender.clone(), library.clone(), list.clone());
                 let state = state.map(Path::to_path_buf);
                 thread::spawn(move || {
                     // An error ends the connection, just like a client that leaves.
+                    let library = (&*library, &list);
                     let _ =
-                        listen_to(client, &Arc::new(stream), &sender, &library, state.as_deref());
+                        listen_to(client, &Arc::new(stream), &sender, library, state.as_deref());
                     let _ = sender.send(Incoming::Left(client));
                 });
             }
@@ -143,7 +146,7 @@ fn listen_to(
     client: ClientId,
     stream: &Arc<Stream>,
     sender: &Sender<Incoming>,
-    library: &Library,
+    (library, list): (&Library, &Arc<LibraryList>),
     state: Option<&Path>,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(&**stream).lines();
@@ -195,6 +198,14 @@ fn listen_to(
         match serde_json::from_str(&line?) {
             Ok(ToEngine::Ask { id, request: Request::Open(path) }) => open(id, path, false)?,
             Ok(ToEngine::Ask { id, request: Request::OpenAgain(path) }) => open(id, path, true)?,
+            // Neither of them concerns the show, so they do not take any of its time.
+            Ok(ToEngine::Ask { id, request: Request::Library }) => {
+                outbox.push(FromEngine::Answer { id, result: Ok(Answer::Library(list.clone())) });
+            }
+            Ok(ToEngine::Ask { id, request: Request::LibraryItem(key) }) => {
+                let result = library::item(library, &key).map(Answer::LibraryItem);
+                outbox.push(FromEngine::Answer { id, result });
+            }
             Ok(ToEngine::Ask { id, request }) => send(Incoming::Ask { client, id, request })?,
             Ok(ToEngine::Hello { .. }) => {}
             Ok(ToEngine::Bye) => break,
@@ -490,6 +501,8 @@ impl Clients {
             | Request::Save(_)
             | Request::SoundInfo(_)
             | Request::SetRights { .. }
+            | Request::Library
+            | Request::LibraryItem(_)
             | Request::Shutdown => {
                 unreachable!("handled before")
             }

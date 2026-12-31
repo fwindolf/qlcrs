@@ -93,6 +93,14 @@ of the three rotations, the fixed zoom and the lock.
 QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
 the beats start, and every change of tempo. What somebody changes in QLC+ counts more than the file.
 
+## Fixture groups
+
+The arrows in the editor of a fixture group put fixtures into a row or column of the grid. QLCrs does the same, but
+
+- it ends at the edge of the grid and says how many are left. QLC+ goes on outside, where nobody sees them and no
+  matrix reaches them.
+- it also replaces what is in the top left cell. QLC+ takes that cell for "no cell chosen" and uses the first free one.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:
