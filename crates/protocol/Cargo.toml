@@ -1,0 +1,17 @@
+[package]
+name = "qlcrs-protocol"
+description = "Messages and connection between the engine and its clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+interprocess = "2"

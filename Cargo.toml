@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The app needs system graphics libraries, so plain `cargo test` leaves it out.
+default-members = ["crates/core", "crates/qxf", "crates/devices", "crates/protocol", "crates/engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/fwindolf/qlcrs"
+publish = false
+
+[workspace.dependencies]
+qlcrs-core = { path = "crates/core" }
+qlcrs-qxf = { path = "crates/qxf" }
+qlcrs-devices = { path = "crates/devices" }
+qlcrs-protocol = { path = "crates/protocol" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

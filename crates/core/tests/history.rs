@@ -1,0 +1,107 @@
+mod common;
+
+use common::*;
+use qlcrs_core::*;
+
+const SCENE: SceneId = SceneId(1);
+
+#[test]
+fn every_edit_can_be_undone_and_repeated() {
+    let mut history = rig();
+    let edits: Vec<Vec<Command>> = vec![
+        vec![Command::PutScene(SCENE, scene(&[(PAR, 0, 255), (PAR_2, 1, 9)]))],
+        vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR, channel: 1, value: Some(0) }],
+        vec![Command::SetSceneChannel { scene: SCENE, fixture: PAR_2, channel: 1, value: None }],
+        vec![Command::PutFixture(PAR, fixture(100))],
+        vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
+        vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveScene(SCENE)],
+    ];
+    let mut states = vec![history.show().clone()];
+    for edit in edits {
+        history.apply("test", "Edit", edit).unwrap();
+        states.push(history.show().clone());
+    }
+    for state in states.iter().rev().skip(1) {
+        history.undo().unwrap();
+        assert_eq!(history.show(), state);
+    }
+    for state in &states[1..] {
+        history.redo().unwrap();
+        assert_eq!(history.show(), state);
+    }
+    assert!(!history.can_redo());
+}
+
+#[test]
+fn an_edit_that_fails_halfway_changes_nothing() {
+    let mut history = rig();
+    let before = history.show().clone();
+    let result = history.apply(
+        "test",
+        "Edit",
+        vec![Command::RemoveFixture(PAR), Command::PutFixture(FixtureId(3), fixture(11))],
+    );
+    assert_eq!(result, Err(CommandError::AddressTaken { fixture: FixtureId(3), by: PAR_2 }));
+    assert_eq!(history.show(), &before);
+    assert_eq!(history.done().len(), 1);
+}
+
+#[test]
+fn a_new_edit_drops_what_was_undone() {
+    let mut history = rig();
+    history.apply("test", "Scene", vec![Command::PutScene(SCENE, scene(&[]))]).unwrap();
+    history.undo();
+    history.apply("test", "Remove", vec![Command::RemoveFixture(PAR)]).unwrap();
+    assert!(!history.can_redo());
+}
+
+#[test]
+fn invalid_edits_are_refused() {
+    let mut history = rig();
+    history.apply("test", "Scene", vec![Command::PutScene(SCENE, scene(&[(PAR, 2, 1)]))]).unwrap();
+    let small = Fixture { mode: "1ch".into(), ..fixture(0) };
+    let refused = [
+        (
+            Command::PutFixture(FixtureId(9), fixture(510)),
+            CommandError::AddressOutOfRange(FixtureId(9)),
+        ),
+        // The scene still uses channel 2, which the smaller mode does not have.
+        (
+            Command::PutFixture(PAR, small),
+            CommandError::UnknownChannel { fixture: PAR, channel: 2 },
+        ),
+        (
+            Command::RemoveDefinition(DefKey::of(&par())),
+            CommandError::DefinitionInUse(DefKey::of(&par())),
+        ),
+        (
+            Command::PutScene(SCENE, scene(&[(PAR, 3, 1)])),
+            CommandError::UnknownChannel { fixture: PAR, channel: 3 },
+        ),
+        (Command::RemoveScene(SceneId(5)), CommandError::UnknownScene(SceneId(5))),
+    ];
+    let before = history.show().clone();
+    for (command, error) in refused {
+        assert_eq!(history.apply("test", "Edit", vec![command]), Err(error));
+        assert_eq!(history.show(), &before);
+    }
+}
+
+#[test]
+fn free_address_uses_the_first_gap() {
+    let history = rig();
+    assert_eq!(history.show().free_address(7), Some((0, 3)));
+    assert_eq!(history.show().free_address(8), Some((0, 13)));
+    assert_eq!(history.show().free_address(500), Some((1, 0)));
+    assert_eq!(history.show().free_address(513), None);
+}
+
+#[test]
+fn a_show_survives_saving_and_loading() {
+    let mut history = rig();
+    history
+        .apply("test", "Scene", vec![Command::PutScene(SCENE, scene(&[(PAR, 1, 0), (PAR, 2, 8)]))])
+        .unwrap();
+    let json = serde_json::to_string(history.show()).unwrap();
+    assert_eq!(&serde_json::from_str::<Show>(&json).unwrap(), history.show());
+}
