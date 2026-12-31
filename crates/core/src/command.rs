@@ -23,7 +23,7 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every scene and sequence.
+    /// Also removes the fixture from every function.
     RemoveFixture(FixtureId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
@@ -168,11 +168,9 @@ impl Command {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
                 let mut undo = vec![Self::PutFixture(*id, old)];
                 for (function_id, function) in &mut show.functions {
-                    if function.values().iter().any(|values| values.contains_key(id)) {
+                    if function.uses(*id) {
                         undo.push(Self::PutFunction(*function_id, function.clone()));
-                        for values in function.values_mut() {
-                            values.remove(id);
-                        }
+                        function.remove_fixture(*id);
                     }
                 }
                 Ok(undo)
@@ -281,6 +279,12 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
         check_values(*fixture_id, show.channel_count(fixture) as u16, function)?;
     }
 
+    if let FunctionKind::Efx(efx) = &function.kind
+        && let Some(entry) =
+            efx.fixtures.iter().find(|entry| !show.fixtures.contains_key(&entry.fixture))
+    {
+        return Err(CommandError::UnknownFixture(entry.fixture));
+    }
     if let FunctionKind::Sequence(sequence) = &function.kind
         && show.functions.get(&sequence.scene).is_some_and(|scene| scene.scene().is_none())
     {

@@ -1,10 +1,12 @@
 //! Plays projects in QLC+ and in QLCrs and compares every DMX value of every tick.
 //!
-//!     qlcrs-compare <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!     qlcrs-compare [--qlc4] <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!
+//! `--qlc4` leaves out what QLCrs does like QLC+ 5 and not like QLC+ 4. See [`differs_on_purpose`].
 //!
 //! See `tools/reference` for the reference program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    FunctionId, FunctionKind, LiveAction, Plan, Playback, RunOrder, Show, UNIVERSE_SIZE,
+    Function, FunctionId, FunctionKind, LiveAction, Plan, Playback, RunOrder, Show, UNIVERSE_SIZE,
 };
 use qlcrs_qlc::{Library, Skipped, read_project};
 
@@ -23,11 +25,14 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 const TICK: Duration = Duration::from_millis(20);
 /// A new function starts every `STEP` ticks, so several run at once.
 const STEP: usize = 10;
-/// How many ticks a scene runs, and how many everything that has steps or members.
+/// How many ticks a scene runs.
 const SCENE_LENGTH: usize = 25;
+/// One round of an effect takes 20 seconds unless the user changed it.
+const EFX_LENGTH: usize = 1100;
+/// For everything that has steps or members.
 const LENGTH: usize = 120;
-/// Ticks after the last function has started, to let it end and fade out.
-const TAIL: usize = LENGTH + 60;
+/// Ticks after the last function was stopped, to let it fade out.
+const TAIL: usize = 60;
 /// In large projects, this many of each type are spread over the whole project.
 const MAX_PER_TYPE: usize = 100;
 
@@ -52,12 +57,16 @@ struct Setup {
     reference: PathBuf,
     resources: PathBuf,
     library: Library,
+    qlc4: bool,
 }
 
 fn main() -> Result<ExitCode, Error> {
-    let mut args = env::args_os().skip(1).map(PathBuf::from);
+    let mut args = env::args_os().skip(1).map(PathBuf::from).peekable();
+    let qlc4 = args.next_if(|arg| arg == "--qlc4").is_some();
     let (Some(reference), Some(resources)) = (args.next(), args.next()) else {
-        return Err("usage: qlcrs-compare <reference> <QLC+ resources> <show or folder>...".into());
+        return Err(
+            "usage: qlcrs-compare [--qlc4] <reference> <QLC+ resources> <show or folder>...".into(),
+        );
     };
     let mut shows = Vec::new();
     for path in args {
@@ -79,7 +88,7 @@ fn main() -> Result<ExitCode, Error> {
         println!("cannot read {}: {error}", path.display());
     }
     println!("{} fixture definitions", library.definitions().len());
-    let setup = Setup { reference, resources, library };
+    let setup = Setup { reference, resources, library, qlc4 };
 
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -139,19 +148,21 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
-    let functions = choose_functions(&import.show);
+    let functions = choose_functions(&import.show, setup.qlc4);
     if functions.is_empty() {
         return Ok(Outcome::Nothing);
     }
-    let ticks = functions.len() * STEP + TAIL;
-
     let mut events: Vec<(usize, LiveAction)> = Vec::new();
     for (index, id) in functions.iter().enumerate() {
-        let is_scene = import.show.functions[id].scene().is_some();
-        let length = if is_scene { SCENE_LENGTH } else { LENGTH };
+        let length = match &import.show.functions[id].kind {
+            FunctionKind::Scene(_) => SCENE_LENGTH,
+            FunctionKind::Efx(_) => EFX_LENGTH,
+            _ => LENGTH,
+        };
         events.push((index * STEP, LiveAction::Start(*id)));
         events.push((index * STEP + length, LiveAction::Stop(*id)));
     }
+    let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
     events.push((ticks / 3, LiveAction::GrandMaster(101)));
     events.push((ticks / 2, LiveAction::GrandMaster(255)));
 
@@ -186,8 +197,8 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     })
 }
 
-fn choose_functions(show: &Show) -> Vec<FunctionId> {
-    let mut by_type: [Vec<FunctionId>; 4] = Default::default();
+fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
+    let mut by_type: [Vec<FunctionId>; 5] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
             FunctionKind::Scene(values) if values.is_empty() => continue,
@@ -195,8 +206,9 @@ fn choose_functions(show: &Show) -> Vec<FunctionId> {
             FunctionKind::Collection(_) => 1,
             FunctionKind::Chaser(_) => 2,
             FunctionKind::Sequence(_) => 3,
+            FunctionKind::Efx(_) => 4,
         };
-        if !is_random(show, id) {
+        if !any(show, id, &is_random) && !any(show, id, &|f| differs_on_purpose(show, f, qlc4)) {
             by_type[kind].push(id);
         }
     }
@@ -209,15 +221,45 @@ fn choose_functions(show: &Show) -> Vec<FunctionId> {
     chosen
 }
 
-/// Whether the function, or one that it starts, picks its steps at random.
-fn is_random(show: &Show, id: FunctionId) -> bool {
+/// Whether it is true for the function, or for one that it starts.
+fn any(show: &Show, id: FunctionId, test: &impl Fn(&Function) -> bool) -> bool {
     let function = &show.functions[&id];
+    test(function) || function.children().iter().any(|&child| any(show, child, test))
+}
+
+/// Whether the function picks its steps at random.
+fn is_random(function: &Function) -> bool {
     let order = match &function.kind {
         FunctionKind::Chaser(chaser) => chaser.timing.order,
         FunctionKind::Sequence(sequence) => sequence.timing.order,
         _ => RunOrder::Loop,
     };
-    order == RunOrder::Random || function.children().iter().any(|&child| is_random(show, child))
+    order == RunOrder::Random
+}
+
+/// Whether QLCrs does not copy what QLC+ does here.
+fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
+    let FunctionKind::Efx(efx) = &function.kind else { return false };
+    // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as
+    // long as the effect made it stand still, and the dimmer could not follow.
+    let speed = function.speed;
+    if qlc4 && (efx.relative || speed.fade_in_ms >= speed.duration_ms || efx.dimmer_follows) {
+        return true;
+    }
+    // QLC+ writes wrong values to 16-bit fixtures when another fixture in the same universe has
+    // its fine channels elsewhere.
+    let mut layouts = BTreeMap::<u16, BTreeSet<bool>>::new();
+    for entry in &efx.fixtures {
+        let fixture = &show.fixtures[&entry.fixture];
+        let head = show.definitions[&fixture.def].head(&fixture.mode, entry.head);
+        let Some(head) = head else { continue };
+        for (coarse, fine) in [(head.pan, head.pan_fine), (head.tilt, head.tilt_fine)] {
+            if let (Some(coarse), Some(fine)) = (coarse, fine) {
+                layouts.entry(fixture.universe).or_default().insert(fine == coarse + 1);
+            }
+        }
+    }
+    layouts.values().any(|layouts| layouts.len() > 1)
 }
 
 struct Recording {

@@ -4,8 +4,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::efx::Move;
 use crate::runner::Runner;
-use crate::{ChannelGroup, FixtureId, Function, FunctionId, Merge, Show, UNIVERSE_SIZE, Values};
+use crate::{
+    ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Merge, Show,
+    UNIVERSE_SIZE, Values, gradient,
+};
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
 ///
@@ -17,6 +21,7 @@ pub struct Plan {
     slots: Vec<Option<Slot>>,
     fixtures: BTreeMap<FixtureId, PlannedFixture>,
     pub(crate) functions: BTreeMap<FunctionId, Function>,
+    efx: BTreeMap<FunctionId, PlannedEfx>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
 }
@@ -42,6 +47,109 @@ struct PlannedChannel {
     fine: bool,
     can_fade: bool,
     intensity: bool,
+}
+
+/// An effect with the DMX channels that it drives.
+#[derive(Clone, Debug)]
+struct PlannedEfx {
+    relative: bool,
+    /// One per entry of the effect. `None` drives nothing.
+    drives: Vec<Option<Driven>>,
+}
+
+#[derive(Clone, Debug)]
+enum Driven {
+    Position { pan: Option<Driver>, tilt: Option<Driver>, dimmer: Option<Driver> },
+    Dimmer(Driver),
+    Colour([Driver; 3]),
+}
+
+/// A channel, and where the fine half of its value goes.
+#[derive(Clone, Copy, Debug)]
+struct Driver {
+    index: usize,
+    fine: Fine,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Fine {
+    None,
+    /// The next channel, so both are one 16-bit value.
+    Next,
+    Elsewhere(usize),
+}
+
+impl PlannedEfx {
+    fn new(show: &Show, fixtures: &BTreeMap<FixtureId, PlannedFixture>, efx: &Efx) -> Self {
+        let driven = |entry: &crate::EfxFixture| {
+            let fixture = show.fixtures.get(&entry.fixture)?;
+            let head = show.definitions.get(&fixture.def)?.head(&fixture.mode, entry.head)?;
+            if !head.can(entry.drives) {
+                return None;
+            }
+            let first_slot = fixtures.get(&entry.fixture)?.first_slot;
+            let driver = |coarse: Option<u16>, fine: Option<u16>| {
+                let coarse = coarse?;
+                let fine = match fine {
+                    None => Fine::None,
+                    Some(fine) if fine == coarse + 1 => Fine::Next,
+                    Some(fine) => Fine::Elsewhere(first_slot + fine as usize),
+                };
+                Some(Driver { index: first_slot + coarse as usize, fine })
+            };
+            Some(match entry.drives {
+                Drives::Position => Driven::Position {
+                    pan: driver(head.pan, head.pan_fine),
+                    tilt: driver(head.tilt, head.tilt_fine),
+                    dimmer: driver(head.dimmer, head.dimmer_fine).filter(|_| efx.dimmer_follows),
+                },
+                Drives::Dimmer => Driven::Dimmer(driver(head.dimmer, head.dimmer_fine)?),
+                Drives::Colour => Driven::Colour([
+                    driver(head.red, None)?,
+                    driver(head.green, None)?,
+                    driver(head.blue, None)?,
+                ]),
+            })
+        };
+        Self { relative: efx.relative, drives: efx.fixtures.iter().map(driven).collect() }
+    }
+
+    fn fades(&self, at: Move) -> Vec<Fade> {
+        let mut fades = Vec::new();
+        let mut set = |driver: &Driver, value: f32, relative| {
+            // Like QLC+, this wraps around when the shape is larger than the DMX range.
+            let coarse = value as i64 as u32;
+            let fine = ((value - value.floor()) * 255.0) as u32;
+            fades.push(match driver.fine {
+                Fine::Next => Fade::fixed(driver.index, 2, (coarse << 8).wrapping_add(fine)),
+                _ => Fade::fixed(driver.index, 1, coarse),
+            });
+            fades.last_mut().expect("just added").relative = relative;
+            if let Fine::Elsewhere(index) = driver.fine {
+                fades.push(Fade::fixed(index, 1, fine));
+            }
+        };
+        match self.drives.get(at.entry).and_then(Option::as_ref) {
+            None => {}
+            Some(Driven::Position { pan, tilt, dimmer }) => {
+                for (driver, value) in [(pan, at.x), (tilt, at.y)] {
+                    if let Some(driver) = driver {
+                        set(driver, value.max(0.0), self.relative);
+                    }
+                }
+                if let Some(driver) = dimmer {
+                    set(driver, at.level * 255.0, false);
+                }
+            }
+            Some(Driven::Dimmer(driver)) => set(driver, at.y, false),
+            Some(Driven::Colour(drivers)) => {
+                for (driver, value) in drivers.iter().zip(gradient(at.x, at.y)) {
+                    set(driver, value.into(), false);
+                }
+            }
+        }
+        fades
+    }
 }
 
 /// One channel of a scene, or a coarse and fine pair that fades as a single 16-bit value.
@@ -102,7 +210,12 @@ impl Plan {
             });
             fixtures.insert(id, PlannedFixture { first_slot, channels: planned.collect() });
         }
-        Self { universes, slots, fixtures, functions: show.functions.clone(), curves }
+        let efx = show.functions.iter().filter_map(|(&id, function)| match &function.kind {
+            FunctionKind::Efx(efx) => Some((id, PlannedEfx::new(show, &fixtures, efx))),
+            _ => None,
+        });
+        let efx = efx.collect();
+        Self { universes, slots, fixtures, functions: show.functions.clone(), efx, curves }
     }
 
     /// `from` holds the values of the scene before, if a chaser goes from one to the next.
@@ -184,6 +297,8 @@ struct Fade {
     fade_ms: u32,
     can_fade: bool,
     intensity: bool,
+    /// The value is added to what is there. The middle of the range changes nothing.
+    relative: bool,
     end: FadeEnd,
 }
 
@@ -210,6 +325,7 @@ impl Fade {
             fade_ms: if planned.can_fade { fade_ms } else { 0 },
             can_fade: planned.can_fade,
             intensity: planned.intensity,
+            relative: false,
             end: FadeEnd::None,
         };
         fade.current = fade.read(values);
@@ -226,6 +342,23 @@ impl Fade {
             fade.start &= 0xff;
         }
         fade
+    }
+
+    /// Goes to its value at once.
+    fn fixed(index: usize, width: usize, value: u32) -> Self {
+        Self {
+            index,
+            width,
+            start: value,
+            target: value,
+            current: value,
+            elapsed_ms: 0,
+            fade_ms: 0,
+            can_fade: false,
+            intensity: false,
+            relative: false,
+            end: FadeEnd::None,
+        }
     }
 
     fn read(&self, values: &[u8]) -> u32 {
@@ -258,19 +391,26 @@ impl Fade {
 
     fn write(&self, values: &mut [u8], slots: &[Option<Slot>]) {
         let htp = slots[self.index].is_some_and(|slot| slot.merge == Merge::Htp);
-        if htp && self.current < self.read(values) {
+        let mut new = self.current;
+        if self.relative {
+            let shift = 8 * (self.width - 1);
+            let sum = (self.read(values) + self.current).saturating_sub(0x7f << shift);
+            new = sum.min((0x100 << shift) - 1);
+        } else if htp && self.current < self.read(values) {
             return;
         }
         for (offset, value) in values[self.index..self.index + self.width].iter_mut().enumerate() {
-            *value = (self.current >> (8 * (self.width - 1 - offset))) as u8;
+            *value = (new >> (8 * (self.width - 1 - offset))) as u8;
         }
     }
 }
 
-/// The channels that a scene holds or is letting go of.
+/// The channels that a scene or effect holds or is letting go of.
 #[derive(Debug)]
 struct Fader {
-    scene: FunctionId,
+    function: FunctionId,
+    /// Relative effects come after everything else, because they build on it.
+    on_top: bool,
     fades: Vec<Fade>,
     stopping: bool,
 }
@@ -292,8 +432,9 @@ pub struct Playback {
 /// What running functions ask for. See [`Runner::tick`].
 #[derive(Debug)]
 pub(crate) enum FaderChange {
-    Start { scene: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
-    Stop { scene: FunctionId, fade_out_ms: u32 },
+    Start { function: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
+    Move { efx: FunctionId, moves: Vec<Move> },
+    Stop { function: FunctionId, fade_out_ms: u32 },
 }
 
 impl Default for Playback {
@@ -339,7 +480,10 @@ impl Playback {
         }
 
         self.runner.change_functions(&self.plan.functions, &plan.functions);
-        self.faders.retain(|fader| plan.functions.contains_key(&fader.scene));
+        self.faders.retain(|fader| match &plan.functions.get(&fader.function).map(|f| &f.kind) {
+            Some(FunctionKind::Efx(efx)) => efx.relative == fader.on_top,
+            other => other.is_some(),
+        });
         for fader in &mut self.faders {
             if fader.stopping {
                 fader.fades.retain(|fade| {
@@ -349,7 +493,7 @@ impl Playback {
                 continue;
             }
             let old = std::mem::take(&mut fader.fades);
-            let values = self.runner.scene_values(&plan.functions, fader.scene);
+            let values = self.runner.scene_values(&plan.functions, fader.function);
             fader.fades = plan
                 .fades(values, None)
                 .iter()
@@ -386,14 +530,35 @@ impl Playback {
 
     fn change_fader(&mut self, change: FaderChange) {
         match change {
-            FaderChange::Start { scene, fade_in_ms, blend_from, values } => {
+            FaderChange::Start { function, fade_in_ms, blend_from, values } => {
                 let fades = self.plan.fades(&values, blend_from.as_ref());
                 let fades =
                     fades.iter().map(|fade| Fade::new(fade, fade_in_ms, &self.values)).collect();
-                self.faders.push(Fader { scene, fades, stopping: false });
+                let end = self.first_on_top();
+                let fader = Fader { function, on_top: false, fades, stopping: false };
+                self.faders.insert(end, fader);
             }
-            FaderChange::Stop { scene, fade_out_ms } => {
-                let holds = |fader: &Fader| fader.scene == scene && !fader.stopping;
+            FaderChange::Move { efx, moves } => {
+                let plan = self.plan.clone();
+                let planned = &plan.efx[&efx];
+                let found = self.faders.iter().position(|fader| fader.function == efx);
+                let index = found.unwrap_or_else(|| {
+                    let on_top = planned.relative;
+                    let end = if on_top { self.faders.len() } else { self.first_on_top() };
+                    let fader = Fader { function: efx, on_top, fades: vec![], stopping: false };
+                    self.faders.insert(end, fader);
+                    end
+                });
+                let fades = &mut self.faders[index].fades;
+                for new in moves.into_iter().flat_map(|at| planned.fades(at)) {
+                    match fades.iter_mut().find(|fade| fade.index == new.index) {
+                        Some(fade) => *fade = new,
+                        None => fades.push(new),
+                    }
+                }
+            }
+            FaderChange::Stop { function, fade_out_ms } => {
+                let holds = |fader: &Fader| fader.function == function && !fader.stopping;
                 if fade_out_ms == 0 {
                     self.faders.retain(|fader| !holds(fader));
                 }
@@ -408,6 +573,10 @@ impl Playback {
                 }
             }
         }
+    }
+
+    fn first_on_top(&self) -> usize {
+        self.faders.iter().position(|fader| fader.on_top).unwrap_or(self.faders.len())
     }
 
     /// Advances all fades by `elapsed` and returns one frame per universe.

@@ -28,8 +28,8 @@ pub fn par() -> FixtureDef {
             channel("Wheel", ChannelGroup::Colour, None, 7),
         ],
         modes: vec![
-            FixtureMode { name: "3ch".into(), channels: vec![0, 1, 2] },
-            FixtureMode { name: "1ch".into(), channels: vec![0] },
+            FixtureMode { name: "3ch".into(), channels: vec![0, 1, 2], heads: vec![] },
+            FixtureMode { name: "1ch".into(), channels: vec![0], heads: vec![] },
         ],
     }
 }

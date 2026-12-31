@@ -58,7 +58,7 @@
   <Function ID="4" Type="Scene" Name="Old">
    <Bus Role="Fade">2</Bus>
   </Function>
-  <Function ID="5" Type="EFX" Name="Circle"/>
+  <Function ID="5" Type="RGBMatrix" Name="Rainbow"/>
   <Function ID="6" Type="Chaser" Name="Loop">
    <Speed FadeIn="100" FadeOut="0" Duration="900"/>
    <Direction>Backward</Direction>
@@ -84,6 +84,40 @@
   </Function>
   <Function ID="10" Type="Scene" Name="Bound" Hidden="True">
    <FixtureVal ID="0">0,1,1,2</FixtureVal>
+  </Function>
+  <Function ID="11" Type="EFX" Name="Sweep">
+   <Fixture>
+    <ID>0</ID>
+    <Head>0</Head>
+    <Mode>0</Mode>
+    <Direction>Backward</Direction>
+    <StartOffset>90</StartOffset>
+   </Fixture>
+   <Fixture>
+    <ID>0</ID>
+    <Head>0</Head>
+    <Mode>2</Mode>
+    <Direction>Forward</Direction>
+    <StartOffset>0</StartOffset>
+   </Fixture>
+   <Fixture>
+    <ID>77</ID>
+   </Fixture>
+   <PropagationMode>Serial</PropagationMode>
+   <Speed FadeIn="0" FadeOut="0" Duration="3000"/>
+   <Direction>Forward</Direction>
+   <RunOrder>SingleShot</RunOrder>
+   <Algorithm>Lissajous</Algorithm>
+   <Width>300</Width>
+   <Height>60</Height>
+   <Rotation>45</Rotation>
+   <StartOffset>10</StartOffset>
+   <IsRelative>1</IsRelative>
+   <Axis Name="X">
+    <Offset>100</Offset>
+    <Frequency>3</Frequency>
+    <Phase>180</Phase>
+   </Axis>
   </Function>
  </Engine>
  <VirtualConsole/>

@@ -156,12 +156,12 @@ impl Import {
             })
     }
 
-    /// Adds a mode with its own channels to a definition that is not in the library.
+    /// Adds a mode with its own channels, split into heads of the same size, to a definition that is not in the library.
     fn add_mode(
         &mut self,
         manufacturer: &str,
         model: &str,
-        (name, channels): (String, Vec<ChannelDef>),
+        (name, channels, head_size): (String, Vec<ChannelDef>, usize),
     ) -> (DefKey, String) {
         let key = DefKey(format!("{manufacturer}/{model}"));
         let def = self.show.definitions.entry(key.clone()).or_insert_with(|| {
@@ -176,9 +176,11 @@ impl Import {
         if def.mode(&name).is_none() {
             let def = Arc::make_mut(def);
             let first = def.channels.len();
+            let heads: Vec<u16> = (0..channels.len() as u16).collect();
+            let heads = heads.chunks(head_size).map(<[u16]>::to_vec).collect();
             def.channels.extend(channels);
             let channels = (first..def.channels.len()).collect();
-            def.modes.push(FixtureMode { name: name.clone(), channels });
+            def.modes.push(FixtureMode { name: name.clone(), channels, heads });
         }
         (key, name)
     }
@@ -189,14 +191,14 @@ fn intensity(name: String, colour: Option<Colour>, fine: bool) -> ChannelDef {
     ChannelDef { name, group, colour, fine, default: 0, capabilities: Vec::new() }
 }
 
-fn dimmers(count: usize) -> (String, Vec<ChannelDef>) {
+fn dimmers(count: usize) -> (String, Vec<ChannelDef>, usize) {
     let channels =
         (1..=count).map(|number| intensity(format!("Dimmer {number}"), None, false)).collect();
-    (format!("{count} channels"), channels)
+    (format!("{count} channels"), channels, 1)
 }
 
 /// `mode` is the order of the colours, such as `RGB`, `GRB` or `RGBW 16bit`.
-fn rgb_panel(mode: &str, count: usize) -> (String, Vec<ChannelDef>) {
+fn rgb_panel(mode: &str, count: usize) -> (String, Vec<ChannelDef>, usize) {
     let (order, bits) = mode.split_once(' ').unwrap_or((mode, ""));
     let order = match order {
         "BGR" | "BRG" | "GBR" | "GRB" | "RBG" | "RGBW" => order,
@@ -219,5 +221,5 @@ fn rgb_panel(mode: &str, count: usize) -> (String, Vec<ChannelDef>) {
             }
         }
     }
-    (format!("{mode}, {pixels} pixels"), channels)
+    (format!("{mode}, {pixels} pixels"), channels, order.len() * bytes.len())
 }

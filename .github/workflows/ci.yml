@@ -45,6 +45,7 @@ jobs:
               qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-serialport-dev qt6-svg-dev
               qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools linguist-qt6 qt6-websockets-dev qt6-3d-dev
           - version: 4.14.3
+            options: --qlc4
             packages: >-
               qtbase5-dev qtdeclarative5-dev qtmultimedia5-dev qtscript5-dev qttools5-dev
               qttools5-dev-tools libqt5svg5-dev libqt5serialport5-dev libqt5websockets5-dev libqt5opengl5-dev
@@ -59,4 +60,4 @@ jobs:
             libftdi1-dev libmad0-dev libsndfile1-dev libudev-dev libusb-1.0-0-dev ${{ matrix.packages }}
       - run: tools/reference/build.sh ${{ matrix.version }} ~/qlcplus
       - run: tools/reference/fetch-shows.sh ~/shows
-      - run: cargo run --locked --release -p qlcrs-compare -- ~/qlcplus/reference ~/qlcplus/resources ~/shows
+      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows

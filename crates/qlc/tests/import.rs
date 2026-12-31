@@ -71,6 +71,37 @@ fn reads_sequences_that_come_before_their_scene() {
 }
 
 #[test]
+fn reads_effects() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let function = &show.functions[&FunctionId(11)];
+    assert_eq!(function.speed.duration_ms, 3000);
+    let entry = |drives, backward, start_offset| EfxFixture {
+        fixture: FixtureId(0),
+        head: 0,
+        drives,
+        backward,
+        start_offset,
+    };
+    let expected = Efx {
+        shape: Shape::Lissajous,
+        width: 127,
+        height: 60,
+        rotation: 45,
+        x: Axis { offset: 100, frequency: 3, phase: 180 },
+        y: Axis { offset: 127, frequency: 3, phase: 0 },
+        start_offset: 10,
+        order: RunOrder::Once,
+        backward: false,
+        spread: Spread::Serial,
+        relative: true,
+        dimmer_follows: false,
+        // The fixture cannot move, so its first entry falls back to the dimmer.
+        fixtures: vec![entry(Drives::Colour, false, 0), entry(Drives::Dimmer, true, 90)],
+    };
+    assert_eq!(function.kind, FunctionKind::Efx(expected));
+}
+
+#[test]
 fn a_forced_list_with_too_many_entries_is_ignored() {
     let show = read_project(SHOW, &library()).unwrap().show;
     assert_eq!(Vec::from_iter(&show.fixtures[&FixtureId(0)].merge), [(&0, &Merge::Ltp)]);
@@ -84,7 +115,7 @@ fn reports_everything_it_leaves_out() {
     let left_out = |id, name: &str| Skipped::Function {
         id: FunctionId(id),
         name: name.into(),
-        uses: "EFX".into(),
+        uses: "RGBMatrix".into(),
     };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
@@ -94,7 +125,8 @@ fn reports_everything_it_leaves_out() {
         left_out(7, "All"),
         left_out(8, "Moving"),
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
-        unsupported("Function/EFX", 1),
+        Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
+        unsupported("Function/RGBMatrix", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);

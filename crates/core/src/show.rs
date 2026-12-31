@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelDef, FixtureDef, Merge, Modifier};
+use crate::{ChannelDef, Efx, FixtureDef, Merge, Modifier};
 
 pub const UNIVERSE_SIZE: usize = 512;
 
@@ -77,6 +77,7 @@ pub enum FunctionKind {
     /// Functions that run one after the other.
     Chaser(Chaser),
     Sequence(Sequence),
+    Efx(Efx),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +152,7 @@ impl Function {
     /// The functions that this one starts.
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {
-            FunctionKind::Scene(_) => Vec::new(),
+            FunctionKind::Scene(_) | FunctionKind::Efx(_) => Vec::new(),
             FunctionKind::Collection(members) => members.clone(),
             FunctionKind::Chaser(chaser) => chaser.steps.iter().map(|step| step.function).collect(),
             FunctionKind::Sequence(sequence) => vec![sequence.scene],
@@ -169,7 +170,24 @@ impl Function {
         }
     }
 
-    pub(crate) fn values_mut(&mut self) -> Vec<&mut Values> {
+    /// Whether the function itself controls the fixture.
+    pub fn uses(&self, fixture: FixtureId) -> bool {
+        match &self.kind {
+            FunctionKind::Efx(efx) => efx.fixtures.iter().any(|entry| entry.fixture == fixture),
+            _ => self.values().iter().any(|values| values.contains_key(&fixture)),
+        }
+    }
+
+    pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
+        if let FunctionKind::Efx(efx) = &mut self.kind {
+            efx.fixtures.retain(|entry| entry.fixture != fixture);
+        }
+        for values in self.values_mut() {
+            values.remove(&fixture);
+        }
+    }
+
+    fn values_mut(&mut self) -> Vec<&mut Values> {
         match &mut self.kind {
             FunctionKind::Scene(values) => vec![values],
             FunctionKind::Sequence(sequence) => {

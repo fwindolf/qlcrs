@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::Drives;
+
 /// What a channel does. The names follow the QLC+ channel groups.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelGroup {
@@ -108,6 +110,25 @@ pub struct FixtureMode {
     pub name: String,
     /// Indices into [`FixtureDef::channels`], in DMX order.
     pub channels: Vec<usize>,
+    /// The channels of each head, as positions in this mode. Empty means one head with all
+    /// channels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heads: Vec<Vec<u16>>,
+}
+
+/// Where a head has its channels, as positions in the mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    pub pan: Option<u16>,
+    pub pan_fine: Option<u16>,
+    pub tilt: Option<u16>,
+    pub tilt_fine: Option<u16>,
+    /// The dimmer of the head, or the one of the whole fixture if it has none.
+    pub dimmer: Option<u16>,
+    pub dimmer_fine: Option<u16>,
+    pub red: Option<u16>,
+    pub green: Option<u16>,
+    pub blue: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,5 +148,62 @@ impl FixtureDef {
     /// The channels of a mode in DMX order.
     pub fn mode_channels(&self, name: &str) -> Option<Vec<&ChannelDef>> {
         self.mode(name)?.channels.iter().map(|&index| self.channels.get(index)).collect()
+    }
+
+    /// `None` if the mode has no such head.
+    pub fn head(&self, mode: &str, head: u16) -> Option<Head> {
+        let channels = self.mode_channels(mode)?;
+        let heads = &self.mode(mode)?.heads;
+        let all = 0..channels.len() as u16;
+        let own = match heads.get(head as usize) {
+            Some(own) => own.clone(),
+            None if heads.is_empty() && head == 0 => all.clone().collect(),
+            None => return None,
+        };
+        let is = |channel: u16, group, fine| {
+            let channel = channels.get(channel as usize);
+            channel.is_some_and(|channel| channel.group == group && channel.fine == fine)
+        };
+        let colour = |channel: u16| channels.get(channel as usize).and_then(|def| def.colour);
+        // Of several channels of a kind, QLC+ takes the last one of the head, or else the first
+        // one of the fixture.
+        let position = |group, fine| {
+            let found = own.iter().copied().rfind(|&channel| is(channel, group, fine));
+            found.or_else(|| all.clone().find(|&channel| is(channel, group, fine)))
+        };
+        let intensity = |wanted, fine| {
+            own.iter().copied().rfind(|&channel| {
+                is(channel, ChannelGroup::Intensity, fine) && colour(channel) == wanted
+            })
+        };
+        let dimmer = intensity(None, false);
+        let master = || {
+            all.clone().find(|&channel| {
+                is(channel, ChannelGroup::Intensity, false)
+                    && colour(channel).is_none()
+                    && !heads.iter().flatten().any(|&other| other == channel)
+            })
+        };
+        Some(Head {
+            pan: position(ChannelGroup::Pan, false),
+            pan_fine: position(ChannelGroup::Pan, true),
+            tilt: position(ChannelGroup::Tilt, false),
+            tilt_fine: position(ChannelGroup::Tilt, true),
+            dimmer: dimmer.or_else(master),
+            dimmer_fine: dimmer.and_then(|_| intensity(None, true)),
+            red: intensity(Some(Colour::Red), false),
+            green: intensity(Some(Colour::Green), false),
+            blue: intensity(Some(Colour::Blue), false),
+        })
+    }
+}
+
+impl Head {
+    pub fn can(&self, drives: Drives) -> bool {
+        match drives {
+            Drives::Position => self.pan.or(self.tilt).is_some(),
+            Drives::Dimmer => self.dimmer.is_some(),
+            Drives::Colour => self.red.and(self.green).and(self.blue).is_some(),
+        }
     }
 }

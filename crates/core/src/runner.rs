@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::efx::EfxRun;
 use crate::playback::FaderChange;
 use crate::{
     Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, Sequence, Speed, SpeedSource,
@@ -62,6 +63,7 @@ enum State {
         young: u8,
     },
     Steps(Steps),
+    Efx(EfxRun),
 }
 
 /// The position in a chaser or sequence.
@@ -173,6 +175,7 @@ impl Runner {
     fn begin(&mut self, functions: &Functions, id: FunctionId) {
         let state = match &functions[&id].kind {
             FunctionKind::Scene(_) => State::Idle,
+            FunctionKind::Efx(efx) => State::Efx(EfxRun::new(efx)),
             FunctionKind::Collection(members) => {
                 let overrides = self.runs[&id].overrides;
                 for &member in members {
@@ -212,12 +215,22 @@ impl Runner {
                     return self.stop(id);
                 }
                 self.changes.push(FaderChange::Start {
-                    scene: id,
+                    function: id,
                     fade_in_ms: overrides.fade_in_ms.unwrap_or(functions[&id].speed.fade_in_ms),
                     blend_from: from.map(|from| self.scene_values(functions, from).clone()),
                     values,
                 });
                 self.run(id).state = State::Scene;
+            }
+            State::Efx(progress) => {
+                let Function { speed, kind: FunctionKind::Efx(efx), .. } = &functions[&id] else {
+                    unreachable!()
+                };
+                let fade_in_ms = run.overrides.fade_in_ms.unwrap_or(speed.fade_in_ms);
+                match progress.advance(efx, fade_in_ms, speed.duration_ms, elapsed_ms) {
+                    Some(moves) => self.changes.push(FaderChange::Move { efx: id, moves }),
+                    None => self.stop(id),
+                }
             }
             State::Collection { active, young } => {
                 *young = young.saturating_sub(1);
@@ -245,9 +258,12 @@ impl Runner {
             State::Scene => {
                 let fade_out_ms = run.overrides.fade_out_ms;
                 self.changes.push(FaderChange::Stop {
-                    scene: id,
+                    function: id,
                     fade_out_ms: fade_out_ms.unwrap_or(functions[&id].speed.fade_out_ms),
                 });
+            }
+            State::Efx(_) => {
+                self.changes.push(FaderChange::Stop { function: id, fade_out_ms: 0 });
             }
             State::Collection { active, .. } => {
                 for member in active {
@@ -402,6 +418,11 @@ impl Runner {
             run.blend_from = run.blend_from.filter(same_kind);
             match &mut run.state {
                 State::Idle | State::Scene => {}
+                State::Efx(progress) => {
+                    if let FunctionKind::Efx(efx) = &new[&id].kind {
+                        progress.adapt(efx);
+                    }
+                }
                 State::Collection { active, .. } => {
                     let members = new[&id].children();
                     let (kept, gone) = active.iter().partition(|member| members.contains(member));

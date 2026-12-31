@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Chaser, ChaserStep, FixtureId, Function, FunctionId, FunctionKind, RunOrder, Sequence,
-    SequenceStep, Show, Speed, SpeedSource, Timing, Values,
+    Axis, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
+    FunctionKind, RunOrder, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread,
+    Timing, Values,
 };
 use roxmltree::Node;
 
 use crate::Skipped;
-use crate::xml::{elements, number, numbers, text};
+use crate::xml::{child, child_text, elements, number, numbers, text};
 
 /// The functions of a project, while they are being read.
 #[derive(Default)]
@@ -43,6 +44,7 @@ impl Functions {
                 timing: read_timing(node),
             }),
             "Sequence" => FunctionKind::Sequence(self.read_sequence(show, id, node, &mut lost)),
+            "EFX" => FunctionKind::Efx(read_efx(show, node, &mut lost)),
             other => {
                 skip(format!("Function/{other}"));
                 self.unsupported.insert(id, other.to_owned());
@@ -102,7 +104,7 @@ impl Functions {
             match &mut function.kind {
                 FunctionKind::Collection(members) => members.retain(keep),
                 FunctionKind::Chaser(chaser) => chaser.steps.retain(|step| keep(&step.function)),
-                FunctionKind::Scene(_) | FunctionKind::Sequence(_) => {}
+                FunctionKind::Scene(_) | FunctionKind::Sequence(_) | FunctionKind::Efx(_) => {}
             }
             self.read.insert(id, function);
         }
@@ -242,6 +244,96 @@ fn set_all(show: &Show, values: &mut Values, fixture: u32, pairs: &[u32]) -> usi
         }
     }
     lost
+}
+
+fn read_efx(show: &Show, node: Node, lost: &mut usize) -> Efx {
+    let Timing { order, backward, .. } = read_timing(node);
+    let mut efx = Efx { order, backward, ..Efx::default() };
+    let up_to = |node, max: u16| (number(text(node))).min(max.into()) as u16;
+    for child in elements(node) {
+        match child.tag_name().name() {
+            "Algorithm" => {
+                efx.shape = match text(child) {
+                    "Eight" => Shape::Eight,
+                    "Line" => Shape::Line,
+                    "Line2" => Shape::OneWayLine,
+                    "Diamond" => Shape::Diamond,
+                    "Square" => Shape::Square,
+                    "SquareChoppy" => Shape::SquareChoppy,
+                    "SquareTrue" => Shape::SquareJump,
+                    "Leaf" => Shape::Leaf,
+                    "Lissajous" => Shape::Lissajous,
+                    _ => Shape::Circle,
+                }
+            }
+            "PropagationMode" => {
+                efx.spread = match text(child) {
+                    "Serial" => Spread::Serial,
+                    "Asymmetric" => Spread::Asymmetric,
+                    _ => Spread::Parallel,
+                }
+            }
+            "Width" => efx.width = up_to(child, 127) as u8,
+            "Height" => efx.height = up_to(child, 127) as u8,
+            "Rotation" => efx.rotation = up_to(child, 359),
+            "StartOffset" => efx.start_offset = up_to(child, 359),
+            "IsRelative" => efx.relative = number(text(child)) != 0,
+            "DimmerControl" => efx.dimmer_follows = number(text(child)) != 0,
+            "Axis" => {
+                let field = |name, max| self::child(child, name).map_or(0, |node| up_to(node, max));
+                let axis = Axis {
+                    offset: field("Offset", 255) as u8,
+                    frequency: field("Frequency", 32) as u8,
+                    phase: field("Phase", 359),
+                };
+                match child.attribute("Name") {
+                    Some("X") => efx.x = axis,
+                    Some("Y") => efx.y = axis,
+                    _ => {}
+                }
+            }
+            "Fixture" => match read_efx_fixture(show, child) {
+                Some(entry) => {
+                    // QLC+ puts a second entry for the same head before the first one.
+                    let same = |other: &EfxFixture| {
+                        (other.fixture, other.head) == (entry.fixture, entry.head)
+                    };
+                    let at = efx.fixtures.iter().position(same).unwrap_or(efx.fixtures.len());
+                    efx.fixtures.insert(at, entry);
+                }
+                None => *lost += 1,
+            },
+            _ => {}
+        }
+    }
+    efx
+}
+
+/// Returns `None` if the fixture does not exist.
+fn read_efx_fixture(show: &Show, node: Node) -> Option<EfxFixture> {
+    let field = |name| child_text(node, name).map_or(0, number);
+    let id = FixtureId(field("ID"));
+    let fixture = show.fixtures.get(&id)?;
+    let head_number = field("Head") as u16;
+    let mut drives = match field("Mode") {
+        1 => Drives::Dimmer,
+        2 => Drives::Colour,
+        _ => Drives::Position,
+    };
+    let def = show.definitions.get(&fixture.def)?;
+    if let Some(head) = def.head(&fixture.mode, head_number)
+        && !head.can(drives)
+    {
+        let others = [Drives::Position, Drives::Dimmer, Drives::Colour];
+        drives = others.into_iter().find(|&other| head.can(other)).unwrap_or(drives);
+    }
+    Some(EfxFixture {
+        fixture: id,
+        head: head_number,
+        drives,
+        backward: child_text(node, "Direction") == Some("Backward"),
+        start_offset: field("StartOffset").min(359) as u16,
+    })
 }
 
 fn read_members(id: FunctionId, node: Node) -> Vec<FunctionId> {

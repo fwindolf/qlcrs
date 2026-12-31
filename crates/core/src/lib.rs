@@ -3,6 +3,7 @@
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
 mod command;
+mod efx;
 mod fixture;
 mod history;
 mod playback;
@@ -10,8 +11,9 @@ mod runner;
 mod show;
 
 pub use command::{Command, CommandError};
+pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
 pub use fixture::{
-    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Merge, Modifier,
+    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge, Modifier,
 };
 pub use history::{History, Revision};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
