@@ -1,0 +1,28 @@
+name: MIDI debug
+on:
+  push:
+    branches: [claude/project-thread-vro0lk]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --locked -p qlcrs-midi --test adapter --no-run
+      - name: many times
+        run: |
+          set +e
+          for i in $(seq 150); do
+            rm -f /tmp/midi.log
+            [ $((i % 2)) = 0 ] && killall MIDIServer
+            [ $((i % 3)) != 0 ] && for c in 1 2 3 4 5 6 7 8; do yes > /dev/null & done
+            (sleep 18; for p in $(pgrep qlcrs-midi); do sample $p 1 2>/dev/null | head -90; done > /tmp/sample.log) & s=$!
+            if cargo test -q --locked -p qlcrs-midi --test adapter -- --nocapture > /tmp/out.log 2>&1; then echo "=== $i ok"; else
+              echo "=== $i FAILED"; cut -c1-400 /tmp/out.log; tail -80 /tmp/midi.log; cat /tmp/sample.log; fi
+            kill $s 2>/dev/null; wait $s 2>/dev/null; pkill yes
+          done; true

@@ -9,7 +9,7 @@ use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState};
 
 const LINE: LineId = LineId(0);
 /// macOS starts its MIDI server for the first program that needs it, which can take 10 seconds.
-const LONGEST: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(25);
 
 fn start(name: &str) -> (Adapter, Receiver<Event>) {
     let (sender, events) = mpsc::channel();

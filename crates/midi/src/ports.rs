@@ -129,7 +129,10 @@ impl Ports for SystemPorts {
         if !is_ready() {
             return Vec::new();
         }
-        let ports = MidiInput::new(CLIENT).map(|midi| input_ports(&midi)).unwrap_or_default();
+        let midi = MidiInput::new(CLIENT);
+        let ok = midi.is_ok();
+        let ports = midi.map(|midi| input_ports(&midi)).unwrap_or_default();
+        log(&format!("inputs: ok {ok}, {}", ports.len()));
         ports.into_iter().map(|(_, device)| device).collect()
     }
 
@@ -157,4 +160,11 @@ impl Ports for SystemPorts {
     fn send(output: &mut Self::Output, message: &[u8]) -> Result<(), String> {
         output.send(message).map_err(|error| error.to_string())
     }
+}
+
+pub fn log(text: &str) {
+    use std::io::Write;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/midi.log").unwrap();
+    writeln!(file, "{now} {} {text}", std::process::id()).unwrap();
 }
