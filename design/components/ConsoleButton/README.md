@@ -1,11 +1,7 @@
-# ConsoleButton
+A button of the virtual console, drawn as QLC+ 4 draws it.
 
-A button of the virtual console that starts a function, flashes it, or does blackout or stop all. It takes a label, a size, an optional background and text colour, an optional icon or picture, and the state.
-
-- The state is off, running, or started elsewhere (QLC+ calls this monitoring). The colours follow "Colours the user chose" in the main rules.
-- The running border stays even when the colour is bright, so a yellow button that is off never looks like one that runs.
-- The label is at the bottom left, two lines at most, then cut. The state icon is at the top right and never covers it.
-- It reacts on press, not on release. Flash runs as long as it is held.
-- The pad on the controller gets the same state: 25% when off, full when running, pulsing when started elsewhere, unless the project sets other feedback values.
-- Imported buttons keep their size and place, even below `pad-min`.
-- While editing, a click selects. While operating, a click plays.
+- The user's background colour, picture, font and text colour at full strength, in every state. The name is centred and wraps.
+- The border shows the state: grey off, green running, orange when something else started its function, red for a flash that overrides or forces LTP. A dark line inside it keeps it visible on any colour. With the LED style, a lamp in the corner shows this instead.
+- A flash button carries the flash icon in its corner.
+- In Operate a click presses it. In Design a click selects it, a drag moves it, and a double-click opens its properties.
+- The preview still shows an earlier look with dimmed colours.

@@ -6,12 +6,12 @@ QLCrs is used next to a stage, often in the dark, by someone who looks at the li
 
 ## Principles
 
-1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. An item can be both: selected and running are separate signs.
+1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console is the exception: its borders use the green and orange of QLC+ 4. An item can be both: selected and running are separate signs.
 2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, not by hue.
 3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
-4. **The screen and the pad agree.** A console button looks like the pad on the controller: dim when off, bright when on, pulsing when something else started it.
+4. **The console looks as it was built.** Widgets keep the colours, fonts and pictures the user gave them. Only the border shows the state, as in QLC+.
 5. **Nothing surprises during a show.** Live controls keep their place and size. Nothing that appears pushes a live control away, and no dialog covers one unasked.
-6. **A QLC+ user does not relearn.** A thing is where it is in QLC+ 4, under the same name. Every step they know still works: the same click, menu and shortcut. What QLCrs adds stands beside the known way and never replaces it, and no option is dropped.
+6. **A QLC+ user does not relearn.** A thing is where it is in QLC+ 4, under the same name. Every step they know still works: the same click, menu and shortcut. What QLCrs adds stands beside the known way and never replaces it, and no option is dropped. Every difference needs a reason the user would agree with, such as fewer clicks for something frequent. "More modern" is none. Changed steps are listed under "Different steps" in [the stories](../stories/README.md).
 
 ## States
 
@@ -21,8 +21,8 @@ Every state has a shape, icon or word as well as a colour. Each has one look eve
 | --- | --- | --- |
 | Off | Neutral fill, `line` border | everything that can run |
 | Running | `live-soft` fill, 2px solid `live-ink` border, play icon in `live-ink` | cards, rows, cues |
-| Running on the console | The button's own colour at full strength, 2px `live-ink` border, play icon | console buttons |
-| Started elsewhere | As off, with a 2px dashed `live-ink` border that pulses | console buttons |
+| Running on the console | Green border, as in QLC+ 4 | console buttons |
+| Started elsewhere | Orange border, as in QLC+ 4 | console buttons |
 | Next | 1px solid `live-ink` border, the word "Next" | cues, chaser steps |
 | Selected | `edit-soft` fill, 2px `edit-ink` border | anything that can be edited |
 | Focused | 2px `edit-ink` ring outside the control, 2px away | anything the keyboard reaches |
@@ -38,15 +38,7 @@ There is no warning colour. Yellow and orange would look live. Something the use
 
 ## Colours the user chose
 
-Console widgets can carry their own background and text colour, and imported QLC+ projects are full of them. They are the user's data: never change them in the file, only in how they are drawn. Mix in sRGB.
-
-| State | Fill | Text |
-| --- | --- | --- |
-| Off | 25% of the colour, 75% `well` | the user's text colour if it has 4.5:1 on the fill, else `ink` |
-| Started elsewhere | as off; only the border pulses, so the text stays readable | as off |
-| Running | 100% of the colour | the user's text colour if it has 4.5:1 on the fill, else black or white, whichever has more contrast |
-
-Without a colour of its own, a button is `raised` when off, and `live` with `on-live` when running. Frames and labels take 12% of their colour over `surface`, so a page of bright frames stays calm. Background pictures are drawn at 40% opacity.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. With "LED" chosen in the console settings, a lamp in the corner shows the same.
 
 ## Type
 
@@ -74,14 +66,14 @@ The arrangement is that of QLC+ 4.
 
 - **Tabs along the bottom**: Fixtures, Functions, Shows, Virtual Console, Simple Desk, Inputs/Outputs. Icon and word.
 - **Toolbar on top**: file, undo and redo, Monitor, Address tool and full screen on the left. Dump DMX, Live edit, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides.
-- **Second toolbar**: what the current tab can add or do. In Functions one button per type, in Virtual Console one per widget type.
+- **Second toolbar**: the buttons of QLC+ 4 for this tab, in the same order, with the same icons and names.
 - **Functions**: a tree by type, then folder. The scene editor opens below it, the other editors on the right.
 - **Virtual Console**: the grand master as a vertical fader on the left. Double-click or the context menu opens the properties of a widget in a window.
 - **Fixtures**: groups and universes in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
 - Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end.
 
-The page previews in `components/` that show a sidebar, a selection bar, or Play, Edit and Map come from an earlier version. Take their colours and states, not their arrangement.
+The previews in `components/` that show a sidebar, a selection bar, or Play, Edit and Map come from an earlier version. Take their colours and states, not their arrangement.
 
 ## Nested things
 
@@ -146,13 +138,13 @@ Opening one window per widget is slow for eight buttons. With several widgets se
 ## Motion and flashing
 
 - Motion explains a change. `fast` for hover and press, `move` for popovers and panels. Live state switches at once, without a transition.
-- The pulse fades a border between 100% and 35% and back in `pulse`, the same for all widgets, in step. It is never a hard blink.
+- The pulse fades a border between 100% and 35% and back in `pulse`. It is never a hard blink.
 - The interface never flashes more than three times a second. Lamps and swatches show a strobe as a strobe icon, not as flashing.
 - With reduced motion, the pulse stands still at 100%. The dashed border still tells the state.
 
 ## Icons
 
-Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |
@@ -193,7 +185,7 @@ These follow what audio software already taught its users.
 
 A screen passes when every answer is yes.
 
-1. Is everything amber live right now, and everything live amber (or its own user colour with the live border)?
+1. Is everything amber live right now, and everything live amber? On the console, do the borders follow QLC+ 4?
 2. Is everything blue selected, focused, the current page or a main action?
 3. Can each state be told without colour, by shape, icon or word?
 4. Are all colours, sizes, spaces and radii tokens? No literals in `crates/ui`.
@@ -201,7 +193,7 @@ A screen passes when every answer is yes.
 6. Are live controls at least 40px high, and everything else at least 24px?
 7. Does nothing move or cover a live control when a notice, panel or dialog appears?
 8. Do changing numbers use tabular figures in a fixed width?
-9. Do user colours follow the table, and stay unchanged in the file?
+9. Are the user's colours, fonts and pictures drawn as chosen, and unchanged in the file?
 10. Are empty, loading, disabled, disconnected, long-name and hundreds-of-items cases drawn?
 11. Does every control work with the keyboard, show its focus, and have an accessible name?
 12. Is there one main action at most, no card in a card, no gradient, no coloured icon tile, no decoration?
