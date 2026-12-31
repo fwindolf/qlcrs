@@ -1,7 +1,9 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::matrix::Part;
-use crate::{ChannelGroup, FixtureId, Scene, Show, Values};
+use crate::{ChannelGroup, FixtureId, Function, Scene, Show, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PaletteId(pub u32);
@@ -33,6 +35,27 @@ pub enum Look {
         /// The position in the range.
         percent: u8,
     },
+}
+
+impl Show {
+    /// The channel values that a function sends itself, without its children. The palettes of a
+    /// scene are part of them.
+    pub fn sent_values<'a>(&self, function: &'a Function) -> Vec<Cow<'a, Values>> {
+        match function.scene() {
+            Some(scene) if !scene.palettes.is_empty() => {
+                vec![Cow::Owned(over_palettes(palette_values(self, scene), scene.values.clone()))]
+            }
+            _ => function.values().into_iter().map(Cow::Borrowed).collect(),
+        }
+    }
+}
+
+/// The values of the scene itself win over those of its palettes.
+pub(crate) fn over_palettes(mut palettes: Values, values: Values) -> Values {
+    for (fixture, channels) in values {
+        palettes.entry(fixture).or_default().extend(channels);
+    }
+    palettes
 }
 
 /// The values of the palettes in a scene. The last palette wins.

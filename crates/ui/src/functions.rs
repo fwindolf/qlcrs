@@ -5,18 +5,21 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
 
 use crate::look::{Light, Look, colours_of};
-use crate::parts::{chip, count, empty, title};
+use crate::parts::{chip, count, empty, focus_ring, title};
 use crate::session::Session;
 use crate::theme::{colours, sizes};
 
 const CARD_WIDTH: f32 = 230.0;
 const GAP: f32 = 12.0;
+/// Room around the rows for the focus ring, which the list would cut off otherwise.
+const RING: f32 = 4.0;
 
 pub struct Functions {
     session: Entity<Session>,
@@ -170,21 +173,25 @@ impl Functions {
             .when(!active, |card| {
                 card.hover(|style| style.bg(theme.muted).border_color(theme.muted))
             })
-            .focus_visible(|style| style.border_color(theme.ring))
+            .focus_visible(|style| style.shadow(focus_ring(cx)))
+            .tooltip({
+                let label = SharedString::from(label.clone());
+                move |window, cx| Tooltip::new(label.clone()).build(window, cx)
+            })
             .child(
                 h_flex()
                     .size_10()
                     .flex_shrink_0()
                     .items_stretch()
                     .overflow_hidden()
-                    .rounded(sizes().swatch)
+                    .rounded(sizes().radius_sm)
                     .bg(tokens.well)
                     .text_color(tokens.ink_muted)
                     .children(
                         shown.iter().map(|&[r, g, b]| div().flex_1().bg(Rgba { r, g, b, a: 1.0 })),
                     )
                     .when(shown.is_empty(), |square| {
-                        let icon = Icon::new(icon).with_size(px(20.0));
+                        let icon = Icon::new(icon).size_5();
                         square.items_center().justify_center().child(icon)
                     }),
             )
@@ -198,29 +205,32 @@ impl Functions {
                             .gap_1()
                             .text_xs()
                             .text_color(tokens.ink_muted)
-                            .child(Icon::new(icon).xsmall())
+                            .when(!shown.is_empty(), |line| line.child(Icon::new(icon).xsmall()))
                             .child(
                                 div()
+                                    .flex_1()
                                     .truncate()
                                     .child(format!("{name}, {}", content_of(function, &self.show))),
-                            ),
+                            )
+                            .child(div().size_4().flex_shrink_0().when(active, |place| {
+                                let sign = Icon::new(IconName::Play).small();
+                                place.child(sign.text_color(tokens.live_ink))
+                            })),
                     ),
             )
-            .child(div().size_4().flex_shrink_0().when(active, |place| {
-                let sign = Icon::new(IconName::Play).small();
-                place.child(sign.text_color(tokens.live_ink))
-            }))
             .on_click(move |_, _, cx| session.update(cx, |session, cx| session.toggle(id, cx)));
         Some(card)
     }
 
     fn row(&self, row: usize, columns: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let first = row * columns;
-        h_flex().w_full().gap(px(GAP)).pb(px(GAP)).children((first..first + columns).map(|index| {
-            let card = self.listed.get(index).and_then(|&id| self.card(id, cx));
-            // An empty place keeps the cards of the last row as wide as the others.
-            div().flex_1().min_w_0().children(card)
-        }))
+        h_flex().w_full().gap(px(GAP)).p(px(RING)).pb(px(GAP - RING)).children(
+            (first..first + columns).map(|index| {
+                let card = self.listed.get(index).and_then(|&id| self.card(id, cx));
+                // An empty place keeps the cards of the last row as wide as the others.
+                div().flex_1().min_w_0().children(card)
+            }),
+        )
     }
 }
 
@@ -253,6 +263,8 @@ impl Render for Functions {
                     }),
                 )
                 .track_scroll(&self.scroll)
+                .m(px(-RING))
+                .mb_0()
                 .flex_1()
                 .min_h_0()
                 .into_any_element(),

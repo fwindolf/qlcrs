@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoScripts, Part};
-use crate::palette::palette_values;
+use crate::palette::{over_palettes, palette_values};
 use crate::runner::Runner;
 use crate::{
     Beats, Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head,
@@ -334,11 +334,7 @@ impl Plan {
 
     fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {
         let Some(palettes) = self.palettes.get(&scene) else { return values };
-        let mut all = palettes.clone();
-        for (fixture, channels) in values {
-            all.entry(fixture).or_default().extend(channels);
-        }
-        all
+        over_palettes(palettes.clone(), values)
     }
 
     /// `from` holds the values of the scene before, if a chaser goes from one to the next.

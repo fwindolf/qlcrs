@@ -145,7 +145,7 @@ A dialog for one widget at a time is what does not work well. The inspector repl
 
 ## Icons
 
-Lucide, from GPUI Kit, 16px in controls and the sidebar, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls and the sidebar, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |

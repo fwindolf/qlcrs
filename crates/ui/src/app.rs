@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -16,7 +16,7 @@ use qlcrs_core::LiveAction;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::Functions;
-use crate::parts::{empty, number};
+use crate::parts::{empty, focus_ring, number};
 use crate::session::{Session, Status};
 use crate::theme::{colours, sizes};
 use crate::{launch, theme};
@@ -145,7 +145,7 @@ impl App {
                 .id(label)
                 .role(Role::Tab)
                 .aria_label(match (page, waiting) {
-                    (Page::Devices, 1..) => format!("{label}, {waiting} need attention"),
+                    (Page::Devices, 1..) => format!("{label}, needs attention: {waiting}"),
                     _ => label.into(),
                 })
                 .aria_selected(on)
@@ -161,8 +161,8 @@ impl App {
                 .text_color(if on { colours.edit_ink } else { colours.ink_muted })
                 .when(on, |entry| entry.bg(colours.edit_soft))
                 .when(!on, |entry| entry.hover(|style| style.bg(theme.muted)))
-                .focus_visible(|style| style.bg(theme.muted))
-                .child(Icon::new(icon).with_size(px(20.0)))
+                .focus_visible(|style| style.shadow(focus_ring(cx)))
+                .child(Icon::new(icon).size_5())
                 .child(label)
                 .when(page == Page::Devices && waiting > 0, |entry| {
                     let sign = Icon::new(IconName::TriangleAlert).xsmall();
@@ -196,6 +196,7 @@ impl App {
 
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let colours = colours(cx);
         let session = self.session.read(cx);
         let now = session.now();
         let connected = session.status == Status::Connected;
@@ -250,17 +251,38 @@ impl App {
                     .child("Grand master")
                     .child(
                         div()
+                            .id("grand-master")
+                            .test_support()
                             .w(px(150.0))
-                            .child(Slider::new(&self.grand_master).disabled(!connected)),
+                            .relative()
+                            .child(Slider::new(&self.grand_master).disabled(!connected))
+                            .children(beside_the_thumb(master / 100.0)),
                     )
-                    .child(number(format!("{master:.0}%")).w(px(44.0)).text_right()),
+                    .child(
+                        number(format!("{master:.0}%"))
+                            .w_10()
+                            .text_right()
+                            .when(master < 100.0, |text| {
+                                text.font_semibold().text_color(colours.ink)
+                            }),
+                    ),
             )
             .child(
                 Button::new("blackout")
                     .h(sizes().control_lg)
+                    // As wide as the longer label, so that the grand master stays where it is.
+                    .w_40()
                     .label(if blackout { "Blackout is on" } else { "Blackout" })
                     .icon(IconName::EyeOff)
-                    .when(blackout, |button| button.danger())
+                    .when(blackout, |button| {
+                        // The kit's own danger look is a pale tint, too weak for this.
+                        let look = ButtonCustomVariant::new(cx)
+                            .color(colours.danger.into())
+                            .foreground(colours.on_danger.into())
+                            .hover(colours.danger_ink.into())
+                            .active(colours.danger_ink.into());
+                        button.custom(look).bg(colours.danger)
+                    })
                     .aria_selected(blackout)
                     .disabled(!connected)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -270,7 +292,7 @@ impl App {
             .child(
                 Button::new("stop-all")
                     .h(sizes().control_lg)
-                    .min_w_32()
+                    .w(rems(9.0))
                     .label(match running {
                         0 => "Stop all".into(),
                         _ => format!("Stop all ({running})"),
@@ -425,6 +447,25 @@ impl Render for App {
                 ),
             )
     }
+}
+
+/// Covers the track of a slider on both sides of its thumb, because a slip that only touches the
+/// track must not change the light.
+fn beside_the_thumb(position: f32) -> [Stateful<Div>; 2] {
+    let cover = |id: &'static str| {
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    };
+    // The thumb is 1 rem wide.
+    [
+        cover("below-the-thumb").left_0().right(relative(1.0 - position)).mr(rems(0.5)),
+        cover("above-the-thumb").right_0().left(relative(position)).ml(rems(0.5)),
+    ]
 }
 
 /// Closing the window ends the engine too, but never a running show without a question.

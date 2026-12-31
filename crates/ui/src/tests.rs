@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, point, px, size};
 use qlcrs_core::{FunctionId, Show};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
@@ -92,6 +92,39 @@ fn stop_all_and_blackout_reach_the_engine(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.now().live.blackout);
     screen.click("stop-all", cx);
     screen.wait(cx, |session| session.now().live.active.is_empty());
+}
+
+#[gpui_kit::test]
+fn only_the_thumb_moves_the_grand_master(cx: &mut TestAppContext) {
+    let (screen, _) = open("master", cx);
+    // From one place on the track to another, as parts of its length.
+    let drag = |from: f32, to: f32, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let track = window.find("grand-master").bounds();
+            let at = |part| point(track.left() + track.size.width * part, track.center().y);
+            window.drag(at(from), at(to), cx);
+        })
+        .unwrap();
+    };
+    let master = |cx: &mut TestAppContext| {
+        screen.session.read_with(cx, |session, _| session.now().live.grand_master)
+    };
+    // Blackout comes back from the engine after whatever the drag before it has sent.
+    let settle = |on: bool, cx: &mut TestAppContext| {
+        screen.click("blackout", cx);
+        screen.wait(cx, |session| session.now().live.blackout == on);
+    };
+    drag(0.5, 0.2, cx);
+    settle(true, cx);
+    assert_eq!(master(cx), 255);
+    drag(1.0, 0.5, cx);
+    screen.wait(cx, |session| (120..=136).contains(&session.now().live.grand_master));
+    let half = master(cx);
+    drag(0.2, 0.1, cx);
+    drag(0.8, 0.9, cx);
+    settle(false, cx);
+    assert_eq!(master(cx), half);
 }
 
 #[gpui_kit::test]

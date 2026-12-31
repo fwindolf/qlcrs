@@ -9,10 +9,10 @@ use qlcrs_core::{Fixture, Show};
 use crate::look::{Light, Look};
 use crate::parts::{count, empty, number, panel, title};
 use crate::session::Session;
-use crate::theme::{Colours, colours, sizes};
+use crate::theme::{Colours, colours, sizes, tabular};
 
 /// A bar with many heads shows the first ones only.
-const LIGHTS: usize = 24;
+const LIGHTS: usize = 18;
 
 pub struct Fixtures {
     session: Entity<Session>,
@@ -71,6 +71,7 @@ impl Fixtures {
             _ => format!("{}.{first:03} to {:03}", fixture.universe + 1, first + channels - 1),
         };
         let lights = look.lights(&self.session.read(cx).mirror.frames);
+        let more = lights.len().saturating_sub(LIGHTS);
         let small = |text: String| {
             div().truncate().text_xs().text_color(theme.muted_foreground).child(text)
         };
@@ -90,9 +91,14 @@ impl Fixtures {
                     .child(small(format!("{model}, {}", fixture.mode))),
             )
             .child(
-                h_flex().w(px(200.0)).flex_wrap().gap_1().children(
-                    lights.into_iter().take(LIGHTS).map(|light| lamp(light, colours(cx))),
-                ),
+                h_flex()
+                    .w(px(200.0))
+                    .flex_wrap()
+                    .gap_1()
+                    .children(lights.into_iter().take(LIGHTS).map(|light| lamp(light, colours(cx))))
+                    .children(
+                        (more > 0).then(|| small(format!("+{more}")).font_features(tabular())),
+                    ),
             )
             .child(
                 v_flex()

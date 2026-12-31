@@ -2,9 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Connection, ConnectionState, Request, Snapshot};
 use qlcrs_core::Patch;
@@ -43,6 +41,13 @@ fn patch_of(now: &Snapshot, connection: Connection) -> Option<&Patch> {
     }
 }
 
+/// The adapter of the connection, if QLCrs has no program for it.
+fn unsupported(now: &Snapshot, connection: Connection) -> Option<&str> {
+    let adapter = &patch_of(now, connection)?.adapter;
+    let state = now.devices.adapters.get(adapter)?;
+    (*state == AdapterState::Unsupported).then_some(adapter)
+}
+
 fn describe(now: &Snapshot, connection: Connection) -> (String, String) {
     let (universe, what) = match connection {
         Connection::Output(universe, _) => (universe, "Output"),
@@ -77,7 +82,7 @@ impl Render for Devices {
         let question = (IconName::TriangleAlert, colours.ink);
         let missing = (IconName::Unplug, colours.danger_ink);
         let failed = (IconName::TriangleAlert, colours.danger_ink);
-        let row = |name: String, text: String, state: String, look: (IconName, Rgba)| {
+        let row = |name: String, text: Option<String>, state: String, look: (IconName, Rgba)| {
             let (icon, colour) = look;
             h_flex()
                 .min_h(sizes().row_lg)
@@ -91,13 +96,13 @@ impl Render for Devices {
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().font_medium().child(name))
-                        .child(
+                        .children(text.map(|text| {
                             div()
                                 .truncate()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(text),
-                        ),
+                                .child(text)
+                        })),
                 )
                 .child(
                     h_flex()
@@ -116,25 +121,26 @@ impl Render for Devices {
                 AdapterState::Restarting { reason } => (format!("Restarts: {reason}"), failed),
                 AdapterState::Unsupported => ("Not supported by QLCrs yet".into(), question),
             };
-            let restart = {
+            let restart = (*state != AdapterState::Unsupported).then(|| {
                 let (session, name) = (self.session.clone(), name.clone());
                 Button::new(SharedString::from(format!("restart-{name}")))
                     .label("Restart")
                     .icon(IconName::RotateCw)
                     .small()
                     .ghost()
-                    .tooltip("Lights keep their last values")
-                    .disabled(*state == AdapterState::Unsupported)
+                    .tooltip("The rest of the show goes on, and lights keep their last values")
                     .on_click(move |_, _, cx| {
                         let request = Request::RestartAdapter(name.clone());
                         session.update(cx, |session, cx| session.ask(request, cx));
                     })
-            };
-            row(name.clone(), "Can restart alone while the show goes on".into(), text, look)
-                .child(restart)
+            });
+            row(name.clone(), None, text, look).children(restart)
         });
         let connections = now.devices.connections.iter().map(|(connection, state)| {
             let (text, look) = match state {
+                _ if let Some(adapter) = unsupported(now, *connection) => {
+                    (format!("Not used, because QLCrs cannot use {adapter} yet"), question)
+                }
                 ConnectionState::Connected => ("Connected".into(), good),
                 ConnectionState::Missing => {
                     ("Not plugged in. It connects as soon as it is.".into(), missing)
@@ -145,7 +151,7 @@ impl Render for Devices {
                 ConnectionState::Failed(reason) => (reason.clone(), failed),
             };
             let (name, device) = describe(now, *connection);
-            row(name, device, text, look)
+            row(name, Some(device), text, look)
         });
         content
             .child(

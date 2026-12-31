@@ -140,3 +140,19 @@ fn an_edited_palette_changes_a_running_scene() {
     let error = history.apply("test", "", vec![Command::RemovePalette(PALETTE)]).unwrap_err();
     assert_eq!(error, CommandError::PaletteInUse(PALETTE));
 }
+
+#[test]
+fn what_a_scene_sends_includes_its_palettes() {
+    let colour = Look::Colour { rgb: 0xff8000, white_amber_uv: None };
+    let scene = Scene {
+        values: Values::from([(LAMP, [(2, 7)].into())]),
+        palettes: vec![PALETTE],
+        palette_fixtures: vec![LAMP],
+        ..Scene::default()
+    };
+    let history = stage(&[colour], scene);
+    let show = history.show();
+    let sent = show.sent_values(&show.functions[&SCENE]);
+    let expected = Values::from([(LAMP, [(1, 255), (2, 7), (3, 0)].into())]);
+    assert_eq!(sent.iter().map(AsRef::as_ref).collect::<Vec<&Values>>(), [&expected]);
+}

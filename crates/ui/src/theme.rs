@@ -48,6 +48,8 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     live_soft = "live-soft",
     edit_ink = "edit-ink",
     edit_soft = "edit-soft",
+    danger = "danger",
+    on_danger = "on-danger",
     danger_ink = "danger-ink",
     danger_soft = "danger-soft",
     ok_ink = "ok-ink",
@@ -58,7 +60,7 @@ tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
     control_lg = "control-lg",
     row_lg = "row-lg",
     bar = "bar",
-    swatch = "radius-sm",
+    radius_sm = "radius-sm",
 });
 
 struct Tokens {
@@ -226,7 +228,8 @@ pub fn tabular() -> FontFeatures {
 mod tests {
     use std::sync::LazyLock;
 
-    use gpui_kit::Rgba;
+    use gpui_kit::component::ActiveTheme as _;
+    use gpui_kit::{Rgba, TestAppContext};
     use serde_json::{Map, Value};
 
     use super::{ALL, DARK, LIGHT, SIZES, config, text};
@@ -245,7 +248,7 @@ mod tests {
             ("ink", &PLAIN, 7.0),
             ("ink", &["hover", "well", "live-soft", "edit-soft", "danger-soft"], 7.0),
             ("ink-muted", &PLAIN, 4.5),
-            ("ink-muted", &["hover", "live-soft", "edit-soft"], 4.5),
+            ("ink-muted", &["hover", "well", "live-soft", "edit-soft"], 4.5),
             ("live-ink", &PLAIN, 4.5),
             ("live-ink", &["live-soft"], 4.5),
             ("edit-ink", &PLAIN, 4.5),
@@ -276,5 +279,18 @@ mod tests {
         LazyLock::force(&DARK);
         LazyLock::force(&LIGHT);
         LazyLock::force(&SIZES);
+    }
+
+    #[gpui_kit::test]
+    fn the_colours_follow_the_theme(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            for _ in 0..2 {
+                super::toggle(cx);
+                // Hues lose a little on their way through the kit.
+                let (ours, kits) = (super::colours(cx).ink, Rgba::from(cx.theme().foreground));
+                assert!((ours.r - kits.r).abs() < 0.01, "{ours:?} is not {kits:?}");
+            }
+        });
     }
 }

@@ -1,8 +1,8 @@
-//! How a fixture looks with the DMX values that are sent now.
+//! How a fixture looks with the DMX values that are sent now, and which colours a function sends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use qlcrs_core::{Fixture, FixtureId, FunctionId, FunctionKind, Show, Values};
+use qlcrs_core::{Fixture, FixtureId, FunctionId, FunctionKind, Show};
 
 /// The channels of a head that make its light, as positions in the fixture.
 #[derive(Clone, Copy, Debug, Default)]
@@ -55,12 +55,19 @@ impl Look {
         }
     }
 
-    /// The colours that these values make at full brightness. Lights without colours have none.
+    /// The colours that these values make at full brightness, one for each head that they colour.
     pub fn colours(&self, values: &BTreeMap<u16, u8>) -> Vec<Light> {
         let value =
             |channel: Option<u16>| values.get(&channel?).map(|&value| f32::from(value) / 255.0);
-        let coloured = self.heads.iter().filter(|head| head.has_colour());
-        coloured.map(|head| HeadLight { dimmers: [None; 2], ..*head }.light(value)).collect()
+        let coloured = |head: &&HeadLight| {
+            let any = head.colour_channels().any(|channel| value(channel).is_some_and(|v| v > 0.0));
+            // Nothing taken away is white, unless the values turn the head off.
+            let white = head.takes.iter().any(|&channel| value(channel).is_some())
+                && !head.dimmers.iter().any(|&dimmer| value(dimmer) == Some(0.0));
+            any || white
+        };
+        let full = |head: &HeadLight| HeadLight { dimmers: [None; 2], ..*head }.light(value);
+        self.heads.iter().filter(coloured).map(full).collect()
     }
 
     /// One light for each head. Fog machines have none.
@@ -74,56 +81,44 @@ impl Look {
     }
 }
 
+const SHOWN: usize = 4;
+
 /// The first few different colours that a function sends, in its order.
 pub fn colours_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -> Vec<Light> {
-    let mut found = Vec::new();
-    collect(show, looks, id, 0, &mut found);
-    found
-}
-
-const SHOWN: usize = 4;
-/// Broken projects can have functions that contain themselves.
-const DEEPEST: usize = 4;
-
-fn collect(
-    show: &Show,
-    looks: &BTreeMap<FixtureId, Look>,
-    id: FunctionId,
-    depth: usize,
-    found: &mut Vec<Light>,
-) {
-    let Some(function) = show.functions.get(&id).filter(|_| depth < DEEPEST) else { return };
-    let add = |values: &Values, found: &mut Vec<Light>| {
-        for (fixture, values) in values {
-            for light in looks.get(fixture).map_or(Vec::new(), |look| look.colours(values)) {
+    let mut found: Vec<Light> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut waiting = vec![id];
+    while let Some(id) = waiting.pop() {
+        let Some(function) = show.functions.get(&id).filter(|_| seen.insert(id)) else { continue };
+        for values in show.sent_values(function) {
+            let look = |(id, values)| looks.get(id).map(|look: &Look| look.colours(values));
+            for light in values.iter().filter_map(look).flatten() {
                 let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
                 let dark = light.iter().all(|&part| part < 0.05);
-                if found.len() < SHOWN && !dark && !found.iter().any(same) {
+                if !dark && !found.iter().any(same) {
                     found.push(light);
+                }
+                if found.len() == SHOWN {
+                    return found;
                 }
             }
         }
-    };
-    match &function.kind {
-        FunctionKind::Scene(scene) => add(&scene.values, found),
-        FunctionKind::Sequence(sequence) => {
-            sequence.steps.iter().for_each(|step| add(&step.values, found));
+        // The steps of a sequence hold its values, not the scene that it belongs to.
+        if !matches!(function.kind, FunctionKind::Sequence(_)) {
+            waiting.extend(function.children().into_iter().rev());
         }
-        FunctionKind::Collection(members) => {
-            members.iter().for_each(|&member| collect(show, looks, member, depth + 1, found));
-        }
-        FunctionKind::Chaser(chaser) => {
-            let steps = chaser.steps.iter().map(|step| step.function);
-            steps.for_each(|step| collect(show, looks, step, depth + 1, found));
-        }
-        FunctionKind::Efx(_) | FunctionKind::Matrix(_) => {}
     }
+    found
 }
 
 impl HeadLight {
     fn has_colour(&self) -> bool {
+        self.colour_channels().any(|channel| channel.is_some())
+    }
+
+    fn colour_channels(&self) -> impl Iterator<Item = Option<u16>> {
         let mixed = [self.white, self.amber, self.uv];
-        self.adds.iter().chain(&self.takes).chain(&mixed).any(Option::is_some)
+        self.adds.into_iter().chain(self.takes).chain(mixed)
     }
 
     fn is_light(&self) -> bool {
@@ -149,6 +144,8 @@ impl HeadLight {
 
 #[cfg(test)]
 mod tests {
+    use qlcrs_core::{Function, Scene, Sequence, SequenceStep, Values};
+
     use super::*;
 
     fn head(light: HeadLight, frame: &[u8]) -> Light {
@@ -197,5 +194,86 @@ mod tests {
         let light =
             HeadLight { adds: [Some(0), Some(1), Some(2)], white: Some(3), ..Default::default() };
         assert_eq!(head(light, &[255, 0, 0, 255]), [1.0; 3]);
+    }
+
+    /// A fixture with red, green and blue on its first channels.
+    fn rgb() -> Look {
+        let light = HeadLight { adds: [Some(0), Some(1), Some(2)], ..Default::default() };
+        Look { universe: 0, address: 0, heads: vec![light] }
+    }
+
+    fn function(kind: FunctionKind) -> Function {
+        Function {
+            name: String::new(),
+            speed: Default::default(),
+            tempo: Default::default(),
+            blend: Default::default(),
+            kind,
+        }
+    }
+
+    fn values(rgb: [u8; 3]) -> Values {
+        Values::from([(FixtureId(1), (0..).zip(rgb).collect())])
+    }
+
+    fn scene(rgb: [u8; 3]) -> Function {
+        function(FunctionKind::Scene(Scene { values: values(rgb), ..Default::default() }))
+    }
+
+    fn colours(functions: impl IntoIterator<Item = Function>) -> Vec<Light> {
+        let functions = (0..).map(FunctionId).zip(functions).collect();
+        let show = Show { functions, ..Default::default() };
+        colours_of(&show, &BTreeMap::from([(FixtureId(1), rgb())]), FunctionId(0))
+    }
+
+    const RED: Light = [1.0, 0.0, 0.0];
+    const GREEN: Light = [0.0, 1.0, 0.0];
+
+    #[test]
+    fn a_collection_shows_what_its_members_send() {
+        let collection = |members: &[u32]| {
+            function(FunctionKind::Collection(members.iter().copied().map(FunctionId).collect()))
+        };
+        // Black is no colour, and a colour counts once.
+        let nested = [
+            collection(&[1, 5]),
+            collection(&[2]),
+            collection(&[3]),
+            collection(&[4, 5, 6, 4]),
+            scene([255, 0, 0]),
+            scene([0, 0, 0]),
+            scene([0, 255, 0]),
+        ];
+        assert_eq!(colours(nested), [RED, GREEN]);
+        assert_eq!(colours([collection(&[0, 1]), scene([255, 0, 0])]), [RED]);
+    }
+
+    #[test]
+    fn the_first_four_colours_are_enough() {
+        let step = |rgb| SequenceStep { values: values(rgb), ..Default::default() };
+        let all = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255]];
+        let sequence = FunctionKind::Sequence(Sequence {
+            scene: FunctionId(1),
+            steps: all.map(step).into(),
+            timing: Default::default(),
+        });
+        let shown = colours([function(sequence), scene([255, 255, 255])]);
+        assert_eq!(shown, [RED, GREEN, [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_scene_that_mixes_no_colour_has_none() {
+        let light = HeadLight {
+            dimmers: [Some(0), None],
+            takes: [Some(1), Some(2), Some(3)],
+            ..Default::default()
+        };
+        let look = Look { universe: 0, address: 0, heads: vec![light] };
+        assert_eq!(look.colours(&BTreeMap::from([(7, 100)])), [] as [Light; 0]);
+        let off = [(0, 0), (1, 0), (2, 0), (3, 0)];
+        assert_eq!(look.colours(&BTreeMap::from(off)), [] as [Light; 0]);
+        let white = [(0, 255), (1, 0), (2, 0), (3, 0)];
+        assert_eq!(look.colours(&BTreeMap::from(white)), [[1.0; 3]]);
+        assert_eq!(look.colours(&BTreeMap::from([(1, 255)])), [[0.0, 1.0, 1.0]]);
     }
 }

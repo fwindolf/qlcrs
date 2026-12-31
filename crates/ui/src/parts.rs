@@ -9,6 +9,18 @@ pub fn title(text: &'static str) -> Div {
     div().text_xl().font_semibold().child(text)
 }
 
+/// The ring around what the keyboard is on. It lies outside, so that it hides no other state.
+pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
+    let ring = |color: Hsla, width| BoxShadow {
+        color,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(width),
+        inset: false,
+    };
+    vec![ring(cx.theme().ring, 4.0), ring(cx.theme().background, 2.0)]
+}
+
 /// A number that changes or stands in a column.
 pub fn number(text: impl Into<SharedString>) -> Div {
     div().font_features(tabular()).child(text.into())
@@ -44,7 +56,7 @@ pub fn chip(
         .text_color(if on { colours.edit_ink } else { colours.ink_muted })
         .text_sm()
         .font_medium()
-        .focus_visible(|style| style.border_color(theme.ring))
+        .focus_visible(|style| style.shadow(focus_ring(cx)))
         .child(label)
         .child(self::number(number.to_string()).text_xs())
 }
