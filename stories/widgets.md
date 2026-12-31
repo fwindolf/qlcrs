@@ -18,6 +18,8 @@ In QLC+ 4: `ui/src/virtualconsole/vc*.cpp` and `vc*properties.ui`. In QLC+ 5: `q
 | button-icon | 4 | chooses a picture as icon | it is shown instead of the name |
 | button-attributes | 4 | right-clicks a button during the show and changes the level of its function | the function follows |
 | button-no-function | 4 5 | presses a button without a function | nothing happens |
+| button-label-from-function | 4 5 | attaches a function to a button that still has its first label | the name of the function becomes the label |
+| button-label-choice | own | ticks whether the label comes from the function while attaching one | with the tick it does, also if the button had a label of its own; without it the label stays |
 
 ## Frame and solo frame
 
