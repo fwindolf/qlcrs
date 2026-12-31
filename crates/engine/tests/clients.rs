@@ -30,7 +30,11 @@ struct Peer {
 
 impl Peer {
     fn join(socket: &str, name: &str) -> Self {
-        let (client, snapshot, messages) = Client::connect(socket, name).unwrap();
+        Self::join_with(socket, name, Right::ALL.into())
+    }
+
+    fn join_with(socket: &str, name: &str, rights: Rights) -> Self {
+        let (client, snapshot, messages) = Client::connect(socket, name, rights).unwrap();
         Self { client, messages, mirror: Mirror::new(snapshot) }
     }
 
@@ -130,7 +134,7 @@ impl Program {
 
     fn join(&self) -> Peer {
         let until = Instant::now() + Duration::from_secs(20);
-        while Client::connect(&self.socket, "Test").is_err() {
+        while Client::connect(&self.socket, "Test", Right::ALL.into()).is_err() {
             assert!(Instant::now() < until, "the engine does not start");
             thread::sleep(Duration::from_millis(20));
         }
@@ -477,6 +481,125 @@ fn new_ids_are_only_given_once() {
 }
 
 #[test]
+fn a_client_does_only_what_it_may() {
+    let (socket, _) = start("rights");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    const LONG: FunctionId = FunctionId(901);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    let timeline = Function { kind: FunctionKind::Timeline(Timeline::default()), ..scene.clone() };
+    anna.edit(vec![Command::PutFunction(LONG, timeline.clone())]).unwrap();
+    let show = anna.mirror.now.show.clone();
+    let (&widget, face) = show.console.iter().next().unwrap();
+    let (&fixture, lamp) = show.fixtures.iter().next().unwrap();
+    let new = FunctionId(900);
+    let number = anna.mirror.now.number;
+    let edit = |commands| {
+        Request::Apply(Proposal { label: "Edit".into(), commands, blind: false, number })
+    };
+    let check = Proposal { label: "Edit".into(), commands: vec![], blind: false, number };
+    let cases = [
+        (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
+        (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
+        (Right::EditFunctions, Request::SoundInfo("/none.wav".into())),
+        (Right::EditShows, edit(vec![Command::PutFunction(new, timeline.clone())])),
+        // Neither right is enough to turn one into the other.
+        (Right::EditShows, edit(vec![Command::PutFunction(SCENE, timeline)])),
+        (Right::EditFunctions, edit(vec![Command::PutFunction(LONG, scene.clone())])),
+        (Right::EditShows, edit(vec![Command::RemoveFunction(LONG)])),
+        (Right::EditConsole, edit(vec![Command::PutWidget(widget, face.clone())])),
+        (Right::EditDevices, edit(vec![Command::PutUniverse(0, Universe::default())])),
+        (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
+        (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
+        (Right::SetChannels, Request::Preview(Some(Values::default()))),
+        (Right::Administer, Request::New),
+        (Right::Administer, Request::Open(show_file())),
+        (Right::Administer, Request::OpenAgain(show_file())),
+        (Right::Administer, Request::Save("/none/show.qxw".into())),
+        (Right::Administer, Request::RestartAdapter("Pads".into())),
+        (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
+        (Right::Administer, Request::Shutdown),
+    ];
+    for (right, request) in cases {
+        let mut others = Rights::from(Right::ALL);
+        others.remove(&right);
+        let mut guest = Peer::join_with(&socket, "Guest", others);
+        let error = guest.ask(request.clone()).unwrap_err();
+        assert_eq!(error, format!("This client may not {right}."), "{request:?}");
+    }
+    anna.ask(Request::Revisions).unwrap();
+    assert_eq!(anna.mirror.now.show, show);
+    let mut reader = Peer::join_with(&socket, "Reader", Rights::new());
+    for request in [Request::Revisions, Request::WatchFrames(true), Request::Preview(None)] {
+        reader.ask(request).unwrap();
+    }
+    for request in [Request::Check(check), Request::NewIds { kind: IdKind::Widget, count: 1 }] {
+        assert!(reader.ask(request.clone()).is_err());
+        for right in [Right::Propose, Right::EditConsole] {
+            Peer::join_with(&socket, "Agent", [right].into()).ask(request.clone()).unwrap();
+        }
+    }
+
+    // Undo is an edit, too.
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let id = match anna.ask(Request::Revisions) {
+        Ok(Answer::Revisions(edits)) => edits.last().unwrap().id,
+        other => panic!("{other:?}"),
+    };
+    let edit = RevisionRef { id, number: anna.mirror.now.number };
+    let refused = Err("This client may not change functions.".to_owned());
+    assert_eq!(reader.ask(Request::Undo), refused);
+    assert_eq!(reader.ask(Request::UndoEdit(edit)), refused);
+    anna.ask(Request::Undo).unwrap();
+    assert_eq!(reader.ask(Request::Redo), refused);
+
+    // Whoever may make an edit may undo it, although it changes a scene as well.
+    let mut patcher = Peer::join_with(&socket, "Patcher", [Right::EditFixtures].into());
+    let before = patcher.mirror.now.show.clone();
+    patcher.edit(vec![Command::RemoveFixture(fixture)]).unwrap();
+    assert_ne!(patcher.mirror.now.show.functions[&SCENE], before.functions[&SCENE]);
+    patcher.ask(Request::Undo).unwrap();
+    assert_eq!(patcher.mirror.now.show, before);
+}
+
+#[test]
+fn rights_can_be_given_and_taken() {
+    let (socket, _) = start("given");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let mut guest = Peer::join_with(&socket, "Guest", Rights::new());
+    let id = guest.client.id();
+    let set = |peer: &mut Peer, rights: Rights| {
+        peer.ask(Request::SetRights { client: id, rights: rights.clone() }).unwrap();
+        assert_eq!(peer.mirror.clients[&id], ClientInfo { name: "Guest".into(), rights });
+    };
+    assert!(guest.ask(Request::Act(LiveAction::Start(SCENE))).is_err());
+    set(&mut anna, [Right::Operate, Right::SetChannels].into());
+    guest.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
+    assert!(guest.mirror.clients[&id].rights.contains(&Right::Operate));
+
+    // What it shows on stage ends with the right to do so.
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    let mut values = anna.mirror.now.show.functions[&SCENE].scene().unwrap().values.clone();
+    values.values_mut().flat_map(|channels| channels.values_mut()).for_each(|value| *value = 201);
+    guest.ask(Request::Preview(Some(values))).unwrap();
+    let count =
+        |mirror: &Mirror| mirror.frames.iter().flatten().filter(|value| **value == 201).count();
+    let all = anna.wait(|_, mirror| Some(count(mirror)).filter(|count| *count > 0));
+    set(&mut anna, Rights::new());
+    // What is no light, such as a position, stays as it was.
+    if count(&anna.mirror) == all {
+        anna.wait(|_, mirror| (count(mirror) < all).then_some(()));
+    }
+    assert!(guest.ask(Request::Preview(Some(Values::default()))).is_err());
+
+    drop(guest);
+    anna.wait(|_, mirror| (!mirror.clients.contains_key(&id)).then_some(()));
+    let error = anna.ask(Request::SetRights { client: id, rights: Rights::new() }).unwrap_err();
+    assert_eq!(error, "This client is gone.");
+}
+
+#[test]
 fn nothing_that_plays_is_removed_in_operate_mode() {
     let (socket, _) = start("operate");
     let mut anna = Peer::join(&socket, "Anna");
@@ -630,6 +753,7 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
     button.action =
         ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
+    button.trigger.key = Some("F".into());
     let commands = vec![Command::PutWidget(id, stop)];
     anna.edit(commands).unwrap();
 
@@ -638,11 +762,44 @@ fn a_flash_ends_with_the_client_that_holds_it() {
             (mirror.now.desk.get(&id) == Some(&WidgetState::Button(button))).then_some(())
         }
     };
-    let mut ben = Peer::join(&socket, "Ben");
-    ben.ask(Request::Operate(DeskAction::Press(id))).unwrap();
-    anna.wait(shows(ButtonState::On));
-    drop(ben);
-    anna.wait(shows(ButtonState::Off));
+    let key = DeskAction::Key { key: "F".into(), down: true };
+    for hold in [DeskAction::Press(id), key] {
+        let mut ben = Peer::join(&socket, "Ben");
+        ben.ask(Request::Operate(hold.clone())).unwrap();
+        anna.wait(shows(ButtonState::On));
+        let rights = Rights::new();
+        anna.client.ask(Request::SetRights { client: ben.client.id(), rights }).unwrap();
+        anna.wait(shows(ButtonState::Off));
+
+        let mut ben = Peer::join(&socket, "Ben");
+        ben.ask(Request::Operate(hold)).unwrap();
+        anna.wait(shows(ButtonState::On));
+        drop(ben);
+        anna.wait(shows(ButtonState::Off));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_is_not_opened_after_the_right_was_taken() {
+    let (socket, _) = start("late");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut guest = Peer::join(&socket, "Guest");
+    // Reading it waits until somebody writes.
+    let pipe = std::env::temp_dir().join(format!("{socket}.qxw"));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let asked = guest.client.ask(Request::Open(pipe.clone())).unwrap();
+    // It can only be opened for writing once somebody reads.
+    let mut writer = std::fs::File::options().write(true).open(&pipe).unwrap();
+    anna.ask(Request::SetRights { client: guest.client.id(), rights: Rights::new() }).unwrap();
+    std::io::copy(&mut std::fs::File::open(show_file()).unwrap(), &mut writer).unwrap();
+    drop(writer);
+    let result = guest.wait(|message, _| match message {
+        FromEngine::Answer { id, result } if *id == asked => Some(result.clone()),
+        _ => None,
+    });
+    assert_eq!(result, Err("This client may not manage projects and the engine.".into()));
+    std::fs::remove_file(pipe).unwrap();
 }
 
 #[test]
@@ -758,7 +915,7 @@ mod raw {
     }
 
     pub fn connect(socket: &str) -> (Raw, String) {
-        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck"}}}}"#))
+        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck","rights":[]}}}}"#))
     }
 
     impl Raw {

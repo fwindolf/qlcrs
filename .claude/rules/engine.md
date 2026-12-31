@@ -21,5 +21,5 @@ The engine owns the show and the output. The light goes on whatever a client, a 
 - Playback is deterministic: the same show, actions and ticks give the same frames. Nothing on that path depends on
   the order of a hash map, on wall time or on an unseeded random number.
 - An error in one function or script ends or skips that function. The others play on.
-- What one client may do, every client may do. The desktop window gets no way in of its own, and limits are
+- What a client may do depends on its rights alone, and every request needs one unless it only reads. The desktop window gets no way in of its own, and limits are
   enforced in the engine, not by hiding a button.

@@ -9,12 +9,15 @@ use std::time::{Duration, Instant};
 
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
-use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
+use qlcrs_api::{
+    Answer, ClientInfo, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION, socket_name,
+};
 use qlcrs_core::{DeskAction, Show, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
+use serde::Deserialize;
 
 use crate::project::open_project;
-use crate::{Engine, Saved, Unsaved};
+use crate::{Engine, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -32,7 +35,7 @@ type ClientId = u64;
 enum Incoming {
     Joined {
         client: ClientId,
-        name: String,
+        info: ClientInfo,
         outbox: Arc<Outbox>,
     },
     Left(ClientId),
@@ -125,6 +128,17 @@ fn accept(
     }
 }
 
+/// What the greetings of all versions have in common.
+#[derive(Deserialize)]
+enum AnyHello {
+    Hello { version: u32 },
+}
+
+fn refuse(stream: &Stream, version: u32) -> io::Result<()> {
+    let reason = format!("the engine needs version {VERSION}, but the client has {version}");
+    write_message(&mut &*stream, &FromEngine::Refused(reason))
+}
+
 fn listen_to(
     client: ClientId,
     stream: &Arc<Stream>,
@@ -134,15 +148,17 @@ fn listen_to(
 ) -> io::Result<()> {
     let mut lines = BufReader::new(&**stream).lines();
     let Some(first) = lines.next() else { return Ok(()) };
-    let name = match serde_json::from_str(&first?) {
-        Ok(ToEngine::Hello { version: VERSION, name }) => name,
-        Ok(ToEngine::Hello { version, .. }) => {
-            let reason =
-                format!("the engine needs version {VERSION}, but the client has {version}");
-            return write_message(&mut &**stream, &FromEngine::Refused(reason));
-        }
-        // Not a client of ours.
-        _ => return Ok(()),
+    let first = first?;
+    let info = match serde_json::from_str(&first) {
+        Ok(ToEngine::Hello { version: VERSION, name, rights }) => ClientInfo { name, rights },
+        // Another version may greet in another way.
+        _ => match serde_json::from_str(&first) {
+            Ok(AnyHello::Hello { version }) if version != VERSION => {
+                return refuse(stream, version);
+            }
+            // Not a client of ours.
+            _ => return Ok(()),
+        },
     };
 
     let outbox = Arc::<Outbox>::default();
@@ -152,9 +168,18 @@ fn listen_to(
         sending.close();
     });
     let send = |message| sender.send(message).map_err(|_| io::ErrorKind::BrokenPipe);
-    send(Incoming::Joined { client, name, outbox: outbox.clone() })?;
+    outbox.lock().may_open = info.rights.contains(&Right::Administer);
+    send(Incoming::Joined { client, info, outbox: outbox.clone() })?;
     // The show goes on while the files are read.
-    let open = |id, path: PathBuf, is_again| match open_project(&path, library) {
+    let read = |path: &Path| {
+        // The engine must not wait for this lock while a file is read.
+        let may_open = outbox.lock().may_open;
+        if !may_open {
+            rights::allow(&Rights::new(), Right::Administer)?;
+        }
+        open_project(path, library)
+    };
+    let open = |id, path: PathBuf, is_again| match read(&path) {
         Ok(import) => {
             let unsaved = state.map(|state| Unsaved::read(state, Some(&path))).unwrap_or_default();
             let (import, unsaved) = (Box::new(import), Box::new(unsaved));
@@ -198,6 +223,8 @@ struct OutboxState {
     /// The latest ones that were waiting. The same again would only make the client draw again.
     latest_frames: Option<Vec<Vec<u8>>>,
     closed: bool,
+    /// Projects are read before the engine sees the request.
+    may_open: bool,
 }
 
 impl Outbox {
@@ -277,11 +304,35 @@ fn write_message(output: &mut impl Write, message: &FromEngine) -> io::Result<()
 }
 
 struct Client {
-    name: String,
+    info: ClientInfo,
     outbox: Arc<Outbox>,
     watches_frames: bool,
     /// The widgets that it holds down.
     holds: BTreeSet<WidgetId>,
+    keys: BTreeSet<String>,
+}
+
+impl Client {
+    fn operate(&mut self, engine: &mut Engine, action: DeskAction) {
+        match &action {
+            DeskAction::Press(id) => drop(self.holds.insert(*id)),
+            DeskAction::Release(id) => drop(self.holds.remove(id)),
+            DeskAction::Key { key, down: true } => drop(self.keys.insert(key.clone())),
+            DeskAction::Key { key, down: false } => drop(self.keys.remove(key)),
+            _ => {}
+        }
+        engine.operate(action);
+    }
+
+    /// Nobody else would end its flashes.
+    fn release(&mut self, engine: &mut Engine) {
+        for id in std::mem::take(&mut self.holds) {
+            engine.operate(DeskAction::Release(id));
+        }
+        for key in std::mem::take(&mut self.keys) {
+            engine.operate(DeskAction::Key { key, down: false });
+        }
+    }
 }
 
 /// The clients that are connected right now.
@@ -291,23 +342,42 @@ pub struct Clients(BTreeMap<ClientId, Client>);
 impl Clients {
     /// Returns false when the engine shall end.
     fn take(&mut self, engine: &mut Engine, server: &Server, incoming: Incoming) -> bool {
+        if let Incoming::Ask { client, id, request } = &incoming
+            && let Some(asking) = self.0.get(client)
+            && let Err(reason) = rights::check(engine, &asking.info.rights, request)
+        {
+            self.answer(*client, *id, Err(reason));
+            return true;
+        }
         match incoming {
-            Incoming::Joined { client, name, outbox } => {
+            Incoming::Joined { client, info, outbox } => {
                 // The snapshot contains them, so the new client must not get them.
                 self.tell(engine);
-                outbox.push(FromEngine::Welcome(Box::new(engine.snapshot())));
+                outbox.push(FromEngine::Welcome { client, snapshot: Box::new(engine.snapshot()) });
                 self.0.insert(
                     client,
-                    Client { name, outbox, watches_frames: false, holds: BTreeSet::new() },
+                    Client {
+                        info,
+                        outbox,
+                        watches_frames: false,
+                        holds: BTreeSet::new(),
+                        keys: BTreeSet::new(),
+                    },
                 );
+                self.tell_clients();
             }
             Incoming::Left(client) => {
-                // Nobody else would end its flashes and its preview.
                 engine.preview(client, None);
-                for id in self.0.remove(&client).into_iter().flat_map(|client| client.holds) {
-                    engine.operate(DeskAction::Release(id));
+                if let Some(mut client) = self.0.remove(&client) {
+                    client.release(engine);
                 }
                 self.tell(engine);
+                self.tell_clients();
+            }
+            // It may have lost the right while the file was read.
+            Incoming::Loaded { client, id, .. } if !self.may_open(client) => {
+                let refused = rights::allow(&Rights::new(), Right::Administer);
+                self.answer(client, id, refused.map(|()| Answer::Done));
             }
             Incoming::Loaded { client, id, is_again: true, .. } if engine.is_in_use() => {
                 self.answer(client, id, Ok(Answer::Done));
@@ -326,6 +396,11 @@ impl Clients {
                 });
             }
             Incoming::Done { client, id, result } => self.answer(client, id, result),
+            Incoming::Ask { client, id, request: Request::SetRights { client: of, rights } } => {
+                let result = self.set_rights(engine, of, rights);
+                self.tell(engine);
+                self.answer(client, id, result);
+            }
             Incoming::Ask { client, id, request: Request::Save(path) } => {
                 match engine.start_saving(path) {
                     Ok(saving) => {
@@ -385,11 +460,11 @@ impl Clients {
         let id = client;
         let client = self.0.get_mut(&client).ok_or("the client is gone")?;
         match request {
-            Request::Apply(edit) => engine.propose(id, &client.name, edit)?,
+            Request::Apply(edit) => engine.propose(id, &client.info.name, edit)?,
             Request::Check(edit) => return engine.check(id, &edit).map(Answer::Checked),
             Request::Undo => engine.undo(Some(id))?,
             Request::Redo => engine.redo(Some(id))?,
-            Request::UndoEdit(edit) => engine.undo_edit(id, &client.name, edit)?,
+            Request::UndoEdit(edit) => engine.undo_edit(id, &client.info.name, edit)?,
             Request::NewIds { kind, count } => {
                 return engine.new_ids(id, kind, count).map(Answer::NewIds);
             }
@@ -399,14 +474,7 @@ impl Clients {
                 return Ok(Answer::Revision { redo: redo.to_vec(), undo: undo.to_vec() });
             }
             Request::Act(action) => engine.act(action),
-            Request::Operate(action) => {
-                match action {
-                    DeskAction::Press(id) => drop(client.holds.insert(id)),
-                    DeskAction::Release(id) => drop(client.holds.remove(&id)),
-                    _ => {}
-                }
-                engine.operate(action);
-            }
+            Request::Operate(action) => client.operate(engine, action),
             Request::Preview(values) => engine.preview(id, values),
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
@@ -421,11 +489,44 @@ impl Clients {
             | Request::OpenAgain(_)
             | Request::Save(_)
             | Request::SoundInfo(_)
+            | Request::SetRights { .. }
             | Request::Shutdown => {
                 unreachable!("handled before")
             }
         }
         Ok(Answer::Done)
+    }
+
+    fn may_open(&self, client: ClientId) -> bool {
+        let client = self.0.get(&client);
+        client.is_some_and(|client| client.info.rights.contains(&Right::Administer))
+    }
+
+    fn set_rights(
+        &mut self,
+        engine: &mut Engine,
+        of: ClientId,
+        rights: Rights,
+    ) -> Result<Answer, String> {
+        let client = self.0.get_mut(&of).ok_or("This client is gone.")?;
+        if !rights.contains(&Right::Operate) {
+            client.release(engine);
+        }
+        if !rights.contains(&Right::SetChannels) {
+            engine.preview(of, None);
+        }
+        client.outbox.lock().may_open = rights.contains(&Right::Administer);
+        client.info.rights = rights;
+        self.tell_clients();
+        Ok(Answer::Done)
+    }
+
+    fn tell_clients(&self) {
+        let infos: BTreeMap<_, _> =
+            self.0.iter().map(|(&id, client)| (id, client.info.clone())).collect();
+        for client in self.0.values() {
+            client.outbox.push(FromEngine::Event(Event::Clients(infos.clone())));
+        }
     }
 
     fn answer(&self, client: ClientId, id: u64, result: Result<Answer, String>) {

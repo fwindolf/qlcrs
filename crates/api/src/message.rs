@@ -8,13 +8,17 @@ use qlcrs_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::{ClientInfo, Rights};
+
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
     /// Always first. The name appears as the author of edits.
-    Hello { version: u32, name: String },
+    /// The rights are those that the client needs. Every program of this user can ask for all of
+    /// them, so whoever lets others in from outside asks only for what they may do.
+    Hello { version: u32, name: String, rights: Rights },
     /// Is answered with the same ID.
     Ask { id: u64, request: Request },
     /// The client leaves.
@@ -65,6 +69,13 @@ pub enum Request {
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
     WatchFrames(bool),
+    /// Gives a client these rights instead of those that it has. What it holds down or shows on
+    /// stage ends if it may no longer do so. A fader that it moved with [`DeskAction::Input`] stays,
+    /// like that of a controller that is unplugged.
+    SetRights {
+        client: u64,
+        rights: Rights,
+    },
     /// Ends the engine, and with it all output.
     Shutdown,
 }
@@ -102,7 +113,10 @@ pub enum IdKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromEngine {
     /// The client is accepted and knows everything now.
-    Welcome(Box<Snapshot>),
+    Welcome {
+        client: u64,
+        snapshot: Box<Snapshot>,
+    },
     /// The connection ends. Also sent to a client that no longer reads its messages.
     Refused(String),
     Answer {
@@ -158,6 +172,9 @@ pub enum Event {
         number: u64,
     },
     Changed(Change),
+    /// Everybody who is connected, by the ID of the client: after the welcome, and whenever
+    /// somebody comes or leaves or has other rights.
+    Clients(BTreeMap<u64, ClientInfo>),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
     /// Where all timelines and sounds are that run: when one of them starts, pauses or ends, and

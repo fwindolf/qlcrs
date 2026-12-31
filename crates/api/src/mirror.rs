@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use qlcrs_core::WidgetKind;
 
-use crate::{Event, Recovery, Snapshot};
+use crate::{ClientInfo, Event, Recovery, Snapshot};
 
 /// The copy of a client, kept up to date with the events of the engine.
 #[derive(Clone, Debug, Default)]
@@ -10,6 +11,7 @@ pub struct Mirror {
     pub now: Snapshot,
     /// Only while the client watches frames.
     pub frames: Vec<Vec<u8>>,
+    pub clients: BTreeMap<u64, ClientInfo>,
 }
 
 /// The copy no longer matches the engine. The client has to connect again.
@@ -18,12 +20,12 @@ pub struct OutOfStep;
 
 impl Mirror {
     pub fn new(now: Snapshot) -> Self {
-        Self { now, frames: Vec::new() }
+        Self { now, frames: Vec::new(), clients: BTreeMap::new() }
     }
 
     pub fn take(&mut self, event: Event) -> Result<(), OutOfStep> {
         match event {
-            Event::Opened(snapshot) => *self = Self::new(*snapshot),
+            Event::Opened(snapshot) => (self.now, self.frames) = (*snapshot, Vec::new()),
             Event::Changed(change) => {
                 if change.number != self.now.number + 1 {
                     return Err(OutOfStep);
@@ -43,6 +45,7 @@ impl Mirror {
                 self.now.saved = number;
                 self.now.recovery = Recovery::default();
             }
+            Event::Clients(clients) => self.clients = clients,
             Event::Live(live) => self.now.live = live,
             Event::Positions(positions) => self.now.positions = positions,
             Event::Desk(changes) => self.now.desk.extend(changes),

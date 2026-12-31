@@ -6,6 +6,7 @@
 mod client;
 mod message;
 mod mirror;
+mod rights;
 
 pub use client::{Client, DEFAULT_SOCKET, socket_name};
 pub use message::{
@@ -14,3 +15,4 @@ pub use message::{
     ToEngine, VERSION,
 };
 pub use mirror::{Mirror, OutOfStep};
+pub use rights::{ClientInfo, Right, Rights};

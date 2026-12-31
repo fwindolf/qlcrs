@@ -4,6 +4,7 @@ mod edits;
 mod journal;
 mod keeper;
 mod project;
+mod rights;
 mod save;
 mod server;
 mod sounds;
@@ -378,6 +379,14 @@ impl Engine {
     fn remember(&mut self, by: Option<u64>, parts: BTreeSet<Part>, commands: &[Command]) {
         self.changes.add(self.number + 1, by, parts);
         self.ids.used(by, commands);
+    }
+
+    pub(crate) fn next_undo(&self) -> Option<&Revision> {
+        self.history.done().last()
+    }
+
+    pub(crate) fn next_redo(&self) -> Option<&Revision> {
+        self.history.undone().last()
     }
 
     /// Undoes the latest edit, whoever made it. `by` is the client that asks for it.

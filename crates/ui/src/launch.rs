@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
-use qlcrs_api::{Client, FromEngine, Snapshot};
+use qlcrs_api::{Client, FromEngine, Right, Snapshot};
 
 const CLIENT: &str = "QLCrs";
 /// Reading the fixture library takes the engine a moment, on a slow disk even longer.
@@ -37,7 +37,7 @@ type Connected = (Client, Snapshot, Receiver<FromEngine>);
 impl Launch {
     /// Joins the running engine, so a show survives a restart of the user interface.
     pub fn connect(&self) -> Result<Connected, LaunchError> {
-        match Client::connect(&self.socket, CLIENT) {
+        match Client::connect(&self.socket, CLIENT, Right::ALL.into()) {
             Ok(connected) => return Ok(connected),
             // It runs, but it does not accept this client.
             Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
@@ -50,7 +50,7 @@ impl Launch {
         let until = Instant::now() + START;
         loop {
             thread::sleep(Duration::from_millis(50));
-            match Client::connect(&self.socket, CLIENT) {
+            match Client::connect(&self.socket, CLIENT, Right::ALL.into()) {
                 Ok(connected) => {
                     // Collects the program when it ends. It is not ended with this one.
                     thread::spawn(move || engine.wait());

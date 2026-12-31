@@ -366,7 +366,7 @@ impl Session {
                     }
                 }
                 FromEngine::Answer { id, result } => self.answered(id, result, cx),
-                FromEngine::Welcome(_) => {}
+                FromEngine::Welcome { .. } => {}
                 FromEngine::Refused(reason) => return Err(reason),
             }
         }

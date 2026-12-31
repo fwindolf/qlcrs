@@ -90,7 +90,7 @@ fn tells_what_a_file_is() {
     let socket = format!("qlcrs-test-sound-{}", std::process::id());
     let server = Server::listen(&socket, Library::default(), None).unwrap();
     let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
-    let (mut client, _, messages) = Client::connect(&socket, "Test").unwrap();
+    let (mut client, _, messages) = Client::connect(&socket, "Test", Right::ALL.into()).unwrap();
     let mut ask = |request| {
         let asked = client.ask(request).unwrap();
         loop {
