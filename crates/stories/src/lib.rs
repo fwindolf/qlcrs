@@ -67,6 +67,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_story_of_version_4_has_its_place_in_the_list_of_screens() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/screens.md");
+        let text = fs::read_to_string(file).unwrap();
+        let screens = text.split_once("## Main window").expect("the list starts there").1;
+        // Between a pair of backquotes.
+        let named: BTreeSet<&str> = screens.split('`').skip(1).step_by(2).collect();
+        let stories = read_all().unwrap();
+        let known: BTreeSet<&str> = stories.iter().map(|story| story.id.as_str()).collect();
+        let unknown: Vec<_> = named.difference(&known).collect();
+        assert!(unknown.is_empty(), "design/screens.md names no stories: {unknown:?}");
+        let version_4 = stories.iter().filter(|story| story.in_version_4);
+        let missing: Vec<_> = version_4.filter(|it| !named.contains(it.id.as_str())).collect();
+        assert!(missing.is_empty(), "not in design/screens.md: {missing:?}");
+    }
+
+    #[test]
     fn a_row_that_is_not_a_story_is_an_error() {
         let head =
             "# Area\n\n| ID | Version | The user | It works when |\n| --- | --- | --- | --- |\n";

@@ -155,10 +155,15 @@ fn old(path: &Path) -> PathBuf {
     path.with_extension("old")
 }
 
+/// Stands for the path of a new show, which has no file until it is saved.
+pub fn new_show() -> &'static Path {
+    Path::new("")
+}
+
 /// One spelling for each project. On Windows, the same file can come with `..` and either slash.
 /// Upper and lower case still count as different.
 pub fn same_spelling(project: &Path) -> PathBuf {
-    // Only fails for an empty path.
+    // Only fails for an empty path, which stands for a new show without a file.
     std::path::absolute(project).unwrap_or_else(|_| project.into())
 }
 
@@ -189,7 +194,10 @@ struct Kept {
 impl Unsaved {
     /// Reads the edits of the project that are not in its file. `state` is where the engine keeps
     /// what is running. This waits for the disk.
-    pub fn read(state: &Path, project: &Path) -> Self {
+    ///
+    /// `project` is `None` for a new show that has no file yet.
+    pub fn read(state: &Path, project: Option<&Path>) -> Self {
+        let project = project.unwrap_or(new_show());
         let content = match fs::read(path_for(state, project)) {
             Ok(content) => content,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Self(None),
@@ -224,6 +232,10 @@ impl Unsaved {
         let is_other =
             kept.header.as_ref().is_some_and(|header| header.project != same_spelling(project));
         Self((!is_other).then_some(kept))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
     }
 }
 
@@ -265,6 +277,8 @@ pub struct Journal {
     /// How many of the edits in the file can be undone and repeated.
     undoable: usize,
     redoable: usize,
+    /// Somebody edited the show since it was opened.
+    is_edited: bool,
     /// How long the show has been running with edits that an engine before this one kept.
     unproven: Option<Duration>,
 }
@@ -284,6 +298,7 @@ impl Journal {
             written: 0,
             undoable: 0,
             redoable: 0,
+            is_edited: false,
             unproven: None,
         }
     }
@@ -304,7 +319,7 @@ impl Journal {
                 let path = self.set_aside();
                 format!("Edits that were not saved cannot be read. They are in {path}.")
             }
-            Some(header) if header.file != self.file.hash => format!(
+            Some(header) if header.file != self.file.hash && !self.is_new() => format!(
                 "Edits that were not saved are left out, because {name} has changed since. To get \
                  them back, open its earlier version before you edit this one."
             ),
@@ -381,6 +396,7 @@ impl Journal {
 
     pub fn add(&mut self, edit: Edit) {
         self.count += 1;
+        self.is_edited = true;
         // Edits from before the project file was saved are not in here.
         let is_known = match edit {
             Edit::Apply { .. } => {
@@ -475,6 +491,23 @@ impl Journal {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn is_new(&self) -> bool {
+        self.project == new_show()
+    }
+
+    /// Another show is opened, which has a file if it is not a new one.
+    pub fn close(mut self, has_file: bool) -> Option<Step> {
+        // It exists nowhere else, and nobody asked for it since it is back.
+        let stays = self.is_new() && !self.is_edited && has_file;
+        if !stays {
+            return self.remove();
+        }
+        // It did not end the engine.
+        let is_tried = self.is_started && self.unproven.is_some();
+        self.prove();
+        is_tried.then_some(Step::Append { path: self.path, lines: self.lines })
     }
 
     /// Nobody needs the edits any more.

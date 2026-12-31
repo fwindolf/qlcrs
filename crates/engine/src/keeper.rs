@@ -18,7 +18,9 @@ use qlcrs_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::journal::{Edit, Fingerprint, Journal, Recovered, Step, Unsaved, same_spelling};
+use crate::journal::{
+    Edit, Fingerprint, Journal, Recovered, Step, Unsaved, new_show, same_spelling,
+};
 use crate::save::Saved;
 
 /// The shortest time between two writes.
@@ -121,8 +123,9 @@ impl Found {
 /// Decides when to write, and what.
 #[derive(Default)]
 struct Memory {
+    /// [`new_show`] without a file, and `None` until somebody opens or edits a show.
     project: Option<PathBuf>,
-    /// `None` without a project file.
+    /// `None` if the show cannot be written.
     journal: Option<Journal>,
     touched: bool,
     known: Option<(Started, u8, bool, bool, DeskState)>,
@@ -297,7 +300,7 @@ impl Outbox {
 
 pub struct Keeper {
     path: PathBuf,
-    found: Option<Found>,
+    pub(crate) found: Option<Found>,
     /// The projects whose edits belong to this engine, and not to one before it.
     own: BTreeSet<PathBuf>,
     memory: Memory,
@@ -312,13 +315,16 @@ impl Drop for Keeper {
 }
 
 impl Keeper {
-    pub fn new(path: PathBuf) -> Self {
+    /// `show` is what is open until another one is opened.
+    pub fn new(path: PathBuf, show: &Show) -> Self {
         let found = find(&path, SystemTime::now());
         let outbox = Arc::<Outbox>::default();
         let (contents, target) = (outbox.clone(), path.clone());
         let writer = thread::spawn(move || contents.write_all(&target));
-        let (own, memory) = Default::default();
-        Self { path, found, own, memory, outbox, writer: Some(writer) }
+        // Without a project, nothing is written before somebody edits the show.
+        let journal = Fingerprint::new(show).map(|file| Journal::new(&path, new_show(), file));
+        let memory = Memory { journal, ..Memory::default() };
+        Self { path, found, own: BTreeSet::new(), memory, outbox, writer: Some(writer) }
     }
 
     /// Goes on with the edits that were not saved, and with what was running if this is the first
@@ -330,42 +336,46 @@ impl Keeper {
         unsaved: Unsaved,
         playback: &mut Playback,
     ) -> Recovered {
-        let before = self.memory.journal.take().and_then(Journal::remove);
+        let before = self.memory.journal.take().and_then(|it| it.close(project.is_some()));
+        let project = project.unwrap_or(new_show());
         self.outbox.put(Batch { steps: before.into_iter().collect(), content: None }, false);
 
-        let is_same = |found: &Found| {
-            project.is_some_and(|it| same_spelling(it) == same_spelling(&found.project))
-        };
+        let is_same = |found: &Found| same_spelling(project) == same_spelling(&found.project);
         let found = self.found.take().filter(is_same);
         // If restoring it ends the engine, the next one starts without.
         let _ = fs::remove_file(&self.path);
 
-        let mut journal = project
-            .zip(Fingerprint::new(&show))
-            .map(|(project, file)| Journal::new(&self.path, project, file));
-        let recovered = match (&mut journal, project) {
-            (Some(journal), Some(project)) => {
+        let mut journal =
+            Fingerprint::new(&show).map(|file| Journal::new(&self.path, project, file));
+        let recovered = match &mut journal {
+            Some(journal) => {
                 let is_first = self.own.insert(same_spelling(project));
                 let unsaved = if is_first { unsaved } else { Unsaved::default() };
                 let file = journal.position().map(|(file, _)| file);
                 let edits = found.as_ref().filter(|it| it.show == file).map(|it| it.edits);
                 journal.recover(show, unsaved, edits)
             }
-            _ => Recovered::unedited(show),
+            None => Recovered::unedited(show),
         };
         if let Some(found) = found {
             found.restore(recovered.kept.as_ref(), recovered.history.show(), playback);
         }
-        let project = project.map(Into::into);
-        self.memory = Memory { project, journal, touched: true, ..Memory::default() };
+        self.memory =
+            Memory { project: Some(project.into()), journal, touched: true, ..Memory::default() };
         recovered
     }
 
     pub fn edited(&mut self, edit: Edit) {
         (self.memory.touched, self.memory.known) = (true, None);
+        self.memory.project.get_or_insert_with(|| new_show().into());
         if let Some(journal) = &mut self.memory.journal {
             journal.add(edit);
         }
+    }
+
+    /// What was running with another project than the new show.
+    pub fn take_other_project(&mut self) -> Option<Found> {
+        self.found.take_if(|found| found.project != new_show())
     }
 
     /// The project file is this one now. `is_newest` if nobody edited the show meanwhile.

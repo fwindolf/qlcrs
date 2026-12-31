@@ -82,7 +82,7 @@ fn a_large_state_is_written_less_often() {
 fn an_old_state_is_forgotten() {
     let folder = std::env::temp_dir().join(format!("qlcrs-keeper-{}", std::process::id()));
     let path = folder.join("running.json");
-    let mut keeper = Keeper::new(path.clone());
+    let mut keeper = Keeper::new(path.clone(), &show());
     let show = show();
     let mut playback = Playback::default();
     let open = |keeper: &mut Keeper, name: &str, playback: &mut Playback| {
@@ -104,9 +104,9 @@ fn an_old_state_is_forgotten() {
         playback.started()
     };
     let content = fs::read(&path).unwrap();
-    assert_eq!(started(&mut Keeper::new(path.clone()), "other.qxw"), []);
+    assert_eq!(started(&mut Keeper::new(path.clone(), &show), "other.qxw"), []);
     fs::write(&path, content).unwrap();
-    let mut keeper = Keeper::new(path.clone());
+    let mut keeper = Keeper::new(path.clone(), &show);
     assert_eq!(started(&mut keeper, "show.qxw"), [(LOOK, None)], "it is a moment old");
     assert!(!path.exists(), "a state that ends the engine must not do it twice");
     assert_eq!(started(&mut keeper, "show.qxw"), []);

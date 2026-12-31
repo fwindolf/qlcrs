@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use qlcrs_core::WidgetKind;
 
-use crate::{Event, Snapshot};
+use crate::{Event, Recovery, Snapshot};
 
 /// The copy of a client, kept up to date with the events of the engine.
 #[derive(Clone, Debug, Default)]
@@ -35,11 +35,13 @@ impl Mirror {
                     widget.is_some_and(|widget| !matches!(widget.kind, WidgetKind::Label))
                 });
                 self.now.number = change.number;
+                self.now.recovery = Recovery::default();
                 self.now.history = change.history;
             }
             Event::Saved { project, number } => {
                 self.now.project = Some(project);
                 self.now.saved = number;
+                self.now.recovery = Recovery::default();
             }
             Event::Live(live) => self.now.live = live,
             Event::Desk(changes) => self.now.desk.extend(changes),

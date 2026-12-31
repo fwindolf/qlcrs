@@ -13,8 +13,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_api::{
-    AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, RevisionInfo,
-    Snapshot,
+    AdapterState, Change, Connection, ConnectionState, Devices, Event, HistoryState, Recovery,
+    RevisionInfo, Snapshot,
 };
 use qlcrs_core::{
     Command, CommandError, DeskAction, DeskLight, History, LiveAction, LiveState, Plan, Playback,
@@ -60,6 +60,9 @@ pub struct Engine {
     /// What this engine wrote into the project file. Nothing else can be replaced.
     own: Option<Arc<[u8]>>,
     is_saving: bool,
+    is_in_use: bool,
+    /// Told until the show is edited or saved.
+    recovery: Recovery,
     keeper: Option<Keeper>,
     /// Counts the changes of the show.
     number: u64,
@@ -67,14 +70,6 @@ pub struct Engine {
     live: LiveState,
     /// What clients do not know yet.
     events: Vec<Event>,
-}
-
-/// What [`Engine::open`] found besides the project file.
-pub struct Opened {
-    /// Edits are back that are not in the file.
-    pub has_unsaved: bool,
-    /// Why some of them are not.
-    pub problem: Option<String>,
 }
 
 /// Looks for the adapter next to the running program.
@@ -156,6 +151,8 @@ impl Engine {
             saved: 0,
             own: None,
             is_saving: false,
+            is_in_use: false,
+            recovery: Recovery::default(),
             keeper: None,
             number: 0,
             live: LiveState::default(),
@@ -168,7 +165,7 @@ impl Engine {
     /// Keeps what is running in this file, and the edits that are not saved next to it. If the show
     /// that is opened next was running there until a moment ago, it goes on.
     pub fn keep_state_in(&mut self, path: PathBuf) {
-        self.keeper = Some(Keeper::new(path));
+        self.keeper = Some(Keeper::new(path, self.show()));
     }
 
     /// The program ends now, on purpose.
@@ -191,6 +188,7 @@ impl Engine {
             show: Arc::new(self.show().clone()),
             number: self.number,
             history: self.history_state(),
+            recovery: self.recovery.clone(),
             live: self.live.clone(),
             desk: self.playback.desk().clone(),
             devices: self.devices.clone(),
@@ -208,7 +206,7 @@ impl Engine {
         show: Show,
         original: Original,
         unsaved: Unsaved,
-    ) -> Opened {
+    ) {
         let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
         // Before the first frame, so that the devices hold their last one until then.
         let recovered = match &mut self.keeper {
@@ -226,6 +224,8 @@ impl Engine {
             // Not what is in the file.
             self.number += 1;
         }
+        self.is_in_use = true;
+        self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
         self.playback = playback;
         self.show_changed();
@@ -234,7 +234,27 @@ impl Engine {
         self.playback.take_desk_changes();
         let snapshot = Box::new(self.snapshot());
         self.events.push(Event::Opened(snapshot));
-        Opened { has_unsaved: recovered.is_edited, problem: recovered.problem }
+    }
+
+    /// Opens the new show that an engine before this one had, if it was never saved.
+    ///
+    /// Nobody asked for it yet. So it stays on the disk when another project is opened before it
+    /// is edited, and that project still goes on where it was.
+    pub fn bring_back_new_show(&mut self, unsaved: Unsaved) {
+        if unsaved.is_empty() {
+            return;
+        }
+        let other = self.keeper.as_mut().and_then(Keeper::take_other_project);
+        self.open(None, Show::default(), Original::default(), unsaved);
+        if let Some(keeper) = &mut self.keeper {
+            keeper.found = other;
+        }
+        self.is_in_use = false;
+    }
+
+    /// Whether somebody opened, created or edited a show.
+    pub(crate) fn is_in_use(&self) -> bool {
+        self.is_in_use
     }
 
     /// Applies all commands as one edit, or none of them.
@@ -293,6 +313,8 @@ impl Engine {
     }
 
     fn changed(&mut self, commands: Vec<Command>) {
+        self.is_in_use = true;
+        self.recovery = Recovery::default();
         self.number += 1;
         let history = self.history_state();
         self.events.push(Event::Changed(Change { number: self.number, commands, history }));
@@ -356,6 +378,7 @@ impl Engine {
         self.own = Some(saved.content.clone());
         self.project = Some(saved.path.clone());
         self.saved = saved.number;
+        self.recovery = Recovery::default();
         if let Some(keeper) = &mut self.keeper {
             keeper.saved(saved, saved.number == self.number);
         }

@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
+use qlcrs_api::Recovery;
 use qlcrs_core::*;
-use qlcrs_engine::{Engine, Opened, Saved, Saving, Unsaved};
-use qlcrs_qlc::{Library, read_project};
+use qlcrs_engine::{Engine, Saved, Saving, Unsaved};
+use qlcrs_qlc::{Library, Original, read_project};
 
 const CHASER: FunctionId = FunctionId(3);
 
@@ -45,12 +46,13 @@ impl Folder {
         Self(folder)
     }
 
-    fn open(&self, engine: &mut Engine, file: &str) -> Opened {
+    fn open(&self, engine: &mut Engine, file: &str) -> Recovery {
         let path = self.0.join(file);
         let import =
             read_project(&fs::read_to_string(&path).unwrap(), &Library::default()).unwrap();
-        let unsaved = Unsaved::read(&self.state(), &path);
-        engine.open(Some(path), import.show, import.original, unsaved)
+        let unsaved = Unsaved::read(&self.state(), Some(&path));
+        engine.open(Some(path), import.show, import.original, unsaved);
+        engine.snapshot().recovery
     }
 
     /// An engine that opened the show.
@@ -511,4 +513,70 @@ fn edits_after_a_save_with_other_numbers_come_back() {
     assert!(folder.open(&mut engine, "new.qxw").problem.is_none());
     assert!(find(&engine, "A").is_none() && find(&engine, "B").is_none());
     assert!(find(&engine, "C").is_some());
+}
+
+fn add(engine: &mut Engine) {
+    let command = Command::PutMidiTemplate("Pad".into(), vec![1]);
+    engine.apply("Test", "Add", vec![command]).unwrap();
+}
+
+#[test]
+fn a_new_show_comes_back_until_it_is_dropped_or_saved() {
+    let folder = Folder::new("new-show");
+    let has_edit = |engine: &Engine| engine.show().midi_templates.contains_key("Pad");
+    let bring_back = || {
+        let mut engine = folder.next_engine();
+        engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
+        engine
+    };
+    let mut engine = bring_back();
+    // Nobody asked for a new show, and it is one anyway.
+    add(&mut engine);
+    engine.act(LiveAction::GrandMaster(77));
+    engine.end();
+
+    let mut engine = bring_back();
+    assert!(has_edit(&engine) && engine.snapshot().recovery.has_unsaved);
+    assert!(!is_saved(&engine));
+    assert_eq!((engine.snapshot().project, engine.snapshot().live.grand_master), (None, 77));
+    // Nobody saw it yet, so another project does not drop it, however often that happens.
+    for _ in 0..3 {
+        folder.open(&mut engine, "old/show.qxw");
+        assert!(!has_edit(&engine));
+        engine.end();
+        engine = bring_back();
+        assert!(has_edit(&engine));
+    }
+
+    folder.save(&mut engine, "new.qxw").unwrap();
+    engine.end();
+    let mut engine = bring_back();
+    assert!(!has_edit(&engine), "it has a file now");
+    add(&mut engine);
+    engine.end();
+    let mut engine = bring_back();
+    // On purpose.
+    engine.open(None, Show::default(), Original::default(), Unsaved::default());
+    engine.end();
+    assert!(!has_edit(&bring_back()));
+}
+
+#[test]
+fn a_new_show_that_is_back_does_not_stop_the_project_that_was_running() {
+    let folder = Folder::new("both");
+    let mut engine = folder.next_engine();
+    add(&mut engine);
+    engine.end();
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    engine.act(LiveAction::Start(CHASER));
+    run(&mut engine, 75);
+    engine.end();
+
+    let mut engine = folder.next_engine();
+    engine.bring_back_new_show(Unsaved::read(&folder.state(), None));
+    run(&mut engine, 1);
+    folder.open(&mut engine, "old/show.qxw");
+    run(&mut engine, 1);
+    assert_eq!(engine.frames()[0][0], 200, "the second look goes on");
 }

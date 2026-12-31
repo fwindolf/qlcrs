@@ -10,6 +10,6 @@ mod mirror;
 pub use client::{Client, DEFAULT_SOCKET, socket_name};
 pub use message::{
     AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FromEngine,
-    HistoryState, Request, RevisionInfo, Snapshot, ToEngine, VERSION,
+    HistoryState, Recovery, Request, RevisionInfo, Snapshot, ToEngine, VERSION,
 };
 pub use mirror::{Mirror, OutOfStep};

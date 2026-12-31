@@ -13,7 +13,7 @@ use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_na
 use qlcrs_core::{DeskAction, Show, WidgetId};
 use qlcrs_qlc::{Import, Library, Original, read_project};
 
-use crate::{Engine, Opened, Saved, Unsaved};
+use crate::{Engine, Saved, Unsaved};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -140,7 +140,7 @@ fn listen_to(
     // The show goes on while the files are read.
     let open = |id, path: PathBuf, is_again| match load(&path, library) {
         Ok(import) => {
-            let unsaved = state.map(|state| Unsaved::read(state, &path)).unwrap_or_default();
+            let unsaved = state.map(|state| Unsaved::read(state, Some(&path))).unwrap_or_default();
             let (import, unsaved) = (Box::new(import), Box::new(unsaved));
             send(Incoming::Loaded { client, id, path, is_again, import, unsaved })
         }
@@ -287,15 +287,14 @@ impl Clients {
                 }
                 self.tell(engine);
             }
-            Incoming::Loaded { client, id, is_again: true, .. } if engine.number > 0 => {
+            Incoming::Loaded { client, id, is_again: true, .. } if engine.is_in_use() => {
                 self.answer(client, id, Ok(Answer::Done));
             }
             Incoming::Loaded { client, id, path, import, unsaved, .. } => {
                 let skipped = import.skipped.iter().map(ToString::to_string).collect();
-                let Opened { has_unsaved, problem } =
-                    engine.open(Some(path), import.show, import.original, *unsaved);
+                engine.open(Some(path), import.show, import.original, *unsaved);
                 self.tell(engine);
-                self.answer(client, id, Ok(Answer::Opened { skipped, has_unsaved, problem }));
+                self.answer(client, id, Ok(Answer::Opened { skipped }));
             }
             Incoming::Ask { client, id, request: Request::Save(path) } => {
                 match engine.start_saving(path) {

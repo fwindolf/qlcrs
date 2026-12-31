@@ -29,7 +29,8 @@ and the engine ran within the last 30 minutes. Opened a second time, it starts f
 
 Edits that were not saved come back when their project is opened after a crash or a restart, however long ago
 that was. The project file itself only changes when the show is saved. Opening a project while the engine runs,
-also the same one again, drops the edits of the show that was open.
+also the same one again, drops the edits of the show that was open. A new show that was never saved is there
+again as soon as the engine starts, and stays kept until it is edited, saved or replaced by another new one.
 
 It keeps playing without a client. Clients such as the user interface connect to it through
 `crates/api`.

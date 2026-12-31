@@ -70,7 +70,7 @@ impl Peer {
 
     fn open_show(&mut self) -> Vec<String> {
         match self.ask(Request::Open(show_file())) {
-            Ok(Answer::Opened { skipped, .. }) => skipped,
+            Ok(Answer::Opened { skipped }) => skipped,
             other => panic!("{other:?}"),
         }
     }
@@ -236,12 +236,10 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let (mut anna, mut bot) = (program.join(), program.join());
     assert_eq!((&anna.mirror.now.project, &bot.mirror.now.project), (&None, &None));
     let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
-    assert!(
-        matches!(answer, Answer::Opened { has_unsaved: true, problem: None, .. }),
-        "{answer:?}"
-    );
+    assert!(matches!(answer, Answer::Opened { .. }), "{answer:?}");
     assert_eq!(bot.ask(Request::OpenAgain(show_file())), Ok(Answer::Done));
     for peer in [&mut anna, &mut bot] {
+        assert_eq!(peer.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
         assert!(!peer.mirror.now.show.functions.contains_key(&last));
     }
     assert_eq!(anna.ask(Request::Undo), Ok(Answer::Done));
@@ -477,6 +475,26 @@ fn a_new_show_is_empty_and_has_no_file() {
     // Another client that lost the engine must not bring the old show back.
     anna.ask(Request::OpenAgain(show_file())).unwrap();
     assert_eq!(*anna.mirror.now.show, Show::default());
+}
+
+#[test]
+fn a_show_without_a_file_comes_back_after_a_crash() {
+    let mut program = Program::start("unnamed");
+    let mut anna = program.join();
+    let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
+    let is_back = |peer: &Peer| peer.mirror.now.show.midi_templates.contains_key("Pad");
+    anna.ask(Request::Apply { label: "Add".into(), commands }).unwrap();
+    program.wait_for_file("edits", "Add");
+    program.crash();
+
+    // It is there without a question, and gives way to a project that a window had open.
+    let mut anna = program.join();
+    assert!(is_back(&anna));
+    assert_eq!(anna.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
+    let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert!(matches!(answer, Answer::Opened { .. }), "{answer:?}");
+    program.crash();
+    assert!(is_back(&program.join()));
 }
 
 /// Clients that do not follow the rules.

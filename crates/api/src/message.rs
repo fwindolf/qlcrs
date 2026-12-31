@@ -6,7 +6,7 @@ use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show, Va
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -72,10 +72,6 @@ pub enum Answer {
     Opened {
         /// What the project contains but QLCrs does not support yet.
         skipped: Vec<String>,
-        /// Edits are back that were not saved before the engine ended.
-        has_unsaved: bool,
-        /// Why some of those edits are not back.
-        problem: Option<String>,
     },
     /// What QLC+ will read differently from the show.
     Saved {
@@ -115,6 +111,15 @@ pub enum Event {
     Frames(Vec<Vec<u8>>),
 }
 
+/// What an engine found of edits that were not saved before the last one ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recovery {
+    /// Edits are back.
+    pub has_unsaved: bool,
+    /// Why some of them are not.
+    pub problem: Option<String>,
+}
+
 /// Everything there is to know.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -125,6 +130,8 @@ pub struct Snapshot {
     /// The number of the show that is in the project file. Any other show has unsaved changes.
     pub saved: u64,
     pub history: HistoryState,
+    /// Until the show is edited or saved.
+    pub recovery: Recovery,
     pub live: LiveState,
     pub desk: DeskState,
     pub devices: Devices,

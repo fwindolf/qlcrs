@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::*;
-use qlcrs_api::{Answer, Client, FromEngine, Mirror, Request, Snapshot};
+use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Recovery, Request, Snapshot};
 use qlcrs_core::{FunctionId, LiveAction};
 
 use crate::launch::{Launch, LaunchError};
@@ -181,6 +181,9 @@ impl Session {
     fn connected(&mut self, client: Client, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.status = Status::Connected;
         self.mirror = Mirror::new(snapshot);
+        if self.now().recovery != Recovery::default() {
+            self.tell_recovery();
+        }
         self.client = Some(client);
         if self.watching {
             self.ask(Request::WatchFrames(true), cx);
@@ -211,6 +214,14 @@ impl Session {
         }
     }
 
+    /// Every window tells it, whoever opened the show.
+    fn tell_recovery(&mut self) {
+        let recovery = &self.now().recovery;
+        let back = "The engine ended before the show was saved. Your edits are back.";
+        let is_back = || recovery.has_unsaved.then(|| back.into());
+        self.notice = recovery.problem.clone().or_else(is_back);
+    }
+
     fn lost(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
         let reason = reason.unwrap_or_else(|| "The engine ended unexpectedly.".into());
         self.status = Status::Lost(reason);
@@ -228,8 +239,12 @@ impl Session {
         for message in messages {
             match message {
                 FromEngine::Event(event) => {
+                    let is_opened = matches!(event, Event::Opened(_));
                     let taken = self.mirror.take(event);
                     taken.map_err(|_| "This window missed a change of the show.")?;
+                    if is_opened {
+                        self.tell_recovery();
+                    }
                 }
                 FromEngine::Answer { id, result } => self.answered(id, result, cx),
                 FromEngine::Welcome(_) => {}
@@ -245,9 +260,7 @@ impl Session {
             self.opening = None;
         }
         match result {
-            Ok(Answer::Opened { skipped, has_unsaved, problem }) if opened => {
-                let back = "The engine ended before the show was saved. Your edits are back.";
-                self.notice = problem.or_else(|| has_unsaved.then(|| back.into()));
+            Ok(Answer::Opened { skipped }) if opened => {
                 // After a lost engine, the user has seen them already.
                 if !self.opens_again {
                     self.unsupported = skipped;

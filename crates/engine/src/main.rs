@@ -35,10 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Fails if an engine is running already, and its file must stay as it is.
     let state = default_state_path(&socket);
     let server = Server::listen(&socket, library, state.clone())?;
-    let unsaved = match (&state, &project) {
-        (Some(state), Some(project)) => Unsaved::read(state, project),
-        _ => Unsaved::default(),
-    };
+    let unsaved = state.as_ref().map(|state| Unsaved::read(state, project.as_deref()));
+    let unsaved = unsaved.unwrap_or_default();
     let mut engine = Engine::new(Show::default(), installed_adapter);
     match state {
         Some(path) => engine.keep_state_in(path),
@@ -48,13 +46,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for skipped in &import.skipped {
             eprintln!("{skipped}");
         }
-        let opened = engine.open(project, import.show, import.original, unsaved);
-        if opened.has_unsaved {
-            eprintln!("the edits that were not saved are back");
-        }
-        if let Some(problem) = opened.problem {
-            eprintln!("{problem}");
-        }
+        engine.open(project, import.show, import.original, unsaved);
+    } else {
+        engine.bring_back_new_show(unsaved);
     }
     for id in functions {
         engine.act(LiveAction::Start(id));
