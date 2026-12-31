@@ -6,7 +6,7 @@ use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show, Va
 use serde::{Deserialize, Serialize};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {

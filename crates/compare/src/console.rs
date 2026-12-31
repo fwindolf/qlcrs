@@ -427,6 +427,9 @@ pub fn read_light(line: &str) -> Result<(isize, DeskLight), Error> {
 
 type Shown = BTreeMap<(u16, u32), (u8, u8)>;
 
+/// A stick that nobody touches.
+const STICK_AT_REST: u8 = 127;
+
 /// What the lights of all controllers show in both programs.
 pub struct Lights<'a> {
     /// The controls that belong to one widget. With several, the last one to send wins, and the two
@@ -437,6 +440,10 @@ pub struct Lights<'a> {
     fine: BTreeMap<(u16, u32), (u16, u32)>,
     /// The faders that were moved in this tick.
     moved: Vec<(u16, u32)>,
+    /// The sticks that return to the middle.
+    relative: BTreeSet<(u16, u32)>,
+    /// Those that move their fader on in every tick. QLC+ tells the controller about some of it.
+    turning: BTreeSet<(u16, u32)>,
     recorded: std::iter::Peekable<std::slice::Iter<'a, (isize, DeskLight)>>,
     theirs: Shown,
     ours: Shown,
@@ -517,11 +524,20 @@ impl<'a> Lights<'a> {
         });
         let fine = fine.flatten().filter_map(|(fine, coarse)| at(fine).zip(at(coarse)));
         let controls = uses.into_iter().filter(|(_, count)| *count == 1);
+        let profiles = show.universes.iter().filter_map(|(id, universe)| {
+            Some((*id, show.profiles.get(universe.profile.as_ref()?)?))
+        });
+        let relative = profiles.flat_map(|(universe, profile)| {
+            let relative = profile.controls.iter().filter(|(_, control)| control.relative);
+            relative.map(move |(&channel, _)| (universe, channel))
+        });
         Self {
             controls: controls.map(|(control, _)| control).collect(),
             faders: faders.map(|control| (control.universe, control.channel)).collect(),
             fine: fine.collect(),
             moved: Vec::new(),
+            relative: relative.collect(),
+            turning: BTreeSet::new(),
             recorded: recorded.iter().peekable(),
             theirs: Shown::new(),
             ours: Shown::new(),
@@ -534,8 +550,15 @@ impl<'a> Lights<'a> {
 
     /// A moved fader is where it is, whatever it was told before.
     pub fn operated(&mut self, action: &DeskAction) {
-        let DeskAction::Input { universe, channel, .. } = action else { return };
+        let DeskAction::Input { universe, channel, value } = action else { return };
         let control = (*universe, *channel);
+        if self.relative.contains(&control) {
+            if *value == STICK_AT_REST {
+                self.turning.remove(&control);
+            } else {
+                self.turning.insert(control);
+            }
+        }
         let coarse = self.fine.get(&control).copied();
         for (universe, channel) in coarse.into_iter().chain([control]) {
             if self.faders.contains(&(universe, channel)) {
@@ -548,7 +571,7 @@ impl<'a> Lights<'a> {
         while let Some((_, light)) = self.recorded.next_if(|(at, _)| *at <= tick as isize) {
             self.theirs.extend([shown(light)]);
         }
-        for fader in self.moved.drain(..) {
+        for fader in self.moved.drain(..).chain(self.turning.iter().copied()) {
             self.theirs.remove(&fader);
         }
         // QLC+ does not light the reset buttons of sliders before they are used.

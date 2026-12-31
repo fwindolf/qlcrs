@@ -1,0 +1,29 @@
+# OSC. Only channels that change are sent, one packet each.
+# QLC+ loses inputs that are opened after an output of the same interface.
+input 4 inputPort=7790 feedbackIP=127.0.0.2 feedbackPort=9200
+# One value, whole numbers, and two at once.
+receive 7790 2f 66 61 64 65 72 00*2 2c 66 00*2 3f 00*3
+value 4 32070 127 /fader
+receive 7790 2f 66 61 64 65 72 00*2 2c 69 00*2 00*3 c8
+value 4 32070 200 /fader
+receive 7790 2f 70 61 64 00*4 2c 66 66 00 3f 80 00*2 3e 80 00*2
+value 4 55386 255 /pad_0
+value 4 51667 63 /pad_1
+feedback 4 0 ff /fader
+sent 127.0.0.2:9200 2f 66 61 64 65 72 00*2 2c 66 00*2 3f 80 00*2
+feedback 4 0 40 /pad_1
+sent 127.0.0.2:9200 2f 70 61 64 00*4 2c 66*2 00 3f 80 00*2 3e 80*2 81
+feedback 4 0 80 /pad_0
+sent 127.0.0.2:9200 2f 70 61 64 00*4 2c 66*2 00 3f 00 80 81 3e 80*2 81
+output 0 outputIP=127.0.0.2
+output 1 outputIP=127.0.0.2 outputPort=9100
+frame 0 ff 00 80
+sent 127.0.0.2:9000 2f 30 2f 64 6d 78 2f 30 00*4 2c 66 00*2 3f 80 00*2
+sent 127.0.0.2:9000 2f 30 2f 64 6d 78 2f 32 00*4 2c 66 00*2 3f 00 80 81
+frame 0 ff 00 80
+frame 0 00 01 80
+sent 127.0.0.2:9000 2f 30 2f 64 6d 78 2f 30 00*4 2c 66 00*6
+sent 127.0.0.2:9000 2f 30 2f 64 6d 78 2f 31 00*4 2c 66 00*2 3b 80*2 81
+frame 1 00*9 40 00*90 c0
+sent 127.0.0.2:9100 2f 31 2f 64 6d 78 2f 39 00*4 2c 66 00*2 3e 80*2 81
+sent 127.0.0.2:9100 2f 31 2f 64 6d 78 2f 31 30*2 00*2 2c 66 00*2 3f 40 c0 c1

@@ -41,9 +41,14 @@
 #include <QTreeWidget>
 #define private public
 #define protected public
+#include "inputpatch.h"
+#include "qlcinputprofile.h"
+#include "qlcinputsource.h"
+#include "qlcioplugin.h"
 #include "virtualconsole.h"
 #include "vcbutton.h"
 #include "vcframe.h"
+#include "vcframepageshortcut.h"
 #include "vccuelist.h"
 #include "vclabel.h"
 #include "vcslider.h"
@@ -61,13 +66,98 @@
 #undef protected
 
 static int g_tick = -1;
+
+// A controller that is not there.
+struct NoDevice : QLCIOPlugin
+{
+    void init() override {}
+    QString name() override { return "None"; }
+    int capabilities() const override { return Input; }
+    QString pluginInfo() override { return {}; }
+    bool openInput(quint32, quint32) override { return true; }
+};
+
+// The input profile of each universe.
+static QStringList readControllers(QFile& f)
+{
+    QStringList profiles;
+    f.seek(0);
+    QXmlStreamReader x(&f);
+    while (!x.atEnd() && !(x.isEndElement() && x.name() == QStringLiteral("InputOutputMap")))
+    {
+        x.readNext();
+        if (!x.isStartElement()) continue;
+        if (x.name() == QStringLiteral("Universe")) profiles.append(QString());
+        if (x.name() == QStringLiteral("Input") && !profiles.isEmpty())
+            profiles.last() = x.attributes().value("Profile").toString();
+    }
+    return profiles;
+}
+
+// QLC+ moves the widgets of relative controls in threads of their own. Here this happens with the ticks,
+// so that every run is the same.
+struct Turn { uchar input = 127, output = 0; double value = 0; bool moving = false; };
+static QHash<QLCInputSource*, Turn> g_turns;
+void QLCInputSource::run() {}
+// Encoders work like in QLC+ 5. QLC+ 4 compares the value with where the widget is instead of with the value
+// before.
+// QLC+ sends the values for the light of a button that latches as its press and release. One that is not
+// dark when it is off would be pressed twice.
+void QLCInputSource::updateInputValue(uchar value)
+{
+    if (m_workingMode == Encoder)
+    {
+        if (value != m_inputValue) m_sensitivity = value < m_inputValue ? -qAbs(m_sensitivity) : qAbs(m_sensitivity);
+        m_inputValue = value;
+        m_outputValue = qBound(0, m_outputValue + char(m_sensitivity), 255);
+        emit inputValueChanged(m_universe, m_channel, m_outputValue);
+    }
+    else if (m_emitExtraPressRelease)
+    {
+        emit inputValueChanged(m_universe, m_channel, 255);
+        emit inputValueChanged(m_universe, m_channel, 0);
+    }
+    else m_inputValue = value;
+}
+static void keepTurning(VirtualConsole& console)
+{
+    for (VCWidget* widget : console.findChildren<VCWidget*>())
+        for (const auto& source : widget->m_inputs)
+        {
+            if (!source || source->workingMode() != QLCInputSource::Relative) continue;
+            // This is the loop of QLCInputSource::run().
+            Turn& turn = g_turns[source.data()];
+            const uchar output = source->m_outputValue;
+            if (turn.output != output) turn.value = output;
+            if (turn.input != source->m_inputValue || turn.moving)
+            {
+                turn.input = source->m_inputValue;
+                const double move = 127 - turn.input;
+                turn.moving = move != 0;
+                if (move != 0)
+                {
+                    turn.value = qBound(0.0, turn.value - move / source->m_sensitivity, 255.0);
+                    if (uchar(turn.value) != output)
+                    {
+                        // Sliders do not report where they are after this, so QLC+ would not move them back
+                        // to where they started.
+                        source->m_outputValue = uchar(turn.value);
+                        emit source->inputValueChanged(source->universe(), source->channel(), uchar(turn.value));
+                        turn.output = source->m_outputValue;
+                        continue;
+                    }
+                }
+            }
+            turn.output = output;
+        }
+}
 static bool g_silent = false;
 // Chasers that a cue list sends to a step.
 static QSet<quint32> g_cued;
 // Takes the place of the one in QLC+'s engine, which would need a device.
 bool InputOutputMap::sendFeedBack(quint32 universe, quint32 channel, uchar value, const QVariant& params)
 {
-    if (!g_silent) printf("light %d %u %u %d %d\n", g_tick, universe, channel, value, params.toInt());
+    if (!g_silent) printf("light %d %u %u %d %d\n", g_tick, universe, channel, value, qMax(params.toInt(), 0));
     return true;
 }
 
@@ -246,7 +336,28 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
             g_silent = false;
             frame->updateFeedback();
         }
-        else frame->slotSetPage(c[2].toInt());
+        else
+        {
+            // Opening the page that is open already rounds where the sliders with relative controls are. In
+            // QLCrs, nothing happens.
+            QList<std::pair<QLCInputSource*, uchar>> outputs;
+            if (c[2].toInt() == frame->currentPage())
+                for (VCSlider* slider : frame->findChildren<VCSlider*>())
+                    if (const auto source = slider->inputSource())
+                        outputs.append({source.data(), source->m_outputValue});
+            frame->slotSetPage(c[2].toInt());
+            for (const auto& [source, output] : outputs) source->m_outputValue = output;
+            // The page buttons of a frame that is off keep the light of the page before in QLC+.
+            if (frame->isDisabled())
+            {
+                frame->m_disableState = false;
+                for (const VCFramePageShortcut* shortcut : frame->m_pageShortcuts)
+                    if (const auto& source = shortcut->m_inputSource; source && source->isValid())
+                        frame->sendFeedback(source->feedbackValue(shortcut->m_page == frame->currentPage()
+                                                ? QLCInputFeedback::UpperValue : QLCInputFeedback::LowerValue), source);
+                frame->m_disableState = true;
+            }
+        }
         return;
     }
     // A button in a frame that was turned off while it was held stays down. QLCrs lets it go.
@@ -380,6 +491,15 @@ int main(int argc, char** argv)
         }
     }
 #ifdef CONSOLE
+    // The profiles count for lights and encoders, and QLC+ only knows them with a device.
+    const QStringList controllers = readControllers(f);
+    InputOutputMap* map = doc.inputOutputMap();
+    map->loadProfiles(QDir(resources.filePath("inputprofiles"), "*.qxi"));
+    static NoDevice noDevice;
+    while (map->universesCount() < quint32(controllers.size())) map->addUniverse();
+    for (int universe = 0; universe < controllers.size(); universe++)
+        if (QLCInputProfile* profile = map->profile(controllers[universe]))
+            map->universes().at(universe)->setInputPatch(&noDevice, 0, profile);
     VirtualConsole console(nullptr, &doc);
     f.seek(0);
     x.setDevice(&f);
@@ -513,6 +633,13 @@ int main(int argc, char** argv)
                 cues->slotUpdateStepList();
                 if (selected >= 0) cues->m_tree->setCurrentItem(cues->m_tree->topLevelItem(selected));
             }
+#endif
+#ifdef CONSOLE
+        // A slider that is out of reach has to be caught again. QLC+ notices it when the window hides the
+        // slider, and there is no window here.
+        for (VCSlider* slider : console.findChildren<VCSlider*>())
+            if (!slider->isEnabled()) slider->m_lastInputValue = -1;
+        if ((tick + 1) * 20 / 50 > tick * 20 / 50) keepTurning(console);
 #endif
         timer->timerTick();
 #ifdef CONSOLE

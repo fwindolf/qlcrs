@@ -118,12 +118,16 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
         let feedback = universe.feedback.iter().map(|patch| (Connection::Feedback(id), patch));
         for (connection, patch) in outputs.chain(input).chain(feedback) {
             let template = patch.options.get("initmessage");
-            let settings = LineSettings {
-                universe: id,
-                role: role_of(connection),
-                init: template.and_then(|name| show.midi_templates.get(name)).cloned(),
-                patch: patch.clone(),
-            };
+            let init = template.and_then(|name| show.midi_templates.get(name)).cloned();
+            let mut patch = patch.clone();
+            // Some controllers do not understand "note off", which only their profile says.
+            if matches!(connection, Connection::Feedback(_))
+                && let Some(profile) = &universe.profile
+                && show.profiles.get(profile).is_some_and(|profile| !profile.note_off)
+            {
+                patch.options.entry("MIDISendNoteOff".into()).or_insert_with(|| "false".into());
+            }
+            let settings = LineSettings { universe: id, role: role_of(connection), init, patch };
             lines.insert(line_of(connection), settings);
         }
     }
@@ -559,5 +563,41 @@ impl Engine {
             let _ = reports.send((adapter.clone(), Instant::now(), event));
         };
         self.adapters.insert(name.to_owned(), Adapter::start(program, report));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use qlcrs_core::{DeviceRef, InputProfile, Patch, Universe};
+
+    use super::*;
+
+    #[test]
+    fn lights_go_off_the_way_the_profile_says() {
+        let option = |note_off| {
+            let patch = Patch {
+                adapter: "MIDI".into(),
+                device: DeviceRef::default(),
+                options: BTreeMap::new(),
+            };
+            let universe = Universe {
+                input: Some(patch.clone()),
+                feedback: Some(patch),
+                profile: Some("Test Pad".into()),
+                ..Universe::default()
+            };
+            let profile = InputProfile { note_off, ..InputProfile::default() };
+            let mut show = Show::default();
+            show.universes.insert(0, universe);
+            show.profiles.insert("Test Pad".into(), Arc::new(profile));
+            let lines = wanted_lines(&show);
+            let of = |connection| lines[&line_of(connection)].patch.options.clone();
+            assert!(of(Connection::Input(0)).is_empty());
+            of(Connection::Feedback(0)).remove("MIDISendNoteOff")
+        };
+        assert_eq!(option(true), None);
+        assert_eq!(option(false).as_deref(), Some("false"));
     }
 }

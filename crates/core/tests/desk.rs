@@ -687,3 +687,168 @@ fn pad_lights_that_no_button_has_cannot_change() {
     );
     assert_eq!(error, Err(CommandError::NoPads));
 }
+
+const PAD: u32 = 1;
+const STICK: u32 = 2;
+const WHEEL_KNOB: u32 = 3;
+
+/// A button and two sliders for the dimmers, with a controller that has a profile.
+fn with_profile() -> Rig {
+    let own = Trigger {
+        control: Some(Control { universe: 0, channel: PAD, feedback: Feedback::default() }),
+        key: None,
+    };
+    let slides = |channel, fixture| {
+        let mut slider = slider(DESK, &[(fixture, 0)]);
+        let WidgetKind::Slider(kind) = &mut slider.kind else { panic!("not a slider") };
+        kind.trigger = control(channel);
+        slider
+    };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, toggle(LOOK), own)),
+        (B, slides(STICK, PAR_2)),
+        (C, slides(WHEEL_KNOB, PAR_2)),
+    ]);
+    let pad = ProfileControl {
+        extra_press: true,
+        off: 7,
+        on: 9,
+        variant: Some(6),
+        ..ProfileControl::default()
+    };
+    let stick = ProfileControl {
+        kind: ControlKind::Slider,
+        relative: true,
+        sensitivity: 16,
+        ..ProfileControl::default()
+    };
+    let wheel =
+        ProfileControl { kind: ControlKind::Encoder, sensitivity: 10, ..ProfileControl::default() };
+    let profile = InputProfile {
+        model: "Pad".into(),
+        controls: [(PAD, pad), (STICK, stick), (WHEEL_KNOB, wheel)].into(),
+        ..InputProfile::default()
+    };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    rig.edit(Command::PutProfile(Arc::new(profile)));
+    rig.edit(Command::PutUniverse(0, universe));
+    rig
+}
+
+#[test]
+fn buttons_without_lights_of_their_own_get_those_of_the_profile() {
+    let mut rig = with_profile();
+    rig.output();
+    rig.lights();
+    rig.after(DeskAction::Press(A));
+    let lights = rig.playback.take_lights();
+    let signal = lights.iter().find(|light| light.channel == PAD).unwrap().signal;
+    assert_eq!(signal, Signal { value: 9, variant: Some(6) });
+}
+
+#[test]
+fn a_button_that_latches_presses_each_time() {
+    let mut rig = with_profile();
+    rig.input(PAD, 127);
+    assert_eq!(rig.button(A), ButtonState::On);
+    rig.input(PAD, 0);
+    assert_eq!(rig.button(A), ButtonState::Off);
+}
+
+#[test]
+fn an_encoder_steps_in_the_direction_it_is_turned() {
+    let mut rig = with_profile();
+    rig.input(WHEEL_KNOB, 65);
+    rig.input(WHEEL_KNOB, 65);
+    assert_eq!(rig.slider(C), 20);
+    rig.input(WHEEL_KNOB, 1);
+    assert_eq!(rig.slider(C), 10);
+}
+
+#[test]
+fn an_encoder_that_repeats_its_value_goes_on_from_where_the_mouse_put_the_slider() {
+    let mut rig = with_profile();
+    for _ in 0..14 {
+        rig.input(WHEEL_KNOB, 65);
+    }
+    assert_eq!(rig.slider(C), 140);
+    rig.after(DeskAction::Move(C, 200));
+    rig.input(WHEEL_KNOB, 65);
+    assert_eq!(rig.slider(C), 210);
+}
+
+#[test]
+fn a_slider_that_comes_back_does_not_move_by_itself() {
+    let mut rig = with_profile();
+    let slider = rig.history.show().console[&B].clone();
+    rig.input(STICK, 255);
+    rig.edit(Command::RemoveWidget(B));
+    rig.edit(Command::PutWidget(B, slider));
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), 0);
+}
+
+#[test]
+fn profiles_with_impossible_steps_do_no_harm() {
+    for sensitivity in [i32::MIN, 0, i32::MAX] {
+        let mut rig = with_profile();
+        let name = rig.history.show().universes[&0].profile.clone().unwrap();
+        let mut profile = InputProfile::clone(&rig.history.show().profiles[&name]);
+        for control in profile.controls.values_mut() {
+            control.sensitivity = sensitivity;
+        }
+        rig.edit(Command::PutProfile(Arc::new(profile)));
+        for channel in [STICK, WHEEL_KNOB] {
+            for value in [255, 255, 0, 0] {
+                rig.input(channel, value);
+                rig.output();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stick_moves_its_slider_until_it_is_let_go() {
+    let mut rig = with_profile();
+    let mut positions = Vec::new();
+    // Full speed is 8 steps, every 50 ms.
+    rig.input(STICK, 255);
+    for _ in 0..4 {
+        for _ in 0..5 {
+            rig.output();
+        }
+        positions.push(rig.slider(B));
+    }
+    assert!(positions.is_sorted_by(|a, b| a < b), "{positions:?}");
+    rig.input(STICK, 127);
+    let stopped = rig.slider(B);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), stopped);
+
+    // From where the mouse put it.
+    rig.after(DeskAction::Move(B, 100));
+    rig.input(STICK, 0);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert!((50..100).contains(&rig.slider(B)), "{}", rig.slider(B));
+}
+
+#[test]
+fn a_stick_does_not_move_a_slider_that_is_out_of_reach() {
+    let mut rig = with_profile();
+    rig.after(DeskAction::Enable(DESK, false));
+    rig.input(STICK, 255);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), 0);
+    rig.after(DeskAction::Enable(DESK, true));
+    rig.output();
+    assert!(rig.slider(B) < 40, "it does not catch up: {}", rig.slider(B));
+}

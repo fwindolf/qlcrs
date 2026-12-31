@@ -16,6 +16,7 @@ mod pad;
 mod palette;
 mod patch;
 mod playback;
+mod profile;
 mod runner;
 mod show;
 
@@ -43,6 +44,7 @@ pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use patch::{DeviceRef, Patch, Universe};
 pub use playback::{LiveAction, LiveState, Plan, Playback, RestoredPlayback, SavedPlayback};
+pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use show::{
     Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,

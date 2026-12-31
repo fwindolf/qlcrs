@@ -62,6 +62,12 @@ jobs:
           sudo apt-get install -yq --no-install-recommends ninja-build libasound2-dev libfftw3-dev \
             libftdi1-dev libmad0-dev libsndfile1-dev libudev-dev libusb-1.0-0-dev ${{ matrix.packages }}
       - run: tools/reference/build.sh ${{ matrix.version }} ~/qlcplus
+      - name: Send the recorded network packets again
+        run: |
+          for protocol in artnet e131 osc; do
+            file=tools/reference/packets/$protocol.txt
+            ~/qlcplus/packets "$(find ~/qlcplus/build/plugins -name lib$protocol.so)" < $file | diff $file -
+          done
       - run: tools/reference/fetch-shows.sh ~/shows
       - name: Vary the projects that count beats
         if: ${{ !matrix.options }}
@@ -71,11 +77,12 @@ jobs:
         if: ${{ matrix.options }}
         run: |
           tools/reference/make-pads.py ~/shows-pads
-          cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads
+          tools/reference/make-controllers.py ~/shows-controllers ~/qlcplus/resources
+          cargo run --locked --release -p qlcrs-compare -- --qlc4 --console ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads ~/shows-controllers
       - name: Play what QLCrs saves
         if: ${{ matrix.options }}
         run: |
           for saved in --saved --edited; do
             cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows
-            cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads
+            cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads ~/shows-controllers
           done

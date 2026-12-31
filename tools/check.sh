@@ -97,6 +97,8 @@ if [ "$(uname)" = Linux ]; then
   [ -n "$programs" ] || { echo "FAILED  no test programs found for a slow computer"; exit 1; }
   core=0
   while read -r name program; do
+    # Both need the port of Art-Net.
+    [ "$name" != artnet-restart ] || finish
     begin "slow-$name" starved "$core" "$program"
     # Each has a core of its own.
     core=$(((core + 1) % $(nproc)))

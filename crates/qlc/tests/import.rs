@@ -211,6 +211,36 @@ fn controllers_keep_their_template() {
 }
 
 #[test]
+fn controllers_get_their_profile() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let profile = &show.profiles["Test Pad"];
+    assert_eq!((profile.protocol, profile.note_off), (InputProtocol::Midi, false));
+    let control = |name: &str, kind, sensitivity| ProfileControl {
+        name: name.into(),
+        kind,
+        sensitivity,
+        ..ProfileControl::default()
+    };
+    let pad = control("Pad", ControlKind::Button, 20);
+    let pad = ProfileControl { extra_press: true, off: 2, variant: Some(6), ..pad };
+    let stick = ProfileControl { relative: true, ..control("Stick", ControlKind::Slider, 40) };
+    let controls = [(10, pad), (11, stick), (12, control("Wheel", ControlKind::Encoder, 1))];
+    assert_eq!(profile.controls, BTreeMap::from(controls));
+    assert_eq!(profile.colours, BTreeMap::from([(5, ("Red".into(), 0xff0000))]));
+    assert_eq!(profile.variants, BTreeMap::from([(6, "Full".into())]));
+}
+
+#[test]
+fn says_which_profile_is_missing() {
+    let import = read_project(SHOW, &Library::default()).unwrap();
+    assert!(import.show.profiles.is_empty());
+    let missing = Skipped::UnknownProfile { profile: "Test Pad".into() };
+    assert!(import.skipped.contains(&missing), "{:?}", import.skipped);
+    let universe = &import.show.universes[&1];
+    assert_eq!(universe.profile.as_deref(), Some("Test Pad"), "it is saved again");
+}
+
+#[test]
 fn outputs_keep_the_device_and_its_settings() {
     let show = read_project(SHOW, &library()).unwrap().show;
     let option = |name: &str, value: &str| (name.to_owned(), value.to_owned());

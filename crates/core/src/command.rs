@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::console::{PadLights, check_widget};
 use crate::{
     Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
-    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    FunctionKind, GroupId, InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene,
+    Show, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -58,6 +58,10 @@ pub enum Command {
     PutMidiTemplate(String, Vec<u8>),
     /// A patch that still refers to it works without the message.
     RemoveMidiTemplate(String),
+    /// Adds an input profile, under its name, or replaces the one with the same name.
+    PutProfile(Arc<InputProfile>),
+    /// A universe that still refers to it works without the profile.
+    RemoveProfile(String),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -111,6 +115,7 @@ pub enum CommandError {
     /// Too many frames would be inside each other.
     TooManyFrames(WidgetId),
     UnknownMidiTemplate(String),
+    UnknownProfile(String),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
@@ -164,6 +169,7 @@ impl fmt::Display for CommandError {
             Self::UnknownMidiTemplate(name) => {
                 write!(f, "MIDI template {name} is not in the show")
             }
+            Self::UnknownProfile(name) => write!(f, "input profile {name} is not in the show"),
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
@@ -402,6 +408,18 @@ impl Command {
                 let old = show.midi_templates.remove(name);
                 let old = old.ok_or_else(|| CommandError::UnknownMidiTemplate(name.clone()))?;
                 Ok(vec![Self::PutMidiTemplate(name.clone(), old)])
+            }
+            Self::PutProfile(profile) => {
+                let name = profile.name();
+                Ok(vec![match show.profiles.insert(name.clone(), profile.clone()) {
+                    Some(old) => Self::PutProfile(old),
+                    None => Self::RemoveProfile(name),
+                }])
+            }
+            Self::RemoveProfile(name) => {
+                let old = show.profiles.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownProfile(name.clone()))?;
+                Ok(vec![Self::PutProfile(old)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

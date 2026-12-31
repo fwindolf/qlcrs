@@ -19,6 +19,9 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::RemoveUniverse(0)],
         vec![Command::PutMidiTemplate("Pads".into(), vec![0xf0, 0xf7])],
         vec![Command::RemoveMidiTemplate("Pads".into())],
+        vec![Command::PutProfile(Arc::default())],
+        vec![Command::PutProfile(Arc::new(InputProfile { note_off: true, ..Default::default() }))],
+        vec![Command::RemoveProfile(" ".into())],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
         vec![Command::RemoveDefinition(DefKey::of(&par())), Command::RemoveFunction(SCENE)],
     ];

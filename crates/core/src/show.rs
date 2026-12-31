@@ -4,8 +4,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier,
-    Palette, PaletteId, Universe,
+    Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix,
+    Merge, Modifier, Palette, PaletteId, Universe,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -291,6 +291,9 @@ pub struct Show {
     /// Messages that prepare a controller for use, by the name that patches refer to.
     #[serde(default)]
     pub midi_templates: BTreeMap<String, Vec<u8>>,
+    /// By the name that universes refer to.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Arc<InputProfile>>,
     #[serde(default)]
     pub console: Console,
 }

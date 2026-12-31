@@ -503,6 +503,59 @@ impl Widget {
         }
     }
 
+    /// Everything that a key or a controller can operate.
+    pub(crate) fn triggers_mut(&mut self) -> Vec<&mut Trigger> {
+        match &mut self.kind {
+            WidgetKind::Label => vec![],
+            WidgetKind::Frame(frame) => {
+                let mut triggers = vec![&mut frame.enable];
+                if let Some(pages) = &mut frame.pages {
+                    triggers.extend([&mut pages.next, &mut pages.previous]);
+                    triggers.extend(pages.pages.iter_mut().map(|page| &mut page.open));
+                }
+                triggers
+            }
+            WidgetKind::Button(button) => vec![&mut button.trigger],
+            WidgetKind::Slider(slider) => {
+                let other = match &mut slider.drives {
+                    SliderDrives::Level(level) => level.follows.as_mut(),
+                    SliderDrives::Function { flash, .. } => flash.as_mut(),
+                    SliderDrives::Submaster { .. } => None,
+                };
+                [&mut slider.trigger].into_iter().chain(other).collect()
+            }
+            WidgetKind::SpeedDial(SpeedDial {
+                fader,
+                tap,
+                double,
+                halve,
+                reset,
+                apply,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter_mut().map(|preset| &mut preset.trigger);
+                [fader, tap, double, halve, reset, apply].into_iter().chain(presets).collect()
+            }
+            WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
+                vec![play, stop, next, previous, fader]
+            }
+            WidgetKind::XyPad(XyPad {
+                pan,
+                pan_fine,
+                tilt,
+                tilt_fine,
+                width,
+                height,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter_mut().map(|preset| &mut preset.trigger);
+                [pan, pan_fine, tilt, tilt_fine, width, height].into_iter().chain(presets).collect()
+            }
+        }
+    }
+
     /// What the pad of a button shows.
     pub fn pad(&self) -> Option<&Feedback> {
         match &self.kind {

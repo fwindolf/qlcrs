@@ -417,7 +417,7 @@ impl Plan {
             canvases,
             matrices,
             curves,
-            layout: Arc::new(Layout::new(&show.console)),
+            layout: Arc::new(Layout::new(show)),
         }
     }
 
@@ -1096,7 +1096,7 @@ impl Playback {
     pub fn operate_at(&mut self, action: DeskAction, offset_ms: i64) {
         self.offset_ms = offset_ms;
         let layout = self.plan.layout.clone();
-        self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
+        self.with_desk(|desk, playback| desk.act(&layout, playback, action));
         self.offset_ms = 0;
     }
 
@@ -1548,7 +1548,7 @@ impl Playback {
         let elapsed_ms = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
         self.now_ms += i64::from(elapsed_ms);
         let layout = self.plan.layout.clone();
-        self.with_desk(|desk, playback| desk.before_tick(&layout.console, playback));
+        self.with_desk(|desk, playback| desk.before_tick(&layout, playback, elapsed_ms));
         for change in self.runner.tick(&self.plan.functions, elapsed_ms) {
             self.change_fader(change);
         }

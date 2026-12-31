@@ -19,7 +19,8 @@ Functions that QLCrs cannot play yet are left out, for example the ones that hav
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
 speeds, because real ones mostly count whole beats. `make-pads.py` makes projects for the virtual console with an XY
-pad that has every kind of preset, because real pads hardly use them.
+pad that has every kind of preset, because real pads hardly use them. `make-controllers.py` makes projects whose
+controllers have input profiles with every kind of control, and puts these profiles into the resources of QLC+.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
 dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
@@ -31,6 +32,17 @@ that use random numbers are compared: the build gives them a fixed seed.
 
 QLC+ sends zeros when it starts. QLCrs goes on where it was, see the [README](../../README.md). The
 comparison does not cover this.
+
+## Network packets
+
+`packets/*.txt` hold what the network plugins of QLC+ do with universes and inputs: the steps, and below each one the
+packets that it sends and the values that it reports. Both versions do the same. `packets` runs a file again, without
+sending anything:
+
+    target/qlcplus-5.4.0/packets target/qlcplus-5.4.0/build/plugins/artnet/src/libartnet.so < tools/reference/packets/artnet.txt
+
+A test of `qlcrs-artnet` sends the same frames and compares the packets. It leaves out the sequence number, the search
+for devices, and frames that are repeated. E1.31, OSC and the inputs of Art-Net have no adapter in QLCrs yet.
 
 ## Saved projects
 
@@ -62,6 +74,10 @@ tilt faders are compared: QLC+ keeps those of presets on after their effect has 
 presets, and sends none for the other controls. Pads of QLC+ 5 files that start between two whole positions are left
 out, because QLC+ 4 reads those as 0.
 
+QLC+ moves the sliders of relative controls in threads of their own. The reference program moves them with the ticks.
+While such a control is not in its middle, the light of its slider is not compared. Only sliders have relative controls
+and encoders here, not dials.
+
 QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+:
 
 | QLC+ 4.14.3 | QLCrs |
@@ -92,6 +108,10 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | After a scene preset is turned off, the area of an XY pad is shown, but its faders ignore it. | They keep to it. |
 | A preset for the end of an XY pad gives the light of the fader one step more than the mouse there. | The light is the same. |
 | A scene preset does not follow an XY pad that has moved its heads before. | It always does. |
+| A control that latches presses and releases with its two light values. If the lower one is not 0, that is two presses. | It is always one press and one release. |
+| An encoder that repeats its value gets stuck near it, and ignores where the mouse has moved its slider. QLC+ 5 corrects this. | Like in QLC+ 5. |
+| Opening the page of a frame that is open already rounds where the sliders with relative controls are. | Nothing happens. |
+| The page buttons of a frame that is off keep the light of the page before. | They show the page. |
 | After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
@@ -111,6 +131,7 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | A crossfade between two steps of a sequence goes dark. | The next step comes at the end of the fader. |
 | The cues of old files become a chaser whose steps last no time. | Each cue lasts until somebody goes on. |
 | The crossfader and submasters do not dim cues that are collections. | They do. |
+| The kinds of light of a speed dial's presets are lost when the show opens. | They stay. |
 | An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |
 
 Nothing is edited while the comparison plays. There, one more thing differs: a channel that somebody unticks in the

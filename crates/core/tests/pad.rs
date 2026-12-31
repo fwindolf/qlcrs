@@ -494,3 +494,28 @@ fn edits_do_not_disturb_a_scene_preset() {
     turn(&mut playback, 1, 0);
     assert_eq!(state(&playback).position.x, 100.0);
 }
+
+#[test]
+fn a_joystick_moves_the_pad_until_it_is_let_go() {
+    let mut show = show(pad());
+    let stick = ProfileControl { relative: true, sensitivity: 16, ..ProfileControl::default() };
+    let profile = InputProfile { controls: [(1, stick)].into(), ..InputProfile::default() };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let commands = vec![Command::PutProfile(Arc::new(profile)), Command::PutUniverse(0, universe)];
+    show.apply("test", "Profile", commands).unwrap();
+    let mut playback = playing(&show);
+    let pan_after = |playback: &mut Playback, value| {
+        turn(playback, 1, value);
+        for _ in 0..10 {
+            next(playback);
+        }
+        next(playback).0[0]
+    };
+    let moved = pan_after(&mut playback, 255);
+    assert!((20..60).contains(&moved), "{moved}");
+    assert_eq!(pan_after(&mut playback, 127), moved);
+    // From where the mouse put it.
+    after(&mut playback, PadAction::Move(at(200.0, 0.0)));
+    let back = pan_after(&mut playback, 0);
+    assert!((140..190).contains(&back), "{back}");
+}

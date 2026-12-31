@@ -38,6 +38,8 @@ pub enum Skipped {
     UnknownModifier { fixture: String, modifier: String },
     /// The message was not found, so the controller may not light up.
     UnknownMidiTemplate { template: String },
+    /// The input profile was not found, so its lights and the names of its controls are missing.
+    UnknownProfile { profile: String },
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
@@ -68,6 +70,7 @@ impl fmt::Display for Skipped {
             Self::UnknownMidiTemplate { template } => {
                 write!(f, "MIDI template {template} not found")
             }
+            Self::UnknownProfile { profile } => write!(f, "input profile {profile} not found"),
             Self::UnknownScript { name, script, .. } => {
                 write!(f, "{name}: left out, because script {script} was not found")
             }
@@ -217,6 +220,13 @@ impl Import {
                     self.show.midi_templates.insert(name.clone(), message.clone());
                 } else {
                     self.skipped.push(Skipped::UnknownMidiTemplate { template: name.clone() });
+                }
+            }
+            if let Some(name) = &universe.profile {
+                if let Some(profile) = library.profile(name) {
+                    self.show.profiles.insert(name.clone(), profile.clone());
+                } else {
+                    self.skipped.push(Skipped::UnknownProfile { profile: name.clone() });
                 }
             }
             let id = id.unwrap_or(index as u16);
