@@ -1,5 +1,7 @@
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
 use qlcrs_core::*;
 
@@ -104,4 +106,23 @@ fn a_show_survives_saving_and_loading() {
         .unwrap();
     let json = serde_json::to_string(history.show()).unwrap();
     assert_eq!(&serde_json::from_str::<Show>(&json).unwrap(), history.show());
+}
+
+#[test]
+fn a_curve_in_use_cannot_be_removed() {
+    let mut history = rig();
+    let before = history.show().clone();
+    let curve = Modifier { name: "Invert".into(), points: vec![(0, 255), (255, 0)] };
+    let mut par = before.fixtures[&PAR].clone();
+    par.modifiers.insert(0, curve.name.clone());
+
+    let unknown = history.apply("test", "Too early", vec![Command::PutFixture(PAR, par.clone())]);
+    assert!(unknown.is_err());
+    let commands = vec![Command::PutModifier(Arc::new(curve)), Command::PutFixture(PAR, par)];
+    history.apply("test", "Invert", commands).unwrap();
+    let remove = vec![Command::RemoveModifier("Invert".into())];
+    assert!(history.apply("test", "Remove", remove).is_err());
+
+    history.undo().unwrap();
+    assert_eq!(*history.show(), before);
 }

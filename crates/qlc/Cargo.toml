@@ -1,6 +1,6 @@
 [package]
-name = "qlcrs-protocol"
-description = "Messages and connection between the engine and its clients."
+name = "qlcrs-qlc"
+description = "Reads QLC+ fixture definitions (.qxf) and projects (.qxw)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,4 @@ workspace = true
 
 [dependencies]
 qlcrs-core.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-interprocess = "2"
+roxmltree = "0.21"

@@ -87,8 +87,8 @@ fn fades_run_over_time() {
     playback.act(StartScene(A));
     assert_eq!(
         playback.tick(Duration::from_millis(250))[0][DIMMER],
-        150,
-        "goes on from where it was"
+        125,
+        "fades from where it was, over the whole fade time"
     );
 }
 
@@ -137,4 +137,20 @@ fn a_removed_scene_stops() {
     playback.set_plan(Arc::new(Plan::new(history.show())));
     assert_eq!(playback.tick(TICK)[0][DIMMER], 0);
     assert_eq!(playback.state().active, []);
+}
+
+#[test]
+fn a_curve_is_applied_after_the_grand_master() {
+    let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
+    let curve = Modifier { name: "Invert".into(), points: vec![(0, 255), (255, 0)] };
+    let mut par = history.show().fixtures[&PAR].clone();
+    par.modifiers.insert(0, curve.name.clone());
+    let commands = vec![Command::PutModifier(Arc::new(curve)), Command::PutFixture(PAR, par)];
+    history.apply("test", "Invert the dimmer", commands).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 255, "0 is inverted too");
+    playback.act(StartScene(A));
+    playback.act(GrandMaster(128));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 155);
 }

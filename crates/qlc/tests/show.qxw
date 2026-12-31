@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE Workspace>
+<Workspace xmlns="http://www.qlcplus.org/Workspace" CurrentWindow="FixtureManager">
+ <Creator>
+  <Name>Q Light Controller Plus</Name>
+  <Version>4.14.3</Version>
+ </Creator>
+ <Engine>
+  <Fixture>
+   <Manufacturer>Generic</Manufacturer>
+   <Model>Generic RGBW</Model>
+   <Mode>RGBW Dimmer</Mode>
+   <ID>0</ID>
+   <Name>Front</Name>
+   <Universe>1</Universe>
+   <Address>10</Address>
+   <Channels>5</Channels>
+   <ForcedLTP>0</ForcedLTP>
+   <Modifier Channel="4" Name="Half"/>
+  </Fixture>
+  <Fixture>
+   <Manufacturer>Generic</Manufacturer>
+   <Model>Generic</Model>
+   <Mode>Generic</Mode>
+   <ID>1</ID>
+   <Name>Dimmers</Name>
+   <Universe>0</Universe>
+   <Address>0</Address>
+   <Channels>4</Channels>
+   <ForcedLTP>0,1,2,3,4,5</ForcedLTP>
+   <Modifier Channel="0" Name="Not installed"/>
+  </Fixture>
+  <Fixture>
+   <Manufacturer>Acme</Manufacturer>
+   <Model>Laser</Model>
+   <Mode>3 channel</Mode>
+   <ID>2</ID>
+   <Name>Laser</Name>
+   <Universe>0</Universe>
+   <Address>100</Address>
+   <Channels>3</Channels>
+  </Fixture>
+  <Fixture>
+   <Manufacturer>Generic</Manufacturer>
+   <Model>Generic</Model>
+   <Mode>Generic</Mode>
+   <ID>5</ID>
+   <Name>On top</Name>
+   <Universe>0</Universe>
+   <Address>3</Address>
+   <Channels>1</Channels>
+  </Fixture>
+  <Function ID="3" Type="Scene" Name="Warm">
+   <Speed FadeIn="500" FadeOut="1000" Duration="0"/>
+   <FixtureVal ID="0">0,255,1,0,4,200,9,50</FixtureVal>
+   <FixtureVal ID="77">0,255</FixtureVal>
+  </Function>
+  <Function ID="4" Type="Scene" Name="Old">
+   <Bus Role="Fade">2</Bus>
+  </Function>
+  <Function ID="6" Type="Chaser" Name="Loop"/>
+  <Function ID="7" Type="Chaser" Name="Loop 2"/>
+ </Engine>
+ <VirtualConsole/>
+</Workspace>

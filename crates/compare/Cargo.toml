@@ -1,6 +1,6 @@
 [package]
-name = "qlcrs"
-description = "QLCrs desktop app."
+name = "qlcrs-compare"
+description = "Plays projects in QLC+ and QLCrs and compares the DMX output."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,4 @@ workspace = true
 
 [dependencies]
 qlcrs-core.workspace = true
-qlcrs-protocol.workspace = true
-gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
+qlcrs-qlc.workspace = true

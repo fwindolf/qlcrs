@@ -9,7 +9,9 @@ mod playback;
 mod show;
 
 pub use command::{Command, CommandError};
-pub use fixture::{Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Merge};
+pub use fixture::{
+    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Merge, Modifier,
+};
 pub use history::{History, Revision};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
 pub use show::{DefKey, Fixture, FixtureId, Scene, SceneId, Show, UNIVERSE_SIZE};

@@ -1,0 +1,88 @@
+// Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
+// reference show.qxw resources/ TICKS [start:ID@TICK | stop:ID@TICK | gm:VALUE@TICK]...
+#include <QGuiApplication>
+#include <QFile>
+#include <QDirIterator>
+#include <QXmlStreamReader>
+#include <cstdio>
+#include <unistd.h>
+#include <cstring>
+#include <QRandomGenerator>
+#define private public
+#define protected public
+#include "doc.h"
+#include "mastertimer.h"
+#include "universe.h"
+#undef private
+#undef protected
+#include "inputoutputmap.h"
+#include "function.h"
+#include "functionparent.h"
+#include "qlcfixturedefcache.h"
+#include "rgbscriptscache.h"
+#include "qlcmodifierscache.h"
+
+// Virtual clock: QLC+ reads the wall clock for beats and step timing. It must follow the ticks instead.
+#include <time.h>
+static long long g_ns = 1000000000LL;
+extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept
+{
+    t->tv_sec = g_ns / 1000000000LL; t->tv_nsec = g_ns % 1000000000LL; return 0;
+}
+
+// QLC+ 4.14 has no elapsed time argument.
+template <class U> void process(U* u, uint ms)
+{
+    if constexpr (requires { u->processFaders(ms); }) u->processFaders(ms); else u->processFaders();
+}
+
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    qInstallMessageHandler([](QtMsgType t, const QMessageLogContext&, const QString& m) {
+        if (t >= QtWarningMsg) fprintf(stderr, "%s\n", qPrintable(m)); });
+    { const QRandomGenerator seeded(1); memcpy(static_cast<void*>(QRandomGenerator::global()), &seeded, sizeof seeded); }
+    const QStringList a = app.arguments();
+    Doc doc(nullptr);
+    const QDir resources(a[2]);
+    QDirIterator it(resources.filePath("fixtures"), {"*.qxf"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) doc.fixtureDefCache()->loadQXF(it.next());
+    doc.rgbScriptsCache()->load(QDir(resources.filePath("rgbscripts")));
+    doc.modifiersCache()->load(QDir(resources.filePath("modifierstemplates")), true);
+    QFile f(a[1]);
+    f.open(QIODevice::ReadOnly);
+    QXmlStreamReader x(&f);
+    x.readNextStartElement();
+    while (x.readNextStartElement())
+        if (x.name() == QStringLiteral("Engine")) doc.loadXML(x, false); else x.skipCurrentElement();
+    MasterTimer* timer = doc.masterTimer();
+    const auto universes = doc.inputOutputMap()->universes();
+    // Universe threads would process the faders a second time, at random moments. Keep them asleep.
+    for (Universe* u : universes) QObject::disconnect(timer, nullptr, u, nullptr);
+    for (int tick = 0; tick < a[3].toInt(); tick++)
+    {
+        for (const QString& s : a.mid(4))
+        {
+            const QStringList p = s.split('@');
+            if (p[1].toInt() != tick) continue;
+            const QStringList c = p[0].split(':');
+            if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
+            Function* fn = doc.function(c[1].toUInt());
+            if (c[0] == "start") fn->start(timer, FunctionParent::master());
+            else fn->stop(FunctionParent::master());
+        }
+        g_ns += 20000000LL;
+        timer->timerTick();
+        QCoreApplication::processEvents();
+        for (Universe* u : universes)
+        {
+            process(u, MasterTimer::tick());
+            QByteArray v = *u->postGMValues();
+            int n = v.size(); while (n > 0 && v[n - 1] == 0) n--;
+            if (n) printf("%d %d %s\n", tick, u->id(), v.left(n).toHex(' ').constData());
+        }
+    }
+    puts("end");
+    fflush(stdout);
+    _exit(0);
+}

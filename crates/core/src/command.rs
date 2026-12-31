@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DefKey, Fixture, FixtureDef, FixtureId, Scene, SceneId, Show, UNIVERSE_SIZE};
+use crate::{
+    DefKey, Fixture, FixtureDef, FixtureId, Modifier, Scene, SceneId, Show, UNIVERSE_SIZE,
+};
 
 /// The only way to change a [`Show`].
 ///
@@ -14,6 +16,9 @@ pub enum Command {
     /// Adds a definition or replaces the one with the same manufacturer and model.
     PutDefinition(Arc<FixtureDef>),
     RemoveDefinition(DefKey),
+    /// Adds a response curve or replaces the one with the same name.
+    PutModifier(Arc<Modifier>),
+    RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
     /// Also removes the fixture from every scene.
@@ -41,6 +46,8 @@ pub enum CommandError {
     },
     InvalidDefinition(DefKey),
     DefinitionInUse(DefKey),
+    UnknownModifier(String),
+    ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
     AddressTaken {
@@ -64,6 +71,8 @@ impl fmt::Display for CommandError {
                 write!(f, "fixture type {} has a mode with a missing channel", key.0)
             }
             Self::DefinitionInUse(key) => write!(f, "fixture type {} is still in use", key.0),
+            Self::UnknownModifier(name) => write!(f, "response curve {name} is not in the show"),
+            Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
             }
@@ -112,6 +121,23 @@ impl Command {
                     .remove(key)
                     .ok_or_else(|| CommandError::UnknownDefinition(key.clone()))?;
                 Ok(vec![Self::PutDefinition(old)])
+            }
+            Self::PutModifier(modifier) => {
+                let name = modifier.name.clone();
+                Ok(vec![match show.modifiers.insert(name.clone(), modifier.clone()) {
+                    Some(old) => Self::PutModifier(old),
+                    None => Self::RemoveModifier(name),
+                }])
+            }
+            Self::RemoveModifier(name) => {
+                let mut used =
+                    show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
+                if used.any(|used| used == name) {
+                    return Err(CommandError::ModifierInUse(name.clone()));
+                }
+                let old = show.modifiers.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownModifier(name.clone()))?;
+                Ok(vec![Self::PutModifier(old)])
             }
             Self::PutFixture(id, fixture) => {
                 check_fixture(show, *id, fixture)?;
@@ -210,8 +236,13 @@ fn check_fixture(show: &Show, id: FixtureId, fixture: &Fixture) -> Result<(), Co
     if wanted.end > UNIVERSE_SIZE {
         return Err(CommandError::AddressOutOfRange(id));
     }
-    if let Some(channel) = fixture.merge.keys().find(|&&c| c as usize >= mode.channels.len()) {
+    let mut settings = fixture.merge.keys().chain(&fixture.no_fade).chain(fixture.modifiers.keys());
+    if let Some(channel) = settings.find(|&&channel| channel as usize >= mode.channels.len()) {
         return Err(CommandError::UnknownChannel { fixture: id, channel: *channel });
+    }
+    if let Some(name) = fixture.modifiers.values().find(|&name| !show.modifiers.contains_key(name))
+    {
+        return Err(CommandError::UnknownModifier(name.clone()));
     }
     let taken = show.fixtures.iter().find(|(other_id, other)| {
         let used = range(other, show.channel_count(other));

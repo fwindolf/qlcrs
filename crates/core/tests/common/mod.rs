@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::*;
@@ -40,6 +40,8 @@ pub fn fixture(address: u16) -> Fixture {
         universe: 0,
         address,
         merge: BTreeMap::new(),
+        no_fade: BTreeSet::new(),
+        modifiers: BTreeMap::new(),
     }
 }
 

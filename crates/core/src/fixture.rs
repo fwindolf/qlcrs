@@ -43,6 +43,38 @@ pub enum Merge {
     Ltp,
 }
 
+/// A response curve that is applied to a channel last, after the grand master.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Modifier {
+    pub name: String,
+    /// Points of the curve, with straight lines in between.
+    pub points: Vec<(u8, u8)>,
+}
+
+impl Modifier {
+    /// The output for every input value. Rounding follows QLC+.
+    pub fn curve(&self) -> [u8; 256] {
+        let mut curve = [0; 256];
+        for pair in self.points.windows(2) {
+            let ((from, low), (to, high)) = (pair[0], pair[1]);
+            let step = if to > from {
+                (f32::from(high) - f32::from(low)) / f32::from(to - from)
+            } else {
+                0.0
+            };
+            let mut value = f32::from(low);
+            for input in from..to {
+                curve[input as usize] = value as u8;
+                value += step;
+            }
+        }
+        if let Some(&(input, output)) = self.points.last() {
+            curve[input as usize] = output;
+        }
+        curve
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capability {
     pub min: u8,

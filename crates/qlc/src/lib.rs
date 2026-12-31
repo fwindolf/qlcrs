@@ -1,0 +1,15 @@
+//! Reads the files of QLC+: fixture definitions (`.qxf`) and projects (`.qxw`).
+//!
+//! Nothing is skipped silently. Whatever QLCrs cannot take over yet ends up in [`Import::skipped`].
+
+mod fixture;
+mod library;
+mod modifier;
+mod project;
+mod xml;
+
+pub use fixture::read_fixture;
+pub use library::Library;
+pub use modifier::read_modifier;
+pub use project::{Import, Skipped, read_project};
+pub use xml::Error;

@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelDef, FixtureDef, Merge};
+use crate::{ChannelDef, FixtureDef, Merge, Modifier};
 
 pub const UNIVERSE_SIZE: usize = 512;
 
@@ -35,6 +35,12 @@ pub struct Fixture {
     /// Channels that do not use the default merge rule of their group.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub merge: BTreeMap<u16, Merge>,
+    /// Channels that jump to their value instead of fading.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub no_fade: BTreeSet<u16>,
+    /// Channels with a response curve, by the name of the curve.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modifiers: BTreeMap<u16, String>,
 }
 
 /// Channel values that are applied together.
@@ -59,6 +65,8 @@ pub struct Scene {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Show {
     pub definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
+    #[serde(default)]
+    pub modifiers: BTreeMap<String, Arc<Modifier>>,
     pub fixtures: BTreeMap<FixtureId, Fixture>,
     pub scenes: BTreeMap<SceneId, Scene>,
 }

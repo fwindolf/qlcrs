@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelGroup, FixtureId, Merge, SceneId, Show, UNIVERSE_SIZE};
+use crate::{ChannelGroup, Fixture, FixtureId, Merge, SceneId, Show, UNIVERSE_SIZE};
 
 /// A show reduced to what playback needs, with every value resolved to a DMX channel.
 ///
@@ -15,23 +15,45 @@ pub struct Plan {
     /// One entry per DMX channel, `None` when nothing is patched there.
     slots: Vec<Option<Slot>>,
     scenes: BTreeMap<SceneId, PlannedScene>,
+    /// DMX channels with a response curve.
+    curves: Vec<(usize, [u8; 256])>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Slot {
     owner: FixtureId,
     merge: Merge,
-    /// Follows the grand master and blackout.
-    intensity: bool,
+    /// Follows the grand master.
+    mastered: bool,
     default: u8,
 }
 
 #[derive(Clone, Debug)]
 struct PlannedScene {
-    fade_in: Duration,
-    fade_out: Duration,
-    /// DMX channel and value, sorted by channel.
-    values: Vec<(usize, u8)>,
+    fade_in_ms: u32,
+    fade_out_ms: u32,
+    fades: Vec<PlannedFade>,
+}
+
+/// One channel of a scene, or a coarse and fine pair that fades as a single 16-bit value.
+#[derive(Clone, Debug)]
+struct PlannedFade {
+    index: usize,
+    coarse: Option<u8>,
+    fine: Option<u8>,
+    can_fade: bool,
+    intensity: bool,
+}
+
+impl PlannedFade {
+    fn width(&self) -> usize {
+        1 + usize::from(self.fine.is_some())
+    }
+
+    fn target(&self) -> u32 {
+        let coarse = u32::from(self.coarse.unwrap_or(0));
+        self.fine.map_or(coarse, |fine| coarse << 8 | u32::from(fine))
+    }
 }
 
 impl Plan {
@@ -39,19 +61,19 @@ impl Plan {
         let universes =
             show.fixtures.values().map(|fixture| fixture.universe as usize + 1).max().unwrap_or(0);
         let mut slots = vec![None; universes * UNIVERSE_SIZE];
-        let mut starts = BTreeMap::new();
+        let mut curves = Vec::new();
         for (&id, fixture) in &show.fixtures {
-            let start = fixture.universe as usize * UNIVERSE_SIZE + fixture.address as usize;
-            starts.insert(id, start);
+            let start = first_slot(fixture);
+            for (&channel, name) in &fixture.modifiers {
+                curves.push((start + channel as usize, show.modifiers[name].curve()));
+            }
             for (offset, channel) in show.channels(fixture).into_iter().flatten().enumerate() {
+                let merge = fixture.merge.get(&(offset as u16)).copied();
+                let merge = merge.unwrap_or_else(|| channel.default_merge());
                 slots[start + offset] = Some(Slot {
                     owner: id,
-                    merge: fixture
-                        .merge
-                        .get(&(offset as u16))
-                        .copied()
-                        .unwrap_or_else(|| channel.default_merge()),
-                    intensity: channel.group == ChannelGroup::Intensity,
+                    merge,
+                    mastered: channel.group == ChannelGroup::Intensity && merge == Merge::Htp,
                     default: channel.default,
                 });
             }
@@ -60,27 +82,51 @@ impl Plan {
             .scenes
             .iter()
             .map(|(&id, scene)| {
-                let mut values: Vec<_> = scene
+                let fades = scene
                     .values
                     .iter()
-                    .flat_map(|(fixture, values)| {
-                        let start = starts[fixture];
-                        values
-                            .iter()
-                            .map(move |(&channel, &value)| (start + channel as usize, value))
-                    })
+                    .flat_map(|(id, values)| plan_fades(show, &show.fixtures[id], values))
                     .collect();
-                values.sort_unstable();
-                let planned = PlannedScene {
-                    fade_in: Duration::from_millis(scene.fade_in_ms.into()),
-                    fade_out: Duration::from_millis(scene.fade_out_ms.into()),
-                    values,
-                };
-                (id, planned)
+                let (fade_in_ms, fade_out_ms) = (scene.fade_in_ms, scene.fade_out_ms);
+                (id, PlannedScene { fade_in_ms, fade_out_ms, fades })
             })
             .collect();
-        Self { universes, slots, scenes }
+        Self { universes, slots, scenes, curves }
     }
+}
+
+fn first_slot(fixture: &Fixture) -> usize {
+    fixture.universe as usize * UNIVERSE_SIZE + fixture.address as usize
+}
+
+fn plan_fades(show: &Show, fixture: &Fixture, values: &BTreeMap<u16, u8>) -> Vec<PlannedFade> {
+    let channels = show.channels(fixture).unwrap_or_default();
+    let start = first_slot(fixture);
+    let mut fades: Vec<PlannedFade> = Vec::with_capacity(values.len());
+    for (&number, &value) in values {
+        let number = number as usize;
+        // A fine channel belongs to the channel before it when both do the same thing.
+        let coarse = number.checked_sub(1).filter(|&before| {
+            channels[number].fine
+                && !channels[before].fine
+                && channels[before].group == channels[number].group
+        });
+        if let Some(coarse) = coarse
+            && let Some(fade) = fades.last_mut().filter(|fade| fade.index == start + coarse)
+        {
+            fade.fine = Some(value);
+            continue;
+        }
+        let first = coarse.unwrap_or(number);
+        fades.push(PlannedFade {
+            index: start + first,
+            coarse: coarse.is_none().then_some(value),
+            fine: coarse.is_some().then_some(value),
+            can_fade: !fixture.no_fade.contains(&(first as u16)),
+            intensity: channels[first].group == ChannelGroup::Intensity,
+        });
+    }
+    fades
 }
 
 /// Something that changes the light now. Unlike a command, it cannot be undone.
@@ -107,15 +153,100 @@ impl Default for LiveState {
     }
 }
 
+/// A channel on its way from one value to another.
+///
+/// The arithmetic copies QLC+, including that it cuts off fractions.
+#[derive(Clone, Debug)]
+struct Fade {
+    index: usize,
+    width: usize,
+    start: u32,
+    target: u32,
+    current: u32,
+    elapsed_ms: u32,
+    fade_ms: u32,
+    can_fade: bool,
+    intensity: bool,
+    end: FadeEnd,
+}
+
+/// What a fade does once its scene has been stopped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FadeEnd {
+    /// The scene is running, or this is an intensity channel that fades to 0.
+    None,
+    /// Look up which value the scenes below leave on the channel, and fade there.
+    FindTarget,
+    /// Let go of the channel when the target is reached.
+    Release,
+}
+
+impl Fade {
+    fn new(planned: &PlannedFade, fade_ms: u32, values: &[u8]) -> Self {
+        let mut fade = Self {
+            index: planned.index,
+            width: planned.width(),
+            start: 0,
+            target: planned.target(),
+            current: 0,
+            elapsed_ms: 0,
+            fade_ms: if planned.can_fade { fade_ms } else { 0 },
+            can_fade: planned.can_fade,
+            intensity: planned.intensity,
+            end: FadeEnd::None,
+        };
+        fade.current = fade.read(values);
+        fade.start = fade.current;
+        if planned.coarse.is_none() {
+            // QLC+ moves the coarse channel to 0 when a scene only holds the fine one.
+            fade.start &= 0xff;
+        }
+        fade
+    }
+
+    fn read(&self, values: &[u8]) -> u32 {
+        values[self.index..self.index + self.width]
+            .iter()
+            .fold(0, |sum, &byte| sum << 8 | u32::from(byte))
+    }
+
+    fn retarget(&mut self, target: u32, fade_ms: u32) {
+        self.start = self.current;
+        self.target = target;
+        self.elapsed_ms = 0;
+        self.fade_ms = if self.can_fade { fade_ms } else { 0 };
+    }
+
+    fn advance(&mut self, elapsed_ms: u32) {
+        self.elapsed_ms = self.elapsed_ms.saturating_add(elapsed_ms);
+        self.current = if self.done() {
+            self.target
+        } else {
+            let part = f64::from(self.elapsed_ms) / f64::from(self.fade_ms);
+            let moved = (f64::from(self.start.abs_diff(self.target)) * part) as u32;
+            if self.target > self.start { self.start + moved } else { self.start - moved }
+        };
+    }
+
+    fn done(&self) -> bool {
+        self.elapsed_ms >= self.fade_ms
+    }
+
+    fn write(&self, values: &mut [u8], slots: &[Option<Slot>]) {
+        let htp = slots[self.index].is_some_and(|slot| slot.merge == Merge::Htp);
+        if htp && self.current < self.read(values) {
+            return;
+        }
+        for (offset, value) in values[self.index..self.index + self.width].iter_mut().enumerate() {
+            *value = (self.current >> (8 * (self.width - 1 - offset))) as u8;
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Running {
     scene: SceneId,
-    /// How far the scene is faded in, from 0 to 1. Used by highest-value channels.
-    level: f32,
-    /// How far latest-value channels have moved since the last start, from 0 to 1.
-    progress: f32,
-    /// Where latest-value channels were at the last start, in the order of the scene's values.
-    from: Vec<(usize, u8)>,
+    fades: Vec<Fade>,
     stopping: bool,
 }
 
@@ -123,6 +254,7 @@ struct Running {
 #[derive(Debug)]
 pub struct Playback {
     plan: Arc<Plan>,
+    /// In the order they were started. Later ones win on latest-value channels.
     running: Vec<Running>,
     grand_master: u8,
     blackout: bool,
@@ -164,101 +296,128 @@ impl Playback {
         let universes = plan.universes.max(self.output.len());
         self.values.resize(universes * UNIVERSE_SIZE, 0);
         self.output.resize(universes, [0; UNIVERSE_SIZE]);
+        let slot = |plan: &Plan, index: usize| plan.slots.get(index).copied().flatten();
         for (index, value) in self.values.iter_mut().enumerate() {
-            let new = plan.slots.get(index).copied().flatten();
-            let old = self.plan.slots.get(index).copied().flatten();
-            if new != old {
+            let new = slot(&plan, index);
+            if new != slot(&self.plan, index) {
                 *value = new.map_or(0, |slot| slot.default);
             }
         }
+
         self.running.retain(|running| plan.scenes.contains_key(&running.scene));
+        for running in &mut self.running {
+            if running.stopping {
+                running.fades.retain(|fade| {
+                    (fade.index..fade.index + fade.width)
+                        .all(|index| slot(&plan, index) == slot(&self.plan, index))
+                });
+                continue;
+            }
+            let old = std::mem::take(&mut running.fades);
+            running.fades = plan.scenes[&running.scene]
+                .fades
+                .iter()
+                .map(|planned| {
+                    let same =
+                        |fade: &&Fade| fade.index == planned.index && fade.width == planned.width();
+                    let Some(fade) = old.iter().find(same) else {
+                        return Fade::new(planned, 0, &self.values);
+                    };
+                    let mut fade = fade.clone();
+                    if fade.target != planned.target() {
+                        fade.retarget(planned.target(), 0);
+                    }
+                    fade
+                })
+                .collect();
+        }
         self.plan = plan;
     }
 
     pub fn act(&mut self, action: LiveAction) {
         match action {
             LiveAction::StartScene(id) => self.start(id),
-            LiveAction::StopScene(id) => {
-                for running in self.running.iter_mut().filter(|running| running.scene == id) {
-                    running.stopping = true;
-                }
-            }
-            LiveAction::StopAll => {
-                for running in &mut self.running {
-                    running.stopping = true;
-                }
-            }
+            LiveAction::StopScene(id) => self.stop(|scene| scene == id),
+            LiveAction::StopAll => self.stop(|_| true),
             LiveAction::GrandMaster(value) => self.grand_master = value,
             LiveAction::Blackout(on) => self.blackout = on,
         }
     }
 
+    /// Does nothing when the scene is already running.
     fn start(&mut self, id: SceneId) {
         let Some(scene) = self.plan.scenes.get(&id) else { return };
-        let level = match self.running.iter().position(|running| running.scene == id) {
-            Some(index) => self.running.remove(index).level,
-            None => 0.0,
-        };
-        let from = scene.values.iter().map(|&(index, _)| (index, self.values[index])).collect();
-        self.running.push(Running { scene: id, level, progress: 0.0, from, stopping: false });
+        if self.running.iter().any(|running| running.scene == id && !running.stopping) {
+            return;
+        }
+        let fades = scene
+            .fades
+            .iter()
+            .map(|planned| Fade::new(planned, scene.fade_in_ms, &self.values))
+            .collect();
+        self.running.push(Running { scene: id, fades, stopping: false });
+    }
+
+    fn stop(&mut self, matches: impl Fn(SceneId) -> bool) {
+        let plan = &self.plan;
+        self.running.retain_mut(|running| {
+            if running.stopping || !matches(running.scene) {
+                return true;
+            }
+            running.stopping = true;
+            let fade_out_ms = plan.scenes[&running.scene].fade_out_ms;
+            for fade in &mut running.fades {
+                fade.retarget(0, fade_out_ms);
+                if !fade.intensity {
+                    fade.end = FadeEnd::FindTarget;
+                }
+            }
+            fade_out_ms > 0
+        });
     }
 
     /// Advances all fades by `elapsed` and returns one frame per universe.
     pub fn tick(&mut self, elapsed: Duration) -> &[[u8; UNIVERSE_SIZE]] {
-        let plan = &self.plan;
-        for (value, slot) in self.values.iter_mut().zip(&plan.slots) {
+        let elapsed_ms = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        let slots = &self.plan.slots;
+        let values = &mut self.values;
+        for (value, slot) in values.iter_mut().zip(slots) {
             if slot.is_some_and(|slot| slot.merge == Merge::Htp) {
                 *value = 0;
             }
         }
 
         for running in &mut self.running {
-            let scene = &plan.scenes[&running.scene];
-            if running.stopping {
-                running.level = (running.level - step(elapsed, scene.fade_out)).max(0.0);
-            } else {
-                let step = step(elapsed, scene.fade_in);
-                running.level = (running.level + step).min(1.0);
-                running.progress = (running.progress + step).min(1.0);
-            }
-            for &(index, target) in &scene.values {
-                let Some(slot) = plan.slots[index] else { continue };
-                match slot.merge {
-                    Merge::Htp => {
-                        let value = (f32::from(target) * running.level).round() as u8;
-                        self.values[index] = self.values[index].max(value);
-                    }
-                    // A stopped scene lets go of these channels, and they keep their value.
-                    Merge::Ltp if running.stopping => {}
-                    Merge::Ltp => {
-                        // A channel added while the scene runs has no start value and jumps.
-                        let from = running
-                            .from
-                            .binary_search_by_key(&index, |&(index, _)| index)
-                            .map_or(target, |found| running.from[found].1);
-                        let (from, to) = (f32::from(from), f32::from(target));
-                        self.values[index] = (from + (to - from) * running.progress).round() as u8;
-                    }
+            let stopping = running.stopping;
+            running.fades.retain_mut(|fade| {
+                let releasing = fade.end == FadeEnd::Release;
+                if fade.end == FadeEnd::FindTarget {
+                    fade.target = fade.read(values);
+                    fade.end = FadeEnd::Release;
                 }
-            }
+                fade.advance(elapsed_ms);
+                fade.write(values, slots);
+                let dark = stopping && fade.done() && fade.current == 0 && fade.target == 0;
+                !(dark || releasing && fade.current == fade.target)
+            });
         }
-        self.running.retain(|running| !running.stopping || running.level > 0.0);
+        self.running.retain(|running| !running.stopping || !running.fades.is_empty());
 
-        for (index, &value) in self.values.iter().enumerate() {
-            let slot = plan.slots.get(index).copied().flatten();
-            let value = match slot {
-                Some(slot) if slot.intensity && self.blackout => 0,
-                Some(slot) if slot.intensity => {
-                    ((u16::from(value) * u16::from(self.grand_master) + 127) / 255) as u8
+        for (index, &value) in values.iter().enumerate() {
+            let slot = slots.get(index).copied().flatten();
+            self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE] = match slot {
+                Some(slot) if slot.merge == Merge::Htp && self.blackout => 0,
+                Some(slot) if slot.mastered => {
+                    let level = f64::from(self.grand_master) / 255.0;
+                    (f64::from(value) * level + 0.5).floor() as u8
                 }
                 _ => value,
             };
-            self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE] = value;
+        }
+        for (index, curve) in &self.plan.curves {
+            let value = &mut self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE];
+            *value = curve[*value as usize];
         }
         &self.output
     }
-}
-
-fn step(elapsed: Duration, fade: Duration) -> f32 {
-    if fade.is_zero() { 1.0 } else { elapsed.as_secs_f32() / fade.as_secs_f32() }
 }

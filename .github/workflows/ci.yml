@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  # Plays public projects in QLC+ and in QLCrs. Every DMX value has to be the same.
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 5.4.0
+            packages: >-
+              qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-serialport-dev qt6-svg-dev
+              qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools linguist-qt6 qt6-websockets-dev qt6-3d-dev
+          - version: 4.14.3
+            packages: >-
+              qtbase5-dev qtdeclarative5-dev qtmultimedia5-dev qtscript5-dev qttools5-dev
+              qttools5-dev-tools libqt5svg5-dev libqt5serialport5-dev libqt5websockets5-dev libqt5opengl5-dev
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the libraries of QLC+
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ninja-build libasound2-dev libfftw3-dev \
+            libftdi1-dev libmad0-dev libsndfile1-dev libudev-dev libusb-1.0-0-dev ${{ matrix.packages }}
+      - run: tools/reference/build.sh ${{ matrix.version }} ~/qlcplus
+      - run: tools/reference/fetch-shows.sh ~/shows
+      - run: cargo run --locked --release -p qlcrs-compare -- ~/qlcplus/reference ~/qlcplus/resources ~/shows
