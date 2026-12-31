@@ -37,8 +37,8 @@ pub fn tests() -> Vec<Test> {
         switch_areas but "shows and simple desk are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
-        new_function but "not effects, shows, scripts, audio and video",
-        edit_function_from_list but "effects, shows, scripts, audio and video can only be renamed",
+        new_function but "not shows, scripts, audio and video",
+        edit_function_from_list but "shows, scripts, audio and video can only be renamed",
         rename_function,
         clone_functions,
         delete_functions,
@@ -493,8 +493,9 @@ fn new_function() {
             session.now().show.functions.values().filter(|function| !function.hidden).count()
         };
         let mut before = screen.session.read_with(cx, |session, _| count(session));
-        let buttons = ["new-scene", "new-chaser", "new-sequence", "new-collection", "new-matrix"];
-        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "5", "6"]) {
+        let buttons =
+            ["new-scene", "new-chaser", "new-sequence", "new-efx", "new-collection", "new-matrix"];
+        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6"]) {
             screen.click(button, cx);
             screen.wait(cx, |session| count(session) == before + 1);
             assert!(is_there(screen, "name", cx), "{button}");

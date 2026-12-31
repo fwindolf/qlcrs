@@ -45,7 +45,7 @@ pub use console::{
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
 pub use dial::{DialAction, Tapping};
-pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
+pub use efx::{Axis, Drives, Efx, EfxFixture, EfxPreview, Shape, Spread, gradient};
 pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,

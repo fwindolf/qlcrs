@@ -9,27 +9,27 @@ use std::time::Duration;
 
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
-use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives, NoSteps,
-    PatternRef, RunOrder, Show, matrix_steps,
+    PatternRef, Show, matrix_steps,
 };
 use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
 use super::choice::{Choice, Choices, choices, named, show};
+use super::form::{group, label, run_order};
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{switch, test_switch, tool, toolbar};
-use crate::theme::{colours, sizes};
+use crate::theme::sizes;
 
 /// Dragging in the colour picker and typing are one edit, once the hand rests this long.
 const REST: Duration = Duration::from_millis(250);
@@ -51,9 +51,6 @@ const BLENDS: [(Blend, &str); 4] = [
     (Blend::Add, "Additive"),
     (Blend::Subtract, "Subtractive"),
 ];
-const ORDERS: [(RunOrder, &str); 3] =
-    [(RunOrder::Loop, "Loop"), (RunOrder::Once, "Single Shot"), (RunOrder::PingPong, "Ping Pong")];
-
 pub struct MatrixEditor {
     session: Entity<Session>,
     id: FunctionId,
@@ -527,12 +524,6 @@ impl MatrixEditor {
     }
 
     fn options(&self, cx: &mut Context<Self>) -> Div {
-        let line = |name: SharedString, field: AnyElement| {
-            h_flex()
-                .gap_2()
-                .child(label(name.clone(), cx).w(relative(0.4)))
-                .child(div().id(name).test_support().flex_1().min_w_0().child(field))
-        };
         let drives = Select::new(&self.drives).accessibility_label("Control mode");
         let blend = Select::new(&self.blend).accessibility_label("Blend mode");
         let has_colours = self.accepted() > 0;
@@ -543,14 +534,12 @@ impl MatrixEditor {
                     .test_support()
                     .child(Select::new(&self.pattern).accessibility_label("Pattern")),
             )
-            .child(line("Control mode".into(), drives.into_any_element()))
-            .when(has_colours, |group| {
-                group.child(line("Blend mode".into(), blend.into_any_element()))
-            });
+            .child(line("Control mode".into(), drives, cx))
+            .when(has_colours, |group| group.child(line("Blend mode".into(), blend, cx)));
         let settings: Vec<_> = (self.settings.iter())
             .map(|setting| {
                 let name = SharedString::from(setting.property.label.clone());
-                line(name.clone(), setting.field.element(name))
+                line(name.clone(), setting.field.element(name), cx)
             })
             .collect();
         let colours = has_colours.then(|| self.colour_fields(cx));
@@ -561,45 +550,17 @@ impl MatrixEditor {
             .when(!settings.is_empty(), |all| all.child(group("Properties").children(settings)))
     }
 
-    fn order(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let matrix = self.matrix();
-        let order = matrix.map(|matrix| match matrix.order {
-            // QLC+ knows no random matrices and loops.
-            RunOrder::Random => RunOrder::Loop,
-            order => order,
-        });
-        let at = ORDERS.iter().position(|(entry, _)| Some(*entry) == order);
-        let backward = matrix.map(|matrix| usize::from(matrix.backward));
-        h_flex()
-            .flex_shrink_0()
-            .items_stretch()
-            .gap_3()
-            .child(
-                group("Run Order").flex_1().child(
-                    RadioGroup::vertical("run-order")
-                        .children(ORDERS.map(|(_, name)| Radio::new(name).label(name)))
-                        .selected_index(at)
-                        .on_change(cx.listener(|this, index: &usize, _, cx| {
-                            let order = ORDERS[*index].0;
-                            this.change("Change the run order", cx, |_, matrix| {
-                                matrix.order = order;
-                            });
-                        })),
-                ),
-            )
-            .child(
-                group("Direction").flex_1().child(
-                    RadioGroup::vertical("direction")
-                        .children(["Forward", "Backward"].map(|name| Radio::new(name).label(name)))
-                        .selected_index(backward)
-                        .on_change(cx.listener(|this, index: &usize, _, cx| {
-                            let backward = *index == 1;
-                            this.change("Change the direction", cx, |_, matrix| {
-                                matrix.backward = backward;
-                            });
-                        })),
-                ),
-            )
+    fn order(&self, cx: &mut Context<Self>) -> Div {
+        run_order(
+            self.matrix().map(|matrix| (matrix.order, matrix.backward)),
+            cx,
+            |this, order, cx| {
+                this.change("Change the run order", cx, |_, matrix| matrix.order = order);
+            },
+            |this, backward, cx| {
+                this.change("Change the direction", cx, |_, matrix| matrix.backward = backward);
+            },
+        )
     }
 }
 
@@ -620,12 +581,12 @@ fn matrix_of(function: &Function) -> Option<&Matrix> {
     if let FunctionKind::Matrix(matrix) = &function.kind { Some(matrix) } else { None }
 }
 
-fn label(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted).child(text.into())
-}
-
-fn group(title: &'static str) -> Div {
-    v_flex().gap_2().child(div().text_sm().font_semibold().child(title))
+/// A field with its name in front.
+fn line(name: SharedString, field: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .gap_2()
+        .child(label(name.clone(), cx).w(relative(0.4)))
+        .child(div().id(name).test_support().flex_1().min_w_0().child(field))
 }
 
 impl Setting {

@@ -1,4 +1,4 @@
-//! What the editors of all functions but scenes have in common: the name, a test on stage, and
+//! What stands in for the editors of shows and sounds: the name, a test on stage, and
 //! what the function consists of. Nothing in it can be edited yet.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -11,7 +11,7 @@ use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::name_field::{NameField, Named};
-use crate::shared::parts::{count, number, tool, toolbar};
+use crate::shared::parts::{number, tool, toolbar};
 use crate::theme::{colours, sizes};
 
 pub struct Player {
@@ -64,63 +64,21 @@ struct Line {
     note: String,
 }
 
-/// The steps, members or fixtures of a function, and what they are called together.
-fn parts_of(show: &Show, function: &Function) -> (&'static str, Vec<Line>) {
-    let of_function = |id: FunctionId, note: &str| {
-        let function = show.functions.get(&id);
-        Line {
-            icon: function.map(|function| kind_of(&function.kind).icon),
-            name: function.map_or("Missing".into(), |function| name_of(id, function)),
-            note: note.to_owned(),
-        }
-    };
-    match &function.kind {
-        FunctionKind::Collection(members) => {
-            ("Functions", members.iter().map(|&id| of_function(id, "")).collect())
-        }
-        FunctionKind::Chaser(chaser) => {
-            let line = |step: &qlcrs_core::ChaserStep| of_function(step.function, &step.note);
-            ("Steps", chaser.steps.iter().map(line).collect())
-        }
-        FunctionKind::Sequence(sequence) => {
-            let line = |(index, step): (usize, &qlcrs_core::SequenceStep)| Line {
-                icon: None,
-                name: format!("Step {}", index + 1),
-                note: match step.note.as_str() {
-                    "" => count(step.values.len(), "fixture"),
-                    note => note.to_owned(),
-                },
-            };
-            ("Steps", sequence.steps.iter().enumerate().map(line).collect())
-        }
-        FunctionKind::Efx(efx) => {
-            let line = |entry: &qlcrs_core::EfxFixture| Line {
-                icon: Some(QlcIcon::Fixture),
-                name: show
-                    .fixtures
-                    .get(&entry.fixture)
-                    .map_or("Missing".into(), |fixture| fixture.name.clone()),
-                note: String::new(),
-            };
-            ("Fixtures", efx.fixtures.iter().map(line).collect())
-        }
-        FunctionKind::Matrix(matrix) => {
-            let group = matrix.group.and_then(|group| show.groups.get(&group));
-            let line = |group: &qlcrs_core::FixtureGroup| Line {
-                icon: None,
-                name: group.name.clone(),
-                note: String::new(),
-            };
-            ("Fixture group", group.map(line).into_iter().collect())
-        }
-        FunctionKind::Timeline(timeline) => {
-            let items = timeline.tracks.iter().flat_map(|track| {
-                track.items.iter().map(|item| of_function(item.function, &track.name))
-            });
-            ("Functions", items.collect())
-        }
-        FunctionKind::Scene(_) | FunctionKind::Audio(_) => ("", Vec::new()),
-    }
+/// The functions on a timeline. A sound consists of nothing.
+fn parts_of(show: &Show, function: &Function) -> Vec<Line> {
+    let FunctionKind::Timeline(timeline) = &function.kind else { return Vec::new() };
+    let items = timeline.tracks.iter().flat_map(|track| {
+        track.items.iter().map(|item| {
+            let function = show.functions.get(&item.function);
+            Line {
+                icon: function.map(|function| kind_of(&function.kind).icon),
+                name: function
+                    .map_or("Missing".into(), |function| name_of(item.function, function)),
+                note: track.name.clone(),
+            }
+        })
+    });
+    items.collect()
 }
 
 impl Render for Player {
@@ -130,7 +88,8 @@ impl Render for Player {
         let show = session.now().show.clone();
         let Some(function) = show.functions.get(&id) else { return div() };
         let runs = session.is_active(id);
-        let (heading, parts) = parts_of(&show, function);
+        let parts = parts_of(&show, function);
+        let has_parts = !parts.is_empty();
         let parts: Vec<_> = (parts.into_iter().enumerate())
             .map(|(index, line)| self.row(index, line, cx).into_any_element())
             .collect();
@@ -153,7 +112,7 @@ impl Render for Player {
                     .pb_1()
                     .text_sm()
                     .text_color(colours(cx).ink_muted)
-                    .child(heading),
+                    .children(has_parts.then_some("Functions")),
             )
             .child(v_flex().id("parts").flex_1().min_h_0().overflow_y_scroll().children(parts))
     }

@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FixtureId, PadRange, RunOrder};
+use crate::{FixtureId, PadRange, RunOrder, Speed};
 
 /// Moves fixtures along a shape, or runs their dimmer or colour along it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,6 +328,67 @@ impl EfxRun {
             moves.push(Move { entry: index, x, y, level: level(fixture, angle) });
         }
         Some(moves)
+    }
+}
+
+/// Plays an effect without the stage, for whoever edits it. It starts again when it is over.
+#[derive(Debug)]
+pub struct EfxPreview {
+    efx: Efx,
+    speed: Speed,
+    run: EfxRun,
+}
+
+impl EfxPreview {
+    pub fn new(efx: Efx, speed: Speed) -> Self {
+        let efx = Self::without_waiting(efx);
+        let run = EfxRun::new(&efx, 0);
+        Self { efx, speed, run }
+    }
+
+    /// A serial effect is shown as it is once every fixture had its first turn, like in QLC+.
+    fn without_waiting(efx: Efx) -> Efx {
+        let spread = if efx.spread == Spread::Serial { Spread::Asymmetric } else { efx.spread };
+        Efx { spread, ..efx }
+    }
+
+    /// Goes on from the same point with other settings, as on stage.
+    pub fn change(&mut self, efx: Efx, speed: Speed) {
+        let efx = Self::without_waiting(efx);
+        self.run.adapt(&efx);
+        if speed != self.speed {
+            self.run.change_duration(&efx, speed.fade_in, speed.duration);
+        }
+        (self.efx, self.speed) = (efx, speed);
+    }
+
+    /// The shape as a closed line, in DMX steps. It can lie outside of what a channel can do.
+    pub fn outline(&self) -> Vec<(f32, f32)> {
+        const POINTS: u16 = 512;
+        let start = EfxFixture {
+            fixture: FixtureId(0),
+            head: 0,
+            drives: Drives::Position,
+            backward: false,
+            start_offset: 0,
+        };
+        let angle = |point| f32::from(point) * (PI * 2.0) as f32 / f32::from(POINTS);
+        (0..POINTS)
+            .map(|point| self.efx.point(None, &start, !self.efx.backward, angle(point), 1.0))
+            .collect()
+    }
+
+    /// Where each of [`Efx::fixtures`] is now. `None` for those that are done.
+    pub fn advance(&mut self, tick_ms: u32) -> Vec<Option<(f32, f32)>> {
+        let mut places = vec![None; self.efx.fixtures.len()];
+        let Speed { fade_in, duration, .. } = self.speed;
+        match self.run.advance(&self.efx, None, fade_in, duration, tick_ms) {
+            Some(moves) => {
+                moves.iter().for_each(|at| places[at.entry] = Some((at.x, at.y)));
+            }
+            None => self.run = EfxRun::new(&self.efx, 0),
+        }
+        places
     }
 }
 

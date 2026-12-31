@@ -6,6 +6,8 @@ mod collection;
 mod duration;
 mod editor;
 pub mod edits;
+mod efx;
+mod form;
 mod matrix;
 mod order;
 mod player;
@@ -62,11 +64,13 @@ pub fn bindings() -> Vec<KeyBinding> {
     keys.push(KeyBinding::new(main_key!("1"), NewFunction(New::Scene), page));
     keys.push(KeyBinding::new(main_key!("2"), NewFunction(New::Chaser), page));
     keys.push(KeyBinding::new(main_key!("3"), NewFunction(New::Sequence), page));
+    keys.push(KeyBinding::new(main_key!("4"), NewFunction(New::Efx), page));
     keys.push(KeyBinding::new(main_key!("5"), NewFunction(New::Collection), page));
     keys.push(KeyBinding::new(main_key!("6"), NewFunction(New::Matrix), page));
     keys.extend(scene::bindings());
     keys.extend(steps::bindings());
     keys.extend(collection::bindings());
+    keys.extend(efx::bindings());
     keys
 }
 

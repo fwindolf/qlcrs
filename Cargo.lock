@@ -6335,6 +6335,7 @@ dependencies = [
  "fastrand",
  "futures",
  "gpui-kit",
+ "image",
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-engine",

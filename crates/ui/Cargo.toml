@@ -22,6 +22,7 @@ workspace = true
 fastrand = "2"
 futures = "0.3"
 gpui-kit = "1.2"
+image = { version = "0.25", default-features = false }
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-script.workspace = true

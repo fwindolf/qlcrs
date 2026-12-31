@@ -4,6 +4,7 @@ use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind};
 
 use crate::functions::collection::CollectionEditor;
+use crate::functions::efx::EfxEditor;
 use crate::functions::matrix::MatrixEditor;
 use crate::functions::player::Player;
 use crate::functions::scene::{Edited, SceneEditor};
@@ -17,6 +18,7 @@ pub enum Editor {
     Sequence(Entity<StepsEditor>),
     Collection(Entity<CollectionEditor>),
     Matrix(Entity<MatrixEditor>),
+    Efx(Entity<EfxEditor>),
     /// For everything that has no editor of its own yet.
     Other(Entity<Player>),
 }
@@ -51,6 +53,9 @@ impl Editor {
             FunctionKind::Matrix(_) => {
                 Self::Matrix(cx.new(|cx| MatrixEditor::new(session, id, is_shown, window, cx)))
             }
+            FunctionKind::Efx(_) => {
+                Self::Efx(cx.new(|cx| EfxEditor::new(session, id, is_shown, window, cx)))
+            }
             _ => Self::Other(cx.new(|cx| Player::new(session, id, window, cx))),
         }
     }
@@ -63,6 +68,7 @@ impl Editor {
             FunctionKind::Sequence(_) => matches!(self, Self::Sequence(_)),
             FunctionKind::Collection(_) => matches!(self, Self::Collection(_)),
             FunctionKind::Matrix(_) => matches!(self, Self::Matrix(_)),
+            FunctionKind::Efx(_) => matches!(self, Self::Efx(_)),
             _ => matches!(self, Self::Other(_)),
         }
     }
@@ -73,6 +79,7 @@ impl Editor {
             Self::Chaser(editor) | Self::Sequence(editor) => editor.read(cx).name.clone(),
             Self::Collection(editor) => editor.read(cx).name.clone(),
             Self::Matrix(editor) => editor.read(cx).name.clone(),
+            Self::Efx(editor) => editor.read(cx).name.clone(),
             Self::Other(player) => player.read(cx).name.clone(),
         }
     }
@@ -85,6 +92,7 @@ impl Editor {
                 editor.update(cx, |editor, cx| editor.finish_typing(cx));
             }
             Self::Matrix(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
+            Self::Efx(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
             Self::Collection(_) | Self::Other(_) => {
                 self.name(cx).update(cx, |name, cx| name.finish(cx));
             }
@@ -112,8 +120,12 @@ impl Editor {
         if let Some(faders) = self.faders(cx) {
             faders.update(cx, |faders, cx| faders.show_on_stage(is_shown, cx));
         }
-        if let Self::Matrix(editor) = self {
-            editor.update(cx, |editor, cx| editor.show_on_page(is_shown, cx));
+        match self {
+            Self::Matrix(editor) => {
+                editor.update(cx, |editor, cx| editor.show_on_page(is_shown, cx));
+            }
+            Self::Efx(editor) => editor.update(cx, |editor, cx| editor.show_on_page(is_shown, cx)),
+            _ => {}
         }
     }
 
@@ -123,6 +135,7 @@ impl Editor {
             Self::Chaser(editor) | Self::Sequence(editor) => Some(editor.clone().into()),
             Self::Collection(editor) => Some(editor.clone().into()),
             Self::Matrix(editor) => Some(editor.clone().into()),
+            Self::Efx(editor) => Some(editor.clone().into()),
             Self::Other(player) => Some(player.clone().into()),
         }
     }

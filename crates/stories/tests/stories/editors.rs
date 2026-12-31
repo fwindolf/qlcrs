@@ -61,10 +61,10 @@ pub fn tests() -> Vec<Test> {
 }
 
 /// The function that the tests here edit.
-const EDITED: FunctionId = FunctionId(900);
+pub const EDITED: FunctionId = FunctionId(900);
 const SECOND: Speed = Speed { fade_in: 0, fade_out: 0, duration: 1000 };
 
-fn open_editor(
+pub fn open_editor(
     screen: &Screen,
     prepare: Vec<Command>,
     kind: FunctionKind,
@@ -85,16 +85,16 @@ fn open_editor(
     screen.click(row(EDITED), cx);
 }
 
-fn wait_for(screen: &Screen, wanted: impl Fn(&Function) -> bool, cx: &mut TestAppContext) {
+pub fn wait_for(screen: &Screen, wanted: impl Fn(&Function) -> bool, cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.now().show.functions.get(&EDITED).is_some_and(&wanted));
 }
 
-fn key(text: impl Into<String>) -> SharedString {
+pub fn key(text: impl Into<String>) -> SharedString {
     text.into().into()
 }
 
 /// Opens one of the lists of a field and takes the entry that is so many further down.
-fn choose(screen: &Screen, field: &str, down: usize, cx: &mut TestAppContext) {
+pub fn choose(screen: &Screen, field: &str, down: usize, cx: &mut TestAppContext) {
     screen.click(key(field), cx);
     screen.press(&vec!["down"; down], cx);
     screen.press(&["enter"], cx);
@@ -365,7 +365,7 @@ fn chaser_hold_duration() {
 }
 
 /// Types into a field of the speed dials.
-fn dial(screen: &Screen, field: usize, text: &str, cx: &mut TestAppContext) {
+pub fn dial(screen: &Screen, field: usize, text: &str, cx: &mut TestAppContext) {
     screen.click(("speed", field), cx);
     screen.press(&["main-a"], cx);
     screen.write(text, cx);

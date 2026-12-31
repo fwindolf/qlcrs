@@ -15,14 +15,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 6 |
-| [Functions](#functions) | 19 | 7 | 11 | 1 | 8 |
+| [Functions](#functions) | 19 | 7 | 11 | 1 | 10 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 10 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 31 |
+| **All** | 124 | 52 | 40 | 32 | 33 |
 
 ## Main window
 
@@ -73,8 +73,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | partly |
 | Chaser editor | editor | chasereditor | `chaser-add-steps`, `chaser-remove-steps`, `chaser-move-steps`, `chaser-cut-copy-paste`, `chaser-shuffle`, `chaser-step-note`, `chaser-common-times`, `chaser-times-per-step`, `chaser-times-of-functions`, `chaser-type-times`, `chaser-hold-duration`, `chaser-several-steps-times`, `chaser-endless-step`, `chaser-speed-dial`, `chaser-run-order`, `chaser-direction`, `chaser-test-from-step`, `chaser-test-step-through`, `test-function` | Functions: chaser, partly: without `chaser-type-times`, `chaser-several-steps-times`, `chaser-endless-step` | partly |
 | Sequence editor: steps, with the scene editor beside it | editor | chasereditor<br>sceneeditor | `sequence-create`, `sequence-step-values`, `sequence-new-step-copies`, `sequence-channels`, `sequence-play` | Functions: sequence, partly: without `sequence-create` | partly |
-| Effect (EFX) editor, tab General | editor | efxeditor | `effect-add-heads`, `effect-remove-heads`, `effect-order-heads`, `effect-mode-per-head`, `effect-reverse-head`, `effect-offset-per-head`, `effect-fixture-order`, `effect-test` | Functions: EFX, General tab | no |
-| Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab | no |
+| Effect (EFX) editor, tab General | editor | efxeditor | `effect-add-heads`, `effect-remove-heads`, `effect-order-heads`, `effect-mode-per-head`, `effect-reverse-head`, `effect-offset-per-head`, `effect-fixture-order`, `effect-test` | Functions: EFX, General tab | yes |
+| Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab | yes |
 | Collection editor | editor | collectioneditor | `collection-add`, `collection-remove`, `collection-order`, `collection-not-itself`, `collection-test`, `test-function` | Functions: collection, partly: without `collection-not-itself` | partly |
 | RGB matrix editor | editor | rgbmatrixeditor | `matrix-group`, `matrix-pattern`, `matrix-colours`, `matrix-reset-colour`, `matrix-pattern-options`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum`, `matrix-blend-mode`, `matrix-control-mode`, `matrix-dimmer-control`, `matrix-run-order`, `matrix-speed`, `matrix-preview`, `matrix-to-sequence`, `matrix-test`, `test-function` | Functions: RGB matrix, partly: without `matrix-reset-colour`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum` | partly |
 | Script editor | editor | scripteditor | `script-write`, `script-check`, `script-functions`, `script-stop-on-exit`, `script-test` | Functions: script editor, partly: without `script-stop-on-exit` | no |

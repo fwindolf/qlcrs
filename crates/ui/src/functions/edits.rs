@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    Chaser, Command, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
+    Chaser, Command, Efx, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
     Sequence, Show, Speed, SpeedSource, Timing,
 };
 
@@ -96,13 +96,14 @@ pub enum New {
     Scene,
     Chaser,
     Sequence,
+    Efx,
     Collection,
     Matrix,
 }
 
 impl New {
-    pub const ALL: [Self; 5] =
-        [Self::Scene, Self::Chaser, Self::Sequence, Self::Collection, Self::Matrix];
+    pub const ALL: [Self; 6] =
+        [Self::Scene, Self::Chaser, Self::Sequence, Self::Efx, Self::Collection, Self::Matrix];
 
     /// The ID of its button, its icon, the tooltip and what the edit is called.
     pub fn look(self) -> (&'static str, QlcIcon, &'static str, &'static str) {
@@ -110,6 +111,7 @@ impl New {
             Self::Scene => ("new-scene", QlcIcon::Scene, "New scene", "Add scene"),
             Self::Chaser => ("new-chaser", QlcIcon::Chaser, "New chaser", "Add chaser"),
             Self::Sequence => ("new-sequence", QlcIcon::Sequence, "New sequence", "Add sequence"),
+            Self::Efx => ("new-efx", QlcIcon::Efx, "New EFX", "Add EFX"),
             Self::Collection => {
                 ("new-collection", QlcIcon::Collection, "New collection", "Add collection")
             }
@@ -139,6 +141,10 @@ pub fn new(show: &Show, folder: String, new: New) -> (Vec<Command>, FunctionId) 
                 Function { hidden: true, ..function(format!("New Scene {}", scene.0), kind) },
             ));
             FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
+        }
+        New::Efx => {
+            speed.duration = 20_000;
+            FunctionKind::Efx(Efx::default())
         }
         New::Matrix => {
             speed.duration = 500;
