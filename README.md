@@ -9,8 +9,8 @@ Status: early development, not ready for shows.
 
     cargo test
 
-`tools/check.sh` checks what CI checks, for the other systems too. The first build sets `core.hooksPath` of the
-clone, so that a push to `main` runs it.
+`tools/check.py` checks what CI checks, for the other systems too. `tools/push.sh` runs it and pushes to `main`, also
+while others do. The first build sets `core.hooksPath` of the clone, so that no push to `main` goes around the check.
 
 Linux needs some headers (`libasound2-dev libfontconfig1-dev libxkbcommon-x11-dev` on Debian and Ubuntu).
 

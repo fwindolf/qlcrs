@@ -3,7 +3,6 @@
 # crates/core/build.rs.
 set -uo pipefail
 root=$(git rev-parse --show-toplevel) || exit 1
-passed=${CARGO_TARGET_DIR:-$root/target}/check/passed
 
 while read -r _ commit remote_ref remote_commit; do
   [ "$remote_ref" = refs/heads/main ] || continue
@@ -15,11 +14,10 @@ while read -r _ commit remote_ref remote_commit; do
     git status --short >&2
     exit 1
   fi
-  # Text that no check reads. If the remote commit is unknown here, git refuses the push anyway.
-  if changed=$(git diff --name-only "$remote_commit" "$commit" 2>/dev/null) &&
-    ! grep -qvE '^[^/]*\.md$|^(\.claude|design|tools)/.*\.md$' <<<"$changed"; then
-    continue
+  # Before a check that would be for nothing.
+  if [[ ! $remote_commit =~ ^0+$ ]] && ! git merge-base --is-ancestor "$remote_commit" "$commit" 2>/dev/null; then
+    echo "Push to main stopped: others pushed. tools/push.sh takes that in, checks and pushes." >&2
+    exit 1
   fi
-  [ "$(cat "$passed" 2>/dev/null)" = "$(git rev-parse 'HEAD^{tree}')" ] && continue
-  "$root/tools/check.sh" >&2 || { echo "Push to main stopped: CI would fail." >&2; exit 1; }
+  "$root/tools/check.py" >&2 || { echo "Push to main stopped: CI would fail." >&2; exit 1; }
 done
