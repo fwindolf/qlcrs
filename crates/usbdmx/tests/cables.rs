@@ -204,9 +204,10 @@ fn a_pro_sends_and_receives() {
     let setup = Setup::new("pro", &[&device]);
     // QLC+ shows the number of the cable, not that of its chip.
     setup.open(0, Role::Output, "DMX USB PRO - DMX Output 1 - (S/N: 2087654)", &[]);
-    setup.open(1, Role::Input, "DMX USB PRO - DMX Input - (S/N: 2087654)", &[]);
     device.answer(10, &[0x54, 0x76, 0x08, 0x02]);
     setup.connected(0);
+    // Only now, or it could be the first one to be connected.
+    setup.open(1, Role::Input, "DMX USB PRO - DMX Input - (S/N: 2087654)", &[]);
     setup.connected(1);
     setup.send(0, &[255, 1]);
     device.expect(&pro_frame(6, &[255, 1]));
@@ -233,12 +234,13 @@ fn the_second_port_of_a_cable_has_its_own_message() {
     let mut ultra = Device::new("0403|6001|ultraDMX Pro|K1");
     let setup = Setup::new("second", &[&mk2, &ultra]);
     setup.open(0, Role::Output, "DMX USB PRO MK2 - DMX Output 2 - (S/N: 1000001)", &[]);
-    setup.open(1, Role::Output, "ultraDMX PRO - DMX Output 2 - (S/N: K1)", &[]);
     mk2.answer(10, &[1, 0, 0, 1]);
     ultra.answer(10, &[]);
     ultra.answer(0x4d, b"\x6b\x6aDMXking.com");
     ultra.answer(0x4e, b"\x02\x00ultraDMX PRO");
     setup.connected(0);
+    // Only now, or it could be the first one to be connected.
+    setup.open(1, Role::Output, "ultraDMX PRO - DMX Output 2 - (S/N: K1)", &[]);
     setup.connected(1);
     setup.send(0, &[3]);
     mk2.expect(&message(0x0d, &[0xad, 0x88, 0xd0, 0xc8]));
