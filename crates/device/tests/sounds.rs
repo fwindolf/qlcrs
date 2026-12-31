@@ -69,10 +69,12 @@ fn a_sound_can_end_at_any_time() {
     for id in (0..300).map(SoundId) {
         adapter.play(id, settings());
         next_of(id, &events);
+        // The short wait lets the other threads work. On a slow computer they never get the lock
+        // otherwise.
         let is_over = || {
             events
-                .try_iter()
-                .any(|event| matches!(event, Event::Sound { state: SoundState::Ended, .. }))
+                .recv_timeout(Duration::from_micros(50))
+                .is_ok_and(|event| matches!(event, Event::Sound { state: SoundState::Ended, .. }))
         };
         while !is_over() {
             adapter.adjust(id, 0.5, false);
