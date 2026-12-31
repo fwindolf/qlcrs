@@ -42,7 +42,7 @@ pub use console::{
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
-pub use dial::DialAction;
+pub use dial::{DialAction, Tapping};
 pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
 pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
@@ -51,7 +51,10 @@ pub use fixture::{
 pub use generic::GenericMode;
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
-pub use matrix::{Matrix, MatrixDrives, Pattern, PatternRef, Pixels, ScriptEngine};
+pub use matrix::{
+    Matrix, MatrixDrives, MatrixPreview, NoSteps, Pattern, PatternRef, Pixels, ScriptEngine,
+    matrix_steps,
+};
 pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
 pub use part::Part;

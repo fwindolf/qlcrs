@@ -226,3 +226,45 @@ fn nothing_that_a_matrix_needs_can_be_removed() {
     history.undo().unwrap();
     assert_eq!(*history.show(), before);
 }
+
+#[test]
+fn a_preview_draws_what_the_stage_plays() {
+    let history = stage(matrix(Matrix { order: RunOrder::Once, ..columns() }));
+    let show = history.show();
+    let mut preview = MatrixPreview::new(show, &show.functions[&MATRIX], &mut Scripts).unwrap();
+    let first = preview.advance(100).unwrap();
+    assert_eq!(first, [[0xffff_0000, 0]]);
+    let second = preview.advance(100).unwrap();
+    assert_eq!(second, [[0, 0xff00_00ff]]);
+    assert_eq!(preview.advance(100), None, "it is over");
+
+    let nowhere = matrix(Matrix { group: None, ..columns() });
+    assert!(MatrixPreview::new(show, &nowhere, &mut Scripts).is_none());
+}
+
+#[test]
+fn the_steps_of_a_matrix_are_what_it_sends() {
+    let history = stage(matrix(columns()));
+    let steps = |matrix| matrix_steps(history.show(), &matrix, &mut Scripts);
+    let sent = steps(columns()).unwrap();
+    let step = |red, blue| {
+        Values::from([(BAR, [(2, red), (3, 0), (4, 0), (6, 0), (7, 0), (8, blue)].into())])
+    };
+    assert_eq!(sent, [step(255, 0), step(0, 255)]);
+    let backward = steps(Matrix { backward: true, ..columns() }).unwrap();
+    assert_eq!(backward, [step(0, 255), step(255, 0)]);
+    assert_eq!(steps(Matrix { group: None, ..columns() }), Err(NoSteps::DrawsNothing));
+}
+
+#[test]
+fn the_steps_of_a_ping_pong_go_there_and_back_once() {
+    let mut show = stage(matrix(columns())).show().clone();
+    let mut count = |width, order| {
+        show.groups.get_mut(&GROUP).unwrap().width = width;
+        let steps = matrix_steps(&show, &Matrix { order, ..columns() }, &mut Scripts);
+        steps.map(|steps| steps.len())
+    };
+    assert_eq!(count(4, RunOrder::Loop), Ok(4));
+    assert_eq!(count(4, RunOrder::PingPong), Ok(6), "neither end comes twice");
+    assert_eq!(count(1_000_000, RunOrder::Loop), Err(NoSteps::TooMany));
+}

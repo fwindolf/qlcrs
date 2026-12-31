@@ -45,6 +45,17 @@ pub(crate) struct Dial {
     since: i64,
 }
 
+/// The time between taps, for whoever sets one without a widget of the console.
+#[derive(Debug, Default)]
+pub struct Tapping(Dial);
+
+impl Tapping {
+    /// `now` is in milliseconds since any moment. The first tap gives no time.
+    pub fn tap(&mut self, now: i64) -> Option<u32> {
+        self.0.tap(now).then_some(self.0.time)
+    }
+}
+
 impl Dial {
     pub fn new(time: u32, now: i64) -> Self {
         let forever = time == FOREVER;

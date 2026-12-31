@@ -15,7 +15,7 @@ type Job = Box<dyn FnOnce(&mut Machine) + Send>;
 
 /// All scripts run on one thread of their own, because the JavaScript engine cannot move
 /// between threads.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct JavaScript {
     jobs: Sender<Job>,
 }
@@ -46,6 +46,46 @@ impl ScriptEngine for JavaScript {
         let id = run(&self.jobs, move |machine| machine.load(&source)).flatten()?;
         Some(Box::new(Script { id, jobs: self.jobs.clone() }))
     }
+}
+
+impl JavaScript {
+    /// What a user can set, after some of it is set already: that can change how many colours the
+    /// script uses. `None` if the source is not a valid script. It waits for scripts that draw at
+    /// the moment.
+    pub fn describe(&self, source: &str, set: &BTreeMap<String, String>) -> Option<Description> {
+        let (source, set) = (source.to_owned(), set.clone());
+        run(&self.jobs, move |machine| machine.describe(&source, &set)).flatten()
+    }
+}
+
+/// What a user can set of a script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Description {
+    /// How many colours it uses.
+    pub colours: usize,
+    pub properties: Vec<Property>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Property {
+    /// What the project calls it.
+    pub name: String,
+    /// What the user reads.
+    pub label: String,
+    pub kind: PropertyKind,
+    /// What it is set to, or else the script's own choice.
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropertyKind {
+    /// One of these.
+    List(Vec<String>),
+    /// A whole number from the first to the last.
+    Range(i32, i32),
+    /// Any number.
+    Float,
+    Text,
 }
 
 /// Waits for the answer. `None` if the thread is gone.
@@ -138,6 +178,30 @@ impl Machine {
         Some(self.next_id)
     }
 
+    fn describe(&mut self, source: &str, set: &BTreeMap<String, String>) -> Option<Description> {
+        let id = self.load(source)?;
+        for (name, value) in set {
+            self.set_property(id, name, value);
+        }
+        let object = self.scripts[&id].object.clone();
+        let mut properties = Vec::new();
+        if self.scripts[&id].version >= 2 {
+            let items = self.get(&object, "properties").as_object();
+            for item in items.and_then(|items| self.items(&items)).unwrap_or_default() {
+                let Ok(text) = item.to_string(&mut self.context) else { continue };
+                let text = text.to_std_string_lossy();
+                let Some(property) = property(&text) else { continue };
+                let read = field(&text, "read").and_then(|name| self.call(id, name.trim(), &[]));
+                let value = read.and_then(|value| value.to_string(&mut self.context).ok());
+                let value = value.map_or_else(String::new, |value| value.to_std_string_lossy());
+                properties.push(Property { value, ..property });
+            }
+        }
+        let colours = self.colour_count(id);
+        self.scripts.remove(&id);
+        Some(Description { colours, properties })
+    }
+
     fn colour_count(&mut self, id: u64) -> usize {
         let object = self.scripts[&id].object.clone();
         let count = self.get(&object, "acceptColors");
@@ -199,14 +263,35 @@ impl Machine {
     }
 }
 
-/// Takes the name and the setter out of a description such as
+/// Finds a field in the description of a property, such as
 /// `name:orientation|type:list|values:Horizontal,Vertical|write:setOrientation|read:getOrientation`.
+fn field<'a>(property: &'a str, wanted: &str) -> Option<&'a str> {
+    let mut fields = property.split('|').filter_map(|field| field.split_once(':'));
+    fields.find(|(name, _)| name.trim() == wanted).map(|(_, value)| value)
+}
+
+/// The name of a property and of the function that sets it.
 fn setter(property: &str) -> Option<(String, String)> {
-    let field = |wanted| {
-        let mut fields = property.split('|').filter_map(|field| field.split_once(':'));
-        fields.find(|(name, _)| name.trim() == wanted).map(|(_, value)| value)
+    Some((field(property, "name")?.to_owned(), field(property, "write")?.trim().to_owned()))
+}
+
+/// Without its value.
+fn property(text: &str) -> Option<Property> {
+    let values = field(text, "values").unwrap_or_default().split(',');
+    let kind = match field(text, "type")? {
+        "list" => PropertyKind::List(values.map(str::to_owned).collect()),
+        "range" => {
+            let mut limits = values.map(|value| value.trim().parse().unwrap_or(0));
+            let (least, most) = (limits.next()?, limits.next().unwrap_or(0));
+            PropertyKind::Range(least, most.max(least))
+        }
+        "float" => PropertyKind::Float,
+        "string" => PropertyKind::Text,
+        _ => return None,
     };
-    Some((field("name")?.to_owned(), field("write")?.trim().to_owned()))
+    let name = field(text, "name").filter(|name| !name.is_empty())?.to_owned();
+    let label = field(text, "display").map_or(name.clone(), |label| label.trim().to_owned());
+    Some(Property { name, label, kind, value: String::new() })
 }
 
 /// Scripts calculate with signed 32-bit numbers and with fractions. QLC+ rounds the fractions.

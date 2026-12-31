@@ -11,9 +11,9 @@ use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::{
     Beats, Blend, ChannelGroup, Colour, DayTime, Drives, Efx, Fixture, FixtureId, Function,
-    FunctionId, FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, PatternRef, Pixels,
-    PresetAction, Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget,
-    WidgetId, WidgetKind, gradient,
+    FunctionId, FunctionKind, Head, Matrix, MatrixDrives, Merge, PadRange, Pixels, PresetAction,
+    Scene, ScriptEngine, Show, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId,
+    WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -282,10 +282,6 @@ fn plan_matrix(
     matrix: &Matrix,
 ) -> Option<(Canvas, Vec<PlannedPixel>)> {
     let group = show.groups.get(&matrix.group?)?;
-    let script = match &matrix.pattern {
-        PatternRef::Plain => None,
-        PatternRef::Script(name) => show.scripts.get(name).cloned(),
-    };
     let pixels = group.heads.iter().filter_map(|at| {
         let fixture = show.fixtures.get(&at.fixture)?;
         let head = show.definitions.get(&fixture.def)?.head(&fixture.mode, at.head)?;
@@ -296,10 +292,10 @@ fn plan_matrix(
         });
         Some(PlannedPixel { x: at.x as usize, y: at.y as usize, channels: channels.collect() })
     });
-    Some((Canvas { width: group.width, height: group.height, script }, pixels.collect()))
+    Some((Canvas::of(show, matrix)?, pixels.collect()))
 }
 
-fn pixel_parts(head: &Head, drives: MatrixDrives) -> Vec<(u16, Part)> {
+pub(crate) fn pixel_parts(head: &Head, drives: MatrixDrives) -> Vec<(u16, Part)> {
     let grey = |channel: Option<u16>| channel.map(|channel| (channel, Part::Grey));
     match drives {
         MatrixDrives::Colour => {

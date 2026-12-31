@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
+
 use qlcrs_core::ScriptEngine;
-use qlcrs_script::JavaScript;
+use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 
 /// Draws a column of the second colour. It counts its steps itself.
 const COLUMN: &str = r#"
@@ -9,6 +11,7 @@ const COLUMN: &str = r#"
         properties: ["name:size|type:range|display:Size|values:1,9|write:setSize|read:getSize"],
     };
     algo.setSize = function (size) { algo.size = parseInt(size); };
+    algo.getSize = function () { return algo.size; };
     algo.rgbMapSetColors = function (colours) { algo.colours = colours; };
     algo.rgbMapStepCount = function (width, height) { return width * algo.size; };
     algo.rgbMap = function (width, height, rgb, step) {
@@ -56,4 +59,33 @@ fn rejects_what_is_not_a_matrix_script() {
     for source in ["", "1", "syntax error", "({ apiVersion: 1 })", "throw 1"] {
         assert!(engine.load(source).is_none(), "{source}");
     }
+}
+
+#[test]
+fn tells_what_can_be_set() {
+    let engine = JavaScript::new();
+    let size = Property {
+        name: "size".into(),
+        label: "Size".into(),
+        kind: PropertyKind::Range(1, 9),
+        value: "1".into(),
+    };
+    let expected = Description { colours: 3, properties: vec![size] };
+    assert_eq!(engine.describe(COLUMN, &BTreeMap::new()), Some(expected));
+    assert_eq!(engine.describe("syntax error", &BTreeMap::new()), None);
+    let list = "name:way|type:list|values:Up,Down|write:setWay|read:getWay";
+    let more =
+        COLUMN.replace("properties: [", &format!("way: 'Up', properties: ['{list}', 'broken', "));
+    let more = more.replace(
+        "return algo;\n",
+        "algo.setWay = function (way) { algo.way = way; }; algo.getWay = function () { return algo.way; }; return algo;\n",
+    );
+    let properties = engine
+        .describe(&more, &BTreeMap::from([("way".into(), "Down".into())]))
+        .unwrap()
+        .properties;
+    let way = properties.iter().find(|property| property.name == "way").unwrap();
+    assert_eq!(way.kind, PropertyKind::List(vec!["Up".into(), "Down".into()]));
+    assert_eq!((way.label.as_str(), way.value.as_str()), ("way", "Down"));
+    assert_eq!(properties.len(), 2);
 }
