@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelDef, Efx, FixtureDef, Merge, Modifier};
+use crate::{ChannelDef, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier};
 
 pub const UNIVERSE_SIZE: usize = 512;
 
@@ -58,7 +58,21 @@ pub struct Function {
     pub name: String,
     #[serde(default)]
     pub speed: Speed,
+    #[serde(default)]
+    pub blend: Blend,
     pub kind: FunctionKind,
+}
+
+/// How a function combines its values with the ones of the functions that started before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Blend {
+    /// By the merge rule of the channel.
+    #[default]
+    Normal,
+    /// Multiplies, so black hides what is below and white shows it.
+    Mask,
+    Add,
+    Subtract,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +92,7 @@ pub enum FunctionKind {
     Chaser(Chaser),
     Sequence(Sequence),
     Efx(Efx),
+    Matrix(Matrix),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +167,7 @@ impl Function {
     /// The functions that this one starts.
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {
-            FunctionKind::Scene(_) | FunctionKind::Efx(_) => Vec::new(),
+            FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Matrix(_) => Vec::new(),
             FunctionKind::Collection(members) => members.clone(),
             FunctionKind::Chaser(chaser) => chaser.steps.iter().map(|step| step.function).collect(),
             FunctionKind::Sequence(sequence) => vec![sequence.scene],
@@ -207,7 +222,12 @@ pub struct Show {
     pub definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
     #[serde(default)]
     pub modifiers: BTreeMap<String, Arc<Modifier>>,
+    /// The sources of the scripts that matrices use, by name.
+    #[serde(default)]
+    pub scripts: BTreeMap<String, Arc<str>>,
     pub fixtures: BTreeMap<FixtureId, Fixture>,
+    #[serde(default)]
+    pub groups: BTreeMap<GroupId, FixtureGroup>,
     pub functions: BTreeMap<FunctionId, Function>,
 }
 

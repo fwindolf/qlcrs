@@ -19,7 +19,22 @@ if [ "$1" = 4.14.3 ]; then
     macros=$out/src/plugins/interfaces/qlcmacros.h
     sed -i 's|((x - src_min) \* ((dest_max - dest_min) / (src_max - src_min)))|((x - src_min) * (dest_max - dest_min)) / (src_max - src_min)|' "$macros"
     grep -q '(dest_max - dest_min)) / (src_max - src_min)$' "$macros"
+    # The same goes for masks, which QLC+ 5 calculates with a single-precision maximum.
+    universe=$out/src/engine/src/universe.cpp
+    sed -i 's|(float(value) / pow(255.0, channelCount))|(float(value) / float(pow(256.0, channelCount) - 1))|' "$universe"
+    grep -q 'float(pow(256.0, channelCount) - 1)' "$universe"
 fi
+# Scripts that use random numbers get the same ones in every run.
+for script in $(grep -l 'Math\.random' "$out"/src/resources/rgbscripts/*.js); do
+    {
+        echo '(function () { var seed = 1, Math = Object.create(this.Math);'
+        echo 'Math.random = function () { return (seed = seed * 16807 % 2147483647) / 2147483647; };'
+        cat "$script"
+        echo
+        echo 'return testAlgo; })()'
+    } > "$out/script.js"
+    mv "$out/script.js" "$script"
+done
 qt_dir=/usr/lib/$(uname -m)-linux-gnu/cmake/Qt$qt
 cmake -S "$out/src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DQT_DIR=$qt_dir" "-DQt${qt}_DIR=$qt_dir"
 ninja -C "$out/build" qlcplusengine

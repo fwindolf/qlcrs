@@ -10,8 +10,10 @@ functions in QLC+ and in QLCrs and compares every value of every tick. There is 
 
 The packages for Ubuntu 24.04 are in `.github/workflows/ci.yml`. Your own `.qxw` files work too.
 
-For QLC+ 4.14.3, add `--qlc4` before the paths. It leaves out effects that QLC+ 5 fixed.
+For QLC+ 4.14.3, add `--qlc4` before the paths. It leaves out effects that QLC+ 5 fixed
+and matrices that QLC+ 5 draws differently.
 
-Scenes, collections, chasers, sequences and effects (EFX) are compared so far. Functions that QLCrs cannot play yet
-are left out, for example the ones that use palettes or that have their times in the buses of QLC+ 3.
-Random order is left out as well, because the two programs draw different numbers.
+Scenes, collections, chasers, sequences, effects (EFX) and RGB matrices are compared so far.
+Functions that QLCrs cannot play yet are left out, for example the ones that use palettes or that have their times in the buses of QLC+ 3.
+Random order is left out as well, because the two programs draw different numbers. Matrix scripts
+that use random numbers are compared: the build gives them a fixed seed.

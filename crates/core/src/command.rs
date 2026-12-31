@@ -5,8 +5,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DefKey, Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, Modifier, Show,
-    UNIVERSE_SIZE, Values,
+    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
+    GroupId, Matrix, Modifier, PatternRef, Show, UNIVERSE_SIZE, Values,
 };
 
 /// The only way to change a [`Show`].
@@ -23,8 +23,13 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every function.
+    /// Also removes the fixture from every function and group.
     RemoveFixture(FixtureId),
+    /// Adds a script for matrices or replaces the one with the same name.
+    PutScript(String, Arc<str>),
+    RemoveScript(String),
+    PutGroup(GroupId, FixtureGroup),
+    RemoveGroup(GroupId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
     RemoveFunction(FunctionId),
@@ -56,6 +61,10 @@ pub enum CommandError {
     InvalidDefinition(DefKey),
     DefinitionInUse(DefKey),
     UnknownModifier(String),
+    UnknownScript(String),
+    ScriptInUse(String),
+    UnknownGroup(GroupId),
+    GroupInUse(GroupId),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
@@ -86,6 +95,10 @@ impl fmt::Display for CommandError {
             }
             Self::DefinitionInUse(key) => write!(f, "fixture type {} is still in use", key.0),
             Self::UnknownModifier(name) => write!(f, "response curve {name} is not in the show"),
+            Self::UnknownScript(name) => write!(f, "script {name} is not in the show"),
+            Self::ScriptInUse(name) => write!(f, "script {name} is still in use"),
+            Self::UnknownGroup(id) => write!(f, "fixture group {} does not exist", id.0),
+            Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
@@ -167,6 +180,12 @@ impl Command {
             Self::RemoveFixture(id) => {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
                 let mut undo = vec![Self::PutFixture(*id, old)];
+                for (group_id, group) in &mut show.groups {
+                    if group.heads.iter().any(|head| head.fixture == *id) {
+                        undo.push(Self::PutGroup(*group_id, group.clone()));
+                        group.heads.retain(|head| head.fixture != *id);
+                    }
+                }
                 for (function_id, function) in &mut show.functions {
                     if function.uses(*id) {
                         undo.push(Self::PutFunction(*function_id, function.clone()));
@@ -174,6 +193,40 @@ impl Command {
                     }
                 }
                 Ok(undo)
+            }
+            Self::PutScript(name, source) => {
+                Ok(vec![match show.scripts.insert(name.clone(), source.clone()) {
+                    Some(old) => Self::PutScript(name.clone(), old),
+                    None => Self::RemoveScript(name.clone()),
+                }])
+            }
+            Self::RemoveScript(name) => {
+                let mut matrices = matrices(show);
+                if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone())) {
+                    return Err(CommandError::ScriptInUse(name.clone()));
+                }
+                drop(matrices);
+                let old = show.scripts.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownScript(name.clone()))?;
+                Ok(vec![Self::PutScript(name.clone(), old)])
+            }
+            Self::PutGroup(id, group) => {
+                let unknown =
+                    group.heads.iter().find(|head| !show.fixtures.contains_key(&head.fixture));
+                if let Some(head) = unknown {
+                    return Err(CommandError::UnknownFixture(head.fixture));
+                }
+                Ok(vec![match show.groups.insert(*id, group.clone()) {
+                    Some(old) => Self::PutGroup(*id, old),
+                    None => Self::RemoveGroup(*id),
+                }])
+            }
+            Self::RemoveGroup(id) => {
+                if matrices(show).any(|matrix| matrix.group == Some(*id)) {
+                    return Err(CommandError::GroupInUse(*id));
+                }
+                let old = show.groups.remove(id).ok_or(CommandError::UnknownGroup(*id))?;
+                Ok(vec![Self::PutGroup(*id, old)])
             }
             Self::PutFunction(id, function) => {
                 check_function(show, *id, function)?;
@@ -221,6 +274,13 @@ impl Command {
             }
         }
     }
+}
+
+fn matrices(show: &Show) -> impl Iterator<Item = &Matrix> {
+    show.functions.values().filter_map(|function| match &function.kind {
+        FunctionKind::Matrix(matrix) => Some(matrix),
+        _ => None,
+    })
 }
 
 fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
@@ -284,6 +344,16 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
             efx.fixtures.iter().find(|entry| !show.fixtures.contains_key(&entry.fixture))
     {
         return Err(CommandError::UnknownFixture(entry.fixture));
+    }
+    if let FunctionKind::Matrix(matrix) = &function.kind {
+        if let Some(id) = matrix.group.filter(|id| !show.groups.contains_key(id)) {
+            return Err(CommandError::UnknownGroup(id));
+        }
+        if let PatternRef::Script(name) = &matrix.pattern
+            && !show.scripts.contains_key(name)
+        {
+            return Err(CommandError::UnknownScript(name.clone()));
+        }
     }
     if let FunctionKind::Sequence(sequence) = &function.kind
         && show.functions.get(&sequence.scene).is_some_and(|scene| scene.scene().is_none())

@@ -9,11 +9,14 @@ const SHOW: &str = include_str!("show.qxw");
 const CURVE: &str = r#"<ChannelModifier><Name>Half</Name>
     <Handler Original="0" Modified="0"/><Handler Original="255" Modified="127"/></ChannelModifier>"#;
 
+const SCRIPT: &str = "algo.name = \"Test pattern\";\n";
+
 fn library() -> Library {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/fixtures");
     let (mut library, failed) = Library::read_folder(&folder).unwrap();
     assert!(failed.is_empty(), "{failed:?}");
     library.add_modifier(read_modifier(CURVE).unwrap());
+    library.add_script(SCRIPT);
     library
 }
 
@@ -53,6 +56,34 @@ fn reads_chasers() {
     let durations: Vec<_> = chaser.steps.iter().map(|step| step.speed.duration_ms).collect();
     assert_eq!(durations, [250, FOREVER], "the step with a missing function is gone");
     assert_eq!(chaser.steps[1].note, "wait");
+}
+
+#[test]
+fn reads_matrices() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let head = |x, y, head| GroupHead { x, y, fixture: FixtureId(0), head };
+    let group = FixtureGroup {
+        name: "Front".into(),
+        width: 3,
+        height: 2,
+        heads: vec![head(2, 0, 1), head(0, 1, 0)],
+    };
+    assert_eq!(show.groups, [(GroupId(4), group)].into(), "without the missing fixture");
+    assert_eq!(show.scripts, [("Test pattern".to_owned(), SCRIPT.into())].into());
+
+    let function = &show.functions[&FunctionId(20)];
+    let matrix = Matrix {
+        group: Some(GroupId(4)),
+        pattern: PatternRef::Script("Test pattern".into()),
+        properties: [("orientation".into(), "Vertical".into())].into(),
+        colours: vec![Some(0xff_0000), None, Some(0xff)],
+        drives: MatrixDrives::Dimmer,
+        order: RunOrder::Once,
+        backward: true,
+    };
+    assert_eq!(function.kind, FunctionKind::Matrix(matrix));
+    assert_eq!(function.blend, Blend::Mask);
+    assert_eq!(function.speed, Speed { fade_in_ms: 10, fade_out_ms: 20, duration_ms: 300 });
 }
 
 #[test]
@@ -115,7 +146,7 @@ fn reports_everything_it_leaves_out() {
     let left_out = |id, name: &str| Skipped::Function {
         id: FunctionId(id),
         name: name.into(),
-        uses: "RGBMatrix".into(),
+        uses: "Show".into(),
     };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
@@ -124,9 +155,19 @@ fn reports_everything_it_leaves_out() {
         Skipped::Function { id: FunctionId(4), name: "Old".into(), uses: "Bus".into() },
         left_out(7, "All"),
         left_out(8, "Moving"),
+        Skipped::UnknownScript {
+            id: FunctionId(21),
+            name: "Missing".into(),
+            script: "Not installed".into(),
+        },
+        Skipped::Function {
+            id: FunctionId(22),
+            name: "Letters".into(),
+            uses: "text matrix".into(),
+        },
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
-        unsupported("Function/RGBMatrix", 1),
+        unsupported("Function/Show", 1),
         unsupported("VirtualConsole", 1),
     ];
     assert_eq!(import.skipped, expected);

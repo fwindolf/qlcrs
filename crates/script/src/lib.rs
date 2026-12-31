@@ -1,0 +1,215 @@
+//! Runs the JavaScript patterns of RGB matrices, with the interface that QLC+ gives them.
+
+use std::collections::BTreeMap;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+
+use boa_engine::object::builtins::JsArray;
+use boa_engine::{Context, JsObject, JsString, JsValue, Source};
+use qlcrs_core::{Pattern, Pixels, ScriptEngine};
+
+/// A script that loops for longer than this is stuck. It also holds up the playback until then.
+const MAX_ITERATIONS: u64 = 1_000_000;
+
+type Job = Box<dyn FnOnce(&mut Machine) + Send>;
+
+/// All scripts run on one thread of their own, because the JavaScript engine cannot move
+/// between threads.
+#[derive(Debug)]
+pub struct JavaScript {
+    jobs: Sender<Job>,
+}
+
+impl JavaScript {
+    pub fn new() -> Self {
+        let (jobs, queue) = channel::<Job>();
+        thread::spawn(move || {
+            let mut machine = Machine::default();
+            machine.context.runtime_limits_mut().set_loop_iteration_limit(MAX_ITERATIONS);
+            for job in queue {
+                job(&mut machine);
+            }
+        });
+        Self { jobs }
+    }
+}
+
+impl Default for JavaScript {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScriptEngine for JavaScript {
+    fn load(&mut self, source: &str) -> Option<Box<dyn Pattern>> {
+        let source = source.to_owned();
+        let id = run(&self.jobs, move |machine| machine.load(&source)).flatten()?;
+        Some(Box::new(Script { id, jobs: self.jobs.clone() }))
+    }
+}
+
+/// Waits for the answer. `None` if the thread is gone.
+fn run<T: Send + 'static>(
+    jobs: &Sender<Job>,
+    job: impl FnOnce(&mut Machine) -> T + Send + 'static,
+) -> Option<T> {
+    let (answer, answers) = channel();
+    jobs.send(Box::new(move |machine| _ = answer.send(job(machine)))).ok()?;
+    answers.recv().ok()
+}
+
+/// A script on the other thread.
+#[derive(Debug)]
+struct Script {
+    id: u64,
+    jobs: Sender<Job>,
+}
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        let id = self.id;
+        // Fails when the thread is gone, and the script with it.
+        _ = self.jobs.send(Box::new(move |machine| _ = machine.scripts.remove(&id)));
+    }
+}
+
+impl Pattern for Script {
+    fn colour_count(&mut self) -> usize {
+        let id = self.id;
+        run(&self.jobs, move |machine| machine.colour_count(id)).unwrap_or(0)
+    }
+
+    fn set_colours(&mut self, colours: &[u32]) {
+        let (id, colours) = (self.id, colours.to_vec());
+        run(&self.jobs, move |machine| machine.set_colours(id, &colours));
+    }
+
+    fn set_property(&mut self, name: &str, value: &str) {
+        let (id, name, value) = (self.id, name.to_owned(), value.to_owned());
+        run(&self.jobs, move |machine| machine.set_property(id, &name, &value));
+    }
+
+    fn step_count(&mut self, width: u32, height: u32) -> i32 {
+        let id = self.id;
+        run(&self.jobs, move |machine| machine.step_count(id, width, height)).unwrap_or(-1)
+    }
+
+    fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels> {
+        let id = self.id;
+        run(&self.jobs, move |machine| machine.draw(id, width, height, colour, step)).flatten()
+    }
+}
+
+#[derive(Default)]
+struct Machine {
+    context: Context,
+    scripts: BTreeMap<u64, Loaded>,
+    next_id: u64,
+}
+
+struct Loaded {
+    object: JsObject,
+    version: i32,
+    /// The names of the functions that set the properties.
+    setters: BTreeMap<String, String>,
+}
+
+impl Machine {
+    fn load(&mut self, source: &str) -> Option<u64> {
+        let object = self.context.eval(Source::from_bytes(source)).ok()?.as_object()?;
+        let version = self.get(&object, "apiVersion").to_i32(&mut self.context).ok()?;
+        let mut functions = vec!["rgbMap", "rgbMapStepCount"];
+        if version >= 3 {
+            functions.push("rgbMapSetColors");
+        }
+        if version <= 0 || !functions.iter().all(|name| self.get(&object, name).is_callable()) {
+            return None;
+        }
+        let mut setters = BTreeMap::new();
+        if version >= 2 {
+            let properties = self.get(&object, "properties").as_object()?;
+            for property in self.items(&properties)? {
+                let property = property.to_string(&mut self.context).ok()?;
+                setters.extend(setter(&property.to_std_string_lossy()));
+            }
+        }
+        self.next_id += 1;
+        self.scripts.insert(self.next_id, Loaded { object, version, setters });
+        Some(self.next_id)
+    }
+
+    fn colour_count(&mut self, id: u64) -> usize {
+        let object = self.scripts[&id].object.clone();
+        let count = self.get(&object, "acceptColors");
+        if count.is_undefined() {
+            return 2;
+        }
+        count.to_i32(&mut self.context).map_or(0, |count| count.max(0) as usize)
+    }
+
+    fn set_colours(&mut self, id: u64, colours: &[u32]) {
+        if self.scripts[&id].version >= 3 {
+            let colours = colours.iter().map(|&colour| JsValue::from(colour));
+            let colours = JsArray::from_iter(colours, &mut self.context);
+            self.call(id, "rgbMapSetColors", &[colours.into()]);
+        }
+    }
+
+    fn set_property(&mut self, id: u64, name: &str, value: &str) {
+        if let Some(setter) = self.scripts[&id].setters.get(name).cloned() {
+            self.call(id, &setter, &[JsString::from(value).into()]);
+        }
+    }
+
+    fn step_count(&mut self, id: u64, width: u32, height: u32) -> i32 {
+        let count = self.call(id, "rgbMapStepCount", &[width.into(), height.into()]);
+        let count = count.filter(JsValue::is_number);
+        count.and_then(|count| count.to_i32(&mut self.context).ok()).unwrap_or(-1)
+    }
+
+    fn draw(&mut self, id: u64, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels> {
+        let arguments = [width.into(), height.into(), colour.into(), step.into()];
+        let rows = self.call(id, "rgbMap", &arguments)?.as_object()?;
+        if !rows.is_array() {
+            return None;
+        }
+        let mut pixels = Pixels::new();
+        for row in self.items(&rows)? {
+            let row = row.as_object().and_then(|row| self.items(&row)).unwrap_or_default();
+            pixels.push(row.iter().map(pixel).collect());
+        }
+        Some(pixels)
+    }
+
+    fn call(&mut self, id: u64, function: &str, arguments: &[JsValue]) -> Option<JsValue> {
+        let object = self.scripts[&id].object.clone();
+        let function = self.get(&object, function).as_callable()?;
+        // QLC+ calls them without `this` as well.
+        function.call(&JsValue::undefined(), arguments, &mut self.context).ok()
+    }
+
+    fn get(&mut self, object: &JsObject, name: &str) -> JsValue {
+        object.get(JsString::from(name), &mut self.context).unwrap_or_default()
+    }
+
+    /// The items of an array. Holes are undefined.
+    fn items(&mut self, array: &JsObject) -> Option<Vec<JsValue>> {
+        let length = self.get(array, "length").to_length(&mut self.context).ok()?;
+        (0..length).map(|index| array.get(index, &mut self.context).ok()).collect()
+    }
+}
+
+/// Takes the name and the setter out of a description such as
+/// `name:orientation|type:list|values:Horizontal,Vertical|write:setOrientation|read:getOrientation`.
+fn setter(property: &str) -> Option<(String, String)> {
+    let field = |wanted| {
+        let mut fields = property.split('|').filter_map(|field| field.split_once(':'));
+        fields.find(|(name, _)| name.trim() == wanted).map(|(_, value)| value)
+    };
+    Some((field("name")?.to_owned(), field("write")?.trim().to_owned()))
+}
+
+/// Scripts calculate with signed 32-bit numbers and with fractions. QLC+ rounds the fractions.
+fn pixel(value: &JsValue) -> u32 {
+    value.as_number().map_or(0, |number| number.round() as i64 as u32)
+}

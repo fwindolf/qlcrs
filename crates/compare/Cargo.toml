@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 qlcrs-core.workspace = true
 qlcrs-qlc.workspace = true
+qlcrs-script.workspace = true

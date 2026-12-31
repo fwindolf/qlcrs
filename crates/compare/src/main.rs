@@ -15,9 +15,11 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    Function, FunctionId, FunctionKind, LiveAction, Plan, Playback, RunOrder, Show, UNIVERSE_SIZE,
+    Function, FunctionId, FunctionKind, LiveAction, Matrix, MatrixDrives, PatternRef, Plan,
+    Playback, RunOrder, Show, Speed, UNIVERSE_SIZE,
 };
 use qlcrs_qlc::{Library, Skipped, read_project};
+use qlcrs_script::JavaScript;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -29,8 +31,12 @@ const STEP: usize = 10;
 const SCENE_LENGTH: usize = 25;
 /// One round of an effect takes 20 seconds unless the user changed it.
 const EFX_LENGTH: usize = 1100;
+/// Many matrices run through all their steps in this time.
+const MATRIX_LENGTH: usize = 400;
 /// For everything that has steps or members.
 const LENGTH: usize = 120;
+/// The colours that a matrix can have.
+const MAX_COLOURS: usize = 5;
 /// Ticks after the last function was stopped, to let it fade out.
 const TAIL: usize = 60;
 /// In large projects, this many of each type are spread over the whole project.
@@ -157,6 +163,7 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
         let length = match &import.show.functions[id].kind {
             FunctionKind::Scene(_) => SCENE_LENGTH,
             FunctionKind::Efx(_) => EFX_LENGTH,
+            FunctionKind::Matrix(_) => MATRIX_LENGTH,
             _ => LENGTH,
         };
         events.push((index * STEP, LiveAction::Start(*id)));
@@ -167,7 +174,7 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     events.push((ticks / 2, LiveAction::GrandMaster(255)));
 
     let theirs = play_reference(setup, path, ticks, &events)?;
-    let mut playback = Playback::default();
+    let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
     playback.set_plan(Arc::new(Plan::new(&import.show)));
     let (mut different, mut first) = (0, None);
     for tick in 0..ticks {
@@ -198,7 +205,7 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
 }
 
 fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
-    let mut by_type: [Vec<FunctionId>; 5] = Default::default();
+    let mut by_type: [Vec<FunctionId>; 6] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
             FunctionKind::Scene(values) if values.is_empty() => continue,
@@ -207,6 +214,7 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
             FunctionKind::Chaser(_) => 2,
             FunctionKind::Sequence(_) => 3,
             FunctionKind::Efx(_) => 4,
+            FunctionKind::Matrix(_) => 5,
         };
         if !any(show, id, &is_random) && !any(show, id, &|f| differs_on_purpose(show, f, qlc4)) {
             by_type[kind].push(id);
@@ -239,7 +247,11 @@ fn is_random(function: &Function) -> bool {
 
 /// Whether QLCrs does not copy what QLC+ does here.
 fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
-    let FunctionKind::Efx(efx) = &function.kind else { return false };
+    let efx = match &function.kind {
+        FunctionKind::Efx(efx) => efx,
+        FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
+        _ => return false,
+    };
     // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as
     // long as the effect made it stand still, and the dimmer could not follow.
     let speed = function.speed;
@@ -260,6 +272,27 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
         }
     }
     layouts.values().any(|layouts| layouts.len() > 1)
+}
+
+/// Whether QLC+ 4 and 5 draw the matrix differently. QLCrs does the same as QLC+ 5.
+fn is_changed(show: &Show, function: &Function, matrix: &Matrix) -> bool {
+    // QLC+ 4 starts the fades again in each step, even to the same value. A pixel that is dark from
+    // the start also fades out what other functions left there.
+    let Speed { fade_in_ms, fade_out_ms, duration_ms } = function.speed;
+    let restarts = fade_in_ms > 0 && fade_in_ms + TICK.as_millis() as u32 > duration_ms;
+    if restarts || fade_out_ms > 0 {
+        return true;
+    }
+    // It replaces colours that are not set by the ones the script suggests.
+    let colours = matrix.colours.iter().flatten().count();
+    if let PatternRef::Script(name) = &matrix.pattern
+        && colours < MAX_COLOURS
+        && show.scripts[name].contains("rgbMapGetColors")
+    {
+        return true;
+    }
+    // It rounds brightness down, and only switches the dimmers of heads on and off.
+    matrix.drives != MatrixDrives::Colour
 }
 
 struct Recording {

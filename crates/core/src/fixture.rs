@@ -123,12 +123,23 @@ pub struct Head {
     pub pan_fine: Option<u16>,
     pub tilt: Option<u16>,
     pub tilt_fine: Option<u16>,
-    /// The dimmer of the head, or the one of the whole fixture if it has none.
+    /// `own_dimmer`, or else `master_dimmer`.
     pub dimmer: Option<u16>,
     pub dimmer_fine: Option<u16>,
     pub red: Option<u16>,
     pub green: Option<u16>,
     pub blue: Option<u16>,
+    pub cyan: Option<u16>,
+    pub magenta: Option<u16>,
+    pub yellow: Option<u16>,
+    pub white: Option<u16>,
+    pub amber: Option<u16>,
+    pub uv: Option<u16>,
+    pub shutter: Option<u16>,
+    /// The dimmer that affects the whole fixture.
+    pub master_dimmer: Option<u16>,
+    /// The dimmer of the head itself.
+    pub own_dimmer: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,8 +187,8 @@ impl FixtureDef {
                 is(channel, ChannelGroup::Intensity, fine) && colour(channel) == wanted
             })
         };
-        let dimmer = intensity(None, false);
-        let master = || {
+        let own_dimmer = intensity(None, false);
+        let master_dimmer = {
             all.clone().find(|&channel| {
                 is(channel, ChannelGroup::Intensity, false)
                     && colour(channel).is_none()
@@ -189,11 +200,20 @@ impl FixtureDef {
             pan_fine: position(ChannelGroup::Pan, true),
             tilt: position(ChannelGroup::Tilt, false),
             tilt_fine: position(ChannelGroup::Tilt, true),
-            dimmer: dimmer.or_else(master),
-            dimmer_fine: dimmer.and_then(|_| intensity(None, true)),
+            dimmer: own_dimmer.or(master_dimmer),
+            dimmer_fine: own_dimmer.and_then(|_| intensity(None, true)),
             red: intensity(Some(Colour::Red), false),
             green: intensity(Some(Colour::Green), false),
             blue: intensity(Some(Colour::Blue), false),
+            cyan: intensity(Some(Colour::Cyan), false),
+            magenta: intensity(Some(Colour::Magenta), false),
+            yellow: intensity(Some(Colour::Yellow), false),
+            white: intensity(Some(Colour::White), false),
+            amber: intensity(Some(Colour::Amber), false),
+            uv: intensity(Some(Colour::Uv), false),
+            shutter: own.iter().copied().filter(|&c| is(c, ChannelGroup::Shutter, false)).min(),
+            master_dimmer,
+            own_dimmer,
         })
     }
 }

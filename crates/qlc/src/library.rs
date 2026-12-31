@@ -7,15 +7,16 @@ use qlcrs_core::{DefKey, FixtureDef, Modifier};
 
 use crate::{Error, read_fixture, read_modifier};
 
-/// Fixture definitions and response curves that projects refer to by name.
+/// Fixture definitions, response curves and matrix scripts that projects refer to by name.
 #[derive(Clone, Debug, Default)]
 pub struct Library {
     definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
     modifiers: BTreeMap<String, Arc<Modifier>>,
+    scripts: BTreeMap<String, Arc<str>>,
 }
 
 impl Library {
-    /// Reads every `.qxf` and `.qxmt` file below a folder. Also returns the files that could not be read.
+    /// Reads every `.qxf`, `.qxmt` and `.js` file below a folder. Also returns the files that could not be read.
     pub fn read_folder(folder: &Path) -> io::Result<(Self, Vec<(PathBuf, Error)>)> {
         let mut library = Self::default();
         let mut failed = Vec::new();
@@ -41,6 +42,10 @@ impl Library {
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
             Some("qxf") => read_fixture(&text()?).map(|def| self.add(def)),
             Some("qxmt") => read_modifier(&text()?).map(|modifier| self.add_modifier(modifier)),
+            Some("js") => {
+                self.add_script(&text()?);
+                Ok(())
+            }
             _ => Ok(()),
         })
     }
@@ -52,6 +57,22 @@ impl Library {
 
     pub fn add_modifier(&mut self, modifier: Modifier) {
         self.modifiers.entry(modifier.name.clone()).or_insert_with(|| Arc::new(modifier));
+    }
+
+    /// Ignores scripts without a line like `algo.name = "Stripes";`, as QLC+ does.
+    pub fn add_script(&mut self, source: &str) {
+        let name = source.lines().find_map(|line| {
+            let (left, right) = line.split_once('=')?;
+            let is_name = left.trim() == "algo.name" && !right.contains('=');
+            is_name.then(|| right.trim().replace(['"', ';'], ""))
+        });
+        if let Some(name) = name {
+            self.scripts.insert(name, source.into());
+        }
+    }
+
+    pub fn script(&self, name: &str) -> Option<&Arc<str>> {
+        self.scripts.get(name)
     }
 
     pub fn modifier(&self, name: &str) -> Option<&Arc<Modifier>> {

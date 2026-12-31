@@ -5,10 +5,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::efx::Move;
+use crate::matrix::{Canvas, NoScripts, Part};
 use crate::runner::Runner;
 use crate::{
-    ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Merge, Show,
-    UNIVERSE_SIZE, Values, gradient,
+    Blend, ChannelGroup, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind, Head, Matrix,
+    MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, UNIVERSE_SIZE, Values, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -22,6 +23,8 @@ pub struct Plan {
     fixtures: BTreeMap<FixtureId, PlannedFixture>,
     pub(crate) functions: BTreeMap<FunctionId, Function>,
     efx: BTreeMap<FunctionId, PlannedEfx>,
+    pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
+    matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
 }
@@ -152,6 +155,72 @@ impl PlannedEfx {
     }
 }
 
+/// A head in the group of a matrix.
+#[derive(Clone, Debug)]
+struct PlannedPixel {
+    x: usize,
+    y: usize,
+    channels: Vec<PixelChannel>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PixelChannel {
+    index: usize,
+    part: Part,
+    can_fade: bool,
+    intensity: bool,
+}
+
+fn plan_matrix(
+    show: &Show,
+    fixtures: &BTreeMap<FixtureId, PlannedFixture>,
+    matrix: &Matrix,
+) -> Option<(Canvas, Vec<PlannedPixel>)> {
+    let group = show.groups.get(&matrix.group?)?;
+    let script = match &matrix.pattern {
+        PatternRef::Plain => None,
+        PatternRef::Script(name) => show.scripts.get(name).cloned(),
+    };
+    let pixels = group.heads.iter().filter_map(|at| {
+        let fixture = show.fixtures.get(&at.fixture)?;
+        let head = show.definitions.get(&fixture.def)?.head(&fixture.mode, at.head)?;
+        let planned = fixtures.get(&at.fixture)?;
+        let channels = pixel_parts(&head, matrix.drives).into_iter().map(|(channel, part)| {
+            let PlannedChannel { can_fade, intensity, .. } = planned.channels[channel as usize];
+            PixelChannel { index: planned.first_slot + channel as usize, part, can_fade, intensity }
+        });
+        Some(PlannedPixel { x: at.x as usize, y: at.y as usize, channels: channels.collect() })
+    });
+    Some((Canvas { width: group.width, height: group.height, script }, pixels.collect()))
+}
+
+fn pixel_parts(head: &Head, drives: MatrixDrives) -> Vec<(u16, Part)> {
+    let grey = |channel: Option<u16>| channel.map(|channel| (channel, Part::Grey));
+    match drives {
+        MatrixDrives::Colour => {
+            if let (Some(red), Some(green), Some(blue)) = (head.red, head.green, head.blue) {
+                vec![(red, Part::Red), (green, Part::Green), (blue, Part::Blue)]
+            } else if let (Some(cyan), Some(magenta), Some(yellow)) =
+                (head.cyan, head.magenta, head.yellow)
+            {
+                vec![(cyan, Part::Cyan), (magenta, Part::Magenta), (yellow, Part::Yellow)]
+            } else {
+                Vec::new()
+            }
+        }
+        MatrixDrives::Dimmer => match (head.master_dimmer, head.own_dimmer) {
+            (Some(master), Some(own)) if master != own => {
+                vec![(master, Part::Grey), (own, Part::Open)]
+            }
+            (master, own) => Vec::from_iter(grey(master.or(own))),
+        },
+        MatrixDrives::White => Vec::from_iter(grey(head.white)),
+        MatrixDrives::Amber => Vec::from_iter(grey(head.amber)),
+        MatrixDrives::Uv => Vec::from_iter(grey(head.uv)),
+        MatrixDrives::Shutter => Vec::from_iter(grey(head.shutter)),
+    }
+}
+
 /// One channel of a scene, or a coarse and fine pair that fades as a single 16-bit value.
 #[derive(Clone, Debug)]
 struct PlannedFade {
@@ -215,7 +284,17 @@ impl Plan {
             _ => None,
         });
         let efx = efx.collect();
-        Self { universes, slots, fixtures, functions: show.functions.clone(), efx, curves }
+        let (mut canvases, mut matrices) = (BTreeMap::new(), BTreeMap::new());
+        for (&id, function) in &show.functions {
+            if let FunctionKind::Matrix(matrix) = &function.kind
+                && let Some((canvas, pixels)) = plan_matrix(show, &fixtures, matrix)
+            {
+                canvases.insert(id, canvas);
+                matrices.insert(id, pixels);
+            }
+        }
+        let functions = show.functions.clone();
+        Self { universes, slots, fixtures, functions, efx, canvases, matrices, curves }
     }
 
     /// `from` holds the values of the scene before, if a chaser goes from one to the next.
@@ -389,15 +468,23 @@ impl Fade {
         self.elapsed_ms >= self.fade_ms
     }
 
-    fn write(&self, values: &mut [u8], slots: &[Option<Slot>]) {
+    fn write(&self, values: &mut [u8], slots: &[Option<Slot>], blend: Blend) {
         let htp = slots[self.index].is_some_and(|slot| slot.merge == Merge::Htp);
         let mut new = self.current;
         if self.relative {
             let shift = 8 * (self.width - 1);
             let sum = (self.read(values) + self.current).saturating_sub(0x7f << shift);
             new = sum.min((0x100 << shift) - 1);
-        } else if htp && self.current < self.read(values) {
-            return;
+        } else {
+            let below = self.read(values);
+            let max = (0x100_u32 << (8 * (self.width - 1))) - 1;
+            new = match blend {
+                Blend::Normal if htp && new < below => return,
+                Blend::Normal => new,
+                Blend::Mask => (below as f32 * (new as f32 / max as f32)) as u32,
+                Blend::Add => (below + new).min(max),
+                Blend::Subtract => below.saturating_sub(new),
+            };
         }
         for (offset, value) in values[self.index..self.index + self.width].iter_mut().enumerate() {
             *value = (new >> (8 * (self.width - 1 - offset))) as u8;
@@ -411,6 +498,7 @@ struct Fader {
     function: FunctionId,
     /// Relative effects come after everything else, because they build on it.
     on_top: bool,
+    blend: Blend,
     fades: Vec<Fade>,
     stopping: bool,
 }
@@ -419,6 +507,7 @@ struct Fader {
 #[derive(Debug)]
 pub struct Playback {
     plan: Arc<Plan>,
+    scripts: Box<dyn ScriptEngine>,
     runner: Runner,
     /// In the order they were started. Later ones win on latest-value channels.
     faders: Vec<Fader>,
@@ -434,6 +523,7 @@ pub struct Playback {
 pub(crate) enum FaderChange {
     Start { function: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
     Move { efx: FunctionId, moves: Vec<Move> },
+    Paint { matrix: FunctionId, pixels: Pixels, fade_in_ms: u32, fade_out_ms: u32 },
     Stop { function: FunctionId, fade_out_ms: u32 },
 }
 
@@ -441,6 +531,7 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             plan: Arc::default(),
+            scripts: Box::new(NoScripts),
             runner: Runner::default(),
             faders: Vec::new(),
             grand_master: 255,
@@ -455,6 +546,11 @@ impl Playback {
     /// `seed` decides the order of random chasers.
     pub fn with_seed(seed: u64) -> Self {
         Self { runner: Runner::new(seed), ..Self::default() }
+    }
+
+    /// Without this, matrices that use scripts stay dark.
+    pub fn with_scripts(self, scripts: Box<dyn ScriptEngine>) -> Self {
+        Self { scripts, ..self }
     }
 
     pub fn state(&self) -> LiveState {
@@ -479,16 +575,22 @@ impl Playback {
             }
         }
 
-        self.runner.change_functions(&self.plan.functions, &plan.functions);
+        self.runner.change_plan(&self.plan.functions, &plan, self.scripts.as_mut());
         self.faders.retain(|fader| match &plan.functions.get(&fader.function).map(|f| &f.kind) {
             Some(FunctionKind::Efx(efx)) => efx.relative == fader.on_top,
             other => other.is_some(),
         });
         for fader in &mut self.faders {
-            if fader.stopping {
+            let function = &plan.functions[&fader.function];
+            fader.blend = function.blend;
+            if fader.stopping || function.scene().is_none() {
+                let pixels = plan.matrices.get(&fader.function).filter(|_| !fader.stopping);
                 fader.fades.retain(|fade| {
-                    (fade.index..fade.index + fade.width)
-                        .all(|index| slot(&plan, index) == slot(&self.plan, index))
+                    let mut channels = pixels.into_iter().flatten().flat_map(|at| &at.channels);
+                    let still_used =
+                        pixels.is_none() || channels.any(|channel| channel.index == fade.index);
+                    let mut slots = fade.index..fade.index + fade.width;
+                    still_used && slots.all(|index| slot(&plan, index) == slot(&self.plan, index))
                 });
                 continue;
             }
@@ -534,26 +636,45 @@ impl Playback {
                 let fades = self.plan.fades(&values, blend_from.as_ref());
                 let fades =
                     fades.iter().map(|fade| Fade::new(fade, fade_in_ms, &self.values)).collect();
-                let end = self.first_on_top();
-                let fader = Fader { function, on_top: false, fades, stopping: false };
-                self.faders.insert(end, fader);
+                let index = self.fader(function, false);
+                self.faders[index].fades = fades;
             }
             FaderChange::Move { efx, moves } => {
                 let plan = self.plan.clone();
                 let planned = &plan.efx[&efx];
-                let found = self.faders.iter().position(|fader| fader.function == efx);
-                let index = found.unwrap_or_else(|| {
-                    let on_top = planned.relative;
-                    let end = if on_top { self.faders.len() } else { self.first_on_top() };
-                    let fader = Fader { function: efx, on_top, fades: vec![], stopping: false };
-                    self.faders.insert(end, fader);
-                    end
-                });
+                let index = self.fader(efx, planned.relative);
                 let fades = &mut self.faders[index].fades;
                 for new in moves.into_iter().flat_map(|at| planned.fades(at)) {
                     match fades.iter_mut().find(|fade| fade.index == new.index) {
                         Some(fade) => *fade = new,
                         None => fades.push(new),
+                    }
+                }
+            }
+            FaderChange::Paint { matrix, pixels, fade_in_ms, fade_out_ms } => {
+                let index = self.fader(matrix, false);
+                let fades = &mut self.faders[index].fades;
+                let mut known: BTreeMap<usize, usize> =
+                    fades.iter().enumerate().map(|(at, fade)| (fade.index, at)).collect();
+                for pixel in &self.plan.matrices[&matrix] {
+                    let colour = pixels.get(pixel.y).and_then(|row| row.get(pixel.x));
+                    let Some(&colour) = colour else { continue };
+                    for channel in &pixel.channels {
+                        let at = *known.entry(channel.index).or_insert_with(|| {
+                            fades.push(Fade {
+                                target: 0,
+                                can_fade: channel.can_fade,
+                                intensity: channel.intensity,
+                                ..Fade::fixed(channel.index, 1, self.values[channel.index].into())
+                            });
+                            fades.len() - 1
+                        });
+                        let value = u32::from(channel.part.of(colour));
+                        // A fade that is on its way there already just goes on.
+                        if fades[at].target != value {
+                            fades[at].retarget(value, 0);
+                            fades[at].fade_ms = if value == 0 { fade_out_ms } else { fade_in_ms };
+                        }
                     }
                 }
             }
@@ -575,8 +696,18 @@ impl Playback {
         }
     }
 
-    fn first_on_top(&self) -> usize {
-        self.faders.iter().position(|fader| fader.on_top).unwrap_or(self.faders.len())
+    /// The place of the fader of a running function, which is added if there is none yet.
+    fn fader(&mut self, function: FunctionId, on_top: bool) -> usize {
+        let holds = |fader: &Fader| fader.function == function && !fader.stopping;
+        if let Some(index) = self.faders.iter().position(holds) {
+            return index;
+        }
+        let first_on_top = self.faders.iter().position(|fader| fader.on_top);
+        let index = first_on_top.filter(|_| !on_top).unwrap_or(self.faders.len());
+        let blend = self.plan.functions[&function].blend;
+        self.faders
+            .insert(index, Fader { function, on_top, blend, fades: Vec::new(), stopping: false });
+        index
     }
 
     /// Advances all fades by `elapsed` and returns one frame per universe.
@@ -595,7 +726,7 @@ impl Playback {
         }
 
         for fader in &mut self.faders {
-            let stopping = fader.stopping;
+            let (stopping, blend) = (fader.stopping, fader.blend);
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
                 if fade.end == FadeEnd::FindTarget {
@@ -603,8 +734,11 @@ impl Playback {
                     fade.end = FadeEnd::Release;
                 }
                 fade.advance(elapsed_ms);
-                fade.write(values, slots);
-                let dark = stopping && fade.done() && fade.current == 0 && fade.target == 0;
+                fade.write(values, slots, blend);
+                let htp = slots[fade.index].is_some_and(|slot| slot.merge == Merge::Htp);
+                let no_effect = fade.intensity && htp && blend == Blend::Normal;
+                let dark =
+                    (stopping || no_effect) && fade.done() && fade.current == 0 && fade.target == 0;
                 !(dark || releasing && fade.current == fade.target)
             });
         }

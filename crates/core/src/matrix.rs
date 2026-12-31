@@ -1,0 +1,345 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{FixtureId, Function, RunOrder};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GroupId(pub u32);
+
+/// Heads of fixtures on a grid, which matrices draw on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixtureGroup {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Row by row. The order decides which head wins when several share a dimmer.
+    pub heads: Vec<GroupHead>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupHead {
+    pub x: u32,
+    pub y: u32,
+    pub fixture: FixtureId,
+    pub head: u16,
+}
+
+/// Draws a pattern on a fixture group. A step lasts as long as the duration of the function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Matrix {
+    pub group: Option<GroupId>,
+    pub pattern: PatternRef,
+    /// Settings of the script.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, String>,
+    /// As 0xRRGGBB. The first two are the start and the end of a colour fade over all steps.
+    /// Empty means red for simple scripts, and the script's own colours for the others.
+    pub colours: Vec<Option<u32>>,
+    pub drives: MatrixDrives,
+    /// `Random` is the same as `Loop`.
+    pub order: RunOrder,
+    pub backward: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PatternRef {
+    /// All pixels have the first colour.
+    Plain,
+    /// The name of a script in the show.
+    Script(String),
+}
+
+/// Which channels a pixel controls. All but `Colour` get its brightness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatrixDrives {
+    /// Red, green and blue, or else cyan, magenta and yellow.
+    #[default]
+    Colour,
+    Dimmer,
+    White,
+    Amber,
+    Uv,
+    Shutter,
+}
+
+/// Rows of pixels as 0xRRGGBB. Higher bits have no meaning.
+pub type Pixels = Vec<Vec<u32>>;
+
+/// Something that draws pixels, such as a loaded script. It may remember earlier steps.
+pub trait Pattern: fmt::Debug + Send {
+    /// How many colours it uses.
+    fn colour_count(&mut self) -> usize;
+    /// As 0xFFRRGGBB, or 0 for colours that are not set.
+    fn set_colours(&mut self, colours: &[u32]);
+    fn set_property(&mut self, name: &str, value: &str);
+    fn step_count(&mut self, width: u32, height: u32) -> i32;
+    /// `None` if it failed.
+    fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels>;
+}
+
+/// Runs the scripts of matrices. This crate has no script engine of its own.
+pub trait ScriptEngine: fmt::Debug + Send {
+    /// `None` if the source is not a valid script.
+    fn load(&mut self, source: &str) -> Option<Box<dyn Pattern>>;
+}
+
+/// Knows no scripts, so their matrices stay dark.
+#[derive(Debug)]
+pub(crate) struct NoScripts;
+
+impl ScriptEngine for NoScripts {
+    fn load(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+        None
+    }
+}
+
+#[derive(Debug)]
+struct Plain;
+
+impl Pattern for Plain {
+    fn colour_count(&mut self) -> usize {
+        1
+    }
+    fn set_colours(&mut self, _colours: &[u32]) {}
+    fn set_property(&mut self, _name: &str, _value: &str) {}
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        1
+    }
+    fn draw(&mut self, width: u32, height: u32, colour: u32, _step: i32) -> Option<Pixels> {
+        Some(vec![vec![colour; width as usize]; height as usize])
+    }
+}
+
+/// What a matrix needs from the show, besides itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    pub script: Option<Arc<str>>,
+}
+
+/// A matrix with its pattern, ready to run. It lives until the matrix is edited.
+#[derive(Debug)]
+pub(crate) struct LoadedMatrix {
+    canvas: Canvas,
+    pattern: Option<Box<dyn Pattern>>,
+    steps: i32,
+    fades_colour: bool,
+    /// Kept for steps in which the script fails.
+    pixels: Pixels,
+}
+
+impl LoadedMatrix {
+    pub fn new(matrix: &Matrix, canvas: Canvas, scripts: &mut dyn ScriptEngine) -> Self {
+        let mut pattern = match &matrix.pattern {
+            PatternRef::Plain => Some(Box::new(Plain) as Box<dyn Pattern>),
+            PatternRef::Script(_) => canvas.script.as_ref().and_then(|source| scripts.load(source)),
+        };
+        let (mut steps, mut fades_colour) = (0, false);
+        if let Some(pattern) = &mut pattern {
+            let count = pattern.colour_count();
+            fades_colour = count > 1;
+            let colour = |index| matrix.colours.get(index).copied().flatten();
+            let colours = (0..count).map(|index| colour(index).map_or(0, |rgb| 0xff00_0000 | rgb));
+            if !matrix.colours.is_empty() {
+                pattern.set_colours(&colours.collect::<Vec<_>>());
+            }
+            for (name, value) in &matrix.properties {
+                pattern.set_property(name, value);
+            }
+            steps = pattern.step_count(canvas.width, canvas.height);
+        }
+        Self { canvas, pattern, steps, fades_colour, pixels: Pixels::new() }
+    }
+
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    pub fn start(&mut self, matrix: &Matrix) -> MatrixRun {
+        if let Some(pattern) = &mut self.pattern {
+            for (name, value) in &matrix.properties {
+                pattern.set_property(name, value);
+            }
+        }
+        let (start, end) = colours(matrix);
+        let (step, colour) =
+            if matrix.backward { (self.steps - 1, end.unwrap_or(start)) } else { (0, start) };
+        MatrixRun {
+            step,
+            steps: self.steps,
+            colour,
+            backward: matrix.backward,
+            elapsed_ms: 0,
+            repaint: true,
+        }
+    }
+}
+
+type Rgb = [i32; 3];
+
+fn colours(matrix: &Matrix) -> (Rgb, Option<Rgb>) {
+    let colour = |index| {
+        let rgb: u32 = matrix.colours.get(index).copied().flatten()?;
+        Some([16, 8, 0].map(|shift| (rgb >> shift & 0xff) as i32))
+    };
+    let start = if matrix.colours.is_empty() { [255, 0, 0] } else { colour(0).unwrap_or_default() };
+    (start, colour(1))
+}
+
+/// The progress of a running matrix.
+#[derive(Debug)]
+pub(crate) struct MatrixRun {
+    step: i32,
+    steps: i32,
+    colour: Rgb,
+    backward: bool,
+    elapsed_ms: u32,
+    repaint: bool,
+}
+
+impl MatrixRun {
+    /// Goes on after an edit, at the same point of the round.
+    pub fn adapt(&mut self, matrix: &Matrix, loaded: &LoadedMatrix) {
+        if self.steps != loaded.steps && self.steps > 0 && loaded.steps > 0 {
+            let part = f64::from(self.step) / f64::from(self.steps);
+            let step = (part * f64::from(loaded.steps)).round() as i32;
+            self.step = step.clamp(0, loaded.steps - 1);
+        }
+        self.steps = loaded.steps;
+        self.update_colour(matrix, loaded.fades_colour);
+        self.repaint = true;
+    }
+
+    pub fn rewind(&mut self) {
+        self.elapsed_ms = 0;
+    }
+
+    /// Returns the pixels when they change, and whether the matrix goes on.
+    pub fn advance(
+        &mut self,
+        function: &Function,
+        matrix: &Matrix,
+        loaded: &mut LoadedMatrix,
+        tick_ms: u32,
+    ) -> (Option<Pixels>, bool) {
+        let duration_ms = function.speed.duration_ms;
+        let Some(pattern) = loaded.pattern.as_mut().filter(|_| duration_ms > 0) else {
+            return (None, true);
+        };
+        let mut pixels = None;
+        if self.elapsed_ms < tick_ms || self.repaint {
+            self.repaint = false;
+            let [red, green, blue] = self.colour.map(|value| value as u32 & 0xff);
+            let colour = 0xff00_0000 | red << 16 | green << 8 | blue;
+            let Canvas { width, height, .. } = loaded.canvas;
+            if let Some(new) = pattern.draw(width, height, colour, self.step) {
+                loaded.pixels = new;
+            }
+            pixels = Some(loaded.pixels.clone());
+        }
+        self.elapsed_ms = self.elapsed_ms.saturating_add(tick_ms);
+        let mut goes_on = true;
+        if self.elapsed_ms >= duration_ms {
+            goes_on = self.next_step(matrix, loaded.fades_colour);
+            self.elapsed_ms %= duration_ms;
+        }
+        (pixels, goes_on)
+    }
+
+    fn update_colour(&mut self, matrix: &Matrix, fades_colour: bool) {
+        let (start, end) = colours(matrix);
+        if self.steps == 1 {
+            self.colour = start;
+        } else if self.steps > 1 {
+            let end = end.filter(|_| fades_colour).unwrap_or(start);
+            self.colour = std::array::from_fn(|index| {
+                start[index] + (end[index] - start[index]) * self.step / (self.steps - 1)
+            });
+        }
+    }
+
+    /// Returns false after the last step.
+    fn next_step(&mut self, matrix: &Matrix, fades_colour: bool) -> bool {
+        let (start, end) = colours(matrix);
+        let last = self.steps - 1;
+        let at_end = if self.backward { self.step <= 0 } else { self.step >= last };
+        match matrix.order {
+            RunOrder::PingPong => {
+                // QLC+ only turns exactly at the last step.
+                if !self.backward && self.step == last {
+                    self.backward = true;
+                    self.step = self.steps - 2;
+                } else if self.backward && at_end {
+                    self.backward = false;
+                    self.step = 1;
+                } else {
+                    self.step += if self.backward { -1 } else { 1 };
+                }
+            }
+            RunOrder::Once if at_end => return false,
+            RunOrder::Loop | RunOrder::Random if at_end => {
+                self.step = if self.backward { last } else { 0 };
+                self.colour = if self.backward { end.unwrap_or(self.colour) } else { start };
+                return true;
+            }
+            _ => self.step += if self.backward { -1 } else { 1 },
+        }
+        self.update_colour(matrix, fades_colour);
+        true
+    }
+}
+
+/// What a channel takes from a pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Red,
+    Green,
+    Blue,
+    Cyan,
+    Magenta,
+    Yellow,
+    Grey,
+    /// Full unless the pixel is black.
+    Open,
+}
+
+impl Part {
+    pub fn of(self, pixel: u32) -> u8 {
+        let [red, green, blue] = [16, 8, 0].map(|shift| (pixel >> shift) as u8);
+        match self {
+            Self::Red => red,
+            Self::Green => green,
+            Self::Blue => blue,
+            Self::Cyan => ink(red, [red, green, blue]),
+            Self::Magenta => ink(green, [red, green, blue]),
+            Self::Yellow => ink(blue, [red, green, blue]),
+            Self::Grey if red == green && green == blue => red,
+            Self::Grey => {
+                let [red, green, blue] = [red, green, blue].map(f64::from);
+                (0.299 * red + 0.587 * green + 0.114 * blue).round() as u8
+            }
+            Self::Open => {
+                if Self::Grey.of(pixel) == 0 {
+                    0
+                } else {
+                    255
+                }
+            }
+        }
+    }
+}
+
+/// Like Qt, which takes the black out of the other three inks.
+fn ink(own: u8, rgb: [u8; 3]) -> u8 {
+    let brightest = f64::from(rgb.into_iter().max().unwrap_or(0)) / 255.0;
+    if brightest == 0.0 {
+        return 0;
+    }
+    let black = 1.0 - brightest;
+    let ink = (1.0 - f64::from(own) / 255.0 - black) / (1.0 - black);
+    ((ink * 65535.0).round() as u32 >> 8) as u8
+}

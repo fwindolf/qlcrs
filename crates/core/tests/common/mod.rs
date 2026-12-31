@@ -56,7 +56,7 @@ pub fn values(values: &[(FixtureId, u16, u8)]) -> Values {
 }
 
 pub fn function(kind: FunctionKind) -> Function {
-    Function { name: "Function".into(), speed: Speed::default(), kind }
+    Function { name: "Function".into(), speed: Speed::default(), blend: Blend::Normal, kind }
 }
 
 pub fn scene(list: &[(FixtureId, u16, u8)]) -> Function {

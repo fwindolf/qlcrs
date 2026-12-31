@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::efx::EfxRun;
-use crate::playback::FaderChange;
+use crate::matrix::{LoadedMatrix, MatrixRun};
+use crate::playback::{FaderChange, Plan};
 use crate::{
-    Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, Sequence, Speed, SpeedSource,
-    Timing, Values,
+    Chaser, FOREVER, Function, FunctionId, FunctionKind, RunOrder, ScriptEngine, Sequence, Speed,
+    SpeedSource, Timing, Values,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -22,6 +23,7 @@ pub(crate) struct Runner {
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
+    matrices: BTreeMap<FunctionId, LoadedMatrix>,
     random: u64,
     changes: Vec<FaderChange>,
 }
@@ -64,6 +66,7 @@ enum State {
     },
     Steps(Steps),
     Efx(EfxRun),
+    Matrix(MatrixRun),
 }
 
 /// The position in a chaser or sequence.
@@ -120,6 +123,11 @@ impl Runner {
         if run.sources.len() == 1 {
             run.overrides = overrides;
             run.stop = false;
+            // A matrix that still runs draws its step again before it restarts. That matters for
+            // scripts that remember their earlier steps.
+            if let State::Matrix(progress) = &mut run.state {
+                progress.rewind();
+            }
             if !self.queue.contains(&id) {
                 self.queue.push(id);
             }
@@ -176,6 +184,14 @@ impl Runner {
         let state = match &functions[&id].kind {
             FunctionKind::Scene(_) => State::Idle,
             FunctionKind::Efx(efx) => State::Efx(EfxRun::new(efx)),
+            FunctionKind::Matrix(matrix) => match self.matrices.get_mut(&id) {
+                Some(loaded) => State::Matrix(loaded.start(matrix)),
+                // There is nothing to draw on.
+                None => {
+                    self.stop(id);
+                    State::Idle
+                }
+            },
             FunctionKind::Collection(members) => {
                 let overrides = self.runs[&id].overrides;
                 for &member in members {
@@ -208,6 +224,28 @@ impl Runner {
         let run = self.runs.get_mut(&id).expect("running");
         match &mut run.state {
             State::Scene => {}
+            State::Idle if functions[&id].scene().is_none() => {}
+            State::Matrix(progress) => {
+                let function = &functions[&id];
+                let (FunctionKind::Matrix(matrix), Some(loaded)) =
+                    (&function.kind, self.matrices.get_mut(&id))
+                else {
+                    return self.stop(id);
+                };
+                let (pixels, goes_on) = progress.advance(function, matrix, loaded, elapsed_ms);
+                if let Some(pixels) = pixels {
+                    let own = function.speed;
+                    self.changes.push(FaderChange::Paint {
+                        matrix: id,
+                        pixels,
+                        fade_in_ms: run.overrides.fade_in_ms.unwrap_or(own.fade_in_ms),
+                        fade_out_ms: own.fade_out_ms,
+                    });
+                }
+                if !goes_on {
+                    self.stop(id);
+                }
+            }
             State::Idle => {
                 let (overrides, from) = (run.overrides, run.blend_from);
                 let values = self.scene_values(functions, id).clone();
@@ -255,7 +293,7 @@ impl Runner {
         let run = self.run(id);
         match std::mem::take(&mut run.state) {
             State::Idle => {}
-            State::Scene => {
+            State::Scene | State::Matrix(_) => {
                 let fade_out_ms = run.overrides.fade_out_ms;
                 self.changes.push(FaderChange::Stop {
                     function: id,
@@ -392,8 +430,28 @@ impl Runner {
         order
     }
 
+    fn load_matrices(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+        self.matrices.retain(|id, _| plan.canvases.contains_key(id));
+        for (id, canvas) in &plan.canvases {
+            let FunctionKind::Matrix(matrix) = &plan.functions[id].kind else { continue };
+            let same = old
+                .get(id)
+                .is_some_and(|old| matches!(&old.kind, FunctionKind::Matrix(old) if old == matrix));
+            if same && self.matrices.get(id).is_some_and(|loaded| loaded.canvas() == canvas) {
+                continue;
+            }
+            let loaded = LoadedMatrix::new(matrix, canvas.clone(), scripts);
+            if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(id) {
+                progress.adapt(matrix, &loaded);
+            }
+            self.matrices.insert(*id, loaded);
+        }
+    }
+
     /// Adapts everything that runs to an edited show.
-    pub fn change_functions(&mut self, old: &Functions, new: &Functions) {
+    pub fn change_plan(&mut self, old: &Functions, plan: &Plan, scripts: &mut dyn ScriptEngine) {
+        self.load_matrices(old, plan, scripts);
+        let new = &plan.functions;
         let same_kind = |id: &FunctionId| match (old.get(id), new.get(id)) {
             (Some(old), Some(new)) => {
                 std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
@@ -417,7 +475,7 @@ impl Runner {
             run.stop |= run.sources.is_empty();
             run.blend_from = run.blend_from.filter(same_kind);
             match &mut run.state {
-                State::Idle | State::Scene => {}
+                State::Idle | State::Scene | State::Matrix(_) => {}
                 State::Efx(progress) => {
                     if let FunctionKind::Efx(efx) = &new[&id].kind {
                         progress.adapt(efx);

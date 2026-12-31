@@ -1,14 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use qlcrs_core::{
-    Axis, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
-    FunctionKind, RunOrder, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread,
-    Timing, Values,
+    Axis, Blend, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
+    FunctionKind, GroupId, Matrix, MatrixDrives, PatternRef, RunOrder, Sequence, SequenceStep,
+    Shape, Show, Speed, SpeedSource, Spread, Timing, Values,
 };
 use roxmltree::Node;
 
-use crate::Skipped;
 use crate::xml::{child, child_text, elements, number, numbers, text};
+use crate::{Library, Skipped};
+
+/// As many as QLC+ has.
+const MAX_COLOURS: usize = 5;
 
 /// The functions of a project, while they are being read.
 #[derive(Default)]
@@ -21,10 +25,18 @@ pub(crate) struct Functions {
     unsupported: BTreeMap<FunctionId, String>,
     /// Functions with values for channels that do not exist, and how many.
     lost_values: BTreeMap<FunctionId, usize>,
+    /// The scripts that matrices use.
+    scripts: BTreeMap<String, Arc<str>>,
 }
 
 impl Functions {
-    pub fn read(&mut self, show: &Show, node: Node, skip: &mut impl FnMut(String)) {
+    pub fn read(
+        &mut self,
+        show: &Show,
+        library: &Library,
+        node: Node,
+        skip: &mut impl FnMut(String),
+    ) {
         let id = FunctionId(node.attribute("ID").map_or(0, number));
         if self.read.contains_key(&id)
             || self.left_out.contains_key(&id)
@@ -45,6 +57,7 @@ impl Functions {
             }),
             "Sequence" => FunctionKind::Sequence(self.read_sequence(show, id, node, &mut lost)),
             "EFX" => FunctionKind::Efx(read_efx(show, node, &mut lost)),
+            "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
             other => {
                 skip(format!("Function/{other}"));
                 self.unsupported.insert(id, other.to_owned());
@@ -54,9 +67,33 @@ impl Functions {
 
         let name = node.attribute("Name").unwrap_or_default().to_owned();
         let uses = unsupported_parts(node);
+        if let FunctionKind::Matrix(Matrix { pattern: PatternRef::Script(script), .. }) = &kind
+            && uses.is_empty()
+        {
+            match library.script(script) {
+                Some(source) => _ = self.scripts.insert(script.clone(), source.clone()),
+                None => {
+                    let script = script.clone();
+                    self.left_out.insert(id, Skipped::UnknownScript { id, name, script });
+                    return;
+                }
+            }
+        }
         if uses.is_empty() {
-            let speed = child_speed(node);
-            self.read.insert(id, Function { name, speed, kind });
+            let default_ms = match kind {
+                FunctionKind::Efx(_) => 20_000,
+                FunctionKind::Matrix(_) => 500,
+                _ => 0,
+            };
+            let speed =
+                child_speed(node).unwrap_or(Speed { duration_ms: default_ms, ..Speed::default() });
+            let blend = match node.attribute("BlendMode") {
+                Some("Mask") => Blend::Mask,
+                Some("Additive") => Blend::Add,
+                Some("Subtractive") => Blend::Subtract,
+                _ => Blend::Normal,
+            };
+            self.read.insert(id, Function { name, speed, blend, kind });
             if lost > 0 {
                 self.lost_values.insert(id, lost);
             }
@@ -104,7 +141,10 @@ impl Functions {
             match &mut function.kind {
                 FunctionKind::Collection(members) => members.retain(keep),
                 FunctionKind::Chaser(chaser) => chaser.steps.retain(|step| keep(&step.function)),
-                FunctionKind::Scene(_) | FunctionKind::Sequence(_) | FunctionKind::Efx(_) => {}
+                FunctionKind::Scene(_)
+                | FunctionKind::Sequence(_)
+                | FunctionKind::Efx(_)
+                | FunctionKind::Matrix(_) => {}
             }
             self.read.insert(id, function);
         }
@@ -120,6 +160,7 @@ impl Functions {
             let uses = match (self.unsupported.get(&child), self.left_out.get(&child)) {
                 (Some(kind), _) => kind.clone(),
                 (_, Some(Skipped::Function { uses, .. })) => uses.clone(),
+                (_, Some(Skipped::UnknownScript { script, .. })) => format!("script {script}"),
                 _ => "a missing scene".into(),
             };
             let name = self.read.remove(&id).expect("just found").name;
@@ -131,6 +172,7 @@ impl Functions {
         });
         let skipped = self.left_out.into_values().chain(lost).collect();
         show.functions = self.read;
+        show.scripts = self.scripts;
         skipped
     }
 
@@ -193,14 +235,17 @@ impl Functions {
 
 fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
     let mut uses = BTreeSet::new();
-    if node.attribute("BlendMode").is_some_and(|mode| mode != "Normal") {
-        uses.insert("BlendMode");
-    }
     for child in elements(node) {
         match child.tag_name().name() {
             // Projects of QLC+ 3 keep their times in shared buses.
             "Bus" => uses.insert("Bus"),
             "Tempo" if text(child) == "Beats" => uses.insert("Beats"),
+            "Algorithm" => match child.attribute("Type") {
+                Some("Text") => uses.insert("text matrix"),
+                Some("Image") => uses.insert("image matrix"),
+                Some("Audio") => uses.insert("audio matrix"),
+                _ => false,
+            },
             "Palette" => uses.insert("Palette"),
             // Sequences before QLC+ 4.12, which newer versions do not read either.
             "Sequence" => uses.insert("old sequence"),
@@ -309,6 +354,65 @@ fn read_efx(show: &Show, node: Node, lost: &mut usize) -> Efx {
     efx
 }
 
+fn read_matrix(show: &Show, node: Node) -> Matrix {
+    let Timing { order, backward, .. } = read_timing(node);
+    let mut matrix = Matrix {
+        group: None,
+        pattern: PatternRef::Script("Stripes".into()),
+        properties: BTreeMap::new(),
+        colours: Vec::new(),
+        drives: MatrixDrives::Colour,
+        order,
+        backward,
+    };
+    let mut legacy_dimmer = false;
+    for child in elements(node) {
+        let mut set_colour = |index: usize| {
+            if index < MAX_COLOURS {
+                if matrix.colours.is_empty() {
+                    matrix.colours.push(Some(0xff_0000));
+                }
+                matrix.colours.resize(matrix.colours.len().max(index + 1), None);
+                matrix.colours[index] = Some(number(text(child)) & 0xff_ffff);
+            }
+        };
+        match child.tag_name().name() {
+            "Algorithm" if child.attribute("Type") == Some("Plain") => {
+                matrix.pattern = PatternRef::Plain;
+            }
+            "Algorithm" => matrix.pattern = PatternRef::Script(text(child).into()),
+            // The first two are from old versions.
+            "MonoColor" => set_colour(0),
+            "EndColor" => set_colour(1),
+            "Color" => set_colour(child.attribute("Index").map_or(0, number) as usize),
+            "FixtureGroup" => {
+                let id = GroupId(number(text(child)));
+                matrix.group = show.groups.contains_key(&id).then_some(id);
+            }
+            "ControlMode" => {
+                matrix.drives = match text(child) {
+                    "Amber" => MatrixDrives::Amber,
+                    "White" => MatrixDrives::White,
+                    "UV" => MatrixDrives::Uv,
+                    "Dimmer" => MatrixDrives::Dimmer,
+                    "Shutter" => MatrixDrives::Shutter,
+                    _ => MatrixDrives::Colour,
+                }
+            }
+            "DimmerControl" => legacy_dimmer = number(text(child)) != 0,
+            "Property" => {
+                let field = |name| child.attribute(name).unwrap_or_default().to_owned();
+                matrix.properties.insert(field("Name"), field("Value"));
+            }
+            _ => {}
+        }
+    }
+    if legacy_dimmer && !matches!(matrix.drives, MatrixDrives::Colour | MatrixDrives::Shutter) {
+        matrix.drives = MatrixDrives::Dimmer;
+    }
+    matrix
+}
+
 /// Returns `None` if the fixture does not exist.
 fn read_efx_fixture(show: &Show, node: Node) -> Option<EfxFixture> {
     let field = |name| child_text(node, name).map_or(0, number);
@@ -372,9 +476,9 @@ fn read_speed(node: Node) -> Speed {
     }
 }
 
-fn child_speed(node: Node) -> Speed {
+fn child_speed(node: Node) -> Option<Speed> {
     let speed = elements(node).filter(|child| child.tag_name().name() == "Speed").last();
-    speed.map(read_speed).unwrap_or_default()
+    speed.map(read_speed)
 }
 
 fn read_timing(node: Node) -> Timing {

@@ -6,6 +6,7 @@ mod command;
 mod efx;
 mod fixture;
 mod history;
+mod matrix;
 mod playback;
 mod runner;
 mod show;
@@ -16,8 +17,13 @@ pub use fixture::{
     Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge, Modifier,
 };
 pub use history::{History, Revision};
+pub use matrix::{
+    FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
+    ScriptEngine,
+};
 pub use playback::{LiveAction, LiveState, Plan, Playback};
 pub use show::{
-    Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId, FunctionKind,
-    RunOrder, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing, UNIVERSE_SIZE, Values,
+    Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
+    FunctionKind, RunOrder, Sequence, SequenceStep, Show, Speed, SpeedSource, Timing,
+    UNIVERSE_SIZE, Values,
 };

@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode,
-    FunctionId, Merge, Show, UNIVERSE_SIZE,
+    ChannelDef, ChannelGroup, Colour, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
+    FixtureMode, FunctionId, GroupHead, GroupId, Merge, Show, UNIVERSE_SIZE,
 };
 use roxmltree::Node;
 
 use crate::function::Functions;
-use crate::xml::{child, child_text, elements, number, numbers, parse};
+use crate::xml::{child, child_text, elements, number, numbers, parse, text};
 use crate::{Error, Library};
 
 /// A project as far as QLCrs understands it.
@@ -27,6 +27,8 @@ pub enum Skipped {
     UnknownFixtureType { fixture: String, def: DefKey },
     /// The response curve was not found, so the channel responds directly.
     UnknownModifier { fixture: String, modifier: String },
+    /// The script of the matrix was not found, so the matrix is left out.
+    UnknownScript { id: FunctionId, name: String, script: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
     Overlapping { fixture: String },
     /// The function uses something that is not supported yet, so it is left out.
@@ -51,11 +53,14 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                 for node in elements(part).filter(|node| node.tag_name().name() == "Fixture") {
                     import.read_fixture(node, library, &mut skip);
                 }
+                for node in elements(part).filter(|node| node.tag_name().name() == "FixtureGroup") {
+                    import.read_group(node);
+                }
                 let mut functions = Functions::default();
                 for node in elements(part) {
                     match node.tag_name().name() {
-                        "Fixture" => {}
-                        "Function" => functions.read(&import.show, node, &mut skip),
+                        "Fixture" | "FixtureGroup" => {}
+                        "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
                     }
                 }
@@ -71,6 +76,36 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
 }
 
 impl Import {
+    /// Drops heads of fixtures that do not exist, because they have no effect.
+    fn read_group(&mut self, node: Node) {
+        let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };
+        let mut group = FixtureGroup::default();
+        let mut heads = BTreeMap::new();
+        for child in elements(node) {
+            let field = |name| child.attribute(name).and_then(|text| text.trim().parse().ok());
+            match child.tag_name().name() {
+                "Name" => group.name = text(child).into(),
+                "Size" => {
+                    if let (Some(x), Some(y)) = (field("X"), field("Y")) {
+                        (group.width, group.height) = (x, y);
+                    }
+                }
+                "Head" => {
+                    if let (Some(x), Some(y), Some(fixture)) =
+                        (field("X"), field("Y"), field("Fixture"))
+                    {
+                        heads.insert((y, x), (FixtureId(fixture), number(text(child)) as u16));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let heads =
+            heads.into_iter().map(|((y, x), (fixture, head))| GroupHead { x, y, fixture, head });
+        group.heads = heads.filter(|at| self.show.fixtures.contains_key(&at.fixture)).collect();
+        self.show.groups.insert(GroupId(id), group);
+    }
+
     fn read_fixture(&mut self, node: Node, library: &Library, skip: &mut impl FnMut(String)) {
         let field = |name| child_text(node, name).unwrap_or_default();
         let id = FixtureId(number(field("ID")));

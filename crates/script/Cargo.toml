@@ -1,0 +1,15 @@
+[package]
+name = "qlcrs-script"
+description = "Runs the JavaScript patterns of RGB matrices."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boa_engine = { version = "0.22", default-features = false }
+qlcrs-core.workspace = true

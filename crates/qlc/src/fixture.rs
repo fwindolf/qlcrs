@@ -62,7 +62,9 @@ fn read_mode(node: Node, channels: &[ChannelDef]) -> Option<FixtureMode> {
     let name = node.attribute("Name").filter(|name| !name.is_empty())?;
     let mut mode = FixtureMode { name: name.into(), channels: Vec::new(), heads: Vec::new() };
     for child in elements(node).filter(|child| child.tag_name().name() == "Channel") {
-        let Some(index) = channels.iter().position(|channel| channel.name == text(child)) else {
+        // Not trimmed, because some names end with a space.
+        let name = child.text().unwrap_or("");
+        let Some(index) = channels.iter().position(|channel| channel.name == name) else {
             continue;
         };
         if !mode.channels.contains(&index) {

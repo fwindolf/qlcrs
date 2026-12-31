@@ -50,6 +50,13 @@
    <Address>3</Address>
    <Channels>1</Channels>
   </Fixture>
+  <FixtureGroup ID="4">
+   <Name>Front</Name>
+   <Size X="3" Y="2"/>
+   <Head X="0" Y="1" Fixture="0">0</Head>
+   <Head X="2" Y="0" Fixture="0">1</Head>
+   <Head X="1" Y="0" Fixture="99">0</Head>
+  </FixtureGroup>
   <Function ID="3" Type="Scene" Name="Warm">
    <Speed FadeIn="500" FadeOut="1000" Duration="0"/>
    <FixtureVal ID="0">0,255,1,0,4,200,9,50</FixtureVal>
@@ -58,7 +65,25 @@
   <Function ID="4" Type="Scene" Name="Old">
    <Bus Role="Fade">2</Bus>
   </Function>
-  <Function ID="5" Type="RGBMatrix" Name="Rainbow"/>
+  <Function ID="5" Type="Show" Name="Rainbow"/>
+  <Function ID="20" Type="RGBMatrix" Name="Stripes" BlendMode="Mask">
+   <Speed FadeIn="10" FadeOut="20" Duration="300"/>
+   <Direction>Backward</Direction>
+   <RunOrder>SingleShot</RunOrder>
+   <Algorithm Type="Script">Test pattern</Algorithm>
+   <DimmerControl>1</DimmerControl>
+   <Color Index="0">4294901760</Color>
+   <Color Index="2">255</Color>
+   <ControlMode>Dimmer</ControlMode>
+   <FixtureGroup>4</FixtureGroup>
+   <Property Name="orientation" Value="Vertical"/>
+  </Function>
+  <Function ID="21" Type="RGBMatrix" Name="Missing">
+   <Algorithm Type="Script">Not installed</Algorithm>
+  </Function>
+  <Function ID="22" Type="RGBMatrix" Name="Letters">
+   <Algorithm Type="Text"/>
+  </Function>
   <Function ID="6" Type="Chaser" Name="Loop">
    <Speed FadeIn="100" FadeOut="0" Duration="900"/>
    <Direction>Backward</Direction>
