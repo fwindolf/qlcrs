@@ -1,14 +1,16 @@
 //! What the window does with an engine that goes away, and how the controls around the pages behave.
 
-use gpui_kit::component::Theme;
+use std::time::Duration;
+
+use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, VisualTestContext, point};
-use qlcrs_core::FunctionId;
+use qlcrs_core::{FunctionId, LiveAction};
 
 use super::Page;
 use crate::session::Status;
 use crate::settings::settings;
-use crate::testing::{open, start_engine};
+use crate::testing::{Screen, open, start_engine};
 
 #[gpui_kit::test]
 fn only_the_thumb_moves_the_grand_master(cx: &mut TestAppContext) {
@@ -80,7 +82,7 @@ fn a_name_that_is_being_typed_counts_as_unsaved(cx: &mut TestAppContext) {
     screen.write("Circle", cx);
     assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
     cx.run_until_parked();
-    cx.simulate_prompt_answer("Cancel");
+    screen.click("Cancel", cx);
     screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Circle");
 }
 
@@ -96,4 +98,118 @@ fn a_chosen_look_no_longer_follows_the_system(cx: &mut TestAppContext) {
     assert_eq!(look(cx), (!system, Some(!system)));
     screen.click("theme", cx);
     assert_eq!(look(cx), (system, Some(system)));
+}
+
+/// Opens the question that ends the operation of a show with "Circle" running.
+fn asked_to_end(test: &str, cx: &mut TestAppContext) -> Screen {
+    const LOOP: FunctionId = FunctionId(6);
+    let (screen, _) = open(test, cx);
+    screen.click("mode", cx);
+    screen.wait(cx, |session| session.now().live.operating);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Start(LOOP), cx));
+    screen.wait(cx, |session| session.is_active(LOOP));
+    screen.click("mode", cx);
+    assert!(has_dialog(&screen, cx));
+    screen
+}
+
+fn fade_in(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+fn has_dialog(screen: &Screen, cx: &mut TestAppContext) -> bool {
+    cx.run_until_parked();
+    cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_dialog_covers_neither_blackout_nor_stop_all(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-blackout", cx);
+    screen.click("blackout", cx);
+    screen.wait(cx, |session| session.now().live.blackout);
+    screen.click("stop-all", cx);
+    screen.wait(cx, |session| session.now().live.active.is_empty());
+    assert!(has_dialog(&screen, cx));
+    // The focus is still in the dialog.
+    screen.press(&["escape"], cx);
+    assert!(!has_dialog(&screen, cx));
+    screen.session.read_with(cx, |session, _| assert!(session.now().live.operating));
+}
+
+#[gpui_kit::test]
+fn a_dialog_leaves_the_grand_master_usable(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-master", cx);
+    fade_in(cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("grand-master").bounds();
+        let middle = point(track.center().x, track.center().y);
+        window.drag(point(track.right(), middle.y), middle, cx);
+    })
+    .unwrap();
+    screen.wait(cx, |session| (120..=136).contains(&session.now().live.grand_master));
+    assert!(has_dialog(&screen, cx));
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_in_a_dialog(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-stop", cx);
+    screen.press(&["main-shift-escape"], cx);
+    screen.wait(cx, |session| session.now().live.active.is_empty());
+    assert!(has_dialog(&screen, cx));
+}
+
+#[gpui_kit::test]
+fn a_click_beside_a_question_does_nothing(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-beside", cx);
+    screen.click("Fixtures", cx);
+    assert!(has_dialog(&screen, cx));
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Functions);
+}
+
+#[gpui_kit::test]
+fn the_same_question_is_asked_once(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-once", cx);
+    // Right after it was closed, while it still fades out.
+    fade_in(cx);
+    screen.press(&["escape"], cx);
+    screen.click("mode", cx);
+    assert!(has_dialog(&screen, cx));
+    fade_in(cx);
+    screen.press(&["escape"], cx);
+    for _ in 0..2 {
+        assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
+        cx.run_until_parked();
+    }
+    fade_in(cx);
+    screen.click("Cancel", cx);
+    assert!(!has_dialog(&screen, cx));
+    // It can be asked again.
+    assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
+    assert!(has_dialog(&screen, cx));
+}
+
+#[gpui_kit::test]
+fn enter_keeps_the_show(cx: &mut TestAppContext) {
+    let screen = asked_to_end("dialog-enter", cx);
+    fade_in(cx);
+    screen.press(&["enter"], cx);
+    assert!(!has_dialog(&screen, cx));
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert!(session.now().live.operating && !session.now().live.active.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_click_beside_a_dialog_keeps_what_was_entered(cx: &mut TestAppContext) {
+    let (screen, _) = open("dialog-entered", cx);
+    screen.click("Fixtures", cx);
+    screen.click("add-fixture", cx);
+    assert!(has_dialog(&screen, cx));
+    fade_in(cx);
+    screen.click("Functions", cx);
+    assert!(has_dialog(&screen, cx));
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Fixtures);
 }

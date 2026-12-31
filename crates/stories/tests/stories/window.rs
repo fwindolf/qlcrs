@@ -397,11 +397,11 @@ fn ask_before_losing_changes() {
         screen.wait(cx, |session| session.has_unsaved());
         screen.click("open", cx);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Cancel");
+        screen.click("Cancel", cx);
         cx.run_until_parked();
         assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Cancel");
+        screen.click("Cancel", cx);
         cx.run_until_parked();
         screen.session.read_with(cx, |session, _| {
             assert!(session.has_unsaved() && !session.is_opening());
@@ -415,7 +415,7 @@ fn operate_mode() {
         screen.wait(cx, |session| session.now().live.operating);
         screen.click("mode", cx);
         screen.wait(cx, |session| !session.now().live.operating);
-        assert!(!cx.has_pending_prompt(), "nothing runs, so there is nothing to ask");
+        assert!(!is_there(screen, "Stop and design", cx), "nothing runs, so nothing is asked");
     });
 }
 
@@ -428,7 +428,7 @@ fn design_mode_asks() {
         for (answer, operating) in [("Cancel", true), ("Stop and design", false)] {
             screen.click("mode", cx);
             cx.run_until_parked();
-            cx.simulate_prompt_answer(answer);
+            screen.click(answer, cx);
             screen.wait(cx, |session| session.now().live.operating == operating);
             screen.wait(cx, |session| session.now().live.active.is_empty() != operating);
         }

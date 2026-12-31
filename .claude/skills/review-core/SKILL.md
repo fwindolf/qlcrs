@@ -63,7 +63,7 @@ survive. What you believe but could not show goes under "Not decided" with what 
 
 | Level | When |
 |---|---|
-| Blocks | Light on stage can be wrong, stop or hang; work or a user's file can be lost; an existing show opens or plays differently from QLC+ without being on the list of deliberate differences; something private or without a fitting licence would be published; a check of CI fails; changed behaviour has no test |
+| Blocks | Light on stage can be wrong, stop or hang; work or a user's file can be lost; an existing show opens or plays differently from QLC+ without being on the list of deliberate differences; something private or without a fitting licence would be published; a check of CI fails; changed behaviour on stage or in a file has no test |
 | Fix | Costs a user or the next developer something real, and gets more expensive later: a wrong boundary, a second source of truth, a misleading name or message, a rule broken |
 | Note | Everything else worth one sentence. At most five |
 

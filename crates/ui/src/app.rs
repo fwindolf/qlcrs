@@ -8,6 +8,7 @@ mod tests;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TOP_PRIORITY;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -28,6 +29,7 @@ use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
 use crate::session::{Losses, Session, Status};
+use crate::shared::dialog::choose;
 use crate::shared::parts::{divider, empty, focus_ring, number, tool};
 use crate::theme::{colours, sizes};
 use crate::{launch, main_key, theme};
@@ -58,7 +60,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("shift-z"), Redo, everywhere),
         KeyBinding::new(main_key!("f12"), SwitchMode, everywhere),
         KeyBinding::new(main_key!("f11"), SwitchFullScreen, everywhere),
-        KeyBinding::new(main_key!("shift-escape"), StopAll, everywhere),
+        // Also while a dialog has the focus.
+        KeyBinding::new(main_key!("shift-escape"), StopAll, None),
         KeyBinding::new(main_key!("q"), Quit, None),
     ]
 }
@@ -145,6 +148,12 @@ impl App {
                 this.session.clone()
             });
             session.is_ok_and(|session| may_close(&session, window, cx))
+        });
+        // Dialogs are beside the page, so its shortcuts don't reach from there.
+        let app = cx.weak_entity();
+        gpui_kit::App::on_action(cx, move |_: &StopAll, cx| {
+            // The window may be closed by now.
+            _ = app.update(cx, |this, cx| this.act(LiveAction::StopAll { fade_out: 0 }, cx));
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -236,11 +245,11 @@ impl App {
             let operating = live.operating;
             return self.act(LiveAction::Operate(!operating), cx);
         }
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = choose(
             "Functions are still running",
             Some("Design mode stops them."),
-            &["Stop and design", "Cancel"],
+            (&["Stop and design", "Cancel"], 1),
+            window,
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -341,7 +350,7 @@ impl App {
             )
     }
 
-    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let session = self.session.read(cx);
         let now = session.now();
@@ -410,8 +419,8 @@ impl App {
                         line.child(text.text_color(theme.muted_foreground).child("Not saved"))
                     }),
             )
-            .child(self.master(window, cx))
-            .children(self.emergency(cx))
+            .child(within_reach(self.master(window, cx), window.has_active_dialog(cx), cx))
+            .children(self.emergency(window, cx))
             .child(divider(cx))
             .child(
                 Button::new("mode")
@@ -466,8 +475,9 @@ impl App {
             )
     }
 
-    /// What stops the light.
-    fn emergency(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    /// What stops the light. An open dialog covers only the menu, which would open behind it.
+    fn emergency(&self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        let is_behind = window.has_active_dialog(cx);
         let colours = colours(cx);
         let session = self.session.read(cx);
         let connected = session.status == Status::Connected;
@@ -490,7 +500,7 @@ impl App {
             .h(sizes().control_lg)
             .icon(IconName::ChevronDown)
             .tooltip("Fade and stop")
-            .disabled(idle)
+            .disabled(idle || is_behind)
             .dropdown_menu(move |menu, _, _| {
                 FADES.iter().fold(menu, |menu, &(fade_out, name)| {
                     let app = app.clone();
@@ -519,7 +529,11 @@ impl App {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.act(LiveAction::Blackout(!blackout), cx);
             }));
-        [stop.into_any_element(), fade.into_any_element(), blackout_button.into_any_element()]
+        [
+            within_reach(stop, is_behind && !idle, cx),
+            fade.into_any_element(),
+            within_reach(blackout_button, is_behind, cx),
+        ]
     }
 
     /// What the user should know. At the bottom, so that no control moves when it appears.
@@ -707,6 +721,15 @@ impl Render for App {
             .child(self.notices(cx))
             .child(self.tabs(cx))
     }
+}
+
+/// Draws a control of the bar in front of an open dialog.
+fn within_reach(control: impl IntoElement, is_behind: bool, cx: &gpui_kit::App) -> AnyElement {
+    if !is_behind {
+        return control.into_any_element();
+    }
+    let back = div().rounded(cx.theme().radius).bg(cx.theme().title_bar).occlude();
+    deferred(back.child(control)).with_priority(TOP_PRIORITY).into_any_element()
 }
 
 /// Covers the track of a slider on both sides of its thumb, because a slip that only touches the

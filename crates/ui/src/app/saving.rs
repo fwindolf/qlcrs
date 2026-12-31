@@ -6,6 +6,7 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 
 use crate::session::{Session, Status};
+use crate::shared::dialog::choose;
 
 /// Saves where the project was saved before, or asks for a new file. Gives whether it was saved.
 pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
@@ -40,8 +41,8 @@ pub fn ask_to_save(session: &Entity<Session>, window: &Window, cx: &App) -> Task
         if !connected {
             return true;
         }
-        let answers = ["Save", "Don't save", "Cancel"];
-        match ask(window, "The project has unsaved changes", None, &answers, cx).await {
+        const ANSWERS: &[&str] = &["Save", "Don't save", "Cancel"];
+        match ask(window, "The project has unsaved changes", None, ANSWERS, cx).await {
             Some(0) => cx.update(|cx| save(&session, false, cx)).await,
             Some(1) => true,
             _ => false,
@@ -65,9 +66,9 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
     let session = session.clone();
     cx.spawn(async move |cx| {
         if runs {
-            let answers = ["Keep playing", "End the show", "Cancel"];
+            const ANSWERS: &[&str] = &["Keep playing", "End the show", "Cancel"];
             let text = Some("It can go on without this window.");
-            match ask(handle, "The show is still running", text, &answers, cx).await {
+            match ask(handle, "The show is still running", text, ANSWERS, cx).await {
                 Some(0) => return cx.update(|cx| cx.quit()),
                 Some(1) => {}
                 _ => return,
@@ -84,16 +85,15 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
     false
 }
 
-/// The number of the answer, or `None` if the window is gone.
+/// The first answer is the safe one. Gives the number of the answer, or `None` if the question or the window was closed.
 async fn ask(
     window: AnyWindowHandle,
-    question: &str,
-    text: Option<&str>,
-    answers: &[&str],
+    question: &'static str,
+    text: Option<&'static str>,
+    answers: &'static [&'static str],
     cx: &mut AsyncApp,
 ) -> Option<usize> {
-    let answer = window.update(cx, |_, window, cx| {
-        window.prompt(PromptLevel::Warning, question, text, answers, cx)
-    });
+    let answer =
+        window.update(cx, |_, window, cx| choose(question, text, (answers, 0), window, cx));
     answer.ok()?.await.ok()
 }

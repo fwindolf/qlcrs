@@ -1,6 +1,9 @@
 //! Windows in front of the page that ask for something.
 
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use futures::channel::oneshot;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter};
@@ -43,9 +46,72 @@ pub fn ask_when(
                 )));
         dialog
             .w(width)
+            // A slip beside the dialog must not lose what was entered.
+            .overlay_closable(false)
             .title(title.clone())
             .child(content.clone())
             .button_props(DialogButtonProps::default().on_ok(move |_, window, cx| take(window, cx)))
             .footer(footer)
     });
+}
+
+type Reply = RefCell<Option<oneshot::Sender<usize>>>;
+
+/// The questions that wait for an answer, with their titles.
+#[derive(Default)]
+struct Waiting(Vec<(SharedString, Weak<Reply>)>);
+
+impl Global for Waiting {}
+
+/// Asks to choose one of `answers`, the main one first. The one with the number `safe`, where
+/// nothing is lost, stands on the right, and Enter takes it. Gives the number, or an error if the
+/// question is closed or already waiting. Unlike the questions of GPUI, it leaves Blackout and Stop
+/// all within reach and lets no click through.
+pub fn choose(
+    question: impl Into<SharedString>,
+    text: Option<&'static str>,
+    (answers, safe): (&'static [&'static str], usize),
+    window: &mut Window,
+    cx: &mut App,
+) -> oneshot::Receiver<usize> {
+    let question = question.into();
+    let (sender, receiver) = oneshot::channel();
+    let waiting = &mut cx.default_global::<Waiting>().0;
+    waiting.retain(|(_, reply)| reply.upgrade().is_some_and(|reply| reply.borrow().is_some()));
+    if waiting.iter().any(|(other, _)| *other == question) {
+        return receiver;
+    }
+    let reply = Rc::new(RefCell::new(Some(sender)));
+    waiting.push((question.clone(), Rc::downgrade(&reply)));
+    let focus = cx.focus_handle();
+    let on_safe = focus.clone();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let others = answers.iter().enumerate().rev().filter(|(number, _)| *number != safe);
+        let buttons = others.chain([(safe, &answers[safe])]).map(|(number, answer)| {
+            let reply = reply.clone();
+            let button = Button::new(*answer).label(*answer);
+            let button = match number == safe {
+                true => button.primary().track_focus(&on_safe),
+                false => button,
+            };
+            button.on_click(move |_, window, cx| {
+                if let Some(sender) = reply.take() {
+                    // Whoever asked may be gone.
+                    _ = sender.send(number);
+                    window.close_dialog(cx);
+                }
+            })
+        });
+        // It stays for a moment while it fades out.
+        let dismissed = reply.clone();
+        dialog
+            .w(rems(28.0).to_pixels(window.rem_size()))
+            .overlay_closable(false)
+            .on_close(move |_, _, _| _ = dismissed.take())
+            .title(question.clone())
+            .children(text)
+            .footer(DialogFooter::new().children(buttons))
+    });
+    focus.focus(window, cx);
+    receiver
 }
