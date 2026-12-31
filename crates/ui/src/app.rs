@@ -320,10 +320,9 @@ impl App {
                 .child(Icon::new(IconName::TriangleAlert).small().text_color(sign))
         };
         let lost = match &session.status {
-            Status::Lost(reason) => Some(
-                line(colours.danger_soft, colours.danger_ink)
-                    .child(format!("{reason} QLCrs connects again by itself.")),
-            ),
+            Status::Lost(reason) => {
+                Some(line(colours.danger_soft, colours.danger_ink).child(reason.clone()))
+            }
             _ => None,
         };
         let notice = session.notice.clone().map(|notice| {
@@ -379,7 +378,7 @@ impl App {
             Status::NoResources => {
                 let text = "QLCrs uses the fixtures and effects that come with QLC+. \
                             Choose the folder where QLC+ is installed.";
-                empty("Where is QLC+?", text, cx)
+                empty("Where is QLC+?", Some(text), cx)
                     .child(
                         button("choose-resources", "Choose folder")
                             .mt_2()
@@ -387,14 +386,12 @@ impl App {
                     )
                     .into_any_element()
             }
-            Status::Connecting => {
-                empty("Starting", "The engine reads the fixture library.", cx).into_any_element()
-            }
+            Status::Connecting => empty("Starting", None, cx).into_any_element(),
             _ if session.now().project.is_none()
                 && session.now().show.functions.is_empty()
                 && session.now().show.fixtures.is_empty() =>
             {
-                empty("Open a show", "QLCrs opens .qxw projects of QLC+ 4 and 5.", cx)
+                empty("Open a show", Some("QLCrs opens .qxw projects of QLC+ 4 and 5."), cx)
                     .child(
                         button("open-first", "Open project")
                             .mt_2()

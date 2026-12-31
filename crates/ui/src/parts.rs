@@ -61,20 +61,17 @@ pub fn chip(
         .child(self::number(number.to_string()).text_xs())
 }
 
-pub fn empty(title: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
+/// What stands in place of a list without entries. The text is for what the user has to do.
+pub fn empty(title: &'static str, text: Option<&'static str>, cx: &App) -> Div {
     v_flex()
         .flex_1()
         .items_center()
         .justify_center()
         .gap_2()
         .child(div().text_lg().font_semibold().child(title))
-        .child(
-            div()
-                .max_w(px(460.0))
-                .text_center()
-                .text_color(cx.theme().muted_foreground)
-                .child(text.into()),
-        )
+        .children(text.map(|text| {
+            div().max_w(px(460.0)).text_center().text_color(cx.theme().muted_foreground).child(text)
+        }))
 }
 
 pub fn panel(cx: &App) -> Div {

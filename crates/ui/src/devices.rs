@@ -73,8 +73,7 @@ impl Render for Devices {
         let now = self.session.read(cx).now();
         let content = v_flex().size_full().gap_4().child(title("Devices"));
         if now.devices.adapters.is_empty() {
-            let text = "This project sends to no devices and listens to none.";
-            return content.child(empty("No devices", text, cx)).into_any_element();
+            return content.child(empty("No devices", None, cx)).into_any_element();
         }
         let colours = colours(cx);
         let good = (IconName::Check, colours.ok_ink);
@@ -128,7 +127,6 @@ impl Render for Devices {
                     .icon(IconName::RotateCw)
                     .small()
                     .ghost()
-                    .tooltip("The rest of the show goes on, and lights keep their last values")
                     .on_click(move |_, _, cx| {
                         let request = Request::RestartAdapter(name.clone());
                         session.update(cx, |session, cx| session.ask(request, cx));
@@ -142,9 +140,7 @@ impl Render for Devices {
                     (format!("Not used, because QLCrs cannot use {adapter} yet"), question)
                 }
                 ConnectionState::Connected => ("Connected".into(), good),
-                ConnectionState::Missing => {
-                    ("Not plugged in. It connects as soon as it is.".into(), missing)
-                }
+                ConnectionState::Missing => ("Not plugged in".into(), missing),
                 ConnectionState::Ambiguous(names) => {
                     (format!("Several devices fit: {}", names.join(", ")), question)
                 }

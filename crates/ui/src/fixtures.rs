@@ -121,7 +121,7 @@ impl Render for Fixtures {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = v_flex().size_full().gap_4().child(title("Fixtures"));
         if self.rows.is_empty() {
-            return content.child(empty("No fixtures", "This project has no fixtures.", cx));
+            return content.child(empty("No fixtures", None, cx));
         }
         content.child(
             panel(cx).flex_1().min_h_0().overflow_hidden().child(

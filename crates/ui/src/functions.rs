@@ -253,8 +253,10 @@ impl Render for Functions {
             )
             .child(self.filters(cx))
             .child(match rows {
-                0 => empty("No function fits", "Try another word or another kind.", cx)
-                    .into_any_element(),
+                0 if self.show.functions.is_empty() => {
+                    empty("No functions", None, cx).into_any_element()
+                }
+                0 => empty("No function fits", None, cx).into_any_element(),
                 _ => uniform_list(
                     "functions",
                     rows,
