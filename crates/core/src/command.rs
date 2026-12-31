@@ -98,6 +98,8 @@ pub enum CommandError {
     NotAFrame(WidgetId),
     /// The frame would be in itself, directly or through others.
     InsideItself(WidgetId),
+    /// Too many frames would be inside each other.
+    TooManyFrames(WidgetId),
     UnknownMidiTemplate(String),
     ModifierInUse(String),
     /// The fixture reaches past the end of its universe.
@@ -143,6 +145,9 @@ impl fmt::Display for CommandError {
                 write!(f, "frame {} has no page {}", frame.0, u32::from(*page) + 1)
             }
             Self::NotAFrame(id) => write!(f, "widget {} is not a frame", id.0),
+            Self::TooManyFrames(id) => {
+                write!(f, "widget {} would be inside too many frames", id.0)
+            }
             Self::InsideItself(id) => write!(f, "frame {} would be inside itself", id.0),
             Self::UnknownMidiTemplate(name) => {
                 write!(f, "MIDI template {name} is not in the show")

@@ -18,7 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => DEFAULT_SOCKET.into(),
     };
     let resources = args.next().map(PathBuf::from).ok_or(USAGE)?;
-    let project = args.next().map(PathBuf::from);
+    // The file is found again from any folder, and so are its pictures.
+    let project = args.next().map(std::path::absolute).transpose()?;
     let functions = args
         .map(|id| id.to_str().and_then(|id| id.parse().ok()).map(FunctionId).ok_or(USAGE))
         .collect::<Result<Vec<_>, _>>()?;
@@ -42,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for skipped in &import.skipped {
             eprintln!("{skipped}");
         }
-        engine.open(project, import.show);
+        engine.open(project, import.show, import.original);
     }
     for id in functions {
         engine.act(LiveAction::Start(id));

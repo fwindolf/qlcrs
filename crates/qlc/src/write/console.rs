@@ -1,0 +1,514 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use qlcrs_core::{
+    Area, Button, ButtonAction, ClickAndGo, Colour, Control, Frame, Level, Signal, Slider,
+    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+};
+
+use super::element::{Element, Part};
+use super::merge::merge;
+use super::{Writer, relocate};
+use crate::console::{DIAL_FACTORS, DIAL_PARTS};
+
+const NONE: u32 = u32::MAX;
+/// QLC+ has the numbers below for the other controls of a speed dial.
+const FIRST_PRESET: u32 = 16;
+
+/// What a frame of the original file contains, in its order.
+enum Inside {
+    Known(WidgetId),
+    /// A widget that QLCrs does not support yet.
+    Other(Element),
+}
+
+/// The widgets of the original file, each without the widgets inside.
+#[derive(Default)]
+struct Originals {
+    widgets: BTreeMap<WidgetId, Element>,
+    inside: BTreeMap<Option<WidgetId>, Vec<Inside>>,
+    /// How many other elements come before the widgets.
+    places: BTreeMap<Option<WidgetId>, usize>,
+}
+
+impl Originals {
+    /// Takes the widgets out of `parent`.
+    fn take(&mut self, parent: &mut Element, frame: Option<WidgetId>) {
+        let mut own = Vec::new();
+        for mut child in std::mem::take(&mut parent.children) {
+            let is_widget = child.part.is_some() || child.child("WindowState").is_some();
+            if is_widget {
+                self.places.entry(frame).or_insert(own.len());
+            }
+            if let Some(Part::Widget(id)) = child.part {
+                self.take(&mut child, Some(id));
+                self.widgets.insert(id, child);
+                self.inside.entry(frame).or_default().push(Inside::Known(id));
+            } else if is_widget {
+                let other = Inside::Other(child);
+                self.inside.entry(frame).or_default().push(other);
+            } else {
+                own.push(child);
+            }
+        }
+        parent.children = own;
+    }
+}
+
+/// Puts the widgets of the show into the `VirtualConsole` of the file.
+pub(super) fn write(mut console: Element, before: &Writer, after: &Writer) -> Element {
+    // QLC+ 5 has a frame for each page of the console.
+    let has_pages = after.is_qlc5();
+    let mut originals = Originals::default();
+    originals.take(&mut console, None);
+    let mut inside = BTreeMap::<Option<WidgetId>, Vec<(u32, WidgetId)>>::new();
+    for (&id, widget) in &after.show.console {
+        inside.entry(widget.parent).or_default().push((widget.layer, id));
+    }
+    inside.values_mut().for_each(|widgets| widgets.sort_unstable());
+
+    let is_original =
+        |id: &WidgetId| before.show.console.get(id).is_some_and(|w| w.parent.is_none());
+    let top: Vec<WidgetId> = inside.get(&None).into_iter().flatten().map(|(_, id)| *id).collect();
+    let is_page = |id: &WidgetId| {
+        let widget = &after.show.console[id];
+        let is_plain = widget.frame().is_some_and(|frame| frame.solo.is_none());
+        is_plain && (has_pages || is_original(id) || widget.area == Area::default())
+    };
+    let home = top.iter().copied().find(is_page);
+
+    let mut assembly = Assembly { before, after, originals, inside };
+    let mut widgets = assembly.inside_of(None);
+    // QLC+ 4 has one frame around everything and does not read what is next to it.
+    let stays = |id: &WidgetId| Some(*id) == home || is_original(id) || has_pages && is_page(id);
+    let mut strays = Vec::new();
+    for id in top.iter().filter(|id| !stays(id)) {
+        let at = widgets.iter().position(|(known, _)| known == &Some(*id));
+        strays.extend(at.map(|at| widgets.remove(at).1));
+    }
+    for stray in strays.iter_mut().filter(|stray| stray.child("WindowState").is_none()) {
+        // Without a place it would not be a widget.
+        stray.children.push(area(Area::default()));
+    }
+    if home.is_none() && !strays.is_empty() {
+        let frame = Element::new("Frame").with("Caption", "");
+        widgets.insert(0, (None, frame));
+    }
+    let at = widgets.iter().position(|(id, _)| *id == home).unwrap_or(0);
+    if let Some((_, home)) = widgets.get_mut(at) {
+        home.children.extend(strays);
+    }
+    // QLC+ writes the widgets first and the properties last.
+    let place = assembly.originals.places.get(&None).copied().unwrap_or(0);
+    console.children.splice(place..place, widgets.into_iter().map(|(_, element)| element));
+    console
+}
+
+/// Names the widgets that are not the same in both.
+pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>) -> Vec<String> {
+    let name = |element: &Element| {
+        let caption = element.attribute("Caption").unwrap_or_default();
+        format!("{} {caption}", element.name.to_lowercase())
+    };
+    let mut names = Vec::new();
+    for (&id, widget) in &wanted.show.console {
+        let mut element = wanted.widget(id, widget);
+        if let Some(folder) = folder {
+            relocate(&mut element, folder);
+        }
+        let is_same = found.show.console.get(&id).is_some_and(|other| {
+            let is_in_place = widget.parent.is_none() || widget.parent == other.parent;
+            is_in_place && found.widget(id, other) == element
+        });
+        // QLCrs does not write all that this version has for a dial.
+        let is_partly = matches!(widget.kind, WidgetKind::SpeedDial(_))
+            && wanted.is_qlc5()
+            && wanted.original.console.get(&id).is_some_and(|original| original != widget);
+        if !is_same || is_partly {
+            names.push(name(&element));
+        }
+    }
+    for (&id, widget) in &found.show.console {
+        // QLC+ 4 needs a frame around everything.
+        let is_around = widget.parent.is_none() && widget.frame().is_some();
+        if !is_around && !wanted.show.console.contains_key(&id) {
+            names.push(format!("{}, which was not in the show", name(&found.widget(id, widget))));
+        }
+    }
+    names
+}
+
+struct Assembly<'a> {
+    before: &'a Writer<'a>,
+    after: &'a Writer<'a>,
+    originals: Originals,
+    /// By layer.
+    inside: BTreeMap<Option<WidgetId>, Vec<(u32, WidgetId)>>,
+}
+
+impl Assembly<'_> {
+    /// Everything in a frame. What has no ID is not in the show.
+    fn inside_of(&mut self, frame: Option<WidgetId>) -> Vec<(Option<WidgetId>, Element)> {
+        let widgets = self.inside.remove(&frame).unwrap_or_default();
+        let mut others = BTreeMap::<Option<WidgetId>, Vec<Element>>::new();
+        let mut last = None;
+        for inside in self.originals.inside.remove(&frame).unwrap_or_default() {
+            match inside {
+                Inside::Known(id) if widgets.iter().any(|(_, known)| *known == id) => {
+                    last = Some(id);
+                }
+                Inside::Known(_) => {}
+                Inside::Other(element) => others.entry(last).or_default().push(element),
+            }
+        }
+        let mut all = Vec::new();
+        let mut add_others = |all: &mut Vec<_>, after| {
+            all.extend(others.remove(&after).into_iter().flatten().map(|other| (None, other)));
+        };
+        add_others(&mut all, None);
+        for (_, id) in widgets {
+            all.push((Some(id), self.widget(id)));
+            add_others(&mut all, Some(id));
+        }
+        all
+    }
+
+    fn widget(&mut self, id: WidgetId) -> Element {
+        let widget = &self.after.show.console[&id];
+        let mut after = self.after.widget(id, widget);
+        let mut element =
+            match (self.originals.widgets.remove(&id), self.before.show.console.get(&id)) {
+                (Some(mut original), Some(old)) if original.name == after.name => {
+                    let mut before = self.before.widget(id, old);
+                    for name in replaced(&old.kind, &widget.kind) {
+                        // What the original says here was not in use, so it must not come back.
+                        for element in [&mut original, &mut before] {
+                            element.children.retain(|child| child.name != *name);
+                        }
+                    }
+                    merge(&mut original, &before, &after);
+                    original
+                }
+                _ => std::mem::take(&mut after),
+            };
+        // Without its number it could get another one, and with it the state of another widget.
+        if self.before.show.console != self.after.show.console {
+            element.set("ID", id.0);
+        }
+        let end = element.children.len();
+        let place = self.originals.places.get(&Some(id)).map_or(end, |place| end.min(*place));
+        let inside = self.inside_of(Some(id));
+        element.children.splice(place..place, inside.into_iter().map(|(_, inside)| inside));
+        element
+    }
+}
+
+/// The elements that mean something else after the edit.
+fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] {
+    match (before, after) {
+        (WidgetKind::Slider(before), WidgetKind::Slider(after))
+            if std::mem::discriminant(&before.drives) != std::mem::discriminant(&after.drives) =>
+        {
+            &["SliderMode", "Level", "Playback", "Reset"]
+        }
+        (WidgetKind::Button(before), WidgetKind::Button(after))
+            if std::mem::discriminant(&before.action) != std::mem::discriminant(&after.action) =>
+        {
+            &["Function", "Action", "Intensity"]
+        }
+        // Old files have other elements for the same.
+        (WidgetKind::SpeedDial(before), WidgetKind::SpeedDial(after)) if before != after => {
+            &["Visibility", "Function", "Preset", "Infinite", "InfiniteKey"]
+        }
+        _ => &[],
+    }
+}
+
+impl Writer<'_> {
+    /// Without the widgets inside.
+    fn widget(&self, id: WidgetId, widget: &Widget) -> Element {
+        let name = match &widget.kind {
+            WidgetKind::Frame(Frame { solo: None, .. }) => "Frame",
+            WidgetKind::Frame(_) => "SoloFrame",
+            WidgetKind::Button(_) => "Button",
+            WidgetKind::Slider(_) => "Slider",
+            WidgetKind::SpeedDial(_) => "SpeedDial",
+            WidgetKind::Label => "Label",
+        };
+        let mut element = Element::new(name).with("Caption", &widget.caption).with("ID", id.0);
+        if widget.page != 0 {
+            element.set("Page", widget.page);
+        }
+        match &widget.kind {
+            WidgetKind::Frame(frame) => {
+                element.children.push(style(&widget.style, "Sunken"));
+                if widget.parent.is_some() || widget.area != Area::default() {
+                    element.children.push(area(widget.area));
+                    self.frame(&mut element, widget, frame);
+                }
+            }
+            WidgetKind::Label => {
+                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+            }
+            WidgetKind::Button(button) => {
+                element.set("Icon", button.icon.as_deref().unwrap_or_default());
+                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                self.button(&mut element, widget, button);
+            }
+            WidgetKind::Slider(slider) => {
+                element.set("WidgetStyle", if slider.knob { "Knob" } else { "Slider" });
+                element.set("InvertedAppearance", slider.inverted);
+                if slider.catch {
+                    element.set("CatchValues", "true");
+                }
+                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                self.slider(&mut element, widget, slider);
+            }
+            WidgetKind::SpeedDial(dial) => {
+                element.children.extend([area(widget.area), style(&widget.style, "None")]);
+                self.speed_dial(&mut element, widget, dial);
+            }
+        }
+        element
+    }
+
+    fn button(&self, element: &mut Element, widget: &Widget, button: &Button) {
+        let function = widget.function().map_or(NONE, |id| self.ids.function(id));
+        element.children.push(Element::new("Function").with("ID", function));
+        let action = Element::new("Action");
+        let mut level = None;
+        element.children.push(match button.action {
+            ButtonAction::Toggle { level: own, .. } => {
+                level = own;
+                action.containing("Toggle")
+            }
+            ButtonAction::Flash { level: own, force, on_top, .. } => {
+                level = own;
+                let action = action.with("Override", u8::from(on_top));
+                action.with("ForceLTP", u8::from(force)).containing("Flash")
+            }
+            ButtonAction::Blackout => action.containing("Blackout"),
+            ButtonAction::StopAll { fade_out: 0 } => action.containing("StopAll"),
+            ButtonAction::StopAll { fade_out } => {
+                action.with("FadeOut", fade_out).containing("StopAll")
+            }
+        });
+        if let Some(key) = &button.trigger.key {
+            element.field("Key", key);
+        }
+        let adjust = if level.is_some() { "True" } else { "False" };
+        let intensity = Element::new("Intensity").with("Adjust", adjust);
+        element.children.push(intensity.containing(level.unwrap_or(100)));
+        element.children.extend(input(widget, &button.trigger));
+    }
+
+    fn slider(&self, element: &mut Element, widget: &Widget, slider: &Slider) {
+        element.children.extend(input(widget, &slider.trigger));
+        if let Some(key) = &slider.trigger.key {
+            element.field("Key", key);
+        }
+        let display = if slider.percent { "Percentage" } else { "Exact" };
+        let mode = Element::new("SliderMode").with("ValueDisplayStyle", display);
+        let level = |low, high, value| {
+            Element::new("Level").with("LowLimit", low).with("HighLimit", high).with("Value", value)
+        };
+        let mut playback = Element::new("Playback");
+        match &slider.drives {
+            SliderDrives::Level(settings) => {
+                let mode = mode.with("ClickAndGoType", self.click_and_go(settings));
+                let mode = mode.with("Monitor", settings.follows.is_some());
+                element.children.push(mode.containing("Level"));
+                if let Some(reset) = &settings.follows {
+                    element.children.push(trigger("Reset", widget, reset));
+                }
+                let mut level = level(settings.low, settings.high, settings.value);
+                for (fixture, channel) in &settings.channels {
+                    let fixture =
+                        Element::new("Channel").with("Fixture", self.ids.fixture(*fixture));
+                    level.children.push(fixture.containing(channel));
+                }
+                element.children.push(level);
+                playback.field("Function", NONE);
+            }
+            SliderDrives::Function { function, flash } => {
+                let mode = mode.with("ClickAndGoType", "None").containing("Playback");
+                element.children.extend([mode, level(0, 255, 0)]);
+                playback.field("Function", function.map_or(NONE, |id| self.ids.function(id)));
+                playback
+                    .children
+                    .extend(flash.as_ref().map(|flash| trigger("Flash", widget, flash)));
+            }
+            SliderDrives::Submaster { value } => {
+                let mode = mode.with("ClickAndGoType", "None").containing("Submaster");
+                element.children.extend([mode, level(0, 255, *value)]);
+                playback.field("Function", NONE);
+            }
+        }
+        element.children.push(playback);
+    }
+
+    fn speed_dial(&self, element: &mut Element, widget: &Widget, dial: &SpeedDial) {
+        let seen = DIAL_PARTS.iter().filter(|(_, part)| dial.parts.contains(part));
+        let mut seen = seen.fold(0, |seen, (bit, _)| seen | bit);
+        if self.is_qlc5() {
+            seen = seen & 0x7f | seen >> 16 << 7;
+        }
+        element.field("Visibility", seen);
+        let fader = Element::new("AbsoluteValue").with("Minimum", dial.range.0);
+        let mut fader = fader.with("Maximum", dial.range.1);
+        fader.children.extend(input(widget, &dial.fader));
+        element.children.push(fader);
+        if dial.resets_factor {
+            element.field("ResetFactorOnDialChange", "True");
+        }
+        element.field("Time", dial.time);
+        for (name, key, trigger) in [
+            ("Tap", "Key", &dial.tap),
+            ("Mult", "MultKey", &dial.double),
+            ("Div", "DivKey", &dial.halve),
+            ("MultDivReset", "MultDivResetKey", &dial.reset),
+            ("Apply", "ApplyKey", &dial.apply),
+        ] {
+            if let Some(input) = input(widget, trigger) {
+                element.children.push(Element { children: vec![input], ..Element::new(name) });
+            }
+            if let Some(text) = &trigger.key {
+                element.field(key, text);
+            }
+        }
+        // The first one is for times that are left alone.
+        let factor = |factor: Option<u32>| match factor {
+            None => 0,
+            Some(factor) => DIAL_FACTORS
+                .iter()
+                .skip(1)
+                .position(|known| *known == factor)
+                .map_or(6, |at| at + 1),
+        };
+        for entry in &dial.functions {
+            let function = Element::new("Function").with("FadeIn", factor(entry.fade_in));
+            let function = function.with("FadeOut", factor(entry.fade_out));
+            let function = function.with("Duration", factor(entry.duration));
+            element.children.push(function.containing(self.ids.function(entry.function)));
+        }
+        for (preset, id) in dial.presets.iter().zip(FIRST_PRESET..) {
+            let mut own = Element::new("Preset").with("ID", id);
+            own.field("Name", &preset.name);
+            // Endless is -2.
+            own.field("Value", preset.time.cast_signed());
+            own.children.extend(input(widget, &preset.trigger));
+            if let Some(key) = &preset.trigger.key {
+                own.field("Key", key);
+            }
+            element.children.push(own);
+        }
+    }
+
+    fn click_and_go(&self, level: &Level) -> &'static str {
+        match level.colour {
+            ClickAndGo::Nothing => "None",
+            ClickAndGo::Rgb => "RGB",
+            ClickAndGo::Cmy => "CMY",
+            ClickAndGo::Preset => "Preset",
+            ClickAndGo::Single => {
+                let colour = level.channels.iter().find_map(|(fixture, channel)| {
+                    let channels = self.show.channels(self.show.fixtures.get(fixture)?)?;
+                    channels.get(usize::from(*channel))?.colour
+                });
+                match colour {
+                    Some(Colour::Red) => "Red",
+                    Some(Colour::Green) => "Green",
+                    Some(Colour::Blue) => "Blue",
+                    Some(Colour::Cyan) => "Cyan",
+                    Some(Colour::Magenta) => "Magenta",
+                    Some(Colour::Yellow) => "Yellow",
+                    Some(Colour::Amber) => "Amber",
+                    Some(Colour::Uv) => "UV",
+                    Some(Colour::Lime) => "Lime",
+                    Some(Colour::Indigo) => "Indigo",
+                    Some(Colour::White) | None => "White",
+                }
+            }
+        }
+    }
+
+    fn frame(&self, element: &mut Element, widget: &Widget, frame: &Frame) {
+        let flag = |on| if on { "True" } else { "False" };
+        element.field("AllowChildren", "True");
+        element.field("AllowResize", "True");
+        element.field("ShowHeader", flag(frame.show_header));
+        element.field("ShowEnableButton", flag(frame.show_enable_button));
+        if let Some(solo) = frame.solo {
+            element.field("Mixing", flag(solo.mixing));
+        }
+        element.field("Collapsed", flag(frame.collapsed));
+        element.field("Disabled", flag(!frame.enabled));
+        let optional = |name, source: &Trigger| {
+            (*source != Trigger::default()).then(|| trigger(name, widget, source))
+        };
+        element.children.extend(optional("Enable", &frame.enable));
+        let Some(pages) = &frame.pages else { return };
+        let multipage = Element::new("Multipage").with("PagesNum", pages.pages.len());
+        element.children.push(multipage.with("CurrentPage", pages.first));
+        element.children.extend(optional("Next", &pages.next));
+        element.children.extend(optional("Previous", &pages.previous));
+        for (number, page) in pages.pages.iter().enumerate() {
+            let mut shortcut = trigger("Shortcut", widget, &page.open);
+            shortcut.set("Page", number);
+            shortcut.set("Name", &page.name);
+            element.children.push(shortcut);
+        }
+        element.field("PagesLoop", flag(pages.wrap));
+    }
+}
+
+fn area(Area { x, y, width, height }: Area) -> Element {
+    let state = Element::new("WindowState").with("Visible", "True").with("X", x).with("Y", y);
+    state.with("Width", width).with("Height", height)
+}
+
+fn style(style: &Style, frame: &str) -> Element {
+    // The first byte is the opacity.
+    let colour = |colour: Option<u32>| {
+        colour.map_or("Default".to_owned(), |colour| (0xff00_0000 | colour).to_string())
+    };
+    let mut element = Element::new("Appearance");
+    element.field("FrameStyle", frame);
+    element.field("ForegroundColor", colour(style.foreground));
+    element.field("BackgroundColor", colour(style.background));
+    element.field("BackgroundImage", style.picture.as_deref().unwrap_or("None"));
+    element.field("Font", style.font.as_deref().unwrap_or("Default"));
+    element
+}
+
+fn trigger(name: &str, widget: &Widget, trigger: &Trigger) -> Element {
+    let mut element = Element::new(name);
+    if let Some(key) = &trigger.key {
+        element.field("Key", key);
+    }
+    element.children.extend(input(widget, trigger));
+    element
+}
+
+fn input(widget: &Widget, trigger: &Trigger) -> Option<Element> {
+    let Control { universe, channel, feedback } = trigger.control?;
+    // QLC+ only reacts if the upper half is the page of the widget.
+    let channel = u32::from(widget.page) << 16 | channel;
+    let mut element = Element::new("Input").with("Universe", universe).with("Channel", channel);
+    let signals = [
+        ("Lower", feedback.off, 0),
+        ("Upper", feedback.on, u8::MAX),
+        ("Monitor", feedback.elsewhere, u8::MAX),
+    ];
+    for (name, Signal { value, .. }, default) in signals {
+        if value != default {
+            element.set(&format!("{name}Value"), value);
+        }
+    }
+    for (name, Signal { variant, .. }, _) in signals {
+        if let Some(variant) = variant {
+            element.set(&format!("{name}Params"), variant);
+        }
+    }
+    Some(element)
+}

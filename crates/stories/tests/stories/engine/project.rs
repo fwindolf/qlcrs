@@ -1,4 +1,9 @@
+use std::fs;
+use std::path::PathBuf;
+
 use qlcrs_core::*;
+use qlcrs_engine::Engine;
+use qlcrs_qlc::{Library, read_project};
 
 use super::stage::*;
 use crate::{Test, tests};
@@ -7,6 +12,9 @@ pub fn tests() -> Vec<Test> {
     tests![
         choose_startup_function,
         startup_function_runs,
+        save_project but "only into a new file, not over the one that was opened",
+        save_project_as,
+        unknown_content_survives,
         undo_redo,
         stop_all,
         stop_all_fading,
@@ -49,6 +57,85 @@ fn startup_function_runs() {
     stage.engine.act(LiveAction::Operate(false));
     assert_eq!(stage.play(0, 1), [0]);
     assert_eq!(stage.running(), []);
+}
+
+/// A project file from QLC+ in a folder of its own, opened in an engine.
+struct OpenFile {
+    folder: PathBuf,
+    engine: Engine,
+}
+
+const FILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE Workspace>
+<Workspace xmlns="http://www.qlcplus.org/Workspace" CurrentWindow="FunctionManager">
+ <Creator><Name>Q Light Controller Plus</Name><Version>4.14.3</Version></Creator>
+ <Engine>
+  <Function ID="10" Type="Collection" Name="Before"/>
+  <Function ID="11" Type="Audio" Name="Intro"><Source>intro.mp3</Source></Function>
+ </Engine>
+ <Extra Note="From a later version"/>
+</Workspace>
+"#;
+
+impl OpenFile {
+    fn new(story: &str) -> Self {
+        let name = format!("qlcrs-story-{story}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("old.qxw"), FILE).unwrap();
+        let import = read_project(FILE, &Library::default()).unwrap();
+        let mut engine = Engine::new(Show::default(), |_| None);
+        engine.open(Some(folder.join("old.qxw")), import.show, import.original);
+        Self { folder, engine }
+    }
+
+    fn rename(&mut self, name: &str) {
+        let function = Function { name: name.into(), ..self.engine.show().functions[&IT].clone() };
+        self.engine.apply("Test", "Rename", vec![Command::PutFunction(IT, function)]).unwrap();
+    }
+
+    /// Returns the text of the new file.
+    fn save(&mut self, file: &str) -> Result<String, String> {
+        let path = self.folder.join(file);
+        let saved = self.engine.start_saving(path.clone())?.write(&Library::default());
+        self.engine.end_saving(saved.as_ref().ok());
+        assert_eq!(saved?.changed, [""; 0]);
+        Ok(fs::read_to_string(path).unwrap())
+    }
+}
+
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        // The folder is a temporary one.
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn save_project() {
+    let mut file = OpenFile::new("save");
+    for name in ["First", "Second"] {
+        file.rename(name);
+        let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap();
+        assert_eq!(saved.show, *file.engine.show());
+        assert_eq!(saved.show.functions[&IT].name, name);
+    }
+}
+
+fn save_project_as() {
+    let mut file = OpenFile::new("save-as");
+    file.rename("After");
+    assert!(file.save("new.qxw").unwrap().contains("After"));
+    file.save("old.qxw").unwrap_err();
+    assert_eq!(fs::read_to_string(file.folder.join("old.qxw")).unwrap(), FILE);
+}
+
+fn unknown_content_survives() {
+    let mut file = OpenFile::new("unknown");
+    file.rename("After");
+    let saved = file.save("new.qxw").unwrap();
+    for kept in ["Name=\"Intro\"", "<Source>intro.mp3</Source>", "Note=\"From a later version\""] {
+        assert!(saved.contains(kept), "{kept} is gone: {saved}");
+    }
 }
 
 fn undo_redo() {

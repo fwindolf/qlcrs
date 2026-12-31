@@ -37,6 +37,10 @@ impl Mirror {
                 self.now.number = change.number;
                 self.now.history = change.history;
             }
+            Event::Saved { project, number } => {
+                self.now.project = Some(project);
+                self.now.saved = number;
+            }
             Event::Live(live) => self.now.live = live,
             Event::Desk(changes) => self.now.desk.extend(changes),
             Event::Devices(devices) => self.now.devices = devices,

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::*;
 use qlcrs_engine::Engine;
+use qlcrs_qlc::Original;
 use socket2::{Domain, Socket, Type};
 
 const TICK: Duration = Duration::from_millis(20);
@@ -134,7 +135,7 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
         let adapter = env!("CARGO_BIN_EXE_qlcrs-artnet");
         let mut engine = Engine::new(Show::default(), move |_| Some(adapter.into()));
         engine.keep_state_in(folder.join("running.json"));
-        engine.open(Some("show.qxw".into()), show());
+        engine.open(Some("show.qxw".into()), show(), Original::default());
         engine
     };
     // Until enough has come, because a busy computer can be much slower than the ticks.

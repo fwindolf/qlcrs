@@ -67,7 +67,7 @@ pub struct Found {
 }
 
 /// Tells whether a file still holds the same show.
-fn fingerprint(show: &Show) -> Option<u64> {
+pub(crate) fn fingerprint(show: &Show) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     hasher.write(&serde_json::to_vec(show).ok()?);
     Some(hasher.finish())
@@ -276,9 +276,11 @@ impl Keeper {
         }
     }
 
-    /// The project file holds this show now, with all edits.
-    pub fn saved(&mut self, show: &Show) {
-        self.memory.show = fingerprint(show);
+    /// The project file is this one now. `show` is the [`fingerprint`] of what it holds, or `None`
+    /// if there are newer edits.
+    pub fn saved(&mut self, project: &Path, show: Option<u64>) {
+        self.memory.project = Some(project.into());
+        self.memory.show = show;
         (self.memory.touched, self.memory.known) = (true, None);
     }
 

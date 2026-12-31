@@ -1,0 +1,430 @@
+//! Shows on their way back to QLC+. `tools/reference` checks that QLC+ plays them the same.
+
+use std::path::Path;
+
+use qlcrs_core::*;
+use qlcrs_qlc::*;
+use roxmltree::{Document, Node, ParsingOptions};
+
+mod common;
+
+use common::{SHOW, library};
+
+fn open(file: &str) -> Import {
+    read_project(file, &library()).unwrap()
+}
+
+fn with_document<T>(file: &str, look: impl FnOnce(&Document) -> T) -> T {
+    let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
+    look(&Document::parse_with_options(file, options).unwrap())
+}
+
+/// Every element with its attributes and text, one per line.
+fn outline(file: &str) -> Vec<String> {
+    let line = |node: Node| {
+        let depth = node.ancestors().count();
+        let attributes: Vec<_> = node.attributes().map(|a| (a.name(), a.value())).collect();
+        let text = node.text().unwrap_or_default().trim();
+        format!("{:depth$}{} {attributes:?} {text}", "", node.tag_name().name())
+    };
+    with_document(file, |document| {
+        document.descendants().filter(Node::is_element).map(line).collect()
+    })
+}
+
+/// The lines that only one of the files has.
+fn changes(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
+    let (mut removed, mut added) = (Vec::new(), outline(after));
+    for line in outline(before) {
+        match added.iter().position(|other| *other == line) {
+            Some(at) => _ = added.remove(at),
+            None => removed.push(line.trim().to_owned()),
+        }
+    }
+    (removed, added.iter().map(|line| line.trim().to_owned()).collect())
+}
+
+fn project(engine: &str, console: &str) -> String {
+    format!(
+        "<Workspace><Creator><Version>4.14.3</Version></Creator><Engine>{engine}</Engine>\
+         <VirtualConsole><Frame Caption=\"\">{console}</Frame></VirtualConsole></Workspace>"
+    )
+}
+
+const DIMMERS: &str = "<Fixture><Manufacturer>Generic</Manufacturer><Model>Generic</Model>\
+    <Mode>Generic</Mode><ID>0</ID><Name>Dimmers</Name><Universe>0</Universe><Address>0</Address>\
+    <Channels>4</Channels></Fixture>";
+
+const PLACE: &str = "<WindowState Visible=\"True\" X=\"0\" Y=\"0\" Width=\"50\" Height=\"50\"/>";
+
+#[test]
+fn keeps_everything_without_an_edit() {
+    let import = open(SHOW);
+    let file = import.original.write(&import.show);
+    assert_eq!(outline(&file), outline(SHOW));
+    assert!(file.contains("<Workspace xmlns=\"http://www.qlcplus.org/Workspace\" CurrentWindow="));
+}
+
+#[test]
+fn changes_only_what_was_edited() {
+    let mut import = open(SHOW);
+    let show = &mut import.show;
+    show.fixtures.get_mut(&FixtureId(2)).unwrap().address = 200;
+    show.functions.get_mut(&FunctionId(20)).unwrap().speed.duration = 400;
+    let FunctionKind::Scene(scene) = &mut show.functions.get_mut(&FunctionId(3)).unwrap().kind
+    else {
+        panic!("not a scene")
+    };
+    scene.values.get_mut(&FixtureId(0)).unwrap().insert(1, 9);
+    show.console.get_mut(&WidgetId(10)).unwrap().caption = "Bye".into();
+    let file = import.original.write(show);
+    assert_eq!(open(&file).show, *show);
+    let (removed, added) = changes(SHOW, &file);
+    let changed = |address, duration, values, caption| {
+        [
+            format!("Address [] {address}"),
+            format!("Speed [(\"FadeIn\", \"10\"), (\"FadeOut\", \"20\"), (\"Duration\", \"{duration}\")] "),
+            format!("FixtureVal [(\"ID\", \"0\")] {values}"),
+            format!("Label [(\"Caption\", \"{caption}\"), (\"ID\", \"10\")] "),
+        ]
+        .map(|line| line.trim().to_owned())
+    };
+    let sorted = |mut lines: Vec<String>| {
+        lines.sort();
+        lines
+    };
+    // Channel 9 does not exist, so it goes with the edit.
+    let old = changed(100, 300, "0,255,1,0,4,200,9,50", "Hello");
+    // With an edit of the console, widgets without a number of their own get it.
+    let has_no_number = |line: &String| line.contains("\"Gone\"") || line.starts_with("Frame [");
+    let (numbered, removed): (Vec<_>, Vec<_>) = removed.into_iter().partition(has_no_number);
+    assert_eq!(numbered.len(), 2);
+    assert_eq!(sorted(removed), sorted(old.to_vec()));
+    let new = changed(200, 400, "0,255,1,9,4,200", "Bye");
+    let (numbered, added): (Vec<_>, Vec<_>) = added.into_iter().partition(has_no_number);
+    assert!(numbered.len() == 2 && numbered.iter().all(|line| line.contains("(\"ID\", ")));
+    assert_eq!(sorted(added), sorted(new.to_vec()));
+}
+
+#[test]
+fn writes_a_show_without_its_file() {
+    let show = open(SHOW).show;
+    let again = open(&Original::default().write(&show)).show;
+    let mut fixtures = show.fixtures.clone();
+    // The file has no other way to say how many channels a fixture without a definition has.
+    fixtures.get_mut(&FixtureId(2)).unwrap().def = DefKey("Generic/Generic".into());
+    assert_eq!(again.fixtures, fixtures);
+    assert_eq!(again.groups, show.groups);
+    assert_eq!(again.palettes, show.palettes);
+    assert_eq!(again.beats, show.beats);
+    assert_eq!(again.universes, show.universes);
+    for (id, function) in &show.functions {
+        assert_eq!(again.functions.get(id), Some(function));
+    }
+    for (id, widget) in &show.console {
+        assert_eq!(again.console.get(id), Some(widget));
+    }
+}
+
+#[test]
+fn writes_any_text() {
+    let mut show = open(SHOW).show;
+    let name = "<\"A\" & 'B'>\nü\t\u{1f600}";
+    show.functions.get_mut(&FunctionId(3)).unwrap().name = format!("{name}\u{1}");
+    let again = open(&Original::default().write(&show)).show;
+    assert_eq!(again.functions[&FunctionId(3)].name, name, "XML cannot hold the last letter");
+}
+
+#[test]
+fn removes_what_was_deleted() {
+    let mut import = open(SHOW);
+    let mut history = History::new(import.show);
+    let commands = vec![Command::RemoveWidget(WidgetId(2)), Command::RemoveFunction(FunctionId(9))];
+    history.apply("test", "test", commands).unwrap();
+    import.show = history.show().clone();
+    let file = import.original.write(&import.show);
+    let again = open(&file).show;
+    assert!(!again.functions.contains_key(&FunctionId(9)));
+    let captions: Vec<_> = again.console.values().map(|widget| widget.caption.as_str()).collect();
+    assert!(!captions.contains(&"Songs") && !captions.contains(&"Warm Looks"), "{captions:?}");
+    assert!(file.contains("<Clock "), "the widget that is not supported stays");
+}
+
+#[test]
+fn new_functions_do_not_replace_what_is_not_supported() {
+    let mut import = open(SHOW);
+    let function = |kind| Function {
+        name: "New".into(),
+        folder: String::new(),
+        hidden: false,
+        speed: Speed::default(),
+        tempo: Tempo::Time,
+        blend: Blend::Normal,
+        kind,
+    };
+    // In the file, 5 is a show and 4 is a scene of QLC+ 3.
+    let functions = &mut import.show.functions;
+    functions.insert(FunctionId(5), function(FunctionKind::Scene(Scene::default())));
+    functions.insert(FunctionId(30), function(FunctionKind::Collection(vec![FunctionId(5)])));
+    let file = import.original.write(&import.show);
+    assert!(file.contains("<Function ID=\"5\" Type=\"Show\" Name=\"Rainbow\"/>"), "{file}");
+    let show = open(&file).show;
+    let FunctionKind::Collection(members) = &show.functions[&FunctionId(30)].kind else {
+        panic!("not a collection")
+    };
+    assert_eq!(members.len(), 1);
+    assert_eq!(show.functions[&members[0]].name, "New");
+}
+
+#[test]
+fn a_fixture_in_the_show_comes_before_one_that_was_left_out() {
+    let mut import = open(SHOW);
+    // The file has another fixture at address 3, which was left out because of this one.
+    let fixtures = &mut import.show.fixtures;
+    let mut dimmers = fixtures[&FixtureId(1)].clone();
+    dimmers.name = "Moved".into();
+    fixtures.insert(FixtureId(9), dimmers);
+    fixtures.get_mut(&FixtureId(1)).unwrap().address = 300;
+    let again = open(&import.original.write(&import.show)).show;
+    let names: Vec<_> = again.fixtures.values().map(|fixture| fixture.name.as_str()).collect();
+    assert_eq!(names, ["Front", "Dimmers", "Laser", "Moved"]);
+
+    // Without anything in its place, it would come into the show.
+    import.show.fixtures.remove(&FixtureId(9));
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.fixtures, import.show.fixtures);
+}
+
+#[test]
+fn a_widget_on_another_page_still_listens_to_its_controller() {
+    let mut import = open(SHOW);
+    import.show.console.get_mut(&WidgetId(4)).unwrap().page = 2;
+    let file = import.original.write(&import.show);
+    // QLC+ expects the page in the upper half.
+    assert!(file.contains(&format!("Channel=\"{}\"", (2 << 16) | 10)), "{file}");
+}
+
+#[test]
+fn a_slider_with_another_use_gets_its_own_limits() {
+    let slider = format!(
+        "<Slider Caption=\"\" ID=\"1\">{PLACE}<SliderMode>Submaster</SliderMode>\
+         <Level LowLimit=\"20\" HighLimit=\"30\" Value=\"25\"/></Slider>"
+    );
+    let mut import = open(&project(DIMMERS, &slider));
+    let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+    let WidgetKind::Slider(slider) = &mut widget.kind else { panic!("not a slider") };
+    slider.drives = SliderDrives::Level(Level {
+        channels: vec![(FixtureId(0), 1)],
+        low: 0,
+        high: 255,
+        value: 25,
+        follows: None,
+        colour: ClickAndGo::Nothing,
+    });
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.console[&WidgetId(1)], import.show.console[&WidgetId(1)]);
+}
+
+#[test]
+fn the_empty_scene_of_a_sequence_is_filled_when_its_steps_change() {
+    let sequence = "<Function ID=\"1\" Type=\"Sequence\" Name=\"\" BoundScene=\"2\">\
+        <Step Number=\"0\" Values=\"2\">0:0,7,1,8</Step><Step Number=\"1\" Values=\"2\"/></Function>\
+        <Function ID=\"2\" Type=\"Scene\" Name=\"\"><FixtureVal ID=\"0\"/></Function>";
+    let mut import = open(&project(&format!("{DIMMERS}{sequence}"), ""));
+    let function = import.show.functions.get_mut(&FunctionId(1)).unwrap();
+    let FunctionKind::Sequence(sequence) = &mut function.kind else { panic!("not a sequence") };
+    sequence.steps[0].values.get_mut(&FixtureId(0)).unwrap().insert(1, 0);
+    let again = open(&import.original.write(&import.show)).show;
+    let FunctionKind::Sequence(sequence) = &again.functions[&FunctionId(1)].kind else {
+        panic!("not a sequence")
+    };
+    assert_eq!(sequence.steps[0].values[&FixtureId(0)], [(0, 7), (1, 0)].into());
+}
+
+#[test]
+fn pictures_are_found_from_another_folder() {
+    let pictures = ["pads/a.png", "", ":/icon.png", "/pictures/a.png", "C:\\a.png"];
+    let button = |icon| {
+        format!(
+            "<Button Caption=\"\" Icon=\"{icon}\">{PLACE}<Appearance><BackgroundImage>{icon}</BackgroundImage></Appearance></Button>"
+        )
+    };
+    let mut import = open(&project("", &pictures.map(button).concat()));
+    import.original.leave(Path::new("/shows"));
+    let file = import.original.write(&import.show);
+    let pictures = with_document(&file, |document| {
+        let buttons = document.descendants().filter(|node| node.has_tag_name("Button"));
+        buttons.map(|node| node.attribute("Icon").unwrap().to_owned()).collect::<Vec<_>>()
+    });
+    let expected = ["/shows/pads/a.png", "", ":/icon.png", "/pictures/a.png", "C:\\a.png"];
+    assert_eq!(pictures, expected);
+    assert_eq!(file.matches("<BackgroundImage>/shows/pads/a.png<").count(), 1);
+}
+
+#[test]
+fn names_what_the_file_cannot_hold() {
+    let mut import = open(SHOW);
+    let differences = |import: &Import| {
+        let file = import.original.write(&import.show);
+        import.original.read_back(&import.show, &file, &library()).unwrap().changed
+    };
+    assert_eq!(differences(&import), [""; 0]);
+    // In QLC+ a step lasts at least as long as its fade in.
+    let function = import.show.functions.get_mut(&FunctionId(6)).unwrap();
+    let FunctionKind::Chaser(chaser) = &mut function.kind else { panic!("not a chaser") };
+    chaser.steps[0].speed = Speed { fade_in: 500, fade_out: 0, duration: 100 };
+    assert_eq!(differences(&import), ["function Loop"]);
+    // QLC+ has no tempo without a beat.
+    let bpm = 97.try_into().unwrap();
+    import.show.beats = Beats { source: BeatSource::Off, bpm };
+    assert_eq!(differences(&import), ["function Loop", "tempo"]);
+}
+
+#[test]
+fn names_what_comes_back_from_the_file() {
+    // Of two functions with one number, only the first is read.
+    let twice = |name| format!("<Function ID=\"1\" Type=\"Collection\" Name=\"{name}\"/>");
+    let mut import = open(&project(&[twice("One"), twice("Two")].concat(), ""));
+    assert_eq!(import.show.functions[&FunctionId(1)].name, "One");
+    import.show.functions.clear();
+    let file = import.original.write(&import.show);
+    let read = import.original.read_back(&import.show, &file, &library()).unwrap();
+    assert_eq!(read.changed, ["function Two, which was not in the show"]);
+}
+
+#[test]
+fn a_file_with_endless_levels_is_an_error() {
+    let levels = |count| project(&format!("{}{}", "<A>".repeat(count), "</A>".repeat(count)), "");
+    open(&levels(150));
+    let read = read_project(&levels(100_000), &Library::default());
+    assert_eq!(read.err(), Some(Error::TooDeep));
+}
+
+#[test]
+fn a_level_that_was_not_in_use_does_not_come_back() {
+    let button = format!(
+        "<Button Caption=\"\" ID=\"1\">{PLACE}<Function ID=\"1\"/><Action>Toggle</Action>\
+         <Intensity Adjust=\"False\">50</Intensity></Button>"
+    );
+    let mut import = open(&project("<Function ID=\"1\" Type=\"Scene\" Name=\"\"/>", &button));
+    let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+    let WidgetKind::Button(button) = &mut widget.kind else { panic!("not a button") };
+    button.action = ButtonAction::Toggle { function: Some(FunctionId(1)), level: Some(100) };
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.console, import.show.console);
+}
+
+#[test]
+fn speed_dials_and_the_start_function_survive_an_edit() {
+    let dial = format!(
+        "<SpeedDial Caption=\"\" ID=\"1\" SpeedTypes=\"3\">{PLACE}<Visibility>131204</Visibility>\
+         <Tap><Input Universe=\"0\" Channel=\"2\"/></Tap><Key>T</Key><Infinite/>\
+         <InfiniteKey>I</InfiniteKey><Function>1</Function></SpeedDial>"
+    );
+    let functions = "<Function ID=\"1\" Type=\"Scene\" Name=\"A\"/>\
+        <Function ID=\"2\" Type=\"Scene\" Name=\"B\"/>";
+    let mut import = open(&project(functions, &dial));
+    let dial = |show: &mut Show| match &show.console[&WidgetId(1)].kind {
+        WidgetKind::SpeedDial(dial) => dial.clone(),
+        other => panic!("{other:?}"),
+    };
+    let set = |show: &mut Show, dial| {
+        show.console.get_mut(&WidgetId(1)).unwrap().kind = WidgetKind::SpeedDial(dial);
+    };
+    let known = dial(&mut import.show);
+    assert_eq!((known.presets.len(), known.functions.len()), (1, 1));
+
+    // One thing at a time, then nothing of the old elements is left.
+    let parts = SpeedDial { parts: [DialPart::Dial].into(), ..known.clone() };
+    let halved = DialFunction {
+        function: FunctionId(2),
+        fade_in: None,
+        fade_out: Some(0),
+        duration: Some(500),
+    };
+    let functions = SpeedDial { functions: vec![halved], ..known.clone() };
+    let edited = SpeedDial {
+        presets: Vec::new(),
+        time: 900,
+        range: (5, 50),
+        resets_factor: true,
+        double: known.tap.clone(),
+        tap: Trigger::default(),
+        ..known
+    };
+    for (dial, startup) in [(parts, Some(1)), (functions, Some(2)), (edited, None)] {
+        set(&mut import.show, dial);
+        import.show.startup = startup.map(FunctionId);
+        for original in [&import.original, &Original::default()] {
+            let again = open(&original.write(&import.show)).show;
+            assert_eq!(again.console[&WidgetId(1)].kind, import.show.console[&WidgetId(1)].kind);
+            assert_eq!(again.startup, import.show.startup);
+        }
+    }
+}
+
+#[test]
+fn an_edited_fader_of_qlc_5_keeps_the_other_controls() {
+    let file = format!(
+        "<Workspace><Creator><Version>5.4.0</Version></Creator><VirtualConsole><Frame>{PLACE}\
+         <Slider ID=\"1\">{PLACE}<SliderMode Monitor=\"true\">Level</SliderMode>\
+         <Input ID=\"0\" Universe=\"0\" Channel=\"7\"/><Input ID=\"1\" Universe=\"0\" Channel=\"8\"/>\
+         </Slider></Frame></VirtualConsole></Workspace>"
+    );
+    let mut import = open(&file);
+    let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+    let WidgetKind::Slider(slider) = &mut widget.kind else { panic!("not a slider") };
+    slider.trigger.control.as_mut().unwrap().channel = 9;
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.console, import.show.console);
+}
+
+#[test]
+fn nothing_new_takes_the_number_of_something_missing() {
+    let scene = "<Function ID=\"1\" Type=\"Scene\" Name=\"\"><FixtureVal ID=\"9\">0,255</FixtureVal></Function>";
+    let file = project(&format!("{DIMMERS}{scene}"), "");
+    let mut import = open(&file.replacen("<Engine>", "<Engine Autostart=\"7\">", 1));
+    let show = &mut import.show;
+    let dimmers = Fixture { address: 100, ..show.fixtures[&FixtureId(0)].clone() };
+    show.fixtures.insert(FixtureId(9), dimmers);
+    let look = Function { name: "New".into(), ..show.functions[&FunctionId(1)].clone() };
+    show.functions.insert(FunctionId(7), look);
+    let file = import.original.write(&import.show);
+    let read = import.original.read_back(&import.show, &file, &library()).unwrap();
+    assert_eq!(read.changed, [""; 0]);
+    assert!(read.is_renumbered);
+    assert_eq!((read.show.fixtures.len(), read.show.startup), (2, None));
+    let FunctionKind::Scene(scene) = &read.show.functions[&FunctionId(1)].kind else {
+        panic!("not a scene")
+    };
+    assert!(scene.values.is_empty(), "{scene:?}");
+}
+
+#[test]
+fn widgets_keep_their_numbers() {
+    let label = |name| format!("<Label Caption=\"{name}\">{PLACE}</Label>");
+    let mut import = open(&project("", &["A", "B", "C"].map(label).concat()));
+    let is_a = |widget: &Widget| widget.caption == "A";
+    import.show.console.retain(|_, widget| !is_a(widget));
+    let again = open(&import.original.write(&import.show)).show;
+    assert!(again.console.keys().eq(import.show.console.keys()));
+}
+
+#[test]
+fn says_that_an_edited_dial_of_qlc_5_is_not_complete() {
+    let file = format!(
+        "<Workspace><Creator><Version>5.4.0</Version></Creator><VirtualConsole><Frame>{PLACE}\
+         <SpeedDial Caption=\"Speed\" ID=\"1\">{PLACE}<Visibility>1663</Visibility></SpeedDial>\
+         </Frame></VirtualConsole></Workspace>"
+    );
+    let mut import = open(&file);
+    let changed = |import: &Import| {
+        let file = import.original.write(&import.show);
+        import.original.read_back(&import.show, &file, &library()).unwrap().changed
+    };
+    assert_eq!(changed(&import), [""; 0]);
+    let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+    let WidgetKind::SpeedDial(dial) = &mut widget.kind else { panic!("not a dial") };
+    dial.time = 900;
+    assert_eq!(changed(&import), ["speeddial Speed"]);
+}

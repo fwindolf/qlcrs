@@ -414,6 +414,22 @@ fn an_inverted_slider_lights_up_the_other_way_round() {
 }
 
 #[test]
+fn an_inverted_slider_is_the_other_way_round_for_its_fader() {
+    let mut fader = slider_for(DESK, starts(LOOK), control(1));
+    let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+    (slider.catch, slider.inverted) = (true, true);
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+    rig.lights();
+    rig.after(DeskAction::Move(A, 100));
+    assert_eq!(rig.lights(), [(1, 155)]);
+    // It has to reach 155.
+    for (input, expected) in [(0, 100), (100, 100), (160, 95), (255, 0)] {
+        rig.input(1, input);
+        assert_eq!(rig.slider(A), expected);
+    }
+}
+
+#[test]
 fn blackout_and_stop_all_have_buttons() {
     let stop = ButtonAction::StopAll { fade_out: 200 };
     let mut rig = Rig::new(vec![

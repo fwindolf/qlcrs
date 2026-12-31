@@ -8,6 +8,7 @@ use qlcrs_core::{
 };
 use roxmltree::Node;
 
+use crate::write::{Part, Parts};
 use crate::xml::{child, child_text, elements, number, numbers, text};
 use crate::{Library, Skipped};
 
@@ -29,6 +30,7 @@ pub(crate) struct Functions {
     left_out_palettes: BTreeMap<PaletteId, &'static str>,
     /// The scripts that matrices use.
     scripts: BTreeMap<String, Arc<str>>,
+    parts: Parts,
 }
 
 impl Functions {
@@ -43,7 +45,8 @@ impl Functions {
         });
         match look {
             Ok(look) => {
-                _ = show.palettes.insert(id, Palette { name: field("Name").into(), look });
+                show.palettes.insert(id, Palette { name: field("Name").into(), look });
+                self.parts.insert(node.id(), Part::Palette(id));
             }
             Err(reason) => {
                 skip(format!("Palette/{}", field("Type")));
@@ -130,6 +133,7 @@ impl Functions {
                 _ => Tempo::Time,
             };
             self.read.insert(id, Function { name, folder, hidden, speed, tempo, blend, kind });
+            self.parts.insert(node.id(), Part::Function(id));
             if lost > 0 {
                 self.lost_values.insert(id, lost);
             }
@@ -165,7 +169,7 @@ impl Functions {
     }
 
     /// Repairs references the way QLC+ does and moves everything complete into the show.
-    pub fn finish(mut self, show: &mut Show) -> Vec<Skipped> {
+    pub fn finish(mut self, show: &mut Show) -> (Vec<Skipped>, Parts) {
         for id in std::mem::take(&mut self.before_scene) {
             self.complete_steps(id);
         }
@@ -207,9 +211,14 @@ impl Functions {
             Some(Skipped::Values { id, name, count })
         });
         let skipped = self.left_out.into_values().chain(lost).collect();
+        let read = &self.read;
+        self.parts.retain(|_, part| match part {
+            Part::Function(id) => read.contains_key(id),
+            _ => true,
+        });
         show.functions = self.read;
         show.scripts = self.scripts;
-        skipped
+        (skipped, self.parts)
     }
 
     fn exists(&self, id: FunctionId) -> bool {
@@ -291,7 +300,7 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
 }
 
 /// The numbers that QLC+ gives to the presets of shutter channels, starting at 1.
-const PRESETS: [&str; 27] = [
+pub(crate) const PRESETS: [&str; 27] = [
     "SlowToFast",
     "FastToSlow",
     "NearToFar",

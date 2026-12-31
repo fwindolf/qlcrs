@@ -67,6 +67,24 @@ fn only_frames_hold_widgets() {
 }
 
 #[test]
+fn frames_have_a_deepest_level() {
+    let mut history = desk();
+    let mut put = |id, parent| {
+        let command = Command::PutWidget(WidgetId(id), frame(Some(WidgetId(parent))));
+        history.apply("test", "Edit", vec![command])
+    };
+    for id in 100..190 {
+        put(id, if id == 100 { DESK.0 } else { id - 1 }).unwrap();
+    }
+    for id in 200..220 {
+        put(id, if id == 200 { DESK.0 } else { id - 1 }).unwrap();
+    }
+    // With everything in it.
+    assert_eq!(put(200, 189), Err(CommandError::TooManyFrames(WidgetId(200))));
+    put(210, 180).unwrap();
+}
+
+#[test]
 fn widgets_only_use_what_exists() {
     let function = FunctionId(9);
     let unknown = Command::PutWidget(BUTTON, button(SONGS, Some(function)));

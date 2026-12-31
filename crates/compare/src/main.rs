@@ -1,11 +1,16 @@
 //! Plays projects in QLC+ and in QLCrs and compares every DMX value of every tick.
 //!
-//!     qlcrs-compare [--qlc4] [--console] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!     qlcrs-compare [--qlc4] [--console] [--saved | --edited] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
 //!
 //! `--qlc4` leaves out what QLCrs does like QLC+ 5 and not like QLC+ 4. See [`differs_on_purpose`].
 //!
 //! `--console` uses the buttons and sliders of the virtual console instead, and compares the lights
 //! of controllers too. It needs the reference program for the console.
+//!
+//! `--saved` lets QLC+ play what QLCrs saves, written without the help of the original file.
+//!
+//! `--edited` changes every function and widget first, and lets QLC+ play the original file with
+//! these edits in it, as QLCrs saves it.
 //!
 //! `--shrink` also prints the fewest steps that still make a difference. Use it on single projects.
 //!
@@ -22,10 +27,11 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    BeatSource, DeskAction, DeskLight, Function, FunctionId, FunctionKind, LiveAction, Matrix,
-    MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, Speed, Tempo, UNIVERSE_SIZE,
+    BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
+    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, Speed,
+    Tempo, UNIVERSE_SIZE, Values, Widget, WidgetKind,
 };
-use qlcrs_qlc::{Library, Skipped, read_project};
+use qlcrs_qlc::{Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -74,6 +80,9 @@ struct Setup {
     library: Library,
     qlc4: bool,
     console: bool,
+    /// Where to save the shows that QLC+ plays instead of the originals.
+    saved: Option<PathBuf>,
+    edited: bool,
     shrink: bool,
 }
 
@@ -88,13 +97,13 @@ fn main() -> Result<ExitCode, Error> {
     let mut args = env::args_os().skip(1).map(PathBuf::from).peekable();
     let qlc4 = args.next_if(|arg| arg == "--qlc4").is_some();
     let console = args.next_if(|arg| arg == "--console").is_some();
+    let saved = args.next_if(|arg| arg == "--saved").is_some();
+    let edited = !saved && args.next_if(|arg| arg == "--edited").is_some();
     let shrink = args.next_if(|arg| arg == "--shrink").is_some();
     let (Some(reference), Some(resources)) = (args.next(), args.next()) else {
-        return Err(
-            "usage: qlcrs-compare [--qlc4] [--console] [--shrink] <reference> <QLC+ resources> \
-             <show or folder>..."
-                .into(),
-        );
+        return Err("usage: qlcrs-compare [--qlc4] [--console] [--saved | --edited] [--shrink] \
+             <reference> <QLC+ resources> <show or folder>..."
+            .into());
     };
     let mut shows = Vec::new();
     for path in args {
@@ -116,7 +125,12 @@ fn main() -> Result<ExitCode, Error> {
         println!("cannot read {}: {error}", path.display());
     }
     println!("{} fixture definitions", library.definitions().len());
-    let setup = Setup { reference, resources, library, qlc4, console, shrink };
+    let saved = (saved || edited)
+        .then(|| env::temp_dir().join(format!("qlcrs-saved-{}", std::process::id())));
+    if let Some(folder) = &saved {
+        fs::create_dir(folder)?;
+    }
+    let setup = Setup { reference, resources, library, qlc4, console, saved, edited, shrink };
 
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -126,13 +140,16 @@ fn main() -> Result<ExitCode, Error> {
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some(show) = shows.get(index) else { return results };
-                results.push((index, compare(&setup, show)));
+                results.push((index, compare(&setup, index, show)));
             }
         };
         let threads: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
         threads.into_iter().flat_map(|thread| thread.join().expect("worker panicked")).collect()
     });
     results.sort_by_key(|(index, _)| *index);
+    if let Some(folder) = &setup.saved {
+        fs::remove_dir_all(folder)?;
+    }
 
     let (mut same, mut frames, mut nothing, mut bad) = (0, 0, 0, failed.len());
     let mut played = 0;
@@ -170,7 +187,7 @@ fn main() -> Result<ExitCode, Error> {
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
+fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     let file = fs::read(path)?;
     let file = String::from_utf8_lossy(&file);
     let mut import = read_project(&file, &setup.library)?;
@@ -182,6 +199,22 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
+    let mut original = Original::default();
+    if setup.edited {
+        // Dials of QLC+ 5 are not saved completely, and saving says so.
+        edit(&mut import.show, !file.contains("<Version>5."));
+        original = import.original;
+        let file = original.write(&import.show);
+        let changed = original.read_back(&import.show, &file, &setup.library)?.changed;
+        if !changed.is_empty() {
+            return Err(format!("not saved: {}", changed.join(", ")).into());
+        }
+    }
+    let saved = setup.saved.as_ref().map(|folder| folder.join(format!("{index}.qxw")));
+    if let Some(saved) = &saved {
+        fs::write(saved, original.write(&import.show))?;
+    }
+    let path = saved.as_deref().unwrap_or(path);
     // The reference has a steady beat in every project.
     import.show.beats.source = BeatSource::Internal;
     if !setup.console {
@@ -205,6 +238,57 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
         return play_both(setup, path, &import.show, count, &steps);
     }
     outcome
+}
+
+/// Changes something about everything that has a light to show.
+fn edit(show: &mut Show, with_dials: bool) {
+    let invert = |values: &mut Values| {
+        for value in values.values_mut().flat_map(BTreeMap::values_mut) {
+            *value = 255 - *value;
+        }
+    };
+    for function in show.functions.values_mut() {
+        function.name.push_str(" edited");
+        match &mut function.kind {
+            FunctionKind::Scene(scene) => invert(&mut scene.values),
+            FunctionKind::Collection(members) => drop(members.pop()),
+            FunctionKind::Chaser(chaser) => {
+                chaser.steps.reverse();
+                chaser.steps.truncate(5);
+            }
+            FunctionKind::Sequence(sequence) => {
+                sequence.steps.iter_mut().for_each(|step| invert(&mut step.values));
+                sequence.steps.truncate(5);
+            }
+            FunctionKind::Efx(efx) => {
+                efx.width /= 2;
+                efx.rotation = (efx.rotation + 90) % 360;
+                efx.fixtures.truncate(5);
+            }
+            FunctionKind::Matrix(matrix) => {
+                for colour in matrix.colours.iter_mut().flatten() {
+                    *colour ^= 0x00ff_ffff;
+                }
+            }
+        }
+    }
+    let is_edited =
+        |widget: &&mut Widget| with_dials || !matches!(widget.kind, WidgetKind::SpeedDial(_));
+    for widget in show.console.values_mut().filter(is_edited) {
+        widget.caption.push_str(" edited");
+        match &mut widget.kind {
+            WidgetKind::Slider(slider) => slider.inverted ^= true,
+            WidgetKind::Button(Button { action: ButtonAction::Toggle { level, .. }, .. }) => {
+                *level = Some(100);
+            }
+            WidgetKind::SpeedDial(dial) => {
+                dial.time = 700;
+                dial.functions.reverse();
+                dial.presets.reverse();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// A step and the tick it happens in.

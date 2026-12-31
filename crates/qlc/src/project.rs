@@ -12,6 +12,7 @@ use roxmltree::Node;
 
 use crate::console::read_console;
 use crate::function::Functions;
+use crate::write::{Element, Original, Part, Parts};
 use crate::xml::{child, child_text, elements, number, numbers, parse, text};
 use crate::{Error, Library};
 
@@ -21,6 +22,10 @@ pub struct Import {
     pub show: Show,
     /// What is in the file but not, or not exactly, in the show.
     pub skipped: Vec<Skipped>,
+    /// Takes the show back to a file.
+    pub original: Original,
+    /// Which elements of the file are in the show.
+    pub(crate) parts: Parts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,7 +128,9 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
                         name => skip(name.to_owned()),
                     }
                 }
-                import.skipped.extend(functions.finish(&mut import.show));
+                let (skipped, parts) = functions.finish(&mut import.show);
+                import.skipped.extend(skipped);
+                import.parts.extend(parts);
                 let startup = part.attribute("Autostart").and_then(|id| id.parse().ok());
                 // QLC+ writes the highest number for none.
                 if let Some(id) = startup.filter(|id| *id != u32::MAX).map(FunctionId) {
@@ -144,6 +151,13 @@ pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
     let unsupported =
         unsupported.into_iter().map(|(what, count)| Skipped::Unsupported { what, count });
     import.skipped.extend(unsupported);
+    let parts = std::mem::take(&mut import.parts);
+    let root = document.root_element();
+    let mut file = Element::read(root, &parts);
+    if let Some(namespace) = root.default_namespace() {
+        file.attributes.insert(0, ("xmlns".into(), namespace.into()));
+    }
+    import.original = Original::new(file, import.show.clone());
     Ok(import)
 }
 
@@ -205,7 +219,9 @@ impl Import {
                     self.skipped.push(Skipped::UnknownMidiTemplate { template: name.clone() });
                 }
             }
-            self.show.universes.insert(id.unwrap_or(index as u16), universe);
+            let id = id.unwrap_or(index as u16);
+            self.show.universes.insert(id, universe);
+            self.parts.insert(node.id(), Part::Universe(id));
         }
     }
 
@@ -237,6 +253,7 @@ impl Import {
             heads.into_iter().map(|((y, x), (fixture, head))| GroupHead { x, y, fixture, head });
         group.heads = heads.filter(|at| self.show.fixtures.contains_key(&at.fixture)).collect();
         self.show.groups.insert(GroupId(id), group);
+        self.parts.insert(node.id(), Part::Group(GroupId(id)));
     }
 
     fn read_fixture(&mut self, node: Node, library: &Library, skip: &mut impl FnMut(String)) {
@@ -306,6 +323,7 @@ impl Import {
             self.skipped.push(Skipped::Overlapping { fixture: fixture.name });
         } else {
             self.show.fixtures.insert(id, fixture);
+            self.parts.insert(node.id(), Part::Fixture(id));
         }
     }
 

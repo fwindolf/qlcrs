@@ -8,6 +8,7 @@ use qlcrs_core::{
 use roxmltree::Node;
 
 use crate::project::{Import, Skipped};
+use crate::write::Part;
 use crate::xml::{child, child_text, elements, number, text};
 
 /// QLC+ 4 has one frame around everything, and QLC+ 5 has one for each page of the console.
@@ -84,6 +85,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
         };
         let is_frame = widget.frame().is_some();
         self.import.show.console.insert(id, widget);
+        self.import.parts.insert(node.id(), Part::Widget(id));
         if is_frame {
             for node in elements(node).filter(is_widget) {
                 self.read_widget(node, Some(id));
@@ -302,9 +304,10 @@ impl<F: FnMut(String)> Reader<'_, F> {
 }
 
 /// In thousandths, as QLC+ rounds them.
-const DIAL_FACTORS: [u32; 11] = [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
+pub(crate) const DIAL_FACTORS: [u32; 11] =
+    [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
 
-const DIAL_PARTS: [(u32, DialPart); 9] = [
+pub(crate) const DIAL_PARTS: [(u32, DialPart); 9] = [
     (1, DialPart::PlusMinus),
     (1 << 1, DialPart::Dial),
     (1 << 2, DialPart::Tap),

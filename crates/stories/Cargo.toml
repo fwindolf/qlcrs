@@ -20,4 +20,5 @@ libtest-mimic = "0.8"
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-engine.workspace = true
+qlcrs-qlc.workspace = true
 qlcrs-ui = { workspace = true, features = ["test-support"] }

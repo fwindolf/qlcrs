@@ -163,6 +163,8 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                 function.is_some_and(|id| is_comparable(show, id, qlc4) && !can_run(show, id))
             }
         },
+        // See "waits for its controller" in the README of `tools/reference`.
+        WidgetKind::Slider(Slider { inverted: true, catch: true, .. }) => false,
         WidgetKind::Slider(slider) => match &slider.drives {
             // QLC+ sets the level after the steps of the same tick, which shows when a dial makes
             // steps short.

@@ -15,8 +15,8 @@ QLC+ decides what is correct. Somebody's show, built over years, has to open, pl
   attribute or a value that the reader does not know is never passed over silently.
 - A damaged or strange file gives what can be read plus the list, as QLC+ does, or an error. It never gives a show
   that looks complete and is not.
-- The user's original file is never written to. An export goes to a new file and first lists what QLC+ will not
-  get.
+- The user's original file is never written to. Saving goes to a new file, or to one that QLCrs wrote and nobody
+  changed since. The answer lists what is not the same when the file is read again.
 - A deliberate difference from QLC+ is written down in `tools/reference/README.md` with its reason, and the
   comparison leaves out or corrects exactly that. A tolerance, or a project taken off the list, is not a way to make
   it pass.

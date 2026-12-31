@@ -15,7 +15,7 @@ or alters, then check each.
 | Id | Check | Fails when |
 |---|---|---|
 | E1 | Is input turned into types at the edge? | Text, XML or JSON is passed on, or validated again further inside |
-| E2 | Does bad input stay harmless? | A panic, an endless loop, or memory or time without a limit. Try empty, truncated, wrong type, number out of range, duplicate ID, cycle, very long, not UTF-8 |
+| E2 | Does bad input stay harmless? | A panic, an endless loop, or memory or time without a limit. Try empty, truncated, wrong type, number out of range, duplicate ID, cycle, very long, nested very deep, by a file or by commands, not UTF-8 |
 | E3 | Is order and timing safe? | It relies on messages arriving in one order, once, or after start-up. Try twice, too early, after the end, two clients at once, a slow reader |
 | E4 | Does the caller learn the result? | A request without an answer, an answer before its effect, success reported for something ignored, an error only on standard error |
 | E5 | Is the error text for the person who gets it? | It names an internal type, a code or no way on |

@@ -1,6 +1,7 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
 mod keeper;
+mod save;
 mod server;
 
 use std::collections::BTreeMap;
@@ -19,11 +20,13 @@ use qlcrs_core::{
     Revision, Show, UNIVERSE_SIZE,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState, Role};
+use qlcrs_qlc::Original;
 use qlcrs_script::JavaScript;
 
 use keeper::Keeper;
 
 pub use keeper::default_path as default_state_path;
+pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
@@ -45,6 +48,15 @@ pub struct Engine {
     reports: Receiver<(String, Instant, device::Event)>,
     report_sender: Sender<(String, Instant, device::Event)>,
     project: Option<PathBuf>,
+    /// The content of the file that the show was opened from, and its folder.
+    original: (Arc<Original>, Option<PathBuf>),
+    /// The number that the show had when it was opened.
+    opened: u64,
+    /// The number of the show that is in the project file.
+    saved: u64,
+    /// What this engine wrote into the project file. Nothing else can be replaced.
+    own: Option<Arc<[u8]>>,
+    is_saving: bool,
     keeper: Option<Keeper>,
     /// Counts the changes of the show.
     number: u64,
@@ -128,6 +140,11 @@ impl Engine {
             reports,
             report_sender,
             project: None,
+            original: Default::default(),
+            opened: 0,
+            saved: 0,
+            own: None,
+            is_saving: false,
             keeper: None,
             number: 0,
             live: LiveState::default(),
@@ -159,6 +176,7 @@ impl Engine {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             project: self.project.clone(),
+            saved: self.saved,
             show: Arc::new(self.show().clone()),
             number: self.number,
             history: self.history_state(),
@@ -170,16 +188,22 @@ impl Engine {
 
     /// Replaces the show and stops everything that runs. After a restart, see
     /// [`Self::keep_state_in`].
-    pub fn open(&mut self, project: Option<PathBuf>, show: Show) {
+    ///
+    /// `original` is what the show was read from, and goes into the file again when it is saved.
+    pub fn open(&mut self, project: Option<PathBuf>, show: Show, original: Original) {
         let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
         let keeper = self.keeper.as_mut();
         // Before the first frame, so that the devices hold their last one until then.
         if let Some(found) = keeper.and_then(|keeper| keeper.opened(project.as_deref(), &show)) {
             found.restore(&show, &mut playback);
         }
+        let folder = project.as_ref().and_then(|path| path.parent()).map(Into::into);
+        self.original = (Arc::new(original), folder);
+        self.own = None;
         self.project = project;
         self.history = History::new(show);
         self.number += 1;
+        (self.opened, self.saved) = (self.number, self.number);
         self.live = playback.state();
         self.playback = playback;
         self.show_changed();
@@ -267,11 +291,38 @@ impl Engine {
         self.ticked = Some(now);
     }
 
-    /// To be called when the project file holds the show with all edits.
-    pub fn project_saved(&mut self) {
-        if let Some(keeper) = &mut self.keeper {
-            keeper.saved(self.history.show());
+    /// Starts to save the show as it is now. [`Self::end_saving`] has to follow.
+    pub fn start_saving(&mut self, path: PathBuf) -> Result<Saving, String> {
+        if !path.is_absolute() {
+            return Err(format!("{} does not say in which folder to save", path.display()));
         }
+        // The older of two could end last and replace the newer one.
+        if std::mem::replace(&mut self.is_saving, true) {
+            return Err("The show is being saved already.".into());
+        }
+        let (original, from) = self.original.clone();
+        let own = self.own.clone().filter(|_| self.project.as_ref() == Some(&path));
+        let show = self.show().clone();
+        Ok(Saving { path, show, number: self.number, original, from, own })
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.is_saving
+    }
+
+    /// `saved` is `None` if it failed.
+    pub fn end_saving(&mut self, saved: Option<&Saved>) {
+        self.is_saving = false;
+        // Another project may have been opened meanwhile.
+        let Some(saved) = saved.filter(|saved| saved.number >= self.opened) else { return };
+        self.own = Some(saved.content.clone());
+        self.project = Some(saved.path.clone());
+        self.saved = saved.number;
+        if let Some(keeper) = &mut self.keeper {
+            let is_newest = saved.number == self.number;
+            keeper.saved(&saved.path, saved.fingerprint.filter(|_| is_newest));
+        }
+        self.events.push(Event::Saved { project: saved.path.clone(), number: saved.number });
     }
 
     fn touched(&mut self) {

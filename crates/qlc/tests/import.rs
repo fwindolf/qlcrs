@@ -1,31 +1,14 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use qlcrs_core::*;
 use qlcrs_qlc::*;
 
-const SHOW: &str = include_str!("show.qxw");
-const CURVE: &str = r#"<ChannelModifier><Name>Half</Name>
-    <Handler Original="0" Modified="0"/><Handler Original="255" Modified="127"/></ChannelModifier>"#;
+mod common;
 
-const TEMPLATE: &str =
-    "<MidiTemplate><Name>Pad mode</Name><InitMessage>F0 47 F7</InitMessage></MidiTemplate>";
-
-const SCRIPT: &str = "algo.name = \"Test pattern\";\n";
-
-fn library() -> Library {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/fixtures");
-    let (mut library, failed) = Library::read_folder(&folder).unwrap();
-    assert!(failed.is_empty(), "{failed:?}");
-    library.add_modifier(read_modifier(CURVE).unwrap());
-    library.add_script(SCRIPT);
-    let (name, message) = read_midi_template(TEMPLATE).unwrap();
-    library.add_midi_template(name, message);
-    library
-}
+use common::{CURVE, SCRIPT, SHOW, library};
 
 #[test]
 fn reads_fixtures_and_scenes() {

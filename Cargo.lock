@@ -6000,6 +6000,7 @@ dependencies = [
  "qlcrs-core",
  "qlcrs-device",
  "qlcrs-engine",
+ "qlcrs-qlc",
  "socket2",
 ]
 
@@ -6078,6 +6079,7 @@ dependencies = [
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-engine",
+ "qlcrs-qlc",
  "qlcrs-ui",
 ]
 

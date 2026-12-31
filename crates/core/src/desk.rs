@@ -1141,11 +1141,11 @@ impl Desk {
                     self.stale.insert(id);
                 }
                 WidgetKind::Slider(slider) if is_used(&slider.trigger) => {
-                    if slider.catch && !self.catches(id, value) {
+                    let part = if slider.inverted { 255 - value } else { value };
+                    if slider.catch && !self.catches(id, part) {
                         continue;
                     }
                     let (low, high) = range(slider);
-                    let part = if slider.inverted { 255 - value } else { value };
                     self.slide(console, playback, id, scale(part, low, high));
                     // The fader of the controller is there already.
                     let mut lights = self.lights_of(console, id).into_iter();

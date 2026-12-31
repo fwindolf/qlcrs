@@ -29,6 +29,15 @@ that use random numbers are compared: the build gives them a fixed seed.
 QLC+ sends zeros when it starts. QLCrs goes on where it was, see the [README](../../README.md). The
 comparison does not cover this.
 
+## Saved projects
+
+With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the
+original file. The project is written without the help of the original, so nothing that QLCrs gets wrong is hidden by
+what it copies.
+
+With `--edited` instead, QLCrs first changes every function and widget, and QLC+ plays the original file with
+these edits in it.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:
@@ -73,3 +82,4 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | A speed dial that stops being endless sends the time that its number fields show before the new one. | It only sends the new one. |
 | After a pause of 30 s, tapping starts over, but the taps from before still count for the average. | They do not. |
 | A speed dial changes the functions of the show, so its times are saved with it. | They count until the show is closed or somebody edits the speed. |
+| An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |

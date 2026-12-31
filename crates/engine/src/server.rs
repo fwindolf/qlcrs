@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -9,14 +10,17 @@ use std::{fs, thread};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{Answer, Event, FromEngine, Request, ToEngine, VERSION, socket_name};
-use qlcrs_core::{DeskAction, Show, WidgetId};
-use qlcrs_qlc::{Library, read_project};
+use qlcrs_core::{DeskAction, WidgetId};
+use qlcrs_qlc::{Import, Library, read_project};
 
-use crate::Engine;
+use crate::{Engine, Saved};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
 const LONGEST_QUEUE: usize = 10_000;
+
+/// How long the end of the engine waits for the disk.
+const LONGEST_SAVING: Duration = Duration::from_secs(10);
 
 type ClientId = u64;
 
@@ -38,14 +42,22 @@ enum Incoming {
         client: ClientId,
         id: u64,
         path: PathBuf,
-        show: Box<Show>,
-        skipped: Vec<String>,
+        import: Box<Import>,
+    },
+    /// The show was written, on a thread of its own.
+    Saved {
+        client: ClientId,
+        id: u64,
+        result: Result<Saved, String>,
     },
 }
 
 /// Accepts clients.
 pub struct Server {
     incoming: Receiver<Incoming>,
+    /// For what the engine starts itself.
+    sender: Sender<Incoming>,
+    library: Arc<Library>,
 }
 
 impl Server {
@@ -64,8 +76,9 @@ impl Server {
         }?;
         let (sender, incoming) = mpsc::channel();
         let library = Arc::new(library);
-        thread::spawn(move || accept(&listener, &sender, &library));
-        Ok(Self { incoming })
+        let (clients, definitions) = (sender.clone(), library.clone());
+        thread::spawn(move || accept(&listener, &clients, &definitions));
+        Ok(Self { incoming, sender, library })
     }
 }
 
@@ -116,9 +129,9 @@ fn listen_to(
     for line in lines {
         match serde_json::from_str(&line?) {
             Ok(ToEngine::Ask { id, request: Request::Open(path) }) => match load(&path, library) {
-                Ok((show, skipped)) => {
-                    let show = Box::new(show);
-                    send(Incoming::Loaded { client, id, path, show, skipped })?;
+                Ok(import) => {
+                    let import = Box::new(import);
+                    send(Incoming::Loaded { client, id, path, import })?;
                 }
                 Err(error) => outbox.push(FromEngine::Answer { id, result: Err(error) }),
             },
@@ -135,12 +148,13 @@ fn listen_to(
     Ok(())
 }
 
-fn load(path: &PathBuf, library: &Library) -> Result<(Show, Vec<String>), String> {
+fn load(path: &PathBuf, library: &Library) -> Result<Import, String> {
     let error = |error: &dyn std::fmt::Display| format!("cannot open {}: {error}", path.display());
+    if !path.is_absolute() {
+        return Err(error(&"the name of its folder is missing"));
+    }
     let file = fs::read(path).map_err(|e| error(&e))?;
-    let import = read_project(&String::from_utf8_lossy(&file), library).map_err(|e| error(&e))?;
-    let skipped = import.skipped.iter().map(ToString::to_string).collect();
-    Ok((import.show, skipped))
+    read_project(&String::from_utf8_lossy(&file), library).map_err(|e| error(&e))
 }
 
 /// What a client still has to receive. The engine never waits for a client.
@@ -235,7 +249,7 @@ pub struct Clients(BTreeMap<ClientId, Client>);
 
 impl Clients {
     /// Returns false when the engine shall end.
-    fn take(&mut self, engine: &mut Engine, incoming: Incoming) -> bool {
+    fn take(&mut self, engine: &mut Engine, server: &Server, incoming: Incoming) -> bool {
         match incoming {
             Incoming::Joined { client, name, outbox } => {
                 // The snapshot contains them, so the new client must not get them.
@@ -253,10 +267,34 @@ impl Clients {
                 }
                 self.tell(engine);
             }
-            Incoming::Loaded { client, id, path, show, skipped } => {
-                engine.open(Some(path), *show);
+            Incoming::Loaded { client, id, path, import } => {
+                let skipped = import.skipped.iter().map(ToString::to_string).collect();
+                engine.open(Some(path), import.show, import.original);
                 self.tell(engine);
                 self.answer(client, id, Ok(Answer::Opened { skipped }));
+            }
+            Incoming::Ask { client, id, request: Request::Save(path) } => {
+                match engine.start_saving(path) {
+                    Ok(saving) => {
+                        let (sender, library) = (server.sender.clone(), server.library.clone());
+                        thread::spawn(move || {
+                            // Without an answer nothing could be saved any more.
+                            let write = AssertUnwindSafe(|| saving.write(&library));
+                            let result = catch_unwind(write).unwrap_or_else(|_| {
+                                Err("The show was not saved, because of a mistake in QLCrs.".into())
+                            });
+                            // Fails when the engine has ended, and then nobody waits for it.
+                            let _ = sender.send(Incoming::Saved { client, id, result });
+                        });
+                    }
+                    Err(error) => self.answer(client, id, Err(error)),
+                }
+            }
+            Incoming::Saved { client, id, result } => {
+                engine.end_saving(result.as_ref().ok());
+                self.tell(engine);
+                let answer = result.map(|saved| Answer::Saved { changed: saved.changed });
+                self.answer(client, id, answer);
             }
             Incoming::Ask { id, request: Request::Shutdown, client } => {
                 self.answer(client, id, Ok(Answer::Done));
@@ -270,6 +308,19 @@ impl Clients {
             }
         }
         true
+    }
+
+    /// Lets a file that is being written be finished before the engine ends.
+    fn wait_for_saving(&mut self, engine: &mut Engine, server: &Server) {
+        let until = Instant::now() + LONGEST_SAVING;
+        while engine.is_saving() {
+            let left = until.saturating_duration_since(Instant::now());
+            match server.incoming.recv_timeout(left) {
+                Ok(incoming @ Incoming::Saved { .. }) => _ = self.take(engine, server, incoming),
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
     }
 
     fn handle(
@@ -298,7 +349,9 @@ impl Clients {
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
             Request::WatchFrames(watch) => client.watches_frames = watch,
-            Request::Open(_) | Request::Shutdown => unreachable!("handled before"),
+            Request::Open(_) | Request::Save(_) | Request::Shutdown => {
+                unreachable!("handled before")
+            }
         }
         Ok(Answer::Done)
     }
@@ -344,7 +397,8 @@ pub fn serve(engine: &mut Engine, server: &Server) {
             let pause = next.saturating_duration_since(Instant::now());
             match server.incoming.recv_timeout(pause) {
                 Ok(incoming) => {
-                    if !clients.take(engine, incoming) {
+                    if !clients.take(engine, server, incoming) {
+                        clients.wait_for_saving(engine, server);
                         for client in clients.0.values() {
                             client.outbox.push(FromEngine::Refused("The engine was ended.".into()));
                             client.outbox.close();

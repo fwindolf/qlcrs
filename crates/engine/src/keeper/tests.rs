@@ -160,8 +160,9 @@ fn edits_count_as_the_project_once_they_are_saved() {
     assert_eq!(keeper.memory.show, fingerprint(&show));
     keeper.edited();
     assert_eq!(keeper.memory.show, None);
-    keeper.saved(&show);
+    keeper.saved(Path::new("copy.qxw"), fingerprint(&show));
     assert_eq!(keeper.memory.show, fingerprint(&show));
+    assert_eq!(keeper.memory.project.as_deref(), Some(Path::new("copy.qxw")));
 }
 
 #[test]

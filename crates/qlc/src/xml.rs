@@ -11,7 +11,12 @@ pub enum Error {
         found: String,
     },
     Missing(&'static str),
+    /// Elements in elements in elements, more than any program writes.
+    TooDeep,
 }
+
+/// Everything that reads or writes a file goes into elements by recursion, which needs stack.
+const MAX_DEPTH: usize = 200;
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -21,6 +26,7 @@ impl fmt::Display for Error {
                 write!(f, "expected a <{expected}> file, found <{found}>")
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
+            Self::TooDeep => write!(f, "more than {MAX_DEPTH} elements are inside each other"),
         }
     }
 }
@@ -37,7 +43,11 @@ pub(crate) fn parse<'a>(text: &'a str, root: &'static str) -> Result<Document<'a
     if found != root {
         return Err(Error::WrongRoot { expected: root, found: found.to_owned() });
     }
-    Ok(document)
+    let mut level: Vec<_> = vec![document.root_element()];
+    for _ in 0..MAX_DEPTH {
+        level = level.into_iter().flat_map(elements).collect();
+    }
+    if level.is_empty() { Ok(document) } else { Err(Error::TooDeep) }
 }
 
 pub(crate) fn elements<'a, 'i>(node: Node<'a, 'i>) -> impl Iterator<Item = Node<'a, 'i>> {

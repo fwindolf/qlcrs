@@ -22,6 +22,9 @@ pub enum ToEngine {
 pub enum Request {
     /// Replaces the show with a project of QLC+.
     Open(PathBuf),
+    /// Writes the show into a new project of QLC+, which becomes the project. The full path is
+    /// needed. Only a project that this engine saved is replaced.
+    Save(PathBuf),
     /// Applies all commands as one edit, or none of them.
     Apply {
         label: String,
@@ -62,6 +65,10 @@ pub enum Answer {
     Opened {
         skipped: Vec<String>,
     },
+    /// What QLC+ will read differently from the show.
+    Saved {
+        changed: Vec<String>,
+    },
     Revisions(Vec<RevisionInfo>),
 }
 
@@ -75,6 +82,11 @@ pub struct RevisionInfo {
 pub enum Event {
     /// Another project was opened.
     Opened(Box<Snapshot>),
+    /// The project file holds the show with this number.
+    Saved {
+        project: PathBuf,
+        number: u64,
+    },
     Changed(Change),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
@@ -98,6 +110,8 @@ pub struct Snapshot {
     pub show: Arc<Show>,
     /// Counts the changes of the show, including undo and redo.
     pub number: u64,
+    /// The number of the show that is in the project file. Any other show has unsaved changes.
+    pub saved: u64,
     pub history: HistoryState,
     pub live: LiveState,
     pub desk: DeskState,

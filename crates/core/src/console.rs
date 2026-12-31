@@ -365,14 +365,19 @@ impl Widget {
     }
 }
 
+/// How many frames can be inside each other. Files with more of them cannot be read.
+const MAX_FRAMES: usize = 100;
+
 pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result<(), CommandError> {
     let mut above = widget.parent;
+    let mut depth = 1;
     while let Some(frame) = above {
         if frame == id {
             return Err(CommandError::InsideItself(id));
         }
         let frame = show.console.get(&frame).ok_or(CommandError::UnknownWidget(frame))?;
         above = frame.parent;
+        depth += 1;
     }
     let not_a_frame = |id: &WidgetId| show.console[id].frame().is_none();
     if let Some(parent) = widget.parent.filter(not_a_frame) {
@@ -381,6 +386,17 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     let has_children = || show.console.values().any(|other| other.parent == Some(id));
     if widget.frame().is_none() && has_children() {
         return Err(CommandError::NotAFrame(id));
+    }
+    // From a widget up to this one, or `None` if it is not inside.
+    let steps_up = |inside: &Widget| {
+        let mut above = std::iter::successors(inside.parent, |id| show.console.get(id)?.parent);
+        above.position(|frame| frame == id).map(|steps| steps + 1)
+    };
+    if has_children() {
+        depth += show.console.values().filter_map(steps_up).max().unwrap_or(0);
+    }
+    if depth > MAX_FRAMES {
+        return Err(CommandError::TooManyFrames(id));
     }
     if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) = &widget.kind
         && !(level.low..=level.high).contains(&level.value)

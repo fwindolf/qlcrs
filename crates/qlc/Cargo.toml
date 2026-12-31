@@ -1,6 +1,6 @@
 [package]
 name = "qlcrs-qlc"
-description = "Reads QLC+ fixture definitions (.qxf) and projects (.qxw)."
+description = "Reads QLC+ fixture definitions (.qxf), reads and writes projects (.qxw)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

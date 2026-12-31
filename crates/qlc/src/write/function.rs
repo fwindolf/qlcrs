@@ -1,0 +1,297 @@
+use std::collections::BTreeMap;
+
+use qlcrs_core::{
+    Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, Function, FunctionId, FunctionKind,
+    GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder, Scene, Shape,
+    Speed, SpeedSource, Spread, Tempo, Timing, Values,
+};
+
+use super::Writer;
+use super::element::Element;
+use crate::function::PRESETS;
+
+const NONE: u32 = u32::MAX;
+
+impl Writer<'_> {
+    pub(super) fn function(&self, id: FunctionId, function: &Function) -> Element {
+        let kind = match &function.kind {
+            FunctionKind::Scene(_) => "Scene",
+            FunctionKind::Collection(_) => "Collection",
+            FunctionKind::Chaser(_) => "Chaser",
+            FunctionKind::Sequence(_) => "Sequence",
+            FunctionKind::Efx(_) => "EFX",
+            FunctionKind::Matrix(_) => "RGBMatrix",
+        };
+        let mut element = Element::new("Function")
+            .with("ID", self.ids.function(id))
+            .with("Type", kind)
+            .with("Name", &function.name);
+        if function.hidden {
+            element.set("Hidden", "True");
+        }
+        if !function.folder.is_empty() {
+            element.set("Path", &function.folder);
+        }
+        match function.blend {
+            Blend::Normal => {}
+            Blend::Mask => element.set("BlendMode", "Mask"),
+            Blend::Add => element.set("BlendMode", "Additive"),
+            Blend::Subtract => element.set("BlendMode", "Subtractive"),
+        }
+        if let FunctionKind::Sequence(sequence) = &function.kind {
+            element.set("BoundScene", self.ids.function(sequence.scene));
+        }
+        if !matches!(function.kind, FunctionKind::Collection(_)) {
+            let Speed { fade_in, fade_out, duration } = function.speed;
+            element.children.push(
+                Element::new("Speed")
+                    .with("FadeIn", fade_in)
+                    .with("FadeOut", fade_out)
+                    .with("Duration", duration),
+            );
+        }
+        if function.tempo == Tempo::Beats {
+            element.field("Tempo", "Beats");
+        }
+        match &function.kind {
+            FunctionKind::Scene(scene) => self.scene(&mut element, scene),
+            FunctionKind::Collection(members) => {
+                for (number, member) in members.iter().enumerate() {
+                    let step = Element::new("Step").with("Number", number);
+                    element.children.push(step.containing(self.ids.function(*member)));
+                }
+            }
+            FunctionKind::Chaser(chaser) => {
+                timing(&mut element, chaser.timing);
+                for (number, chosen) in chaser.steps.iter().enumerate() {
+                    let step = step(number, chosen.speed, &chosen.note);
+                    element.children.push(step.containing(self.ids.function(chosen.function)));
+                }
+            }
+            FunctionKind::Sequence(sequence) => {
+                timing(&mut element, sequence.timing);
+                let scene = self.show.functions.get(&sequence.scene).and_then(Function::scene);
+                for (number, chosen) in sequence.steps.iter().enumerate() {
+                    let count: usize = chosen.values.values().map(BTreeMap::len).sum();
+                    let step = step(number, chosen.speed, &chosen.note).with("Values", count);
+                    let values = self.step_values(&chosen.values, scene);
+                    element.children.push(step.containing(values));
+                }
+            }
+            FunctionKind::Efx(efx) => self.efx(&mut element, efx),
+            FunctionKind::Matrix(matrix) => self.matrix(&mut element, matrix),
+        }
+        element
+    }
+
+    fn scene(&self, element: &mut Element, scene: &Scene) {
+        // The palettes follow the order of the fixtures.
+        let mut fixtures = scene.palette_fixtures.clone();
+        fixtures.extend(scene.values.keys().filter(|id| !scene.palette_fixtures.contains(id)));
+        for id in fixtures {
+            let values = scene.values.get(&id).into_iter().flatten();
+            let values: Vec<_> =
+                values.map(|(channel, value)| format!("{channel},{value}")).collect();
+            let fixture = Element::new("FixtureVal").with("ID", self.ids.fixture(id));
+            element.children.push(fixture.containing(values.join(",")));
+        }
+        for id in &scene.palette_groups {
+            element.children.push(Element::new("FixtureGroup").with("ID", self.ids.group(*id)));
+        }
+        for id in &scene.palettes {
+            element.children.push(Element::new("Palette").with("ID", self.ids.palette(*id)));
+        }
+    }
+
+    /// QLC+ takes what is missing from the scene, so a 0 counts only where the scene has none.
+    fn step_values(&self, values: &Values, scene: Option<&Scene>) -> String {
+        let mut fixtures = Vec::new();
+        for (id, channels) in values {
+            let scene = scene.and_then(|scene| scene.values.get(id));
+            let is_needed = |channel: &u16, value: u8| {
+                value != 0 || scene.and_then(|scene| scene.get(channel)).is_some_and(|v| *v != 0)
+            };
+            let channels: Vec<_> = channels
+                .iter()
+                .filter(|(channel, value)| is_needed(channel, **value))
+                .map(|(channel, value)| format!("{channel},{value}"))
+                .collect();
+            if !channels.is_empty() {
+                fixtures.push(format!("{}:{}", self.ids.fixture(*id), channels.join(",")));
+            }
+        }
+        fixtures.join(":")
+    }
+
+    fn efx(&self, element: &mut Element, efx: &Efx) {
+        for (at, entry) in efx.fixtures.iter().enumerate() {
+            // QLC+ turns around the entries of the same head when it reads them.
+            let is_same =
+                |other: &&EfxFixture| (other.fixture, other.head) == (entry.fixture, entry.head);
+            let earlier = efx.fixtures[..at].iter().filter(is_same).count();
+            let entry = efx.fixtures.iter().rev().filter(is_same).nth(earlier).unwrap_or(entry);
+            let mut fixture = Element::new("Fixture");
+            fixture.field("ID", self.ids.fixture(entry.fixture));
+            fixture.field("Head", entry.head);
+            let mode = match entry.drives {
+                Drives::Position => 0,
+                Drives::Dimmer => 1,
+                Drives::Colour => 2,
+            };
+            fixture.field("Mode", mode);
+            fixture.field("Direction", direction(entry.backward));
+            fixture.field("StartOffset", entry.start_offset);
+            element.children.push(fixture);
+        }
+        let spread = match efx.spread {
+            Spread::Parallel => "Parallel",
+            Spread::Serial => "Serial",
+            Spread::Asymmetric => "Asymmetric",
+        };
+        element.field("PropagationMode", spread);
+        element.field("Direction", direction(efx.backward));
+        element.field("RunOrder", run_order(efx.order));
+        let shape = match efx.shape {
+            Shape::Circle => "Circle",
+            Shape::Eight => "Eight",
+            Shape::Line => "Line",
+            Shape::OneWayLine => "Line2",
+            Shape::Diamond => "Diamond",
+            Shape::Square => "Square",
+            Shape::SquareChoppy => "SquareChoppy",
+            Shape::SquareJump => "SquareTrue",
+            Shape::Leaf => "Leaf",
+            Shape::Lissajous => "Lissajous",
+        };
+        element.field("Algorithm", shape);
+        element.field("Width", efx.width);
+        element.field("Height", efx.height);
+        element.field("Rotation", efx.rotation);
+        element.field("StartOffset", efx.start_offset);
+        element.field("IsRelative", u8::from(efx.relative));
+        if efx.dimmer_follows {
+            element.field("DimmerControl", 1);
+        }
+        for (name, Axis { offset, frequency, phase }) in [("X", efx.x), ("Y", efx.y)] {
+            let mut axis = Element::new("Axis").with("Name", name);
+            axis.field("Offset", offset);
+            axis.field("Frequency", frequency);
+            axis.field("Phase", phase);
+            element.children.push(axis);
+        }
+    }
+
+    fn matrix(&self, element: &mut Element, matrix: &Matrix) {
+        element.field("Direction", direction(matrix.backward));
+        element.field("RunOrder", run_order(matrix.order));
+        let algorithm = Element::new("Algorithm");
+        element.children.push(match &matrix.pattern {
+            PatternRef::Plain => algorithm.with("Type", "Plain"),
+            PatternRef::Script(name) => algorithm.with("Type", "Script").containing(name),
+        });
+        for (index, colour) in matrix.colours.iter().enumerate() {
+            if let Some(colour) = colour {
+                // The first byte is the opacity.
+                let colour = 0xff00_0000 | colour;
+                element
+                    .children
+                    .push(Element::new("Color").with("Index", index).containing(colour));
+            }
+        }
+        let drives = match matrix.drives {
+            MatrixDrives::Colour => "RGB",
+            MatrixDrives::Dimmer => "Dimmer",
+            MatrixDrives::White => "White",
+            MatrixDrives::Amber => "Amber",
+            MatrixDrives::Uv => "UV",
+            MatrixDrives::Shutter => "Shutter",
+        };
+        element.field("ControlMode", drives);
+        element.field("FixtureGroup", matrix.group.map_or(NONE, |id| self.ids.group(id)));
+        for (name, value) in &matrix.properties {
+            let property = Element::new("Property").with("Name", name).with("Value", value);
+            element.children.push(property);
+        }
+    }
+
+    pub(super) fn group(&self, id: GroupId, group: &FixtureGroup) -> Element {
+        let mut element = Element::new("FixtureGroup").with("ID", self.ids.group(id));
+        element.field("Name", &group.name);
+        element.children.push(Element::new("Size").with("X", group.width).with("Y", group.height));
+        for head in &group.heads {
+            let fixture = self.ids.fixture(head.fixture);
+            let place = Element::new("Head").with("X", head.x).with("Y", head.y);
+            element.children.push(place.with("Fixture", fixture).containing(head.head));
+        }
+        element
+    }
+
+    pub(super) fn palette(&self, id: PaletteId, Palette { name, look }: &Palette) -> Element {
+        let (kind, value) = match look {
+            Look::Dimmer(value) => ("Dimmer", value.to_string()),
+            Look::Colour { rgb, white_amber_uv } => {
+                let more = white_amber_uv.map(|more| format!("{more:06x}")).unwrap_or_default();
+                ("Color", format!("#{rgb:06x}{more}"))
+            }
+            Look::Position { pan: Some(pan), tilt: None } => ("Pan", pan.to_string()),
+            Look::Position { pan: None, tilt: Some(tilt) } => ("Tilt", tilt.to_string()),
+            Look::Position { pan, tilt } => {
+                ("PanTilt", format!("{},{}", pan.unwrap_or(0), tilt.unwrap_or(0)))
+            }
+            Look::Shutter { preset, percent } => {
+                let number =
+                    PRESETS.iter().position(|known| known == preset).map_or(0, |at| at + 1);
+                ("Shutter", format!("{number},{percent}"))
+            }
+        };
+        Element::new("Palette")
+            .with("ID", self.ids.palette(id))
+            .with("Type", kind)
+            .with("Name", name)
+            .with("Value", value)
+    }
+}
+
+fn step(number: usize, speed: Speed, note: &str) -> Element {
+    // Values this high stand for "forever", and then the fade in does not count.
+    let endless = speed.duration > i32::MAX as u32;
+    let hold = if endless { speed.duration } else { speed.duration.saturating_sub(speed.fade_in) };
+    let mut step = Element::new("Step")
+        .with("Number", number)
+        .with("FadeIn", speed.fade_in)
+        .with("Hold", hold)
+        .with("FadeOut", speed.fade_out);
+    if !note.is_empty() {
+        step.set("Note", note);
+    }
+    step
+}
+
+fn direction(backward: bool) -> &'static str {
+    if backward { "Backward" } else { "Forward" }
+}
+
+fn run_order(order: RunOrder) -> &'static str {
+    match order {
+        RunOrder::Loop => "Loop",
+        RunOrder::Once => "SingleShot",
+        RunOrder::PingPong => "PingPong",
+        RunOrder::Random => "Random",
+    }
+}
+
+fn timing(element: &mut Element, timing: Timing) {
+    let source = |source| match source {
+        SpeedSource::Function => "Default",
+        SpeedSource::Common => "Common",
+        SpeedSource::Step => "PerStep",
+    };
+    element.field("Direction", direction(timing.backward));
+    element.field("RunOrder", run_order(timing.order));
+    element.children.push(
+        Element::new("SpeedModes")
+            .with("FadeIn", source(timing.fade_in))
+            .with("FadeOut", source(timing.fade_out))
+            .with("Duration", source(timing.duration)),
+    );
+}

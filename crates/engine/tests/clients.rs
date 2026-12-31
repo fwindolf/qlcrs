@@ -390,3 +390,95 @@ mod raw {
         }
     }
 }
+
+/// A folder that is gone after the test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(test: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("qlcrs-test-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn rename_scene(show: &Show, name: &str) -> Request {
+    let scene = Function { name: name.into(), ..show.functions[&SCENE].clone() };
+    let commands = vec![Command::PutFunction(SCENE, scene)];
+    Request::Apply { label: "Rename".into(), commands }
+}
+
+#[test]
+fn saves_the_show_into_a_new_file() {
+    let folder = Folder::new("save");
+    let (socket, engine) = start("save");
+    let (mut anna, mut ben) = (Peer::join(&socket, "Anna"), Peer::join(&socket, "Ben"));
+    anna.open_show();
+    let is_saved = |mirror: &Mirror| mirror.now.saved == mirror.now.number;
+    assert!(is_saved(&anna.mirror));
+
+    let edit = rename_scene(&anna.mirror.now.show, "Cold");
+    anna.ask(edit).unwrap();
+    assert!(!is_saved(&anna.mirror));
+    let path = folder.0.join("show.qxw");
+    let saved = Ok(Answer::Saved { changed: Vec::new() });
+    assert_eq!(anna.ask(Request::Save(path.clone())), saved);
+    ben.wait(|_, mirror| (mirror.now.project.as_ref() == Some(&path)).then_some(()));
+    for peer in [&anna, &ben] {
+        assert!(is_saved(&peer.mirror));
+    }
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("Name=\"Cold\"") && file.contains("<Clock "), "{file}");
+
+    let edit = rename_scene(&anna.mirror.now.show, "Colder");
+    anna.ask(edit).unwrap();
+    assert_eq!(anna.ask(Request::Save(path.clone())), saved, "its own file can be replaced");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("Name=\"Colder\""));
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing else is left behind");
+    anna.ask(Request::Shutdown).unwrap();
+    engine.join().unwrap();
+}
+
+#[test]
+fn never_replaces_a_file_of_somebody_else() {
+    let folder = Folder::new("replace");
+    let (socket, engine) = start("replace");
+    let mut anna = Peer::join(&socket, "Anna");
+    let original = folder.0.join("original.qxw");
+    let show = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+    std::fs::copy(&show, &original).unwrap();
+    anna.ask(Request::Open(original.clone())).unwrap();
+    let edit = rename_scene(&anna.mirror.now.show, "Cold");
+    anna.ask(edit).unwrap();
+    for path in [original.clone(), PathBuf::from("show.qxw")] {
+        assert!(anna.ask(Request::Save(path.clone())).is_err(), "{}", path.display());
+    }
+    assert_ne!(anna.mirror.now.saved, anna.mirror.now.number);
+    assert_eq!(std::fs::read(&original).unwrap(), std::fs::read(&show).unwrap());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing is left behind");
+    anna.ask(Request::Shutdown).unwrap();
+    engine.join().unwrap();
+}
+
+#[test]
+fn a_file_is_finished_before_the_engine_ends() {
+    let folder = Folder::new("end");
+    let (socket, engine) = start("end");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let path = folder.0.join("show.qxw");
+    let saving = anna.client.ask(Request::Save(path.clone())).unwrap();
+    anna.client.ask(Request::Shutdown).unwrap();
+    anna.wait(|message, _| {
+        assert!(!matches!(message, FromEngine::Refused(_)), "it ended first");
+        matches!(message, FromEngine::Answer { id, result: Ok(_) } if *id == saving).then_some(())
+    });
+    engine.join().unwrap();
+    assert!(path.exists());
+}
