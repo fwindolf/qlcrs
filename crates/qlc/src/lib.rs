@@ -19,5 +19,5 @@ pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;
 pub use profile::read_profile;
 pub use project::{Import, Skipped, read_project};
-pub use write::{Original, ReadBack};
+pub use write::{Original, ReadBack, write_fixture};
 pub use xml::Error;

@@ -28,7 +28,7 @@ fn moving_head() -> FixtureDef {
         colour: None,
         fine,
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     FixtureDef {
         manufacturer: "Test".into(),
@@ -45,6 +45,7 @@ fn moving_head() -> FixtureDef {
             channels: vec![0, 1, 2, 3],
             ..FixtureMode::default()
         }],
+        ..FixtureDef::default()
     }
 }
 

@@ -16,7 +16,7 @@ pub fn par() -> FixtureDef {
         colour,
         fine: false,
         default,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     FixtureDef {
         manufacturer: "Test".into(),
@@ -31,6 +31,7 @@ pub fn par() -> FixtureDef {
             FixtureMode { name: "3ch".into(), channels: vec![0, 1, 2], ..FixtureMode::default() },
             FixtureMode { name: "1ch".into(), channels: vec![0], ..FixtureMode::default() },
         ],
+        ..FixtureDef::default()
     }
 }
 

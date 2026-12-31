@@ -35,7 +35,7 @@ fn show() -> Show {
         colour: None,
         fine: false,
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     let def = FixtureDef {
         manufacturer: "Test".into(),
@@ -47,6 +47,7 @@ fn show() -> Show {
             channels: vec![0],
             ..FixtureMode::default()
         }],
+        ..FixtureDef::default()
     };
     let fixture = Fixture {
         name: "Dimmer".into(),

@@ -267,9 +267,7 @@ mod tests {
                         name: format!("{group:?}"),
                         group,
                         colour,
-                        fine: false,
-                        default: 0,
-                        capabilities: Vec::new(),
+                        ..ChannelDef::default()
                     })
                     .collect(),
                 modes: vec![FixtureMode {
@@ -277,6 +275,7 @@ mod tests {
                     channels: (0..channels.len()).collect(),
                     ..FixtureMode::default()
                 }],
+                ..FixtureDef::default()
             };
             let fixture = Fixture {
                 name: format!("F{index}"),

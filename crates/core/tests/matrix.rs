@@ -21,7 +21,7 @@ fn bar() -> FixtureDef {
         colour,
         fine: false,
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     let mut channels = vec![channel("Master".into(), None)];
     for head in 1..=2 {
@@ -41,6 +41,7 @@ fn bar() -> FixtureDef {
             heads: vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]],
             ..FixtureMode::default()
         }],
+        ..FixtureDef::default()
     }
 }
 

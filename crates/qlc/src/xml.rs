@@ -66,9 +66,20 @@ pub(crate) fn child_text<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> 
     child(node, name).map(text)
 }
 
+/// The name of a manufacturer or model. It is not trimmed, because some end with a space and QLC+ only finds
+/// a definition if the project has exactly the same name.
+pub(crate) fn child_name<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    child(node, name).map(|node| node.text().unwrap_or(""))
+}
+
 /// A number, or 0 when there is none. QLC+ reads its files the same way.
 pub(crate) fn number(text: &str) -> u32 {
     text.trim().parse().unwrap_or(0)
+}
+
+/// Like [`number`], with decimals.
+pub(crate) fn decimal(text: &str) -> f64 {
+    text.trim().parse().ok().filter(|value: &f64| value.is_finite()).unwrap_or(0.0)
 }
 
 /// "1,2,3"

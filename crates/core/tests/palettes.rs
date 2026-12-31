@@ -22,13 +22,14 @@ fn lamp() -> FixtureDef {
         colour,
         fine: name.ends_with("fine"),
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     let range = |min, max, preset: &str| Capability {
         min,
         max,
         name: String::new(),
         preset: preset.into(),
+        ..Capability::default()
     };
     let mut channels = vec![
         channel("Dimmer", ChannelGroup::Intensity, None),
@@ -46,7 +47,7 @@ fn lamp() -> FixtureDef {
     let mode = FixtureMode {
         name: "9ch".into(),
         channels: (0..9).collect(),
-        pan_degrees: 540,
+        physical: Some(Physical { pan_degrees: 540, ..Physical::default() }),
         ..FixtureMode::default()
     };
     FixtureDef {
@@ -55,6 +56,7 @@ fn lamp() -> FixtureDef {
         kind: "Moving Head".into(),
         channels,
         modes: vec![mode],
+        ..FixtureDef::default()
     }
 }
 

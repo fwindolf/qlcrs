@@ -13,7 +13,7 @@ use roxmltree::Node;
 use crate::console::read_console;
 use crate::function::Functions;
 use crate::write::{Element, Original, Part, Parts};
-use crate::xml::{child, child_text, elements, number, numbers, parse, text};
+use crate::xml::{child, child_name, child_text, elements, number, numbers, parse, text};
 use crate::{Error, Library};
 
 /// A project as far as QLCrs understands it.
@@ -275,7 +275,8 @@ impl Import {
             skip("Fixture/CrossUniverse".into());
         }
 
-        let (manufacturer, model, mode) = (field("Manufacturer"), field("Model"), field("Mode"));
+        let exact = |name| child_name(node, name).unwrap_or_default();
+        let (manufacturer, model, mode) = (exact("Manufacturer"), exact("Model"), field("Mode"));
         let key = DefKey(format!("{manufacturer}/{model}"));
         let (def, mode) = match model {
             "Generic" => self.add_mode("Generic", "Generic", dimmers(count)),
@@ -361,8 +362,7 @@ impl Import {
                 manufacturer: manufacturer.into(),
                 model: model.into(),
                 kind: "Dimmer".into(),
-                channels: Vec::new(),
-                modes: Vec::new(),
+                ..FixtureDef::default()
             })
         });
         if def.mode(&name).is_none() {
@@ -385,7 +385,7 @@ impl Import {
 
 fn intensity(name: String, colour: Option<Colour>, fine: bool) -> ChannelDef {
     let group = ChannelGroup::Intensity;
-    ChannelDef { name, group, colour, fine, default: 0, capabilities: Vec::new() }
+    ChannelDef { name, group, colour, fine, ..ChannelDef::default() }
 }
 
 fn dimmers(count: usize) -> (String, Vec<ChannelDef>, usize) {

@@ -130,7 +130,7 @@ fn channel(name: &str, group: ChannelGroup, colour: Option<Colour>) -> ChannelDe
         colour,
         fine: name.ends_with("fine"),
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     }
 }
 
@@ -138,8 +138,7 @@ fn definition(model: &str, channels: Vec<ChannelDef>) -> FixtureDef {
     let mode = FixtureMode {
         name: "Standard".into(),
         channels: (0..channels.len()).collect(),
-        pan_degrees: 540,
-        tilt_degrees: 270,
+        physical: Some(Physical { pan_degrees: 540, tilt_degrees: 270, ..Physical::default() }),
         ..FixtureMode::default()
     };
     let small = FixtureMode { name: "Small".into(), channels: vec![0], ..FixtureMode::default() };
@@ -149,6 +148,7 @@ fn definition(model: &str, channels: Vec<ChannelDef>) -> FixtureDef {
         kind: "Other".into(),
         channels,
         modes: vec![mode, small],
+        ..FixtureDef::default()
     }
 }
 
@@ -169,8 +169,13 @@ pub fn par() -> FixtureDef {
 /// Channels: 0 white, 1 amber, 2 UV, 3 shutter with a strobe from 10 to 110.
 pub fn strobe() -> FixtureDef {
     let light = |name, colour| channel(name, ChannelGroup::Intensity, Some(colour));
-    let strobe =
-        Capability { min: 10, max: 110, name: "Strobe".into(), preset: "StrobeSlowToFast".into() };
+    let strobe = Capability {
+        min: 10,
+        max: 110,
+        name: "Strobe".into(),
+        preset: "StrobeSlowToFast".into(),
+        ..Capability::default()
+    };
     let shutter = ChannelDef {
         capabilities: vec![strobe],
         ..channel("Shutter", ChannelGroup::Shutter, None)

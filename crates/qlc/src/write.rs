@@ -5,6 +5,7 @@
 
 mod console;
 mod element;
+mod fixture;
 mod function;
 mod merge;
 
@@ -21,6 +22,7 @@ use crate::xml::number;
 use crate::{Error, Library, read_project};
 
 pub(crate) use element::{Element, Part, Parts};
+pub use fixture::write_fixture;
 use merge::merge;
 
 /// The order that QLC+ writes.
@@ -464,7 +466,8 @@ impl Writer<'_> {
         let fixtures = self.file.child("Engine")?.children.iter().filter(|c| c.name == "Fixture");
         fixtures.into_iter().find_map(|fixture| {
             let field = |name| fixture.child(name).map_or("", |field| field.text.trim());
-            let names = (field("Manufacturer"), field("Model"), field("Mode"));
+            let name = |name| fixture.child(name).map_or("", |field| field.text.as_str());
+            let names = (name("Manufacturer"), name("Model"), field("Mode"));
             let is_same = format!("{} {}", names.0, names.1) == model
                 && field("Channels").parse() == Ok(channels);
             is_same.then_some(names)

@@ -33,7 +33,8 @@ pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
 pub use dial::DialAction;
 pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
 pub use fixture::{
-    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge, Modifier,
+    Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
+    Modifier, Physical, Shows,
 };
 pub use history::{History, Revision};
 pub use matrix::{
