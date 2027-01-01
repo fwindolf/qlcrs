@@ -141,29 +141,29 @@ impl Language {
     }
 }
 
-#[cfg(not(feature = "test-support"))]
+#[cfg(not(any(test, feature = "test-support")))]
 static SPOKEN: std::sync::RwLock<Language> = std::sync::RwLock::new(ENGLISH);
 
 // Tests beside each other must not change each other's language.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SPOKEN: std::cell::Cell<Language> = const { std::cell::Cell::new(ENGLISH) };
 }
 
 /// From now on, all texts are in this language. Those that are on the screen change when they are drawn again.
 pub fn speak(language: Language) {
-    #[cfg(not(feature = "test-support"))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
         *SPOKEN.write().unwrap_or_else(|error| error.into_inner()) = language;
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     SPOKEN.set(language);
 }
 
 pub fn spoken() -> Language {
-    #[cfg(not(feature = "test-support"))]
+    #[cfg(not(any(test, feature = "test-support")))]
     return *SPOKEN.read().unwrap_or_else(|error| error.into_inner());
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     SPOKEN.get()
 }
 
