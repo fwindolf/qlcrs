@@ -80,6 +80,9 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `pad-move` | a click beside the handle of a side fader moves it there | the handle follows the hand from where it is | a slip must not move the light |
 | `pad-move` | a head outside of its range is shown at the edge | it is there, too, but hollow | it is not where the pad says |
 | `pad-scene-preset`, `pad-effect-preset` | the pad shows the fixtures of the scene or effect while it runs | it always shows its own | a point that is another fixture all of a sudden misleads |
+| `cue-progress` | while a cue fades in, the bar counts down the whole cue, and only its colour says that it fades | it says "Fade In" and counts down the fade, then "Hold" and the rest | the time belongs to the word beside it |
+| `cue-edit-note` | the double click that opens the note also starts the cue | it only opens the note | writing a note must not change the light |
+| `cue-crossfade`, `cue-steps-fader` | a click beside the handle moves the fader there | the handle follows the hand from where it is | a slip must not move the light |
 | `wizard-functions` | "Primary colours" and "16 Colours" make scenes for fixed colours, dark ones too | one entry "Colours" has a tick for each colour, without dark ones but with amber | nobody has to delete what they never use |
 | `wizard-functions` | everything found is made | each function can be unticked first | the same |
 | `wizard-functions` | the scene for blue is pure blue | it has a third of green, too | pure blue looks nearly dark beside the other colours |

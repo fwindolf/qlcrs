@@ -52,6 +52,7 @@ impl Mirror {
             Event::Clients(clients) => self.clients = clients,
             Event::Live(live) => self.now.live = live,
             Event::Positions(positions) => self.now.positions = positions,
+            Event::Cues(cues) => self.now.cues = cues,
             Event::Desk(changes) => self.now.desk.extend(changes),
             Event::Levels(levels) => self.now.levels.extend(levels),
             Event::SimpleDesk(state) => self.now.simple_desk = state,

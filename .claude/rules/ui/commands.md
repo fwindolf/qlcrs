@@ -11,8 +11,9 @@ paths:
   something never changes what is on stage. There are three exceptions, as in QLC+. The scene editor shows its scene on
   stage in design mode, and in operate mode only after somebody turns "Blind" off. For a scene that runs there, it shows
   only the channels that are being dragged, because the scene lights the stage itself, perhaps dimmed or covered. Simple Desk shows the selected cue
-  while "Edit cue stack" is on. The properties of an XY pad send its heads to the position preset that is selected,
-  unless "Move the heads on stage while trying out" is off. Ctrl and a click in the preview of an effect is a command for the stage, not a
+  while "Edit cue stack" is on. The properties of an XY pad send its heads to the position preset that is selected
+  and to the limits of a range that is being set, with their light only if "Light on" is ticked, unless "Move the heads
+  on stage while trying out" is off. Ctrl and a click in the preview of an effect is a command for the stage, not a
   selection: it points the heads there in design mode only, until Escape, "End", a test or leaving the tab.
 - A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
   drops what no longer exists.

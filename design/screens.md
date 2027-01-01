@@ -17,12 +17,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 10 | 8 | 1 | 17 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 6 |
-| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 30 |
+| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 32 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 57 | 37 | 31 | 110 |
+| **All** | 125 | 57 | 37 | 31 | 112 |
 
 ## Main window
 
@@ -123,8 +123,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Frame and solo frame in operation | widget | virtualconsole/vcframe<br>virtualconsole/vcsoloframe | `frame-header`, `frame-collapse`, `frame-disable`, `frame-pages`, `frame-page-names`, `solo-one-at-a-time`, `solo-started-by-chaser` | Virtual Console: frames in operation, partly: without `solo-one-at-a-time`, `solo-started-by-chaser` | yes |
 | Frame properties, tab General | dialog | virtualconsole/vcframeproperties | `frame-header`, `frame-hide-enable-button`, `frame-fixed`, `solo-mix-sliders`, `solo-ignore-monitored`, `frame-disable` | Virtual Console: frame properties, General tab, partly: without `solo-mix-sliders`, `solo-ignore-monitored` | yes |
 | Frame properties, tab Pages | dialog | virtualconsole/vcframeproperties | `frame-pages`, `frame-pages-wrap`, `frame-page-names`, `frame-clone-first-page` | Virtual Console: frame properties, Pages tab | yes |
-| Cue list in operation | widget | virtualconsole/vccuelist | `cue-play-stop`, `cue-pause`, `cue-next-previous`, `cue-jump`, `cue-progress`, `cue-crossfade`, `cue-steps-fader`, `cue-edit-note`, `cue-columns` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader`, `cue-edit-note` | no |
-| Cue list properties: Cue List, Playback, Next Cue, Previous Cue, Side Fader | dialog | virtualconsole/vccuelistproperties | `cue-chaser`, `cue-button-layout`, `cue-next-when-stopped`, `cue-play-stop`, `cue-next-previous`, `cue-crossfade`, `cue-steps-fader` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader` | no |
+| Cue list in operation | widget | virtualconsole/vccuelist | `cue-play-stop`, `cue-pause`, `cue-next-previous`, `cue-jump`, `cue-progress`, `cue-crossfade`, `cue-steps-fader`, `cue-edit-note`, `cue-columns` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader`, `cue-edit-note` | yes |
+| Cue list properties: Cue List, Playback, Next Cue, Previous Cue, Side Fader | dialog | virtualconsole/vccuelistproperties | `cue-chaser`, `cue-button-layout`, `cue-next-when-stopped`, `cue-play-stop`, `cue-next-previous`, `cue-crossfade`, `cue-steps-fader` | Virtual Console: cue list, partly: without `cue-crossfade`, `cue-steps-fader` | yes |
 | Speed dial in operation | widget | virtualconsole/vcspeeddial<br>speeddial | `dial-turn-type`, `dial-tap`, `dial-factor`, `dial-presets`, `dial-apply`, `dial-endless`, `dial-by-controller` | Virtual Console: speed dial, partly: without `dial-turn-type`, `dial-endless` | yes |
 | Speed dial properties: Functions, Input, Appearance, Multiplier, Presets | dialog | virtualconsole/vcspeeddialproperties | `dial-functions`, `dial-parts`, `dial-factor`, `dial-presets`, `dial-by-controller`, `dial-tap`, `dial-apply` | Virtual Console: speed dial | yes |
 | XY pad in operation | widget | virtualconsole/vcxypad<br>virtualconsole/vcxypadarea | `pad-move`, `pad-by-controller`, `pad-window`, `pad-position-preset`, `pad-effect-preset`, `pad-scene-preset`, `pad-group-preset` | Virtual Console: XY pad, partly: without `pad-window` | yes |

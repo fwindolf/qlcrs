@@ -262,6 +262,11 @@ impl Layout {
         self.users(function, |kind| matches!(kind, WidgetKind::Slider(_)))
     }
 
+    /// The functions that cue lists play.
+    pub fn cued_functions(&self) -> impl Iterator<Item = FunctionId> {
+        self.all_cue_lists.iter().filter_map(|id| self.console.get(id)?.function())
+    }
+
     fn cue_lists(&self, function: FunctionId) -> impl Iterator<Item = WidgetId> {
         self.users(function, |kind| matches!(kind, WidgetKind::CueList(_)))
     }

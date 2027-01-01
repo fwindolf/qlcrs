@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, Command, ConsoleSize, DialPart, Elsewhere, Frame, Show,
-    Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Border, Button, ButtonAction, Command, ConsoleSize, CueList, DialPart, Elsewhere, Frame,
+    Show, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    XyPad,
 };
 
 use super::widgets::is_page;
@@ -39,6 +40,7 @@ pub enum New {
     Knob,
     Dial,
     Pad,
+    Cues,
     Frame,
     SoloFrame,
     Label,
@@ -53,6 +55,7 @@ impl New {
             Self::Knob => "knob",
             Self::Dial => "dial",
             Self::Pad => "pad",
+            Self::Cues => "cue-list",
             Self::Frame => "frame",
             Self::SoloFrame => "solo-frame",
             Self::Label => "label",
@@ -67,6 +70,7 @@ impl New {
             Self::Knob => (60, 90),
             Self::Dial => (200, 175),
             Self::Pad => (230, 230),
+            Self::Cues => (300, 240),
             Self::Frame | Self::SoloFrame => (200, 200),
             Self::Label => (100, 30),
         }
@@ -173,6 +177,7 @@ pub fn new(
         New::Knob => (format!("Knob {}", id.0), slider(true)),
         New::Dial => ("Duration".into(), WidgetKind::SpeedDial(dial())),
         New::Pad => ("XY Pad".into(), WidgetKind::XyPad(XyPad::default())),
+        New::Cues => ("Cue list".into(), WidgetKind::CueList(CueList::default())),
         New::Frame => (String::new(), WidgetKind::Frame(frame(false))),
         New::SoloFrame => (String::new(), WidgetKind::Frame(frame(true))),
         New::Label => ("Label".into(), WidgetKind::Label),

@@ -27,11 +27,11 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionId,
-    FunctionKind, History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part,
-    PatternRef, Plan, Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction,
-    SimpleDeskState, SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo,
-    Waveform, Widget, WidgetKind, is_address,
+    BandScale, Command, CommandError, CueProgress, DayTime, DeskAction, DeskLight, Function,
+    FunctionId, FunctionKind, History, InputProtocol, Listener, ListenerId, LiveAction, LiveState,
+    Part, PatternRef, Plan, Playback, RdmAnswer, RdmQuestion, Revision, Role, Show,
+    SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError,
+    Values, VideoInfo, Waveform, Widget, WidgetKind, is_address,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -132,6 +132,7 @@ pub struct Engine {
     ids: Ids,
     /// The state that clients know.
     live: LiveState,
+    told_cues: BTreeMap<FunctionId, CueProgress>,
     simple_desk: SimpleDeskState,
     told_devices: Devices,
     sounds: Sounds,
@@ -267,6 +268,7 @@ impl Engine {
             changes: Changes::default(),
             ids: Ids::default(),
             live: LiveState::default(),
+            told_cues: BTreeMap::new(),
             simple_desk: SimpleDeskState::default(),
             told_devices: Devices::default(),
             sounds: Sounds::default(),
@@ -334,6 +336,7 @@ impl Engine {
             recovery: self.recovery.clone(),
             live: self.live.clone(),
             positions: self.playback.positions(),
+            cues: self.told_cues.clone(),
             desk: self.playback.desk().clone(),
             levels: self.playback.levels(),
             simple_desk: self.simple_desk.clone(),
@@ -725,6 +728,11 @@ impl Engine {
         }
         if let Some(positions) = self.sounds.new_positions(&self.playback) {
             self.events.push(Event::Positions(positions));
+        }
+        let cues = self.playback.cues();
+        if cues != self.told_cues {
+            self.told_cues.clone_from(&cues);
+            self.events.push(Event::Cues(cues));
         }
         let desk = self.playback.take_desk_changes();
         if !desk.is_empty() {

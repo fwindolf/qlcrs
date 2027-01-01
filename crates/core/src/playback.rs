@@ -12,10 +12,10 @@ use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::simple_desk::SimpleDesk;
 use crate::{
-    Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
-    DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
-    Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
-    Passthrough, PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show,
+    Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueProgress, CueStack, CueStackId,
+    DayTime, DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind,
+    GroupInput, Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge,
+    PadRange, Passthrough, PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show,
     SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed, Staged, UNIVERSE_SIZE, Values,
     Widget, WidgetId, WidgetKind, gradient,
 };
@@ -1881,6 +1881,13 @@ impl Playback {
             Some(Position { function, position_ms, is_paused: self.runner.is_paused(function) })
         };
         self.runner.active().into_iter().filter_map(position).collect()
+    }
+
+    /// How far the cues of all cue lists are that run, by the function of the list.
+    pub fn cues(&self) -> BTreeMap<FunctionId, CueProgress> {
+        let progress =
+            |function| Some((function, self.runner.step_progress(&self.plan.functions, function)?));
+        self.plan.layout.cued_functions().filter_map(progress).collect()
     }
 
     /// What should be audible after the last tick.

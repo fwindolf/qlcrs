@@ -55,7 +55,7 @@ pub use console::{
     SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId,
     WidgetKind, XyPad, console_pages,
 };
-pub use cue::{CueAction, CueState, Playing};
+pub use cue::{CueAction, CueProgress, CueState, Playing};
 pub use definition::{
     ALIAS, CapabilityPreset, CapabilityRow, ChannelPreset, DefProblem, FIXTURE_KINDS, Needs,
     capability_presets, channel_presets,

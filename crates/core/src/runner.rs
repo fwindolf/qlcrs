@@ -14,9 +14,10 @@ use crate::script::{Awaited, Instruction, Number, ScriptRun};
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Bpm, Chaser, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels, Listener,
-    ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder, Script, ScriptLanguage,
-    Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values, WidgetId,
+    Bpm, Chaser, CueProgress, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels,
+    Listener, ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder, Script,
+    ScriptLanguage, Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values,
+    WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -1618,6 +1619,24 @@ impl Runner {
             State::Audio(run) => Some(run.position_ms),
             _ => None,
         }
+    }
+
+    /// How far the step of a chaser or sequence has come.
+    pub fn step_progress(&self, functions: &Functions, id: FunctionId) -> Option<CueProgress> {
+        let State::Steps(steps) = &self.runs.get(&id)?.state else { return None };
+        let (step, function) = (steps.running.first()?, functions.get(&id)?);
+        let elapsed = match function.tempo {
+            Tempo::Time => step.elapsed_ms,
+            Tempo::Beats => {
+                let now = steps.position.map_or(step.start, |position| position.now());
+                u32::try_from(now - step.start).unwrap_or(0)
+            }
+        };
+        Some(CueProgress {
+            elapsed: elapsed - elapsed % CueProgress::GRAIN,
+            fade_in: StepList::of(function)?.speed(step.index, self.runs[&id].overrides).fade_in,
+            duration: step.duration,
+        })
     }
 
     /// Where a timeline has to be to fit the sound that it plays, if somebody hears one.

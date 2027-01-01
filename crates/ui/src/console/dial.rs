@@ -29,6 +29,8 @@ pub(super) enum Typed {
     /// Of a dial.
     Time(WidgetId),
     Master,
+    /// Of a cue, by its number from 0.
+    Note(WidgetId, u32),
 }
 
 /// What somebody types.
@@ -39,6 +41,16 @@ pub(super) struct Typing {
     input: Entity<InputState>,
     _done: Subscription,
     _escape: Subscription,
+}
+
+impl Typing {
+    /// The cue list whose note it is.
+    pub(super) fn list(&self) -> Option<WidgetId> {
+        match self.what {
+            Typed::Note(id, _) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// Plus or minus is held, or the dial is turned.
@@ -325,6 +337,7 @@ impl Console {
                 }
             }
             Typed::Master => self.type_master(&typed, cx),
+            Typed::Note(id, cue) => self.take_note(id, cue, &typed, cx),
         }
         self.stop_typing(takes_focus, window, cx);
     }

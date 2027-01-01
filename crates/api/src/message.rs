@@ -3,17 +3,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, InputProtocol,
-    KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer,
-    RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged, Values,
-    VideoInfo, Waveform, WidgetId,
+    Command, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile,
+    InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position,
+    RdmAnswer, RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
+    Staged, Values, VideoInfo, Waveform, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 47;
+pub const VERSION: u32 = 48;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -354,6 +354,9 @@ pub enum Event {
     /// Where all timelines and sounds are that run: when one of them starts, pauses or ends, and
     /// several times in a second while they play.
     Positions(Vec<Position>),
+    /// How far the cues of all cue lists are that run, about ten times in a second while they do. By the
+    /// function of the list.
+    Cues(BTreeMap<FunctionId, CueProgress>),
     /// The widgets of the console that show something else now.
     Desk(DeskState),
     /// How loud it is for the audio triggers that are on, many times in a second, and when they are
@@ -405,6 +408,8 @@ pub struct Snapshot {
     pub recovery: Recovery,
     pub live: LiveState,
     pub positions: Vec<Position>,
+    /// See [`Event::Cues`].
+    pub cues: BTreeMap<FunctionId, CueProgress>,
     pub desk: DeskState,
     /// See [`Event::Levels`].
     pub levels: BTreeMap<WidgetId, Levels>,

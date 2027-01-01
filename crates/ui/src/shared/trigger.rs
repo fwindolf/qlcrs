@@ -105,6 +105,11 @@ impl TriggerField {
         }
     }
 
+    pub fn set_title(&mut self, title: &'static str, cx: &mut Context<Self>) {
+        self.title = title;
+        cx.notify();
+    }
+
     /// For what no key can do, such as moving a slider.
     pub fn hide_key(&mut self) {
         self.has_key = false;

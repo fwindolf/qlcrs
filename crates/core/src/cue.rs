@@ -37,6 +37,23 @@ pub struct CueState {
     pub current_on_top: bool,
 }
 
+/// How far the cue of a running list has come. In milliseconds, or in thousandths of beats if the
+/// function of the list counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CueProgress {
+    /// In steps of [`Self::GRAIN`].
+    pub elapsed: u32,
+    /// `None` if the function of the cue decides.
+    pub fade_in: Option<u32>,
+    /// With the fade in. Can be [`FOREVER`](crate::FOREVER).
+    pub duration: u32,
+}
+
+impl CueProgress {
+    /// Finer steps would only make more messages.
+    pub const GRAIN: u32 = 100;
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Playing {
     #[default]

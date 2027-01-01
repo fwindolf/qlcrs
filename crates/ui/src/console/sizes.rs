@@ -19,7 +19,7 @@ const LEAST_CONSOLE: u32 = 100;
 
 /// The widgets whose size can be chosen, with their names and those of both fields.
 type Row = (New, &'static str, [(&'static str, &'static str); 2]);
-const ROWS: [Row; 6] = [
+const ROWS: [Row; 7] = [
     (
         New::Button,
         "Button size",
@@ -36,6 +36,11 @@ const ROWS: [Row; 6] = [
         [("dial-width", "Speed dial width"), ("dial-height", "Speed dial height")],
     ),
     (New::Pad, "XY pad size", [("pad-width", "XY pad width"), ("pad-height", "XY pad height")]),
+    (
+        New::Cues,
+        "Cue list size",
+        [("cues-width", "Cue list width"), ("cues-height", "Cue list height")],
+    ),
     (New::Frame, "Frame size", [("frame-width", "Frame width"), ("frame-height", "Frame height")]),
     (
         New::SoloFrame,

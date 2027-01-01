@@ -58,6 +58,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         (main_key!("shift-i"), Do::AddSliders),
         (main_key!("shift-k"), Do::Add(New::Knob)),
         (main_key!("shift-d"), Do::Add(New::Dial)),
+        (main_key!("shift-x"), Do::Add(New::Pad)),
+        (main_key!("shift-c"), Do::Add(New::Cues)),
         (main_key!("shift-f"), Do::Add(New::Frame)),
         (main_key!("shift-o"), Do::Add(New::SoloFrame)),
         (main_key!("shift-l"), Do::Add(New::Label)),
@@ -128,10 +130,16 @@ impl Console {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
         last.is_some_and(|last| {
-            use WidgetKind::{Frame, Label, Slider, SpeedDial, XyPad};
+            use WidgetKind::{CueList, Frame, Label, Slider, SpeedDial, XyPad};
             matches!(
                 last.kind,
-                WidgetKind::Button(_) | Slider(_) | SpeedDial(_) | XyPad(_) | Frame(_) | Label
+                WidgetKind::Button(_)
+                    | Slider(_)
+                    | SpeedDial(_)
+                    | XyPad(_)
+                    | CueList(_)
+                    | Frame(_)
+                    | Label
             )
         })
     }
@@ -151,6 +159,7 @@ impl Console {
             Some(WidgetKind::Slider(_)) => self.ask_about_slider(id, window, cx),
             Some(WidgetKind::SpeedDial(_)) => self.ask_about_dial(id, window, cx),
             Some(WidgetKind::XyPad(_)) => self.ask_about_pad(id, window, cx),
+            Some(WidgetKind::CueList(_)) => self.ask_about_cues(id, window, cx),
             Some(WidgetKind::Frame(_)) => self.ask_about_frame(id, window, cx),
             // It only has a caption.
             Some(WidgetKind::Label) => self.rename_these(vec![id], window, cx),
@@ -233,7 +242,7 @@ impl Console {
             button("new-knob", QlcIcon::Knob, "New knob", add(New::Knob)),
             button("new-dial", QlcIcon::Speed, "New speed dial", add(New::Dial)),
             button("new-pad", QlcIcon::XyPad, "New XY pad", add(New::Pad)),
-            later("new-cues", QlcIcon::CueList, "New cue list: not in QLCrs yet"),
+            button("new-cues", QlcIcon::CueList, "New cue list", add(New::Cues)),
             later("new-animation", QlcIcon::Animation, "New animation: not in QLCrs yet"),
             button("new-frame", QlcIcon::Frame, "New frame", add(New::Frame)),
             button("new-solo", QlcIcon::SoloFrame, "New solo frame", add(New::SoloFrame)),
@@ -289,6 +298,7 @@ impl Console {
             ("New knob", Do::Add(New::Knob)),
             ("New speed dial", Do::Add(New::Dial)),
             ("New XY pad", Do::Add(New::Pad)),
+            ("New cue list", Do::Add(New::Cues)),
             ("New frame", Do::Add(New::Frame)),
             ("New solo frame", Do::Add(New::SoloFrame)),
             ("New label", Do::Add(New::Label)),

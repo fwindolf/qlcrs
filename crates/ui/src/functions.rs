@@ -14,7 +14,7 @@ mod patterns;
 mod player;
 mod scene;
 mod script;
-mod speeds;
+pub(crate) mod speeds;
 pub(crate) mod steps;
 mod tester;
 #[cfg(test)]

@@ -3,6 +3,8 @@
 
 mod button;
 mod channel_ticks;
+mod cue;
+mod cue_form;
 mod dial;
 mod dial_form;
 mod editing;
@@ -37,6 +39,7 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 
+use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
 use self::pad::{Nudged, Pulling};
@@ -96,6 +99,7 @@ pub struct Console {
     /// Where each XY pad is in the window.
     squares: Rc<RefCell<BTreeMap<WidgetId, Bounds<Pixels>>>>,
     nudged: Option<Nudged>,
+    cues: CueViews,
     /// Whether the page with the console is open.
     is_on_screen: bool,
     /// Whether the widgets work. Not while they are edited during the show.
@@ -119,6 +123,15 @@ enum Held {
         /// Finer than what is sent.
         value: f32,
     },
+    /// The side fader of a cue list.
+    Fade {
+        id: WidgetId,
+        at: Pixels,
+        /// Finer than what is sent.
+        value: f32,
+    },
+    /// The edge of a column of a cue list.
+    Column(Widening),
     Dial(Turning),
     Pad(Pulling),
     Master {
@@ -213,6 +226,7 @@ impl Console {
             middles: Rc::default(),
             squares: Rc::default(),
             nudged: None,
+            cues: CueViews::default(),
             is_on_screen,
             operating: false,
             edits_live: false,
@@ -235,6 +249,7 @@ impl Console {
         let opened = session.opened;
         if self.layers.of.as_ptr() != Arc::as_ptr(&now.show) {
             self.layers = Layers::new(&now.show);
+            self.cues.forget_outlines();
             self.editing.follow(&now.show);
             self.watch_heads(cx);
         }
@@ -252,6 +267,7 @@ impl Console {
             self.typing = None;
         }
         self.operating = operating;
+        self.follow_cues(cx);
         if self.session.read(cx).status != Status::Connected {
             // Nobody will answer where they are.
             self.editing.stop_waiting();
@@ -498,6 +514,8 @@ impl Console {
                     if phase.capture() {
                         _ = moving.update(cx, |this, cx| {
                             this.drag_to(event.position.y, event.modifiers.shift, cx);
+                            this.drag_fade(event.position.y, event.modifiers.shift, cx);
+                            this.widen_column(event.position.x, cx);
                             this.drag_master(event.position.y, event.modifiers.shift, cx);
                             this.turn_dial(event.position, event.modifiers.shift, cx);
                             this.pull_pad(event.position, event.modifiers.shift, cx);

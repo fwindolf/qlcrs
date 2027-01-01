@@ -1,5 +1,6 @@
 //! Using the virtual console with the mouse and the keyboard.
 
+mod cues;
 mod dials;
 pub mod editing;
 pub mod pads;
@@ -45,6 +46,7 @@ pub fn tests() -> Vec<Test> {
         slider_wheel,
         label_text,
     ];
+    all.extend(cues::tests());
     all.extend(dials::tests());
     all.extend(pads::tests());
     all.extend(editing::tests());

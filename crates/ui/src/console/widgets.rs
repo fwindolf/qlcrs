@@ -218,7 +218,7 @@ impl Console {
                     .into_any_element()
             }
             WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
-            WidgetKind::CueList(_) => self.not_yet(id, widget, QlcIcon::CueList, around, cx),
+            WidgetKind::CueList(list) => self.draw_cues(id, widget, list, around, cx),
             WidgetKind::XyPad(pad) => self.draw_pad(id, widget, pad, around, cx),
             WidgetKind::AudioTriggers(_) => {
                 self.not_yet(id, widget, QlcIcon::AudioInput, around, cx)
@@ -674,13 +674,37 @@ impl Console {
         own: &Around,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let colours = colours(cx);
-        let [track, fill, edge] = own.track(cx);
-        let up = if slider.inverted { 1.0 - part } else { part };
         let fill = match slider.drives {
-            SliderDrives::Submaster { .. } if !own.is_coloured => colours.ok_ink,
-            _ => fill,
+            SliderDrives::Submaster { .. } if !own.is_coloured => Some(colours(cx).ok_ink),
+            _ => None,
         };
+        self.draw_track(id, part, slider.inverted, fill, own, cx)
+    }
+
+    /// A fader that goes up.
+    pub(super) fn fader_track(
+        &self,
+        id: WidgetId,
+        part: f32,
+        own: &Around,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        self.draw_track(id, part, false, None, own, cx)
+    }
+
+    fn draw_track(
+        &self,
+        id: WidgetId,
+        part: f32,
+        inverted: bool,
+        fill: Option<Rgba>,
+        own: &Around,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let colours = colours(cx);
+        let [track, usual, edge] = own.track(cx);
+        let fill = fill.unwrap_or(usual);
+        let up = if inverted { 1.0 - part } else { part };
         let line =
             || div().absolute().left(relative(0.5)).ml(unit(-2.0)).w(unit(4.0)).rounded_full();
         let lengths = self.lengths.clone();
@@ -720,7 +744,7 @@ impl Console {
                         .absolute()
                         .size_full(),
                     )
-                    .child(if slider.inverted { filled.top_0() } else { filled.bottom_0() })
+                    .child(if inverted { filled.top_0() } else { filled.bottom_0() })
                     .child(handle),
             )
     }

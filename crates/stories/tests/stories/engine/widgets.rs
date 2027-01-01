@@ -52,6 +52,7 @@ pub fn tests() -> Vec<Test> {
         dial_by_controller,
         cue_play_stop,
         cue_pause,
+        cue_progress,
         cue_button_layout,
         cue_next_previous,
         cue_next_when_stopped,
@@ -679,6 +680,43 @@ fn cue_pause() {
     stage.operate(Cue(A, CueAction::Play));
     let dimmer = stage.play(0, 10);
     assert!(dimmer.starts_with(&[10]) && dimmer.ends_with(&[20]), "{dimmer:?}");
+}
+
+fn cue_progress() {
+    let mut stage = cues(|_| {});
+    let progress = |stage: &mut Stage| {
+        stage.engine.events();
+        stage.engine.snapshot().cues.get(&IT).copied()
+    };
+    let mut steps = chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false);
+    if let FunctionKind::Chaser(chaser) = &mut steps.kind {
+        chaser.timing.fade_in = SpeedSource::Common;
+    }
+    stage.put(timed(300, 0, 1000, steps));
+    assert_eq!(progress(&mut stage), None);
+    stage.operate(Cue(A, CueAction::Play));
+    stage.play(0, 22);
+    let at = |elapsed| Some(CueProgress { elapsed, fade_in: Some(300), duration: 1000 });
+    assert_eq!(progress(&mut stage), at(400));
+    stage.operate(Cue(A, CueAction::Play));
+    stage.play(0, 2);
+    let paused = progress(&mut stage);
+    stage.play(0, 20);
+    assert_eq!(progress(&mut stage), paused);
+    stage.operate(Cue(A, CueAction::Stop));
+    stage.play(0, 2);
+    assert_eq!(progress(&mut stage), None);
+    // In beats it counts thousandths of a beat. Two beats a second, and a tick takes 20 ms.
+    let beats = Beats { source: BeatSource::Internal, bpm: Bpm::whole(120).unwrap() };
+    stage.edit(vec![Command::SetBeats(beats)]);
+    let steps = chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false);
+    stage.put(Function { tempo: Tempo::Beats, ..timed(0, 0, 8000, steps) });
+    stage.operate(Cue(A, CueAction::Play));
+    stage.play(0, 50);
+    let before = progress(&mut stage).unwrap();
+    stage.play(0, 50);
+    let after = progress(&mut stage).unwrap();
+    assert_eq!((after.elapsed - before.elapsed, after.duration), (2000, 8000));
 }
 
 fn cue_button_layout() {

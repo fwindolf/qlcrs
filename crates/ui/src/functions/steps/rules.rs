@@ -44,6 +44,15 @@ pub enum Part {
 
 impl Steps {
     pub fn of(function: &Function) -> Option<Self> {
+        Self::read(function, true)
+    }
+
+    /// Without the values of sequences, for who only shows the list.
+    pub fn outline(function: &Function) -> Option<Self> {
+        Self::read(function, false)
+    }
+
+    fn read(function: &Function, with_values: bool) -> Option<Self> {
         let (list, timing) = match &function.kind {
             FunctionKind::Chaser(chaser) => {
                 let step = |step: &ChaserStep| Step {
@@ -55,7 +64,10 @@ impl Steps {
             }
             FunctionKind::Sequence(sequence) => {
                 let step = |step: &SequenceStep| Step {
-                    plays: Plays::Values(step.values.clone()),
+                    plays: Plays::Values(match with_values {
+                        true => step.values.clone(),
+                        false => Values::default(),
+                    }),
                     speed: step.speed,
                     note: step.note.clone(),
                 };

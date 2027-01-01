@@ -9,6 +9,7 @@ use gpui_kit::*;
 use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, WidgetState};
 
 use super::Console;
+use super::cue::CueViews;
 use super::edits::{self, Copied, GRID, New, Place};
 use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
@@ -569,6 +570,7 @@ impl Console {
     /// Closes the questions about a project that is not open any more.
     pub(super) fn forget_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = Editing::default();
+        self.cues = CueViews::default();
         if std::mem::take(&mut self.has_asked) {
             window.defer(cx, |window, cx| window.close_all_dialogs(cx));
         }
