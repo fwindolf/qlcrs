@@ -17,6 +17,35 @@ those of QLC+ 4.14.3, which are included. Shows from QLC+ 5 can need fixtures an
 QLCrs finds your own fixtures, curves and profiles in your QLC+ folder. It never writes anything there.
 
 
+NEW SINCE THE FIRST TEST VERSION (a3a8839)
+
+- Ctrl on a fader, with the arrow keys and on a tick changes all fixtures of exactly the same type in the scene. Shift
+  while pulling is fine.
+- Shift and Ctrl select several rows in the lists. A click that moves a little no longer drags anything.
+- The classic look is much closer to QLC+ 4: bars, symbols, function tree, console, Simple Desk.
+- "Remap fixtures" shows what is copied and changed, and what loses values.
+- Shows: a row for texts above the tracks, low tracks, snapping to other items.
+- EFX: Ctrl and a click into the field shows the position with light.
+- Folders, filters and pad colours stay as they were chosen last, also after a restart.
+- MIDI controllers are recognised by their whole USB port, and devices that hung when unplugged work again.
+- After a crash the show comes back more exactly.
+
+
+PLEASE TRY WITH THE REAL DEVICES
+
+So far this was only tried with simulated ones. Best without an audience, and with a copy of the show:
+
+1. Connect all MIDI controllers, each to its fixed USB port. Restart the computer: is each controller still in its
+   place, and are the colours of the pads right?
+2. Unplug a controller while the show runs, and plug it into the same port again. Does it go on without a restart,
+   with its colours?
+3. Switch a light on, close the window with "Keep playing" and open QLCrs again. Does the light stay on?
+4. The same with a crash: end all programs that begin with "qlcrs" in the Task Manager, and start QLCrs with the same
+   show within 30 minutes. Does the light come back? WLEDs return to their own colour after a short time without a
+   signal.
+5. Save the show and open it in QLC+. Is everything there?
+
+
 YOUR SHOWS
 
 QLCrs opens and saves .qxw files. Before it replaces a file from QLC+ for the first time, it keeps that one beside it

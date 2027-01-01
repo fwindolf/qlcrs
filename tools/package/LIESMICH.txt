@@ -17,6 +17,34 @@ die mitgelieferten von QLC+ 4.14.3. Shows aus QLC+ 5 können Geräte und Muster 
 Kurven und Profile findet QLCrs in deinem QLC+-Ordner. Dort schreibt es nie etwas hinein.
 
 
+NEU SEIT DER ERSTEN TESTVERSION (a3a8839)
+
+- Strg am Fader, an den Pfeiltasten und am Haken ändert alle genau gleichen Geräte der Szene. Shift beim Ziehen geht
+  fein.
+- Shift und Strg wählen mehrere Zeilen in den Listen. Ein Klick mit etwas Bewegung verschiebt nichts mehr.
+- Das klassische Aussehen ist viel näher an QLC+ 4: Leisten, Symbole, Funktionsbaum, Konsole, Simple Desk.
+- "Geräte neu zuweisen" zeigt, was kopiert und geändert wird und was Werte verliert.
+- Shows: eine Zeile für Texte über den Spuren, niedrige Spuren, Einrasten an anderen Elementen.
+- EFX: Strg und Klick ins Feld zeigt die Position mit Licht.
+- Ordner, Filter und Pad-Farben bleiben auch nach einem Neustart, wie zuletzt gewählt.
+- MIDI-Pulte werden am ganzen USB-Anschluss erkannt, und Geräte, die beim Abziehen hängen blieben, gehen wieder.
+- Nach einem Absturz kommt die Show genauer zurück.
+
+
+BITTE AN DER ECHTEN ANLAGE PROBIEREN
+
+Das ging bisher nur mit nachgestellten Geräten. Am besten ohne Publikum, mit einer Kopie der Show:
+
+1. Alle MIDI-Pulte anstecken, jedes an seinem festen USB-Anschluss. Den Rechner neu starten: Ist jedes Pult noch am
+   richtigen Platz, und stimmen die Pad-Farben?
+2. Ein Pult im Betrieb abziehen und am selben Anschluss wieder einstecken. Geht es ohne Neustart weiter, mit Farben?
+3. Ein Licht einschalten, das Fenster mit "Weiterspielen" schließen und QLCrs wieder öffnen. Bleibt das Licht an?
+4. Dasselbe mit einem Absturz: im Task-Manager alle Programme beenden, die mit "qlcrs" beginnen, und innerhalb von 30
+   Minuten QLCrs mit derselben Show starten. Kommt das Licht wieder? WLEDs gehen ohne Signal nach kurzer Zeit auf ihre
+   eigene Farbe zurück.
+5. Die Show speichern und in QLC+ öffnen. Ist alles da?
+
+
 DEINE SHOWS
 
 QLCrs öffnet und speichert .qxw-Dateien. Bevor es eine Datei aus QLC+ zum ersten Mal überschreibt, legt es sie als
