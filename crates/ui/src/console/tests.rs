@@ -12,9 +12,9 @@ use gpui_kit::{
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
-    Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind, GrandMaster, Level, LiveAction,
-    Page, Pages, Scene, Show, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId,
-    WidgetKind, WidgetState,
+    Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind, GrandMaster, Level, Likeness,
+    LiveAction, Page, Pages, Scene, Show, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
+    WidgetId, WidgetKind, WidgetState,
 };
 
 use qlcrs_api::{Client, Event, FromEngine, Proposal, Request, Right};
@@ -23,7 +23,9 @@ use super::edits::{self, New, Place};
 use super::tools::{Do, Edit};
 use crate::arguments;
 use crate::session::Session;
+use crate::settings::Skin;
 use crate::testing::{Screen, key, open, open_as, project, send};
+use crate::theme::change_skin;
 
 /// A slider of the test project, for the scene below.
 const FADER: WidgetId = WidgetId(8);
@@ -979,6 +981,26 @@ fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
         .unwrap();
         screen.settle(cx);
     };
+    // Classic is like QLC+ 4, which has none of this.
+    cx.update(|cx| change_skin(Skin::Classic, cx));
+    act(Do::SwapLamps, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("console-before").is_none());
+    })
+    .unwrap();
+    for (skin, selected) in [(Skin::Classic, 1), (Skin::Modern, 2)] {
+        cx.update(|cx| change_skin(skin, cx));
+        act(Do::SelectLike(Likeness::Lamps), cx);
+        act(Do::Delete, cx);
+        let left = screen.session.read_with(cx, |session, _| {
+            (900..912).filter(|id| session.now().show.console.contains_key(&WidgetId(*id))).count()
+        });
+        assert_eq!(left, 4 - selected, "{skin:?}");
+        screen.press(&["main-z"], cx);
+        assert_eq!(captions(cx), before);
+        screen.click(on(WidgetId(900)), cx);
+    }
     act(Do::SwapLamps, cx);
     // Both pictures are there, and nothing has changed yet.
     cx.update_window(screen.window, |_, window, cx| {

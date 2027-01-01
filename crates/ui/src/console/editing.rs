@@ -1,12 +1,14 @@
 //! Building the console in design mode with the mouse and commands, in the steps of QLC+ 4.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, WidgetState};
+use qlcrs_core::{
+    Area, Command, Frame, Likeness, Meanings, Show, Widget, WidgetId, WidgetKind, WidgetState,
+};
 use qlcrs_language::{count, tr};
 
 use super::Console;
@@ -516,6 +518,27 @@ impl Console {
         let frame = last.map_or(self.page, |widget| widget.parent);
         let ids = self.layers.inside(frame).iter().copied();
         self.editing.selected = ids.filter(|id| self.seen_at(*id, cx).is_some()).collect();
+    }
+
+    /// What is like the widget that was selected last, as far as it is seen.
+    pub(super) fn alike(&self, cx: &App) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        let show = &self.session.read(cx).now().show;
+        let Some(&last) = self.editing.selected.last() else { return Vec::new() };
+        let all = Meanings::of(show).like(show, last).into_iter();
+        let seen = all.map(|(likeness, mut ids)| {
+            ids.retain(|id| self.seen_at(*id, cx).is_some());
+            (likeness, ids)
+        });
+        seen.filter(|(_, ids)| ids.len() > 1).collect()
+    }
+
+    /// The one that was selected last stays the last one.
+    pub(super) fn select_like(&mut self, likeness: Likeness, cx: &App) {
+        let Some(&last) = self.editing.selected.last() else { return };
+        if let Some((_, ids)) = self.alike(cx).into_iter().find(|(known, _)| *known == likeness) {
+            let others = ids.into_iter().filter(|id| *id != last);
+            self.editing.selected = others.chain([last]).collect();
+        }
     }
 
     /// Nobody expects a command to change what is not seen.

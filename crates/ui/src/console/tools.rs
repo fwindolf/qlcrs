@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
-use qlcrs_core::{Border, Button, Style, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Border, Button, Likeness, Style, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
@@ -15,7 +15,7 @@ use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Status;
 use crate::shared::parts::{divider, tool, toolbar};
-use crate::theme::sizes;
+use crate::theme::{offers_batches, sizes};
 
 /// Where the shortcuts work: in the whole window, while it shows the console in design mode.
 pub const CONTEXT: &str = "ConsoleEditor";
@@ -55,6 +55,8 @@ pub enum Do {
     /// Lets the two halves of what is selected change places.
     SwapPlaces,
     SelectAll,
+    /// What is like the widget that was selected last.
+    SelectLike(Likeness),
     Cancel,
 }
 
@@ -205,8 +207,9 @@ impl Console {
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
-                Do::SwapLamps => self.can_swap_lamps(cx),
-                Do::SwapPlaces => self.can_swap_places(cx),
+                Do::SelectLike(_) => offers_batches(cx) && any,
+                Do::SwapLamps => offers_batches(cx) && self.can_swap_lamps(cx),
+                Do::SwapPlaces => offers_batches(cx) && self.can_swap_places(cx),
                 Do::NoBackground => {
                     self.has_look(cx, |style| style.background.is_some() || style.picture.is_some())
                 }
@@ -320,6 +323,7 @@ impl Console {
             Do::NoIcon => self.set_icon(&self.editing.selected.clone(), None, cx),
             Do::Move(x, y) => self.nudge((x, y), cx),
             Do::SelectAll => self.select_all(cx),
+            Do::SelectLike(likeness) => self.select_like(likeness, cx),
             Do::Cancel => return self.cancel(cx),
         }
         cx.notify();
@@ -444,6 +448,25 @@ impl Console {
                 true => with(entry, cx)(menu, window, cx),
                 false => menu,
             });
+        let alike = match offers_batches(cx) {
+            true => this.read(cx).alike(cx),
+            false => Vec::new(),
+        };
+        let menu = if alike.is_empty() {
+            menu
+        } else {
+            menu.submenu(tr!("Select"), window, cx, move |menu, _, _| {
+                alike.iter().fold(menu, |menu, (likeness, ids)| {
+                    let count = ids.len();
+                    let name = match likeness {
+                        Likeness::Lamps => tr!("Same fixtures ({count})", count),
+                        Likeness::LampType => tr!("Same type of fixture ({count})", count),
+                        Likeness::Colour => tr!("Same colour ({count})", count),
+                    };
+                    menu.menu(name, Box::new(Edit(Do::SelectLike(*likeness))))
+                })
+            })
+        };
         let menu = menu.separator();
         let below = [
             (tr!("Background"), BACKGROUND),

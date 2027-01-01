@@ -190,6 +190,11 @@ fn values(skin: Skin) -> &'static Values {
     }
 }
 
+/// Whether the menus have what changes many things at once. Classic stays like QLC+ 4 without it.
+pub fn offers_batches(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
+}
+
 pub fn skin(cx: &App) -> Skin {
     settings(cx).skin
 }
