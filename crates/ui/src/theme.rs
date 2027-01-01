@@ -97,6 +97,8 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     console_key_on = "console-key-on",
     console_key_held = "console-key-held",
     on_console_key = "on-console-key",
+    pair_one = "pair-one",
+    pair_other = "pair-other",
 });
 
 // The sizes grow with the text when the interface is enlarged.
@@ -425,6 +427,8 @@ mod tests {
             ("console-on", &["console-outline"], 3.0),
             ("console-elsewhere", &["console-outline"], 3.0),
             ("console-override", &["console-outline", "ground"], 3.0),
+            ("pair-one", &["console-outline"], 3.0),
+            ("pair-other", &["console-outline"], 3.0),
         ];
         let themes = [Skin::Classic, Skin::Modern].map(|skin| {
             let tokens = &values(skin).tokens;

@@ -624,3 +624,25 @@ fn a_frame_without_a_caption_is_named_by_its_size(cx: &mut TestAppContext) {
     show.console.get_mut(&frame).unwrap().caption = "Left".into();
     assert!(!name_of_scope(&show, &Scope::Frame(frame)).contains("with"));
 }
+
+#[gpui_kit::test]
+fn the_console_is_shown_before_and_after_a_task(cx: &mut TestAppContext) {
+    const BUTTON: WidgetId = WidgetId(4);
+    let (screen, mut agent) = with_agent("agent-console", cx);
+    let mut button = agent.mirror.now.show.console[&BUTTON].clone();
+    button.caption = "Cosy".into();
+    let task = agent.start(vec![Command::PutWidget(BUTTON, button)]);
+    screen.wait(cx, |session| !session.now().agents.waiting.is_empty());
+    let changes = review(&screen, cx);
+    assert!(!is_there(&screen, "console-after", cx));
+    changes.click(ElementId::Name(format!("console-waiting-{task}").into()), cx);
+    for picture in ["console-before", "console-after"] {
+        assert!(is_there(&screen, picture, cx), "{picture}");
+    }
+    // Made ones, too.
+    screen.click("take", cx);
+    changes.click("accept", cx);
+    screen.wait(cx, |session| session.now().agents.waiting.is_empty());
+    changes.click(ElementId::Name(format!("console-made-{task}").into()), cx);
+    assert!(is_there(&screen, "console-after", cx));
+}

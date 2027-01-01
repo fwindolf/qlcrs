@@ -50,6 +50,8 @@ pub enum Do {
     /// Keeps agents from changing the selected frames, or no longer.
     Lock,
     Unlock,
+    /// Lets the lamps of the selected widget change places with others on the whole console.
+    SwapLamps,
     SelectAll,
     Cancel,
 }
@@ -201,6 +203,7 @@ impl Console {
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
+                Do::SwapLamps => self.can_swap_lamps(cx),
                 Do::NoBackground => {
                     self.has_look(cx, |style| style.background.is_some() || style.picture.is_some())
                 }
@@ -273,6 +276,7 @@ impl Console {
             Do::Paste => self.paste(cx),
             Do::Delete => self.delete_selected(cx),
             Do::Lock | Do::Unlock => switch_lock(&self.session, &self.selected_frames(cx), cx),
+            Do::SwapLamps => self.swap_lamps(window, cx),
             Do::Rename => self.rename(window, cx),
             Do::Properties => {
                 if let Some(&id) = self.editing.selected.last() {
@@ -395,6 +399,7 @@ impl Console {
         ];
         const OWN: &[(&str, Do)] =
             &[(text!("Widget properties"), Do::Properties), (text!("Rename widget"), Do::Rename)];
+        const SWAP: &[(&str, Do)] = &[(text!("Swap fixtures…"), Do::SwapLamps)];
         const BACKGROUND: &[(&str, Do)] = &[
             (text!("Background colour"), Do::Background),
             (text!("Background image"), Do::Picture),
@@ -426,6 +431,10 @@ impl Console {
             _ if frames.is_empty() => menu,
             true => with(UNLOCK, cx)(menu, window, cx),
             false => with(LOCK, cx)(menu, window, cx),
+        };
+        let menu = match this.read(cx).can(Do::SwapLamps, cx) {
+            true => with(SWAP, cx)(menu, window, cx),
+            false => menu,
         };
         let menu = menu.separator();
         let below = [

@@ -129,14 +129,14 @@ fn legible(chosen: Option<Rgba>, background: Rgba) -> Option<Rgba> {
     chosen.filter(|chosen| contrast(*chosen, background) >= READABLE)
 }
 
-fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
+pub(super) fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
     // Close lines, because the names have to fit where they fit in QLC+.
     let element = element.line_height(relative(LINE_HEIGHT));
     let Some(font) = font.and_then(QtFont::read) else { return element.text_xs() };
     in_font(element, &font, unit(font.size))
 }
 
-fn place(area: Area, (width, height): (u32, u32)) -> Div {
+pub(super) fn place(area: Area, (width, height): (u32, u32)) -> Div {
     div()
         .absolute()
         .left(unit(area.x as f32))
@@ -951,7 +951,7 @@ pub(super) fn line_height(own: &Around) -> u32 {
 }
 
 /// The caption with as many lines as fit into the widget next to something else.
-fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
+pub(super) fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     let size = own.font.as_deref().and_then(QtFont::read).map_or(SMALL_TEXT, |font| font.size);
     let room = widget.area.height as f32 - other;
     let lines = (room / (size * LINE_HEIGHT)).floor().max(1.0);

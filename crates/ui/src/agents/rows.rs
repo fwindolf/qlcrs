@@ -1,6 +1,7 @@
 //! What the window with the changes of agents lists.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use qlcrs_api::{AgentMode, ChangeRef, Snapshot, WaitReason};
@@ -37,6 +38,8 @@ pub struct TaskRow {
     pub made: usize,
     /// How much of each kind, such as `2 new, 1 deleted`.
     pub sum: SharedString,
+    /// Whether something of it is on the console.
+    pub is_on_console: bool,
 }
 
 pub struct ItemRow {
@@ -126,7 +129,8 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
     let title = |number: u64, waiting, made, items: &[ItemRow]| {
         let name = now.agents.tasks.get(&number).map(|info| info.name.clone());
         let (name, sum) = (name.unwrap_or_default().into(), sum_of(items).into());
-        Row::Task(TaskRow { number, name, waiting, made, sum })
+        let is_on_console = items.iter().any(|item| matches!(item.part, Part::Widget(_)));
+        Row::Task(TaskRow { number, name, waiting, made, sum, is_on_console })
     };
     let tasks: BTreeSet<u64> = now.agents.waiting.iter().map(|change| change.task).collect();
     if !tasks.is_empty() {
@@ -184,6 +188,30 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
         rows.extend(made);
     }
     rows
+}
+
+/// The show before and after what waits of a task, or what is made of it.
+pub fn shows_of(now: &Snapshot, ledger: &Ledger, task: u64, waits: bool) -> [Arc<Show>; 2] {
+    let mut other = now.show.clone();
+    if waits {
+        for change in now.agents.waiting.iter().filter(|change| change.task == task) {
+            // The engine has checked it. If it became wrong since, a new state is on its way.
+            _ = Arc::make_mut(&mut other).apply(&change.commands);
+        }
+        return [now.show.clone(), other];
+    }
+    let parts = now.agents.tasks.get(&task).into_iter().flat_map(|info| &info.parts);
+    for part in parts {
+        let Part::Widget(id) = part else { continue };
+        let console = &mut Arc::make_mut(&mut other).console;
+        match ledger.before(task, part) {
+            Some(Some(Item::Widget(widget))) => _ = console.insert(*id, (**widget).clone()),
+            Some(None) => _ = console.remove(id),
+            // The window was opened later.
+            _ => {}
+        }
+    }
+    [other, now.show.clone()]
 }
 
 /// What was chosen, by change, as the engine wants it.

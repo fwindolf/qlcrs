@@ -22,7 +22,8 @@ use qlcrs_language::tr;
 use super::compare::{Side, looks_of};
 use super::ledger::Mark;
 use super::rows::{
-    ItemRow, Key, Row, TaskRow, Ticks, by_change, names_of_parts, names_of_scopes, rows, to_release,
+    ItemRow, Key, Row, TaskRow, Ticks, by_change, names_of_parts, names_of_scopes, rows, shows_of,
+    to_release,
 };
 use super::{mark_sign, words_of};
 use crate::app::{Redo, Undo};
@@ -48,13 +49,23 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// Opens a function or a widget in the main window.
-pub type ShowPart = Rc<dyn Fn(Part, &mut App)>;
+type Open<T> = Rc<dyn Fn(T, &mut App)>;
+
+/// The console before and after the task with this name.
+pub type Consoles = (SharedString, [Arc<Show>; 2]);
+
+/// What the main window does for this one.
+#[derive(Clone)]
+pub struct Opens {
+    /// Goes to a function or a widget.
+    pub part: Open<Part>,
+    pub consoles: Open<Consoles>,
+}
 
 pub struct Changes {
     session: Entity<Session>,
     go_back: GoBack,
-    show_part: ShowPart,
+    opens: Opens,
     /// What the rows were made from.
     show: Option<Arc<Show>>,
     agents: AgentState,
@@ -72,7 +83,7 @@ pub struct Changes {
 pub fn open(
     session: Entity<Session>,
     go_back: GoBack,
-    show_part: ShowPart,
+    opens: Opens,
     cx: &mut App,
 ) -> Task<Result<AnyWindowHandle>> {
     let options = WindowOptions {
@@ -86,7 +97,7 @@ pub fn open(
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.observe_window_appearance(|_, cx| crate::theme::apply(cx)).detach();
-        cx.new(|cx| Changes::new(session, go_back, show_part, window, cx))
+        cx.new(|cx| Changes::new(session, go_back, opens, window, cx))
     });
     cx.spawn(async move |_| Ok(opened.await?.0))
 }
@@ -95,7 +106,7 @@ impl Changes {
     fn new(
         session: Entity<Session>,
         go_back: GoBack,
-        show_part: ShowPart,
+        opens: Opens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -108,7 +119,7 @@ impl Changes {
         let mut this = Self {
             session,
             go_back,
-            show_part,
+            opens,
             show: None,
             agents: AgentState::default(),
             looks: BTreeMap::new(),
@@ -289,11 +300,37 @@ impl Changes {
                     this.ask(vec![Request::UndoTask(number)], cx);
                 }))
         });
+        let (waits, name) = (task.waiting.is_some(), task.name.clone());
+        let on_console = task.is_on_console.then(|| {
+            let kind = if waits { "waiting" } else { "made" };
+            let button = Button::new(SharedString::from(format!("console-{kind}-{number}")));
+            button
+                .small()
+                .child(QlcIcon::Console.image())
+                .accessibility_label(tr!("Show the console before and after"))
+                .tooltip(tr!("Show the console before and after"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let session = this.session.read(cx);
+                    let shows = shows_of(session.now(), &session.agents, number, waits);
+                    let (show, name) = (this.opens.consoles.clone(), name.clone());
+                    // The main window may ask this one for something.
+                    cx.defer(move |cx| show((name, shows), cx));
+                }))
+        });
         line.id(id)
             .test_support()
             .bg(colours(cx).ground)
             .children(tick)
-            .child(div().min_w_0().truncate().font_semibold().child(task.name.clone()))
+            .child(
+                // Not on the row, which would hide the tooltips of its buttons.
+                div()
+                    .id("task-name")
+                    .min_w_0()
+                    .truncate()
+                    .font_semibold()
+                    .child(task.name.clone())
+                    .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -302,8 +339,8 @@ impl Changes {
                     .text_color(colours(cx).ink_muted)
                     .child(task.sum.clone()),
             )
+            .children(on_console)
             .children(undo)
-            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
     }
 
     fn item(
@@ -350,7 +387,7 @@ impl Changes {
                 .tooltip(name)
                 .accessibility_label(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let show = this.show_part.clone();
+                    let show = this.opens.part.clone();
                     // The main window may ask this one for something.
                     let part = part.clone();
                     cx.defer(move |cx| show(part, cx));

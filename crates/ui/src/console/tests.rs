@@ -12,13 +12,15 @@ use gpui_kit::{
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
-    FixtureId, Frame, FunctionId, GrandMaster, Level, LiveAction, Page, Pages, Show, Slider,
-    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+    Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind, GrandMaster, Level, LiveAction,
+    Page, Pages, Scene, Show, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId,
+    WidgetKind, WidgetState,
 };
 
 use qlcrs_api::{Client, Event, FromEngine, Proposal, Request, Right};
 
 use super::edits::{self, New, Place};
+use super::tools::{Do, Edit};
 use crate::arguments;
 use crate::session::Session;
 use crate::testing::{Screen, key, open, open_as, project, send};
@@ -931,4 +933,63 @@ fn what_is_typed_beside_the_console_comes_before_a_command(cx: &mut TestAppConte
     write("Show", cx);
     screen.click("mode", cx);
     screen.wait(cx, |session| session.now().live.operating && caption(session) == "Show");
+}
+
+#[gpui_kit::test]
+fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
+    let (one, other) = (FixtureId(900), FixtureId(901));
+    let screen = design("swap", vec![], cx);
+    let (lamp, scene) = screen.session.read_with(cx, |session, _| {
+        let show = &session.now().show;
+        (show.fixtures[&FixtureId(0)].clone(), show.functions[&WARM].clone())
+    });
+    let mut commands = Vec::new();
+    for (at, id, name) in [(0, one, "Outer"), (1, other, "Inner")] {
+        let fixture = Fixture { name: name.into(), universe: 20 + at, address: 0, ..lamp.clone() };
+        commands.push(Command::PutFixture(id, fixture));
+        for row in 0..2 {
+            let number = 900 + 10 * u32::from(at) + row;
+            let values = [(id, [(0, 255)].into())].into();
+            let kind = FunctionKind::Scene(Scene { values, ..Scene::default() });
+            commands.push(Command::PutFunction(
+                FunctionId(number),
+                Function { name: format!("{name} {row}"), kind, ..scene.clone() },
+            ));
+            let place = (20 + 200 * i32::from(at), 20 + 120 * row as i32);
+            let button = button(FunctionId(number), "F9");
+            let widget = Widget { caption: format!("{name} {row}"), ..widget(place, 0, button) };
+            commands.push(Command::PutWidget(WidgetId(number), widget));
+        }
+    }
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    let captions = |cx: &mut TestAppContext| {
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            let console = &session.now().show.console;
+            [900, 901, 910, 911].map(|id| console[&WidgetId(id)].caption.clone())
+        })
+    };
+    let before = captions(cx);
+    screen.click(on(WidgetId(900)), cx);
+    let swap = |cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.dispatch_action(Box::new(Edit(Do::SwapLamps)), cx);
+        })
+        .unwrap();
+        screen.settle(cx);
+    };
+    swap(cx);
+    // Both pictures are there, and nothing has changed yet.
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("console-before").is_some());
+        assert!(window.try_find("console-after").is_some());
+    })
+    .unwrap();
+    assert_eq!(captions(cx), before);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Inner 0", "Inner 1", "Outer 0", "Outer 1"]);
+    screen.press(&["main-z"], cx);
+    assert_eq!(captions(cx), before);
 }

@@ -2,17 +2,20 @@
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::TaskInfo;
-use qlcrs_core::Part;
+use qlcrs_core::{Part, Show};
 use qlcrs_language::{count, tr};
 
+use super::detached::Place;
 use super::{App, Page};
 use crate::agents::{self, ask_about_agents, name_of_mode, waiting_count};
+use crate::console::compare_consoles;
 use crate::theme::{colours, sizes};
 
 /// Where the bar stands.
@@ -112,14 +115,19 @@ impl App {
             return;
         }
         self.opens_changes = true;
-        let (app, other) = (cx.weak_entity(), cx.weak_entity());
+        let (app, other, third) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let go_back = Rc::new(move |request, cx: &mut gpui_kit::App| {
             _ = app.update(cx, |this, cx| this.go_back(request, cx));
         });
-        let show = Rc::new(move |part, cx: &mut gpui_kit::App| {
-            _ = other.update(cx, |this, cx| this.show_part(part, cx));
-        });
-        let opening = agents::open(self.session.clone(), go_back, show, cx);
+        let opens = agents::Opens {
+            part: Rc::new(move |part, cx| {
+                _ = other.update(cx, |this, cx| this.show_part(part, cx));
+            }),
+            consoles: Rc::new(move |(task, shows), cx| {
+                _ = third.update(cx, |this, cx| this.compare_consoles(task, shows, cx));
+            }),
+        };
+        let opening = agents::open(self.session.clone(), go_back, opens, cx);
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
             let window = opened.as_ref().ok().copied();
@@ -147,6 +155,25 @@ impl App {
         }
     }
 
+    /// The window that has this page. Nothing while it opens.
+    fn place_of(&self, wanted: Page) -> Option<Place> {
+        let detached = self.detached.iter().find(|(page, _)| *page == wanted);
+        detached.map_or(Some(self.own.clone()), |(_, place)| place.clone())
+    }
+
+    fn compare_consoles(
+        &mut self,
+        task: SharedString,
+        shows: [Arc<Show>; 2],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = self.place_of(Page::Console) else { return };
+        place.then(cx, move |_, window, cx| {
+            compare_consoles(task, shows, window, cx);
+            window.activate_window();
+        });
+    }
+
     /// In the window that has it.
     pub(super) fn show_part(&mut self, part: Part, cx: &mut Context<Self>) {
         let wanted = match part {
@@ -155,13 +182,7 @@ impl App {
             Part::Fixture(_) => Page::Fixtures,
             _ => return,
         };
-        let detached = self.detached.iter().find(|(page, _)| *page == wanted);
-        let place = match detached {
-            Some((_, Some(place))) => place.clone(),
-            // It opens right now.
-            Some((_, None)) => return,
-            None => self.own.clone(),
-        };
+        let Some(place) = self.place_of(wanted) else { return };
         place.then(cx, move |app, window, cx| {
             app.show_page(wanted, window, cx);
             match part {

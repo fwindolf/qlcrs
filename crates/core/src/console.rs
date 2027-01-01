@@ -1045,7 +1045,7 @@ impl Widget {
         }
     }
 
-    pub(crate) fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
+    pub fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
         let level = match &self.kind {
             WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
                 &level.channels[..]

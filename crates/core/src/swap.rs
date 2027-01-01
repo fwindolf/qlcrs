@@ -87,8 +87,8 @@ impl Swap {
         swap
     }
 
-    /// The sets of lamps that could change places with this one: those where at least half of its widgets have a
-    /// partner, the best first.
+    /// The sets of lamps that could change places with this one, the best first: those that give a partner to at least
+    /// half of its widgets, and to nearly as many as the best one does. The others would only tear its places apart.
     pub fn partners(
         show: &Show,
         meanings: &Meanings,
@@ -104,6 +104,8 @@ impl Swap {
             .map(|(other, swap)| (swap.count(meanings), other, swap))
             .filter(|(count, ..)| *count > 0 && count * 2 >= ours)
             .collect();
+        let best = partners.iter().map(|(count, ..)| *count).max().unwrap_or_default();
+        partners.retain(|(count, ..)| count * 4 >= best * 3);
         partners.sort_by_key(|(count, _, swap)| (std::cmp::Reverse(*count), swap.alone.len()));
         partners.into_iter().map(|(_, other, swap)| (other, swap)).collect()
     }
