@@ -1179,7 +1179,6 @@ impl Render for PadForm {
             this.has_tried = false;
             this.move_heads(cx);
         });
-        cx.notify();
         v_flex()
             .gap_3()
             .child(self.follow_pointer(cx))

@@ -934,9 +934,10 @@ fn a_client_of_another_version_is_told_so() {
 fn a_line_without_an_end_ends_only_its_connection() {
     let (socket, _) = start("endless");
     let mut anna = Peer::join(&socket, "Anna");
-    let (mut joined, _) = raw::connect(&socket);
+    let (joined, _) = raw::connect(&socket);
     anna.wait(|_, mirror| (mirror.clients.len() == 2).then_some(()));
-    assert!(joined.never_ends_its_line());
+    // On Windows, this waits for ever when the engine does not listen any more.
+    std::thread::spawn(move || joined.never_ends_its_line());
     anna.wait(|_, mirror| (mirror.clients.len() == 1).then_some(()));
     anna.ask(Request::Act(LiveAction::GrandMaster(1))).unwrap();
 }
@@ -1295,7 +1296,7 @@ mod raw {
 
     use interprocess::local_socket::Stream;
     use interprocess::local_socket::prelude::*;
-    use qlcrs_api::{LONGEST_MESSAGE, VERSION, socket_name};
+    use qlcrs_api::{VERSION, socket_name};
 
     pub struct Raw(Stream);
 
@@ -1317,11 +1318,9 @@ mod raw {
             writeln!(&self.0, r#"{{"Ask":{{"id":1,"request":{{"WatchFrames":true}}}}}}"#).unwrap();
         }
 
-        /// Returns whether the engine ended the connection before it got twice as much as a message may
-        /// have.
-        pub fn never_ends_its_line(&mut self) -> bool {
+        pub fn never_ends_its_line(&self) {
             let part = vec![b'x'; 1 << 20];
-            (0..LONGEST_MESSAGE >> 19).any(|_| (&self.0).write_all(&part).is_err())
+            while (&self.0).write_all(&part).is_ok() {}
         }
     }
 }

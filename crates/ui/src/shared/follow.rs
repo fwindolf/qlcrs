@@ -19,7 +19,10 @@ pub fn follow_mouse<V: 'static>(
         }
     });
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-        if phase.capture() && event.button == MouseButton::Left {
+        // With Ctrl, macOS reports the left button as the right one.
+        let is_left = event.button == MouseButton::Left
+            || event.button == MouseButton::Right && event.modifiers.control;
+        if phase.capture() && is_left {
             _ = view.update(cx, |view, cx| let_go(view, window, cx));
         }
     });

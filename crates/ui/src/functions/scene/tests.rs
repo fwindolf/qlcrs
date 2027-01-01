@@ -2,8 +2,8 @@
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-    TestAppContext, point, px,
+    AppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PlatformInput, TestAppContext, point, px,
 };
 use qlcrs_core::{
     ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, GroupInput,
@@ -37,11 +37,11 @@ fn a_value_that_is_only_looked_at_ticks_no_channel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_lets_go_of_a_fader(cx: &mut TestAppContext) {
+fn a_fader_is_let_go_by_escape_and_by_the_button_also_with_ctrl(cx: &mut TestAppContext) {
     let (screen, _) = open("drag-escape", cx);
     screen.click(("function", SCENE.0 as usize), cx);
     let before = screen.session.read_with(cx, |session, _| session.now().number);
-    let drag = |escape: bool, cx: &mut TestAppContext| {
+    let drag = |escape: bool, control: bool, cx: &mut TestAppContext| {
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
             let from = window.find("fader-0-1").bounds().center();
@@ -50,7 +50,10 @@ fn escape_lets_go_of_a_fader(cx: &mut TestAppContext) {
             let down = MouseDownEvent { button, position: from, ..Default::default() };
             let moved =
                 MouseMoveEvent { position: to, pressed_button: Some(button), ..Default::default() };
-            let up = MouseUpEvent { button, position: to, ..Default::default() };
+            // As macOS reports it with Ctrl.
+            let button = if control { MouseButton::Right } else { button };
+            let modifiers = Modifiers { control, ..Default::default() };
+            let up = MouseUpEvent { button, position: to, modifiers, ..Default::default() };
             window.dispatch_event(PlatformInput::MouseDown(down), cx);
             window.render_frame(cx);
             window.dispatch_event(PlatformInput::MouseMove(moved), cx);
@@ -63,12 +66,15 @@ fn escape_lets_go_of_a_fader(cx: &mut TestAppContext) {
         })
         .unwrap();
     };
-    drag(true, cx);
+    drag(true, false, cx);
     screen.settle(cx);
     assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), before);
     // The same without Escape is an edit.
-    drag(false, cx);
-    screen.wait(cx, |session| session.now().number > before);
+    for control in [false, true] {
+        let before = screen.session.read_with(cx, |session, _| session.now().number);
+        drag(false, control, cx);
+        screen.wait(cx, |session| session.now().number > before);
+    }
 }
 
 #[gpui_kit::test]

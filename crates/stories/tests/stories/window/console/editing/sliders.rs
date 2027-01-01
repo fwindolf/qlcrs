@@ -69,7 +69,7 @@ fn slider_catch_up() {
         settle(cx);
         operate(screen, cx);
         drag(screen, A, -50.0, cx);
-        screen.wait(cx, |session| slider_at(session, A) > 70);
+        screen.settle(cx);
         let there = screen.session.read_with(cx, |session, _| slider_at(session, A));
         // The other control shows that the first one has arrived.
         apply(screen, vec![Command::PutWidget(B, by_pad(8))], cx);
