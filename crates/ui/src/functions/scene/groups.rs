@@ -1,16 +1,22 @@
 //! The groups of channels that have a fader in a scene.
 
+use std::time::Duration;
+
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{ChannelsGroup, ChannelsGroupId, Show};
+use qlcrs_core::{ChannelsGroup, ChannelsGroupId, GroupInput, Show};
 
 use super::channels::{self, Channel};
 use super::{Fader, Groups, SceneEditor};
 use crate::icons::QlcIcon;
+use crate::session::ControlUsed;
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::parts::{divider, tool, toolbar};
 use crate::theme::{colours, sizes};
+
+/// How long the fader of a controller rests before its value is taken.
+pub const REST: Duration = Duration::from_millis(250);
 
 /// In rems. Names of groups are longer than those of channels.
 pub const COLUMN: f32 = 7.0;
@@ -28,6 +34,7 @@ impl SceneEditor {
     /// Lets the scene control the channels of these groups, or leaves them to other functions.
     /// Fixtures that are not in the scene yet are added, as in QLC+.
     fn tick_groups(&mut self, ids: &[ChannelsGroupId], on: bool, cx: &mut Context<Self>) {
+        self.end_control(cx);
         if !on {
             let show = self.show(cx).clone();
             ids.iter().for_each(|&id| self.remember(&channels_of(&show, id), cx));
@@ -107,6 +114,55 @@ impl SceneEditor {
                         .children(rows),
                 ),
         )
+    }
+
+    /// Moves the groups that this fader of a controller is for. Not during a show, as in QLC+.
+    pub(super) fn take_control(&mut self, used: &ControlUsed, cx: &mut Context<Self>) {
+        // The pointer holds on to what it moves.
+        if self.operating || !self.is_shown || self.drag.is_some() {
+            return;
+        }
+        let input = Some(GroupInput { universe: used.universe, channel: used.channel });
+        let groups = self.show(cx).channels_groups.iter();
+        let mut ids: Vec<_> =
+            groups.filter(|(_, group)| group.input == input).map(|(id, _)| *id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let with_fader = self.group_ids(cx);
+        ids.retain(|id| with_fader.contains(id));
+        if ids.is_empty() {
+            return;
+        }
+        self.controlled.retain(|(id, _)| !ids.contains(id));
+        self.controlled.extend(ids.into_iter().map(|id| (id, used.value)));
+        self.put_on_stage(cx);
+        // One edit for the whole way, and not one for each of its values.
+        self.resting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            // The editor may be closed by now.
+            _ = this.update(cx, |this, cx| this.end_control(cx));
+        }));
+        cx.notify();
+    }
+
+    /// Takes what a controller has moved, before anything else changes the scene.
+    pub(super) fn end_control(&mut self, cx: &mut Context<Self>) {
+        self.resting = None;
+        let moved: Vec<_> = std::mem::take(&mut self.controlled)
+            .into_iter()
+            .map(|(id, value)| (id, self.moved_by(Fader::Group(id), cx), value))
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        self.change_groups("Change values", cx, |_, values, groups| {
+            for (moved, channels, value) in moved {
+                channels::set(values, &channels, Some(value));
+                groups.iter_mut().filter(|(id, _)| *id == moved).for_each(|group| group.1 = value);
+            }
+        });
+        cx.notify();
     }
 
     /// The groups with a fader: those that the scene has, if they move anything in it.

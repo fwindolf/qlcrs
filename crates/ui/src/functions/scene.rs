@@ -122,6 +122,10 @@ pub struct SceneEditor {
     /// The values of channels that were unticked here, for when they are ticked again.
     last: BTreeMap<Channel, u8>,
     drag: Option<Drag>,
+    /// The groups that a controller moves, the last one at the end.
+    controlled: Vec<(ChannelsGroupId, u8)>,
+    /// Takes them when the controller rests.
+    resting: Option<Task<()>>,
     /// How far a handle can go, which is the same on all faders.
     travel: Rc<Cell<Pixels>>,
     /// Edits are on stage at once. Turned off by "Blind" and for shows, as in QLC+.
@@ -199,6 +203,7 @@ impl SceneEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
+        cx.subscribe(&session, |this, _, used, cx| this.take_control(used, cx)).detach();
         cx.on_release({
             let me = cx.entity_id();
             move |this, cx| {
@@ -242,6 +247,8 @@ impl SceneEditor {
             copied: None,
             last: BTreeMap::new(),
             drag: None,
+            controlled: Vec::new(),
+            resting: None,
             travel: Rc::new(Cell::new(px(100.0))),
             is_live: !operating,
             is_shown,
@@ -284,8 +291,13 @@ impl SceneEditor {
         };
         if self.is_live && self.is_shown && !runs {
             values = self.values(cx).cloned();
-            if let (Some(values), Some(drag)) = (&mut values, &self.drag) {
-                channels::set(values, &drag.channels, Some(drag.value.round() as u8));
+            if let Some(values) = &mut values {
+                for &(id, value) in &self.controlled {
+                    channels::set(values, &self.moved_by(Fader::Group(id), cx), Some(value));
+                }
+                if let Some(drag) = &self.drag {
+                    channels::set(values, &drag.channels, Some(drag.value.round() as u8));
+                }
             }
         }
         let me = cx.entity_id();
@@ -309,6 +321,7 @@ impl SceneEditor {
 
     /// Takes a name or value that is still being typed.
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        self.end_control(cx);
         self.take_typed(false, cx);
         self.name.update(cx, |name, cx| name.finish(cx));
     }
@@ -321,6 +334,7 @@ impl SceneEditor {
     pub fn show_step(&mut self, new: Option<usize>, cx: &mut Context<Self>) {
         let Edited::Step { sequence, step } = self.edited else { return };
         if step != new {
+            self.end_control(cx);
             self.take_typed(false, cx);
             self.drag = None;
             self.edited = Edited::Step { sequence, step: new };
@@ -389,6 +403,7 @@ impl SceneEditor {
         cx: &mut Context<Self>,
         change: impl FnOnce(&Show, &mut Values),
     ) {
+        self.end_control(cx);
         let show = self.session.read(cx).ahead();
         let id = match self.edited {
             Edited::Scene(id) => id,
@@ -554,14 +569,26 @@ impl SceneEditor {
         }
     }
 
-    /// What the fader shows: the value, or what it was before the channel was unticked.
-    fn value_of(&self, fader: Fader, cx: &App) -> u8 {
+    /// The value of a fader while the pointer or a controller moves it.
+    fn held_value(&self, fader: Fader, cx: &App) -> Option<u8> {
         let is_held = |drag: &&Drag| match fader {
             Fader::Channel(channel) => drag.channels.contains(&channel),
             Fader::Group(_) => drag.fader == fader,
         };
         if let Some(drag) = self.drag.as_ref().filter(is_held) {
-            return drag.value.round() as u8;
+            return Some(drag.value.round() as u8);
+        }
+        let moves = |id: ChannelsGroupId| match fader {
+            Fader::Channel(channel) => self.moved_by(Fader::Group(id), cx).contains(&channel),
+            Fader::Group(group) => group == id,
+        };
+        self.controlled.iter().rev().find(|(id, _)| moves(*id)).map(|(_, value)| *value)
+    }
+
+    /// What the fader shows: the value, or what it was before the channel was unticked.
+    fn value_of(&self, fader: Fader, cx: &App) -> u8 {
+        if let Some(value) = self.held_value(fader, cx) {
+            return value;
         }
         match fader {
             Fader::Channel(channel) => {
@@ -579,7 +606,7 @@ impl SceneEditor {
 
     /// The value to read and type, or nothing if the channels of the fader differ.
     fn shown_value(&self, fader: Fader, cx: &App) -> Option<u8> {
-        let is_held = self.drag.as_ref().is_some_and(|drag| drag.fader == fader);
+        let is_held = self.held_value(fader, cx).is_some();
         let value = self.value_of(fader, cx);
         let is_mixed = match fader {
             Fader::Channel(_) => false,
@@ -597,6 +624,7 @@ impl SceneEditor {
     fn begin_drag(&mut self, fader: Fader, at: Pixels, cx: &mut Context<Self>) {
         let value = f32::from(self.value_of(fader, cx));
         let channels = self.moved_by(fader, cx);
+        self.end_control(cx);
         self.drag = Some(Drag { fader, channels, from: at, start: value, value });
         cx.notify();
     }
@@ -614,6 +642,8 @@ impl SceneEditor {
         let Some(drag) = self.drag.take() else { return };
         if drag.value.round() != drag.start {
             self.set(drag.fader, drag.value.round() as u8, cx);
+        } else {
+            self.put_on_stage(cx);
         }
         cx.notify();
     }
@@ -1072,13 +1102,13 @@ impl SceneEditor {
             Fader::Channel(channel) => {
                 let values = self.values(cx);
                 values.is_some_and(|values| channels::ticked(values, &[channel]) == Ticked::All)
-                    || self.drag.as_ref().is_some_and(|drag| drag.channels.contains(&channel))
+                    || self.held_value(fader, cx).is_some()
             }
             Fader::Group(_) => {
                 let channels = self.moved_by(fader, cx);
                 let values = self.values(cx);
                 values.is_some_and(|values| channels::ticked(values, &channels) != Ticked::None)
-                    || self.drag.as_ref().is_some_and(|drag| drag.fader == fader)
+                    || self.held_value(fader, cx).is_some()
             }
         };
         let shown = match self.shown_value(fader, cx) {

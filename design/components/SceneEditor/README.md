@@ -17,6 +17,8 @@ tree, as in QLC+ 4.
 - If the show has channel groups, "General" lists them, too. Ticking one adds its fixtures and ticks its channels, and
   the tab "Channels Groups" has a fader for it that sets them all to the same value.
   The fader shows the value its channels have, and "Mixed" if they differ. QLC+ shows where the fader was last.
+- The fader of a controller moves its group in design mode, and the stage follows. Whatever it moves until it rests is
+  one step for undo. The pointer wins over the controller.
 - Copy, paste and copy to all take ticks and values.
 
 The preview shows an earlier arrangement with one row for each fixture. Take its colours and states only.

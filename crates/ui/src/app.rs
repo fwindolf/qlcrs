@@ -181,6 +181,12 @@ impl App {
         self.fixtures.update(cx, |fixtures, cx| fixtures.finish_typing(cx));
     }
 
+    /// Undo and redo, after what is still on its way, because that is the last edit.
+    fn go_back(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        self.ask(request, cx);
+    }
+
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.functions.update(cx, |functions, cx| {
@@ -391,7 +397,7 @@ impl App {
                     .icon(IconName::Undo2)
                     .tooltip(undo)
                     .disabled(!connected || now.history.undo.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.ask(Request::Undo, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Undo, cx))),
             )
             .child(
                 Button::new("redo")
@@ -399,7 +405,7 @@ impl App {
                     .icon(IconName::Redo2)
                     .tooltip(redo)
                     .disabled(!connected || now.history.redo.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.ask(Request::Redo, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Redo, cx))),
             )
             .child(divider(cx))
             .child(
@@ -705,8 +711,8 @@ impl Render for App {
                 }
             }))
             .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.ask(Request::Undo, cx)))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.ask(Request::Redo, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.finish_typing(cx);
                 if may_close(&this.session, window, cx) {

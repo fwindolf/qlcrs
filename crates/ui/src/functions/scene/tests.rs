@@ -6,10 +6,11 @@ use gpui_kit::{
     TestAppContext, point, px,
 };
 use qlcrs_core::{
-    ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, LiveAction,
+    ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, GroupInput,
+    LiveAction,
 };
 
-use crate::session::{Session, Status};
+use crate::session::{ControlUsed, Session, Status};
 use crate::testing::{Screen, open};
 
 const SCENE: FunctionId = FunctionId(23);
@@ -165,7 +166,8 @@ fn open_groups(
 ) {
     let put = |(id, channels): (u32, &&[_])| {
         let name = format!("Group {id}");
-        let group = ChannelsGroup { name, channels: channels.to_vec(), ..Default::default() };
+        let input = Some(GroupInput { universe: 1, channel: id });
+        let group = ChannelsGroup { name, channels: channels.to_vec(), level: 0, input };
         Command::PutChannelsGroup(ChannelsGroupId(id), group)
     };
     let commands = (0..).zip(groups).map(put).collect();
@@ -303,4 +305,86 @@ fn a_sequence_has_a_group_level_for_each_step(cx: &mut TestAppContext) {
     assert_eq!(shown(&screen, 0, cx), "200");
     screen.click(("step", 1_usize), cx);
     assert_eq!(shown(&screen, 0, cx), "Mixed");
+}
+
+#[gpui_kit::test]
+fn a_controller_moves_the_fader_of_its_group(cx: &mut TestAppContext) {
+    let (screen, _) = open("group-control", cx);
+    open_groups(&screen, SCENE, &[&[(FRONT, 1), (FRONT, 2)], &[(FRONT, 3)]], cx);
+    let values = |session: &Session| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        [1, 2, 3].map(|channel| scene.values[&FRONT].get(&channel).copied())
+    };
+    let used = |universe, channel, value, cx: &mut TestAppContext| {
+        let used = ControlUsed { universe, channel, value };
+        screen.session.update(cx, |_, cx| cx.emit(used));
+        cx.run_until_parked();
+    };
+    let edits = |cx: &mut TestAppContext| screen.session.read_with(cx, |it, _| it.now().number);
+    let before = edits(cx);
+    used(0, 0, 90, cx);
+    for value in [20, 60, 120] {
+        used(1, 0, value, cx);
+    }
+    assert_eq!(shown(&screen, 0, cx), "120");
+    assert_eq!(edits(cx), before, "it still moves");
+    cx.executor().advance_clock(super::groups::REST);
+    screen.wait(cx, |session| values(session) == [Some(120), Some(120), Some(0)]);
+    assert_eq!(edits(cx), before + 1);
+    // Two at once are one edit, also if the last value is the one a fader had.
+    for value in [0, 70, 120] {
+        used(1, 0, value, cx);
+        used(1, 1, value / 2, cx);
+    }
+    cx.executor().advance_clock(super::groups::REST);
+    screen.wait(cx, |session| values(session) == [Some(120), Some(120), Some(60)]);
+    assert_eq!(edits(cx), before + 2);
+    // Another function is opened before the fader has rested.
+    used(1, 1, 50, cx);
+    screen.click(("function", 9_usize), cx);
+    screen.wait(cx, |session| values(session)[2] == Some(50));
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    used(1, 1, 99, cx);
+    cx.executor().advance_clock(super::groups::REST);
+    screen.settle(cx);
+    assert_eq!(screen.session.read_with(cx, |session, _| values(session))[2], Some(50));
+}
+
+#[gpui_kit::test]
+fn nothing_loses_what_a_controller_has_moved(cx: &mut TestAppContext) {
+    let (screen, _) = open("group-control-kept", cx);
+    open_groups(&screen, SCENE, &[&[(FRONT, 1), (FRONT, 2)], &[(FRONT, 3)]], cx);
+    let values = |session: &Session| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        [1, 2, 3].map(|channel| scene.values[&FRONT].get(&channel).copied().unwrap())
+    };
+    let used = |value, cx: &mut TestAppContext| {
+        let used = ControlUsed { universe: 1, channel: 0, value };
+        screen.session.update(cx, |_, cx| cx.emit(used));
+        cx.run_until_parked();
+    };
+    // The group is mixed, and its fader stands at the highest of its values.
+    assert_eq!(screen.session.read_with(cx, |it, _| values(it)), [9, 0, 0]);
+    used(9, cx);
+    cx.executor().advance_clock(super::groups::REST);
+    screen.wait(cx, |session| values(session) == [9, 9, 0]);
+    // A click on a fader before it has rested.
+    for (fader, value) in [("fader-group-1", 120), ("fader-group-0", 130)] {
+        used(value, cx);
+        screen.click(fader, cx);
+        screen.wait(cx, |session| values(session) == [value, value, 0]);
+    }
+    // Typing into another one.
+    used(140, cx);
+    type_value(&screen, "group-1", "5", cx);
+    screen.wait(cx, |session| values(session) == [140, 140, 5]);
+    // Undo takes back this move, and not the edit before it.
+    used(150, cx);
+    screen.press(&["main-z"], cx);
+    screen.settle(cx);
+    assert_eq!(screen.session.read_with(cx, |it, _| values(it)), [140, 140, 5]);
+    screen.press(&["main-shift-z"], cx);
+    screen.wait(cx, |session| values(session) == [150, 150, 5]);
 }
