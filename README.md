@@ -15,10 +15,14 @@ while others do. The first build sets `core.hooksPath` of the clone, so that no 
 Linux needs some headers (`libasound2-dev libfontconfig1-dev libssl-dev libxkbcommon-x11-dev pkg-config` on Debian and Ubuntu).
 Videos need the player [mpv](https://mpv.io) (tested with 0.37) in the `PATH` or beside QLCrs.
 
-Start the user interface. It uses the fixtures of an installed QLC+, or of the folder you name:
+Start the user interface. It uses the fixtures of an installed QLC+, of the folder `resources` beside the program, or
+of the folder you name:
 
     cargo build --workspace
     target/debug/qlcrs [--resources <QLC+ folder>] [<project.qxw>]
+
+The workflow "Package" builds a folder for Windows that needs no installation, and tries it there. It stays with the
+run for some days.
 
 It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen`; `--help` lists them. On Windows
 only a debug build can show that list.

@@ -1,0 +1,48 @@
+name: Package
+# A folder for Windows that somebody can try without installing anything. It is not a release: it stays with the run for
+# some days. Start it by hand, for any commit.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/package/**, .github/workflows/package.yml, crates/ui/src/launch.rs]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  QLC: QLC+_4.14.3
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: mcallegari/qlcplus
+          ref: ${{ env.QLC }}
+          path: target/qlcplus
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo build --locked --release --workspace --bins
+        env:
+          # Without this, it needs a runtime of Microsoft that not every computer has.
+          RUSTFLAGS: -C target-feature=+crt-static
+      - run: python tools/package/package.py target/release target/qlcplus target/package/QLCrs
+      - run: pip install pillow
+      - run: python -X utf8 tools/package/try.py target/package/QLCrs target/pictures
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: target/pictures
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: QLCrs-Windows
+          path: target/package
+          retention-days: 30
+          compression-level: 9

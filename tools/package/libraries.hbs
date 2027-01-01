@@ -1,0 +1,14 @@
+QLCrs is built with these libraries. The source code of each is at the address beside its name. That is also where the
+source code of those under the Mozilla Public License 2.0 is, which QLCrs uses unchanged.
+
+{{#each licenses}}
+==============================================================================
+{{{name}}}
+
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}  {{#if crate.repository}}{{{crate.repository}}}{{else}}https://crates.io/crates/{{{crate.name}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

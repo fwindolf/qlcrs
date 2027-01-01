@@ -1,0 +1,39 @@
+QLCrs, Testversion @VERSION@
+
+Zum Ausprobieren, noch nicht für eine echte Veranstaltung.
+
+
+STARTEN
+
+1. Die ZIP-Datei ganz entpacken, zum Beispiel auf den Desktop. Aus der ZIP-Datei heraus startet das Programm nicht.
+2. QLC+ beenden. Beide zusammen können dasselbe MIDI-Pult nicht benutzen und würden beide Licht senden.
+3. qlcrs.exe doppelklicken.
+
+Windows warnt beim ersten Start, weil das Programm nicht signiert ist: "Weitere Informationen", dann "Trotzdem
+ausführen". Fragt die Firewall, den Zugriff im privaten Netzwerk erlauben, sonst kommt Art-Net nicht durch.
+
+Es muss nichts installiert werden. Ist QLC+ installiert, nimmt QLCrs dessen Geräte, Gobos, Muster und Profile, sonst
+die mitgelieferten von QLC+ 4.14.3. Shows aus QLC+ 5 können Geräte und Muster brauchen, die dort fehlen. Eigene Geräte,
+Kurven und Profile findet QLCrs in deinem QLC+-Ordner. Dort schreibt es nie etwas hinein.
+
+
+DEINE SHOWS
+
+QLCrs öffnet und speichert .qxw-Dateien. Bevor es eine Datei aus QLC+ zum ersten Mal überschreibt, legt es sie als
+"... before QLCrs.qxw" daneben. Am besten trotzdem mit einer Kopie der Show anfangen.
+
+
+WENN ETWAS NICHT GEHT
+
+"QLCrs with log.cmd" starten und den Fehler noch einmal auslösen. Danach steht in deinem Benutzerordner (C:\Users\...)
+die Datei QLCrs.log. Sie hilft zusammen mit einer kurzen Beschreibung am meisten.
+
+Das Licht läuft weiter, wenn beim Schließen "Weiterspielen" gewählt wird. Zum Beenden QLCrs noch einmal starten und
+beim Schließen "Show beenden" wählen.
+
+
+GUT ZU WISSEN
+
+- Videos brauchen das Programm mpv (https://mpv.io). Dazu mpv.exe in diesen Ordner legen.
+- Zum Löschen reicht es, diesen Ordner und %LOCALAPPDATA%\QLCrs zu entfernen.
+- Der Ordner "licences" nennt alles, was von anderen stammt.

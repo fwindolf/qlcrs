@@ -172,7 +172,7 @@ pub fn open_log(log: &Path) -> io::Result<File> {
     File::options().append(true).create(true).open(log)
 }
 
-/// Where the installers of QLC+ put the fixtures.
+/// Where the installers of QLC+ put the fixtures, or those that came with this program.
 pub fn installed_resources() -> Option<PathBuf> {
     let folders: &[&str] = if cfg!(windows) {
         &[r"C:\QLC+5", r"C:\QLC+"]
@@ -181,7 +181,16 @@ pub fn installed_resources() -> Option<PathBuf> {
     } else {
         &["/usr/share/qlcplus", "/usr/local/share/qlcplus"]
     };
-    folders.iter().map(PathBuf::from).find(|folder| has_fixtures(folder))
+    let own = env::current_exe().ok().map(|program| program.with_file_name("resources"));
+    first_with_fixtures(folders.iter().map(PathBuf::from), own)
+}
+
+/// An installed QLC+ comes first: its version is the one that the user makes shows with.
+fn first_with_fixtures(
+    installed: impl Iterator<Item = PathBuf>,
+    own: Option<PathBuf>,
+) -> Option<PathBuf> {
+    installed.chain(own).find(|folder| has_fixtures(folder))
 }
 
 pub fn has_fixtures(folder: &Path) -> bool {
@@ -201,6 +210,19 @@ mod tests {
         let found = has_fixtures(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(found);
+    }
+
+    #[test]
+    fn an_installed_library_comes_before_the_own() {
+        let folder = std::env::temp_dir().join(format!("qlcrs-own-{}", std::process::id()));
+        let [installed, own] = ["installed", "own"].map(|name| folder.join(name));
+        std::fs::create_dir_all(own.join("Fixtures")).unwrap();
+        let find = || first_with_fixtures([installed.clone()].into_iter(), Some(own.clone()));
+        let without = find();
+        std::fs::create_dir_all(installed.join("Fixtures")).unwrap();
+        let with = find();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((without, with), (Some(own), Some(installed)));
     }
 
     #[test]

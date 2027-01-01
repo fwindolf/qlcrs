@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE Workspace>
+<Workspace xmlns="http://www.qlcplus.org/Workspace" CurrentWindow="VirtualConsole">
+ <Creator><Name>Q Light Controller Plus</Name><Version>4.14.3</Version></Creator>
+ <Engine Autostart="3">
+  <InputOutputMap>
+   <Universe Name="Stage" ID="0">
+    <Output Plugin="ArtNet" UID="127.0.0.1" Line="0"><PluginParameters outputIP="127.0.0.1" outputUni="0"/></Output>
+   </Universe>
+  </InputOutputMap>
+  <Fixture>
+   <Manufacturer>Stairville</Manufacturer><Model>LED PAR56</Model><Mode>Mode 1</Mode>
+   <ID>0</ID><Name>Front</Name><Universe>0</Universe><Address>0</Address><Channels>5</Channels>
+  </Fixture>
+  <Fixture>
+   <Manufacturer>Generic</Manufacturer><Model>Generic</Model><Mode>Generic</Mode>
+   <ID>1</ID><Name>Dimmers</Name><Universe>0</Universe><Address>9</Address><Channels>8</Channels>
+  </Fixture>
+  <FixtureGroup ID="0"><Name>Front</Name><Size X="1" Y="1"/><Head X="0" Y="0" Fixture="0">0</Head></FixtureGroup>
+  <Function ID="1" Type="Scene" Name="Dimmers">
+   <Speed FadeIn="0" FadeOut="0" Duration="0"/>
+   <FixtureVal ID="1">0,200,1,100</FixtureVal>
+  </Function>
+  <Function ID="2" Type="RGBMatrix" Name="Red front">
+   <Speed FadeIn="0" FadeOut="0" Duration="500"/><Direction>Forward</Direction><RunOrder>Loop</RunOrder>
+   <Algorithm Type="Script">Stripes</Algorithm><Color Index="0">4294901760</Color><FixtureGroup>0</FixtureGroup>
+  </Function>
+  <Function ID="3" Type="Collection" Name="Everything"><Step Number="0">1</Step><Step Number="1">2</Step></Function>
+ </Engine>
+ <VirtualConsole>
+  <Frame Caption="">
+   <Button Caption="Everything" ID="1" Icon="">
+    <WindowState Visible="True" X="40" Y="40" Width="160" Height="80"/>
+    <Function ID="3"/><Action>Toggle</Action>
+   </Button>
+  </Frame>
+  <Properties><Size Width="1920" Height="1080"/></Properties>
+ </VirtualConsole>
+</Workspace>
