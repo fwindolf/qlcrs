@@ -219,7 +219,7 @@ impl Memory {
 #[derive(Default)]
 struct Batch {
     steps: VecDeque<Step>,
-    /// Of the state file.
+    /// Of the state file. An empty one removes it.
     content: Option<Vec<u8>>,
 }
 
@@ -248,7 +248,11 @@ impl Batch {
             !is_edit
         });
         if let Some(content) = &self.content {
-            match write_whole(path, content) {
+            let written = match content.is_empty() {
+                true => Step::Remove(path.into()).run(),
+                false => write_whole(path, content),
+            };
+            match written {
                 Ok(()) => self.content = None,
                 Err(error) => result = Err(error),
             }
@@ -359,12 +363,15 @@ impl Keeper {
     ) -> Recovered {
         let before = self.memory.journal.take().and_then(|it| it.close(project.is_some()));
         let project = project.unwrap_or(new_show());
-        self.outbox.put(Batch { steps: before.into_iter().collect(), content: None }, false);
+        let steps = before.into_iter().collect();
+        self.outbox.put(Batch { steps, content: Some(Vec::new()) }, false);
 
         let is_same = |found: &Found| same_spelling(project) == same_spelling(&found.project);
         let found = self.found.take().filter(is_same);
-        // If restoring it ends the engine, the next one starts without.
-        let _ = fs::remove_file(&self.path);
+        if found.is_some() {
+            // If restoring it ends the engine, the next one starts without.
+            let _ = fs::remove_file(&self.path);
+        }
 
         let mut journal =
             Fingerprint::new(&show).map(|file| Journal::new(&self.path, project, file));
