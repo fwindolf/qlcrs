@@ -120,3 +120,12 @@ fn a_fade_out_counts_beats() {
     playback.act(Stop(CHASER));
     assert_eq!(dimmer(&mut playback, 4), [150, 100, 50, 0]);
 }
+
+#[test]
+fn a_scene_fades_with_beats_that_are_hours_apart() {
+    let slowest = Bpm::from_thousandths(1).unwrap();
+    let beats = Command::SetBeats(Beats { source: BeatSource::Internal, bpm: slowest });
+    let (_, mut playback) = play(beats, in_beats(1000, 0, scene(&[(PAR, 0, 200)])));
+    playback.act(Start(CHASER));
+    assert_eq!(dimmer(&mut playback, 1), [0]);
+}

@@ -184,7 +184,7 @@ impl BeatClock {
         let Some(next_ms) = self.next_beat_ms().filter(|_| tempo == Tempo::Beats) else {
             return fade_ms;
         };
-        if 100 * next_ms / self.length_ms > 25 {
+        if 100 * u64::from(next_ms) / u64::from(self.length_ms) > 25 {
             fade_ms.saturating_add(next_ms)
         } else if fade_ms > next_ms {
             fade_ms - next_ms
