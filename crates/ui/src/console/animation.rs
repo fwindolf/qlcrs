@@ -156,7 +156,7 @@ impl Console {
                             .child(h_flex().flex_wrap().gap(unit(4.0)).children(controls)),
                     ),
             )
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .into_any_element()
     }
 

@@ -996,6 +996,8 @@ fn matrix_dimmer_control() {
         });
         let is_old = |session: &Session| session.now().folder.as_deref() == Some(folder.path());
         screen.wait(cx, |session| is_old(session) && drives(session) == MatrixDrives::Dimmer);
+        assert!(!is_there(screen, row(STRIPES), cx), "the types of another project are closed");
+        screen.click("RGB Matrix", cx);
         screen.click(row(STRIPES), cx);
         screen.click("test", cx);
         screen.wait(cx, |session| lit(session).is_some_and(|value| value > 0));

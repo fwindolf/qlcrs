@@ -171,7 +171,7 @@ impl Fits {
         const TEXT: u32 = 18;
         const LEAST: u32 = 60;
         let width = area.width.saturating_sub(10);
-        let lines = lines_of(pad.presets.iter().map(|preset| &preset.name[..]), width);
+        let lines = lines_of(pad.presets.iter().map(|preset| &preset.name[..]), width, width);
         let mut left = area.height.saturating_sub(10 + LEAST);
         let presets = (lines * LINE).min(left.max(LINE));
         left = left.saturating_sub(presets);
@@ -578,7 +578,7 @@ impl Console {
             .role(Role::Group)
             .aria_label(widget.caption.clone())
             .aria_value(position.clone())
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .child(
                 v_flex()
                     .size_full()

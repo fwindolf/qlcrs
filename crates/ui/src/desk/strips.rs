@@ -2,17 +2,17 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, h_virtual_list, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, h_virtual_list, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{DmxChannel, FixtureId, UNIVERSE_SIZE};
 use qlcrs_language::tr;
 
-use super::{Desk, Fader, Field, OFF, PER_PAGE};
+use super::{Desk, Fader, Field, OFF, PER_PAGE, framed};
+use crate::icons::QlcIcon;
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{fader as draw_fader, percent, value_button};
 use crate::shared::parts::{empty, number};
@@ -20,27 +20,25 @@ use crate::theme::{colours, sizes};
 
 // In rems, so that everything grows with the text.
 const COLUMN: f32 = 2.625;
-/// All channels of a page fit into 1280 pixels.
-const NARROW_COLUMN: f32 = 2.4;
+/// All channels of a page fit into 1280 pixels, in both looks.
+const NARROW_COLUMN: f32 = 2.3125;
+/// At least as wide as the line of one pixel between two channels.
+const BETWEEN: f32 = 0.0625;
 const STRIP_PADDING: f32 = 0.5;
 const STRIP_GAP: f32 = 0.5;
 /// For a name over a single channel.
 const NARROWEST_STRIP: f32 = 6.0;
 
 fn strip_width(channels: usize) -> f32 {
-    (channels as f32 * COLUMN + 2.0 * STRIP_PADDING).max(NARROWEST_STRIP) + STRIP_GAP
+    (channels as f32 * (COLUMN + BETWEEN) + 2.0 * STRIP_PADDING).max(NARROWEST_STRIP) + STRIP_GAP
 }
 
-/// Keeps its place while it has nothing to do.
-fn reset_button(fader: Fader, is_held: bool, what: &'static str, title: &str) -> Button {
-    Button::new(fader.key("reset"))
-        .ghost()
-        .xsmall()
-        .flex_shrink_0()
-        .icon(Icon::new(IconName::X))
-        .tooltip(what)
+/// Grey while it has nothing to do.
+fn reset_button(fader: Fader, is_held: bool, what: &'static str, title: &str, cx: &App) -> Button {
+    framed(fader.key("reset"), QlcIcon::Close, sizes(cx).sign, what, is_held, cx)
+        .w_full()
+        .h(sizes(cx).control)
         .accessibility_label(tr!("{what} {name}", what, name = title))
-        .when(!is_held, |button| button.invisible())
 }
 
 /// Leaves room for the scrollbar below.
@@ -73,6 +71,7 @@ impl Desk {
         let columns = h_flex()
             .id("desk-channels")
             .size_full()
+            .gap_px()
             .items_stretch()
             .overflow_x_scroll()
             .track_scroll(&self.channels)
@@ -132,7 +131,7 @@ impl Desk {
                     .child(name)
                     .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
             )
-            .child(h_flex().flex_1().min_h_0().items_stretch().children(columns));
+            .child(h_flex().flex_1().min_h_0().gap_px().items_stretch().children(columns));
         Some(h_flex().size_full().items_stretch().pr(rems(STRIP_GAP)).child(strip))
     }
 
@@ -144,34 +143,40 @@ impl Desk {
         let show = self.show(cx).clone();
         let known = self.patched.channels.get(&channel).and_then(|&(id, own)| {
             let fixture = show.fixtures.get(&id)?;
-            Some((&fixture.name, show.channel(id, own)?))
+            Some((id, &fixture.name, show.channel(id, own)?))
         });
         let about = match &known {
-            Some((fixture, def)) => format!("{fixture}, {}", def.name),
+            Some((_, fixture, def)) => format!("{fixture}, {}", def.name),
             None => tr!("No fixture").into(),
         };
         let title = SharedString::from(format!("{}: {about}", channel + 1));
         let mark = match known {
-            Some((_, def)) => channel_mark(def, cx),
-            None => div().size_5().into_any_element(),
+            Some((_, _, def)) => channel_mark(def, cx),
+            None => div().size_5().flex_shrink_0().into_any_element(),
         };
+        // By the id, as in QLC+, so that a fixture has the same colour on every page.
+        let ground = known.map(|(id, ..)| match id.0 % 2 {
+            0 => colours.fixture_even,
+            _ => colours.fixture_odd,
+        });
         let is_held = self.is_held(fader, cx);
-        let reset = reset_button(fader, is_held, tr!("Reset channel"), &title)
+        let reset = reset_button(fader, is_held, tr!("Reset channel"), &title, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.reset(dmx, cx)));
-        self.column(fader, title, None, cx)
+        self.column(fader, title, None, Some(mark), cx)
             .id(fader.key("column"))
-            .when(is_held, |column| column.bg(colours.edit_soft))
-            .child(mark)
-            .child(number(place.to_string()).text_xs().text_color(colours.ink_muted))
+            .when_some(ground, |column, ground| column.bg(ground))
+            .when(is_held, |column| column.bg(colours.held))
+            .child(number(place.to_string()).text_xs())
             .child(reset)
     }
 
-    /// A fader with its value above. What else belongs to it goes below.
+    /// A fader with its value above, and `top` above that. What else belongs to it goes below.
     pub(super) fn column(
         &self,
         fader: Fader,
         title: SharedString,
         shown: Option<SharedString>,
+        top: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Div {
         let value = self.value_of(fader, cx);
@@ -182,6 +187,7 @@ impl Desk {
             true => self.typed_field(title.clone(), cx).into_any_element(),
             false => value_button(fader.key("value"), &title, shown, is_on, cx)
                 .test_support()
+                .bg(colours(cx).raised)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_typing(field, window, cx);
                 }))
@@ -207,11 +213,12 @@ impl Desk {
             .h_full()
             .min_w(rems(COLUMN))
             .flex_shrink_0()
-            .px_0p5()
+            .px_px()
             .py_1()
             .gap_1()
             .items_center()
             .rounded(sizes(cx).radius_sm)
+            .children(top)
             .child(
                 v_flex()
                     .w_full()
@@ -236,8 +243,9 @@ impl Desk {
             let shown = percent(self.value_of(fader, cx)).into();
             let is_held = self.is_held(fader, cx);
             let id = *id;
-            let reset = reset_button(fader, is_held, tr!("Reset all channels of the group"), &name)
-                .on_click(cx.listener(move |this, _, _, cx| this.reset_group(id, cx)));
+            let reset =
+                reset_button(fader, is_held, tr!("Reset all channels of the group"), &name, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.reset_group(id, cx)));
             // What names of groups differ in is often at their end.
             let title = div()
                 .w_full()
@@ -246,11 +254,11 @@ impl Desk {
                 .text_center()
                 .line_clamp(2)
                 .child(name.clone());
-            self.column(fader, name, Some(shown), cx)
+            self.column(fader, name, Some(shown), None, cx)
                 .w(rems(6.5))
                 .border_1()
                 .border_color(colours(cx).line)
-                .when(is_held, |column| column.bg(colours(cx).edit_soft))
+                .when(is_held, |column| column.bg(colours(cx).held))
                 .child(title)
                 .child(reset)
                 .into_any_element()

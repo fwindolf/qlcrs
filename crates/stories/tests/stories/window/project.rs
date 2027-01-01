@@ -82,6 +82,7 @@ fn operate(screen: &Screen, cx: &mut TestAppContext) {
     watch(screen, cx);
     type_value(screen, (DIMMERS, 0), "200", cx);
     screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(200));
+    scroll_up_from(screen, PALETTES, cx);
     screen.click(row(LOOP), cx);
     screen.click("mode", cx);
     screen.wait(cx, |session| session.now().live.operating);
@@ -105,6 +106,29 @@ fn live_edit_function() {
         screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(70));
         screen.settle(cx);
         assert_eq!(screen.session.read_with(cx, |session, _| on_stage(session)), Some(0));
+    });
+    // The button opens one beside the console.
+    in_window("story-operate-beside", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        screen.click("live-edit-function", cx);
+        screen.click(row(PALETTES), cx);
+        screen.click("take", cx);
+        cx.run_until_parked();
+        let [window] = other_windows(screen, cx)[..] else { panic!("there is one") };
+        let (app, session) = (screen.app.clone(), screen.session.clone());
+        let beside = Screen { window, app, session };
+        until_there(&beside, SharedString::from(channel("value", (DIMMERS, 0))), cx);
+        assert!(is_there(screen, "live-edit", cx), "the console stays where it is");
+        // Another one opens in the same window.
+        screen.click("live-edit-function", cx);
+        screen.click(row(LOOP), cx);
+        screen.click("take", cx);
+        cx.run_until_parked();
+        assert_eq!(other_windows(screen, cx).len(), 1);
+        until_there(&beside, "add-steps", cx);
+        cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
     });
     in_window("story-operate-covered", |screen, cx| {
         const ABOVE: FunctionId = FunctionId(61);
@@ -154,6 +178,7 @@ fn live_edit_scene_blind() {
         screen.wait(cx, |session| on_stage(session) == Some(200));
         screen.click("mode", cx);
         screen.wait(cx, |session| on_stage(session) == Some(0));
+        scroll_up_from(screen, PALETTES, cx);
         screen.click(row(LOOP), cx);
         screen.click(row(PALETTES), cx);
         type_value(screen, (DIMMERS, 0), "150", cx);
@@ -288,6 +313,9 @@ fn detach_area() {
         assert!(!is_there(screen, "Functions", cx));
         let (app, session) = (screen.app.clone(), screen.session.clone());
         let beside = Screen { window, app, session };
+        until_there(&beside, "Scene", cx);
+        beside.click("Chaser", cx);
+        beside.click("Scene", cx);
         until_there(&beside, row(PALETTES), cx);
         assert!(!is_there(&beside, "mode", cx));
         // Both are used side by side.

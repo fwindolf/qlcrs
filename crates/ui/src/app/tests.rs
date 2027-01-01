@@ -216,6 +216,13 @@ fn a_dialog_covers_neither_blackout_nor_stop_all(cx: &mut TestAppContext) {
     let screen = asked_to_end("dialog-blackout", cx);
     screen.click("blackout", cx);
     screen.wait(cx, |session| session.now().live.blackout);
+    cx.run_until_parked();
+    // A notice says in words why the stage is dark.
+    let has_notice = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find("end-blackout").is_some()
+    });
+    assert!(has_notice.unwrap());
     screen.click("stop-all", cx);
     screen.wait(cx, |session| session.now().live.active.is_empty());
     assert!(has_dialog(&screen, cx));

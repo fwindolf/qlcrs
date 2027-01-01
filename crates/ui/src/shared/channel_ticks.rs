@@ -311,8 +311,10 @@ impl ChannelTicks {
             }
             Row::Fixture(id) => {
                 let channels = self.found_in(id).collect();
-                let icon = QlcIcon::Fixture.image().into_any_element();
-                (Some(tick(channels)), Some(icon), nothing(), nothing())
+                let icon = self.show.fixtures.get(&id).map(|fixture| {
+                    QlcIcon::of_fixture(&self.show, fixture).image().into_any_element()
+                });
+                (Some(tick(channels)), icon, nothing(), nothing())
             }
             Row::Channel(channel) => {
                 let def = self.show.channel(channel.0, channel.1);

@@ -108,8 +108,27 @@ impl SceneEditor {
         self.show_view(view, fixture, cx);
     }
 
-    pub(super) fn tab_line(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn tabs_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let has_tabs = self.has_tabs(cx);
+        let name = tr!("A tab for each fixture");
+        let each = switch("fixture-tabs", QlcIcon::Tabs, name, true, has_tabs, cx);
+        each.on_click(cx.listener(|this, _, _, cx| {
+            this.session.update(cx, |session, _| {
+                let has_tabs = &mut session.scene_tools.has_tabs;
+                *has_tabs = !*has_tabs;
+            });
+            // Goes on with the fixture that somebody works on.
+            let fixture = this.selected.first().copied();
+            this.show_view(View::Fixtures, fixture, cx);
+        }))
+    }
+
+    /// What lights heads stands at the far end, where no second click on a function of the tree can hit it.
+    pub(super) fn tab_line(
+        &self,
+        title: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let views = self.views(cx);
         let index = views.iter().position(|(view, _)| *view == self.view).unwrap_or(0);
         let picked = self.picked.first().and_then(|(id, _)| self.show(cx).fixtures.get(id));
@@ -136,25 +155,15 @@ impl SceneEditor {
             let fixture = this.selected.first().copied().filter(|_| this.view != view);
             this.show_view(view, fixture, cx);
         }));
-        let name = tr!("A tab for each fixture");
-        let each = switch("fixture-tabs", QlcIcon::Tabs, name, true, has_tabs, cx);
-        let each = each.on_click(cx.listener(|this, _, _, cx| {
-            this.session.update(cx, |session, _| {
-                let has_tabs = &mut session.scene_tools.has_tabs;
-                *has_tabs = !*has_tabs;
-            });
-            // Goes on with the fixture that somebody works on.
-            let fixture = this.selected.first().copied();
-            this.show_view(View::Fixtures, fixture, cx);
-        }));
         h_flex()
             .px_2()
             .pt_2()
             .gap_3()
+            .child(self.aspects(cx))
             .child(bar)
-            .child(each)
-            .child(self.title(cx))
             .children(selected)
+            .children(title)
+            .child(h_flex().ml_auto().flex_shrink_0().children(self.light_tools(cx)))
     }
 
     pub(super) fn fixture_tabs(

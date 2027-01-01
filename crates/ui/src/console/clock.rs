@@ -99,7 +99,7 @@ impl Console {
                     })
                     .whitespace_nowrap(),
             )
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .when(works, |element| {
                 element
                     .cursor_pointer()

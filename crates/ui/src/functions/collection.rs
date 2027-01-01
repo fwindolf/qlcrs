@@ -304,8 +304,8 @@ impl TableDelegate for Members {
             .w_full()
             .gap_2()
             .children(member.icon.map(QlcIcon::image))
-            .child(hint_sign(&member.hint, cx))
             .child(div().min_w_0().truncate().child(member.name.clone()))
+            .children(hint_sign(&member.hint, cx))
             .into_any_element()
     }
 

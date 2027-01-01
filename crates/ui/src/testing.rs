@@ -240,6 +240,8 @@ pub fn open_as(
     });
     let screen = Screen { window: window.into(), app: app.unwrap(), session };
     screen.wait(cx, |session| !session.now().show.functions.is_empty());
+    // Almost every test uses one of them.
+    screen.app.update(cx, |app, cx| app.open_types(cx));
     (screen, socket)
 }
 

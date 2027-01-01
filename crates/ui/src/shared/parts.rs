@@ -5,7 +5,6 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use qlcrs_core::{Fixture, Show};
@@ -47,8 +46,21 @@ pub fn address_of(fixture: &Fixture) -> String {
 
 /// A button with an icon of QLC+, named by its tooltip.
 pub fn tool(id: &'static str, icon: QlcIcon, name: &'static str, enabled: bool) -> Button {
-    let icon = icon.image().when(!enabled, |icon| icon.opacity(0.35));
-    Button::new(id).ghost().tooltip(name).accessibility_label(name).disabled(!enabled).child(icon)
+    let button = Button::new(id).ghost().tooltip(name).accessibility_label(name);
+    button.disabled(!enabled).child(ToolSign { icon, enabled })
+}
+
+/// Its size depends on the look, which a button learns only when it is drawn.
+#[derive(IntoElement)]
+struct ToolSign {
+    icon: QlcIcon,
+    enabled: bool,
+}
+
+impl RenderOnce for ToolSign {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.icon.of_tool(self.enabled, cx)
+    }
 }
 
 /// A tool that stays on. The kit's `toggled` alone only tells screen readers.

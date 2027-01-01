@@ -187,9 +187,7 @@ impl Functions {
             self.rows = FunctionRows::default();
             self.editor = None;
         }
-        // Which types were there before.
-        let known =
-            std::mem::replace(&mut self.rows, FunctionRows::new(session.now().show.clone()));
+        self.rows = FunctionRows::new(session.now().show.clone());
         let show = self.rows.show.clone();
         self.folders.load(&show);
         self.selected.retain(|id| show.functions.contains_key(id));
@@ -200,15 +198,24 @@ impl Functions {
             self.editor = None;
             self.open_editor(window, cx);
         }
-        // A type starts open.
-        let new =
-            functions_by_type(&show, "").into_iter().map(|kind| SharedString::from(kind.path));
-        self.folders.open.extend(new.filter(|path| !known.folders.contains_key(path)));
         if self.awaited.iter().any(|id| show.functions.contains_key(id)) {
             self.selected = std::mem::take(&mut self.awaited);
             self.folders.alone = None;
+            for function in self.selected.iter().filter_map(|id| show.functions.get(id)) {
+                let path = path_of(function);
+                let ends = path.match_indices(SEPARATOR).map(|(at, _)| at).chain([path.len()]);
+                self.folders
+                    .open
+                    .extend(ends.map(|end| SharedString::from(path[..end].to_owned())));
+            }
             self.open_editor(window, cx);
         }
+        self.list(cx);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_types(&mut self, cx: &mut Context<Self>) {
+        self.folders.open.extend(crate::shared::function_tree::KINDS.map(SharedString::from));
         self.list(cx);
     }
 

@@ -12,10 +12,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::{Sizable as _, VirtualListScrollHandle, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _, VirtualListScrollHandle, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
@@ -59,6 +62,26 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", PreviousField, place),
         KeyBinding::new("escape", CancelField, place),
     ]
+}
+
+/// A button with a border and an icon of QLC+, as it stands beside faders there. Give it a height.
+fn framed(
+    id: impl Into<ElementId>,
+    icon: QlcIcon,
+    sign: Rems,
+    name: impl Into<SharedString>,
+    enabled: bool,
+    cx: &App,
+) -> Button {
+    let name = name.into();
+    Button::new(id)
+        .flex_shrink_0()
+        .px_0()
+        .border_color(colours(cx).edge)
+        .tooltip(name.clone())
+        .accessibility_label(name)
+        .disabled(!enabled)
+        .child(icon.of_tool(enabled, cx).size(sign))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -733,12 +756,12 @@ impl Render for Desk {
                     .overflow_y_scroll()
                     // It may not be true any more.
                     .when(!is_connected, |desk| desk.opacity(OFF))
-                    .child(div().flex_shrink_0().h(rems(16.0)).child(channels))
+                    .child(div().flex_shrink_0().h(rems(17.0)).child(channels))
                     .child(
                         v_flex()
                             .flex_1()
                             .flex_shrink_0()
-                            .min_h(rems(if is_narrow && self.tab == 0 { 32.0 } else { 18.0 }))
+                            .min_h(rems(if is_narrow && self.tab == 0 { 35.0 } else { 20.0 }))
                             .p_2()
                             .gap_2()
                             .border_t_1()

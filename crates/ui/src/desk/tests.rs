@@ -98,3 +98,21 @@ fn a_held_fader_does_not_move_in_the_next_project(cx: &mut TestAppContext) {
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| assert!(session.now().simple_desk.values.is_empty()));
 }
+
+#[gpui_kit::test]
+fn what_belongs_to_a_fader_stands_where_it_does_in_qlc(cx: &mut TestAppContext) {
+    let screen = on_desk("desk-places", cx);
+    let orders: [&[&'static str]; 2] = [
+        &["desk-channel-value-0", "desk-channel-fader-0", "desk-channel-reset-0"],
+        &[
+            "desk-playback-select-0",
+            "desk-playback-value-0",
+            "desk-playback-fader-0",
+            "desk-playback-flash-0",
+        ],
+    ];
+    for order in orders {
+        let heights: Vec<_> = order.iter().map(|id| screen.center(*id, cx).y).collect();
+        assert!(heights.is_sorted_by(|above, below| above < below), "{order:?}: {heights:?}");
+    }
+}

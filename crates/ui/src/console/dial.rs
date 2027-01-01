@@ -14,10 +14,11 @@ use qlcrs_core::{
 };
 use qlcrs_language::tr;
 
-use super::widgets::{Around, OFF, caption, rim};
+use super::widgets::{Around, OFF, caption, line_height, rim};
 use super::{Console, FINE, Held, is_same_turn};
 use crate::shared::duration;
 use crate::shared::parts::number;
+use crate::shared::scaled::unit;
 use crate::theme::{colours, sizes};
 
 const LONGEST: f64 = i32::MAX as f64;
@@ -140,18 +141,31 @@ pub(super) fn dial_button(
 /// How high a line of buttons in a widget is.
 pub(super) const LINE: u32 = 26;
 
-/// How many lines buttons with these names need. Only close, because nothing is measured.
-pub(super) fn lines_of<'a>(names: impl Iterator<Item = &'a str>, width: u32) -> u32 {
+/// Between two buttons in a line.
+const GAP: u32 = 4;
+
+/// A preset with a longer name is not wider than this, as in QLC+, unless its line has room left.
+const WIDEST: u32 = 80;
+
+/// How wide the button with this name is, at most `most`. Only close, because nothing is measured.
+fn width_of(name: &str, most: u32) -> u32 {
     /// What a letter needs, and what is around a name.
     const LETTER: u32 = 7;
     const AROUND: u32 = 14;
+    /// As in QLC+.
+    const LEAST: u32 = 36;
+    (name.chars().count() as u32 * LETTER + AROUND).max(LEAST).min(most)
+}
+
+/// How many lines buttons with these names need, none of them wider than `most`.
+pub(super) fn lines_of<'a>(names: impl Iterator<Item = &'a str>, width: u32, most: u32) -> u32 {
     let (mut lines, mut left) = (0, 0);
     for name in names {
-        let wanted = (name.chars().count() as u32 * LETTER + AROUND).min(width);
-        if wanted > left {
+        let wanted = width_of(name, most.min(width));
+        if lines == 0 || wanted > left {
             (lines, left) = (lines + 1, width);
         }
-        left = left.saturating_sub(wanted);
+        left = left.saturating_sub(wanted + GAP);
     }
     lines
 }
@@ -162,22 +176,29 @@ struct Fits {
     round: bool,
     name: bool,
     preset_lines: u32,
+    /// How low a button may get, so that all of them are inside.
+    low: u32,
 }
 
 impl Fits {
-    fn new(area: Area, dial: &SpeedDial, has_time: bool) -> Self {
+    fn new(area: Area, dial: &SpeedDial, has_time: bool, name_height: u32) -> Self {
+        /// What is around everything, and between two lines.
+        const AROUND: u32 = 10;
+        const BETWEEN: u32 = 2;
         let has = |part| u32::from(dial.parts.contains(&part));
-        let width = area.width.saturating_sub(10);
-        let preset_lines = lines_of(dial.presets.iter().map(|preset| &preset.name[..]), width);
+        let width = area.width.saturating_sub(AROUND);
+        let height = area.height.saturating_sub(AROUND);
+        let names = dial.presets.iter().map(|it| &it.name[..]);
+        let preset_lines = lines_of(names, width, WIDEST);
         let beside = has(DialPart::PlusMinus).max(u32::from(has_time));
-        let others = has(DialPart::Tap) + has(DialPart::Factor) + has(DialPart::Apply);
-        let low = (beside + others + preset_lines) * LINE + 10;
+        let others = beside + has(DialPart::Tap) + has(DialPart::Factor) + has(DialPart::Apply);
+        let rows = others + preset_lines;
+        let low = (height / rows.max(1)).min(LINE).saturating_sub(BETWEEN);
         // The dial has a line of its own, and is no use when it is lower than two.
-        let with_round = low + LINE * (1 + u32::from(has_time));
-        let height = area.height;
+        let with_round = (rows + 1 + u32::from(has_time)) * LINE;
         let round = with_round <= height;
-        let used = if round { with_round } else { low };
-        Self { round, name: used + LINE <= height, preset_lines }
+        let used = if round { with_round } else { rows * LINE };
+        Self { round, name: used + name_height <= height, preset_lines, low }
     }
 }
 
@@ -369,7 +390,7 @@ impl Console {
             [DialPart::Hours, DialPart::Minutes, DialPart::Seconds, DialPart::Milliseconds]
                 .into_iter()
                 .any(has);
-        let fits = Fits::new(widget.area, dial, has_time);
+        let fits = Fits::new(widget.area, dial, has_time, line_height(&own));
         let time_field = has_time.then(|| self.time_field(id, time, works, cx));
         let round = (has(DialPart::Dial) && fits.round).then(|| {
             let part = (f64::from(time) / units(dial).round).fract();
@@ -409,9 +430,13 @@ impl Console {
         let wide = |button: Stateful<Div>| button.flex_1().min_w_0();
         // All rows share the height that is left, and the dial takes most of it.
         let row = |lines: f32| {
-            let low = sizes(cx).control_sm;
-            let row = h_flex().w_full().items_stretch().gap_1().flex_shrink_0().flex_grow(1.0);
-            row.min_h(low * lines).max_h(sizes(cx).control_lg * lines)
+            let row = h_flex().w_full().items_stretch().flex_shrink_0().flex_grow(1.0);
+            let between = unit(2.0);
+            let high = |line: Rems| (line + between) * lines - between;
+            row.gap_x(unit(GAP as f32))
+                .gap_y(between)
+                .min_h(high(unit(fits.low as f32)))
+                .max_h(high(sizes(cx).control_lg))
         };
         let (minus, plus) = (
             has(DialPart::PlusMinus).then(|| step("dial-minus", "−".into(), false)),
@@ -454,9 +479,8 @@ impl Console {
             let is_on = preset.time == time;
             button
                 .test_support()
-                .min_h(sizes(cx).control_sm)
-                .min_w(sizes(cx).control_sm)
-                .max_w_full()
+                .min_w_0()
+                .w(unit(width_of(&preset.name, WIDEST) as f32))
                 .flex_grow(1.0)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                 .when(is_on, |button| button.aria_toggled(true.into()))
@@ -468,13 +492,13 @@ impl Console {
             row(fits.preset_lines as f32).flex_wrap().children(presets.collect::<Vec<_>>())
         });
         let shown = duration::write(time);
-        let name = fits.name.then(|| caption(widget).flex_shrink_0());
+        let name = fits.name.then(|| caption(widget).flex_shrink_0().line_clamp(1).text_ellipsis());
         self.base(id, widget, &own, cx)
             .test_support()
             .role(Role::Group)
             .aria_label(widget.caption.clone())
             .aria_value(shown)
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .child(
                 v_flex()
                     .size_full()
@@ -631,14 +655,18 @@ mod tests {
         let parts = [DialPart::Dial, DialPart::PlusMinus, DialPart::Tap].into();
         let presets = ["Rock verse", "Rock chorus", "Slow"].map(preset).to_vec();
         let dial = SpeedDial { parts, presets, ..SpeedDial::default() };
+        /// How high a line of text is.
+        const NAME: u32 = 15;
         let fits = |width, height| {
             let area = Area { x: 0, y: 0, width, height };
-            Fits::new(area, &dial, true)
+            let Fits { round, name, preset_lines, low } = Fits::new(area, &dial, true, NAME);
+            (round, name, preset_lines, low)
         };
-        let made = |round, name, preset_lines| Fits { round, name, preset_lines };
-        assert_eq!(fits(200, 230), made(true, true, 2));
-        assert_eq!(fits(200, 150), made(false, true, 2));
-        assert_eq!(fits(200, 120), made(false, false, 2));
-        assert_eq!(fits(100, 300), made(true, true, 3));
+        assert_eq!(fits(200, 230), (true, true, 2, 24));
+        assert_eq!(fits(200, 150), (false, true, 2, 24));
+        assert_eq!(fits(200, 120), (false, false, 2, 24));
+        assert_eq!(fits(100, 300), (true, true, 3, 24));
+        // Everything gets lower before anything is outside.
+        assert_eq!(fits(200, 90), (false, false, 2, 18));
     }
 }

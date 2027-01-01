@@ -122,6 +122,7 @@ fn rename_folder() {
         assert!(!is_there(screen, folder("Scene/Church"), cx));
 
         // What is typed in an editor is kept when somebody opens the menu of a folder.
+        screen.click(folder("Scene/Hall"), cx);
         screen.click(row(LOOP), cx);
         screen.press(&["f2"], cx);
         write(screen, "Typed", cx);
@@ -145,11 +146,13 @@ fn move_to_folder() {
         drag(screen, row(PALETTES), row(BLANK), cx);
         wait_for_folders(screen, &[(PALETTES, "Church")], cx);
 
-        // A folder is for one type.
+        // A folder is for one type. Without an editor, the list has room for both.
+        screen.click(folder("Scene/Church/Left"), cx);
         drag(screen, row(LOOP), folder("Scene/Church"), cx);
+        screen.click(folder("Scene/Church/Left"), cx);
         // Several go together.
-        click_with_row(screen, BLANK, Modifiers::none(), cx);
-        click_with_row(screen, PALETTES, CTRL, cx);
+        click_with_row(screen, PALETTES, Modifiers::none(), cx);
+        click_with_row(screen, BLANK, CTRL, cx);
         drag(screen, row(BLANK), folder("Scene/Church/Left"), cx);
         let both = [(BLANK, "Church/Left"), (PALETTES, "Church/Left"), (LOOP, "")];
         wait_for_folders(screen, &both, cx);

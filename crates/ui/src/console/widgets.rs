@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{
     self as core, Area, Border, ButtonAction, ButtonState, ConsoleSize, DeskAction, FunctionId,
-    Pages, Show, SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
+    Level, Pages, Show, SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
 };
 use qlcrs_language::tr;
 
@@ -23,6 +23,7 @@ use super::edits::size_now;
 use crate::app::may_close;
 use crate::icons::QlcIcon;
 use crate::settings::{Skin, settings};
+use crate::shared::fader::{self, Sets, centred};
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::parts::{number, play_sign};
 use crate::shared::scaled::unit;
@@ -40,14 +41,19 @@ const COLLAPSED: (u32, u32) = (200, 40);
 /// The positions in projects of QLC+ leave exactly this much for the header of a frame.
 const HEADER: Rems = rems(2.5);
 const HEADER_BUTTON: Rems = rems(2.0);
-/// The handle of a slider and the longest arc of a knob.
-const HANDLE: Rems = rems(1.0);
+const HEADER_SIGN: Rems = rems(1.5);
+/// The longest arc of a knob.
 const KNOB_TURN: f32 = 270.0;
 const LINE_HEIGHT: f32 = 1.2;
 /// The size of text in widgets without a font, in pixels.
 const SMALL_TEXT: f32 = 12.0;
 /// The border of a button and its picture, in pixels.
 const BORDER: f32 = 3.0;
+/// The button of a slider in pixels, as in QLC+, and in one that is lower than this. A second button needs more.
+const KEY: f32 = 36.0;
+const SMALL_KEY: f32 = 24.0;
+const LOW: u32 = 130;
+const SECOND: u32 = 40;
 const ICON: f32 = 26.0;
 
 /// The size on the screen, which is not the one in the project while a frame is collapsed.
@@ -218,7 +224,7 @@ impl Console {
                     .items_center()
                     .justify_center()
                     .child(caption_within(widget, &own, 0.0))
-                    .children(rim(widget, cx))
+                    .children(rim(widget, &own))
                     .into_any_element()
             }
             WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
@@ -293,7 +299,7 @@ impl Console {
                     .rounded(sizes(cx).radius_frame)
                     .border_color(colours(cx).console_override),
             ),
-            None => rim(widget, cx),
+            None => rim(widget, &own),
         };
         if is_page(widget) {
             return cover()
@@ -331,38 +337,51 @@ impl Console {
     ) -> impl IntoElement + use<> {
         let colours = colours(cx);
         let key = |part: &'static str| (part, id.0 as usize);
-        let behind = if frame.solo.is_some() { colours.danger_soft } else { colours.raised };
+        let behind = match frame.solo {
+            Some(_) => [colours.solo_header, colours.solo_header_end],
+            None => [colours.header, colours.header_end],
+        };
         // The user chose the colour for the frame, and the label has another background.
         let chosen = widget.style.foreground.map(rgb);
-        let foreground = legible(chosen, behind).unwrap_or(colours.ink);
+        let chosen = behind.into_iter().fold(chosen, legible);
+        let foreground = chosen.unwrap_or(colours.on_header);
+        let [top, bottom] = behind;
+        let shade =
+            linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0));
+        let name = SharedString::from(widget.caption.clone());
         let runs_inside = frame.collapsed && self.runs_inside(id, &|_| true, cx);
         let is_paged = frame.pages.is_some() && !frame.collapsed;
         let label = h_flex()
+            .id(key("frame-name"))
             .flex_1()
             .min_w_0()
             .h(HEADER_BUTTON)
-            .px_1()
+            .overflow_hidden()
+            .px(unit(3.0))
             .gap_1()
-            .justify_center()
             .rounded(sizes(cx).radius_sm)
-            .bg(behind)
+            .bg(shade)
             .text_color(foreground)
             .font_weight(FontWeight::BOLD)
             .when(runs_inside, |label| label.child(play_sign(colours)))
-            .child(with_font(div(), own.font.as_deref()).line_clamp(2).child(caption(widget)));
-        let button = |part: &'static str| Button::new(key(part)).outline().size(HEADER_BUTTON);
-        let collapse = button("collapse")
-            .icon(if frame.collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
-            .tooltip(if frame.collapsed { tr!("Expand") } else { tr!("Collapse") })
+            .child(with_font(div(), own.font.as_deref()).whitespace_nowrap().child(name.clone()))
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
+        let collapse = match frame.collapsed {
+            true => (QlcIcon::Expand, tr!("Expand")),
+            false => (QlcIcon::Collapse, tr!("Collapse")),
+        };
+        let collapse = key_button(key("collapse"), colours.console_key, cx)
+            .size(HEADER_BUTTON)
+            .child(collapse.0.image().size(HEADER_SIGN))
+            .tooltip(collapse.1)
             .on_click(cx.listener(move |this, _, _, cx| this.collapse(id, cx)));
         let enable = frame.show_enable_button.then(|| {
-            button("enable")
-                .px_0()
-                .label(if enabled { tr!("On") } else { tr!("Off") })
+            let behind = if enabled { colours.console_key_on } else { colours.console_key };
+            key_button(key("enable"), behind, cx)
+                .size(HEADER_BUTTON)
+                .child(QlcIcon::Check.of_tool(enabled, cx).size(HEADER_SIGN))
+                .accessibility_label(if enabled { tr!("On") } else { tr!("Off") })
                 .toggled(enabled)
-                // It has to stand out from any colour of the frame.
-                .bg(if enabled { colours.edit_soft } else { colours.raised })
-                .text_color(if enabled { colours.edit_ink } else { colours.ink })
                 .tooltip(if enabled { tr!("Turn the frame off") } else { tr!("Turn the frame on") })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.operate(DeskAction::Enable(id, !enabled), cx);
@@ -376,7 +395,9 @@ impl Console {
             .w_full()
             .h(HEADER)
             .p_1()
-            .gap(unit(2.0))
+            // As in QLC+, a narrow frame leaves all its room to the name.
+            .pr(px(1.0))
+            .gap(px(1.0))
             .child(collapse)
             .child(label)
             .children(enable)
@@ -392,13 +413,14 @@ impl Console {
     ) -> impl IntoElement + use<> {
         let key = |part: &'static str| (part, id.0 as usize);
         let step = |part: &'static str, icon, name: &'static str, to: Option<u16>| {
-            Button::new(key(part)).outline().size(HEADER_BUTTON).icon(icon).tooltip(name).on_click(
-                cx.listener(move |this, _, _, cx| {
+            let button = key_button(key(part), colours(cx).console_key, cx);
+            button.size(HEADER_BUTTON).icon(icon).tooltip(name).on_click(cx.listener(
+                move |this, _, _, cx| {
                     if let Some(page) = to {
                         this.operate(DeskAction::Turn(id, page), cx);
                     }
-                }),
-            )
+                },
+            ))
         };
         let name = pages.pages.get(usize::from(page)).map_or(String::new(), |it| it.name.clone());
         let runs_elsewhere = self.runs_inside(id, &|other| other != page, cx);
@@ -522,14 +544,17 @@ impl Console {
                 let is_small = skin(cx) == Skin::Modern && widget.area.width < SMALL;
                 element.child(if is_small { sign.size_3() } else { sign.size_4() })
             })
-            // Inside of the border that shows the state.
-            .children(rim(widget, cx).map(|rim| cover().p(unit(BORDER)).child(rim.relative())))
             .map(|element| match has_led {
                 false => {
                     let has_room = widget.area.width >= 96 && widget.area.height >= 56;
                     element.child(border_of(button, state, has_room && !is_flash, cx))
                 }
                 true => element.child(led(id, widget, button, state, cx)),
+            })
+            // As in QLC+, over the edge of the border that shows the state.
+            .when(widget.style.border != Border::None, |element| {
+                let line = cover().rounded(sizes(cx).radius_pad).border_1();
+                element.child(line.border_color(shade_of(own.background)))
             })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.press(id, cx)))
             .when_some(name.filter(|_| around.has_tooltips), |element, name| {
@@ -552,53 +577,74 @@ impl Console {
     ) -> AnyElement {
         let own = around.inside(&widget.style, true);
         let (low, high) = slider.range();
-        let (value, holds, colour) = match self.session.read(cx).now().desk.get(&id) {
+        let now = self.session.read(cx).now();
+        let (value, holds, colour) = match now.desk.get(&id) {
             Some(&WidgetState::Slider { value, holds, colour }) => (value, holds, colour),
             _ => (low, false, None),
+        };
+        let value = match &slider.drives {
+            // As in QLC+, it only follows the channels in operate mode.
+            SliderDrives::Level(Level { follows: Some(_), value: saved, .. })
+                if !now.live.operating && !holds =>
+            {
+                *saved
+            }
+            _ => value,
         };
         // While it is dragged, it follows the hand and not the answers that are on their way.
         let value = self.dragged(id).unwrap_or(value);
         let part = f32::from(value.saturating_sub(low)) / f32::from((high - low).max(1));
         let shown = SharedString::from(match slider.percent {
-            true => format!("{}%", (part * 100.0) as u8),
-            false => value.to_string(),
+            true => format!("{:03}%", (part * 100.0) as u8),
+            false => format!("{value:03}"),
         });
         let control = match slider.knob {
             true => self.knob(part, slider.inverted, None, &own, cx).into_any_element(),
             false => self.fader(id, part, slider, &own, cx).into_any_element(),
         };
         let key = |name: &'static str| (name, id.0 as usize);
-        let small = |name| div().id(key(name)).test_support().flex_shrink_0().size(unit(24.0));
-        let extra = match &slider.drives {
+        let has_two = matches!(&slider.drives, SliderDrives::Level(level)
+            if level.follows.is_some() && level.colour != core::ClickAndGo::Nothing);
+        let low_below = if has_two { LOW + SECOND } else { LOW };
+        let side = unit(if widget.area.height < low_below { SMALL_KEY } else { KEY });
+        let sign = side * 0.75;
+        let (go, below) = match &slider.drives {
             SliderDrives::Level(level) => {
                 let works = self.operating && own.enabled;
                 let go = self.click_and_go(id, level, value, colour, works, cx);
                 let reset = level.follows.is_some().then(|| {
-                    Button::new(key("let-go"))
-                        .outline()
-                        .xsmall()
-                        .icon(IconName::X)
+                    let look = colours(cx);
+                    let behind = if holds { look.console_key_held } else { look.console_key };
+                    key_button(key("let-go"), behind, cx)
+                        .size(side)
+                        .max_w_full()
+                        .flex_shrink_0()
+                        .child(QlcIcon::Close.image().size(sign))
                         .tooltip(tr!("Follow the channels again"))
-                        .when(holds, |button| button.bg(colours(cx).danger_soft))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.use_widget(DeskAction::LetGo(id), cx);
                         }))
                         .into_any_element()
                 });
-                [go, reset]
+                (go, reset)
             }
             SliderDrives::Function { flash: Some(_), .. } => {
-                let button = small("flash")
+                let button = div()
+                    .id(key("flash"))
+                    .test_support()
+                    .flex_shrink_0()
+                    .size(side)
+                    .max_w_full()
                     .role(Role::Button)
                     .aria_label(tr!("Flash"))
                     .rounded(sizes(cx).radius_sm)
                     .border_1()
                     .border_color(colours(cx).edge)
-                    .bg(colours(cx).raised)
+                    .bg(colours(cx).console_key)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(QlcIcon::Flash.image().size_4())
+                    .child(QlcIcon::Flash.image().size(sign))
                     .tooltip(|window, cx| Tooltip::new(tr!("Flash")).build(window, cx))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -607,11 +653,11 @@ impl Console {
                             this.press(id, cx);
                         }),
                     );
-                [Some(button.into_any_element()), None]
+                (None, Some(button.into_any_element()))
             }
             SliderDrives::Function { flash: None, .. }
             | SliderDrives::Submaster { .. }
-            | SliderDrives::GrandMaster => [None, None],
+            | SliderDrives::GrandMaster => (None, None),
         };
         self.base(id, widget, &own, cx)
             .test_support()
@@ -621,7 +667,7 @@ impl Console {
             .aria_numeric_value(f64::from(value))
             .aria_min_numeric_value(f64::from(low))
             .aria_max_numeric_value(f64::from(high))
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .child(
                 v_flex()
                     .size_full()
@@ -630,8 +676,9 @@ impl Console {
                     .items_center()
                     .child(number(shown).flex_shrink_0())
                     .child(control)
-                    .children(extra.into_iter().flatten())
-                    .child(caption(widget).flex_shrink_0()),
+                    .children(go)
+                    .child(caption(widget).flex_shrink_0())
+                    .children(below),
             )
             // In a frame that is off, it must not seem to follow the hand.
             .when(self.operating && own.enabled, |element| {
@@ -668,11 +715,12 @@ impl Console {
         own: &Around,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let fill = match slider.drives {
-            SliderDrives::Submaster { .. } if !own.is_coloured => Some(colours(cx).ok_ink),
-            _ => None,
+        let sets = match slider.drives {
+            SliderDrives::Submaster { .. } => Sets::Submaster,
+            SliderDrives::GrandMaster => Sets::GrandMaster,
+            SliderDrives::Level(_) | SliderDrives::Function { .. } => Sets::Level,
         };
-        self.draw_track(id, part, slider.inverted, fill, own, cx)
+        self.draw_track(id, part, slider.inverted, sets, own, cx)
     }
 
     /// A fader that goes up.
@@ -683,7 +731,7 @@ impl Console {
         own: &Around,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        self.draw_track(id, part, false, None, own, cx)
+        self.draw_track(id, part, false, Sets::Level, own, cx)
     }
 
     fn draw_track(
@@ -691,60 +739,56 @@ impl Console {
         id: WidgetId,
         part: f32,
         inverted: bool,
-        fill: Option<Rgba>,
+        sets: Sets,
         own: &Around,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let colours = colours(cx);
-        let [track, usual, edge] = own.track(cx);
-        let fill = fill.unwrap_or(usual);
+        let (back, filled) = match skin(cx) {
+            Skin::Classic => (fader::back(cx), fader::fill(sets, cx)),
+            Skin::Modern => {
+                let [track, usual, edge] = own.track(cx);
+                let colour = match sets {
+                    Sets::Submaster if !own.is_coloured => colours(cx).submaster_fill,
+                    _ => usual,
+                };
+                let line = |colour| div().w(unit(4.0)).rounded_full().bg(colour);
+                (line(track).border_1().border_color(edge), line(colour))
+            }
+        };
         let up = if inverted { 1.0 - part } else { part };
-        let line =
-            || div().absolute().left(relative(0.5)).ml(unit(-2.0)).w(unit(4.0)).rounded_full();
         let lengths = self.lengths.clone();
-        let filled = line().h(relative(part)).bg(fill);
-        let handle = div()
-            .absolute()
-            .bottom(relative(up))
-            .left(relative(0.5))
-            .ml(unit(-16.0))
-            .w(unit(32.0))
-            .h(HANDLE)
-            .rounded(sizes(cx).radius_sm)
-            .border_1()
-            .border_color(colours.edge)
-            .bg(colours.cap)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().w(unit(14.0)).h(px(2.0)).bg(colours.cap_line));
-        div()
-            .relative()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .child(line().top_0().bottom_0().bg(track).border_1().border_color(edge))
-            .child(
-                // Where the lower edge of the handle can be.
-                div()
-                    .absolute()
-                    .top(HANDLE)
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .child(
-                        canvas(
-                            move |bounds, _, _| {
-                                lengths.borrow_mut().insert(id, bounds.size.height);
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
+        let filled = (part > 0.0).then(|| {
+            let filled = centred(filled).h(relative(part));
+            if inverted { filled.top_0() } else { filled.bottom_0() }
+        });
+        div().relative().w_full().flex_1().min_h_0().child(centred(back).top_0().bottom_0()).child(
+            // Where the lower edge of the handle can be.
+            div()
+                .absolute()
+                .top(sizes(cx).fader_cap)
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            lengths.borrow_mut().insert(id, bounds.size.height);
+                        },
+                        |_, _, _, _| {},
                     )
-                    .child(if inverted { filled.top_0() } else { filled.bottom_0() })
-                    .child(handle),
-            )
+                    .absolute()
+                    .size_full(),
+                )
+                .children(filled)
+                .child(
+                    fader::cap(sets, cx)
+                        .absolute()
+                        .bottom(relative(up))
+                        .left(relative(0.5))
+                        .ml(unit(-16.0))
+                        .w(unit(32.0)),
+                ),
+        )
     }
 
     pub(super) fn knob(
@@ -846,6 +890,12 @@ pub fn caption(widget: &Widget) -> Div {
     div().max_w_full().text_center().child(SharedString::from(widget.caption.clone()))
 }
 
+/// How high a line of text in the widget is, in pixels.
+pub(super) fn line_height(own: &Around) -> u32 {
+    let size = own.font.as_deref().and_then(QtFont::read).map_or(SMALL_TEXT, |font| font.size);
+    (size * LINE_HEIGHT).ceil() as u32
+}
+
 /// The caption with as many lines as fit into the widget next to something else.
 fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     let size = own.font.as_deref().and_then(QtFont::read).map_or(SMALL_TEXT, |font| font.size);
@@ -854,15 +904,33 @@ fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     caption(widget).line_clamp(lines as usize).text_ellipsis()
 }
 
-/// The border that the user chose. A raised one is thicker where its shadow would be.
-pub(super) fn rim(widget: &Widget, cx: &App) -> Option<Div> {
-    let look = colours(cx);
-    let line = cover().border_1();
+/// The border that the user chose. As in QLC+, it is a little darker than the background, so that nobody sees
+/// it on black. A raised one is thicker where its shadow would be.
+pub(super) fn rim(widget: &Widget, own: &Around) -> Option<Div> {
+    let line = cover().border_1().border_color(shade_of(own.background));
     match widget.style.border {
         Border::None => None,
-        Border::Sunken => Some(line.border_color(look.line)),
-        Border::Raised => Some(line.border_b_2().border_r_2().border_color(look.edge)),
+        Border::Sunken => Some(line),
+        Border::Raised => Some(line.border_b_2().border_r_2()),
     }
+}
+
+/// What the style of QLC+ draws around a widget with this background.
+fn shade_of(background: Rgba) -> Rgba {
+    const DARKER: f32 = 1.08 / 1.4;
+    let Rgba { r, g, b, a } = background;
+    Rgba { r: r * DARKER, g: g * DARKER, b: b * DARKER, a }
+}
+
+/// A small button in a widget. Its colour does not come from the theme, so it keeps it under the pointer.
+fn key_button(key: impl Into<ElementId>, behind: Rgba, cx: &App) -> Button {
+    let look = ButtonCustomVariant::new(cx)
+        .color(behind.into())
+        .foreground(colours(cx).on_console_key.into())
+        .hover(behind.into())
+        .active(colours(cx).edge.into());
+    let button = Button::new(key).custom(look).px_0();
+    button.bg(behind).border_1().border_color(colours(cx).edge)
 }
 
 /// A button that is narrower has hardly room beside its caption.
@@ -896,7 +964,7 @@ fn border_of(button: &core::Button, state: ButtonState, has_room: bool, cx: &App
     let colours = colours(cx);
     let Some(colour) = colour_of(button, state, colours) else {
         return match skin(cx) {
-            Skin::Classic => frame_line(colours.console_off, cx),
+            Skin::Classic => frame_line(colours.console_off, cx).border_2(),
             Skin::Modern => {
                 cover().rounded(sizes(cx).radius_pad).border_1().border_color(colours.edge)
             }

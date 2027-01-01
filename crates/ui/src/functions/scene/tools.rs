@@ -43,7 +43,7 @@ impl SceneEditor {
             (true, false, true) => tr!("Colour of all fixtures"),
             (true, false, false) => tr!("Colour of the selected fixtures"),
         };
-        tool("colour-tool", QlcIcon::ColourWheel, name, can_mix)
+        tool("colour-tool", QlcIcon::Colour, name, can_mix)
             .on_click(cx.listener(|this, _, window, cx| this.choose_colour(window, cx)))
     }
 

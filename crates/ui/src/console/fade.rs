@@ -17,6 +17,10 @@ pub(super) struct Fader {
     pub knob: Option<u16>,
 }
 
+/// How far the hand goes at least from the lowest to the highest value. On a low slider the handle has only a few
+/// pixels, and there a slip would send full light.
+pub(super) const SHORTEST: Pixels = px(64.0);
+
 impl From<WidgetId> for Fader {
     fn from(widget: WidgetId) -> Self {
         Self { widget, knob: None }
@@ -72,7 +76,7 @@ impl Console {
         let length = self.lengths.borrow().get(&fader.widget).copied();
         let travel = match fader.knob {
             Some(_) => KNOB_TRAVEL,
-            None => length.unwrap_or(px(1.0)).max(px(1.0)),
+            None => length.unwrap_or_default().max(SHORTEST),
         };
         let part = (at - to) / travel / if fine { FINE } else { 1.0 };
         let new = (value + part * top).clamp(0.0, top);

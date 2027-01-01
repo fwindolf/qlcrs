@@ -12,11 +12,11 @@ use qlcrs_language::{text, tr, translate};
 use super::dial::Typed;
 use super::{Console, Held};
 use crate::session::{Session, Status};
-use crate::shared::fader::{CAP, fader, moved, percent, stepped, value_button};
+use crate::shared::fader::{Sets, fader_of, moved, percent, stepped, value_button};
 use crate::shared::feedback::States;
 use crate::shared::form::group;
 use crate::shared::trigger::TriggerField;
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 /// How far above and below the handle it can still be grabbed.
 const MARGIN: Rems = rems(0.75);
@@ -55,7 +55,8 @@ impl Console {
         let inverted = session.now().show.grand_master.inverted;
         let value = self.master(cx);
         let place = f32::from(value) / 255.0;
-        let track = fader(
+        let track = fader_of(
+            Sets::GrandMaster,
             "grand-master",
             tr!("Grand master").into(),
             value,
@@ -75,6 +76,7 @@ impl Console {
                 cx.stop_propagation();
             }
         }));
+        let cap = sizes(cx).fader_cap;
         // Only the handle can be held, because a slip beside it must not change the light.
         let handle = div()
             .id("grand-master-handle")
@@ -83,7 +85,7 @@ impl Console {
             .bottom(relative(if inverted { 1.0 - place } else { place }))
             .w_full()
             .mb(-MARGIN)
-            .h(CAP + MARGIN + MARGIN)
+            .h(cap + MARGIN + MARGIN)
             .when(works, |handle| {
                 handle.on_mouse_down(
                     MouseButton::Left,
@@ -98,13 +100,13 @@ impl Console {
                     }),
                 )
             });
-        let reach = div().absolute().top(CAP).bottom_0().left_0().right_0().child(handle);
+        let reach = div().absolute().top(cap).bottom_0().left_0().right_0().child(handle);
         let number = match self.typed_field(Typed::Master, tr!("Grand master"), cx) {
             Some(field) => field.w_full().flex_shrink_0().into_any_element(),
             None => value_button(
                 "grand-master-value",
                 tr!("Grand master"),
-                percent(value).into(),
+                format!("{:0>3}", percent(value)).into(),
                 value < u8::MAX,
                 cx,
             )
@@ -129,9 +131,7 @@ impl Console {
             .child(v_flex().relative().w_full().flex_1().min_h_0().child(track).child(reach))
             .when(!low, |master| {
                 let name = div().text_xs().text_center().text_color(colours(cx).ink_muted);
-                master.child(name.child(
-                    tr!("with a space where a narrow column may break it" => "Grand master"),
-                ))
+                master.child(name.child(tr!("GM")))
             })
     }
 

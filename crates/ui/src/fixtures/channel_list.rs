@@ -227,6 +227,9 @@ impl ChannelList {
         let Some((channel, def)) = found else {
             let icon = match Row::of(&item.id) {
                 Some(Row::Universe(_)) => QlcIcon::InputOutput,
+                Some(Row::Fixture(id)) if let Some(fixture) = self.show.fixtures.get(&id) => {
+                    QlcIcon::of_fixture(&self.show, fixture)
+                }
                 _ => QlcIcon::Fixture,
             };
             return line.child(name(icon.image().into_any_element())).into_any_element();

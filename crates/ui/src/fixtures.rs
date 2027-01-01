@@ -640,7 +640,7 @@ impl Fixtures {
         let more = lights.len().saturating_sub(LAMPS);
         let lamps = lights.into_iter().take(LAMPS).map(|light| lamp(light, colours));
         line.pl_6()
-            .child(QlcIcon::Fixture.image())
+            .child(QlcIcon::of_fixture(&self.show, fixture).image())
             .child(text())
             .child(
                 h_flex().flex_shrink_0().gap_1().children(lamps).children(

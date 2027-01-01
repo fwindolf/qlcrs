@@ -11,9 +11,9 @@ use gpui_kit::{
     px, size,
 };
 use qlcrs_core::{
-    Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, GrandMaster,
-    LiveAction, Page, Pages, Show, Slider, SliderDrives, Style, Trigger, Widget, WidgetId,
-    WidgetKind, WidgetState,
+    Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
+    FixtureId, Frame, FunctionId, GrandMaster, Level, LiveAction, Page, Pages, Show, Slider,
+    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
 };
 
 use qlcrs_api::{Client, Proposal, Request, Right};
@@ -720,4 +720,89 @@ fn the_edit_that_collapses_a_frame_without_a_caption_says_what_it_was(cx: &mut T
         screen.click(("collapse", A.0 as usize), cx);
         screen.wait(cx, |session| session.now().history.undo.as_deref() == Some(label));
     }
+}
+
+#[gpui_kit::test]
+fn a_slider_that_follows_channels_shows_its_saved_level_in_design_mode(cx: &mut TestAppContext) {
+    let level = Level {
+        channels: vec![(FixtureId(0), 0)],
+        low: 0,
+        high: 255,
+        value: 94,
+        follows: Some(Trigger::default()),
+        colour: ClickAndGo::Nothing,
+    };
+    let WidgetKind::Slider(plain) = slider(WARM) else { unreachable!() };
+    let kind = WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), ..plain });
+    let screen = design("console-saved-level", vec![(A, widget((720, 20), 50, kind))], cx);
+    let shown = |cx: &mut TestAppContext| {
+        screen.settle(cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(A)).value().map(str::to_owned)
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(cx).as_deref(), Some("094"));
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    // Nothing lights the channel. The value has three digits, as in QLC+.
+    assert_eq!(shown(cx).as_deref(), Some("000"));
+}
+
+#[gpui_kit::test]
+fn a_slip_on_a_low_slider_does_not_send_full_light(cx: &mut TestAppContext) {
+    let level = Level {
+        channels: vec![(FixtureId(0), 0)],
+        low: 0,
+        high: 255,
+        value: 0,
+        follows: Some(Trigger::default()),
+        colour: ClickAndGo::Single,
+    };
+    let WidgetKind::Slider(plain) = slider(WARM) else { unreachable!() };
+    let kind = WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), ..plain });
+    let mut low = widget((720, 20), 50, kind);
+    (low.area.width, low.area.height) = (60, 100);
+    let screen = on_console("console-low-slider", vec![(A, low)], cx);
+    let at = screen.center(on(A), cx) - point(px(0.0), px(42.0));
+    let button = MouseButton::Left;
+    send(&screen, MouseDownEvent { button, position: at, ..Default::default() }, cx);
+    let position = at - point(px(0.0), px(5.0));
+    send(&screen, MouseMoveEvent { position, ..Default::default() }, cx);
+    let value = |session: &Session| match session.now().desk.get(&A) {
+        Some(&WidgetState::Slider { value, .. }) => value,
+        _ => 0,
+    };
+    screen.wait(cx, |session| value(session) > 0);
+    screen.settle(cx);
+    let value = screen.session.read_with(cx, |session, _| value(session));
+    assert!(value <= 30, "{value}");
+}
+
+#[gpui_kit::test]
+fn everything_in_a_speed_dial_is_inside_of_it(cx: &mut TestAppContext) {
+    let names = ["Verse", "Chorus", "Long bridge", "Slow", "The very last song", "Encore", "Rock"];
+    let preset = |name: &str| DialPreset { name: name.into(), ..DialPreset::default() };
+    let presets = names.map(preset).to_vec();
+    let dial = SpeedDial { parts: [DialPart::Tap].into(), presets, ..SpeedDial::default() };
+    let sizes = [(265, 185), (200, 120), (100, 200)];
+    let widgets = (A.0..).zip(sizes).map(|(id, (width, height))| {
+        let place = (720, 20 + 210 * (id - A.0) as i32);
+        let mut widget = widget(place, id, WidgetKind::SpeedDial(dial.clone()));
+        (widget.area.width, widget.area.height) = (width, height);
+        (WidgetId(id), widget)
+    });
+    let screen = design("dial-inside", widgets.collect(), cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        for (id, size) in (A.0..).zip(sizes) {
+            let around = window.find(on(WidgetId(id))).bounds();
+            for place in 0..names.len() {
+                let button = window.find(format!("dial-preset-{id}-{place}")).bounds();
+                assert!(button.is_contained_within(&around), "{size:?}, {place}: {button:?}");
+            }
+        }
+    })
+    .unwrap();
 }

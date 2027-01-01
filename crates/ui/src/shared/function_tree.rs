@@ -45,8 +45,8 @@ pub fn kinds_of(show: &Show) -> impl Iterator<Item = (Kind, &FunctionKind)> {
     })
 }
 
-/// In the order of QLC+.
-const KINDS: [&str; 10] = [
+/// In the order of the buttons of QLC+.
+pub const KINDS: [&str; 10] = [
     "Scene",
     "Chaser",
     "Sequence",
@@ -107,11 +107,12 @@ pub fn wanted_by_type(
         .filter(|(name, ..)| fits(name, search))
         .collect();
     fitting.sort_by(|(a, a_id, _), (b, b_id, _)| (a, a_id).cmp(&(b, b_id)));
-    let mut kinds: BTreeMap<usize, Folder> = BTreeMap::new();
+    // By name, as in QLC+.
+    let mut kinds: BTreeMap<_, Folder> = BTreeMap::new();
     for (_, id, function) in fitting {
-        let name = kind_of(&function.kind).name;
-        let place = KINDS.iter().position(|kind| *kind == name).unwrap_or(KINDS.len());
-        let mut folder = kinds.entry(place).or_insert_with(|| Folder {
+        let kind = kind_of(&function.kind);
+        let (name, label) = (kind.name, kind.label().to_lowercase());
+        let mut folder = kinds.entry((label, name)).or_insert_with(|| Folder {
             path: name.into(),
             name: name.into(),
             ..Folder::default()
@@ -193,11 +194,11 @@ mod tests {
             Function { hidden: true, ..scene("Bound", "") },
         ];
         let expected = [
+            ("Collection", vec![0]),
             ("Scene", vec![3]),
             ("Scene/Stage", vec![]),
             ("Scene/Stage/Back", vec![4]),
             ("Scene/Stage/left", vec![2, 1]),
-            ("Collection", vec![0]),
         ];
         assert_eq!(outline(functions, ""), expected.map(|(path, ids)| (path.into(), ids)));
     }

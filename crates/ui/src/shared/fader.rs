@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_language::tr;
 
@@ -10,8 +11,6 @@ use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
 
 const SHORTEST: Rems = rems(3.0);
-/// The height of the handle.
-pub const CAP: Rems = rems(1.0);
 /// With Shift, a fader moves this many times slower than the hand.
 const FINE: f32 = 8.0;
 const PAGE_STEP: i16 = 16;
@@ -50,6 +49,73 @@ pub fn percent(value: u8) -> String {
     format!("{percent}%")
 }
 
+/// What a fader sets. QLC+ has a handle of another colour for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sets {
+    Level,
+    Submaster,
+    GrandMaster,
+}
+
+/// The handle. It is as wide as it is told to be.
+pub fn cap(sets: Sets, cx: &App) -> Div {
+    let (colours, sizes) = (colours(cx), sizes(cx));
+    let [top, middle, bottom] = match sets {
+        Sets::Level => [colours.cap, colours.cap_mid, colours.cap_end],
+        Sets::Submaster => {
+            [colours.submaster_cap, colours.submaster_cap_mid, colours.submaster_cap_end]
+        }
+        Sets::GrandMaster => [colours.master_cap, colours.master_cap_mid, colours.master_cap],
+    };
+    let half = |from: Rgba, to: Rgba| {
+        let shade =
+            linear_gradient(180.0, linear_color_stop(from, 0.0), linear_color_stop(to, 1.0));
+        div().w_full().flex_1().bg(shade)
+    };
+    let line = div().w(sizes.cap_mark).max_w_full().h(px(2.0)).bg(colours.cap_line);
+    v_flex()
+        .relative()
+        .h(sizes.fader_cap)
+        .rounded(sizes.radius_sm)
+        .border_1()
+        .border_color(colours.cap_edge)
+        .bg(middle)
+        .child(half(top, middle).rounded_t(sizes.radius_sm))
+        .child(half(middle, bottom).rounded_b(sizes.radius_sm))
+        .child(div().absolute().size_full().flex().items_center().justify_center().child(line))
+}
+
+/// The track behind the handle.
+pub fn back(cx: &App) -> Div {
+    let look = colours(cx);
+    bar([look.fader_back, look.fader_back_end, look.fader_back_edge], cx)
+}
+
+/// What is filled of the track.
+pub fn fill(sets: Sets, cx: &App) -> Div {
+    let look = colours(cx);
+    let [from, to] = match sets {
+        Sets::Submaster => [look.submaster_fill, look.submaster_fill_end],
+        Sets::Level | Sets::GrandMaster => [look.fader_fill, look.fader_fill_end],
+    };
+    bar([from, to, look.fader_fill_edge], cx)
+}
+
+fn bar([from, to, edge]: [Rgba; 3], cx: &App) -> Div {
+    let shade = linear_gradient(90.0, linear_color_stop(from, 0.0), linear_color_stop(to, 1.0));
+    div()
+        .w(sizes(cx).fader_track)
+        .rounded(sizes(cx).radius_track)
+        .border_1()
+        .border_color(edge)
+        .bg(shade)
+}
+
+/// Puts a part of the track into the middle of the fader.
+pub fn centred(part: Div) -> Div {
+    div().absolute().w_full().flex().justify_center().child(part.h_full())
+}
+
 /// The track with the handle. It fills the height that is left. Inverted, up is less.
 pub fn fader(
     id: impl Into<ElementId>,
@@ -59,13 +125,26 @@ pub fn fader(
     inverted: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let colours = colours(cx);
+    fader_of(Sets::Level, id, title, value, travel, inverted, cx)
+}
+
+/// The same for something else than a level.
+pub fn fader_of(
+    sets: Sets,
+    id: impl Into<ElementId>,
+    title: SharedString,
+    value: u8,
+    travel: &Travel,
+    inverted: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let part = f32::from(value) / 255.0;
     let place = if inverted { 1.0 - part } else { part };
     let travel = travel.clone();
-    let track = sizes(cx).fader_track;
-    let bar = || div().absolute().left(relative(0.5)).ml(track * -0.5).w(track);
-    let filled = bar().h(relative(part)).rounded_full().bg(colours.ink_muted);
+    let filled = (value > 0).then(|| {
+        let filled = centred(fill(sets, cx)).h(relative(part));
+        if inverted { filled.top_0() } else { filled.bottom_0() }
+    });
     div()
         .id(id)
         .role(Role::Slider)
@@ -78,12 +157,12 @@ pub fn fader(
         .w_full()
         .flex_1()
         .min_h(SHORTEST)
-        .child(bar().top_0().bottom_0().rounded_full().bg(colours.well))
+        .child(centred(back(cx)).top_0().bottom_0())
         .child(
             // Where the lower edge of the handle can be.
             div()
                 .absolute()
-                .top(CAP)
+                .top(sizes(cx).fader_cap)
                 .bottom_0()
                 .left_0()
                 .right_0()
@@ -92,23 +171,8 @@ pub fn fader(
                         .absolute()
                         .size_full(),
                 )
-                .child(if inverted { filled.top_0() } else { filled.bottom_0() })
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(relative(place))
-                        .left_2()
-                        .right_2()
-                        .h(CAP)
-                        .rounded(sizes(cx).radius_sm)
-                        .border_1()
-                        .border_color(colours.edge)
-                        .bg(colours.cap)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().w_3p5().h(px(2.0)).bg(colours.cap_line)),
-                ),
+                .children(filled)
+                .child(cap(sets, cx).absolute().bottom(relative(place)).left_2().right_2()),
         )
         .focus_visible(|style| style.shadow(focus_ring(cx)))
 }

@@ -389,7 +389,7 @@ impl Console {
                         .child(buttons),
                 ),
             )
-            .children(rim(widget, cx))
+            .children(rim(widget, &own))
             .into_any_element()
     }
 

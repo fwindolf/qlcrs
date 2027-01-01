@@ -9,6 +9,7 @@ mod saving;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -25,7 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
-use qlcrs_core::LiveAction;
+use qlcrs_core::{FunctionKind, LiveAction};
 use qlcrs_language::{means, text, tr, translate};
 
 use self::detached::Place;
@@ -48,6 +49,7 @@ use crate::session::{Session, Status};
 use crate::settings::{Skin, remember, settings};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
+use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, switch, tool};
 use crate::shows::Shows;
 use crate::theme::{colours, sizes};
@@ -121,7 +123,8 @@ const MONITOR: &str = text!("Monitor");
 const ADDRESS_TOOL: &str = text!("Address tool");
 const DUMP: &str = text!("Dump DMX values to a function");
 const FULL_SCREEN: &str = text!("Full screen");
-const LIVE_EDIT: &str = text!("Edit the virtual console during the show");
+const LIVE_EDIT: &str = text!("Live edit a function");
+const LIVE_EDIT_CONSOLE: &str = text!("Edit the virtual console during the show");
 
 /// In milliseconds, as QLC+ offers them.
 const FADES: [(u32, &str); 4] = [
@@ -278,6 +281,12 @@ impl App {
             focus,
             left: None,
         }
+    }
+
+    /// Shows the functions of all types, which are closed at first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_types(&self, cx: &mut Context<Self>) {
+        self.functions.update(cx, |functions, cx| functions.open_types(cx));
     }
 
     /// Where the console of a kiosk has a button to close the program.
@@ -565,6 +574,7 @@ impl App {
         let waiting = problems(live);
         let held = live.simple_desk.values.len();
         let roomy = window.viewport_size().width >= ROOMY;
+        let is_classic = theme::skin(cx) == Skin::Classic;
         let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
         let tab = |page: Page| {
             let on = self.page == page;
@@ -585,15 +595,26 @@ impl App {
                 })
                 .aria_selected(on)
                 .test_support()
-                .h(sizes(cx).control)
                 .map(|tab| if roomy { tab.px_3() } else { tab.px_2() })
                 .gap_2()
-                .rounded(theme.radius)
                 .text_sm()
-                .text_color(if on { colours.edit_ink } else { colours.ink_muted })
-                .when(on, |tab| tab.bg(colours.edit_soft))
+                .map(|tab| match is_classic {
+                    // Attached to the page above, as in QLC+.
+                    true => tab
+                        .h_full()
+                        .border_r_1()
+                        .border_color(colours.line)
+                        .text_color(if on { colours.ink } else { colours.ink_muted })
+                        .when(on, |tab| tab.bg(colours.raised)),
+                    false => tab
+                        .h(sizes(cx).control)
+                        .rounded(theme.radius)
+                        .text_color(if on { colours.edit_ink } else { colours.ink_muted })
+                        .when(on, |tab| tab.bg(colours.edit_soft)),
+                })
                 .child(div().flex_shrink_0().child(icon.image()))
                 .child(div().truncate().child(label))
+                .when(on, |tab| tab.flex_shrink_0())
                 .when(!roomy, |tab| {
                     tab.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
                 })
@@ -624,38 +645,23 @@ impl App {
                     }
                 }))
         };
-        let (app, is_main) = (cx.entity(), self.main.is_none());
         let pages = Page::ALL.into_iter().filter(|page| !self.is_detached(*page));
         // Long names give way, never what stands behind them.
         h_flex()
-            .h(sizes(cx).bar)
+            .h(sizes(cx).tab_bar)
             .flex_shrink_0()
-            .px_2()
+            .map(|bar| if is_classic { bar.pr_2() } else { bar.px_2() })
             .gap_1()
             .border_t_1()
             .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
-            .child(h_flex().flex_1().min_w_0().gap_1().children(pages.map(tab)))
             .child(
-                Button::new("help")
-                    .flex_shrink_0()
-                    .ghost()
-                    .compact()
-                    .child(QlcIcon::Help.image())
-                    .tooltip(tr!("Help"))
-                    .accessibility_label(tr!("Help"))
-                    .dropdown_menu(move |menu, _, _| {
-                        let app = app.clone();
-                        let language =
-                            PopupMenuItem::new(menu_name()).on_click(move |_, window, cx| {
-                                app.update(cx, |app, cx| app.ask_for_language(window, cx));
-                            });
-                        let about = PopupMenuItem::new(tr!("About QLCrs"))
-                            .on_click(|_, window, cx| show_about(window, cx));
-                        let menu = menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual));
-                        // All windows speak the same.
-                        menu.item(about).when(is_main, |menu| menu.item(language))
-                    }),
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .when(!is_classic, |tabs| tabs.gap_1())
+                    .children(pages.map(tab)),
             )
             .child(
                 Button::new("theme")
@@ -708,10 +714,42 @@ impl App {
         self.console.update(cx, |console, cx| console.switch_live_edit(window, cx));
     }
 
-    fn live_edit(&self, cx: &mut Context<Self>) -> Button {
+    /// Beside the console, which goes on in this window.
+    fn live_edit_function(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pick = Pick {
+            session: self.session.clone(),
+            title: translate(LIVE_EDIT).into(),
+            several: false,
+            fits: |kind| {
+                matches!(
+                    kind,
+                    FunctionKind::Scene(_)
+                        | FunctionKind::Chaser(_)
+                        | FunctionKind::Sequence(_)
+                        | FunctionKind::Efx(_)
+                        | FunctionKind::Matrix(_)
+                )
+            },
+            without: BTreeSet::new(),
+            extra: None,
+        };
+        let this = cx.weak_entity();
+        pick_functions(pick, window, cx, move |chosen, window, cx| {
+            _ = this.update(cx, |this, cx| {
+                this.edit_beside(chosen.into_iter().collect(), window, cx);
+            });
+        });
+    }
+
+    fn live_edit(&self, cx: &mut Context<Self>) -> [Button; 2] {
         let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
-        switch("live-edit", QlcIcon::LiveEdit, translate(LIVE_EDIT), can, edits, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.switch_live_edit(window, cx)))
+        let console = translate(LIVE_EDIT_CONSOLE);
+        [
+            tool("live-edit-function", QlcIcon::LiveEdit, translate(LIVE_EDIT), can)
+                .on_click(cx.listener(|this, _, window, cx| this.live_edit_function(window, cx))),
+            switch("live-edit", QlcIcon::LiveEditConsole, console, can, edits, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.switch_live_edit(window, cx))),
+        ]
     }
 
     /// The tools that have no room in a small window, where blackout must never move.
@@ -737,8 +775,9 @@ impl App {
                 .item(item(translate(FULL_SCREEN), |_, window, _| window.toggle_fullscreen()))
                 .separator()
                 .item(item(translate(DUMP), Self::dump).disabled(!connected))
+                .item(item(translate(LIVE_EDIT), Self::live_edit_function).disabled(!can))
                 .item(
-                    item(translate(LIVE_EDIT), Self::switch_live_edit)
+                    item(translate(LIVE_EDIT_CONSOLE), Self::switch_live_edit)
                         .checked(edits)
                         .disabled(!can),
                 )
@@ -757,6 +796,7 @@ impl App {
                 .on_click(cx.listener(|this, _, window, cx| this.dump(window, cx)))
         });
         let more = (!roomy).then(|| self.folded(cx));
+        let help = help_menu(cx);
         let now = self.session.read(cx);
         let can_open = now.status == Status::Connected && !now.now().live.operating;
         let recent = self.recent(can_open, cx);
@@ -847,6 +887,7 @@ impl App {
             .child(divider(cx))
             .children(tools.into_iter().flatten())
             .children(more)
+            .child(help)
             .child(
                 h_flex()
                     .flex_1()
@@ -854,6 +895,7 @@ impl App {
                     .overflow_hidden()
                     .px_2()
                     .gap_2()
+                    .justify_center()
                     .child(div().min_w_0().truncate().font_semibold().child(name))
                     .when(session.has_unsaved(), |line| {
                         let text = div().id("unsaved").test_support().flex_shrink_0().text_sm();
@@ -861,7 +903,7 @@ impl App {
                     }),
             )
             .children(dump)
-            .children(live_edit)
+            .children(live_edit.into_iter().flatten())
             .children(self.master(window, cx))
             .children(self.emergency(window, cx))
             .child(divider(cx))
@@ -874,8 +916,8 @@ impl App {
                     .tooltip_with_action(mode, &SwitchMode, Some(context))
                     .accessibility_label(mode)
                     .child(match operating {
-                        true => QlcIcon::Design.image(),
-                        false => QlcIcon::Operate.image(),
+                        true => QlcIcon::Design.of_tool(connected, cx),
+                        false => QlcIcon::Operate.of_tool(connected, cx),
                     })
                     .child(if operating { tr!("Design") } else { tr!("Operate") })
                     .disabled(!connected)
@@ -972,10 +1014,13 @@ impl App {
             });
         let blackout_button = Button::new("blackout")
             .h(sizes(cx).control_lg)
-            // As wide as the longer label, so that nothing beside it moves.
-            .w_40()
-            .child(QlcIcon::Blackout.image())
-            .child(if blackout { tr!("Blackout is on") } else { tr!("Blackout") })
+            // A notice says in words that it is on.
+            .w(sizes(cx).control_lg)
+            .compact()
+            .when(!blackout, |button| button.ghost())
+            .tooltip(if blackout { tr!("Blackout is on") } else { tr!("Blackout") })
+            .accessibility_label(tr!("Blackout"))
+            .child(QlcIcon::Blackout.of_tool(connected, cx))
             .when(blackout, |button| {
                 // The kit's own danger look is a pale tint, too weak for this.
                 let look = ButtonCustomVariant::new(cx)
@@ -1156,6 +1201,21 @@ impl Render for App {
             .child(self.notices(window, cx))
             .when(is_whole, |view| view.child(self.tabs(window, cx)))
     }
+}
+
+fn help_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
+    let app = cx.entity();
+    tool("help", QlcIcon::Help, tr!("Help"), true).flex_shrink_0().dropdown_menu(
+        move |menu, _, _| {
+            let app = app.clone();
+            let language = PopupMenuItem::new(menu_name()).on_click(move |_, window, cx| {
+                app.update(cx, |app, cx| app.ask_for_language(window, cx));
+            });
+            let about = PopupMenuItem::new(tr!("About QLCrs"))
+                .on_click(|_, window, cx| show_about(window, cx));
+            menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual)).item(about).item(language)
+        },
+    )
 }
 
 /// The looks of the window.

@@ -52,6 +52,8 @@ use crate::theme::{colours, sizes};
 
 actions!(scene_editor, [NextValue, PreviousValue, CancelValue, NextTab, PreviousTab]);
 
+/// From this width on, the name of the scene has room behind the tools.
+const ROOMY: Pixels = px(1100.0);
 /// Where the keys work while a value is typed.
 const VALUE: &str = "ChannelValue";
 
@@ -1035,7 +1037,7 @@ impl SceneEditor {
         });
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tools(&self, title: Option<AnyElement>, cx: &mut Context<Self>) -> impl IntoElement {
         let scope = self.scope(cx);
         // The list of channel groups has buttons like these beside it, as in QLC+.
         let none = scope.is_empty() || self.view == View::General && self.selected.is_empty();
@@ -1065,7 +1067,15 @@ impl SceneEditor {
                 tool("untick-all", QlcIcon::Uncheck, tr!("Disable all channels"), !none)
                     .on_click(cx.listener(tick_all(false))),
             )
-            .child(self.aspects(&scope, cx))
+            .child(divider(cx))
+            .child(
+                tool("previous-tab", QlcIcon::Left, tr!("Previous tab"), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_tab(false, cx))),
+            )
+            .child(
+                tool("next-tab", QlcIcon::Right, tr!("Next tab"), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_tab(true, cx))),
+            )
             .child(divider(cx))
             .child(
                 tool("copy", QlcIcon::Copy, copy, can_copy)
@@ -1085,6 +1095,12 @@ impl SceneEditor {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_to_all(cx))),
             )
             .child(divider(cx))
+            .child(self.colour_tool(cx))
+            .child(self.position_tool(cx))
+            .child(divider(cx))
+            .children(self.speeds_tool(cx))
+            .child(self.tabs_tool(cx))
+            .child(divider(cx))
             .child(switch("blind", QlcIcon::Blind, tr!("Blind"), true, !self.is_live, cx).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.is_live = !this.is_live;
@@ -1092,20 +1108,19 @@ impl SceneEditor {
                     cx.notify();
                 }),
             ))
-            .children(self.light_tools(cx))
             .child(divider(cx))
-            .child(self.colour_tool(cx))
-            .child(self.position_tool(cx))
-            .children(self.speeds_tool(cx))
             .children(self.chaser_tool(cx))
+            .children(title)
     }
 
-    /// What is edited, beside the tabs, because the toolbar is full in a narrow window.
+    /// What is edited. In a narrow window it stands beside the tabs, because the toolbar is full there.
     fn title(&self, cx: &App) -> AnyElement {
         match self.edited {
             Edited::Scene(_) => self.name.clone().into_any_element(),
             Edited::Step { step, .. } => div()
                 .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_sm()
                 .text_color(colours(cx).ink_muted)
                 .child(match step {
@@ -1117,10 +1132,11 @@ impl SceneEditor {
     }
 
     /// Ticks one kind of channel for several fixtures at once.
-    fn aspects(&self, scope: &[FixtureId], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn aspects(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let scope = self.scope(cx);
         let title = match self.chosen(cx).is_empty() {
             true => tr!("All fixtures").to_owned(),
-            false => self.name_of_all(scope, cx),
+            false => self.name_of_all(&scope, cx),
         };
         let this = cx.entity();
         Button::new("aspects")
@@ -1168,7 +1184,7 @@ impl SceneEditor {
                     .gap_2()
                     .when(on, |row| row.bg(colours.edit_soft).text_color(colours.edit_ink))
                     .when(!on, |row| row.hover(|style| style.bg(colours.hover)))
-                    .child(QlcIcon::Fixture.image())
+                    .child(QlcIcon::of_fixture(&show, fixture).image())
                     .children(self.light_mark(id, cx))
                     .child(div().flex_1().min_w_0().truncate().child(fixture.name.clone()))
                     .child(number(address_of(fixture)).text_sm().text_color(colours.ink_muted))
@@ -1648,11 +1664,16 @@ impl Render for SceneEditor {
             View::General | View::Groups => self.general(cx).into_any_element(),
             View::Fixtures => self.strips(window, cx),
         };
+        let title = Some(self.title(cx));
+        let (in_tools, in_tabs) = match window.viewport_size().width >= ROOMY {
+            true => (title, None),
+            false => (None, title),
+        };
         v_flex()
             .size_full()
-            .child(self.tools(cx))
+            .child(self.tools(in_tools, cx))
             .when(shows_fades, |all| all.child(self.speeds.clone()))
-            .child(self.tab_line(cx))
+            .child(self.tab_line(in_tabs, cx))
             .children(self.fixture_tabs(window, cx))
             .child(div().flex_1().min_h_0().child(content))
             .child(self.follow_drag(cx))

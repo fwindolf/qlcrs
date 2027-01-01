@@ -183,8 +183,7 @@ impl App {
             let list = (Listed::Fixtures, parts.as_slice(), highest);
             self.with_list(list, (false, text), close, cx).into_any_element()
         });
-        // The main window has a button for it.
-        let is_dark = self.main.is_some() && self.session.read(cx).now().live.blackout;
+        let is_dark = self.session.read(cx).now().live.blackout;
         let blackout = is_dark.then(|| {
             let end = Button::new("end-blackout")
                 .small()

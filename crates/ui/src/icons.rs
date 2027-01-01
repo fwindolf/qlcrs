@@ -5,9 +5,10 @@ use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::{Icon, Theme};
 use gpui_kit::*;
+use qlcrs_core::{Fixture, Show};
 
 use crate::settings::Skin;
-use crate::theme::{modern_colours, skin};
+use crate::theme::{modern_colours, sizes, skin};
 
 macro_rules! icons {
     ($($name:ident = $file:literal,)*) => {
@@ -113,7 +114,8 @@ icons! {
     Label = "label",
     AudioTriggers = "audioinput",
     Edit = "edit",
-    LiveEdit = "liveedit_vc",
+    LiveEdit = "liveedit",
+    LiveEditConsole = "liveedit_vc",
     Rename = "editclear",
     Colour = "color",
     Picture = "image",
@@ -127,16 +129,33 @@ icons! {
     Lock = "lock",
     Unlock = "unlock",
     Grid = "grid",
+    Dimmer = "dimmer",
+    EffectFixture = "effect",
+    Fan = "fan",
+    Flower = "flower",
+    Hazer = "hazer",
+    Laser = "laser",
+    MovingHead = "movinghead",
+    Scanner = "scanner",
+    Smoke = "smoke",
+    Strobe = "strobe",
+    BeamBar = "ledbar_beams",
+    PixelBar = "ledbar_pixels",
+    Expand = "expand",
+    Collapse = "collapse",
 }
 
-/// These are black in QLC+. On a dark background they have a light edge.
+/// These are black or dark blue in QLC+. On a dark background they have a light edge.
 const EDGED: &[(QlcIcon, &[u8])] = &[
     (QlcIcon::Beam, include_bytes!("../../../design/icons/on-dark/beam.png")),
     (QlcIcon::CueList, include_bytes!("../../../design/icons/on-dark/cuelist.png")),
     (QlcIcon::Efx, include_bytes!("../../../design/icons/on-dark/efx.png")),
+    (QlcIcon::Fan, include_bytes!("../../../design/icons/on-dark/fan.png")),
     (QlcIcon::Fixture, include_bytes!("../../../design/icons/on-dark/fixture.png")),
+    (QlcIcon::Flash, include_bytes!("../../../design/icons/on-dark/flash.png")),
     (QlcIcon::Font, include_bytes!("../../../design/icons/on-dark/fonts.png")),
     (QlcIcon::Gobo, include_bytes!("../../../design/icons/on-dark/gobo.png")),
+    (QlcIcon::MovingHead, include_bytes!("../../../design/icons/on-dark/movinghead.png")),
 ];
 
 static ON_DARK: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| {
@@ -173,9 +192,39 @@ fn drawn(coloured: impl Fn(&str) -> String) -> Vec<Arc<Image>> {
 }
 
 impl QlcIcon {
+    /// By the type in its definition, as in QLC+.
+    pub fn of_fixture(show: &Show, fixture: &Fixture) -> Self {
+        // Without one, its channels are dimmers.
+        show.definitions.get(&fixture.def).map_or(Self::Dimmer, |def| Self::of_type(&def.kind))
+    }
+
+    pub fn of_type(kind: &str) -> Self {
+        match kind {
+            "Color Changer" => Self::Fixture,
+            "Dimmer" => Self::Dimmer,
+            "Effect" => Self::EffectFixture,
+            "Fan" => Self::Fan,
+            "Flower" => Self::Flower,
+            "Hazer" => Self::Hazer,
+            "Laser" => Self::Laser,
+            "Moving Head" => Self::MovingHead,
+            "Scanner" => Self::Scanner,
+            "Smoke" => Self::Smoke,
+            "Strobe" => Self::Strobe,
+            "LED Bar (Beams)" => Self::BeamBar,
+            "LED Bar (Pixels)" => Self::PixelBar,
+            _ => Self::Other,
+        }
+    }
+
     /// As large as the text of a button. Style it for another size.
     pub fn image(self) -> Sign {
-        Sign { icon: self, ink: None, style: StyleRefinement::default() }
+        Sign { icon: self, ink: None, is_off: false, style: StyleRefinement::default() }
+    }
+
+    /// As large as on a tool, and grey where that cannot be used.
+    pub fn of_tool(self, enabled: bool, cx: &App) -> Sign {
+        Sign { is_off: !enabled, ..self.image() }.size(sizes(cx).sign)
     }
 
     /// On a colour that does not come from the theme. The modern look draws it like text in `ink` there,
@@ -201,6 +250,7 @@ impl QlcIcon {
 pub struct Sign {
     icon: QlcIcon,
     ink: Option<Rgba>,
+    is_off: bool,
     style: StyleRefinement,
 }
 
@@ -225,6 +275,9 @@ impl RenderOnce for Sign {
             (Skin::Modern, true) => &MODERN_ON_DARK,
         };
         let mut image = img(images[self.icon as usize].clone()).size_5().flex_shrink_0();
+        if self.is_off {
+            image = image.grayscale(true).opacity(0.4);
+        }
         image.style().refine(&self.style);
         image.into_any_element()
     }

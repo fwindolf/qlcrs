@@ -114,9 +114,9 @@ fn enter_chooses_and_nothing_is_no_choice(cx: &mut TestAppContext) {
     let picked = pick(&screen, false, cx);
     screen.click("take", cx);
     assert!(is_there(&screen, "take", cx));
-    screen.click(row(SCENE), cx);
-    screen.press(&["down", "down", "down", "enter"], cx);
-    assert_eq!(*picked.borrow(), [LOOP]);
+    screen.click(row(LOOP), cx);
+    screen.press(&["down", "down", "enter"], cx);
+    assert_eq!(*picked.borrow(), [FunctionId(22)]);
     assert!(!is_there(&screen, "take", cx));
 }
 

@@ -6,7 +6,7 @@ QLCrs is used next to a stage, often in the dark, by someone who looks at the li
 
 ## Principles
 
-1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console and the function tree are the exception: they use the green and orange of QLC+ 4. An item can be both: selected and running are separate signs.
+1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console and the function tree are the exception: they use the green and orange of QLC+ 4. Simple Desk is another: in the classic look, a channel that is held there is red and the fixtures take turns in two pale colours, as in QLC+ 4. An item can be both: selected and running are separate signs.
 2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, never by hue alone.
 3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
 4. **The console looks as it was built.** Widgets keep the colours, fonts and pictures the user gave them. Only the border shows the state, as in QLC+.
@@ -27,6 +27,7 @@ Every state has a shape, icon or word as well as a colour. Each has one look eve
 | Next | 1px solid `live-ink` border, the word "Next" | cues, chaser steps |
 | Selected | `edit-soft` fill, 2px `edit-ink` border | anything that can be edited |
 | Focused | 2px `edit-ink` ring outside the control, 2px away | anything the keyboard reaches |
+| Held by hand in Simple Desk | `held` fill, and the reset button below can be used | channels, channel groups |
 | Listening for a controller | Dashed `edit-ink` border, pulse, "Press a control" | console widgets, input fields |
 | Disabled | 45% opacity, and a tooltip that says why | controls |
 | Disconnected | Unplug icon and a sentence in `danger-ink`; the last known value stays, at 45% opacity | devices and what depends on them |
@@ -41,8 +42,9 @@ There is no warning colour. Yellow and orange would look live. Something the use
 
 The app has two looks, and the button beside the one for light and dark switches them. Classic is the default and stays close to QLC+ 4. Modern has other colours, shapes and icons. Places, names, order and steps are the same in both, so that nobody has to learn anything twice and the same stories test both. What differs in modern is in [modern](modern/README.md). Only these things go beyond values:
 
-- The page between the bars is a card with round corners.
+- The page between the bars is a card with round corners. The tabs below it are pills, and in the classic look attached to the page as in QLC+.
 - The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
+- The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
@@ -50,7 +52,7 @@ A new screen takes its colours, sizes and icons from `theme.rs` and `icons.rs`, 
 
 ## Colours the user chose
 
-Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, in the modern look a thin one, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, in the modern look a thin one, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. The frame that a user gave a widget ("Sunken" or "Raised") is a little darker than the background of the widget, as in QLC+, so nobody sees it on black. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
 
 ## Type
 
@@ -67,7 +69,7 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 - Space comes from the `space-*` steps only. In GPUI these are `gap_1` to `gap_8` and `p_1` to `p_8`. Tight inside a group, one step more between groups.
 - Controls are `control` high. Buttons use the arrow pointer, only links use the hand. What is touched during a show is `control-lg` or more. Nothing clickable is under `control-sm`.
 - `radius-md` for controls and cards, `radius-lg` for what contains them, `radius-sm` for swatches and caps. Full rounds are only for lamps, knobs, toggles and status dots.
-- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp.
+- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames.
 - Do not nest a card in a card.
 - A function or button is a card because it is an object that can be pressed, dragged and dropped. Settings, text and sections are not cards.
 - Facts in one line are joined with commas, not with dots in the middle.
@@ -77,10 +79,10 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 The arrangement is that of QLC+ 4.
 
 - **Tabs along the bottom**: Fixtures, Functions, Shows, Virtual Console, Simple Desk, Inputs/Outputs. Icon and word.
-- **Toolbar on top**: file, undo and redo, Monitor, Address tool and full screen on the left. Dump DMX, Live edit, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides.
+- **Toolbar on top**: file, undo and redo, Monitor, Address tool, full screen and Help on the left, the name of the project in the middle. Dump DMX, both Live edits, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides. Blackout is the square symbol of QLC+: it fills with `danger` while it is on, and a notice says so in words.
 - **Second toolbar**: the buttons of QLC+ 4 for this tab, in the same order, with the same icons and names.
-- **Functions**: a tree by type, then folder. The scene editor opens below it, the other editors on the right.
-- **Virtual Console**: the grand master as a vertical fader on the left, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window.
+- **Functions**: a tree by type, then folder, all closed at first and in the order of their names. A colour or position sign stands after the name. The scene editor opens below it, the other editors on the right.
+- **Virtual Console**: the grand master as a vertical fader on the left, called "GM" as in QLC+, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window.
 - **Fixtures**: universes first, then groups, in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
 - Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end. In the top bar that is the "…" after undo and redo, so that Blackout and Design/Operate stay where they are.
@@ -205,7 +207,7 @@ A screen passes when every answer is yes.
 9. Are the user's colours, fonts and pictures drawn as chosen, and unchanged in the file?
 10. Are empty, loading, disabled, disconnected, long-name and hundreds-of-items cases drawn?
 11. Does every control work with the keyboard, show its focus, and have an accessible name?
-12. Is there one main action at most, no card in a card, no gradient, no coloured icon tile, no decoration?
+12. Is there one main action at most, no card in a card, no gradient but those of faders and frame headers, no coloured icon tile, no decoration?
 13. Does everything that can be dragged show where it will go, work without the mouse and undo in one step?
 14. Do nested lists, search and selection behave as described, also with a filter on?
 15. Is there one page title, and does every sentence say something the screen does not already show?

@@ -227,6 +227,7 @@ impl Console {
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let button = |id: &'static str, icon, name: &'static str, what: Do| {
             tool(id, icon, name, self.can(what, cx))
+                .px_1()
                 .tooltip_with_action(name, &Edit(what), Some(CONTEXT))
                 .on_click(cx.listener(move |this, _, window, cx| _ = this.act(what, window, cx)))
                 .into_any_element()

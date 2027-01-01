@@ -2,20 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Selectable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, Cue, CueStack, CueStackId, DmxChannel, SimpleDeskAction, Speed};
 use qlcrs_language::tr;
 
-use super::{Desk, Fader, Field, Held, OFF, UNTIL_ANSWER};
+use super::{Desk, Fader, Field, Held, OFF, UNTIL_ANSWER, framed};
 use crate::icons::QlcIcon;
 use crate::shared::duration;
 use crate::shared::marking::Marked;
 use crate::shared::order::{Towards, shift, take};
-use crate::shared::parts::{divider, focus_ring, number, play_sign, switch, tool};
+use crate::shared::parts::{divider, focus_ring, number, play_sign};
 use crate::shared::steady::steady;
 use crate::theme::{colours, sizes};
 
@@ -371,17 +370,16 @@ impl Desk {
             let has_cues = self.has_cues(id, cx);
             let place = id.0 + 1;
             let fader = Fader::Playback(id);
-            let select = Button::new(fader.key("select"))
-                .small()
-                .w_full()
-                .label(place.to_string())
-                .selected(id == self.stack)
-                .when(id == self.stack, |button| button.primary())
-                .tooltip(tr!("Select playback {place}", place))
-                .accessibility_label(tr!("Select playback {place}", place))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select_playback(id, window, cx);
-                }));
+            let is_selected = id == self.stack;
+            let name = tr!("Select playback {place}", place);
+            let select =
+                framed(fader.key("select"), QlcIcon::Check, sizes(cx).sign_lg, name, true, cx)
+                    .w_full()
+                    .h(sizes(cx).control_lg)
+                    .toggled(is_selected)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_playback(id, window, cx);
+                    }));
             let playback = self.session.read(cx).now().simple_desk.playbacks.get(&id).copied();
             let playback = playback.unwrap_or_default();
             let look = colours(cx);
@@ -394,7 +392,8 @@ impl Desk {
                 .aria_label(tr!("Flash playback {place}", place))
                 .tooltip(|window, cx| Tooltip::new(tr!("Flash")).build(window, cx))
                 .w_full()
-                .h(sizes(cx).control_sm)
+                .h(sizes(cx).control_lg)
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -402,11 +401,10 @@ impl Desk {
                 .border_1()
                 .border_color(look.edge)
                 .bg(look.raised)
-                .text_sm()
                 .when(playback.is_flashing, |button| {
-                    button.bg(look.live_soft).border_color(look.live_ink).text_color(look.live_ink)
+                    button.bg(look.live_soft).border_2().border_color(look.live_ink)
                 })
-                .child("F")
+                .child(QlcIcon::Flash.of_tool(true, cx).size(sizes(cx).sign_lg))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.flash_with_mouse(id, cx)),
@@ -418,14 +416,29 @@ impl Desk {
                         cx.stop_propagation();
                     }
                 }));
-            let runs = div().h_4().children(playback.cue.map(|_| play_sign(look)));
-            let column = self.column(fader, tr!("Playback {place}", place).into(), None, cx);
-            let column = column.w(rems(2.625)).child(runs).child(select);
-            column.child(flash.when(!has_cues, |flash| flash.opacity(OFF))).into_any_element()
+            let runs = playback.cue.map(|_| div().absolute().right_0().child(play_sign(look)));
+            let place_line = h_flex()
+                .relative()
+                .w_full()
+                .h_4()
+                .flex_shrink_0()
+                .justify_center()
+                .text_xs()
+                .child(number(place.to_string()))
+                .children(runs);
+            let title = tr!("Playback {place}", place).into();
+            self.column(fader, title, None, Some(select.into_any_element()), cx)
+                .w(rems(2.625))
+                .border_2()
+                .border_color(transparent_black())
+                .when(is_selected, |column| column.bg(look.edit_soft).border_color(look.edit_ink))
+                .child(place_line)
+                .child(flash.when(!has_cues, |flash| flash.opacity(OFF)))
+                .into_any_element()
         });
         let columns = columns.collect::<Vec<_>>();
         v_flex()
-            .min_h(rems(14.0))
+            .min_h(rems(16.5))
             .min_w_0()
             .max_w_full()
             .gap_1()
@@ -456,12 +469,13 @@ impl Desk {
         let move_to = |towards| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.shift(towards, cx))
         };
+        let tool = |id: &'static str, icon, name, enabled| {
+            framed(id, icon, sizes(cx).sign_lg, name, enabled, cx).size(sizes(cx).control_lg)
+        };
+        let look = colours(cx);
+        // What QLC+ has is where it is there, and what it has not stands between.
         let tools = h_flex()
             .gap_1()
-            .child(
-                div().text_sm().font_semibold().child(tr!("Playback {number}", number = id.0 + 1)),
-            )
-            .child(div().flex_1())
             .child(
                 tool("desk-previous", QlcIcon::Left, tr!("Previous cue"), any)
                     .on_click(act(SimpleDeskAction::PreviousCue(id))),
@@ -474,25 +488,7 @@ impl Desk {
                 tool("desk-next", QlcIcon::Right, tr!("Next cue"), any)
                     .on_click(act(SimpleDeskAction::NextCue(id))),
             )
-            .child(divider(cx))
-            .child(
-                tool("desk-clone", QlcIcon::Copy, tr!("Clone cue stack"), any)
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_clone(window, cx))),
-            )
-            .child(
-                switch("desk-edit", QlcIcon::Edit, tr!("Edit cue stack"), any, self.edits_cue, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.finish_typing(cx);
-                        this.edits_cue = !this.edits_cue;
-                        this.show_edited_cue(cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                tool("desk-record", QlcIcon::Record, tr!("Record cue"), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.record(cx))),
-            )
-            .child(divider(cx))
+            .child(div().flex_1())
             .child(
                 tool("desk-up", QlcIcon::Up, tr!("Move up"), some)
                     .on_click(move_to(Towards::Start)),
@@ -504,7 +500,31 @@ impl Desk {
             .child(
                 tool("desk-delete", QlcIcon::Delete, tr!("Delete the selected cues"), some)
                     .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
+            )
+            .child(divider(cx))
+            .child(
+                tool("desk-clone", QlcIcon::Copy, tr!("Clone cue stack"), any)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_clone(window, cx))),
+            )
+            .child(
+                tool("desk-edit", QlcIcon::Edit, tr!("Edit cue stack"), any)
+                    .toggled(self.edits_cue)
+                    .selected(self.edits_cue)
+                    .when(self.edits_cue, |button| {
+                        button.bg(look.edit_soft).border_color(look.edit_ink)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.finish_typing(cx);
+                        this.edits_cue = !this.edits_cue;
+                        this.show_edited_cue(cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                tool("desk-record", QlcIcon::Record, tr!("Record cue"), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.record(cx))),
             );
+        let title = tr!("Cue Stack - Playback {number}", number = id.0 + 1);
         let titles = h_flex()
             .h(sizes(cx).row_sm)
             .flex_shrink_0()
@@ -532,26 +552,33 @@ impl Desk {
                 .child(tr!("No cues. Set the faders above, then record a cue."))
                 .into_any_element(),
         };
-        v_flex().flex_1().min_w(rems(32.0)).min_h(rems(14.0)).gap_1().child(tools).child(
-            v_flex()
-                .id("desk-cue-list")
-                .track_focus(&self.list)
-                .tab_index(0)
-                .role(Role::ListBox)
-                .aria_label(tr!("Cues"))
-                .flex_1()
-                .min_h_0()
-                .border_1()
-                .border_color(colours(cx).line)
-                .focus_visible(|list| list.border_color(colours(cx).edit_ink))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if this.press(&event.keystroke, window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(titles)
-                .child(list),
-        )
+        v_flex()
+            .flex_1()
+            .min_w(rems(32.0))
+            .min_h(rems(14.0))
+            .gap_1()
+            .child(div().text_sm().font_semibold().child(title))
+            .child(tools)
+            .child(
+                v_flex()
+                    .id("desk-cue-list")
+                    .track_focus(&self.list)
+                    .tab_index(0)
+                    .role(Role::ListBox)
+                    .aria_label(tr!("Cues"))
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .border_color(colours(cx).line)
+                    .focus_visible(|list| list.border_color(colours(cx).edit_ink))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if this.press(&event.keystroke, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(titles)
+                    .child(list),
+            )
     }
 
     fn cue_row(&self, row: usize, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -97,6 +97,19 @@ impl App {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selected = self.selected(cx);
+        self.detach_with(selected, page, bounds, window, cx);
+    }
+
+    /// The same, but the new window shows other functions or another show.
+    fn detach_with(
+        &mut self,
+        selected: Selected,
+        page: Page,
+        bounds: Option<WindowBounds>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = Page::ALL.iter().position(|other| *other == page).unwrap_or_default();
         let (before, after) = Page::ALL.split_at(at);
         let mut others = after.iter().skip(1).chain(before.iter().rev());
@@ -108,7 +121,6 @@ impl App {
         }
         self.detached.push((page, None));
         let main = self.own.clone();
-        let selected = self.selected(cx);
         // Two engines could start at once after one has ended.
         let launch = Launch { only_joins: true, ..self.session.read(cx).launch.clone() };
         let options = WindowOptions {
@@ -222,6 +234,30 @@ impl App {
     ) {
         self.functions.update(cx, |page, cx| page.bring(functions, window, cx));
         self.shows.update(cx, |page, cx| page.bring(show, window, cx));
+    }
+
+    /// Opens functions in the window of that area, which appears if it isn't there.
+    pub(super) fn edit_beside(
+        &mut self,
+        functions: BTreeSet<FunctionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.show_detached(Page::Functions, cx) {
+            let places = self.detached.iter().filter(|(page, _)| *page == Page::Functions);
+            for place in places.filter_map(|(_, place)| place.clone()) {
+                let functions = functions.clone();
+                place.then(cx, |app, window, cx| {
+                    app.functions.update(cx, |page, cx| page.bring(functions, window, cx));
+                });
+            }
+            return;
+        }
+        if self.page == Page::Functions {
+            return self.functions.update(cx, |page, cx| page.bring(functions, window, cx));
+        }
+        let selected = (functions, self.selected(cx).1);
+        self.detach_with(selected, Page::Functions, None, window, cx);
     }
 
     fn attach(&mut self, page: Page, cx: &mut Context<Self>) {

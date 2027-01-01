@@ -3,7 +3,7 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PlatformInput, TestAppContext, point, px,
+    PlatformInput, TestAppContext, point, px, size,
 };
 use qlcrs_core::{
     ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, GroupInput,
@@ -34,6 +34,21 @@ fn a_value_that_is_only_looked_at_ticks_no_channel(cx: &mut TestAppContext) {
     screen.click("blackout", cx);
     screen.wait(cx, |session| session.now().live.blackout);
     assert_eq!(edits(cx), before);
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_scene_is_inside_of_every_window(cx: &mut TestAppContext) {
+    let (screen, _) = open("name-inside", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    for width in [1280.0, 1100.0, 1099.0, 860.0, 720.0] {
+        cx.simulate_window_resize(screen.window, size(px(width), px(520.0)));
+        let name = cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("name").bounds()
+        });
+        let name = name.unwrap();
+        assert!(name.right() <= px(width) && name.size.width >= px(120.0), "{width}: {name:?}");
+    }
 }
 
 #[gpui_kit::test]

@@ -222,7 +222,8 @@ impl Render for FixturePicker {
             let colours = colours(cx);
             let fixture = fixture_of(&entry.item().id);
             let group = groups.get(&entry.item().id).map(Vec::len);
-            let address = fixture.and_then(|id| show.fixtures.get(&id)).map(address_of);
+            let fixture = fixture.and_then(|id| show.fixtures.get(&id));
+            let address = fixture.map(address_of);
             let line = h_flex()
                 .id(entry.item().id.clone())
                 .test_support()
@@ -233,7 +234,7 @@ impl Render for FixturePicker {
                     true => folder_sign(entry, cx).into_any_element(),
                     false => div().size_4().flex_shrink_0().into_any_element(),
                 })
-                .children(fixture.map(|_| QlcIcon::Fixture.image()))
+                .children(fixture.map(|it| QlcIcon::of_fixture(&show, it).image()))
                 .children(group.map(|_| QlcIcon::Group.image()))
                 .child(div().flex_1().min_w_0().truncate().child(entry.item().label.clone()))
                 .children(

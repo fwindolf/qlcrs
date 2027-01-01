@@ -52,7 +52,7 @@ use qlcrs_language::tr;
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
-use self::fade::Fader;
+use self::fade::{Fader, SHORTEST};
 use self::pad::{Nudged, Pulling};
 pub use self::tools::{AskWizard, CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
@@ -344,9 +344,9 @@ impl Console {
         let (low, high) = slider.range();
         let travel = match slider.knob {
             true => KNOB_TRAVEL,
-            false => self.lengths.borrow().get(&id).copied().unwrap_or(KNOB_TRAVEL),
+            false => self.lengths.borrow().get(&id).copied().unwrap_or(KNOB_TRAVEL).max(SHORTEST),
         };
-        let part = (at - to) / travel.max(px(1.0)) / if fine { FINE } else { 1.0 };
+        let part = (at - to) / travel / if fine { FINE } else { 1.0 };
         let part = if slider.inverted { -part } else { part };
         let (from, till) = (f32::from(low), f32::from(high));
         let new = (value + part * (till - from)).clamp(from, till);

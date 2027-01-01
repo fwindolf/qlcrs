@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, ElementId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    SharedString, TestAppContext, VisualTestContext, bounds, point, px, run_test, size,
+    ScrollDelta, ScrollEvent, SharedString, TestAppContext, VisualTestContext, bounds, point, px,
+    run_test, size,
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
@@ -33,7 +34,7 @@ use qlcrs_core::{
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
-use qlcrs_ui::testing::{Screen, open_as, own_library, project};
+use qlcrs_ui::testing::{Screen, open_as, own_library, project, send};
 
 use console::{center, click_by_hand, pull};
 
@@ -234,6 +235,23 @@ fn run_window(
 
 pub fn row(id: FunctionId) -> (&'static str, usize) {
     ("function", id.0 as usize)
+}
+
+/// To the first functions, when the editor leaves the list little room.
+pub fn scroll_up_from(screen: &Screen, id: FunctionId, cx: &mut TestAppContext) {
+    let position = screen.center(row(id), cx);
+    let delta = ScrollDelta::Pixels(point(px(0.0), px(5000.0)));
+    send(
+        screen,
+        ScrollEvent {
+            position,
+            delta,
+            modifiers: Modifiers::none(),
+            touch_phase: Default::default(),
+            source: Default::default(),
+        },
+        cx,
+    );
 }
 
 pub fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
@@ -764,12 +782,12 @@ fn functions_by_type() {
         apply(screen, others.map(put).into(), cx);
         screen.wait(cx, |session| session.now().show.functions.contains_key(&video));
         cx.run_until_parked();
-        // In the order of QLC+.
-        assert!(is_in_order(screen, [BLANK, PALETTES, LOOP, SEQUENCE, EFFECT, COLLECTION], cx));
+        // The types are in alphabetical order, as in QLC+.
+        assert!(is_in_order(screen, [LOOP, COLLECTION, EFFECT, BLANK, PALETTES, SEQUENCE], cx));
         assert!(!is_there(screen, row(WARM), cx), "what belongs to a sequence is hidden");
         screen.click("search", cx);
         cx.update_window(screen.window, |_, window, cx| window.input("both", cx)).unwrap();
-        assert!(is_in_order(screen, [COLLECTION, timeline, script, audio, video], cx));
+        assert!(is_in_order(screen, [audio, COLLECTION, script, timeline, video], cx));
     });
 }
 
@@ -835,6 +853,7 @@ fn edit_function_from_list() {
         screen.click(row(PALETTES), cx);
         assert!(is_there(screen, SharedString::from(channel("fader", (FRONT, 0))), cx));
         assert!(!screen.session.read_with(cx, |session, _| session.is_active(PALETTES)));
+        scroll_up_from(screen, PALETTES, cx);
         screen.click(row(LOOP), cx);
         screen.click("test", cx);
         screen.wait(cx, |session| session.is_active(LOOP));
@@ -880,10 +899,14 @@ fn clone_functions() {
 fn select_several_functions() {
     in_window("story-select", |screen, cx| {
         add_blank(screen, cx);
-        screen.click(row(BLANK), cx);
+        screen.click(row(PALETTES), cx);
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
-            window.click_with_modifiers(row(PALETTES), Modifiers::shift(), cx);
+            window.click_with_modifiers(row(BLANK), Modifiers::shift(), cx);
+        })
+        .unwrap();
+        scroll_up_from(screen, BLANK, cx);
+        cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
             window.click_with_modifiers(row(LOOP), CTRL, cx);
         })
@@ -1292,6 +1315,7 @@ fn scene_live() {
         type_value(screen, (DIMMERS, 0), "200", cx);
         screen.wait(cx, |session| on_stage(session) == Some(200));
         // It is only there for the one who edits.
+        scroll_up_from(screen, PALETTES, cx);
         screen.click(row(LOOP), cx);
         screen.wait(cx, |session| on_stage(session) == Some(0));
     });
