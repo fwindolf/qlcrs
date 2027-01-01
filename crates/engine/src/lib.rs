@@ -872,6 +872,30 @@ mod tests {
         }
     }
 
+    /// Whoever holds a pad must be able to let go of it.
+    #[test]
+    fn a_flood_of_an_input_ends_with_its_last_values() {
+        let show = with_input("Desk", "A", Some(Passthrough::Highest));
+        let mut engine = Engine::new(show, |_| None);
+        let (line, report) = (engine.connections.inputs()[&0], engine.connections.reporter("Desk"));
+        let send = |channel, value| {
+            report(device::Event::Input { line, channel, value, name: None });
+        };
+        send(7, 90);
+        for number in 0..500_000 {
+            send(3, (number % 2) as u8);
+        }
+        send(7, 0);
+        send(3, 50);
+        // Much less than a second.
+        for _ in 0..35 {
+            engine.tick(Duration::from_millis(20));
+            engine.events();
+        }
+        engine.tick(Duration::from_millis(20));
+        assert_eq!((engine.frames()[0][7], engine.frames()[0][3]), (0, 50));
+    }
+
     #[test]
     fn what_a_replaced_input_still_sends_does_not_count() {
         let passthrough = Some(Passthrough::Highest);

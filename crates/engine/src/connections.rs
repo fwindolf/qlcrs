@@ -1,10 +1,10 @@
 //! What the show needs of devices, and the programs that talk to them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
+use std::{mem, thread};
 
 use qlcrs_api::lines::{patches, universe_of};
 use qlcrs_api::{AdapterState, Connection, ConnectionState, Devices};
@@ -20,6 +20,8 @@ use crate::sounds;
 
 /// How many reports of adapters count between two ticks. More than all real devices send.
 const MOST_REPORTS: usize = 4096;
+/// How many can wait before only the latest values are kept.
+const LONGEST_BACKLOG: usize = 1 << 17;
 
 /// Not a device, but the program that runs scripts in JavaScript.
 pub const SCRIPTS: &str = "Script";
@@ -67,9 +69,60 @@ pub struct Connections {
     watches_sound: bool,
     /// See [`Self::watch_bands`].
     watched_bands: BTreeSet<u8>,
-    /// Together with the kind of device, and when it came.
-    reports: Receiver<(String, Instant, device::Event)>,
-    report_sender: Sender<(String, Instant, device::Event)>,
+    reports: Arc<Reports>,
+}
+
+/// What the adapters told and the engine has not looked at yet.
+#[derive(Default)]
+struct Reports(Mutex<VecDeque<Waiting>>);
+
+struct Waiting {
+    adapter: String,
+    at: Instant,
+    event: device::Event,
+}
+
+impl Reports {
+    fn lock(&self) -> MutexGuard<'_, VecDeque<Waiting>> {
+        self.0.lock().expect("no thread panics while it holds the lock")
+    }
+
+    /// Never waits. In a flood, what a later report replaces is left out, so that the last value of
+    /// every control arrives.
+    fn push(&self, report: Waiting) {
+        let mut waiting = self.lock();
+        if waiting.len() == LONGEST_BACKLOG {
+            let mut later = HashSet::new();
+            let is_latest: Vec<_> =
+                waiting.iter().rev().map(|report| later.insert(report.subject())).collect();
+            let mut is_latest = is_latest.into_iter().rev();
+            waiting.retain(|_| is_latest.next().expect("there is one for each"));
+            // No real device has that many controls.
+            let excess = waiting.len().saturating_sub(LONGEST_BACKLOG / 2);
+            waiting.drain(..excess);
+        }
+        waiting.push_back(report);
+    }
+}
+
+impl Waiting {
+    /// A later report about the same makes this one needless.
+    fn subject(&self) -> (mem::Discriminant<device::Event>, String, u64, u64) {
+        let (of, number) = match &self.event {
+            device::Event::Input { line, channel, .. } => (line.0, u64::from(*channel)),
+            device::Event::Line { line, .. }
+            | device::Event::Uses { line, .. }
+            | device::Event::Settings { line, .. } => (line.0, 0),
+            device::Event::Sound { sound, .. } => (0, sound.0),
+            device::Event::Running
+            | device::Event::Stopped { .. }
+            | device::Event::Devices(_)
+            | device::Event::Nodes(_)
+            | device::Event::Heard(_)
+            | device::Event::InputProblem(_) => (0, 0),
+        };
+        (mem::discriminant(&self.event), self.adapter.clone(), of, number)
+    }
 }
 
 /// What devices tell about more than themselves.
@@ -170,7 +223,6 @@ fn wanted_lines(show: &Show) -> BTreeMap<Connection, LineSettings> {
 impl Connections {
     /// `find_adapter` returns the program for a kind of device.
     pub fn new(find_adapter: impl Fn(&str) -> Option<PathBuf> + 'static) -> Self {
-        let (report_sender, reports) = mpsc::channel();
         Self {
             devices: Devices::default(),
             find_adapter: Box::new(find_adapter),
@@ -182,8 +234,7 @@ impl Connections {
             watches_devices: false,
             watches_sound: false,
             watched_bands: BTreeSet::new(),
-            reports,
-            report_sender,
+            reports: Arc::default(),
         }
     }
 
@@ -343,9 +394,12 @@ impl Connections {
     pub fn take_reports(&mut self) -> Vec<(Instant, Report)> {
         let mut rest = Vec::new();
         // A flood from a device must not stop the show.
-        for (adapter, at, report) in self.reports.try_iter().take(MOST_REPORTS).collect::<Vec<_>>()
-        {
-            self.take_report(adapter, report, |report| rest.push((at, report)));
+        let mut waiting = self.reports.lock();
+        let count = waiting.len().min(MOST_REPORTS);
+        let reports: Vec<_> = waiting.drain(..count).collect();
+        drop(waiting);
+        for Waiting { adapter, at, event } in reports {
+            self.take_report(adapter, event, |report| rest.push((at, report)));
         }
         rest
     }
@@ -506,18 +560,15 @@ impl Connections {
 
     /// For the adapter of this name to tell something from another thread.
     pub fn reporter(&self, adapter: &str) -> impl Fn(device::Event) + Send + 'static + use<> {
-        let (reports, adapter) = (self.report_sender.clone(), adapter.to_owned());
+        let (reports, adapter) = (self.reports.clone(), adapter.to_owned());
         move |event| {
-            // Fails when the engine is gone, and then nobody wants to know.
-            let _ = reports.send((adapter.clone(), Instant::now(), event));
+            reports.push(Waiting { adapter: adapter.clone(), at: Instant::now(), event });
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use qlcrs_core::{DeviceRef, InputProfile, Patch, Universe};
 
     use super::*;
