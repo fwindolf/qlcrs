@@ -71,7 +71,7 @@ struct Playing {
     reported_ms: u32,
     /// The last one that the engine knows. It knows nothing about a new sound.
     problem: Option<Option<String>>,
-    /// Without a device, a look at the file still tells whether it can be played.
+    /// Before there is a device, a look at the file still tells whether it can be played.
     is_checked: bool,
     fade_out_ms: Option<u32>,
 }
@@ -96,6 +96,8 @@ impl Playing {
         }
         self.is_opening = false;
         self.attempt += 1;
+        // What is found out now would be for the last attempt.
+        self.is_checked = false;
     }
 
     fn tell(&self) {
@@ -272,6 +274,17 @@ impl Player {
             let is_missing = |line: &Option<&Line>| matches!(line, Some(Line::Missing { .. }));
             // The last one tells why, if all are missing.
             let at = lines.iter().position(|line| !is_missing(line)).unwrap_or(2);
+            // A device can need longer to open than a sound lasts.
+            if !sound.is_checked && !matches!(lines[at], Some(Line::Open { .. })) {
+                sound.is_checked = true;
+                let (sender, attempt) = (self.sender.clone(), sound.attempt);
+                let file = sound.settings.file.clone();
+                thread::spawn(move || {
+                    if let Err(error) = careful(|| file::open(&file)) {
+                        let _ = sender.send(News::Voice(id, attempt, Err(error)));
+                    }
+                });
+            }
             // Soon it is known.
             let Some(line @ (Line::Open { .. } | Line::Missing { .. })) = lines[at] else {
                 continue;
@@ -291,21 +304,7 @@ impl Player {
                 sound.problem = Some(problem.clone());
                 send(replies, id, SoundState::Problem(problem));
             }
-            let output = match line {
-                Line::Open { output, .. } => output,
-                Line::Missing { .. } if !sound.is_checked => {
-                    sound.is_checked = true;
-                    let (sender, attempt) = (self.sender.clone(), sound.attempt);
-                    let file = sound.settings.file.clone();
-                    thread::spawn(move || {
-                        if let Err(error) = careful(|| file::open(&file)) {
-                            let _ = sender.send(News::Voice(id, attempt, Err(error)));
-                        }
-                    });
-                    continue;
-                }
-                _ => continue,
-            };
+            let Line::Open { output, .. } = line else { continue };
             if sound.voice.is_some() || sound.is_opening {
                 // One that ends needs no other device any more.
                 if sound.line == name || sound.fade_out_ms.is_some() {
@@ -664,11 +663,12 @@ mod tests {
         let second = SoundId(2);
         rig.player.handle(Request::Play { sound: second, settings: missing }, &rig.replies);
         let start = Instant::now();
-        while rig.player.sounds.contains_key(&second) {
+        while rig.player.sounds.contains_key(&second)
+            || rig.player.sounds[&ID].problem != Some(Some("Not there.".into()))
+        {
             assert!(start.elapsed() < Duration::from_secs(30));
             rig.states();
         }
-        assert_eq!(rig.player.sounds[&ID].problem, Some(Some("Not there.".into())));
 
         // The time goes on, whatever happens to the volume, but not while it is paused.
         let wait = |rig: &mut Rig, by| {
@@ -810,5 +810,23 @@ mod tests {
             let [SoundState::Failed(error)] = &states[..] else { panic!("{states:?}") };
             assert!(error.contains(&file.display().to_string()), "{error}");
         }
+    }
+
+    #[test]
+    fn tells_it_while_the_device_still_opens() {
+        let (_folder, settings) = stairs();
+        let mut rig = Rig::new();
+        rig.player.lines = BTreeMap::from([(DeviceRef::default(), Line::Opening)]);
+        let missing = SoundSettings { file: "missing.wav".into(), ..settings };
+        rig.player.handle(Request::Play { sound: ID, settings: missing }, &rig.replies);
+        let start = Instant::now();
+        while rig.player.sounds.contains_key(&ID) {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            rig.player.idle(&rig.replies);
+            thread::sleep(Duration::from_millis(1));
+        }
+        let Ok(Reply::Sound { state: SoundState::Failed(_), .. }) = rig.received.try_recv() else {
+            panic!("the engine has to hear of it");
+        };
     }
 }
