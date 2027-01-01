@@ -59,7 +59,7 @@ pub fn tests() -> Vec<Test> {
         functions_by_type,
         search_functions,
         new_function but "not audio and video",
-        edit_function_from_list but "shows, audio and video can only be renamed",
+        edit_function_from_list,
         rename_function,
         clone_functions,
         delete_functions,

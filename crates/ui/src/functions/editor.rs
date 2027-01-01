@@ -7,9 +7,9 @@ use crate::functions::collection::CollectionEditor;
 use crate::functions::efx::EfxEditor;
 use crate::functions::matrix::MatrixEditor;
 use crate::functions::media::{MediaEditor, Medium};
-use crate::functions::player::Player;
 use crate::functions::scene::{Edited, SceneEditor};
 use crate::functions::script::ScriptEditor;
+use crate::functions::show::ShowEditor;
 use crate::functions::steps::StepsEditor;
 use crate::session::Session;
 use crate::shared::name_field::NameField;
@@ -24,8 +24,7 @@ pub enum Editor {
     Script(Entity<ScriptEditor>),
     Sound(Entity<MediaEditor>),
     Video(Entity<MediaEditor>),
-    /// For everything that has no editor of its own yet.
-    Other(Entity<Player>),
+    Show(Entity<ShowEditor>),
 }
 
 impl Editor {
@@ -71,7 +70,7 @@ impl Editor {
                 Self::Video(cx.new(|cx| MediaEditor::new(session, id, Medium::Video, window, cx)))
             }
             FunctionKind::Timeline(_) => {
-                Self::Other(cx.new(|cx| Player::new(session, id, window, cx)))
+                Self::Show(cx.new(|cx| ShowEditor::new(session, id, window, cx)))
             }
         }
     }
@@ -88,7 +87,7 @@ impl Editor {
             FunctionKind::Script(_) => matches!(self, Self::Script(_)),
             FunctionKind::Audio(_) => matches!(self, Self::Sound(_)),
             FunctionKind::Video(_) => matches!(self, Self::Video(_)),
-            FunctionKind::Timeline(_) => matches!(self, Self::Other(_)),
+            FunctionKind::Timeline(_) => matches!(self, Self::Show(_)),
         }
     }
 
@@ -101,7 +100,7 @@ impl Editor {
             Self::Efx(editor) => editor.read(cx).name.clone(),
             Self::Script(editor) => editor.read(cx).name.clone(),
             Self::Sound(editor) | Self::Video(editor) => editor.read(cx).name.clone(),
-            Self::Other(player) => player.read(cx).name.clone(),
+            Self::Show(editor) => editor.read(cx).name.clone(),
         }
     }
 
@@ -118,7 +117,7 @@ impl Editor {
             Self::Sound(editor) | Self::Video(editor) => {
                 editor.update(cx, |editor, cx| editor.finish_typing(cx));
             }
-            Self::Collection(_) | Self::Other(_) => {
+            Self::Collection(_) | Self::Show(_) => {
                 self.name(cx).update(cx, |name, cx| name.finish(cx));
             }
         }
@@ -171,7 +170,7 @@ impl Editor {
             Self::Efx(editor) => Some(editor.clone().into()),
             Self::Script(editor) => Some(editor.clone().into()),
             Self::Sound(editor) | Self::Video(editor) => Some(editor.clone().into()),
-            Self::Other(player) => Some(player.clone().into()),
+            Self::Show(editor) => Some(editor.clone().into()),
         }
     }
 

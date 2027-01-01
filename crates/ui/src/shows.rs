@@ -1,7 +1,8 @@
 //! Functions on a timeline, as the show manager of QLC+ 4 has them. What belongs to the selected item
 //! opens below it.
 
-mod edits;
+pub(crate) mod edits;
+pub(crate) mod lengths;
 mod scale;
 #[cfg(test)]
 mod tests;
@@ -11,7 +12,6 @@ mod tools;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -23,6 +23,7 @@ use qlcrs_core::{
 };
 
 use self::edits::{Board, Edit, Look, OVERLAPS, Spot};
+use self::lengths::measure;
 use self::scale::Scale;
 use self::timeline::Held;
 pub use self::tools::bindings;
@@ -90,6 +91,10 @@ pub struct Shows {
     selected: Option<(Spot, TimelineItem)>,
     snaps: bool,
     held: Option<Held>,
+    /// Where the pointer is while the timeline scrolls for a drag, and what scrolls it.
+    edge: Option<(Point<Pixels>, Task<()>)>,
+    /// How far the timeline was scrolled when a drag began.
+    view_before: Pixels,
     /// What the wheel was turned for the zoom since the last step.
     turned: f32,
     copied: Option<Copied>,
@@ -148,6 +153,8 @@ impl Shows {
             selected: None,
             snaps: false,
             held: None,
+            edge: None,
+            view_before: px(0.0),
             turned: 0.0,
             copied: None,
             editor: None,
@@ -266,7 +273,7 @@ impl Shows {
             self._measures = Task::ready(());
             return;
         }
-        let answer = self.ask_for_lengths(ids.clone(), cx);
+        let answer = measure(&self.session, ids, cx);
         // A later question replaces this one.
         self._measures = cx.spawn(async move |this, cx| {
             let Some(lengths) = answer.await else { return };
@@ -274,7 +281,6 @@ impl Shows {
                 let Some(board) = this.board.as_mut().filter(|board| board.id == id) else {
                     return;
                 };
-                let lengths: BTreeMap<_, _> = ids.into_iter().zip(lengths).collect();
                 if board.lengths != lengths {
                     board.lengths = lengths;
                     this.looks = board.timeline().map_or(Vec::new(), |it| looks(board, it));
@@ -282,30 +288,6 @@ impl Shows {
                 }
             });
         });
-    }
-
-    /// Asks again as long as the pattern of a matrix is loading.
-    fn ask_for_lengths(
-        &self,
-        ids: Vec<FunctionId>,
-        cx: &mut Context<Self>,
-    ) -> Task<Option<Vec<u32>>> {
-        const TIMES: usize = 50;
-        const PAUSE: Duration = Duration::from_millis(200);
-        let session = self.session.downgrade();
-        cx.spawn(async move |_, cx| {
-            for _ in 0..TIMES {
-                let request = Request::Lengths(ids.clone());
-                let answer =
-                    session.update(cx, |session, cx| session.question(request, cx)).ok()?;
-                let Ok(Answer::Lengths(lengths)) = answer.await else { return None };
-                if let Some(lengths) = lengths.iter().copied().collect() {
-                    return Some(lengths);
-                }
-                cx.background_executor().timer(PAUSE).await;
-            }
-            None
-        })
     }
 
     /// The editor's values leave the stage until the user puts them there again.
@@ -478,7 +460,7 @@ impl Shows {
             return;
         }
         let Some(position) = self.position(cx) else { return };
-        if position.is_paused && self.is_moved || matches!(self.held, Some(Held::Cursor)) {
+        if position.is_paused && self.is_moved || matches!(self.held, Some(Held::Cursor { .. })) {
             return;
         }
         self.is_moved = false;

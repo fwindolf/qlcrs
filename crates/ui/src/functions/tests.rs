@@ -6,7 +6,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
 use qlcrs_core::{Command, FunctionId, FunctionKind, LiveAction, Script};
 
-use crate::functions::player::problems_of;
+use crate::functions::form::problems_of;
 use crate::testing::{Screen, open};
 
 const SCENE: FunctionId = FunctionId(23);

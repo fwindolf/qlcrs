@@ -1,6 +1,7 @@
 //! The tracks, their items and the cursor, and what the mouse does with them.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -34,12 +35,22 @@ const ROOM: f32 = 1200.0;
 const ENDLESS: u32 = 600_000;
 /// Fades that are shorter than this are not drawn, as in QLC+.
 const SHORT: f32 = 5.0;
+/// How near to an edge the timeline scrolls for a drag.
+const EDGE: Rems = rems(1.5);
+const SCROLLS_EVERY: Duration = Duration::from_millis(16);
+/// How far it scrolls each time at the very edge. Before, it is slower.
+const FASTEST: Rems = rems(1.5);
 /// How much is left of what does not play.
 const OFF: f32 = 0.45;
 
 /// What the mouse holds.
 pub(super) enum Held {
-    Cursor,
+    Cursor {
+        /// Where the button went down.
+        at: Point<Pixels>,
+        /// Where the cursor was before.
+        before: u32,
+    },
     Item {
         spot: Spot,
         item: TimelineItem,
@@ -165,6 +176,7 @@ impl Shows {
         window.focus(&self.focus, cx);
         let ms = self.time_at(event.position.x, window);
         let track = self.track_at(event.position.y, window);
+        self.view_before = self.scroll.offset().x;
         let spot = track.and_then(|track| self.item_at(track, ms));
         self.select(spot, window, cx);
         if let Some(spot) = self.spot() {
@@ -178,9 +190,94 @@ impl Shows {
         }
         self.track = track.or(self.track);
         if event.button == MouseButton::Left {
-            self.held = Some(Held::Cursor);
-            self.move_cursor(ms, cx);
+            self.hold_cursor(event.position, window, cx);
         }
+    }
+
+    fn hold_cursor(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.view_before = self.scroll.offset().x;
+        self.held = Some(Held::Cursor { at, before: self.cursor });
+        self.move_cursor(self.time_at(at.x, window), cx);
+    }
+
+    /// Everything is where it was before the drag. Gives whether there was one.
+    pub(super) fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(held) = self.held.take() else { return false };
+        self.edge = None;
+        if let Held::Cursor { before, .. } = held {
+            self.move_cursor(before, cx);
+        }
+        self.scroll.set_offset(point(self.view_before, self.scroll.offset().y));
+        cx.notify();
+        true
+    }
+
+    fn follow_drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.is_none() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            // It was released where the window could not see it.
+            return self.drop_held(window, cx);
+        }
+        let to = event.position;
+        self.drag(to, window, cx);
+        if self.edge_step(to, window).is_none() {
+            self.edge = None;
+        } else if let Some((at, _)) = &mut self.edge {
+            *at = to;
+        } else {
+            self.edge = Some((to, Self::keep_scrolling(window, cx)));
+        }
+    }
+
+    /// How far the timeline scrolls next while something is held near an edge, or behind it.
+    fn edge_step(&self, to: Point<Pixels>, window: &Window) -> Option<Pixels> {
+        let at = match self.held.as_ref()? {
+            Held::Cursor { at, .. } => at,
+            // One that is locked, or not moved yet, has no start.
+            Held::Item { at, start, .. } => start.map(|_| at)?,
+        };
+        let bounds = self.scroll.bounds();
+        let edge = EDGE.to_pixels(window.rem_size());
+        let before = bounds.left() + edge - to.x;
+        let behind = to.x - (bounds.right() - edge);
+        // Who takes something near an edge and moves it away from there does not want to scroll.
+        let (depth, side) = match (before > px(0.0), behind > px(0.0)) {
+            (true, _) if to.x < at.x - px(SLIP) => (before, 1.0),
+            (_, true) if to.x > at.x + px(SLIP) => (behind, -1.0),
+            _ => return None,
+        };
+        // Behind it, the pointer may have no room left on the screen.
+        let part = (depth / edge).min(1.0);
+        let step = (FASTEST.to_pixels(window.rem_size()) * part * part).max(px(1.0)) * side;
+        let now = self.scroll.offset().x;
+        let to = (now + step).clamp(-self.scroll.max_offset().x, px(0.0));
+        Some(to - now).filter(|step| *step != px(0.0))
+    }
+
+    fn keep_scrolling(window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SCROLLS_EVERY).await;
+                let goes_on = this.update_in(cx, |this, window, cx| {
+                    let to = this.edge.as_ref()?.0;
+                    let Some(step) = this.edge_step(to, window) else {
+                        this.edge = None;
+                        return None;
+                    };
+                    let offset = this.scroll.offset();
+                    this.scroll.set_offset(point(offset.x + step, offset.y));
+                    this.drag(to, window, cx);
+                    cx.notify();
+                    Some(())
+                });
+                // The window may be closed by now.
+                if !matches!(goes_on, Ok(Some(()))) {
+                    return;
+                }
+            }
+        })
     }
 
     fn drag(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
@@ -189,7 +286,7 @@ impl Shows {
         let timeline = self.board.as_ref().and_then(|board| board.timeline());
         match &mut self.held {
             None => {}
-            Some(Held::Cursor) => self.move_cursor(ms, cx),
+            Some(Held::Cursor { .. }) => self.move_cursor(ms, cx),
             Some(Held::Item { item, at, grip, start, .. }) => {
                 let is_still = start.is_none() && (to.x - at.x).abs() < px(SLIP);
                 if item.is_locked || is_still {
@@ -206,6 +303,7 @@ impl Shows {
     }
 
     fn drop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edge = None;
         let Some(Held::Item { spot, grip, start, .. }) = self.held.take() else { return };
         cx.notify();
         if let Some(start) = start {
@@ -230,7 +328,7 @@ impl Shows {
                 let moving = this.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture() {
-                        _ = moving.update(cx, |this, cx| this.drag(event.position, window, cx));
+                        _ = moving.update(cx, |this, cx| this.follow_drag(event, window, cx));
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
@@ -264,7 +362,14 @@ impl Shows {
         let lines: Arc<[Line]> =
             timeline.map(|it| self.scale.lines(it, shown.0, shown.1).into()).unwrap_or_default();
         let ends = self.looks.iter().flatten().map(|look| shown_end(look));
-        let end = ends.max().unwrap_or(0).max(self.cursor);
+        // There is always more room behind what is dragged.
+        let dragged = match &self.held {
+            Some(Held::Item { spot, start: Some(start), .. }) => {
+                self.look(*spot).map(|look| start.saturating_add(shown_end(look) - look.start))
+            }
+            _ => None,
+        };
+        let end = ends.max().unwrap_or(0).max(self.cursor).max(dragged.unwrap_or(0));
         let width = self.scale.x(end) + ROOM;
         let height = TRACK * self.looks.len() as f32;
         let plays = self.position(cx).is_some_and(|position| !position.is_paused);
@@ -438,9 +543,7 @@ impl Shows {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.select(None, window, cx);
-                    this.held = Some(Held::Cursor);
-                    let ms = this.time_at(event.position.x, window);
-                    this.move_cursor(ms, cx);
+                    this.hold_cursor(event.position, window, cx);
                 }),
             )
             .child(marks.size_full())

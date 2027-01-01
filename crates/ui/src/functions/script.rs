@@ -16,8 +16,7 @@ use qlcrs_core::{Command, FunctionId, FunctionKind, Script, ScriptLanguage};
 
 use self::commands::Change;
 
-use super::form::{form_of_field, label, problem, text_field};
-use super::player::problems_of;
+use super::form::{form_of_field, label, problem, problems_of, text_field};
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
 use crate::icons::QlcIcon;

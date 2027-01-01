@@ -20,6 +20,7 @@ pub fn tests() -> Vec<Test> {
         show_move_track,
         show_delete_track,
         show_add_function,
+        new_function_while_picking,
         show_add_new_sequence,
         show_no_overlap,
         show_move_item,
@@ -50,6 +51,8 @@ const EVENING: FunctionId = FunctionId(200);
 const MORNING: FunctionId = FunctionId(201);
 /// A chaser with a step of 6 seconds and one of 12.
 const STEPS: FunctionId = FunctionId(202);
+/// Everything in it takes 18 seconds.
+const ALL: FunctionId = FunctionId(300);
 /// An effect of 6 seconds.
 const CIRCLE: FunctionId = FunctionId(203);
 
@@ -161,6 +164,35 @@ fn mouse(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Places on the first track near the left and the right edge, and how much time lies between the edges.
+fn edges(screen: &Screen, cx: &mut TestAppContext) -> (Point<Pixels>, Point<Pixels>, u32) {
+    let lanes = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("show-lanes").bounds()
+    });
+    let lanes = lanes.unwrap();
+    let [left, right] = [lanes.left() + px(4.0), lanes.right() - px(4.0)]
+        .map(|x| gpui_kit::point(x, lanes.top() + px(40.0)));
+    (left, right, (f32::from(lanes.size.width) * 60.0) as u32)
+}
+
+/// Drags something there and keeps it there for some seconds.
+fn hold(screen: &Screen, from: Point<Pixels>, to: Point<Pixels>, cx: &mut TestAppContext) {
+    let button = MouseButton::Left;
+    mouse(screen, MouseDownEvent { button, position: from, ..Default::default() }, cx);
+    let pressed_button = Some(button);
+    mouse(screen, MouseMoveEvent { position: to, pressed_button, ..Default::default() }, cx);
+    for _ in 0..200 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        is_there(screen, "show-lanes", cx);
+    }
+}
+
+fn let_go(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
+    let button = MouseButton::Left;
+    mouse(screen, MouseUpEvent { button, position, ..Default::default() }, cx);
+}
+
 fn operate(screen: &Screen, cx: &mut TestAppContext) {
     screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
     screen.wait(cx, |session| session.now().live.operating);
@@ -176,7 +208,7 @@ fn whole(file: &str) -> PathBuf {
     std::env::temp_dir().join(file)
 }
 
-fn says(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> String {
+fn says(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> String {
     cx.run_until_parked();
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
@@ -312,6 +344,50 @@ fn show_add_function() {
             let kind = &session.now().show.functions[&id].kind;
             assert!(matches!(kind, FunctionKind::Sequence(sequence) if sequence.steps.len() == 1));
         });
+
+        // The editor in the list of functions says what plays when.
+        screen.click("Functions", cx);
+        screen.click(row(EVENING), cx);
+        let parts =
+            ["Evening", "Steps", "Circle", "Steps", "Steps", "Palettes", "New Sequence 205"];
+        for (index, name) in parts.into_iter().enumerate() {
+            assert_eq!(says(screen, ("Function", index), cx), name);
+        }
+        assert!(!is_there(screen, ("Function", parts.len()), cx));
+
+        // Only the engine knows how long a collection takes.
+        let tracks = vec![Track { items: vec![item(ALL, 0, None)], ..Track::default() }];
+        let kind = FunctionKind::Timeline(Timeline { tracks, ..Timeline::default() });
+        let like = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&MORNING].clone());
+        let all = Function { kind: FunctionKind::Collection(vec![STEPS]), ..like.clone() };
+        let show = Function { kind, ..like };
+        let commands = vec![Command::PutFunction(ALL, all), Command::PutFunction(MORNING, show)];
+        apply(screen, commands, cx);
+        screen.click(row(MORNING), cx);
+        until_there(screen, ("Duration", 1usize), cx);
+        let asked = Instant::now();
+        while says(screen, ("Duration", 1usize), cx) == "0ms" {
+            assert!(asked.elapsed() < Duration::from_secs(20), "nobody says how long it takes");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let whole = says(screen, ("Duration", 0usize), cx);
+        assert_eq!(whole, says(screen, ("Duration", 1usize), cx));
+    });
+}
+
+fn new_function_while_picking() {
+    on_timeline("story-show-new-track", |screen, cx| {
+        screen.click("add-function", cx);
+        screen.click("new-track", cx);
+        screen.wait(cx, |session| names(session) == ["Wash", "Spots", "Track 3"]);
+        assert!(!is_there(screen, "new-track", cx));
+        // What is added next goes there.
+        screen.click("add-function", cx);
+        screen.click(row(STEPS), cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| starts(session, 2) == [(STEPS, 0)]);
     });
 }
 
@@ -373,15 +449,35 @@ fn show_move_item() {
         drag(screen, (0, 39_000), (0, 0), cx);
         screen.wait(cx, |session| starts(session, 0) == [(STEPS, 0)]);
 
+        // At the edge, the timeline scrolls as long as the button is down.
+        let (left, right, width) = edges(screen, cx);
+        let from = at(screen, 0, 3000, cx);
+        hold(screen, from, right, cx);
+        let_go(screen, right, cx);
+        screen.wait(cx, |session| starts(session, 0)[0].1 > width);
+        // Who takes something near the edge and moves it away from there does not want to scroll.
+        let before = screen.session.read_with(cx, |session, _| starts(session, 0)[0].1);
+        let to = right - gpui_kit::point(px(10.0), px(0.0));
+        hold(screen, right, to, cx);
+        let_go(screen, to, cx);
+        screen.wait(cx, |session| starts(session, 0)[0].1 == before - 600);
+        hold(screen, to, left, cx);
+        let_go(screen, left, cx);
+        screen.wait(cx, |session| starts(session, 0) == [(STEPS, 0)]);
+
         // Escape ends the drag, and the item stays selected where it was.
-        let (from, to) = (at(screen, 0, 3000, cx), at(screen, 0, 33_000, cx));
-        let button = MouseButton::Left;
-        mouse(screen, MouseDownEvent { button, position: from, ..Default::default() }, cx);
-        let pressed_button = Some(button);
-        mouse(screen, MouseMoveEvent { position: to, pressed_button, ..Default::default() }, cx);
+        let place = |cx: &mut TestAppContext| {
+            let bounds = cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(on(0, 0)).bounds()
+            });
+            bounds.unwrap()
+        };
+        let (before, from) = (place(cx), at(screen, 0, 3000, cx));
+        hold(screen, from, right, cx);
         screen.press(&["escape"], cx);
-        mouse(screen, MouseMoveEvent { position: from, pressed_button, ..Default::default() }, cx);
-        mouse(screen, MouseUpEvent { button, position: to, ..Default::default() }, cx);
+        let_go(screen, right, cx);
+        assert_eq!(place(cx), before);
         assert!(is_there(screen, "name", cx));
 
         // Nothing moves by accident during a show.
@@ -665,6 +761,14 @@ fn show_move_cursor() {
     on_timeline("story-show-cursor", |screen, cx| {
         let ruler = at(screen, 0, 15_000, cx) - gpui_kit::point(px(0.0), px(45.0));
         cx.update_window(screen.window, |_, window, cx| window.drag(ruler, ruler, cx)).unwrap();
+        assert_eq!(says(screen, "show-time", cx), "00:00:15.00");
+        // At the edge, the timeline scrolls with it, and Escape takes both back.
+        let (_, right, _) = edges(screen, cx);
+        let item = at(screen, 1, 30_000, cx);
+        hold(screen, item, right, cx);
+        assert!(says(screen, "show-time", cx).as_str() > "00:01:30");
+        screen.press(&["escape"], cx);
+        let_go(screen, right, cx);
         assert_eq!(says(screen, "show-time", cx), "00:00:15.00");
         screen.press(&["space"], cx);
         screen.wait(cx, |session| at_second(session, 15));

@@ -5,7 +5,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::RunOrder;
+use qlcrs_api::Devices;
+use qlcrs_core::{FunctionId, RunOrder};
 
 use crate::shared::parts::form_line;
 use crate::theme::colours;
@@ -32,6 +33,13 @@ pub fn problem(text: impl Into<SharedString>, cx: &App) -> Div {
         .bg(look.danger_soft)
         .child(Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink))
         .child(div().flex_1().min_w_0().child(text.into()))
+}
+
+/// Why a sound, a script or a program that it starts does not play.
+pub fn problems_of(devices: &Devices, id: FunctionId) -> Vec<String> {
+    let programs = devices.script_problems.get(&id).into_iter().flat_map(|all| all.values());
+    let sound = devices.sound_problems.get(&id).into_iter();
+    sound.chain(devices.script_mistakes.get(&id)).chain(programs).cloned().collect()
 }
 
 /// The run order and the direction, side by side. `now` is `None` for a function that is gone.

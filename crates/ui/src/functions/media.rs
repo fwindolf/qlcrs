@@ -17,8 +17,7 @@ use qlcrs_core::{
     is_address,
 };
 
-use super::form::{form_of_field, group, label, problem, text_field};
-use super::player::problems_of;
+use super::form::{form_of_field, group, label, problem, problems_of, text_field};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;

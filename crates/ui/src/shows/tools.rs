@@ -1,15 +1,16 @@
 //! What can be done with a show, whether with a button, a menu or a key.
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{FunctionKind, Timeline};
 
 use super::edits::{Spot, new_show};
+use super::lengths::measure;
 use super::scale::clock;
-use super::timeline::Held;
 use super::times::{Fields, Times, ask_for_times};
 use super::{Shows, Sides};
 use crate::functions::edits::leading_to;
@@ -137,6 +138,21 @@ pub(super) fn grid_of(timeline: &Timeline) -> Grid {
     }
 }
 
+/// In the window that chooses a function, as in QLC+.
+struct NewTrack(WeakEntity<Shows>);
+
+impl Render for NewTrack {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex().child(Button::new("new-track").outline().label("Create a new track").on_click(
+            cx.listener(|this, _, window, cx| {
+                window.close_dialog(cx);
+                // The page may be closed by now.
+                _ = this.0.update(cx, |shows, cx| shows.act_on(Do::AddTrack, window, cx));
+            }),
+        ))
+    }
+}
+
 impl Shows {
     pub(super) fn can(&self, what: Do) -> bool {
         let edits = !matches!(
@@ -159,7 +175,8 @@ impl Shows {
         match what {
             Do::NewSequence | Do::NewAudio | Do::NewVideo => self.track.is_some(),
             Do::DeleteTrack | Do::RenameTrack | Do::NextTrack(_) => self.track.is_some(),
-            Do::Copy | Do::Colour | Do::Lock | Do::Times | Do::Deselect => item.is_some(),
+            Do::Copy | Do::Colour | Do::Lock | Do::Times => item.is_some(),
+            Do::Deselect => item.is_some() || self.held.is_some(),
             Do::Align => item.is_some_and(|item| !item.is_locked),
             Do::Paste => self.copied.is_some(),
             Do::Delete => item.is_some() || self.is_track_chosen && self.track.is_some(),
@@ -174,11 +191,8 @@ impl Shows {
         if !self.can(what) {
             return;
         }
-        // It ends a drag, and the item stays where it was.
-        if what == Do::Deselect
-            && self.held.take_if(|held| matches!(held, Held::Item { .. })).is_some()
-        {
-            return cx.notify();
+        if what == Do::Deselect && self.cancel_drag(cx) {
+            return;
         }
         // It may change what this is about.
         self.finish_typing(cx);
@@ -301,6 +315,7 @@ impl Shows {
     }
 
     fn ask_for_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
         let Some(board) = &self.board else { return };
         let pick = Pick {
             session: self.session.clone(),
@@ -319,9 +334,8 @@ impl Shows {
                 )
             },
             without: leading_to(&board.show, board.id),
-            extra: None,
+            extra: Some(cx.new(|_| NewTrack(this.clone())).into()),
         };
-        let this = cx.weak_entity();
         pick_functions(pick, window, cx, move |ids, window, cx| {
             _ = this.update(cx, |this, cx| {
                 let Some(&id) = ids.first() else { return };
@@ -344,7 +358,7 @@ impl Shows {
             return self.take(edit, window, cx);
         }
         let on = board.id;
-        let answer = self.ask_for_lengths(vec![id], cx);
+        let answer = measure(&self.session, vec![id], cx);
         cx.spawn_in(window, async move |this, cx| {
             let lengths = answer.await.unwrap_or_default();
             // The window may be closed by now, or show something else.
@@ -353,7 +367,7 @@ impl Shows {
                 let Some(board) = this.board.as_mut().filter(|board| board.id == on) else {
                     return;
                 };
-                board.lengths.insert(id, lengths.first().copied().unwrap_or(0));
+                board.lengths.insert(id, lengths.get(&id).copied().unwrap_or(0));
                 let edit = board.add(id, track, cursor);
                 this.take(edit, window, cx);
             });

@@ -16,13 +16,13 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Main window](#main-window) | 10 | 2 | 3 | 5 | 9 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 10 | 8 | 1 | 17 |
-| [Shows](#shows) | 7 | 3 | 3 | 1 | 6 |
+| [Shows](#shows) | 7 | 3 | 3 | 1 | 7 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 32 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 57 | 37 | 31 | 112 |
+| **All** | 125 | 57 | 37 | 31 | 113 |
 
 ## Main window
 
@@ -92,7 +92,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Menu of an item | menu | showmanager/showitem | `show-align-to-cursor`, `show-lock-item`, `show-stretch-or-loop`, `show-waveform` | Shows, partly: without `show-align-to-cursor` | yes |
 | Start time and duration | window | showmanager/timingstool | `show-item-times` | Shows | yes |
 | Editor of the selected item, beside the timeline | panel | showmanager/showmanager | `show-edit-item`, `show-add-new-sequence` | Shows | yes |
-| Show editor in the function tree | editor | showmanager/showeditor | `show-add-function` | Shows | no |
+| Show editor in the function tree | editor | showmanager/showeditor | `show-add-function` | Shows | yes |
 
 ## Virtual Console
 
