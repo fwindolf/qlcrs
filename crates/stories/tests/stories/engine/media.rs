@@ -97,7 +97,8 @@ fn audio_in_chaser() {
     const SHOW: FunctionId = FunctionId(11);
     let mut stage = with_sound();
     stage.put(audio(song()));
-    let steps = chaser(&[TEN, IT], RunOrder::Once, false);
+    // The program can take longer to start than one round, and then it hears the sound in a later one.
+    let steps = chaser(&[TEN, IT], RunOrder::Loop, false);
     stage.edit(vec![Command::PutFunction(SHOW, steps)]);
     stage.start(SHOW);
     stage.play(0, 1);
