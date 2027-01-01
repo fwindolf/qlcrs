@@ -175,19 +175,24 @@ fn drawn(coloured: impl Fn(&str) -> String) -> Vec<Arc<Image>> {
 impl QlcIcon {
     /// As large as the text of a button. Style it for another size.
     pub fn image(self) -> Sign {
-        Sign { icon: self, style: StyleRefinement::default() }
+        Sign { icon: self, ink: None, style: StyleRefinement::default() }
     }
-}
 
-/// The lock beside text in `ink`, on a colour that does not come from the theme.
-pub fn lock_beside(ink: Rgba, cx: &App) -> AnyElement {
-    match skin(cx) {
-        Skin::Classic => QlcIcon::Lock.image().size_3().into_any_element(),
-        Skin::Modern => {
-            let lock =
-                Icon::empty().path("icons/lock.svg").size_3().flex_shrink_0().text_color(ink);
-            lock.into_any_element()
-        }
+    /// On a colour that does not come from the theme. The modern look draws it like text in `ink` there,
+    /// if it has an [outline](Self::outline).
+    pub fn image_in(self, ink: Rgba) -> Sign {
+        Sign { ink: Some(ink), ..self.image() }
+    }
+
+    /// The same picture as in the modern look, in one colour.
+    fn outline(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Lock => "icons/lock.svg",
+            Self::Flash => "icons/zap.svg",
+            Self::Blackout => "icons/lightbulb-off.svg",
+            Self::StopAll => "icons/octagon-x.svg",
+            _ => return None,
+        })
     }
 }
 
@@ -195,6 +200,7 @@ pub fn lock_beside(ink: Rgba, cx: &App) -> AnyElement {
 #[derive(IntoElement)]
 pub struct Sign {
     icon: QlcIcon,
+    ink: Option<Rgba>,
     style: StyleRefinement,
 }
 
@@ -206,6 +212,12 @@ impl Styled for Sign {
 
 impl RenderOnce for Sign {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ink = self.ink.filter(|_| skin(cx) == Skin::Modern);
+        if let Some((ink, outline)) = ink.zip(self.icon.outline()) {
+            let mut icon = Icon::empty().path(outline).size_5().flex_shrink_0().text_color(ink);
+            icon.style().refine(&self.style);
+            return icon.into_any_element();
+        }
         let images = match (skin(cx), Theme::global(cx).is_dark()) {
             (Skin::Classic, false) => &IMAGES,
             (Skin::Classic, true) => &ON_DARK,
@@ -214,7 +226,7 @@ impl RenderOnce for Sign {
         };
         let mut image = img(images[self.icon as usize].clone()).size_5().flex_shrink_0();
         image.style().refine(&self.style);
-        image
+        image.into_any_element()
     }
 }
 

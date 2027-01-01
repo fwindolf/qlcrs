@@ -42,7 +42,7 @@ There is no warning colour. Yellow and orange would look live. Something the use
 The app has two looks, and the button beside the one for light and dark switches them. Classic is the default and stays close to QLC+ 4. Modern has other colours, shapes and icons. Places, names, order and steps are the same in both, so that nobody has to learn anything twice and the same stories test both. What differs in modern is in [modern](modern/README.md). Only these things go beyond values:
 
 - The page between the bars is a card with round corners.
-- The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon.
+- The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
 - Panels and cards of the UI kit have a shadow.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 

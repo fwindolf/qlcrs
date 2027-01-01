@@ -470,9 +470,12 @@ impl Console {
         // A button does not take over the colour of its frame.
         let own = Around { background: colours(cx).raised, ..around.clone() };
         let own = own.inside(&widget.style, true);
+        let ink = readable_on(own.background);
         let picture = match (&button.action, &button.icon) {
-            (ButtonAction::Blackout, _) => Some(QlcIcon::Blackout.image().into_any_element()),
-            (ButtonAction::StopAll { .. }, _) => Some(QlcIcon::StopAll.image().into_any_element()),
+            (ButtonAction::Blackout, _) => Some(QlcIcon::Blackout.image_in(ink).into_any_element()),
+            (ButtonAction::StopAll { .. }, _) => {
+                Some(QlcIcon::StopAll.image_in(ink).into_any_element())
+            }
             (_, Some(icon)) => Some(
                 img(self.path_of(icon, cx)).size(unit(ICON)).flex_shrink_0().into_any_element(),
             ),
@@ -509,8 +512,9 @@ impl Console {
             .children(picture)
             .child(caption_within(widget, &own, beside).px(unit(BORDER)))
             .when(is_flash, |element| {
-                let sign = QlcIcon::Flash.image().absolute().top(unit(2.0)).right(unit(2.0));
-                element.child(sign.size_4())
+                let sign = QlcIcon::Flash.image_in(ink).absolute().top(unit(2.0)).right(unit(2.0));
+                let is_small = skin(cx) == Skin::Modern && widget.area.width < SMALL;
+                element.child(if is_small { sign.size_3() } else { sign.size_4() })
             })
             // Inside of the border that shows the state.
             .children(rim(widget, cx).map(|rim| cover().p(unit(BORDER)).child(rim.relative())))
@@ -854,6 +858,9 @@ pub(super) fn rim(widget: &Widget, cx: &App) -> Option<Div> {
         Border::Raised => Some(line.border_b_2().border_r_2().border_color(look.edge)),
     }
 }
+
+/// A button that is narrower has hardly room beside its caption.
+const SMALL: u32 = 72;
 
 /// How far the light of a button is from its corner, as in QLC+.
 const LED_PLACE: f32 = 6.0;

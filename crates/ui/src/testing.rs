@@ -200,7 +200,7 @@ pub fn open_as(
     let socket = socket_of(test);
     start_engine(&socket, find);
     cx.update(crate::init);
-    // Names and steps are the same in both looks, so all tests can run with either.
+    // Names and steps are the same in both looks, so the stories can run with either.
     if std::env::var_os("QLCRS_LOOK").is_some_and(|look| look == "modern") {
         cx.update(|cx| change_skin(Skin::Modern, cx));
     }
