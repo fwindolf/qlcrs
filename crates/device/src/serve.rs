@@ -113,7 +113,11 @@ pub fn serve<D: Driver>(mut driver: D) {
                         break;
                     }
                 }
-                Err(error) => eprintln!("request ignored: {error}"),
+                // The engine has another version, and has to see that the lines do not work.
+                Err(error) => {
+                    eprintln!("cannot read a request: {error}");
+                    break;
+                }
             }
         }
     });

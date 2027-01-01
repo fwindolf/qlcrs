@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceRef, Patch, RdmAnswer, RdmQuestion, Role, Uid};
@@ -127,6 +130,22 @@ fn a_restart_by_hand_brings_back_everything() {
     wait_for(&events, |event| *event == Event::Line { line: LINE, state: device.clone() });
     wait_for(&events, got(9));
     wait_for(&events, |event| *event == lit);
+}
+
+/// A program of another version would otherwise count as running, without its lines.
+#[test]
+fn an_adapter_that_cannot_read_a_request_ends() {
+    let mut adapter = Command::new(faulty()).stdin(Stdio::piped()).spawn().unwrap();
+    let mut requests = adapter.stdin.take().unwrap();
+    requests.write_all(b"{\"Open\":{\"line\":1}}\n").unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    while adapter.try_wait().unwrap().is_none() {
+        if Instant::now() >= until {
+            adapter.kill().unwrap();
+            panic!("it goes on");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
