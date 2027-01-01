@@ -401,7 +401,7 @@ impl PlannedFade {
 impl Plan {
     pub fn new(show: &Show) -> Self {
         let in_use = show.fixtures.values().map(|fixture| fixture.universe);
-        let universes = in_use.chain(show.universes.keys().copied());
+        let universes = in_use.chain(show.universe_range());
         let universes = universes.map(|universe| usize::from(universe) + 1).max().unwrap_or(0);
         let mut slots = vec![None; universes * UNIVERSE_SIZE];
         let mut curves = Vec::new();
@@ -1212,16 +1212,19 @@ impl Playback {
             speeds,
             live_matrices,
             now_ms,
-            values,
+            mut values,
             below,
             desk,
             simple_desk,
             received,
         } = saved;
-        if values.len() != plan.universes * UNIVERSE_SIZE || below.len() > values.len() {
+        if below.len() > values.len() {
             return false;
         }
-        self.output = vec![[0; UNIVERSE_SIZE]; plan.universes];
+        // It keeps universes that were removed while it played.
+        let universes = plan.universes.max(values.len().div_ceil(UNIVERSE_SIZE));
+        values.resize(universes * UNIVERSE_SIZE, 0);
+        self.output = vec![[0; UNIVERSE_SIZE]; universes];
         (self.runner, self.faders, self.desk) = (runner, faders, desk);
         self.simple_desk = simple_desk;
         self.simple_desk.let_go();

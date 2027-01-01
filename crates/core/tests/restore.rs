@@ -235,3 +235,16 @@ fn a_stick_does_not_go_on_by_itself() {
     assert_eq!(restored.desk()[&FADER], place);
     assert!(matches!(place, WidgetState::Slider { value: 1.., .. }), "{place:?}");
 }
+
+#[test]
+fn a_universe_that_was_removed_does_not_keep_the_light_from_coming_back() {
+    let mut show = show();
+    let put = |id| Command::PutUniverse(id, Universe::default());
+    show.apply("test", "Add", (0..6).map(put).collect()).unwrap();
+    let mut playback = playing(&show);
+    playback.tick(TICK);
+    show.apply("test", "Remove", vec![Command::RemoveUniverse(5)]).unwrap();
+    playback.set_plan(plan(&show));
+    let mut restored = restarted(&playback, &show, Duration::ZERO);
+    assert_eq!(restored.tick(TICK), playback.tick(TICK));
+}

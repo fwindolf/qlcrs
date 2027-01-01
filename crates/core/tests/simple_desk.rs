@@ -97,9 +97,9 @@ fn a_reset_goes_back_to_the_defaults() {
 fn sends_channels_that_have_no_fixture() {
     let mut playback = playing(&show(vec![]));
     let used = playback.used_channels(0);
-    playback.act_simple_desk(set(&[(DmxChannel(300), 9), (DmxChannel(512), 9)]));
+    playback.act_simple_desk(set(&[(DmxChannel(300), 9), (DmxChannel(4 * 512), 9)]));
     assert_eq!(playback.tick(TICK)[0][300], 9);
-    assert_eq!(playback.simple_desk().values.len(), 1, "there is no second universe");
+    assert_eq!(playback.simple_desk().values.len(), 1, "there is no fifth universe");
     assert!(used < 300);
     assert_eq!(playback.used_channels(0), 301);
     assert_eq!(playback.patched_channels(0), used);
@@ -302,4 +302,13 @@ fn a_reset_of_the_universe_also_clears_what_others_left() {
     playback.act(LiveAction::Stop(SCENE));
     assert_eq!(look(&mut playback), [0, 0, 30, 0]);
     assert_eq!(after(&mut playback, SimpleDeskAction::ResetUniverse(0)), [0; 4]);
+}
+
+#[test]
+fn a_new_show_has_four_universes() {
+    let mut playback = playing(&History::default());
+    let values = [(DmxChannel(0), 9), (DmxChannel(4 * 512 - 1), 8), (DmxChannel(4 * 512), 7)];
+    playback.act_simple_desk(set(&values));
+    let frames = playback.tick(TICK);
+    assert_eq!((frames.len(), frames[0][0], frames[3][511]), (4, 9, 8));
 }
