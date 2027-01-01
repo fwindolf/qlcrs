@@ -65,5 +65,7 @@ beim Schließen "Show beenden" wählen.
 GUT ZU WISSEN
 
 - Videos brauchen das Programm mpv (https://mpv.io). Dazu mpv.exe in diesen Ordner legen.
+- Ein Agent kann die offene Show ansehen und bearbeiten: qlcrs-mcp.exe aus diesem Ordner in seinem Programm als
+  MCP-Server eintragen. QLCrs muss dabei laufen.
 - Zum Löschen reicht es, diesen Ordner und %LOCALAPPDATA%\QLCrs zu entfernen.
 - Der Ordner "licences" nennt alles, was von anderen stammt.

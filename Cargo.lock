@@ -6477,6 +6477,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-mcp"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-api",
+ "qlcrs-core",
+ "qlcrs-engine",
+ "qlcrs-qlc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "qlcrs-midi"
 version = "0.1.0"
 dependencies = [

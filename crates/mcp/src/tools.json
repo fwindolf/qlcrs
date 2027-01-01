@@ -1,0 +1,240 @@
+[
+  {
+    "name": "show_overview",
+    "title": "Show overview",
+    "description": "What the show has, what runs now, which devices are connected, and what you may change without the user. Begin here.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find",
+    "title": "Find items",
+    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, functions, widgets and universes. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "A part of the name."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Only this kind, such as function, scene, widget, button or fixture. In the library: fixture_type, pattern or input_profile."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Only functions in this folder and those inside it."
+        },
+        "uses": {
+          "type": "string",
+          "description": "Only what uses this item, by name, or by a reference such as function:12."
+        },
+        "library": {
+          "type": "boolean",
+          "description": "Look in the library instead of the show."
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Leave out so many, to see more than the first 100."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get",
+    "title": "Get items",
+    "description": "All fields of items, as `edit` takes them, and what uses them. Of a fixture also its channels and heads, and of a universe the colours that its controller can show.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 50 items, each by name, or by a reference such as function:12.",
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "check_show",
+    "title": "Check the show",
+    "description": "Finds mistakes: widgets without a function, functions that nothing uses or that do nothing, effects and groups with heads that do not exist, and fixtures without a working output.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_output",
+    "title": "Read the output",
+    "description": "The values from 0 to 255 that go out to the fixtures right now.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "fixtures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these, each by name, or by a reference such as function:12. Without them, all that are not dark."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "describe",
+    "title": "Describe a kind",
+    "description": "The fields of a kind of item for `edit`, with an example. Without a kind, it lists the kinds and what is the same for all.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Such as scene, button or fixture_type."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit",
+    "title": "Edit the show",
+    "description": "Adds, changes and deletes items. All operations happen together or none. What you add, and what changes only your own items, is usually done at once. What changes items of the user usually waits until they accept it. The answer tells which. Put everything for one wish of the user into one task, and into as few edits as possible, so that they can accept or undo it as a whole.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "new_task": {
+          "type": "string",
+          "description": "Starts a task. In the language of the user, in one line of at most 60 characters, what they want, such as \"Warmer scenes\". The user sees it.",
+          "maxLength": 60
+        },
+        "task": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Goes on with a task of yours, by its number."
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "description": "One after the other. Later ones can use new items by their names, or as new:<name> if something else has the same name.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "add": {
+                "type": "object",
+                "description": "The fields of a new item with its `kind`. See `describe`."
+              },
+              "change": {
+                "type": "string",
+                "description": "The item to change, by name, or by a reference such as function:12."
+              },
+              "to": {
+                "type": "object",
+                "description": "With `change`: only the fields that change."
+              },
+              "delete": {
+                "type": "string",
+                "description": "The item to delete, by name, or by a reference such as function:12."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only check it, and change nothing."
+        }
+      },
+      "required": [
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "changes",
+    "title": "Your changes",
+    "description": "Lists your tasks and what waits for the user. It can also wait for a decision, withdraw a change that waits, or undo a whole task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wait up to so many seconds, at most 600, for a decision of the user."
+        },
+        "withdraw": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of a change of yours that waits."
+        },
+        "undo": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of a task of yours."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  }
+]

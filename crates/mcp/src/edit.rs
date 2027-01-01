@@ -1,0 +1,217 @@
+use std::collections::BTreeMap;
+
+use qlcrs_api::{
+    AgentEdit, AgentOutcome, Answer, IdKind, Proposal, Request, TaskRef, WaitReason, WaitingChange,
+};
+use qlcrs_core::{Command, Part, Show, Trigger};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::draft::{Draft, with_waiting};
+use crate::items::{self, Fields};
+use crate::link::{Link, unexpected};
+use crate::names::{Kind, Label};
+use crate::values::parse;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    new_task: Option<String>,
+    task: Option<u64>,
+    operations: Vec<Operation>,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// One of the three.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Operation {
+    add: Option<Fields>,
+    change: Option<String>,
+    to: Option<Fields>,
+    delete: Option<String>,
+}
+
+pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
+    let Arguments { new_task, task, operations, dry_run } = parse(arguments)?;
+    let task = match (new_task, task) {
+        (Some(name), None) => TaskRef::New(name),
+        (None, Some(number)) => TaskRef::Known(number),
+        _ => {
+            return Err("Give either `new_task`, with a name for what the user wants, or `task`, \
+                        with the number of a task that you have started."
+                .into());
+        }
+    };
+    let connection = link.connect()?;
+    let number = connection.seen;
+    let before = connection.now().show.clone();
+    let name = match &task {
+        TaskRef::New(name) => name.clone(),
+        TaskRef::Known(number) => {
+            let task = connection.now().agents.tasks.get(number);
+            task.map(|task| task.name.clone()).unwrap_or_default()
+        }
+    };
+    let waiting: Vec<WaitingChange> = connection.waiting().cloned().collect();
+    let show = with_waiting(&before, waiting.iter());
+    let amount = operations.len();
+    let mut draft = Draft::new(show, format!("Agent/{}", name.replace('/', "-")), link);
+    draw_up(&mut draft, operations)?;
+    let Draft { show: after, commands, new, .. } = draft;
+
+    // What is deleted is only in the show before.
+    let label = |part: &Part| {
+        let show = if after.has(part) { &after } else { &*before };
+        Label(show, part).to_string()
+    };
+    let new: Vec<_> = new.iter().map(label).collect();
+    let notes = shared_triggers(&after, &commands);
+    let proposal = |commands| Proposal { label: name.clone(), commands, blind: false, number };
+    let edit = AgentEdit { task, edit: proposal(commands), dry_run };
+    let (task, outcome) = match link.ask(Request::AgentEdit(edit))? {
+        Answer::AgentEdit { task, outcome } => (task, outcome),
+        other => return Err(unexpected(&other)),
+    };
+    let connection = link.connect()?;
+    connection.tasks.extend(task);
+    Ok(match outcome {
+        AgentOutcome::Applied => {
+            json!({ "task": task, "applied": amount, "waiting": 0, "new": new, "notes": notes })
+        }
+        AgentOutcome::Tried { parts, reasons: why } => {
+            let parts: Vec<_> = parts.iter().map(label).collect();
+            json!({
+                "dry_run": true,
+                "would_change": parts,
+                "would_wait": reasons(&why, label),
+                "notes": notes,
+            })
+        }
+        AgentOutcome::Waiting(id) => {
+            let mut waiting = connection.waiting();
+            let change = waiting.find(|change| change.id.number == id.number);
+            let reasons = change.map(|change| reasons(&change.reasons, label)).unwrap_or_default();
+            json!({
+                "task": task,
+                "applied": 0,
+                "waiting": amount,
+                "change": id.number,
+                "reasons": reasons,
+                "new": new,
+                "notes": notes,
+                "hint": "Nothing is done until the user accepts it. `changes` can `wait` for that.",
+            })
+        }
+        AgentOutcome::Outdated(part) => {
+            let show = &connection.now().show;
+            json!({
+                "task": task,
+                "applied": 0,
+                "waiting": 0,
+                "outdated": Label(show, &part).to_string(),
+                "now": items::read(show, &part),
+                "hint": "Somebody changed this since you have looked at the show. Nothing is done.",
+            })
+        }
+    })
+}
+
+/// Translates the operations, in their order.
+fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<(), String> {
+    let mut amounts = BTreeMap::<IdKind, u32>::new();
+    for operation in &operations {
+        let kind = operation.add.as_ref().and_then(|fields| fields.get("kind")?.as_str());
+        if let Some(kind) = kind.and_then(items::id_kind) {
+            *amounts.entry(kind).or_default() += 1;
+        }
+    }
+    for (kind, amount) in amounts {
+        draft.reserve(kind, amount)?;
+    }
+    let mut deletions = Vec::new();
+    for (at, operation) in (1..).zip(operations) {
+        let in_place = |error: String| format!("Operation {at}: {error} Nothing was changed.");
+        match operation {
+            Operation { add: Some(fields), change: None, to: None, delete: None } => {
+                items::add(draft, fields).map_err(in_place)?;
+            }
+            Operation { add: None, change: Some(text), to: Some(fields), delete: None } => {
+                let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
+                let label = draft.label(&part);
+                items::change(draft, &part, fields)
+                    .map_err(|error| in_place(format!("{label}: {error}")))?;
+            }
+            Operation { add: None, change: None, to: None, delete: Some(text) } => {
+                let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
+                if items::delete(draft, &part).is_err() {
+                    deletions.push((at, part));
+                }
+            }
+            _ => {
+                return Err(in_place(
+                    "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}} or \
+                     {\"delete\": \"...\"}."
+                        .into(),
+                ));
+            }
+        }
+    }
+    // What others use can only go after them.
+    while !deletions.is_empty() {
+        let (amount, mut reason) = (deletions.len(), None);
+        deletions.retain(|(at, part)| match items::delete(draft, part) {
+            Ok(()) => false,
+            Err(error) => {
+                reason.get_or_insert(format!("Operation {at}: {error} Nothing was changed."));
+                true
+            }
+        });
+        if let Some(reason) = reason.filter(|_| deletions.len() == amount) {
+            return Err(reason);
+        }
+    }
+    Ok(())
+}
+
+pub fn reasons(
+    reasons: &BTreeMap<Part, WaitReason>,
+    label: impl Fn(&Part) -> String,
+) -> Vec<Value> {
+    let reasons = reasons.iter().map(|(part, reason)| {
+        let why = match reason {
+            WaitReason::Operating => "the show is operated",
+            WaitReason::AskAlways => "the user wants to be asked always",
+            WaitReason::Devices => "it is about inputs or outputs",
+            WaitReason::Yours => "the user has made it",
+        };
+        json!({ "item": label(part), "why": why })
+    });
+    reasons.collect()
+}
+
+/// Which keys and controls of the widgets in the edit operate something else, too. QLC+ allows that.
+fn shared_triggers(show: &Show, commands: &[Command]) -> Vec<String> {
+    let mut notes = Vec::new();
+    for command in commands {
+        let Command::PutWidget(id, widget) = command else { continue };
+        for own in widget.triggers() {
+            let control = |trigger: &Trigger| trigger.control.map(|it| (it.universe, it.channel));
+            let is_same = |other: &Trigger| {
+                (own.key.is_some() && own.key == other.key)
+                    || (own.control.is_some() && control(own) == control(other))
+            };
+            let others = show.console.iter().filter(|(other, _)| *other != id);
+            let shared = others.filter(|(_, other)| other.triggers().into_iter().any(is_same));
+            notes.extend(shared.map(|(other, _)| {
+                format!(
+                    "{} and {} have the same key or control.",
+                    Label(show, &Part::Widget(*id)),
+                    Label(show, &Part::Widget(*other))
+                )
+            }));
+        }
+    }
+    notes
+}

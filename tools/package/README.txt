@@ -66,5 +66,7 @@ the show" when you close it.
 GOOD TO KNOW
 
 - Videos need the program mpv (https://mpv.io). Put mpv.exe into this folder.
+- An agent can look at the open show and edit it: enter qlcrs-mcp.exe in this folder as an MCP server in its program.
+  QLCrs has to be running.
 - To remove QLCrs, delete this folder and %LOCALAPPDATA%\QLCrs.
 - The folder "licences" names everything that others made.
