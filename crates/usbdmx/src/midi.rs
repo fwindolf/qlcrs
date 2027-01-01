@@ -86,7 +86,10 @@ mod tests {
     #[test]
     fn messages_are_found_with_and_without_filling() {
         let mut port = MidiPort::default();
-        assert_eq!(port.hear(&[0xc0, 5, 0, 0xfa, 0, 0, 0x93, 5]), [(389, 255), (529, 127)]);
+        assert_eq!(
+            port.hear(&[0xc0, 5, 0, 0xfa, 0, 0, 0x93, 5]),
+            [(389, 255), (529, 127), (529, 0)]
+        );
         assert_eq!(
             port.hear(&[0xfe, 127, 0xc0, 6, 0xb0, 7, 0]),
             [(3 << 12 | 133, 255), (390, 255), (7, 0)]

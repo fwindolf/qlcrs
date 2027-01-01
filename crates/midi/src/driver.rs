@@ -235,7 +235,7 @@ fn known_devices(inputs: &[Device], outputs: &[Device]) -> Vec<KnownDevice> {
 fn hear(listeners: &Listeners, message: &[u8], replies: &Replies) {
     let mut listeners = listeners.lock().expect("listening does not panic");
     for (&line, (settings, clock)) in listeners.iter_mut() {
-        if let Some((channel, value)) = midi::input(message, settings.midi_channel, clock) {
+        for (channel, value) in midi::input(message, settings.midi_channel, clock) {
             replies.send(Reply::Input { line, channel, value });
         }
     }

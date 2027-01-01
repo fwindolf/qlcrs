@@ -39,8 +39,21 @@ impl Clock {
         beat
     }
 
-    fn restart(&mut self) {
-        self.count = Some(1);
+    /// The channel of a message of a clock, unless it is one between two beats.
+    fn hear(&mut self, status: u8) -> Option<u32> {
+        match status {
+            0xf8 => self.is_beat().then_some(CLOCK_BEAT),
+            0xfa => {
+                self.count = Some(1);
+                Some(CLOCK_START)
+            }
+            0xfb => Some(CLOCK_START),
+            0xfc => {
+                self.count = Some(1);
+                Some(CLOCK_STOP)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -49,25 +62,20 @@ fn to_dmx(value: u8) -> u8 {
     if value >= 127 { 255 } else { value << 1 }
 }
 
-/// What a message from a controller means, as channel and value. `chosen` is the only MIDI channel
+/// What a message from a controller means, as channels and values. `chosen` is the only MIDI channel
 /// that counts, or [`ALL_CHANNELS`].
-pub fn input(message: &[u8], chosen: u8, clock: &mut Clock) -> Option<(u32, u8)> {
-    let (&status, data) = message.split_first()?;
-    if status >= 0xf0 {
-        return match status {
-            0xf8 => clock.is_beat().then_some((CLOCK_BEAT, 127)),
-            0xfa => {
-                clock.restart();
-                Some((CLOCK_START, 127))
-            }
-            0xfb => Some((CLOCK_START, 127)),
-            0xfc => {
-                clock.restart();
-                Some((CLOCK_STOP, 127))
-            }
-            _ => None,
-        };
+pub fn input(message: &[u8], chosen: u8, clock: &mut Clock) -> Vec<(u32, u8)> {
+    match message.first() {
+        // Nothing says when it is over, so it is a button that is released at once, like in QLC+.
+        Some(&status @ 0xf0..) => {
+            clock.hear(status).map_or_else(Vec::new, |channel| vec![(channel, 127), (channel, 0)])
+        }
+        _ => control(message, chosen).into_iter().collect(),
     }
+}
+
+fn control(message: &[u8], chosen: u8) -> Option<(u32, u8)> {
+    let (&status, data) = message.split_first()?;
     let midi_channel = status & 0x0f;
     let all = chosen == ALL_CHANNELS;
     if !all && midi_channel != chosen {
@@ -127,7 +135,7 @@ mod tests {
     use super::*;
 
     fn read(message: &[u8], midi_channel: u8) -> Option<(u32, u8)> {
-        input(message, midi_channel, &mut Clock::default())
+        input(message, midi_channel, &mut Clock::default()).into_iter().next()
     }
 
     #[test]
@@ -155,13 +163,15 @@ mod tests {
     fn a_clock_gives_one_beat_in_24_messages() {
         let mut clock = Clock::default();
         let mut beats = |message, count| {
-            let messages = (0..count).filter_map(|_| input(&[message], 0, &mut clock));
+            let messages = (0..count).flat_map(|_| input(&[message], 0, &mut clock));
             messages.collect::<Vec<_>>()
         };
-        assert_eq!(beats(0xfa, 1), [(529, 127)]);
+        // Nothing else would end a flash that it has started.
+        assert_eq!(beats(0xfa, 1), [(529, 127), (529, 0)]);
+        assert_eq!(beats(0xfb, 1), [(529, 127), (529, 0)]);
         assert_eq!(beats(0xf8, 22), []);
-        assert_eq!(beats(0xf8, 48), [(530, 127); 2]);
-        assert_eq!(beats(0xfc, 1), [(531, 127)]);
+        assert_eq!(beats(0xf8, 48), [(530, 127), (530, 0), (530, 127), (530, 0)]);
+        assert_eq!(beats(0xfc, 1), [(531, 127), (531, 0)]);
         assert_eq!(beats(0xfe, 9), [], "a sign of life from the device");
     }
 
