@@ -28,6 +28,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | console-align | 5 | aligns or spreads the selected widgets | edges or gaps are equal |
 | console-size | 4 5 | sets the size of the console | widgets can be placed up to there |
 | console-pages | 5 | adds, names, moves and deletes pages of the console | each has widgets of its own |
+| console-page-open | 5 | opens another page with the mouse, a key or a pad | that page is shown, and keys and pads count only there |
 | console-page-pin | 5 | protects a page with a PIN | it opens only with the PIN |
 
 ## Looks

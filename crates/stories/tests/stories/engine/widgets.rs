@@ -14,6 +14,7 @@ pub fn tests() -> Vec<Test> {
     tests![
         input_key,
         input_pages,
+        console_page_open,
         button_toggle,
         button_flash,
         button_flash_options,
@@ -194,6 +195,19 @@ fn input_pages() {
     assert_eq!(reds(&mut stage), [0, 100]);
 }
 
+fn console_page_open() {
+    const SECOND: WidgetId = WidgetId(90);
+    let second = WidgetKind::Frame(Frame { enable: control(9), ..plain() });
+    let on_second = Widget { parent: Some(SECOND), ..toggle_by(RIGHT, control(1)) };
+    let widgets =
+        vec![(SECOND, widget(None, second)), (A, toggle_by(LEFT, control(1))), (B, on_second)];
+    let mut stage = console(plain(), widgets);
+    for (channel, expected) in [(1, [200, 0]), (9, [200, 0]), (1, [200, 100])] {
+        stage.operate(input(channel, 127));
+        assert_eq!(reds(&mut stage), expected);
+    }
+}
+
 fn button_toggle() {
     let mut stage = console(plain(), vec![(A, toggle(LEFT))]);
     for expected in [200, 0] {
@@ -284,15 +298,16 @@ fn button_no_function() {
 }
 
 fn frame_disable() {
-    let frame = Frame { enable: control(9), ..plain() };
-    let mut stage = console(frame, vec![(A, toggle_by(LEFT, control(1)))]);
+    let frame = WidgetKind::Frame(Frame { enable: control(9), ..plain() });
+    let inside = Widget { parent: Some(INNER), ..toggle_by(LEFT, control(1)) };
+    let mut stage = console(plain(), vec![(INNER, widget(Some(FRAME), frame)), (A, inside)]);
     stage.operate(input(9, 127));
     // One at a time, because the second would undo the first.
     for used in [input(1, 127), Press(A)] {
         stage.operate(used.clone());
         assert_eq!(reds(&mut stage), [0, 0], "{used:?}");
     }
-    stage.operate(Enable(FRAME, true));
+    stage.operate(Enable(INNER, true));
     stage.operate(Press(A));
     assert_eq!(reds(&mut stage), [200, 0]);
 }

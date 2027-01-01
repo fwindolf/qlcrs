@@ -55,12 +55,9 @@ pub fn size_of(widget: &Widget) -> (u32, u32) {
 /// How much is seen of what does not work.
 pub const OFF: f32 = 0.45;
 
-/// Whether it is a frame around everything. The one of QLC+ 4 has no place of its own, and QLC+ 5
-/// has one for each page of the console.
+/// See [`Widget::is_page`].
 pub fn is_page(widget: &Widget) -> bool {
-    let Some(frame) = widget.frame().filter(|frame| frame.solo.is_none()) else { return false };
-    let is_at_corner = (widget.area.x, widget.area.y) == (0, 0) && !frame.show_header;
-    widget.parent.is_none() && (is_at_corner || widget.area == Area::default())
+    widget.is_page()
 }
 
 /// What a widget takes over from the frame around it.

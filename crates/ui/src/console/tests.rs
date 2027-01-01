@@ -247,6 +247,16 @@ fn only_one_page_of_the_console_is_there(cx: &mut TestAppContext) {
     screen.click(on(second), cx);
     screen.wait(cx, |session| session.is_active(PALETTES));
     assert!(!is_active(&screen, WARM, cx));
+    let is_open = |id, session: &Session| {
+        matches!(session.now().desk.get(&id), Some(WidgetState::Frame { open: true, .. }))
+    };
+    screen.wait(cx, |session| is_open(B, session));
+    // A controller opens the other one.
+    screen.session.update(cx, |session, cx| {
+        session.ask(Request::Operate(DeskAction::OpenPage(A)), cx);
+    });
+    screen.wait(cx, |session| is_open(A, session));
+    assert_eq!(there(cx), [true, false]);
 }
 
 #[gpui_kit::test]

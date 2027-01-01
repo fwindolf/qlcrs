@@ -147,6 +147,7 @@ fn only_what_the_user_started_counts_as_started() {
 #[test]
 fn an_edited_show_keeps_frames_and_sliders() {
     const MASTER: WidgetId = WidgetId(4);
+    const SECOND: WidgetId = WidgetId(5);
     let mut show = show();
     let page = || Page { name: String::new(), open: Trigger::default() };
     let pages = Pages {
@@ -165,6 +166,7 @@ fn an_edited_show_keeps_frames_and_sliders() {
     let master = on_page_2(slider_for(DESK, master, Trigger::default()));
     let commands = vec![
         Command::PutWidget(DESK, desk),
+        Command::PutWidget(SECOND, frame(None)),
         Command::PutWidget(FADER, fader),
         Command::PutWidget(MASTER, master),
     ];
@@ -176,6 +178,7 @@ fn an_edited_show_keeps_frames_and_sliders() {
     playback.operate(DeskAction::Turn(DESK, 1));
     playback.operate(DeskAction::Move(FADER, 200));
     playback.operate(DeskAction::Move(MASTER, 128));
+    playback.operate(DeskAction::OpenPage(SECOND));
     // The levels count on a closed page too.
     playback.operate(DeskAction::Turn(DESK, 0));
     let lit = playback.tick(TICK).to_vec();
@@ -186,6 +189,19 @@ fn an_edited_show_keeps_frames_and_sliders() {
     restored.restore_desk(false, playback.desk());
     assert_eq!(restored.tick(TICK).to_vec(), lit);
     assert_eq!(restored.desk(), playback.desk());
+
+    // Older versions did not save which page is open.
+    let mut older = playback.desk().clone();
+    for state in older.values_mut() {
+        if let WidgetState::Frame { open, .. } = state {
+            *open = false;
+        }
+    }
+    let mut restored = Playback::default();
+    restored.set_plan(plan(&show));
+    restored.restore_desk(false, &older);
+    let is_open = |id| matches!(restored.desk()[&id], WidgetState::Frame { open: true, .. });
+    assert!(is_open(DESK) && !is_open(SECOND));
 }
 
 #[test]

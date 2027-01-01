@@ -313,8 +313,8 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | --- | --- |
 | A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
 | A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
-| A key that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
-| The control of a page of the console opens it, and other controls only count on the open page. | It turns the page off and on, and controls count on all pages, because the engine does not know which page is open. Keys do the same as in QLC+ 5. |
+| A key or pad that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
+| A pad of several pages of the console can show any of them. | It shows the open page. A pad that only other pages use keeps its light, like in QLC+. |
 | The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
 | A bar of audio triggers can move a slider beyond its limits. | The limits count, like in QLC+ 4. |
 | A control that turns audio triggers on only does so while it is held. | Every press changes it. |
@@ -323,6 +323,8 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 
 Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, each widget has its own colours and
 pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.
+
+The comparison treats the pages of the console of QLC+ 5 as frames, because QLC+ 4 has no pages to open.
 
 QLC+ 4 drops what it does not know of a clock or of audio triggers when it saves a show, such as the control for their
 volume. When the sound input is lost, the bars of audio triggers stay where they are, like in QLC+.

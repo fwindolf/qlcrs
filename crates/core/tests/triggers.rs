@@ -342,3 +342,17 @@ fn it_goes_on_after_a_restart() {
     assert_eq!(tick(&mut playback)[0], 90);
     assert_eq!(playback.listeners().len(), 1);
 }
+
+#[test]
+fn a_press_counts_again_after_its_page_was_closed() {
+    const SECOND: WidgetId = WidgetId(70);
+    let show = show(ear(1, BarDrives::Widget(None)), vec![Command::PutWidget(SECOND, frame(None))]);
+    let mut playback = quiet(&show);
+    input(&mut playback, 1, 127);
+    playback.operate(DeskAction::OpenPage(SECOND));
+    input(&mut playback, 1, 0);
+    playback.operate(DeskAction::OpenPage(DESK));
+    let before = playback.desk()[&EAR].clone();
+    input(&mut playback, 1, 127);
+    assert_ne!(playback.desk()[&EAR], before);
+}

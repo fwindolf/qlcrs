@@ -915,3 +915,103 @@ fn a_stick_does_not_move_a_slider_that_is_out_of_reach() {
     rig.output();
     assert!(rig.slider(B) < 40, "it does not catch up: {}", rig.slider(B));
 }
+
+/// Two pages of a console that share control 1. Controls 8 and 9 and the key P open them.
+fn two_pages() -> Rig {
+    let opened_by = |channel, key: Option<&str>| {
+        let enable = Trigger { key: key.map(Into::into), ..control(channel) };
+        changed(frame(None), |frame| frame.enable = enable)
+    };
+    let flash =
+        ButtonAction::Flash { function: Some(OTHER), level: None, force: false, on_top: false };
+    Rig::new(vec![
+        (DESK, opened_by(8, None)),
+        (A, button_for(DESK, toggle(LOOK), control(1))),
+        (B, opened_by(9, Some("P"))),
+        (C, button_for(B, flash, control(1))),
+    ])
+}
+
+fn is_open(rig: &Rig, id: WidgetId) -> bool {
+    matches!(rig.playback.desk()[&id], WidgetState::Frame { open: true, enabled: true, .. })
+}
+
+#[test]
+fn controls_only_count_on_the_page_that_is_open() {
+    let mut rig = two_pages();
+    assert!(is_open(&rig, DESK) && !is_open(&rig, B));
+    assert_eq!(rig.lights(), [(8, 2), (1, 1), (9, 1)], "the pads that open pages are always lit");
+    let both = rig.input(1, 127);
+    assert_eq!((both[DIMMER], both[DIMMER_2]), (200, 0));
+    rig.lights();
+
+    rig.input(9, 127);
+    rig.input(9, 0);
+    assert!(is_open(&rig, B) && !is_open(&rig, DESK));
+    assert_eq!(rig.lights(), [(8, 1), (9, 2), (1, 1)], "control 1 shows the button on this page");
+    let both = rig.input(1, 127);
+    assert_eq!((both[DIMMER], both[DIMMER_2]), (200, 100), "the look goes on");
+
+    rig.after(DeskAction::OpenPage(DESK));
+    assert!(is_open(&rig, DESK));
+    let both = rig.input(1, 0);
+    assert_eq!((both[DIMMER], both[DIMMER_2]), (200, 0), "letting go ends the flash");
+    rig.after(DeskAction::Key { key: "P".into(), down: true, page: Some(DESK) });
+    assert!(is_open(&rig, B));
+    rig.after(DeskAction::OpenPage(A));
+    assert!(is_open(&rig, B), "a button is no page");
+    let mouse = rig.after(DeskAction::Press(A));
+    assert_eq!(mouse[DIMMER], 0, "another window can show another page");
+}
+
+#[test]
+fn the_open_page_stays_open_until_it_is_gone() {
+    let mut rig = two_pages();
+    rig.after(DeskAction::OpenPage(B));
+    rig.edit(Command::PutWidget(WidgetId(20), frame(None)));
+    assert!(is_open(&rig, B) && !is_open(&rig, WidgetId(20)));
+    rig.edit(Command::RemoveWidget(B));
+    assert!(is_open(&rig, DESK) && !is_open(&rig, WidgetId(20)));
+}
+
+#[test]
+fn letting_go_only_ends_what_the_same_pad_holds() {
+    let mut rig = two_pages();
+    rig.edit(Command::PutWidget(A, button_for(DESK, flash(OTHER), control(2))));
+    rig.after(DeskAction::OpenPage(B));
+    assert_eq!(rig.input(1, 127)[DIMMER_2], 100);
+    rig.input(2, 127);
+    assert_eq!(rig.input(2, 0)[DIMMER_2], 100, "pad 2 belongs to the closed page");
+    assert_eq!(rig.input(1, 0)[DIMMER_2], 0);
+}
+
+#[test]
+fn a_stick_does_not_move_a_slider_on_a_closed_page() {
+    let mut rig = with_profile();
+    rig.edit(Command::PutWidget(WidgetId(20), frame(None)));
+    rig.after(DeskAction::Move(B, 200));
+    rig.input(STICK, 255);
+    rig.after(DeskAction::OpenPage(WidgetId(20)));
+    for _ in 0..5 {
+        rig.output();
+    }
+    let before = rig.slider(B);
+    assert!(before >= 200);
+    rig.input(STICK, 127);
+    rig.after(DeskAction::OpenPage(DESK));
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), before);
+}
+
+#[test]
+fn a_frame_that_becomes_a_page_does_not_open() {
+    let mut rig = two_pages();
+    let id = WidgetId(0);
+    let titled = changed(frame(None), |frame| frame.show_header = true);
+    rig.edit(Command::PutWidget(id, titled));
+    rig.after(DeskAction::OpenPage(B));
+    rig.edit(Command::PutWidget(id, frame(None)));
+    assert!(is_open(&rig, B) && !is_open(&rig, id));
+}

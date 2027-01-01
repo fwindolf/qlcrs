@@ -646,12 +646,27 @@ pub enum ClickAndGo {
     Preset,
 }
 
+/// The pages of a console in their order, see [`Widget::is_page`].
+pub fn console_pages(console: &Console) -> Vec<WidgetId> {
+    let mut pages: Vec<_> = console.iter().filter(|(_, widget)| widget.is_page()).collect();
+    pages.sort_by_key(|(id, widget)| (widget.layer, **id));
+    pages.into_iter().map(|(id, _)| *id).collect()
+}
+
 impl Widget {
     pub fn frame(&self) -> Option<&Frame> {
         match &self.kind {
             WidgetKind::Frame(frame) => Some(frame),
             _ => None,
         }
+    }
+
+    /// Whether it is a frame around everything. The one of QLC+ 4 has no place of its own, and QLC+ 5
+    /// has one for each page of the console.
+    pub fn is_page(&self) -> bool {
+        let Some(frame) = self.frame().filter(|frame| frame.solo.is_none()) else { return false };
+        let is_at_corner = (self.area.x, self.area.y) == (0, 0) && !frame.show_header;
+        self.parent.is_none() && (is_at_corner || self.area == Area::default())
     }
 
     /// Everything that a key or a controller can operate.

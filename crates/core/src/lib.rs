@@ -42,6 +42,7 @@ pub use console::{
     DialPreset, Feedback, Frame, Level, PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange,
     Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
     SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    console_pages,
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};

@@ -5,6 +5,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::ClockRun;
+use crate::console::console_pages;
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
 use crate::matrix_widget::use_matrix;
@@ -47,7 +48,10 @@ pub enum DeskAction {
     Clock(WidgetId, ClockAction),
     /// Changes the matrix of a matrix widget. [`Self::Move`] is for its fader.
     Matrix(WidgetId, MatrixAction),
-    /// A button or fader of a controller was used.
+    /// Opens a page of the console, see [`Widget::is_page`].
+    OpenPage(WidgetId),
+    /// A button or fader of a controller was used. Like in QLC+ 5, it only counts on the open page, or opens
+    /// another one.
     Input {
         universe: u16,
         channel: u32,
@@ -57,8 +61,8 @@ pub enum DeskAction {
     Key {
         key: String,
         down: bool,
-        /// The outermost frame that is shown, if there are several. Like in QLC+ 5, pressing the key
-        /// only counts there. Letting go ends what the key was pressed on.
+        /// The page of the console that is shown where the key was pressed. Without it, the open one counts.
+        /// Like in QLC+ 5, pressing the key only counts there. Letting go ends what it was pressed on.
         page: Option<WidgetId>,
     },
 }
@@ -69,6 +73,9 @@ pub enum WidgetState {
     Frame {
         enabled: bool,
         page: u16,
+        /// Whether this page of the console is open. Always true for frames that are no page.
+        #[serde(default)]
+        open: bool,
     },
     Button(ButtonState),
     Slider {
@@ -292,6 +299,9 @@ pub(crate) struct Desk {
     /// What each key that is down was pressed on, because the page can change meanwhile.
     #[serde(default)]
     held_keys: BTreeMap<String, BTreeSet<WidgetId>>,
+    /// The same for the controls of controllers, by universe and channel.
+    #[serde(skip)]
+    held_controls: BTreeMap<(u16, u32), BTreeSet<WidgetId>>,
     /// The encoders and relative controls that were used.
     #[serde(default)]
     turns: BTreeMap<WidgetId, Vec<Turn>>,
@@ -343,6 +353,7 @@ impl Desk {
                     self.enable(console, playback, id, enabled);
                 }
             }
+            DeskAction::OpenPage(id) => self.open(console, id),
             DeskAction::Turn(id, page) => {
                 if self.is_reachable(console, id) {
                     self.turn(console, id, page);
@@ -560,13 +571,17 @@ impl Desk {
                 WidgetKind::Frame(frame) => {
                     let last = frame.pages.as_ref().map_or(0, |p| p.pages.len().saturating_sub(1));
                     match self.state.get(&id) {
-                        Some(&WidgetState::Frame { enabled, page }) => {
-                            WidgetState::Frame { enabled, page: page.min(last as u16) }
-                        }
+                        Some(&WidgetState::Frame { enabled, page, open }) => WidgetState::Frame {
+                            enabled,
+                            page: page.min(last as u16),
+                            // A frame that becomes a page does not open itself.
+                            open: open && old.get(&id).is_some_and(Widget::is_page),
+                        },
                         _ => WidgetState::Frame {
                             enabled: frame.enabled
                                 && frames_above(new, id).all(|(_, frame)| frame.enabled),
                             page: frame.pages.as_ref().map_or(0, |pages| pages.first),
+                            open: false,
                         },
                     }
                 }
@@ -642,6 +657,7 @@ impl Desk {
             };
             self.set(id, state);
         }
+        self.open_one(new);
         // Their controls or places may be others now.
         self.stale.extend(new.keys());
         for (&id, widget) in new {
@@ -710,6 +726,8 @@ impl Desk {
         // Otherwise the next press would not count. A fader that rests above 0 and is used as a button
         // counts as pressed once more instead.
         self.pressed.clear();
+        // Older versions did not keep which page was open.
+        self.open_one(console);
         for turn in self.turns.values_mut().flatten().filter(|turn| turn.returns) {
             turn.input = REST;
         }
@@ -755,10 +773,13 @@ impl Desk {
         let mut frames: Vec<_> = saved.iter().collect();
         frames.sort_by_key(|(id, _)| frames_above(console, **id).count());
         for (&id, state) in frames {
-            if let WidgetState::Frame { enabled, page } = *state
+            if let WidgetState::Frame { enabled, page, open } = *state
                 && let Some(&WidgetState::Frame { enabled: now, .. }) = self.state.get(&id)
             {
                 self.turn(console, id, page);
+                if open {
+                    self.open(console, id);
+                }
                 if enabled != now {
                     self.enable(console, playback, id, enabled);
                 }
@@ -877,8 +898,11 @@ impl Desk {
             _ => self.is_usable(console, id),
         };
         let lights = match (&widget.kind, state) {
-            _ if !is_usable => vec![],
-            (WidgetKind::Frame(frame), &WidgetState::Frame { enabled, page }) => {
+            (WidgetKind::Frame(frame), WidgetState::Frame { open: false, .. }) => {
+                vec![light(0, &frame.enable, &on_off(false))]
+            }
+            _ if !is_usable || !self.is_open(console, id) => vec![],
+            (WidgetKind::Frame(frame), &WidgetState::Frame { enabled, page, .. }) => {
                 let pages = frame.pages.iter().flat_map(|pages| &pages.pages);
                 let pages = pages.enumerate().map(|(number, shortcut)| {
                     light(1 + number, &shortcut.open, &on_off(number == usize::from(page)))
@@ -1002,6 +1026,12 @@ impl Desk {
             frame.pages.is_none()
                 || matches!(self.state.get(&outer), Some(WidgetState::Frame { page: open, .. }) if *open == page)
         })
+    }
+
+    /// Whether the page of the console with the widget is open.
+    fn is_open(&self, console: &Console, id: WidgetId) -> bool {
+        let page = page_of(console, id);
+        !matches!(self.state.get(&page), Some(WidgetState::Frame { open: false, .. }))
     }
 
     fn is_usable(&self, console: &Console, id: WidgetId) -> bool {
@@ -1377,8 +1407,8 @@ impl Desk {
 
     fn enable(&mut self, console: &Console, playback: &mut Playback, id: WidgetId, on: bool) {
         for id in std::iter::once(id).chain(below(console, id)) {
-            if let Some(&WidgetState::Frame { page, .. }) = self.state.get(&id) {
-                self.set(id, WidgetState::Frame { enabled: on, page });
+            if let Some(&WidgetState::Frame { page, open, .. }) = self.state.get(&id) {
+                self.set(id, WidgetState::Frame { enabled: on, page, open });
             }
             self.stale.insert(id);
         }
@@ -1393,10 +1423,48 @@ impl Desk {
     fn turn(&mut self, console: &Console, id: WidgetId, new: u16) {
         let pages = console.get(&id).and_then(Widget::frame).and_then(|frame| frame.pages.as_ref());
         let exists = pages.is_some_and(|pages| usize::from(new) < pages.pages.len());
-        if let Some(&WidgetState::Frame { enabled, .. }) = self.state.get(&id).filter(|_| exists) {
-            self.set(id, WidgetState::Frame { enabled, page: new });
+        if let Some(&WidgetState::Frame { enabled, open, .. }) =
+            self.state.get(&id).filter(|_| exists)
+        {
+            self.set(id, WidgetState::Frame { enabled, page: new, open });
             self.stale.extend(below(console, id));
             self.forget_faders(console);
+        }
+    }
+
+    /// Opens a page of the console and closes the others.
+    fn open(&mut self, console: &Console, id: WidgetId) {
+        if !console.get(&id).is_some_and(Widget::is_page) {
+            return;
+        }
+        for (&page, _) in console.iter().filter(|(_, widget)| widget.is_page()) {
+            if let Some(&WidgetState::Frame { enabled, page: inner, open }) = self.state.get(&page)
+                && open != (page == id)
+            {
+                self.set(page, WidgetState::Frame { enabled, page: inner, open: !open });
+                self.stale.extend(below(console, page));
+            }
+        }
+        // Nobody hears when a button there is let go, and then the next press would not count.
+        let mut pressed = std::mem::take(&mut self.pressed);
+        pressed.retain(|&id, _| self.is_open(console, id));
+        self.pressed = pressed;
+        self.forget_faders(console);
+    }
+
+    /// Makes sure that exactly one page is open: the one that was, or else the first.
+    fn open_one(&mut self, console: &Console) {
+        for (&id, _) in console.iter().filter(|(_, widget)| !widget.is_page()) {
+            if let Some(&WidgetState::Frame { enabled, page, open: false }) = self.state.get(&id) {
+                self.set(id, WidgetState::Frame { enabled, page, open: true });
+            }
+        }
+        let pages = console_pages(console);
+        let is_open = |id: &&WidgetId| {
+            matches!(self.state.get(id), Some(WidgetState::Frame { open: true, .. }))
+        };
+        if let Some(&page) = pages.iter().find(is_open).or(pages.first()) {
+            self.open(console, page);
         }
     }
 
@@ -1913,9 +1981,43 @@ impl Desk {
     fn input(&mut self, layout: &Layout, playback: &mut Playback, source: (u16, u32), value: u8) {
         let console = &layout.console;
         let is_used = |trigger: &Trigger| is_control(trigger, source);
+        if let Some(page) = page_opened_by(console, &is_used) {
+            if value > 0 {
+                self.open(console, page);
+            }
+            return;
+        }
+        let held = self.held_controls.remove(&source).unwrap_or_default();
         for (id, kind) in self.listeners(console, &is_used) {
+            let can_hold = match kind {
+                WidgetKind::Button(_) => true,
+                WidgetKind::Slider(slider) => !is_used(&slider.trigger),
+                _ => false,
+            };
+            if !self.is_open(console, id) {
+                match layout.handling.get(&source) {
+                    // Letting go also ends what was pressed on a page that is closed now.
+                    None if held.contains(&id) && value == 0 => {
+                        self.hear(console, playback, (id, kind), source, 0);
+                    }
+                    None if held.contains(&id) => {
+                        self.held_controls.entry(source).or_default().insert(id);
+                    }
+                    // It may be back in the middle when the page opens again.
+                    Some(Handling::Relative { .. }) => {
+                        self.turn_of(id, source, true).input = value;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match layout.handling.get(&source) {
-                None => self.hear(console, playback, (id, kind), source, value),
+                None => {
+                    if can_hold && value > 0 {
+                        self.held_controls.entry(source).or_default().insert(id);
+                    }
+                    self.hear(console, playback, (id, kind), source, value);
+                }
                 Some(Handling::ExtraPress) => {
                     self.hear(console, playback, (id, kind), source, 255);
                     self.hear(console, playback, (id, kind), source, 0);
@@ -1978,7 +2080,8 @@ impl Desk {
                 let shown = self.shown(console, id, source);
                 // Out of reach, it stays where it is, and goes on from there afterwards. Like in QLC+, a
                 // control that is let go meanwhile goes on too, as the widget did not hear of it.
-                if !self.hears(console, id, &widget.kind, &|trigger| is_control(trigger, source)) {
+                let is_used = |trigger: &Trigger| is_control(trigger, source);
+                if !self.is_open(console, id) || !self.hears(console, id, &widget.kind, &is_used) {
                     turn.at = f64::from(shown);
                     turn.before = shown;
                     continue;
@@ -2142,7 +2245,7 @@ impl Desk {
     /// A slider that was out of reach has to be caught again.
     fn forget_faders(&mut self, console: &Console) {
         let mut last = std::mem::take(&mut self.last_input);
-        last.retain(|&id, _| self.is_usable(console, id));
+        last.retain(|&id, _| self.is_usable(console, id) && self.is_open(console, id));
         self.last_input = last;
     }
 
@@ -2167,12 +2270,15 @@ impl Desk {
     ) {
         let is_used = |trigger: &Trigger| trigger.key.as_deref() == Some(&*key);
         let mut held = BTreeSet::new();
-        let is_shown = |id: WidgetId| {
-            let top = frames_above(console, id).last().map_or(id, |(top, _)| top);
-            page.is_none_or(|page| page == top)
-        };
+        if let Some(page) = page_opened_by(console, &is_used) {
+            return self.open(console, page);
+        }
         for (id, kind) in self.listeners(console, &is_used) {
-            if !is_shown(id) {
+            let is_shown = match page {
+                Some(page) => page == page_of(console, id),
+                None => self.is_open(console, id),
+            };
+            if !is_shown {
                 continue;
             }
             match kind {
@@ -2246,6 +2352,17 @@ impl Desk {
 
 fn is_control(trigger: &Trigger, source: (u16, u32)) -> bool {
     trigger.control.is_some_and(|control| (control.universe, control.channel) == source)
+}
+
+/// The outermost frame around a widget.
+fn page_of(console: &Console, id: WidgetId) -> WidgetId {
+    frames_above(console, id).last().map_or(id, |(top, _)| top)
+}
+
+/// The page of the console that a key or control opens.
+fn page_opened_by(console: &Console, is_used: &dyn Fn(&Trigger) -> bool) -> Option<WidgetId> {
+    let opens = |id: &WidgetId| console[id].frame().is_some_and(|frame| is_used(&frame.enable));
+    console_pages(console).into_iter().find(opens)
 }
 
 /// The frames that a widget is in, from the inside out.

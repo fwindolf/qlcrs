@@ -31,7 +31,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_api::Request;
-use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 
 use self::editing::Editing;
 pub use self::tools::{CONTEXT, Edit, bindings};
@@ -65,6 +65,8 @@ pub struct Console {
     scrolled: Option<Instant>,
     /// Which of [`Layers::pages`] is open.
     page: Option<WidgetId>,
+    /// The page that the engine had open last. A controller can open another one.
+    engine_page: Option<WidgetId>,
     focus: FocusHandle,
     /// How far the handle of each slider can go.
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
@@ -159,6 +161,7 @@ impl Console {
             under: None,
             scrolled: None,
             page: None,
+            engine_page: None,
             focus: cx.focus_handle(),
             lengths: Rc::default(),
             operating: false,
@@ -184,6 +187,7 @@ impl Console {
         if !self.page.is_some_and(|page| self.layers.pages.contains(&page)) {
             self.page = self.layers.pages.first().copied();
         }
+        self.follow_page(cx);
         if std::mem::replace(&mut self.opened, opened) != opened {
             // The same numbers mean other widgets now.
             self.forget_project(window, cx);
@@ -327,9 +331,27 @@ impl Console {
     }
 
     fn open(&mut self, page: WidgetId, cx: &mut Context<Self>) {
-        if self.page == Some(page) {
-            return;
+        if self.page != Some(page) {
+            self.show_page(page, cx);
+            self.operate(DeskAction::OpenPage(page), cx);
         }
+    }
+
+    /// Shows the page that a controller or another window has opened. An answer of the engine that is older
+    /// than the last click changes nothing.
+    fn follow_page(&mut self, cx: &mut Context<Self>) {
+        let desk = &self.session.read(cx).now().desk;
+        let is_open =
+            |id: &&WidgetId| matches!(desk.get(id), Some(WidgetState::Frame { open: true, .. }));
+        let open = self.layers.pages.iter().find(is_open).copied();
+        if std::mem::replace(&mut self.engine_page, open) != open
+            && let Some(page) = open.filter(|_| self.page != open)
+        {
+            self.show_page(page, cx);
+        }
+    }
+
+    fn show_page(&mut self, page: WidgetId, cx: &mut Context<Self>) {
         self.end_hold(cx);
         self.page = Some(page);
         self.deselect_hidden(cx);

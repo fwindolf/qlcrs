@@ -33,7 +33,7 @@ use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
     LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
     SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
-    WidgetKind,
+    WidgetKind, console_pages,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -248,6 +248,14 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
         // The reference operates the show, and then QLC+ does not move groups.
         for (_, group) in &mut import.show.channels_groups {
             group.input = None;
+        }
+        // It is QLC+ 4, where the pages of QLC+ 5 are frames like others.
+        for page in console_pages(&import.show.console).into_iter().skip(1) {
+            if let Some(Widget { kind: WidgetKind::Frame(frame), .. }) =
+                import.show.console.get_mut(&page)
+            {
+                frame.show_header = true;
+            }
         }
     }
     let (count, events) = if setup.console {
