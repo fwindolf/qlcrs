@@ -903,8 +903,8 @@ fn a_client_that_does_not_read_holds_up_nobody() {
     let longest_wait = |attempt| {
         let (socket, _) = start(&format!("slow-{attempt}"));
         let mut anna = Peer::join(&socket, "Anna");
-        let (mut stuck, ..) = raw::connect(&socket);
-        stuck.ask_for_frames();
+        let (stuck, _) = raw::connect(&socket);
+        stuck.ask(Request::WatchFrames(true));
         // Everybody gets the whole show each time, more than the system keeps for a client.
         for _ in 0..100 {
             anna.open_show();
@@ -922,6 +922,36 @@ fn a_client_that_does_not_read_holds_up_nobody() {
         assert!(waits.len() < 5, "{waits:?}");
         waits.push(longest_wait(waits.len()));
     }
+}
+
+#[test]
+fn a_client_that_does_not_read_lets_go_of_everything() {
+    let (socket, _) = start("stuck");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    edit_flash(&mut anna, id);
+    let (stuck, _) = raw::connect(&socket);
+    anna.until(|now| now.show.console.contains_key(&id));
+    anna.wait(|_, mirror| (mirror.clients.len() == 2).then_some(()));
+    let other = *anna.mirror.clients.keys().find(|client| **client != anna.client.id()).unwrap();
+    anna.ask(Request::SetRights { client: other, rights: Right::ALL.into() }).unwrap();
+    stuck.ask(Request::Operate(DeskAction::Press(id)));
+    anna.until(|now| now.desk[&id] == WidgetState::Button(ButtonState::On));
+    // Each is told to everybody.
+    for number in 0..20_000 {
+        anna.ask(Request::Act(LiveAction::GrandMaster((number % 2) as u8))).unwrap();
+        if anna.mirror.clients.len() == 1 {
+            break;
+        }
+    }
+    assert_eq!(anna.mirror.clients.len(), 1);
+    assert_eq!(anna.mirror.now.desk[&id], WidgetState::Button(ButtonState::Off));
+    stuck.ask(Request::Act(LiveAction::Blackout(true)));
+    for _ in 0..100 {
+        anna.ask(Request::Revisions).unwrap();
+    }
+    assert!(!anna.mirror.now.live.blackout);
 }
 
 #[test]
@@ -1349,7 +1379,7 @@ mod raw {
 
     use interprocess::local_socket::Stream;
     use interprocess::local_socket::prelude::*;
-    use qlcrs_api::{VERSION, socket_name};
+    use qlcrs_api::{Request, ToEngine, VERSION, socket_name};
 
     pub struct Raw(Stream);
 
@@ -1367,8 +1397,9 @@ mod raw {
     }
 
     impl Raw {
-        pub fn ask_for_frames(&mut self) {
-            writeln!(&self.0, r#"{{"Ask":{{"id":1,"request":{{"WatchFrames":true}}}}}}"#).unwrap();
+        pub fn ask(&self, request: Request) {
+            let message = serde_json::to_string(&ToEngine::Ask { id: 1, request }).unwrap();
+            writeln!(&self.0, "{message}").unwrap();
         }
 
         pub fn never_ends_its_line(&self) {

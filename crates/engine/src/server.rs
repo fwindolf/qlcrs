@@ -232,7 +232,9 @@ fn listen_to(
         }
     };
 
-    while let Some(message) = read_message(&mut input)? {
+    while !outbox.lock().closed
+        && let Some(message) = read_message(&mut input)?
+    {
         match serde_json::from_str(&message) {
             Ok(ToEngine::Ask { id, request: Request::Open(path) }) => open(id, path, false)?,
             Ok(ToEngine::Ask { id, request: Request::OpenAgain(path) }) => open(id, path, true)?,
@@ -399,17 +401,7 @@ impl Clients {
                 );
                 self.tell_clients();
             }
-            Incoming::Left(client) => {
-                engine.preview(client, None);
-                engine.let_go_of_client(client);
-                if let Some(client) = self.0.remove(&client) {
-                    // Also lets go of the connection, if it is still there.
-                    client.outbox.close();
-                }
-                self.update_watch(engine);
-                self.tell(engine);
-                self.tell_clients();
-            }
+            Incoming::Left(client) => self.leave(engine, client),
             Incoming::Loaded { client, id, is_again: true, .. } if engine.is_in_use() => {
                 self.answer(client, id, Ok(Answer::Done));
             }
@@ -433,6 +425,7 @@ impl Clients {
                 self.answer(client, id, answer);
             }
             Incoming::End => return false,
+            Incoming::Ask { client, .. } if self.is_cut_off(client) => self.leave(engine, client),
             Incoming::Ask { client, id, request } => {
                 let result = self.handle(engine, server, (client, id), request);
                 let ends = matches!(result, Ok(Reply::End));
@@ -448,6 +441,30 @@ impl Clients {
             }
         }
         true
+    }
+
+    /// Nobody else would end what it holds.
+    fn leave(&mut self, engine: &mut Engine, id: ClientId) {
+        let Some(client) = self.0.remove(&id) else { return };
+        // Also lets go of the connection, if it is still there.
+        client.outbox.close();
+        engine.preview(id, None);
+        engine.let_go_of_client(id);
+        self.update_watch(engine);
+        self.tell(engine);
+        self.tell_clients();
+    }
+
+    /// Whether nothing reaches this client any more, so that it must not go on as if it saw the show.
+    fn is_cut_off(&self, id: ClientId) -> bool {
+        self.0.get(&id).is_some_and(|client| client.outbox.lock().closed)
+    }
+
+    fn drop_cut_off(&mut self, engine: &mut Engine) {
+        let ids: Vec<_> = self.0.keys().copied().filter(|&id| self.is_cut_off(id)).collect();
+        for id in ids {
+            self.leave(engine, id);
+        }
     }
 
     /// Lets a file that is being written be finished before the engine ends.
@@ -710,6 +727,7 @@ pub fn serve(engine: &mut Engine, server: &Server) {
         engine.tick(elapsed);
         clients.tell(engine);
         clients.tell_frames(engine);
+        clients.drop_cut_off(engine);
 
         next = (next + TICK).max(now);
         loop {
