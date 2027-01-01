@@ -7,6 +7,8 @@ STARTEN
 
 1. Die ZIP-Datei ganz entpacken, zum Beispiel auf den Desktop. Aus der ZIP-Datei heraus startet das Programm nicht.
 2. QLC+ beenden. Beide zusammen können dasselbe MIDI-Pult nicht benutzen und würden beide Licht senden.
+   Auch eine ältere Testversion ganz beenden: beim Schließen "Show beenden" wählen. Mit "Weiterspielen" läuft sie im
+   Hintergrund weiter, und die neue kann nicht starten. Im Zweifel den Rechner neu starten.
 3. qlcrs.exe doppelklicken.
 
 Windows warnt beim ersten Start, weil das Programm nicht signiert ist: "Weitere Informationen", dann "Trotzdem

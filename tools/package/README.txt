@@ -7,6 +7,8 @@ START
 
 1. Unpack the whole ZIP file, for example to the desktop. The program does not start from inside the ZIP file.
 2. Close QLC+. Both cannot use the same MIDI controller, and both would send light.
+   Also end an older test version: choose "End the show" when you close it. With "Keep playing" it goes on in the
+   background, and the new one cannot start. If in doubt, restart the computer.
 3. Double-click qlcrs.exe.
 
 Windows warns at the first start, because the program is not signed: "More info", then "Run anyway". If the firewall
