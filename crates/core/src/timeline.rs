@@ -1,9 +1,10 @@
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Bpm, FunctionId};
+use crate::{Bpm, Function, FunctionId};
 
 /// Functions that start and end at their times. QLC+ calls it a show.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,19 @@ pub struct TimelineItem {
     pub colour: Option<u32>,
     /// It cannot be dragged.
     pub is_locked: bool,
+}
+
+impl Timeline {
+    /// An item that is as long as its chaser, sequence, sound or video follows it from now on, as in
+    /// QLC+. Files of QLC+ say how long every item is, and not that it follows.
+    pub fn follow_lengths(&mut self, functions: &BTreeMap<FunctionId, Function>) {
+        for item in self.tracks.iter_mut().flat_map(|track| &mut track.items) {
+            item.duration = item.duration.filter(|&duration| {
+                let length = functions.get(&item.function).and_then(Function::leading_length);
+                length != Some(duration)
+            });
+        }
+    }
 }
 
 /// Where the bars and beats of the music are. It does not change when functions play.

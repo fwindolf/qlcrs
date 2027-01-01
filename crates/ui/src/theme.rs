@@ -123,6 +123,22 @@ pub fn sizes() -> &'static Sizes {
     &SIZES
 }
 
+fn luminance(Rgba { r, g, b, .. }: Rgba) -> f32 {
+    let linear = |part: f32| part.powf(2.2);
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+pub fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Black or white, whichever can be read better.
+pub fn readable_on(background: Rgba) -> Rgba {
+    let (black, white) = (rgb(0x00_0000), rgb(0xff_ffff));
+    if contrast(black, background) > contrast(white, background) { black } else { white }
+}
+
 /// What the names of GPUI Kit mean in the design system.
 fn config(name: &str, mode: &str, colours: &Map<String, Value>) -> ThemeConfig {
     let pairs = [

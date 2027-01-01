@@ -2,12 +2,12 @@
 //! listens hears a sound that is as loud as their volume.
 //!
 //! With `--info` it tells about a file what its name says: `broken` cannot be played, and `slow`
-//! takes a moment to read.
+//! takes a moment to read. What is `short` takes 3 seconds as a sound and 6 as a video.
 
 use std::time::Duration;
 use std::{env, thread};
 
-use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role, SoundInfo, VideoInfo};
+use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role, SoundInfo, VideoInfo, Waveform};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundState, serve};
 
 #[derive(Default)]
@@ -82,13 +82,18 @@ impl Driver for Sounds {
 }
 
 fn sound_info(file: &str) -> Result<SoundInfo, String> {
-    let info = SoundInfo { duration_ms: 61_500, channels: 2, sample_rate: 44_100, bitrate: 320 };
+    let duration_ms = if file.contains("short") { 3000 } else { 61_500 };
+    let info = SoundInfo { duration_ms, channels: 2, sample_rate: 44_100, bitrate: 320 };
     if file.contains("broken") { Err(format!("{file}: broken")) } else { Ok(info) }
 }
 
 fn video_info(file: &str) -> Result<VideoInfo, String> {
     let info = VideoInfo {
-        duration_ms: if file.ends_with(".mp4") { 61_500 } else { 0 },
+        duration_ms: match file.ends_with(".mp4") {
+            true if file.contains("short") => 6000,
+            true => 61_500,
+            false => 0,
+        },
         width: 1920,
         height: 1080,
         video_codec: "h264".into(),
@@ -97,14 +102,20 @@ fn video_info(file: &str) -> Result<VideoInfo, String> {
     if file.contains("broken") { Err(format!("{file}: broken")) } else { Ok(info) }
 }
 
+/// It gets louder on the left.
+fn waveform() -> Result<Waveform, String> {
+    Ok(Waveform { step_ms: 1000, left: vec![50, 100, 200], right: Some(vec![9; 3]) })
+}
+
 fn main() {
     let mut arguments = env::args().skip(1);
-    if let (Some("--info"), Some(file)) = (arguments.next().as_deref(), arguments.next()) {
+    if let (Some(what), Some(file)) = (arguments.next(), arguments.next()) {
         if file.contains("slow") {
             thread::sleep(Duration::from_millis(500));
         }
         let is_video = [".mp4", ".png", ".m3u8"].iter().any(|end| file.ends_with(end));
         let answer = match is_video {
+            _ if what == "--waveform" => serde_json::to_string(&waveform()),
             true => serde_json::to_string(&video_info(&file)),
             false => serde_json::to_string(&sound_info(&file)),
         };

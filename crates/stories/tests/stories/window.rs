@@ -7,6 +7,7 @@ mod fixtures;
 mod folders;
 mod monitor;
 mod project;
+mod shows;
 
 use std::collections::BTreeSet;
 use std::panic::RefUnwindSafe;
@@ -52,10 +53,10 @@ pub fn tests() -> Vec<Test> {
         grand_master,
         grand_master_hidden,
         grand_master_inverted,
-        switch_areas but "shows are missing",
+        switch_areas,
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
-        new_function but "not shows, audio and video",
+        new_function but "not audio and video",
         edit_function_from_list but "shows, audio and video can only be renamed",
         rename_function,
         clone_functions,
@@ -130,6 +131,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(console::tests());
     all.extend(desk::tests());
     all.extend(monitor::tests());
+    all.extend(shows::tests());
     all.extend(devices::tests());
     all.extend(project::tests());
     all.extend(fixtures::tests());
@@ -656,9 +658,10 @@ fn stop_all_fading() {
 
 fn switch_areas() {
     in_window("story-areas", |screen, cx| {
-        let areas: [(&str, ElementId); 4] = [
+        let areas: [(&str, ElementId); 5] = [
             ("Fixtures", SharedString::from("fixture 1").into()),
             ("Functions", "search".into()),
+            ("Shows", "new-show".into()),
             ("Virtual Console", "console".into()),
             ("Simple Desk", "desk-reset".into()),
         ];

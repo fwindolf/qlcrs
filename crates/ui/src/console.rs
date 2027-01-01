@@ -529,7 +529,7 @@ impl Console {
 }
 
 /// How far the wheel was turned.
-fn notches(event: &ScrollEvent) -> f32 {
+pub fn notches(event: &ScrollEvent) -> f32 {
     let lines = match event.delta {
         ScrollDelta::Lines(lines) => lines.y,
         ScrollDelta::Pixels(pixels) => pixels.y / WHEEL_LINE,

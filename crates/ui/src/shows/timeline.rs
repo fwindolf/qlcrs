@@ -1,0 +1,820 @@
+//! The tracks, their items and the cursor, and what the mouse does with them.
+
+use std::sync::Arc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{FOREVER, FunctionKind, TimelineItem, Waveform};
+
+use super::edits::{Look, Spot};
+use super::scale::{Line, clock};
+use super::tools::{Do, TIMELINE};
+use super::{Shows, Sides, Wave};
+use crate::console::notches;
+use crate::icons::QlcIcon;
+use crate::shared::duration;
+use crate::shared::parts::{focus_ring, tool};
+use crate::shared::scaled::unit;
+use crate::theme::{colours, readable_on, sizes};
+
+const HEADERS: Rems = rems(12.0);
+const TRACK: Rems = rems(4.0);
+/// Between an item and the lines of its track.
+const GAP: Rems = rems(0.2);
+/// How far the mouse may slip during a click.
+const SLIP: f32 = 3.0;
+/// The room for new items after the last one, at a zoom of 1.
+const ROOM: f32 = 1200.0;
+/// Endless items are drawn with this length.
+const ENDLESS: u32 = 600_000;
+/// Fades that are shorter than this are not drawn, as in QLC+.
+const SHORT: f32 = 5.0;
+/// How much is left of what does not play.
+const OFF: f32 = 0.45;
+
+/// What the mouse holds.
+pub(super) enum Held {
+    Cursor,
+    Item {
+        spot: Spot,
+        item: TimelineItem,
+        /// Where the button went down.
+        at: Point<Pixels>,
+        /// The time there, from the start of the item.
+        grip: u32,
+        /// Where the item is now, once it was moved.
+        start: Option<u32>,
+    },
+}
+
+/// What all items need to know of the window.
+#[derive(Clone, Copy)]
+struct Seen {
+    /// The time at the left edge.
+    from: u32,
+    plays: bool,
+    has_tooltips: bool,
+}
+
+/// The pixels of a length that is 1 at the usual size of the text.
+fn factor(window: &Window) -> f32 {
+    f32::from(window.rem_size()) / 16.0
+}
+
+fn shown_end(look: &Look) -> u32 {
+    if look.end >= FOREVER { look.start.saturating_add(ENDLESS) } else { look.end }
+}
+
+impl Shows {
+    /// The time at a place in the window.
+    fn time_at(&self, x: Pixels, window: &Window) -> u32 {
+        let on_lanes = x - self.scroll.bounds().origin.x - self.scroll.offset().x;
+        self.scale.ms(f32::from(on_lanes) / factor(window))
+    }
+
+    fn track_at(&self, y: Pixels, window: &Window) -> Option<usize> {
+        let on_lanes = y - self.scroll.bounds().origin.y - self.scroll.offset().y;
+        let track = f32::from(on_lanes) / f32::from(TRACK.to_pixels(window.rem_size()));
+        Some(track as usize).filter(|&it| track >= 0.0 && it < self.looks.len())
+    }
+
+    fn item_at(&self, track: usize, ms: u32) -> Option<Spot> {
+        // One without a length is as wide as its border.
+        let least = self.scale.ms(4.0);
+        let is_there = |look: &Arc<Look>| {
+            (look.start..shown_end(look).max(look.start.saturating_add(least))).contains(&ms)
+        };
+        let item = self.looks.get(track)?.iter().rposition(is_there)?;
+        Some(Spot { track, item })
+    }
+
+    /// Scrolls until this time is visible.
+    pub(super) fn reveal(&self, ms: u32, window: &Window) {
+        let width = self.scroll.bounds().size.width;
+        let x = px(self.scale.x(ms) * factor(window));
+        let offset = self.scroll.offset();
+        let shown = x + offset.x;
+        if width > px(0.0) && !(px(0.0)..width - px(8.0)).contains(&shown) {
+            let to = (width * 0.1 - x).min(px(0.0));
+            self.scroll.set_offset(point(to, offset.y));
+        }
+    }
+
+    /// Scrolls until the chosen track is visible, as soon as it is known how much room there is.
+    pub(super) fn reveal_track(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |this, window, cx| {
+                let Some(track) = this.track else { return };
+                let (height, offset) = (this.scroll.bounds().size.height, this.scroll.offset());
+                let row = TRACK.to_pixels(window.rem_size());
+                let top = row * track as f32;
+                // The scroll bar lies over the last pixels.
+                let bar = rems(1.0).to_pixels(window.rem_size());
+                let lowest = (height - bar - row - top).min(px(0.0));
+                let y = offset.y.min(lowest).max(-top);
+                if height > px(0.0) && y != offset.y {
+                    this.scroll.set_offset(point(offset.x, y));
+                    cx.notify();
+                }
+            });
+            cx.notify();
+        });
+    }
+
+    /// What is at `around` stays there. Without it, this is the cursor.
+    pub(super) fn zoom(
+        &mut self,
+        closer: bool,
+        around: Option<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (factor, offset) = (factor(window), self.scroll.offset());
+        let ms = around.map_or(self.cursor, |x| self.time_at(x, window));
+        let place = |shows: &Self| px(shows.scale.x(ms) * factor);
+        let mut at = place(self) + offset.x;
+        let width = self.scroll.bounds().size.width;
+        if !(px(0.0)..=width).contains(&at) {
+            at = width * 0.1;
+        }
+        self.scale = self.scale.zoomed(closer);
+        self.scroll.set_offset(point((at - place(self)).min(px(0.0)), offset.y));
+        cx.notify();
+    }
+
+    /// Ctrl and the wheel, as in QLC+.
+    fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        if !event.modifiers.secondary(cx) {
+            return false;
+        }
+        self.turned += notches(event);
+        if self.turned.abs() >= 1.0 {
+            self.zoom(self.turned > 0.0, Some(event.position.x), window, cx);
+            self.turned = 0.0;
+        }
+        true
+    }
+
+    fn grab(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.has_menu = event.button == MouseButton::Right;
+        window.focus(&self.focus, cx);
+        let ms = self.time_at(event.position.x, window);
+        let track = self.track_at(event.position.y, window);
+        let spot = track.and_then(|track| self.item_at(track, ms));
+        self.select(spot, window, cx);
+        if let Some(spot) = self.spot() {
+            let Some((_, item)) = self.selected.clone() else { return };
+            let Some(start) = self.look(spot).map(|look| look.start) else { return };
+            if event.button == MouseButton::Left && !self.is_operating {
+                let grip = ms.saturating_sub(start);
+                self.held = Some(Held::Item { spot, item, at: event.position, grip, start: None });
+            }
+            return;
+        }
+        self.track = track.or(self.track);
+        if event.button == MouseButton::Left {
+            self.held = Some(Held::Cursor);
+            self.move_cursor(ms, cx);
+        }
+    }
+
+    fn drag(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let ms = self.time_at(to.x, window);
+        let (scale, snaps) = (self.scale, self.snaps);
+        let timeline = self.board.as_ref().and_then(|board| board.timeline());
+        match &mut self.held {
+            None => {}
+            Some(Held::Cursor) => self.move_cursor(ms, cx),
+            Some(Held::Item { item, at, grip, start, .. }) => {
+                let is_still = start.is_none() && (to.x - at.x).abs() < px(SLIP);
+                if item.is_locked || is_still {
+                    return;
+                }
+                let place = ms.saturating_sub(*grip);
+                *start = Some(match timeline.filter(|_| snaps) {
+                    Some(timeline) => scale.snap(timeline, place),
+                    None => place,
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn drop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Held::Item { spot, grip, start, .. }) = self.held.take() else { return };
+        cx.notify();
+        if let Some(start) = start {
+            let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_item(spot, start));
+            return self.take(edit, window, cx);
+        }
+        // A click on a step shows it in the editor.
+        let Some(look) = self.look(spot).cloned() else { return };
+        let step = look.step_at(look.start.saturating_add(grip));
+        let steps = self.editor.as_ref().and_then(|(_, editor)| editor.steps());
+        if let Some((step, steps)) = step.zip(steps.cloned()) {
+            steps.update(cx, |steps, cx| steps.select_step(step, window, cx));
+        }
+    }
+
+    /// Follows the pointer everywhere in the window while something is held.
+    fn follow_pointer(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                let moving = this.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() {
+                        _ = moving.update(cx, |this, cx| this.drag(event.position, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        _ = this.update(cx, |this, cx| this.drop_held(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// The times that are on screen.
+    fn shown(&self, window: &Window) -> (u32, u32) {
+        let factor = factor(window);
+        let from = f32::from(-self.scroll.offset().x) / factor;
+        let width = f32::from(self.scroll.bounds().size.width) / factor;
+        // Nobody knows it before the first frame.
+        let width = if width > 0.0 { width } else { 3000.0 };
+        (self.scale.ms(from), self.scale.ms(from + width))
+    }
+
+    pub(super) fn draw_timeline(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let shown = self.shown(window);
+        let timeline = self.board.as_ref().and_then(|board| board.timeline());
+        let lines: Arc<[Line]> =
+            timeline.map(|it| self.scale.lines(it, shown.0, shown.1).into()).unwrap_or_default();
+        let ends = self.looks.iter().flatten().map(|look| shown_end(look));
+        let end = ends.max().unwrap_or(0).max(self.cursor);
+        let width = self.scale.x(end) + ROOM;
+        let height = TRACK * self.looks.len() as f32;
+        let plays = self.position(cx).is_some_and(|position| !position.is_paused);
+        let has_tooltips =
+            self.held.is_none() && (!self.has_menu || self.focus.contains_focused(window, cx));
+        let seen = Seen { from: shown.0, plays, has_tooltips };
+        let tracks: Vec<_> = (0..self.looks.len()).map(|track| self.draw_lane(track, cx)).collect();
+        let items = self.looks.iter().enumerate().flat_map(|(track, looks)| {
+            looks.iter().enumerate().map(move |(item, look)| (Spot { track, item }, look))
+        });
+        // A shorter one needs its border at least.
+        let least = self.scale.ms(4.0);
+        let is_shown = |spot: Spot, look: &Look| {
+            let is_near = look.start <= shown.1
+                && shown_end(look).max(look.start.saturating_add(least)) >= shown.0;
+            is_near || self.spot() == Some(spot)
+        };
+        let items: Vec<_> = items
+            .filter(|(spot, look)| is_shown(*spot, look))
+            .map(|(spot, look)| self.draw_item(spot, look, seen, cx))
+            .collect();
+        let content = div()
+            .id("show-room")
+            .relative()
+            .w(unit(width))
+            .h(height + rems(1.5))
+            .min_size_full()
+            .flex_shrink_0()
+            .on_scroll(cx.listener(|this, event, window, cx| {
+                if this.wheel(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::grab))
+            // The menu opens before the click gets here, and is about what is selected.
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    this.grab(event, window, cx);
+                }
+            }))
+            .children(tracks)
+            .child(self.draw_lines(lines.clone(), cx))
+            .children(items)
+            .child(self.draw_cursor(plays, cx));
+        let lanes = div()
+            .id("show-lanes")
+            .test_support()
+            .size_full()
+            .overflow_scroll()
+            .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .child(content);
+        let this = cx.entity();
+        let area = div()
+            .id("show-area")
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(lanes)
+            // Before the scroll bars, so that they get their clicks first.
+            .child(Self::follow_pointer(cx))
+            .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
+            .context_menu(move |menu, window, cx| Self::item_menu(&this, menu, window, cx));
+        h_flex()
+            .id("show-timeline")
+            .test_support()
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .focus_visible(|it| it.shadow(focus_ring(cx)))
+            .role(Role::Group)
+            .aria_label("Timeline")
+            .key_context(TIMELINE)
+            .size_full()
+            .items_stretch()
+            .child(self.draw_headers(has_tooltips, cx))
+            .child(v_flex().flex_1().min_w_0().child(self.draw_ruler(lines, plays, cx)).child(area))
+    }
+
+    fn draw_lane(&self, track: usize, cx: &App) -> Div {
+        div()
+            .absolute()
+            .left_0()
+            .w_full()
+            .top(TRACK * track as f32)
+            .h(TRACK)
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .when(self.track == Some(track), |lane| lane.bg(colours(cx).edit_soft.opacity(0.4)))
+    }
+
+    fn draw_lines(&self, lines: Arc<[Line]>, cx: &App) -> impl IntoElement + use<> {
+        let (scale, colour) = (self.scale, colours(cx).line);
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                for line in lines.iter() {
+                    let x = bounds.left() + px(scale.x(line.at_ms) * factor(window));
+                    let line_at =
+                        Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height));
+                    let colour = if line.is_main { colour } else { colour.opacity(0.5) };
+                    window.paint_quad(fill(line_at, colour));
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    fn draw_cursor(&self, plays: bool, cx: &App) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left(unit(self.scale.x(self.cursor)))
+            .ml(px(-1.0))
+            .w(px(2.0))
+            .h_full()
+            .bg(if plays { colours(cx).live_ink } else { colours(cx).ink })
+    }
+
+    fn draw_ruler(
+        &self,
+        lines: Arc<[Line]>,
+        plays: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (scale, colour, ink) = (self.scale, colours(cx).edge, colours(cx).ink_muted);
+        let (offset, cursor) = (self.scroll.offset().x, self.cursor);
+        let live = if plays { colours(cx).live_ink } else { colours(cx).ink };
+        let marks = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let factor = factor(window);
+                let size_of_text = rems(0.75).to_pixels(window.rem_size());
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    for line in lines.iter() {
+                        let x = bounds.left() + offset + px(scale.x(line.at_ms) * factor);
+                        let part = if line.is_main { 0.5 } else { 0.25 };
+                        let height = bounds.size.height * part;
+                        let from = point(x, bounds.bottom() - height);
+                        window.paint_quad(fill(Bounds::new(from, size(px(1.0), height)), colour));
+                        if let Some(label) = &line.label {
+                            let at = point(x + px(4.0), bounds.top() + px(2.0));
+                            write(label.clone().into(), at, size_of_text, ink, window, cx);
+                        }
+                    }
+                    let x = bounds.left() + offset + px(scale.x(cursor) * factor);
+                    let half = px(5.0 * factor);
+                    let mut grip = PathBuilder::fill();
+                    grip.move_to(point(x - half, bounds.bottom() - half * 2.0));
+                    grip.line_to(point(x + half, bounds.bottom() - half * 2.0));
+                    grip.line_to(point(x, bounds.bottom()));
+                    grip.close();
+                    if let Ok(grip) = grip.build() {
+                        window.paint_path(grip, live);
+                    }
+                });
+            },
+        );
+        div()
+            .id("show-ruler")
+            .test_support()
+            .h(sizes().row_sm)
+            .flex_shrink_0()
+            .w_full()
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .on_scroll(cx.listener(|this, event, window, cx| _ = this.wheel(event, window, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select(None, window, cx);
+                    this.held = Some(Held::Cursor);
+                    let ms = this.time_at(event.position.x, window);
+                    this.move_cursor(ms, cx);
+                }),
+            )
+            .child(marks.size_full())
+    }
+
+    fn draw_headers(&self, has_tooltips: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let button = |id, icon, name, what: Do| {
+            tool(id, icon, name, self.can(what))
+                .small()
+                .on_click(cx.listener(move |this, _, window, cx| this.act_on(what, window, cx)))
+        };
+        // As on the console.
+        let zoom = |id: &'static str, label: &'static str, name: &'static str, closer: bool| {
+            let zoom = Button::new(id).outline().small().label(label).tooltip(name);
+            zoom.accessibility_label(name).disabled(!self.can(Do::Zoom(closer))).on_click(
+                cx.listener(move |this, _, window, cx| this.act_on(Do::Zoom(closer), window, cx)),
+            )
+        };
+        let corner = h_flex()
+            .h(sizes().row_sm)
+            .flex_shrink_0()
+            .px_1()
+            .gap_1()
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .child(button("add-track", QlcIcon::Add, "Add track", Do::AddTrack))
+            .child(div().flex_1())
+            .child(zoom("zoom-out", "−", "Zoom out (Ctrl+wheel)", false))
+            .child(zoom("zoom-in", "+", "Zoom in (Ctrl+wheel)", true));
+        let headers: Vec<_> = (0..self.looks.len())
+            .filter_map(|track| self.draw_header(track, has_tooltips, cx))
+            .collect();
+        let this = cx.entity();
+        v_flex()
+            .w(HEADERS)
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .child(corner)
+            .child(
+                div()
+                    .id("show-headers")
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .child(
+                        v_flex()
+                            .id("show-tracks")
+                            .absolute()
+                            .left_0()
+                            .w_full()
+                            .top(self.scroll.offset().y)
+                            .role(Role::ListBox)
+                            .aria_label("Tracks")
+                            .children(headers),
+                    )
+                    .context_menu(move |menu, _, cx| Self::track_menu(&this, menu, cx)),
+            )
+    }
+
+    fn draw_header(
+        &self,
+        track: usize,
+        has_tooltips: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let board = self.board.as_ref()?;
+        let known = board.timeline()?.tracks.get(track)?;
+        let is_solo = board.is_solo(track);
+        let is_chosen = self.track == Some(track);
+        let name = SharedString::from(known.name.clone());
+        let letter = |id: String, letter: &'static str, label: String, is_on: bool| {
+            Button::new(SharedString::from(id))
+                .ghost()
+                .small()
+                .label(letter)
+                .tooltip(label.clone())
+                .accessibility_label(label)
+                .toggled(is_on)
+                .when(is_on, |it| {
+                    it.bg(colours(cx).edit_soft).border_1().border_color(colours(cx).edit_ink)
+                })
+        };
+        let solo = letter(format!("solo-{track}"), "S", format!("Solo {name}"), is_solo);
+        let mute = letter(format!("mute-{track}"), "M", format!("Mute {name}"), known.is_muted);
+        let whole = name.clone();
+        let choose = move |this: &mut Self,
+                           event: &MouseDownEvent,
+                           window: &mut Window,
+                           cx: &mut Context<Self>| {
+            this.has_menu = event.button == MouseButton::Right;
+            window.focus(&this.focus, cx);
+            this.select(None, window, cx);
+            this.track = Some(track);
+            this.is_track_chosen = true;
+            if event.click_count == 2 && event.button == MouseButton::Left {
+                this.act_on(Do::RenameTrack, window, cx);
+            }
+        };
+        let header = v_flex()
+            .id(SharedString::from(format!("track-{track}")))
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(is_chosen)
+            .h(TRACK)
+            .flex_shrink_0()
+            .justify_center()
+            .gap_1()
+            .px_2()
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .border_l_2()
+            .when(is_chosen, |header| {
+                header.border_color(colours(cx).edit_ink).bg(colours(cx).edit_soft)
+            })
+            .on_mouse_down(MouseButton::Left, cx.listener(choose))
+            // Before the menu opens, which is about this track.
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    choose(this, event, window, cx);
+                }
+            }))
+            .when(has_tooltips, |header| {
+                header.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+            })
+            .child(div().text_sm().truncate().child(name))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(solo.on_click(cx.listener(move |this, _, window, cx| {
+                        let edit = this.board.as_ref().and_then(|board| board.solo_track(track));
+                        this.take(Ok(edit), window, cx);
+                    })))
+                    .child(mute.on_click(cx.listener(move |this, _, window, cx| {
+                        let edit = this.board.as_ref().and_then(|board| board.mute_track(track));
+                        this.take(Ok(edit), window, cx);
+                    }))),
+            );
+        Some(header)
+    }
+
+    fn draw_item(
+        &self,
+        spot: Spot,
+        look: &Arc<Look>,
+        seen: Seen,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let board = self.board.as_ref();
+        let item = board.and_then(|board| board.item(spot));
+        let track = board.and_then(|board| board.timeline()?.tracks.get(spot.track));
+        let is_muted = track.is_some_and(|track| track.is_muted);
+        let is_selected = self.spot() == Some(spot);
+        let moved = match &self.held {
+            Some(Held::Item { spot: held, start, .. }) if *held == spot => *start,
+            _ => None,
+        };
+        let start = moved.unwrap_or(look.start);
+        let colour = rgb(look.colour);
+        let (fill, ink) = match is_muted {
+            true => (colour.opacity(OFF), colours(cx).ink_muted),
+            false => (colour, readable_on(colour)),
+        };
+        let plays = seen.plays && !is_muted && (look.start..look.end).contains(&self.cursor);
+        let is_taken =
+            moved.zip(board).is_some_and(|(start, it)| it.move_item(spot, start).is_err());
+        // The name stays in sight while the start is not.
+        let hidden = seen.from.saturating_sub(start).min(shown_end(look) - look.start);
+        let text: SharedString = match moved {
+            Some(start) => clock(start, false).into(),
+            None => look.name.clone().into(),
+        };
+        let about = SharedString::from(format!(
+            "{}\nStart: {}\nDuration: {}",
+            look.name,
+            clock(start, false),
+            duration::write(if look.end >= FOREVER { FOREVER } else { look.end - look.start }),
+        ));
+        let step = self
+            .editor
+            .as_ref()
+            .filter(|_| is_selected)
+            .and_then(|(_, editor)| editor.steps()?.read(cx).selected_step(cx));
+        let sound = self.sound_of(item, look);
+        let width = self.scale.x(shown_end(look) - look.start).max(4.0);
+        let id = format!("show-item-{}-{}", spot.track, spot.item);
+        div()
+            .id(SharedString::from(id))
+            .test_support()
+            .role(Role::ListBoxOption)
+            .aria_label(look.name.clone())
+            .aria_selected(is_selected)
+            .absolute()
+            .left(unit(self.scale.x(start)))
+            .top(TRACK * spot.track as f32 + GAP)
+            .w(unit(width))
+            .h(TRACK - GAP * 2.0)
+            .overflow_hidden()
+            .rounded(sizes().radius_sm)
+            .bg(fill)
+            .text_color(ink)
+            .text_xs()
+            .border_1()
+            .border_color(ink.opacity(0.4))
+            .when(is_selected, |it| it.border_2().border_color(colours(cx).ink))
+            .when(plays, |it| it.border_2().border_color(colours(cx).live_ink))
+            .when(is_taken, |it| {
+                it.border_2().border_dashed().border_color(colours(cx).danger_ink).opacity(0.6)
+            })
+            .when(seen.has_tooltips, |it| {
+                it.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+            })
+            .children(sound.is_some().then(|| {
+                let id = format!("wave-{}-{}", spot.track, spot.item);
+                div().id(SharedString::from(id)).test_support().absolute().size_full()
+            }))
+            .child(self.draw_inside(look.clone(), sound, step, ink).absolute().size_full())
+            .child(
+                h_flex()
+                    .ml(unit(self.scale.x(hidden)))
+                    .px_1()
+                    .gap_1()
+                    .children(is_taken.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
+                    .children(
+                        item.filter(|item| item.is_locked)
+                            .map(|_| QlcIcon::Lock.image().size_3().flex_shrink_0()),
+                    )
+                    .child(div().truncate().child(text)),
+            )
+    }
+
+    /// What is drawn of a sound.
+    fn sound_of(&self, item: Option<&TimelineItem>, look: &Look) -> Option<(Arc<Waveform>, Sides)> {
+        let id = item.filter(|_| look.is_audio)?.function;
+        let sides = *self.previews.get(&id)?;
+        let FunctionKind::Audio(audio) = &self.board.as_ref()?.show.functions.get(&id)?.kind else {
+            return None;
+        };
+        match self.waves.get(&audio.file)? {
+            Wave::Known(wave) => Some((wave.clone(), sides)),
+            Wave::Asked(_) => None,
+        }
+    }
+
+    /// Steps with their fades and notes, repetitions, and how loud a sound is.
+    fn draw_inside(
+        &self,
+        look: Arc<Look>,
+        sound: Option<(Arc<Waveform>, Sides)>,
+        selected: Option<usize>,
+        ink: Rgba,
+    ) -> Canvas<()> {
+        let scale = self.scale;
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let factor = factor(window);
+                let x = |ms: u32| bounds.left() + px(scale.x(ms) * factor);
+                let visible = window.content_mask().bounds;
+                let (faint, line) = (ink.opacity(0.45), ink.opacity(0.8));
+                let down = |at: Pixels| {
+                    Bounds::new(point(at, bounds.top()), size(px(1.0), bounds.size.height))
+                };
+                let is_visible =
+                    |from: Pixels, to: Pixels| to >= visible.left() && from <= visible.right();
+                if let Some((wave, sides)) = &sound {
+                    draw_wave(wave, *sides, bounds, |at| scale.ms(at / factor), faint, window);
+                }
+                if let Some(every) = look.repeats_every {
+                    // Lines that touch each other say nothing.
+                    let is_wide = scale.x(every) >= 2.0;
+                    let first = scale
+                        .ms(f32::from(visible.left() - bounds.left()).max(0.0) / factor)
+                        / every;
+                    let ends = (first.max(1)..).map_while(|time| every.checked_mul(time));
+                    let ends = ends.take_while(|end| *end < shown_end(&look) - look.start);
+                    let ends = ends.map(x).take_while(|at| is_wide && *at <= visible.right());
+                    ends.for_each(|at| window.paint_quad(fill(down(at), line)));
+                }
+                let text_size = rems(0.7).to_pixels(window.rem_size());
+                for (index, step) in look.steps.iter().enumerate() {
+                    let (from, to) = (x(step.start), x(step.end));
+                    let past = x(step.end.saturating_add(step.fade_out));
+                    if !is_visible(from, past) {
+                        continue;
+                    }
+                    let mut fade = |start: Pixels, end: Pixels, tops: (Pixels, Pixels)| {
+                        if end - start < px(SHORT * factor) {
+                            return;
+                        }
+                        let mut path = PathBuilder::stroke(px(1.0));
+                        path.move_to(point(start, tops.0));
+                        path.line_to(point(end, tops.1));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, faint);
+                        }
+                    };
+                    fade(
+                        from,
+                        x(step.start.saturating_add(step.fade_in)),
+                        (bounds.bottom(), bounds.top()),
+                    );
+                    fade(to, past, (bounds.top(), bounds.bottom()));
+                    window.paint_quad(fill(down(to), line));
+                    let area =
+                        Bounds::from_corners(point(from, bounds.top()), point(to, bounds.bottom()));
+                    if selected == Some(index) {
+                        window.paint_quad(gpui_kit::outline(area, ink, BorderStyle::Solid));
+                    }
+                    if !step.note.is_empty() && to - from > text_size {
+                        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                            let at = point(from + px(3.0), bounds.bottom() - text_size * 1.4);
+                            write(step.note.clone().into(), at, text_size, ink, window, cx);
+                        });
+                    }
+                }
+            },
+        )
+    }
+}
+
+/// Writes one line.
+fn write(
+    text: SharedString,
+    at: Point<Pixels>,
+    height: Pixels,
+    colour: Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // A note can have several lines.
+    let text = SharedString::from(text.replace(['\n', '\r'], " "));
+    let run = TextRun { color: colour.into(), ..window.text_style().to_run(text.len()) };
+    let text = window.text_system().shape_line(text, height, &[run], None);
+    _ = text.paint(at, height * 1.3, TextAlign::Left, None, window, cx);
+}
+
+/// One line for each pixel, from the middle up and down.
+fn draw_wave(
+    wave: &Waveform,
+    sides: Sides,
+    bounds: Bounds<Pixels>,
+    ms: impl Fn(f32) -> u32,
+    colour: Rgba,
+    window: &mut Window,
+) {
+    let visible = window.content_mask().bounds.intersect(&bounds);
+    let right = wave.right.as_ref().unwrap_or(&wave.left);
+    let all: &[&Vec<u8>] = match sides {
+        Sides::Left => &[&wave.left],
+        Sides::Right => &[right],
+        Sides::Both => &[&wave.left, right],
+    };
+    let height = bounds.size.height / all.len() as f32;
+    let first = f32::from(visible.left() - bounds.left()).floor() as u32;
+    let last = f32::from(visible.right() - bounds.left()).ceil().max(0.0) as u32;
+    let step = wave.step_ms.max(1);
+    for (row, levels) in all.iter().enumerate() {
+        let middle = bounds.top() + height * (row as f32 + 0.5);
+        for column in first..last {
+            let from = (ms(column as f32) / step) as usize;
+            let to = ((ms(column as f32 + 1.0) / step) as usize).max(from + 1).min(levels.len());
+            let Some(level) = levels.get(from..to).and_then(|levels| levels.iter().max()) else {
+                break;
+            };
+            let half = height * (f32::from(*level) / 510.0);
+            let from = point(bounds.left() + px(column as f32), middle - half);
+            window.paint_quad(fill(
+                Bounds::new(from, size(px(1.0), (half * 2.0).max(px(1.0)))),
+                colour,
+            ));
+        }
+    }
+}

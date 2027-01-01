@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::runner::StepList;
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
     Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Matrix, Merge, Modifier,
@@ -309,6 +310,37 @@ impl Function {
             }
             _ => None,
         }
+    }
+
+    /// How long it takes to go through everything once, if nothing else decides about that. A matrix
+    /// needs its pattern for it, and a collection its members.
+    pub fn own_length(&self) -> Option<u32> {
+        match &self.kind {
+            FunctionKind::Scene(_)
+            | FunctionKind::Efx(_)
+            | FunctionKind::Audio(_)
+            | FunctionKind::Video(_) => Some(self.speed.duration),
+            FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
+                StepList::of(self).map(|steps| steps.length())
+            }
+            FunctionKind::Script(_)
+            | FunctionKind::Matrix(_)
+            | FunctionKind::Collection(_)
+            | FunctionKind::Timeline(_) => None,
+        }
+    }
+
+    /// The same for the types whose items on a timeline get longer and shorter with the function in
+    /// QLC+.
+    pub fn leading_length(&self) -> Option<u32> {
+        let leads = matches!(
+            self.kind,
+            FunctionKind::Chaser(_)
+                | FunctionKind::Sequence(_)
+                | FunctionKind::Audio(_)
+                | FunctionKind::Video(_)
+        );
+        self.own_length().filter(|_| leads)
     }
 
     /// The functions that this one starts, except for a script. See [`Script::starts`].

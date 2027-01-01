@@ -111,7 +111,9 @@ fn tells_what_a_file_is() {
         bitrate: RATE * 16 / 1000,
     };
     let song = folder.path().join("song.wav");
-    assert_eq!(ask(Request::SoundInfo(song)), Ok(Answer::SoundInfo(info)));
+    assert_eq!(ask(Request::SoundInfo(song.clone())), Ok(Answer::SoundInfo(info)));
+    let silence = Waveform { step_ms: 20, left: vec![0; 50], right: None };
+    assert_eq!(ask(Request::Waveform(song)), Ok(Answer::Waveform(silence)));
     let project = folder.path().join("show.qxw");
     let error = ask(Request::SoundInfo(project.clone())).unwrap_err();
     assert!(error.contains(&project.display().to_string()), "{error}");

@@ -1,0 +1,618 @@
+//! Functions on a timeline, as the show manager of QLC+ 4 has them. What belongs to the selected item
+//! opens below it.
+
+mod edits;
+mod scale;
+#[cfg(test)]
+mod tests;
+mod timeline;
+mod times;
+mod tools;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::{Disableable as _, v_flex};
+use gpui_kit::*;
+use qlcrs_api::{Answer, Request};
+use qlcrs_core::{
+    Bpm, Function, FunctionId, FunctionKind, LiveAction, Position, Timeline, TimelineItem, Waveform,
+};
+
+use self::edits::{Board, Edit, Look, OVERLAPS, Spot};
+use self::scale::Scale;
+use self::timeline::Held;
+pub use self::tools::bindings;
+use self::tools::{Do, Grid, grid_of};
+use crate::functions::editor::Editor;
+use crate::session::Session;
+use crate::shared::choice::{Choice, Choices, choices, named, show as show_choice};
+use crate::shared::function_tree::name_of;
+use crate::shared::number_field::{Chosen, NumberField};
+use crate::shared::parts::empty;
+
+/// Which channels of a sound are drawn on its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sides {
+    Left,
+    Right,
+    Both,
+}
+
+/// How loud a sound is.
+enum Wave {
+    Asked(#[expect(dead_code, reason = "dropping it ends the question")] Task<()>),
+    Known(Arc<Waveform>),
+}
+
+/// What was copied, with the duration of its item.
+type Copied = (Function, Option<u32>);
+
+pub struct Shows {
+    session: Entity<Session>,
+    focus: FocusHandle,
+    /// The show on the page. Nothing if the project has none.
+    board: Option<Board>,
+    /// How its items look, by track.
+    looks: Vec<Vec<Arc<Look>>>,
+    /// Opens as soon as the engine has made it.
+    awaited: Option<FunctionId>,
+    /// Chosen in another window, for the time when the project is there.
+    brought: Option<FunctionId>,
+    /// [`Session::opened`] of the project on the page.
+    opened: u64,
+    /// The page is the one in front.
+    is_shown: bool,
+    shows: Entity<Choices<FunctionId>>,
+    /// Which shows the field has.
+    listed: Vec<(FunctionId, String)>,
+    grid: Entity<Choices<Grid>>,
+    bpm: Entity<NumberField>,
+    scale: Scale,
+    scroll: ScrollHandle,
+    /// Where the next function goes and where it plays from, in milliseconds.
+    cursor: u32,
+    /// The user moved the cursor while the show was paused.
+    is_moved: bool,
+    /// The track that new functions go to.
+    track: Option<usize>,
+    /// The track itself was chosen, and not only an item on it. Otherwise, a second Delete would take the
+    /// whole track.
+    is_track_chosen: bool,
+    /// Nothing can be edited during a show.
+    is_operating: bool,
+    /// The menu opened with the last click, so no tooltip may cover it.
+    has_menu: bool,
+    /// Items have no number of their own, so the item itself tells where it is later.
+    selected: Option<(Spot, TimelineItem)>,
+    snaps: bool,
+    held: Option<Held>,
+    /// What the wheel was turned for the zoom since the last step.
+    turned: f32,
+    copied: Option<Copied>,
+    editor: Option<(FunctionId, Editor)>,
+    /// The sounds whose loudness is drawn.
+    previews: BTreeMap<FunctionId, Sides>,
+    /// By the path in the project.
+    waves: BTreeMap<String, Wave>,
+    _measures: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Shows {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (shows, show_chosen) = choices(Vec::new(), window, cx, |this, id, window, cx| {
+            this.open(id, window, cx);
+            this.focus(window, cx);
+        });
+        let (grid, grid_chosen) =
+            choices(named(&Grid::ALL), window, cx, |this, grid, window, cx| {
+                this.change_grid(move |timeline| grid.put(timeline), cx);
+                this.focus(window, cx);
+            });
+        let bpm = cx.new(|cx| NumberField::new("show-bpm", "BPM", 120, 10..=240, window, cx));
+        let typed = cx.subscribe(&bpm, |this, _, &Chosen(bpm): &Chosen, cx| {
+            if let Some(bpm) = u16::try_from(bpm).ok().and_then(Bpm::whole) {
+                this.change_grid(move |timeline| timeline.tempo.first.bpm = bpm, cx);
+            }
+        });
+        let changed = cx.observe_in(&session, window, |this, _, window, cx| {
+            this.load(window, cx);
+            this.follow_position(window, cx);
+            cx.notify();
+        });
+        let mut this = Self {
+            session,
+            focus: cx.focus_handle(),
+            board: None,
+            looks: Vec::new(),
+            awaited: None,
+            brought: None,
+            opened: 0,
+            is_shown: false,
+            shows,
+            listed: Vec::new(),
+            grid,
+            bpm,
+            scale: Scale::default(),
+            scroll: ScrollHandle::new(),
+            cursor: 0,
+            is_moved: false,
+            track: None,
+            is_track_chosen: false,
+            is_operating: false,
+            has_menu: false,
+            selected: None,
+            snaps: false,
+            held: None,
+            turned: 0.0,
+            copied: None,
+            editor: None,
+            previews: BTreeMap::new(),
+            waves: BTreeMap::new(),
+            _measures: Task::ready(()),
+            _subscriptions: vec![show_chosen, grid_chosen, typed, changed],
+        };
+        this.load(window, cx);
+        this
+    }
+
+    /// Takes over what others or this page changed in the project.
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let show = session.ahead();
+        let is_operating = session.now().live.operating;
+        let was_operating = std::mem::replace(&mut self.is_operating, is_operating);
+        if is_operating {
+            self.held.take_if(|held| matches!(held, Held::Item { .. }));
+        }
+        if session.opened != self.opened {
+            // The same numbers mean other functions now.
+            self.opened = session.opened;
+            self.board = None;
+            self.awaited = self.brought.take();
+            self.copied = None;
+            self.previews.clear();
+            self.waves.clear();
+            self.start_over();
+        } else if was_operating == is_operating
+            && self.board.as_ref().is_some_and(|board| Arc::ptr_eq(&board.show, &show))
+        {
+            return;
+        }
+        let shows = show.functions.iter();
+        let shows = shows.filter(|(_, it)| matches!(it.kind, FunctionKind::Timeline(_)));
+        let mut listed: Vec<_> = shows.map(|(&id, it)| (id, name_of(id, it))).collect();
+        listed.sort_by_cached_key(|(id, name)| (name.to_lowercase(), *id));
+        if listed != self.listed {
+            let choice = |(id, name): &(FunctionId, String)| Choice {
+                value: *id,
+                title: SharedString::from(name.clone()),
+            };
+            let all = listed.iter().map(choice).collect();
+            self.shows.update(cx, |field, cx| field.set_items(all, window, cx));
+            self.listed = listed;
+        }
+        let has = |id: &FunctionId| self.listed.iter().any(|(other, _)| other == id);
+        let before = self.board.as_ref().map(|board| board.id);
+        let awaited = self.awaited.filter(has);
+        let id = awaited.or(before.filter(has)).or(self.listed.first().map(|(id, _)| *id));
+        if awaited.is_some() {
+            self.awaited = None;
+        }
+        if id != before {
+            self.start_over();
+        }
+        let lengths = self.board.take().map(|board| board.lengths).unwrap_or_default();
+        self.board = id.map(|id| Board { show, id, lengths });
+        self.after_change(window, cx);
+        self.measure(cx);
+    }
+
+    /// Another show is on the page now.
+    fn start_over(&mut self) {
+        self.cursor = 0;
+        self.is_moved = false;
+        self.track = Some(0);
+        self.is_track_chosen = false;
+        self.selected = None;
+        self.held = None;
+        self.scroll.set_offset(Point::default());
+    }
+
+    fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(board) = &self.board else {
+            self.looks.clear();
+            self.track = None;
+            self.editor = None;
+            return;
+        };
+        let Some(timeline) = board.timeline() else { return };
+        let before: Vec<_> = self.looks.iter().map(Vec::len).collect();
+        let count_before = |spot: Spot| before.get(spot.track).copied().unwrap_or(0);
+        self.looks = looks(board, timeline);
+        let count = timeline.tracks.len();
+        self.track = count.checked_sub(1).map(|last| self.track.unwrap_or(0).min(last));
+        self.selected = self.selected.take().and_then(|(spot, item)| {
+            let spot = board.find(spot, &item, count_before(spot))?;
+            Some((spot, board.item(spot)?.clone()))
+        });
+        if let Some(Held::Item { spot, item, .. }) = &mut self.held {
+            match board.find(*spot, item, count_before(*spot)) {
+                Some(found) => *spot = found,
+                None => self.held = None,
+            }
+        }
+        let (id, grid) = (board.id, grid_of(timeline));
+        let bpm = u32::from(timeline.tempo.first.bpm.rounded());
+        show_choice(&self.shows, &id, window, cx);
+        show_choice(&self.grid, &grid, window, cx);
+        self.bpm.update(cx, |field, cx| {
+            field.follow(bpm, window, cx);
+            field.disable(grid == Grid::Time || self.is_operating, window, cx);
+        });
+        self.open_editor(window, cx);
+    }
+
+    /// Asks how long the functions are that only the engine can measure, such as matrices.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = &mut self.board else { return };
+        let (id, ids) = (board.id, board.unmeasured());
+        if ids.is_empty() {
+            board.lengths.clear();
+            self._measures = Task::ready(());
+            return;
+        }
+        let answer = self.ask_for_lengths(ids.clone(), cx);
+        // A later question replaces this one.
+        self._measures = cx.spawn(async move |this, cx| {
+            let Some(lengths) = answer.await else { return };
+            _ = this.update(cx, |this, cx| {
+                let Some(board) = this.board.as_mut().filter(|board| board.id == id) else {
+                    return;
+                };
+                let lengths: BTreeMap<_, _> = ids.into_iter().zip(lengths).collect();
+                if board.lengths != lengths {
+                    board.lengths = lengths;
+                    this.looks = board.timeline().map_or(Vec::new(), |it| looks(board, it));
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    /// Asks again as long as the pattern of a matrix is loading.
+    fn ask_for_lengths(
+        &self,
+        ids: Vec<FunctionId>,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Vec<u32>>> {
+        const TIMES: usize = 50;
+        const PAUSE: Duration = Duration::from_millis(200);
+        let session = self.session.downgrade();
+        cx.spawn(async move |_, cx| {
+            for _ in 0..TIMES {
+                let request = Request::Lengths(ids.clone());
+                let answer =
+                    session.update(cx, |session, cx| session.question(request, cx)).ok()?;
+                let Ok(Answer::Lengths(lengths)) = answer.await else { return None };
+                if let Some(lengths) = lengths.iter().copied().collect() {
+                    return Some(lengths);
+                }
+                cx.background_executor().timer(PAUSE).await;
+            }
+            None
+        })
+    }
+
+    /// The editor's values leave the stage until the user puts them there again.
+    pub fn go_blind(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, editor)) = &self.editor {
+            editor.go_blind(cx);
+        }
+    }
+
+    fn look(&self, spot: Spot) -> Option<&Arc<Look>> {
+        self.looks.get(spot.track)?.get(spot.item)
+    }
+
+    pub fn chosen(&self) -> Option<FunctionId> {
+        self.board.as_ref().map(|board| board.id)
+    }
+
+    /// Goes on with the show of another window.
+    pub fn bring(&mut self, show: Option<FunctionId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opened == 0 {
+            self.brought = show;
+        } else if let Some(show) = show.filter(|id| self.listed.iter().any(|(it, _)| it == id)) {
+            self.open(show, window, cx);
+        }
+    }
+
+    fn open(&mut self, id: FunctionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        if let Some(board) = self.board.as_mut().filter(|board| board.id != id) {
+            board.id = id;
+            board.lengths.clear();
+            self.start_over();
+            self.after_change(window, cx);
+            self.measure(cx);
+            self.follow_position(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Where the keyboard is when the page opens.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
+    pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        self.bpm.update(cx, |field, cx| field.finish(cx));
+        if let Some((_, editor)) = &self.editor {
+            editor.finish_typing(cx);
+        }
+    }
+
+    /// The values in the editor are only on stage as long as somebody sees them, and not while the show
+    /// is there.
+    pub fn show_on_stage(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        self.is_shown = is_shown;
+        if !is_shown {
+            self.held = None;
+        }
+        let is_alone = is_shown && self.position(cx).is_none();
+        if let Some((_, editor)) = &self.editor {
+            editor.show_on_stage(is_alone, cx);
+        }
+    }
+
+    /// Sends an edit, and selects what it says.
+    fn take(
+        &mut self,
+        edit: edits::Result<Option<Edit>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match edit {
+            Ok(None) => {}
+            Err(why) => self.session.update(cx, |session, cx| session.tell(why, cx)),
+            Ok(Some(edit)) => {
+                if self.session.read(cx).notice.as_deref() == Some(OVERLAPS) {
+                    self.session.update(cx, |session, cx| session.dismiss_notice(cx));
+                }
+                let Edit { label, commands, item, track } = edit;
+                self.session.update(cx, |session, cx| session.edit(label, commands, cx));
+                // Otherwise the next step would start from the show before.
+                self.load(window, cx);
+                self.track = track.or(self.track);
+                self.is_track_chosen = item.is_none() && self.is_track_chosen;
+                let item =
+                    item.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
+                self.selected = item;
+                self.open_editor(window, cx);
+                self.reveal_track(window, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn change_grid(&mut self, change: impl FnOnce(&mut Timeline), cx: &mut Context<Self>) {
+        if self.is_operating {
+            return;
+        }
+        let edit = self.board.as_ref().and_then(|board| board.change_grid(change));
+        if let Some(edit) = edit {
+            self.session.update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
+        }
+    }
+
+    fn select(&mut self, spot: Option<Spot>, window: &mut Window, cx: &mut Context<Self>) {
+        let item = spot.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
+        self.is_track_chosen = false;
+        if let Some((spot, _)) = &item {
+            self.track = Some(spot.track);
+        }
+        if item != self.selected {
+            self.finish_typing(cx);
+            // What was typed may have moved the others.
+            self.selected = item;
+            self.open_editor(window, cx);
+            self.reveal_track(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn spot(&self) -> Option<Spot> {
+        self.selected.as_ref().map(|(spot, _)| *spot)
+    }
+
+    /// The editor of the selected item, which stays as it is if it is there already.
+    fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected.as_ref().map(|(_, item)| item.function);
+        let function = id
+            .and_then(|id| Some((id, self.board.as_ref()?.show.functions.get(&id)?)))
+            .map(|(id, function)| (id, function.clone()));
+        let is_open = match (&self.editor, &function) {
+            (Some((open, editor)), Some((id, function))) => open == id && editor.fits(function),
+            (None, None) => true,
+            _ => false,
+        };
+        if is_open {
+            return;
+        }
+        let is_alone = self.is_shown && self.position(cx).is_none();
+        let had_focus = self.editor.is_some() && !self.focus.contains_focused(window, cx);
+        let session = self.session.clone();
+        self.editor = function
+            .map(|(id, function)| (id, Editor::open(session, id, &function, is_alone, window, cx)));
+        if let Some(steps) = self.editor.as_ref().and_then(|(_, editor)| editor.steps()) {
+            steps.update(cx, |steps, cx| steps.stand_below(cx));
+        }
+        if had_focus && self.editor.is_none() && self.is_shown && window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Where the show is while it runs.
+    fn position(&self, cx: &App) -> Option<Position> {
+        let id = self.board.as_ref()?.id;
+        let now = self.session.read(cx).now();
+        now.positions.iter().find(|position| position.function == id).copied()
+    }
+
+    fn is_running(&self, cx: &App) -> bool {
+        self.board.as_ref().is_some_and(|board| self.session.read(cx).is_active(board.id))
+    }
+
+    fn follow_position(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_running = self.is_running(cx);
+        if let Some((_, editor)) = &self.editor {
+            editor.show_on_stage(self.is_shown && !is_running, cx);
+        }
+        if !is_running {
+            self.is_moved = false;
+            return;
+        }
+        let Some(position) = self.position(cx) else { return };
+        if position.is_paused && self.is_moved || matches!(self.held, Some(Held::Cursor)) {
+            return;
+        }
+        self.is_moved = false;
+        if self.cursor != position.position_ms {
+            self.cursor = position.position_ms;
+            if self.held.is_none() {
+                self.reveal(self.cursor, window);
+            }
+        }
+    }
+
+    fn move_cursor(&mut self, to: u32, cx: &mut Context<Self>) {
+        self.cursor = to;
+        // Otherwise it goes on from where it stopped.
+        self.is_moved = self.is_running(cx);
+        cx.notify();
+    }
+
+    fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.act(action, cx));
+    }
+
+    fn play(&mut self, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        let Some(id) = self.board.as_ref().map(|board| board.id) else { return };
+        let is_paused = self.position(cx).is_some_and(|position| position.is_paused);
+        let action = match (self.is_running(cx), is_paused) {
+            (true, false) => LiveAction::Pause(id, true),
+            (true, true) if !self.is_moved => LiveAction::Pause(id, false),
+            _ => LiveAction::StartFrom(id, self.cursor),
+        };
+        self.is_moved = false;
+        self.act(action, cx);
+    }
+
+    /// The second time, the cursor goes to the start.
+    fn stop(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(id) = self.board.as_ref().map(|board| board.id) else { return };
+        if self.is_running(cx) {
+            self.act(LiveAction::Stop(id), cx);
+        } else {
+            self.cursor = 0;
+            self.reveal(0, window);
+            cx.notify();
+        }
+    }
+
+    /// Draws how loud a sound is, or ends that.
+    fn preview(&mut self, id: FunctionId, sides: Option<Sides>, cx: &mut Context<Self>) {
+        let Some(sides) = sides else {
+            self.previews.remove(&id);
+            return cx.notify();
+        };
+        self.previews.insert(id, sides);
+        cx.notify();
+        let function = self.board.as_ref().and_then(|board| board.show.functions.get(&id));
+        let Some(FunctionKind::Audio(audio)) = function.map(|function| &function.kind) else {
+            return;
+        };
+        let file = audio.file.clone();
+        if self.waves.contains_key(&file) {
+            return;
+        }
+        let path = match &self.session.read(cx).now().folder {
+            Some(folder) => folder.join(&file),
+            None => file.clone().into(),
+        };
+        let request = Request::Waveform(path);
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        let asked = file.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(Answer::Waveform(wave)) => {
+                        this.waves.insert(asked, Wave::Known(Arc::new(wave)));
+                    }
+                    // The session has told why, and the next choice asks again.
+                    _ => _ = this.waves.remove(&asked),
+                }
+                cx.notify();
+            });
+        });
+        self.waves.insert(file, Wave::Asked(task));
+    }
+}
+
+fn looks(board: &Board, timeline: &Timeline) -> Vec<Vec<Arc<Look>>> {
+    let look = |item| Arc::new(board.look(item));
+    timeline.tracks.iter().map(|track| track.items.iter().map(look).collect()).collect()
+}
+
+impl Render for Shows {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match &self.board {
+            None => empty("No shows", None, cx)
+                .size_full()
+                .child(
+                    Button::new("add-first-show")
+                        .primary()
+                        .label("New show…")
+                        .disabled(!self.can(Do::NewShow))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act_on(Do::NewShow, window, cx);
+                        })),
+                )
+                .into_any_element(),
+            Some(_) => self.draw_timeline(window, cx).into_any_element(),
+        };
+        let editor = self.editor.as_ref().map(|(_, editor)| editor);
+        let beside = editor.and_then(Editor::beside);
+        let below = editor.and_then(|editor| editor.below(cx));
+        let width = window.viewport_size().width * 0.5;
+        let editor = match (beside, below) {
+            (Some(beside), Some(below)) => Some(
+                h_resizable("show-editors")
+                    .child(resizable_panel().size(width).child(beside))
+                    .child(resizable_panel().child(below))
+                    .into_any_element(),
+            ),
+            (beside, below) => beside.or(below).map(IntoElement::into_any_element),
+        };
+        let height = window.viewport_size().height * 0.4;
+        // Without an editor too, because an open menu would close if the timeline moved into it, and because
+        // the height that the user chose stays.
+        let content = v_resizable("show-editor")
+            .child(resizable_panel().child(content))
+            .child(resizable_panel().size(height).visible(editor.is_some()).children(editor));
+        let actions = self.hear(cx);
+        actions.child(
+            v_flex()
+                .size_full()
+                .child(self.draw_tools(cx))
+                .child(div().flex_1().min_h_0().child(content)),
+        )
+    }
+}

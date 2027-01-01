@@ -3,7 +3,7 @@
 
 mod collection;
 mod dragging;
-mod editor;
+pub(crate) mod editor;
 pub mod edits;
 mod efx;
 mod folders;
@@ -15,7 +15,7 @@ mod player;
 mod scene;
 mod script;
 mod speeds;
-mod steps;
+pub(crate) mod steps;
 mod tester;
 #[cfg(test)]
 mod tests;

@@ -604,6 +604,23 @@ fn new_ids_are_only_given_once() {
 }
 
 #[test]
+fn a_client_learns_how_long_functions_are() {
+    let (socket, _) = start("lengths");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    let speed = Speed { fade_in: 300, duration: 700, ..scene.speed };
+    let step = ChaserStep { function: SCENE, speed, note: String::new() };
+    let steps = vec![step.clone(), step];
+    let chaser = Chaser { steps, ..Chaser::default() };
+    let chaser = Function { kind: FunctionKind::Chaser(chaser), speed, ..scene };
+    let (id, nobody) = (FunctionId(900), FunctionId(901));
+    anna.edit(vec![Command::PutFunction(id, chaser)]).unwrap();
+    let answer = anna.ask(Request::Lengths(vec![nobody, id])).unwrap();
+    assert!(matches!(answer, Answer::Lengths(times) if times == [Some(0), Some(1400)]));
+}
+
+#[test]
 fn a_client_does_only_what_it_may() {
     let (socket, _) = start("rights");
     let mut anna = Peer::join(&socket, "Anna");
@@ -629,6 +646,7 @@ fn a_client_does_only_what_it_may() {
         (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
         (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
         (Right::EditFunctions, Request::SoundInfo("/none.wav".into())),
+        (Right::EditFunctions, Request::Waveform("/none.wav".into())),
         (Right::EditShows, edit(vec![Command::PutFunction(new, timeline.clone())])),
         // Neither right is enough to turn one into the other.
         (Right::EditShows, edit(vec![Command::PutFunction(SCENE, timeline)])),

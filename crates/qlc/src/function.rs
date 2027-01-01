@@ -235,6 +235,14 @@ impl Functions {
             Part::Function(id) => read.contains_key(id),
             _ => true,
         });
+        let mut timelines = self.read.clone();
+        timelines.retain(|_, function| matches!(function.kind, FunctionKind::Timeline(_)));
+        for function in timelines.values_mut() {
+            if let FunctionKind::Timeline(timeline) = &mut function.kind {
+                timeline.follow_lengths(&self.read);
+            }
+        }
+        self.read.append(&mut timelines);
         show.functions = self.read;
         show.scripts = self.scripts;
         (skipped, self.parts)

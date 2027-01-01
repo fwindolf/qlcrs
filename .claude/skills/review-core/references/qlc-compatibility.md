@@ -11,7 +11,7 @@ writing of QLC+ files, playback, fixtures, input and feedback, the virtual conso
 | Q4 | Does it play the same? | A DMX value differs at any tick, with no tolerance, and the difference is not in the list of deliberate ones |
 | Q5 | Is a deliberate difference honest? | It is missing in `tools/reference/README.md`, has no reason that a user would accept, or the comparison leaves out more than this difference. Where the comparison leaves the difference out, a test in the crate shows what QLCrs does instead |
 | Q6 | Did coverage of the comparison stay? | A project, function type or option is skipped that was compared before, or a new kind of function is not compared although it can be |
-| Q7 | Does the way back work? | A written `.qxw` loses, reorders or changes something that QLC+ stores; the original is overwritten; what cannot be exported is not listed first |
+| Q7 | Does the way back work? | A written `.qxw` loses, reorders or changes something that QLC+ stores; the original is overwritten; what cannot be exported is not listed first; QLC+ drops something that only QLCrs makes, which the comparison cannot see because it plays files of QLC+ |
 | Q8 | Do older files of QLCrs still open? | Applies once a version was released: a changed file or setting has no way in from the old form |
 | Q9 | Do names stay the ones users know? | A function, option or device is called differently from QLC+ without a reason, or a library builds the device names that projects store in another way |
 | Q10 | Is QLC+ code used properly? | Code, fixtures or scripts are taken from QLC+ (Apache-2.0) or elsewhere without the notice that the licence asks for |

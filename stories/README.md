@@ -36,7 +36,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `grand-master-hidden` | it is never there | it is there while it is below 100% | nobody could end that during a show |
 | `no-exit-in-operate` | the program refuses to close | it asks: keep playing without the window, end the show, or cancel | the show goes on without the window, so nobody has to leave operate mode for that |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
-| `delete-functions`, `delete-folder`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete` | a question comes first | it is done at once | undo brings everything back |
+| `delete-functions`, `delete-folder`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete`, `show-delete-item`, `show-delete-track` | a question comes first | it is done at once | undo brings everything back |
 | `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
@@ -46,6 +46,12 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
 | `colours-of-interface` | a style sheet in the folder of QLC+ | a button for light and dark | nobody has to write a file, and every mark stays readable |
 | `audio-input` | sample rate and channels can be chosen | the input is used as the computer has set it | all channels are mixed anyway, and QLC+ takes the setting of the computer, too, if the chosen one does not work |
+| `show-add-track` | the list of functions to add has an entry for a new track | a button above the tracks adds it | it is where the tracks are, without a list to open |
+| `show-no-overlap` | two items cannot touch | one can start where the other ends | the lights go on without a gap |
+| `show-snap` | an item goes to the line before it | it goes to the nearest line | it lands where the mouse let it go |
+| `show-copy-paste-item` | a sequence cannot be pasted on the track of another scene | it goes to the track of its scene, or to a new one | nobody has to know which track belongs to which scene |
+| `show-move-item`, `show-delete-item`, `show-delete-track` | shows can also be changed in operate mode | only in design mode; tracks can be muted in both | a slip must not take light off the stage |
+| `show-delete-track` | Delete takes the track if no item is selected | only if the track itself was clicked | pressing Delete twice must not take the whole track |
 | `profile-detect` | a message explains the wizard, and OK waits until it is off | a line below the list says what to do, and OK ends it | one click less |
 | `stage-view-fixtures` | new fixtures all land in the corner | they stand beside each other | one would hide the others |
 | `stage-view-place` | a fixture can be dragged off the plan, and in feet the fields are wrong | it stops at the edge, and the fields fit the plan | nobody would find it again |

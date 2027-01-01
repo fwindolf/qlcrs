@@ -1721,6 +1721,19 @@ impl Runner {
         slots
     }
 
+    /// 0 for functions that are not there, and `None` for a matrix whose pattern is still loading.
+    pub fn lengths(&self, functions: &Functions, ids: &[FunctionId]) -> Vec<Option<u32>> {
+        let mut known = BTreeMap::new();
+        let length = |&id: &FunctionId| {
+            if self.matrices.get(&id).is_some_and(|loaded| !loaded.is_ready()) {
+                return None;
+            }
+            let is_there = functions.contains_key(&id);
+            Some(if is_there { self.length(functions, id, &mut known) } else { 0 })
+        };
+        ids.iter().map(length).collect()
+    }
+
     /// How long a function takes to go through everything once.
     fn length(
         &self,
@@ -1758,14 +1771,12 @@ impl Runner {
             FunctionKind::Scene(_)
             | FunctionKind::Efx(_)
             | FunctionKind::Audio(_)
-            | FunctionKind::Video(_) => own,
+            | FunctionKind::Video(_)
+            | FunctionKind::Chaser(_)
+            | FunctionKind::Sequence(_) => function.own_length().unwrap_or(0),
             FunctionKind::Script(script) => script.length_ms(),
             FunctionKind::Matrix(_) => {
                 self.matrices.get(&id).map_or(0, |loaded| own.saturating_mul(loaded.steps()))
-            }
-            FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
-                let list = StepList::of(function).expect("has steps");
-                list.durations().fold(0, u32::saturating_add)
             }
             FunctionKind::Collection(members) => {
                 members.iter().map(|member| known[member]).max().unwrap_or(0)
@@ -2030,7 +2041,7 @@ impl Runner {
 }
 
 /// What chasers and sequences have in common.
-struct StepList<'a> {
+pub(crate) struct StepList<'a> {
     speed: Speed,
     kind: StepKind<'a>,
 }
@@ -2041,7 +2052,7 @@ enum StepKind<'a> {
 }
 
 impl<'a> StepList<'a> {
-    fn of(function: &'a Function) -> Option<Self> {
+    pub fn of(function: &'a Function) -> Option<Self> {
         let kind = match &function.kind {
             FunctionKind::Chaser(chaser) => StepKind::Chaser(chaser),
             FunctionKind::Sequence(sequence) => StepKind::Sequence(sequence),
@@ -2073,9 +2084,14 @@ impl<'a> StepList<'a> {
         })
     }
 
+    /// All steps together.
+    pub fn length(&self) -> u32 {
+        self.durations().fold(0, u32::saturating_add)
+    }
+
     /// The step that would run if the function had started this long ago.
     fn step_at(&self, start_ms: u32) -> Option<StepRequest> {
-        let whole = self.durations().fold(0, u32::saturating_add);
+        let whole = self.length();
         let mut late_ms = match self.timing().order {
             RunOrder::Loop => start_ms.checked_rem(whole)?,
             _ => start_ms,

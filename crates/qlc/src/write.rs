@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 
 use qlcrs_core::{
     BeatSource, Beats, ChannelsGroup, ChannelsGroupId, CueStack, CueStackId, DmxChannel, Fixture,
-    FixtureId, FunctionId, GroupId, Merge, PaletteId, Passthrough, Patch, Show, UNIVERSE_SIZE,
-    Universe,
+    FixtureId, FunctionId, FunctionKind, GroupId, Merge, PaletteId, Passthrough, Patch, Show,
+    UNIVERSE_SIZE, Universe,
 };
 
 use crate::xml::number;
@@ -224,6 +224,8 @@ impl Original {
         companion: &Companion,
     ) -> Result<ReadBack, Error> {
         let again = read_project_with(file, library, companion)?.show;
+        // Read again, an item that is as long as its function follows it.
+        let show = &following(show);
         let ids = Ids::new(&self.file, &self.show, show);
         let wanted = &Writer { show, ids: &ids, file: &self.file, original: &self.show };
         let found =
@@ -297,6 +299,17 @@ impl Original {
     pub fn leave(&mut self, folder: &Path) {
         self.folder = Some(folder.into());
     }
+}
+
+/// The show with [`Timeline::follow_lengths`] for every timeline.
+fn following(show: &Show) -> Show {
+    let mut all = show.clone();
+    for function in all.functions.values_mut() {
+        if let FunctionKind::Timeline(timeline) = &mut function.kind {
+            timeline.follow_lengths(&show.functions);
+        }
+    }
+    all
 }
 
 fn write_cue_stack(CueStackId(id): CueStackId, stack: &CueStack) -> Element {

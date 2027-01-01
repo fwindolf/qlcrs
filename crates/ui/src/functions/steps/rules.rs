@@ -172,6 +172,36 @@ impl Steps {
         }
     }
 
+    /// Makes all steps together last this long. Each keeps its share of the time, and so do its fades.
+    /// A common duration is rounded down and its fades stay, as in QLC+.
+    pub fn stretch(&mut self, total: u32) {
+        let count = self.list.len() as u64;
+        let is_common = self.source(Part::Duration) == SpeedSource::Common;
+        let durations = self.list.iter().map(|step| u64::from(step.speed.duration));
+        let before =
+            if is_common { count * u64::from(self.common.duration) } else { durations.sum() };
+        if before == 0 {
+            return;
+        }
+        let scaled = |time: u64| {
+            u32::try_from((time * u64::from(total) + before / 2) / before).unwrap_or(u32::MAX)
+        };
+        if is_common {
+            self.common.duration = u32::try_from(u64::from(total) / count).unwrap_or(total).max(1);
+            return;
+        }
+        // What is lost by rounding one step goes to the next, so that the end is right.
+        let (mut passed, mut end) = (0, 0);
+        for step in &mut self.list {
+            passed += u64::from(step.speed.duration);
+            let next = scaled(passed);
+            step.speed.duration = next - end;
+            end = next;
+            step.speed.fade_in = scaled(step.speed.fade_in.into());
+            step.speed.fade_out = scaled(step.speed.fade_out.into());
+        }
+    }
+
     /// A step that is new starts with what the others share.
     pub fn new_step(&self, plays: Plays) -> Step {
         let common = |part, time| if self.source(part) == SpeedSource::Common { time } else { 0 };
@@ -290,6 +320,24 @@ mod tests {
         assert_eq!(shared.time(None, Part::Duration), Some(1000));
         let mixed = steps(timing(SpeedSource::Step, SpeedSource::Common));
         assert_eq!(mixed.time(Some(1), Part::Hold), Some(980));
+    }
+
+    #[test]
+    fn stretched_steps_keep_their_shares() {
+        let mut own = steps(timing(SpeedSource::Step, SpeedSource::Step));
+        own.stretch(1000);
+        let times: Vec<_> =
+            own.list.iter().map(|step| (step.speed.fade_in, step.speed.duration)).collect();
+        assert_eq!(times, [(30, 333), (61, 667)]);
+        let mut shared = steps(timing(SpeedSource::Common, SpeedSource::Common));
+        let fade = shared.common.fade_in;
+        shared.stretch(1001);
+        assert_eq!((shared.common.fade_in, shared.common.duration), (fade, 500));
+        shared.stretch(1);
+        assert_eq!(shared.common.duration, 1);
+        let mut none = Steps::default();
+        none.stretch(1000);
+        assert_eq!(none, Steps::default());
     }
 
     #[test]

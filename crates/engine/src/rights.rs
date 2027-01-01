@@ -52,7 +52,9 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::Preview(None) => Ok(()),
         Request::Preview(Some(_)) => allow(rights, Right::SetChannels),
         // It is about any file on this computer.
-        Request::SoundInfo(_) | Request::VideoInfo(_) => allow(rights, Right::EditFunctions),
+        Request::SoundInfo(_) | Request::VideoInfo(_) | Request::Waveform(_) => {
+            allow(rights, Right::EditFunctions)
+        }
         Request::WatchDevices(false) | Request::WatchSound(false) => Ok(()),
         // It starts the program for every kind of device.
         Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
@@ -77,7 +79,8 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         | Request::Rdm { .. }
         | Request::SetRights { .. }
         | Request::Shutdown => allow(rights, Right::Administer),
-        Request::StageValues
+        Request::Lengths(_)
+        | Request::StageValues
         | Request::Revisions
         | Request::Revision(_)
         | Request::Library

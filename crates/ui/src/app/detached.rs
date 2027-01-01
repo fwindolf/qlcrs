@@ -1,8 +1,11 @@
 //! An area in a window of its own, as QLC+ 4 opens it with a double click on its tab. It talks to the engine by
 //! itself, so what an area shows or has selected does not depend on the main window.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::*;
 use qlcrs_api::Request;
+use qlcrs_core::FunctionId;
 
 use super::{App, Page};
 use crate::launch::Launch;
@@ -10,6 +13,9 @@ use crate::session::Session;
 
 const SIZE: Size<Pixels> = size(px(1000.0), px(700.0));
 const SMALLEST: Size<Pixels> = size(px(720.0), px(480.0));
+
+/// The functions in the list, and the show on the timeline.
+type Selected = (BTreeSet<FunctionId>, Option<FunctionId>);
 
 /// A window of this program and what is in it.
 #[derive(Clone)]
@@ -86,7 +92,7 @@ impl App {
         let at = Page::ALL.iter().position(|other| *other == page).unwrap_or_default();
         let (before, after) = Page::ALL.split_at(at);
         let mut others = after.iter().skip(1).chain(before.iter().rev());
-        let next = others.find(|other| other.is_built() && !self.is_detached(**other));
+        let next = others.find(|other| !self.is_detached(**other));
         let Some(&next) = next.filter(|_| !self.is_detached(page)) else { return };
         self.let_go(cx);
         if self.page == page {
@@ -94,7 +100,7 @@ impl App {
         }
         self.detached.push((page, None));
         let main = self.own.clone();
-        let selected = self.functions.read(cx).selected();
+        let selected = self.selected(cx);
         // Two engines could start at once after one has ended.
         let launch = Launch { only_joins: true, ..self.session.read(cx).launch.clone() };
         let options = WindowOptions {
@@ -111,7 +117,7 @@ impl App {
             let session = cx.new(|cx| Session::new(launch, None, cx));
             cx.new(|cx| {
                 let app = Self::alone(session, (page, main), window, cx);
-                app.functions.update(cx, |functions, cx| functions.bring(selected, window, cx));
+                app.bring(selected, window, cx);
                 app
             })
         });
@@ -126,15 +132,17 @@ impl App {
                         .filter(|(other, _)| *other == page)
                         .for_each(|it| it.1 = Some(place.clone()));
                     cx.observe_release(&view, move |this, app, cx| {
-                        let selected = app.functions.read(cx).selected();
+                        let (functions, show) = app.selected(cx);
                         this.attach(page, cx);
-                        if page == Page::Functions {
-                            this.own.clone().then(cx, |this, window, cx| {
-                                this.functions.update(cx, |functions, cx| {
-                                    functions.bring(selected, window, cx);
-                                });
-                            });
-                        }
+                        this.own.clone().then(cx, move |this, window, cx| match page {
+                            Page::Functions => this.functions.update(cx, |page, cx| {
+                                page.bring(functions, window, cx);
+                            }),
+                            Page::Shows => {
+                                this.shows.update(cx, |page, cx| page.bring(show, window, cx));
+                            }
+                            _ => {}
+                        });
                     })
                     .detach();
                 }
@@ -188,9 +196,19 @@ impl App {
     /// Takes the light of all editors away, in every window.
     pub(super) fn go_blind(&mut self, cx: &mut Context<Self>) {
         self.functions.update(cx, |functions, cx| functions.go_blind(cx));
+        self.shows.update(cx, |shows, cx| shows.go_blind(cx));
         for place in self.detached.iter().filter_map(|(_, place)| place.clone()) {
             place.then(cx, |app, _, cx| app.go_blind(cx));
         }
+    }
+
+    fn selected(&self, cx: &gpui_kit::App) -> Selected {
+        (self.functions.read(cx).selected(), self.shows.read(cx).chosen())
+    }
+
+    fn bring(&self, (functions, show): Selected, window: &mut Window, cx: &mut Context<Self>) {
+        self.functions.update(cx, |page, cx| page.bring(functions, window, cx));
+        self.shows.update(cx, |page, cx| page.bring(show, window, cx));
     }
 
     fn attach(&mut self, page: Page, cx: &mut Context<Self>) {

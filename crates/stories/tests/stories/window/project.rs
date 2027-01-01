@@ -262,13 +262,13 @@ fn grand_master_by_controller() {
     );
 }
 
-fn other_windows(screen: &Screen, cx: &mut TestAppContext) -> Vec<AnyWindowHandle> {
+pub fn other_windows(screen: &Screen, cx: &mut TestAppContext) -> Vec<AnyWindowHandle> {
     cx.run_until_parked();
     let all = cx.update(|cx| cx.windows());
     all.into_iter().filter(|window| *window != screen.window).collect()
 }
 
-fn double_click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
+pub fn double_click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
         window.double_click(id, cx);
@@ -324,13 +324,15 @@ fn detach_area() {
         until_there(screen, "name", cx);
 
         // One area always stays, and the others close with the main window.
-        for name in ["Fixtures", "Functions", "Virtual Console", "Simple Desk", "Inputs/Outputs"] {
+        let names =
+            ["Fixtures", "Functions", "Shows", "Virtual Console", "Simple Desk", "Inputs/Outputs"];
+        for name in names {
             double_click(screen, name, cx);
             cx.run_until_parked();
         }
         assert!(is_there(screen, "Inputs/Outputs", cx));
         let others = other_windows(screen, cx);
-        assert!(others.len() >= 4);
+        assert!(others.len() >= 5);
         act(screen, LiveAction::StopAll { fade_out: 0 }, cx);
         screen.settle(cx);
     });

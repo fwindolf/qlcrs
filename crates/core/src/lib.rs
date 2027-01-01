@@ -108,7 +108,7 @@ pub use show::{
 pub use simple_desk::{
     Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,
 };
-pub use sound::{Sound, SoundId, SoundInfo, VideoInfo};
+pub use sound::{Sound, SoundId, SoundInfo, VideoInfo, Waveform};
 pub use stage::{Place, StagePlan, StageView};
 pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};
 pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

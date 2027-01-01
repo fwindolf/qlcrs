@@ -27,15 +27,16 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind,
-    History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part, PatternRef, Plan,
-    Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction, SimpleDeskState,
-    SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Widget,
-    WidgetKind, is_address,
+    BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionId,
+    FunctionKind, History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part,
+    PatternRef, Plan, Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction,
+    SimpleDeskState, SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo,
+    Waveform, Widget, WidgetKind, is_address,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::Original;
+use serde::de::DeserializeOwned;
 
 use edits::{Changes, Ids};
 use journal::{Edit, Recovered};
@@ -826,17 +827,36 @@ impl Engine {
         self.playback.output()
     }
 
+    pub(crate) fn lengths(&self, functions: &[FunctionId]) -> Vec<Option<u32>> {
+        self.playback.lengths(functions)
+    }
+
     /// Looks at an audio file. It can take long, so it is for another thread.
     pub(crate) fn sound_info(
         &self,
         file: PathBuf,
     ) -> impl FnOnce() -> Result<SoundInfo, String> + use<> {
+        self.look_at_sound("--info", file)
+    }
+
+    pub(crate) fn waveform(
+        &self,
+        file: PathBuf,
+    ) -> impl FnOnce() -> Result<Waveform, String> + use<> {
+        self.look_at_sound("--waveform", file)
+    }
+
+    fn look_at_sound<T: DeserializeOwned>(
+        &self,
+        what: &'static str,
+        file: PathBuf,
+    ) -> impl FnOnce() -> Result<T, String> + use<T> {
         let program = (self.find_adapter)(sounds::ADAPTER);
         move || {
             if !file.is_absolute() {
                 return Err(format!("{} does not say in which folder it is", file.display()));
             }
-            sounds::info(&program.ok_or("The program that plays sounds is missing.")?, &file)
+            sounds::look(&program.ok_or("The program that plays sounds is missing.")?, what, &file)
         }
     }
 
@@ -851,7 +871,11 @@ impl Engine {
             if !is_address(&source) && !file.is_absolute() {
                 return Err(format!("{source} does not say in which folder it is"));
             }
-            sounds::info(&program.ok_or("The program that shows videos is missing.")?, file)
+            sounds::look(
+                &program.ok_or("The program that shows videos is missing.")?,
+                "--info",
+                file,
+            )
         }
     }
 

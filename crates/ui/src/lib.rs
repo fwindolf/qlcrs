@@ -13,6 +13,7 @@ mod monitor;
 pub mod session;
 pub mod settings;
 mod shared;
+mod shows;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod theme;
@@ -41,6 +42,7 @@ pub fn init(cx: &mut App) {
             fixtures::bindings(),
             functions::bindings(),
             console::bindings(),
+            shows::bindings(),
             desk::bindings(),
             monitor::bindings(),
             devices::bindings(),

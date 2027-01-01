@@ -25,7 +25,7 @@ use crate::settings::settings;
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::parts::{number, play_sign};
 use crate::shared::scaled::unit;
-use crate::theme::{Colours, colours, sizes};
+use crate::theme::{Colours, colours, contrast, readable_on, sizes};
 
 /// QLC+ numbers the page of a widget also in a frame without pages, when the one around that has some.
 /// Then all of them show.
@@ -109,22 +109,6 @@ impl Around {
 
 /// The least contrast between a text and what is behind it.
 const READABLE: f32 = 3.0;
-
-fn luminance(Rgba { r, g, b, .. }: Rgba) -> f32 {
-    let linear = |part: f32| part.powf(2.2);
-    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-fn contrast(a: Rgba, b: Rgba) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// Black or white, whichever can be read better.
-pub fn readable_on(background: Rgba) -> Rgba {
-    let (black, white) = (rgb(0x00_0000), rgb(0xff_ffff));
-    if contrast(black, background) > contrast(white, background) { black } else { white }
-}
 
 /// A colour that was chosen for another background, unless it cannot be read on this one.
 fn legible(chosen: Option<Rgba>, background: Rgba) -> Option<Rgba> {

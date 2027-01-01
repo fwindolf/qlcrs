@@ -18,6 +18,8 @@ pub const VIDEO_ADAPTER: &str = "Video";
 const TELL_EVERY: Duration = Duration::from_millis(100);
 /// How long looking at a file can take.
 const LOOK_WITHIN: Duration = Duration::from_secs(20);
+/// In bytes. More than any waveform has.
+const LONGEST_ANSWER: u64 = 1 << 20;
 
 /// Brings the program that plays sounds, or the one for videos, in line with the show.
 #[derive(Debug, Default)]
@@ -167,16 +169,23 @@ fn settings(sound: &Sound, folder: Option<&Path>) -> SoundSettings {
 
 /// Asks the program that plays sounds or videos about a file, in a process of its own, because a broken file
 /// must not end anything else.
-pub fn info<T: DeserializeOwned>(program: &Path, file: &Path) -> Result<T, String> {
+pub fn look<T: DeserializeOwned>(program: &Path, what: &str, file: &Path) -> Result<T, String> {
     let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let mut child = Command::new(program)
-        .arg("--info")
+        .arg(what)
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| failed(&error))?;
+    // A long answer does not fit into the pipe, so somebody has to read it while the program goes on.
+    let output = child.stdout.take().map(|output| {
+        thread::spawn(move || {
+            let mut answer = String::new();
+            output.take(LONGEST_ANSWER).read_to_string(&mut answer).map(|_| answer)
+        })
+    });
     let until = Instant::now() + LOOK_WITHIN;
     while child.try_wait().map_err(|error| failed(&error))?.is_none() {
         if Instant::now() >= until {
@@ -186,10 +195,7 @@ pub fn info<T: DeserializeOwned>(program: &Path, file: &Path) -> Result<T, Strin
         }
         thread::sleep(Duration::from_millis(5));
     }
-    // It is one short line, which fits into the pipe.
-    let mut answer = String::new();
-    if let Some(mut output) = child.stdout.take() {
-        output.read_to_string(&mut answer).map_err(|error| failed(&error))?;
-    }
+    let answer = output.and_then(|output| output.join().ok()).unwrap_or_else(|| Ok(String::new()));
+    let answer = answer.map_err(|error| failed(&error))?;
     serde_json::from_str(&answer).unwrap_or_else(|_| Err(failed(&"it cannot be read")))
 }

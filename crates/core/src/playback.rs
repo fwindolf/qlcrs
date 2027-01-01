@@ -1825,6 +1825,12 @@ impl Playback {
         self.runner.is_running(function)
     }
 
+    /// How long functions take to go through everything once, as on a timeline. `None` as long as the
+    /// pattern of a matrix is loading.
+    pub fn lengths(&self, functions: &[FunctionId]) -> Vec<Option<u32>> {
+        self.runner.lengths(&self.plan.functions, functions)
+    }
+
     /// The number of steps of a chaser or sequence, and whether it goes backwards. `None` for other
     /// functions.
     pub(crate) fn steps(&self, function: FunctionId) -> Option<(usize, bool)> {

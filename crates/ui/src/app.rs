@@ -44,6 +44,7 @@ use crate::settings::{remember, settings};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, switch, tool};
+use crate::shows::Shows;
 use crate::theme::{colours, sizes};
 use crate::{main_key, monitor, theme};
 
@@ -145,10 +146,6 @@ impl Page {
             Self::Devices => ("Inputs/Outputs", QlcIcon::InputOutput),
         }
     }
-
-    fn is_built(self) -> bool {
-        !matches!(self, Self::Shows)
-    }
 }
 
 pub fn main_window(options: &Options, cx: &gpui_kit::App) -> WindowOptions {
@@ -169,6 +166,7 @@ pub struct App {
     page: Page,
     fixtures: Entity<Fixtures>,
     functions: Entity<Functions>,
+    shows: Entity<Shows>,
     console: Entity<Console>,
     desk: Entity<Desk>,
     devices: Entity<Devices>,
@@ -254,6 +252,7 @@ impl App {
             page,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
+            shows: cx.new(|cx| Shows::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
             desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
@@ -285,6 +284,7 @@ impl App {
     fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.functions.update(cx, |functions, cx| functions.finish_typing(cx));
         self.fixtures.update(cx, |fixtures, cx| fixtures.finish_typing(cx));
+        self.shows.update(cx, |shows, cx| shows.finish_typing(cx));
         self.desk.update(cx, |desk, cx| desk.finish_typing(cx));
         self.devices.update(cx, |devices, cx| devices.finish_typing(cx));
     }
@@ -308,6 +308,7 @@ impl App {
         self.functions.update(cx, |functions, cx| {
             functions.show_on_stage(page == Page::Functions, cx);
         });
+        self.shows.update(cx, |shows, cx| shows.show_on_stage(page == Page::Shows, cx));
         if page != Page::Console {
             self.console.update(cx, |console, cx| console.let_go(cx));
         }
@@ -320,6 +321,7 @@ impl App {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
             }
             Page::Fixtures => self.fixtures.update(cx, |fixtures, cx| fixtures.focus(window, cx)),
+            Page::Shows => self.shows.update(cx, |shows, cx| shows.focus(window, cx)),
             Page::Desk => self.desk.update(cx, |desk, cx| desk.focus(window, cx)),
             Page::Devices => self.devices.update(cx, |devices, cx| devices.focus(window, cx)),
             _ => self.focus.focus(window, cx),
@@ -561,11 +563,6 @@ impl App {
                         Tooltip::new(format!("{held} held")).build(window, cx)
                     }))
                 });
-            if !page.is_built() {
-                return tab
-                    .opacity(0.45)
-                    .tooltip(|window, cx| Tooltip::new("Not in QLCrs yet").build(window, cx));
-            }
             tab.tab_index(0)
                 .when(!on, |tab| tab.hover(|style| style.bg(theme.muted)))
                 .focus_visible(|style| style.shadow(focus_ring(cx)))
@@ -943,7 +940,7 @@ impl App {
                 Page::Devices => self.devices.clone().into_any_element(),
                 Page::Console => self.console.clone().into_any_element(),
                 Page::Desk => self.desk.clone().into_any_element(),
-                Page::Shows => div().into_any_element(),
+                Page::Shows => self.shows.clone().into_any_element(),
             },
         }
     }

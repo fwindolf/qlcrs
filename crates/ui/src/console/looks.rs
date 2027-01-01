@@ -9,7 +9,7 @@ use gpui_kit::*;
 use qlcrs_core::{Widget, WidgetId, WidgetKind};
 
 use super::editing::names;
-use super::widgets::{Around, readable_on};
+use super::widgets::Around;
 use super::{Console, edits};
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog::ask;
@@ -18,6 +18,7 @@ use crate::shared::font::QtFont;
 use crate::shared::font_dialog::pick_font;
 use crate::shared::form::Form;
 use crate::theme::colours;
+use crate::theme::readable_on;
 
 /// The width of these windows.
 const WIDTH: Pixels = px(420.0);

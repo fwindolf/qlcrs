@@ -16,13 +16,13 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 9 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 14 |
-| [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
+| [Shows](#shows) | 7 | 3 | 3 | 1 | 6 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 30 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 54 | 39 | 32 | 101 |
+| **All** | 125 | 54 | 39 | 32 | 107 |
 
 ## Main window
 
@@ -86,12 +86,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Show manager: toolbar, tracks and timeline | tab | showmanager/showmanager<br>showmanager/multitrackview<br>showmanager/headeritems | `show-choose`, `show-add-track`, `show-move-track`, `show-delete-track`, `show-add-function`, `show-no-overlap`, `show-move-item`, `show-copy-paste-item`, `show-delete-item`, `show-item-colour`, `show-snap`, `show-grid-division`, `show-zoom`, `show-steps-on-item`, `show-play`, `show-pause`, `show-stop-rewind`, `show-move-cursor`, `show-mute-track`, `show-solo-track` | Shows, partly: without `show-move-track`, `show-delete-track`, `show-steps-on-item` | no |
-| New show, and names of shows and tracks | dialog | showmanager/showmanager | `show-create`, `show-rename`, `show-rename-track` | Shows, partly: without `show-rename`, `show-rename-track` | no |
-| Menu of a track | menu | showmanager/trackitem | `show-move-track`, `show-rename-track`, `show-delete-track` | no | no |
-| Menu of an item | menu | showmanager/showitem | `show-align-to-cursor`, `show-lock-item`, `show-stretch-or-loop`, `show-waveform` | Shows, partly: without `show-align-to-cursor` | no |
-| Start time and duration | window | showmanager/timingstool | `show-item-times` | Shows | no |
-| Editor of the selected item, beside the timeline | panel | showmanager/showmanager | `show-edit-item`, `show-add-new-sequence` | Shows | no |
+| Show manager: toolbar, tracks and timeline | tab | showmanager/showmanager<br>showmanager/multitrackview<br>showmanager/headeritems | `show-choose`, `show-add-track`, `show-move-track`, `show-delete-track`, `show-add-function`, `show-no-overlap`, `show-move-item`, `show-copy-paste-item`, `show-delete-item`, `show-item-colour`, `show-snap`, `show-grid-division`, `show-zoom`, `show-steps-on-item`, `show-play`, `show-pause`, `show-stop-rewind`, `show-move-cursor`, `show-mute-track`, `show-solo-track` | Shows, partly: without `show-move-track`, `show-delete-track`, `show-steps-on-item` | yes |
+| New show, and names of shows and tracks | dialog | showmanager/showmanager | `show-create`, `show-rename`, `show-rename-track` | Shows, partly: without `show-rename`, `show-rename-track` | yes |
+| Menu of a track | menu | showmanager/trackitem | `show-move-track`, `show-rename-track`, `show-delete-track` | no | yes |
+| Menu of an item | menu | showmanager/showitem | `show-align-to-cursor`, `show-lock-item`, `show-stretch-or-loop`, `show-waveform` | Shows, partly: without `show-align-to-cursor` | yes |
+| Start time and duration | window | showmanager/timingstool | `show-item-times` | Shows | yes |
+| Editor of the selected item, beside the timeline | panel | showmanager/showmanager | `show-edit-item`, `show-add-new-sequence` | Shows | yes |
 | Show editor in the function tree | editor | showmanager/showeditor | `show-add-function` | Shows | no |
 
 ## Virtual Console

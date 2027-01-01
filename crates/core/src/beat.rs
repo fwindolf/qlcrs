@@ -27,7 +27,7 @@ impl Bpm {
         (self.thousandths().saturating_add(500) / 1000).clamp(1, u16::MAX.into()) as u16
     }
 
-    pub(crate) fn beat_ms(self) -> f64 {
+    pub fn beat_ms(self) -> f64 {
         60_000_000.0 / f64::from(self.thousandths())
     }
 }

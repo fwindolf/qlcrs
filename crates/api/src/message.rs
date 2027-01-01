@@ -6,14 +6,14 @@ use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, InputProtocol,
     KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer,
     RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged, Values,
-    VideoInfo, WidgetId,
+    VideoInfo, Waveform, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 46;
+pub const VERSION: u32 = 47;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -70,7 +70,12 @@ pub enum Request {
     Revision(RevisionRef),
     /// What an audio file is, or why it cannot be played. The full path is needed.
     SoundInfo(PathBuf),
-    /// The same for the file of a video or picture, or for the address of a stream.
+    /// How loud it is all the way through. The full path is needed.
+    Waveform(PathBuf),
+    /// How long these functions take to go through everything once, as they are now. What is not there
+    /// takes no time.
+    Lengths(Vec<FunctionId>),
+    /// What the file of a video or picture is, or the address of a stream, or why it cannot be played.
     VideoInfo(String),
     /// The fixtures and fixture groups in a `.qxfl` file of QLC+ 4, for [`qlcrs_core::add_rig`] or
     /// [`qlcrs_core::Remap`]. The open show stays as it is.
@@ -220,6 +225,10 @@ pub enum Answer {
     },
     SoundInfo(SoundInfo),
     VideoInfo(VideoInfo),
+    Waveform(Waveform),
+    /// In milliseconds or thousandths of beats, in the order of the request. `None` if it is not known
+    /// yet, because the pattern of a matrix is loading.
+    Lengths(Vec<Option<u32>>),
     Rdm(RdmAnswer),
     FixtureList {
         rig: Box<Show>,

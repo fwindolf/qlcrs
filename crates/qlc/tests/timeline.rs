@@ -196,3 +196,36 @@ fn reads_the_tracks_of_old_files() {
     let show = edit(&import.show, |timeline| timeline.tracks[1].name = "New".into());
     assert_eq!(read(&import.original.write(&show)).show, show);
 }
+
+/// QLC+ writes how long every item is, and changes that together with a chaser or a sound.
+#[test]
+fn items_follow_the_length_of_their_function() {
+    let steps = "<Function ID=\"5\" Type=\"Chaser\" Name=\"Steps\">\
+        <Speed FadeIn=\"0\" FadeOut=\"0\" Duration=\"500\"/><SpeedModes Duration=\"Common\"/>\
+        <Step Number=\"0\">1</Step><Step Number=\"1\">1</Step></Function></Engine>";
+    let track = "<Track ID=\"0\" Name=\"A\">\
+        <ShowFunction ID=\"5\" StartTime=\"0\" Duration=\"1000\"/>\
+        <ShowFunction ID=\"5\" StartTime=\"2000\" Duration=\"700\"/>\
+        <ShowFunction ID=\"1\" StartTime=\"3000\" Duration=\"0\"/></Track>";
+    let import = read(&project(track).replace("</Engine>", steps));
+    let durations = |show: &Show| -> Vec<_> {
+        timeline(show).tracks[0].items.iter().map(|item| item.duration).collect()
+    };
+    assert_eq!(durations(&import.show), [None, Some(700), None]);
+
+    let chaser = FunctionId(5);
+    let mut slower = import.show.functions[&chaser].clone();
+    slower.speed.duration = 800;
+    let mut history = History::new(import.show);
+    history.apply("Test", "Edit", vec![Command::PutFunction(chaser, slower)]).unwrap();
+    let file = import.original.write(history.show());
+    for duration in ["Duration=\"1600\"", "Duration=\"700\""] {
+        assert!(file.contains(duration), "{file}");
+    }
+    assert_eq!(read(&file).show, *history.show());
+    // One that says what it has anyway is no difference after saving.
+    let same = edit(history.show(), |timeline| timeline.tracks[0].items[0].duration = Some(1600));
+    let none = Companion::default();
+    let back = import.original.read_back(&same, &file, &Library::default(), &none).unwrap();
+    assert_eq!(back.changed, [""; 0]);
+}

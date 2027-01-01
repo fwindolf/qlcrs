@@ -71,6 +71,8 @@ pub struct StepsEditor {
     tester: Entity<Tester>,
     speeds: Entity<Speeds>,
     shows_speeds: bool,
+    /// It stands below something else, so its list needs the room of the choices.
+    is_low: bool,
     /// The faders of a sequence.
     pub values: Option<Entity<SceneEditor>>,
     /// What the list was made from.
@@ -235,6 +237,7 @@ impl StepsEditor {
             tester,
             speeds,
             shows_speeds: false,
+            is_low: false,
             values,
             show: Arc::default(),
             steps: Steps::default(),
@@ -312,6 +315,22 @@ impl StepsEditor {
             let steps = self.dialled.clone();
             self.change("Change the speed", cx, |all| all.set_time(&steps, part_of(part), time));
         }
+    }
+
+    pub fn stand_below(&mut self, cx: &mut Context<Self>) {
+        self.is_low = true;
+        cx.notify();
+    }
+
+    /// The first one that is selected, for who shows the steps elsewhere.
+    pub fn selected_step(&self, cx: &App) -> Option<usize> {
+        self.selected(cx).first().copied()
+    }
+
+    pub fn select_step(&mut self, step: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        self.select([step].into(), cx);
+        self.follow_selection(window, cx);
     }
 
     fn selected(&self, cx: &App) -> BTreeSet<usize> {
@@ -709,7 +728,7 @@ impl StepsEditor {
         let (room, small) =
             (window.viewport_size(), NARROW.map(|side| side.to_pixels(window.rem_size())));
         let is_narrow = room.width < small.width || room.height < small.height;
-        if self.values.is_none() && !is_narrow {
+        if self.values.is_none() && !is_narrow && !self.is_low {
             let group = |choice: &'static Choice| {
                 v_flex()
                     .flex_1()

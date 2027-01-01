@@ -44,6 +44,16 @@ pub struct SoundInfo {
     pub bitrate: u32,
 }
 
+/// How loud an audio file is, from its start to its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waveform {
+    /// The time that one level stands for.
+    pub step_ms: u32,
+    /// From 0 to 255. Without `right`, the file is mono.
+    pub left: Vec<u8>,
+    pub right: Option<Vec<u8>>,
+}
+
 /// What a video or picture is that can be shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoInfo {

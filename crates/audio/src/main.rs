@@ -1,6 +1,7 @@
 //! Plays audio files, and measures how loud the sound input is. Started by the engine, see `qlcrs_device`.
 //!
 //! `qlcrs-audio --info <file>` tells what a file is, as JSON, or why it cannot be played.
+//! `qlcrs-audio --waveform <file>` tells the same way how loud it is all the way through.
 
 mod ear;
 mod file;
@@ -58,6 +59,11 @@ fn main() -> ExitCode {
             println!("{}", serde_json::to_string(&info).expect("it is plain data"));
             ExitCode::SUCCESS
         }
+        (Some(option), Some(path)) if option == "--waveform" => {
+            let waveform = file::waveform(Path::new(&path));
+            println!("{}", serde_json::to_string(&waveform).expect("it is plain data"));
+            ExitCode::SUCCESS
+        }
         (None, _) => {
             let player = Player::new(Arc::new(output::open));
             let ear = Ear::new(Arc::new(ear::open));
@@ -65,7 +71,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("usage: qlcrs-audio [--info <file>]");
+            eprintln!("usage: qlcrs-audio [--info <file> | --waveform <file>]");
             ExitCode::FAILURE
         }
     }

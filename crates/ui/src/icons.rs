@@ -113,6 +113,10 @@ icons! {
     Tabs = "tabview",
     DipSwitches = "diptool",
     Remap = "remap",
+    Pause = "player_pause",
+    Lock = "lock",
+    Unlock = "unlock",
+    Grid = "grid",
 }
 
 impl QlcIcon {

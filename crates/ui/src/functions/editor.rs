@@ -154,6 +154,14 @@ impl Editor {
         }
     }
 
+    /// The list of steps, if it has one.
+    pub fn steps(&self) -> Option<&Entity<StepsEditor>> {
+        match self {
+            Self::Chaser(editor) | Self::Sequence(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
     pub fn beside(&self) -> Option<AnyView> {
         match self {
             Self::Scene(_) => None,

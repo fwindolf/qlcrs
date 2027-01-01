@@ -162,7 +162,9 @@ impl Writer<'_> {
                 let mut child = Element::new("ShowFunction")
                     .with("ID", self.ids.function(item.function))
                     .with("StartTime", item.start);
-                if let Some(duration) = item.duration {
+                // QLC+ also writes the one of the function.
+                let own = || self.show.functions.get(&item.function)?.leading_length();
+                if let Some(duration) = item.duration.or_else(own).filter(|it| *it > 0) {
                     child.set("Duration", duration);
                 }
                 if let Some(colour) = item.colour {

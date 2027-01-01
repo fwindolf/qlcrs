@@ -448,6 +448,13 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::Waveform(file) } => {
+                let (sender, look) = (server.sender.clone(), engine.waveform(file));
+                thread::spawn(move || {
+                    let result = look().map(Answer::Waveform);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Ask { client, id, request: Request::VideoInfo(source) } => {
                 let (sender, look) = (server.sender.clone(), engine.video_info(source));
                 thread::spawn(move || {
@@ -655,6 +662,9 @@ impl Clients {
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
             }
+            Request::Lengths(functions) => {
+                return Ok(Answer::Lengths(engine.lengths(&functions)));
+            }
             Request::StageValues => return Ok(Answer::StageValues(engine.stage_values())),
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
@@ -676,6 +686,7 @@ impl Clients {
             | Request::Save(_)
             | Request::SoundInfo(_)
             | Request::VideoInfo(_)
+            | Request::Waveform(_)
             | Request::SaveModifier(_)
             | Request::SaveProfile(_)
             | Request::DeleteProfile(_)
