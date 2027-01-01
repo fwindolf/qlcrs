@@ -53,9 +53,9 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::Preview(Some(_)) => allow(rights, Right::SetChannels),
         // It is about any file on this computer.
         Request::SoundInfo(_) => allow(rights, Right::EditFunctions),
-        Request::WatchDevices(false) => Ok(()),
+        Request::WatchDevices(false) | Request::WatchSound(false) => Ok(()),
         // It starts the program for every kind of device.
-        Request::WatchDevices(true) | Request::SetSoundDevices(_) => {
+        Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
             allow(rights, Right::EditDevices)
         }
         Request::SaveModifier(_) | Request::ReadFixtureList(_) => {

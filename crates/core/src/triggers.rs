@@ -12,6 +12,8 @@ pub enum ListenerId {
     Widget(WidgetId),
     /// A matrix that shows the sound.
     Matrix(FunctionId),
+    /// Somebody who sets up the sound input.
+    Setup,
 }
 
 /// What a listener needs to know.

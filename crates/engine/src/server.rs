@@ -319,6 +319,7 @@ struct Client {
     outbox: Arc<Outbox>,
     watches_frames: bool,
     watches_devices: bool,
+    watches_sound: bool,
     /// Each of its open questions to fixtures looks at this, and ends when it is gone.
     asker: Arc<()>,
     /// The widgets that it holds down.
@@ -389,6 +390,7 @@ impl Clients {
                         outbox,
                         watches_frames: false,
                         watches_devices: false,
+                        watches_sound: false,
                         asker: Arc::default(),
                         holds: BTreeSet::new(),
                         keys: BTreeSet::new(),
@@ -561,6 +563,10 @@ impl Clients {
                 client.watches_devices = watch;
                 self.update_watch(engine);
             }
+            Request::WatchSound(watch) => {
+                client.watches_sound = watch;
+                self.update_watch(engine);
+            }
             Request::SetSoundDevices(devices) => engine.set_sound_devices(devices),
             Request::Open(_)
             | Request::OpenAgain(_)
@@ -580,9 +586,11 @@ impl Clients {
         Ok(Answer::Done)
     }
 
-    /// Runs the adapters for all devices as long as somebody looks for them.
+    /// Runs the adapters for all devices as long as somebody looks for them, and hears the sound
+    /// input as long as somebody looks at its level.
     fn update_watch(&self, engine: &mut Engine) {
         engine.watch_devices(self.0.values().any(|client| client.watches_devices));
+        engine.watch_sound(self.0.values().any(|client| client.watches_sound));
     }
 
     fn may_open(&self, client: ClientId) -> bool {
@@ -605,6 +613,7 @@ impl Clients {
         }
         client.outbox.lock().may_open = rights.contains(&Right::Administer);
         client.watches_devices &= rights.contains(&Right::EditDevices);
+        client.watches_sound &= rights.contains(&Right::EditDevices);
         client.info.rights = rights;
         self.update_watch(engine);
         self.tell_clients();
@@ -627,7 +636,8 @@ impl Clients {
 
     fn tell(&self, engine: &mut Engine) {
         for event in engine.events() {
-            for client in self.0.values() {
+            let is_level = matches!(event, Event::SoundLevel(_));
+            for client in self.0.values().filter(|client| !is_level || client.watches_sound) {
                 client.outbox.push(FromEngine::Event(event.clone()));
             }
         }

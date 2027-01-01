@@ -1535,6 +1535,8 @@ impl Playback {
         let id = match listener {
             ListenerId::Widget(id) => id,
             ListenerId::Matrix(id) => return self.runner.hear(id, &levels),
+            // Not for the show.
+            ListenerId::Setup => return,
         };
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.hear_levels(&layout, playback, id, levels));

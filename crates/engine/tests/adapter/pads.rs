@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Node, RdmAnswer, RdmQuestion, Role};
+use qlcrs_core::{
+    BandScale, DeviceRef, KnownDevice, Levels, Listener, Node, RdmAnswer, RdmQuestion, Role,
+};
 use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, serve};
 
 #[derive(Default)]
@@ -12,6 +14,7 @@ struct Pads {
     has_told: bool,
     /// The input that was opened last.
     input: Option<LineId>,
+    volume: u8,
 }
 
 impl Driver for Pads {
@@ -53,6 +56,17 @@ impl Driver for Pads {
                 let name = device.name.clone().unwrap_or_default();
                 let roles = [(Role::Output, vec![])].into();
                 replies.send(Reply::Devices(vec![KnownDevice { device, name, roles }]));
+            }
+            // What it hears gets louder each time that somebody else listens, and the meter of QLC+ 4
+            // measures like this.
+            Request::Listen(listeners) => {
+                self.volume += u8::from(!listeners.is_empty());
+                let levels = Levels { volume: self.volume, bands: Vec::new() };
+                let heard = listeners.into_iter().filter_map(|(id, listener)| {
+                    let wanted = Listener { bands: 16, scale: BandScale::Linear, volume: 1.0 };
+                    (listener == wanted).then(|| (id, levels.clone()))
+                });
+                replies.send(Reply::Heard(heard.collect()));
             }
             // It never finishes a search.
             Request::Rdm { number, question: RdmQuestion::Ask { data, .. }, .. } => {

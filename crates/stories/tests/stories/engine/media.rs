@@ -15,7 +15,7 @@ pub fn tests() -> Vec<Test> {
         audio_loop,
         audio_device,
         audio_output,
-        audio_input but "no level is shown without a widget, and the device says how it records",
+        audio_input but "the device says how it records",
         audio_in_chaser,
         matrix_audio_spectrum,
         trigger_on_off,
@@ -169,6 +169,16 @@ fn audio_input() {
         let problem = stage.engine.snapshot().devices.input_problem;
         problem.is_some_and(|problem| problem.contains("Desk"))
     });
+
+    // Whoever sets it up sees the level, although nothing in the show listens.
+    let mut stage = with_sound();
+    stage.engine.watch_sound(true);
+    let start = Instant::now();
+    while !stage.engine.events().contains(&Event::SoundLevel(255)) {
+        assert!(start.elapsed() < Duration::from_secs(30), "no level");
+        thread::sleep(Duration::from_millis(1));
+        stage.engine.tick(Duration::from_millis(1));
+    }
 }
 
 impl Stage {

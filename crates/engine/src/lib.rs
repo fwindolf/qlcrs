@@ -26,10 +26,10 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
-    InputProtocol, LiveAction, LiveState, Part, PatternRef, Plan, Playback, RdmAnswer, RdmQuestion,
-    Revision, Role, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
-    UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
+    BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind,
+    History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part, PatternRef, Plan,
+    Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction, SimpleDeskState,
+    SoundDevices, SoundInfo, UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -74,6 +74,9 @@ const ADAPTERS: [(&str, &str); 18] = [
     ("uDMX", "qlcrs-udmx"),
 ];
 
+/// As the level in the settings of QLC+ 4.
+const SETUP: Listener = Listener { bands: 16, scale: BandScale::Linear, volume: 1.0 };
+
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
 pub struct Engine {
@@ -89,6 +92,8 @@ pub struct Engine {
     has_sounds: bool,
     /// See [`Self::watch_devices`].
     watches_devices: bool,
+    /// See [`Self::watch_sound`].
+    watches_sound: bool,
     /// See [`Self::keep_settings_in`].
     settings: Option<Settings>,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
@@ -225,6 +230,7 @@ impl Engine {
             devices: Devices::default(),
             has_sounds: false,
             watches_devices: false,
+            watches_sound: false,
             settings: None,
             ticked: None,
             reports,
@@ -776,6 +782,9 @@ impl Engine {
             }
             device::Event::Heard(all) => {
                 for (listener, levels) in all {
+                    if listener == ListenerId::Setup {
+                        self.events.push(Event::SoundLevel(levels.volume));
+                    }
                     self.playback.hear(listener, levels);
                 }
             }
@@ -876,7 +885,10 @@ impl Engine {
         if self.devices.script_mistakes != *self.playback.script_mistakes() {
             self.devices.script_mistakes = self.playback.script_mistakes().clone();
         }
-        let listeners = self.playback.listeners();
+        let mut listeners = self.playback.listeners();
+        if self.watches_sound {
+            listeners.push((ListenerId::Setup, SETUP));
+        }
         if listeners.is_empty() {
             self.devices.input_problem = None;
         }
@@ -957,7 +969,7 @@ impl Engine {
         self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_audio));
         programs::forget_unused(&mut self.devices, show);
         self.devices.matrix_problems = self.playback.matrix_problems();
-        if self.has_sounds {
+        if self.has_sounds || self.watches_sound {
             self.start_adapter(sounds::ADAPTER);
         }
         self.end_unused_adapters();
@@ -994,10 +1006,23 @@ impl Engine {
         self.choose_sound_devices();
     }
 
+    /// Listens to the sound input and tells how loud it is, whatever the show needs.
+    pub fn watch_sound(&mut self, watch: bool) {
+        if self.watches_sound == watch {
+            return;
+        }
+        self.watches_sound = watch;
+        match watch {
+            true => self.start_adapter(sounds::ADAPTER),
+            false => self.end_unused_adapters(),
+        }
+    }
+
     fn end_unused_adapters(&mut self) {
-        let (lines, has_sounds, watches) = (&self.lines, self.has_sounds, self.watches_devices);
+        let (lines, watches) = (&self.lines, self.watches_devices);
+        let needs_sounds = self.has_sounds || self.watches_sound;
         let unused = |name: &String| match name == sounds::ADAPTER {
-            true => !watches && !has_sounds,
+            true => !watches && !needs_sounds,
             false => !watches && !lines.values().any(|line| line.patch.adapter == *name),
         };
         for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {

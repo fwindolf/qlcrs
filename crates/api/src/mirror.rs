@@ -57,7 +57,7 @@ impl Mirror {
             Event::SimpleDesk(state) => self.now.simple_desk = state,
             Event::Devices(devices) => self.now.devices = *devices,
             Event::Frames(frames) => self.frames = frames,
-            Event::Input { .. } => {}
+            Event::Input { .. } | Event::SoundLevel(_) => {}
         }
         Ok(())
     }

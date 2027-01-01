@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 39;
+pub const VERSION: u32 = 40;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -95,6 +95,10 @@ pub enum Request {
     /// Whether to look for every device that QLCrs can use, see [`Devices::known`]. It ends when the
     /// client leaves.
     WatchDevices(bool),
+    /// Whether to listen to the sound input and send [`Event::SoundLevel`], also when nothing in the
+    /// show does. It ends when the client leaves. If nothing can be heard, [`Devices::input_problem`]
+    /// says why, or the state of `Audio` in [`Devices::adapters`].
+    WatchSound(bool),
     /// What everything uses that names no sound device of its own. It counts for this computer, not for
     /// the show, and stays after a restart.
     SetSoundDevices(SoundDevices),
@@ -271,6 +275,9 @@ pub enum Event {
     /// How loud it is for the audio triggers that are on, many times in a second, and when they are
     /// turned off.
     Levels(BTreeMap<WidgetId, Levels>),
+    /// How loud the whole sound input is, about 20 times in a second. Only for clients that ask with
+    /// [`Request::WatchSound`]. 255 is what QLC+ 4 shows as 100%.
+    SoundLevel(u8),
     SimpleDesk(SimpleDeskState),
     Devices(Box<Devices>),
     /// A fader or button of a controller was used.
@@ -362,7 +369,8 @@ pub struct Devices {
     pub script_problems: BTreeMap<FunctionId, BTreeMap<String, String>>,
     /// Why scripts in JavaScript ended early, until they start again or somebody edits them.
     pub script_mistakes: BTreeMap<FunctionId, String>,
-    /// Why audio triggers that are on, and matrices that show the sound, hear nothing.
+    /// Why audio triggers that are on, matrices that show the sound and [`Request::WatchSound`] hear
+    /// nothing.
     pub input_problem: Option<String>,
 }
 

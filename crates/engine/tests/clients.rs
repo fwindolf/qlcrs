@@ -319,6 +319,47 @@ fn the_sound_devices_stay_chosen() {
 }
 
 #[test]
+fn only_who_asks_gets_the_sound_level() {
+    let program = Program::start("level");
+    let adapter =
+        program.folder.join("qlcrs-audio").with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::hard_link(env!("CARGO_BIN_EXE_pads"), adapter).unwrap();
+    let (mut anna, mut bot) = (program.join(), program.join());
+    let has_audio = |now: &Snapshot| now.devices.adapters.contains_key("Audio");
+    let level = |message: &FromEngine, _: &Mirror| match message {
+        FromEngine::Event(Event::SoundLevel(level)) => Some(*level),
+        _ => None,
+    };
+    assert!(!has_audio(&anna.mirror.now), "nothing needs it");
+    anna.ask(Request::WatchSound(true)).unwrap();
+    assert_eq!(anna.wait(level), 1);
+    anna.ask(Request::WatchSound(false)).unwrap();
+    anna.until(|now| !has_audio(now));
+    let mut was_there = false;
+    bot.wait(|message, mirror| {
+        assert_eq!(level(message, mirror), None);
+        was_there |= has_audio(&mirror.now);
+        (was_there && !has_audio(&mirror.now)).then_some(())
+    });
+
+    // It also ends with its client, and with the right to do so.
+    for leaves in [true, false] {
+        let mut guest = program.join();
+        guest.ask(Request::WatchSound(true)).unwrap();
+        guest.wait(level);
+        anna.until(has_audio);
+        match leaves {
+            true => drop(guest),
+            false => {
+                let client = guest.client.id();
+                anna.ask(Request::SetRights { client, rights: Rights::new() }).unwrap();
+            }
+        }
+        anna.until(|now| !has_audio(now));
+    }
+}
+
+#[test]
 fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let mut program = Program::start("unsaved");
     let mut anna = program.join();
@@ -613,6 +654,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::RestartAdapter("Pads".into())),
         (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
+        (Right::EditDevices, Request::WatchSound(true)),
         (Right::EditDevices, Request::SetSoundDevices(SoundDevices::default())),
         (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
         (Right::Administer, Request::Shutdown),
