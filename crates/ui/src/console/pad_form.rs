@@ -29,6 +29,7 @@ use crate::session::{HeadLight, Session};
 use crate::shared::dialog::{ask, tell};
 use crate::shared::feedback::States;
 use crate::shared::fixture_picker::{Head, pick_heads};
+use crate::shared::follow::follow_mouse;
 use crate::shared::form::{LABEL, group};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
@@ -1114,24 +1115,17 @@ impl PadForm {
             .child(v_flex().flex_1().min_w(rems(22.0)).gap_3().child(adds).children(own))
     }
 
-    /// Follows the pointer everywhere in the window.
     fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        // The window may be closed by now.
-                        _ = moving.update(cx, |this, cx| this.pull(event.position, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, _| this.held = None);
-                    }
-                });
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, window, cx| this.pull(event.position, window, cx),
+                    |this, _, _| this.held = None,
+                );
             },
         )
         .absolute()

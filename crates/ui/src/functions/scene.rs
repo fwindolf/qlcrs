@@ -40,6 +40,7 @@ use crate::session::{CopiedChannels, HeadLight, Session};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
 use crate::shared::fixture_picker::pick_fixtures;
+use crate::shared::follow::follow_mouse;
 use crate::shared::head_light::{Dark, Lit, light};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{address_of, divider, empty, focus_ring, number, switch, tool, toolbar};
@@ -1530,27 +1531,19 @@ impl SceneEditor {
             )
     }
 
-    /// Follows the pointer everywhere in the window while a fader is held. Always there, because
-    /// the button can be released before the next frame.
     fn follow_drag(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase.capture() {
-                        // The editor may be closed by now.
-                        _ = moving.update(cx, |this, cx| {
-                            this.drag_to(event.position.y, event.modifiers.shift, cx);
-                        });
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() {
-                        _ = this.update(cx, |this, cx| this.end_drag(cx));
-                    }
-                });
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, _, cx| {
+                        this.drag_to(event.position.y, event.modifiers.shift, cx);
+                    },
+                    |this, _, cx| this.end_drag(cx),
+                );
             },
         )
         .size_0()

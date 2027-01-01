@@ -10,6 +10,7 @@ pub mod fader;
 pub mod feedback;
 pub mod file;
 pub mod fixture_picker;
+pub mod follow;
 pub mod font;
 pub mod font_dialog;
 pub mod form;

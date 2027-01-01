@@ -18,6 +18,7 @@ use super::curve::{Curve, Point};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::dialog::ask_when;
+use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::tool;
 use crate::theme::{colours, sizes};
@@ -345,24 +346,17 @@ impl CurveEditor {
         }
     }
 
-    /// Follows the pointer everywhere in the window while a point is held.
     fn follow_drag(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        // The window may be closed by now.
-                        _ = moving.update(cx, |this, cx| this.drag_to(event.position, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() {
-                        _ = this.update(cx, |this, _| this.is_dragging = false);
-                    }
-                });
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, window, cx| this.drag_to(event.position, window, cx),
+                    |this, _, _| this.is_dragging = false,
+                );
             },
         )
         .size_0()

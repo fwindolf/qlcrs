@@ -58,6 +58,7 @@ use self::widgets::{Around, OFF};
 use self::zoom::{Room, is_zoom};
 use crate::session::{Session, Status};
 use crate::shared::fader::Travel;
+use crate::shared::follow::follow_mouse;
 use crate::shared::keys;
 use crate::shared::scaled::{scaled, unit};
 
@@ -520,28 +521,24 @@ impl Console {
             },
             move |_, hitbox, window, _| {
                 // The console may be closed when one of these comes.
-                let (moving, grabbing) = (this.clone(), this.clone());
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase.capture() {
-                        _ = moving.update(cx, |this, cx| {
-                            this.drag_to(event.position.y, event.modifiers.shift, cx);
-                            this.drag_fade(event.position.y, event.modifiers.shift, cx);
-                            this.widen_column(event.position.x, cx);
-                            this.drag_master(event.position.y, event.modifiers.shift, cx);
-                            this.turn_dial(event.position, event.modifiers.shift, cx);
-                            this.pull_pad(event.position, event.modifiers.shift, cx);
-                            this.drag_widgets(event, cx);
-                        });
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, cx| {
-                            this.end_hold(cx);
-                            this.drop_widgets(cx);
-                        });
-                    }
-                });
+                let grabbing = this.clone();
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, _, cx| {
+                        this.drag_to(event.position.y, event.modifiers.shift, cx);
+                        this.drag_fade(event.position.y, event.modifiers.shift, cx);
+                        this.widen_column(event.position.x, cx);
+                        this.drag_master(event.position.y, event.modifiers.shift, cx);
+                        this.turn_dial(event.position, event.modifiers.shift, cx);
+                        this.pull_pad(event.position, event.modifiers.shift, cx);
+                        this.drag_widgets(event, cx);
+                    },
+                    |this, _, cx| {
+                        this.end_hold(cx);
+                        this.drop_widgets(cx);
+                    },
+                );
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     let is_ours = matches!(event.button, MouseButton::Left | MouseButton::Right);
                     if is_designing && is_ours && phase.bubble() && hitbox.is_hovered(window) {

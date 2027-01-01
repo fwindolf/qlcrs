@@ -10,6 +10,7 @@ use image::{Frame, Rgba as Dot, RgbaImage};
 use qlcrs_core::{Efx, EfxPreview, Speed, gradient};
 
 use super::grips::{Frame as Shape, Grip};
+use crate::shared::follow::follow_mouse;
 use crate::theme::colours;
 
 /// As often as the stage gets new values.
@@ -305,18 +306,12 @@ impl Render for Preview {
                     }
                 }
             }
-            let moving = this.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() {
-                    // The editor may be closed by now.
-                    _ = moving.update(cx, |this, cx| this.moved(event, window, cx));
-                }
-            });
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                if phase.capture() {
-                    _ = this.update(cx, |this, cx| this.release(cx));
-                }
-            });
+            follow_mouse(
+                this,
+                window,
+                |this, event, window, cx| this.moved(event, window, cx),
+                |this, _, cx| this.release(cx),
+            );
         };
         div()
             .id("shape")

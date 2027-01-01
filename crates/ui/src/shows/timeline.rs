@@ -20,6 +20,7 @@ use super::{Shows, Sides, Wave};
 use crate::console::notches;
 use crate::icons::QlcIcon;
 use crate::shared::duration;
+use crate::shared::follow::follow_mouse;
 use crate::shared::parts::{focus_ring, tool};
 use crate::shared::scaled::unit;
 use crate::theme::{colours, readable_on, sizes};
@@ -320,24 +321,11 @@ impl Shows {
         }
     }
 
-    /// Follows the pointer everywhere in the window while something is held.
     fn follow_pointer(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(
             |_, _, _| {},
-            move |_, (), window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        _ = moving.update(cx, |this, cx| this.follow_drag(event, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, cx| this.drop_held(window, cx));
-                    }
-                });
-            },
+            move |_, (), window, _| follow_mouse(this, window, Self::follow_drag, Self::drop_held),
         )
         .absolute()
         .size_full()

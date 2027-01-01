@@ -71,6 +71,42 @@ fn escape_lets_go_of_a_fader(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.now().number > before);
 }
 
+#[gpui_kit::test]
+fn releasing_another_button_does_not_let_go_of_a_fader(cx: &mut TestAppContext) {
+    let (screen, _) = open("drag-two-buttons", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().number);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("fader-0-1").bounds().center();
+        let to = point(from.x, from.y - px(30.0));
+        let down = |button| {
+            PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: from,
+                ..Default::default()
+            })
+        };
+        let up = |button, position| {
+            PlatformInput::MouseUp(MouseUpEvent { button, position, ..Default::default() })
+        };
+        let pressed_button = Some(MouseButton::Left);
+        let moved = MouseMoveEvent { position: to, pressed_button, ..Default::default() };
+        for event in [
+            down(MouseButton::Left),
+            down(MouseButton::Right),
+            up(MouseButton::Right, from),
+            PlatformInput::MouseMove(moved),
+            up(MouseButton::Left, to),
+        ] {
+            window.dispatch_event(event, cx);
+            window.render_frame(cx);
+        }
+    })
+    .unwrap();
+    screen.wait(cx, |session| session.now().number > before);
+}
+
 fn is_previewing(screen: &Screen, cx: &mut TestAppContext) -> bool {
     screen.session.read_with(cx, |session, _| session.is_previewing())
 }

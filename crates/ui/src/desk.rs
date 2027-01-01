@@ -28,6 +28,7 @@ use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
 use crate::shared::fader::{Travel, moved, stepped};
+use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, switch, tool, toolbar, universe_name};
 use crate::theme::colours;
@@ -646,27 +647,19 @@ impl Desk {
             )
     }
 
-    /// Follows the pointer everywhere in the window while something is held. Always there, because
-    /// the button can be released before the next frame.
     fn follow_pointer(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                // The desk may be closed when one of these comes.
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase.capture() {
-                        _ = moving.update(cx, |this, cx| {
-                            this.drag_to(event.position.y, event.modifiers.shift, cx);
-                        });
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, cx| this.end_hold(cx));
-                    }
-                });
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, _, cx| {
+                        this.drag_to(event.position.y, event.modifiers.shift, cx);
+                    },
+                    |this, _, cx| this.end_hold(cx),
+                );
             },
         )
         .size_0()

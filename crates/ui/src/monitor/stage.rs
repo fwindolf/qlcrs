@@ -25,6 +25,7 @@ use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show as show_choice};
 use crate::shared::fixture_picker::pick_fixtures;
+use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, switch, tool, toolbar};
 use crate::theme::{on_dark, sizes};
@@ -619,20 +620,7 @@ impl Stage {
                     });
                 });
             },
-            move |_, (), window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        // The window may be closed by now.
-                        _ = moving.update(cx, |this, cx| this.drag(event, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        _ = this.update(cx, |this, cx| this.drop_held(window, cx));
-                    }
-                });
-            },
+            move |_, (), window, _| follow_mouse(this, window, Self::drag, Self::drop_held),
         )
         .absolute()
         .size_full()

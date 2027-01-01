@@ -9,6 +9,7 @@ use qlcrs_core::{FixtureId, Show};
 use qlcrs_language::tr;
 
 use crate::shared::dialog::ask_and_keep;
+use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
 use crate::shared::parts::focus_ring;
 use crate::theme::{colours, sizes};
@@ -185,29 +186,22 @@ impl PositionChoice {
         true
     }
 
-    /// Follows the pointer everywhere in the window while it holds the pad.
     fn follow(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, pad) = (cx.weak_entity(), self.pad.clone());
         canvas(
             move |area, _, _| pad.set(area),
             move |_, _, window, _| {
-                let moving = this.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        // The window may be closed by now.
-                        _ = moving.update(cx, |this, cx| {
-                            if this.is_held {
-                                let at = turned_at(event.position, this.pad.get());
-                                this.turn(at.map(Some), window, cx);
-                            }
-                        });
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase.capture() {
-                        _ = this.update(cx, |this, _| this.is_held = false);
-                    }
-                });
+                follow_mouse(
+                    this,
+                    window,
+                    |this, event, window, cx| {
+                        if this.is_held {
+                            let at = turned_at(event.position, this.pad.get());
+                            this.turn(at.map(Some), window, cx);
+                        }
+                    },
+                    |this, _, _| this.is_held = false,
+                );
             },
         )
         .absolute()
