@@ -383,7 +383,7 @@ fn a_controller_moves_the_fader_of_its_group(cx: &mut TestAppContext) {
     assert_eq!(edits(cx), before + 2);
     // Another function is opened before the fader has rested.
     used(1, 1, 50, cx);
-    screen.click(("function", 9_usize), cx);
+    screen.click(("function", 6_usize), cx);
     screen.wait(cx, |session| values(session)[2] == Some(50));
     screen.click(("function", SCENE.0 as usize), cx);
     screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
