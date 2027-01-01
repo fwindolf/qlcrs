@@ -1169,8 +1169,6 @@ impl Playback {
     }
 
     pub fn saved(&self) -> SavedPlayback<'_> {
-        // The universes that the show lost are still sent, but it does not come back with them.
-        let size = self.plan.universes * UNIVERSE_SIZE;
         SavedPlayback {
             runner: &self.runner,
             faders: &self.faders,
@@ -1180,8 +1178,8 @@ impl Playback {
             speeds: &self.speeds,
             live_matrices: &self.live_matrices,
             now_ms: self.now_ms,
-            values: self.unlit_values(size),
-            below: &self.below[..size.min(self.below.len())],
+            values: self.unlit_values(),
+            below: &self.below,
             desk: &self.desk,
             simple_desk: &self.simple_desk,
             received: &self.received,
@@ -1189,8 +1187,8 @@ impl Playback {
     }
 
     /// Without what only lights an edit, because editors do not come back.
-    fn unlit_values(&self, size: usize) -> Cow<'_, [u8]> {
-        let mut values = Cow::Borrowed(&self.values[..size]);
+    fn unlit_values(&self) -> Cow<'_, [u8]> {
+        let mut values = Cow::Borrowed(&*self.values);
         for (&fixture, channels) in self.previews.values().flat_map(|staged| &staged.light) {
             let planned =
                 channels.keys().filter_map(|&channel| self.plan.channel(fixture, channel));

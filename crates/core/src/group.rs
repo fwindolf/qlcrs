@@ -23,7 +23,7 @@ impl FixtureGroup {
 
     /// No matrix plays on it, because its pictures would take too much time and memory.
     pub fn is_too_large(&self) -> bool {
-        u64::from(self.width) * u64::from(self.height) > Self::MOST_CELLS
+        u64::from(self.width.max(1)) * u64::from(self.height.max(1)) > Self::MOST_CELLS
     }
 }
 

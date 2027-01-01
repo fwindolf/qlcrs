@@ -928,7 +928,7 @@ fn a_matrix_on_a_group_that_is_too_large_does_nothing() {
         (3000, 1, true),
         (1, 3000, true),
         (1000, 999, false),
-        (u32::MAX, 1, false),
+        (u32::MAX, 0, false),
     ] {
         let mut history = stage(matrix(plain(0xff0000)));
         let (&id, group) = history.show().groups.first_key_value().unwrap();
