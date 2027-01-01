@@ -57,6 +57,7 @@
 #include "vcslider.h"
 #include "vcmatrix.h"
 #include "vcmatrixcontrol.h"
+#include "rgbalgorithm.h"
 #include "rgbmatrix.h"
 #include "vcspeeddial.h"
 #include "vcxypad.h"
@@ -475,10 +476,13 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
         }
         else
         {
-            // These do nothing.
+            // Pictures do nothing, and neither do animations whose script is missing. QLCrs leaves them out.
+            const QStringList known = RGBAlgorithm::algorithms(own->m_doc);
             QList<VCMatrixControl*> controls;
             for (VCMatrixControl* control : own->customControls())
-                if (control->m_type != VCMatrixControl::Image) controls.append(control);
+                if (control->m_type != VCMatrixControl::Image
+                    && (control->m_type != VCMatrixControl::Animation || known.contains(control->m_resource)))
+                    controls.append(control);
             QWidget* part = own->getWidget(controls.at(c[3].toInt()));
             if (c[2] == "press") qobject_cast<QPushButton*>(part)->click();
             else qobject_cast<KnobWidget*>(part)->setValue(c[4].toInt());
