@@ -115,6 +115,13 @@ impl Page {
     }
 }
 
+impl Drop for Page {
+    fn drop(&mut self) {
+        // Otherwise all its threads stay until the last test is over.
+        _ = self.window.ask(Request::Shutdown);
+    }
+}
+
 pub struct Browser(WebSocket<TcpStream>);
 
 impl Browser {
@@ -142,6 +149,18 @@ impl Browser {
 
     pub fn send(&mut self, text: &str) {
         self.0.send(Message::text(text)).unwrap();
+    }
+
+    /// For a request without an answer, which has an effect after a while.
+    pub fn ask_until(&mut self, question: &str, answer: &str) {
+        let end = Instant::now() + PATIENCE;
+        let name = question.split('|').next().unwrap();
+        let mut last = String::new();
+        while last != answer {
+            assert!(Instant::now() < end, "{question} stays at {last}");
+            self.send(&format!("QLC+API|{question}"));
+            last = self.read_api(name);
+        }
     }
 
     /// Reads until this message comes.

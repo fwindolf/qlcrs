@@ -584,10 +584,13 @@ fn pads(session: &Session) -> &InputProfile {
 
 /// What the files of the user hold.
 fn own_profiles(folder: &Path) -> Vec<InputProfile> {
-    let folders =
-        ["inputprofiles", "InputProfiles"].map(|name| std::fs::read_dir(folder.join(name)));
-    let files = folders.into_iter().flatten().flatten().flatten();
+    // Its name differs by system, and some systems find it under both.
+    let mut folders = ["inputprofiles", "InputProfiles"].into_iter();
+    let files = folders.find_map(|name| std::fs::read_dir(folder.join(name)).ok());
     files
+        .into_iter()
+        .flatten()
+        .flatten()
         .map(|file| read_profile(&std::fs::read_to_string(file.path()).unwrap()).unwrap())
         .collect()
 }

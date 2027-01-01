@@ -38,6 +38,7 @@ type ClientId = u64;
 
 /// From the thread of a client to the engine.
 enum Incoming {
+    End,
     Joined {
         client: ClientId,
         info: ClientInfo,
@@ -107,6 +108,13 @@ impl Server {
         let (clients, definitions) = (sender.clone(), library.clone());
         thread::spawn(move || accept(&listener, &clients, &definitions, state.as_deref()));
         Ok(Self { incoming, sender, library })
+    }
+
+    /// Ends the engine from inside its program, as [`Request::Shutdown`] does for a client.
+    pub fn ender(&self) -> impl Fn() + Send + use<> {
+        let sender = self.sender.clone();
+        // It may have ended already.
+        move || _ = sender.send(Incoming::End)
     }
 }
 
@@ -544,6 +552,7 @@ impl Clients {
                 let answer = result.map(|saved| Answer::Saved { changed: saved.changed });
                 self.answer(client, id, answer);
             }
+            Incoming::End => return false,
             Incoming::Ask { id, request: Request::Shutdown, client } => {
                 self.answer(client, id, Ok(Answer::Done));
                 return false;

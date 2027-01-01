@@ -101,7 +101,7 @@ fn web_api() {
     browser.ask("getFunctionType|3", "Scene");
     browser.ask("getWidgetType|8", "8|Slider");
     browser.send("QLC+API|setFunctionStatus|3|1");
-    browser.ask("getFunctionStatus|3", "Running");
+    browser.ask_until("getFunctionStatus|3", "Running");
     browser.send("CH|1|77");
     browser.ask("getChannelsValues|1|1", "1|77|0.#000000");
 }

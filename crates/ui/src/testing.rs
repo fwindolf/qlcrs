@@ -1,5 +1,6 @@
 //! Opens the real window with a real engine, but without a screen and without devices.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -93,9 +94,20 @@ fn library(socket: &str) -> Library {
     library
 }
 
+thread_local! {
+    static ENGINES: RefCell<Vec<Box<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn start_engine(socket: &str, find: fn(&str) -> Option<PathBuf>) {
     let server = Server::listen(socket, library(socket), None).unwrap();
+    ENGINES.with_borrow_mut(|engines| engines.push(Box::new(server.ender())));
     thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
+}
+
+/// Ends the engines that the test on this thread started. Each has about ten threads, and macOS gives a program
+/// with hundreds of tests only some thousands.
+pub fn end_engines() {
+    ENGINES.take().iter().for_each(|end| end());
 }
 
 /// The test project.

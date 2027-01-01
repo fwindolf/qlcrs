@@ -94,6 +94,15 @@ fn print_summary(states: &[(&Story, State)]) {
     }
 }
 
+/// Also after a test that failed.
+struct EndsEngines;
+
+impl Drop for EndsEngines {
+    fn drop(&mut self) {
+        qlcrs_ui::testing::end_engines();
+    }
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::from_args();
     let engine = engine::tests();
@@ -131,6 +140,7 @@ fn main() -> ExitCode {
             let run = test.run;
             let name = format!("{}::{}", area(&test.id), test.id);
             Trial::test(name, move || {
+                let _ends = EndsEngines;
                 run();
                 Ok(())
             })
