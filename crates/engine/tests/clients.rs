@@ -1008,6 +1008,23 @@ fn a_client_that_does_not_read_lets_go_of_everything() {
     assert!(!anna.mirror.now.live.blackout);
 }
 
+/// Otherwise it would gather the show in its memory for as long as it hangs.
+#[test]
+fn a_program_that_hangs_is_disconnected() {
+    let (socket, _) = start("hangs");
+    let mut anna = Peer::join(&socket, "Anna");
+    let _hangs = Peer::join(&socket, "Ben");
+    anna.wait(|_, mirror| (mirror.clients.len() == 2).then_some(()));
+    // Each is told to everybody.
+    for number in 0..30_000 {
+        anna.ask(Request::Act(LiveAction::GrandMaster((number % 2) as u8))).unwrap();
+        if anna.mirror.clients.len() == 1 {
+            return;
+        }
+    }
+    panic!("{:?}", anna.mirror.clients);
+}
+
 #[test]
 fn a_client_of_another_version_is_told_so() {
     let (socket, _) = start("version");

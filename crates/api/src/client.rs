@@ -15,6 +15,8 @@ pub const LONGEST_MESSAGE: u64 = 1 << 28;
 
 /// An engine that is this many requests behind does not read any more.
 const LONGEST_QUEUE: usize = 10_000;
+/// A client that is further behind leaves the rest to the engine, which gives up on it at some point.
+const MOST_WAITING: usize = 1000;
 
 /// Waits for the next line. Returns `None` at the end, and fails if the line is too long.
 pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<String>> {
@@ -49,7 +51,7 @@ pub struct Client {
 
 impl Client {
     /// Waits until the engine accepts the client. All further messages arrive at the receiver,
-    /// which closes when the engine is gone.
+    /// which closes when the engine is gone. They have to be taken, or the engine ends the connection.
     pub fn connect(
         socket: &str,
         name: &str,
@@ -75,7 +77,7 @@ impl Client {
             FromEngine::Refused(reason) => return Err(io::Error::other(reason)),
             other => return Err(io::Error::other(format!("unexpected greeting: {other:?}"))),
         };
-        let (forward, messages) = mpsc::channel();
+        let (forward, messages) = mpsc::sync_channel(MOST_WAITING);
         thread::spawn(move || {
             loop {
                 let message = match read_message(&mut input) {
