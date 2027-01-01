@@ -10,6 +10,19 @@ use crate::{FromEngine, Request, Rights, Snapshot, ToEngine, VERSION};
 
 pub const DEFAULT_SOCKET: &str = "qlcrs";
 
+/// In bytes. A whole show is one message, and that of a large project has some ten megabytes.
+pub const LONGEST_MESSAGE: u64 = 1 << 28;
+
+/// Waits for the next line. Returns `None` at the end, and fails if the line is too long.
+pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<String>> {
+    let mut line = String::new();
+    input.by_ref().take(LONGEST_MESSAGE).read_line(&mut line)?;
+    if line.len() as u64 == LONGEST_MESSAGE && !line.ends_with('\n') {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "a message is too long"));
+    }
+    Ok((!line.is_empty()).then_some(line))
+}
+
 /// Why the engine leaves its clients when somebody ends it.
 pub const ENDED: &str = "The engine was ended.";
 
@@ -41,8 +54,8 @@ impl Client {
         let mut client = Self { stream: stream.clone(), last_id: 0, id: 0 };
         client.send(&ToEngine::Hello { version: VERSION, name: name.into(), rights })?;
 
-        let mut lines = BufReader::new(ArcStream(stream)).lines();
-        let first = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
+        let mut input = BufReader::new(ArcStream(stream));
+        let first = read_message(&mut input)?.ok_or(io::ErrorKind::UnexpectedEof)?;
         let snapshot = match serde_json::from_str(&first)? {
             FromEngine::Welcome { client: id, snapshot } => {
                 client.id = id;
@@ -53,8 +66,14 @@ impl Client {
         };
         let (forward, messages) = mpsc::channel();
         thread::spawn(move || {
-            for line in lines.map_while(Result::ok) {
-                match serde_json::from_str(&line) {
+            loop {
+                let message = match read_message(&mut input) {
+                    Ok(Some(message)) => serde_json::from_str(&message).map_err(io::Error::from),
+                    Err(error) if error.kind() == io::ErrorKind::InvalidData => Err(error),
+                    // The engine is gone.
+                    Ok(None) | Err(_) => return,
+                };
+                match message {
                     Ok(message) => {
                         let last = matches!(message, FromEngine::Refused(_));
                         if forward.send(message).is_err() || last {

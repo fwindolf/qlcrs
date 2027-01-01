@@ -31,9 +31,9 @@ pub const SAID: &[&str] = &[
     "This project starts programs. Open it at the computer itself.",
     "This client has too many open questions to fixtures.",
     "The program was too slow to follow the show.",
+    "This was not done, because of a mistake in QLCrs.",
     "the engine needs version {version}, but the client has {other}",
     // Saving
-    "The show was not saved, because of a mistake in QLCrs.",
     "{name} was not saved, because QLC+ could not read it: {error}",
     "{name} was not saved, because {file} cannot be read or came later. Choose another name, so that nothing is lost.",
     "{name} was not saved, because there are too many copies of it.",
