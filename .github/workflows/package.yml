@@ -29,6 +29,9 @@ jobs:
         with:
           # The next try is then faster.
           cache-on-failure: true
+      # What an earlier run made comes back with the cache.
+      - run: rm -rf target/package target/pictures
+        shell: bash
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - run: cargo build --locked --release --workspace --bins
         env:
