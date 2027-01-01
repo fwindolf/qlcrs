@@ -86,7 +86,6 @@ type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
 pub struct Engine {
     history: History,
-    plan: Arc<Plan>,
     playback: Playback,
     /// Loads what the matrices of the next show draw.
     patterns: Patterns,
@@ -235,7 +234,6 @@ impl Engine {
         let (report_sender, reports) = mpsc::channel();
         let mut engine = Self {
             history: History::new(show),
-            plan: Arc::default(),
             playback: Playback::default().with_patterns(Box::new(patterns.clone())),
             patterns,
             find_adapter: Box::new(find_adapter),
@@ -1001,10 +999,10 @@ impl Engine {
     }
 
     fn show_changed(&mut self, blind: bool) {
-        self.plan = Arc::new(Plan::new(self.history.show()));
+        let plan = Arc::new(Plan::new(self.history.show()));
         match blind {
-            true => self.playback.set_plan_blind(self.plan.clone()),
-            false => self.playback.set_plan(self.plan.clone()),
+            true => self.playback.set_plan_blind(plan),
+            false => self.playback.set_plan(plan),
         }
 
         let wanted = wanted_lines(self.history.show());

@@ -160,6 +160,31 @@ struct PlannedChannel {
     colour: Option<Colour>,
 }
 
+impl PlannedChannel {
+    /// A channel without a fixture works like one.
+    const DIMMER: Self = Self { fine: false, can_fade: true, intensity: true, colour: None };
+
+    /// A fade that is already at `value`. `index` is where the channel is, and `width` is 2 if the one behind it
+    /// is a part of the value.
+    fn fade(self, index: usize, width: usize, value: u32) -> Fade {
+        Fade {
+            index,
+            width,
+            start: value,
+            target: value,
+            current: value,
+            elapsed_ms: 0,
+            fade_ms: 0,
+            can_fade: self.can_fade,
+            intensity: self.intensity,
+            relative: false,
+            crossfade: false,
+            force: false,
+            end: FadeEnd::None,
+        }
+    }
+}
+
 /// An effect with the DMX channels that it drives.
 #[derive(Clone, Debug)]
 struct PlannedEfx {
@@ -236,9 +261,7 @@ impl PlannedEfx {
             let coarse = value as i64 as u32;
             let fine = ((value - value.floor()) * 255.0) as u32;
             let mut push = |index, width, value, channel: PlannedChannel, relative| {
-                let PlannedChannel { can_fade, intensity, .. } = channel;
-                let fade = Fade::fixed(index, width, value);
-                fades.push(Fade { can_fade, intensity, relative, ..fade });
+                fades.push(Fade { relative, ..channel.fade(index, width, value) });
             };
             let (width, value) = match driver.fine {
                 Fine::Next => (2, (coarse << 8).wrapping_add(fine)),
@@ -284,8 +307,7 @@ struct PlannedPixel {
 struct PixelChannel {
     index: usize,
     part: Part,
-    can_fade: bool,
-    intensity: bool,
+    planned: PlannedChannel,
 }
 
 fn plan_matrix(
@@ -299,8 +321,8 @@ fn plan_matrix(
         let head = show.definitions.get(&fixture.def)?.head(&fixture.mode, at.head)?;
         let planned = fixtures.get(&at.fixture)?;
         let channels = pixel_parts(&head, matrix.drives).into_iter().map(|(channel, part)| {
-            let PlannedChannel { can_fade, intensity, .. } = planned.channels[channel as usize];
-            PixelChannel { index: planned.first_slot + channel as usize, part, can_fade, intensity }
+            let index = planned.first_slot + channel as usize;
+            PixelChannel { index, part, planned: planned.channels[channel as usize] }
         });
         Some(PlannedPixel { x: at.x as usize, y: at.y as usize, channels: channels.collect() })
     });
@@ -491,14 +513,12 @@ impl Plan {
         (channel as usize) < self.slots.len()
     }
 
-    /// A fade that is already at `value`. A channel without a fixture works like a dimmer.
+    /// See [`PlannedChannel::fade`].
     fn fixed_fade(&self, DmxChannel(channel): DmxChannel, value: u8) -> Option<Fade> {
         let index = channel as usize;
         let owner = self.slots.get(index)?.map(|slot| &self.fixtures[&slot.owner]);
         let known = owner.map(|fixture| fixture.channels[index - fixture.first_slot]);
-        let can_fade = known.is_none_or(|channel| channel.can_fade);
-        let intensity = known.is_none_or(|channel| channel.intensity);
-        Some(Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) })
+        Some(known.unwrap_or(PlannedChannel::DIMMER).fade(index, 1, value.into()))
     }
 
     /// How many channels of the universe are in use, up to and including the last fixture.
@@ -680,25 +700,6 @@ impl Fade {
             fade.start &= 0xff;
         }
         fade
-    }
-
-    /// Goes to its value at once.
-    fn fixed(index: usize, width: usize, value: u32) -> Self {
-        Self {
-            index,
-            width,
-            start: value,
-            target: value,
-            current: value,
-            elapsed_ms: 0,
-            fade_ms: 0,
-            can_fade: false,
-            intensity: false,
-            relative: false,
-            crossfade: false,
-            force: false,
-            end: FadeEnd::None,
-        }
     }
 
     fn read(&self, values: &[u8]) -> u32 {
@@ -1703,14 +1704,14 @@ impl Playback {
         self.desk.take_levels()
     }
 
-    /// Goes back to operating, without starting the startup function, and puts the console where it
-    /// was in another version of the show.
     /// Keeps how the matrices looked on the console before a restart, for the next plan. Those that somebody has
     /// edited since then look as they do in the show.
     pub fn restore_looks(&mut self, saved: &RestoredPlayback) {
         self.live_matrices.clone_from(&saved.live_matrices);
     }
 
+    /// Goes back to operating, without starting the startup function, and puts the console where it
+    /// was in another version of the show.
     pub fn restore_desk(&mut self, operating: bool, saved: &DeskState) {
         self.operating = operating;
         let layout = self.plan.layout.clone();
@@ -2079,10 +2080,8 @@ impl Playback {
             values.iter().map(move |(&channel, &value)| (id, channel, value))
         });
         let fades = channels.filter_map(|(id, channel, value)| {
-            let (index, PlannedChannel { can_fade, intensity, .. }) =
-                self.plan.channel(id, channel)?;
-            let fade = Fade::fixed(index, 1, value.into());
-            Some(Fade { can_fade, intensity, force, ..fade })
+            let (index, planned) = self.plan.channel(id, channel)?;
+            Some(Fade { force, ..planned.fade(index, 1, value.into()) })
         });
         let fades = fades.collect();
         let priority = if on_top { Priority::Flash } else { Priority::Normal };
@@ -2117,10 +2116,8 @@ impl Playback {
         self.faders[at].level = level;
         for &((fixture, channel), value) in values {
             let Some((index, planned)) = self.plan.channel(fixture, channel) else { continue };
-            let PlannedChannel { can_fade, intensity, .. } = planned;
-            let end = if intensity { FadeEnd::None } else { FadeEnd::Release };
-            let fade = Fade::fixed(index, 1, value.into());
-            let fade = Fade { can_fade, intensity, force, end, ..fade };
+            let end = if planned.intensity { FadeEnd::None } else { FadeEnd::Release };
+            let fade = Fade { force, end, ..planned.fade(index, 1, value.into()) };
             let fades = &mut self.faders[at].fades;
             match fades.iter_mut().find(|fade| fade.index == index) {
                 Some(old) => *old = fade,
@@ -2165,9 +2162,11 @@ impl Playback {
 
     fn hold_pad(&mut self, owner: Owner, values: &[(usize, u8, bool)]) {
         let at = self.fader(owner, Priority::Normal);
+        // Whatever these channels are, a pad moves them at once and lets go of them in the end.
+        let moved = PlannedChannel { fine: false, can_fade: false, intensity: false, colour: None };
         let fades = values.iter().map(|&(index, value, relative)| Fade {
             relative,
-            ..Fade::fixed(index, 1, value.into())
+            ..moved.fade(index, 1, value.into())
         });
         self.faders[at].fades = fades.collect();
     }
@@ -2213,11 +2212,8 @@ impl Playback {
             for (&fixture, channels) in values {
                 for (&channel, &value) in channels {
                     let planned = self.plan.channel(fixture, channel);
-                    let Some((index, PlannedChannel { can_fade, intensity, .. })) = planned else {
-                        continue;
-                    };
-                    let fade = Fade::fixed(index, 1, value.into());
-                    fades.insert(index, Fade { can_fade, intensity, ..fade });
+                    let Some((index, planned)) = planned else { continue };
+                    fades.insert(index, planned.fade(index, 1, value.into()));
                 }
             }
         }
@@ -2346,12 +2342,9 @@ impl Playback {
                     let Some(&colour) = colour else { continue };
                     for channel in &pixel.channels {
                         let at = *known.entry(channel.index).or_insert_with(|| {
-                            fades.push(Fade {
-                                target: 0,
-                                can_fade: channel.can_fade,
-                                intensity: channel.intensity,
-                                ..Fade::fixed(channel.index, 1, self.values[channel.index].into())
-                            });
+                            let current = self.values[channel.index].into();
+                            let fade = channel.planned.fade(channel.index, 1, current);
+                            fades.push(Fade { target: 0, ..fade });
                             fades.len() - 1
                         });
                         let value = u32::from(channel.part.of(colour));
@@ -2385,9 +2378,7 @@ impl Playback {
             FaderChange::Set { script, fixture, channel, value, fade_ms, level } => {
                 let channel = u16::try_from(channel).ok();
                 let planned = channel.and_then(|channel| self.plan.channel(fixture, channel));
-                let Some((index, PlannedChannel { can_fade, intensity, .. })) = planned else {
-                    return;
-                };
+                let Some((index, planned)) = planned else { return };
                 let owner = Owner::Script(script, index / UNIVERSE_SIZE);
                 let is_new = !self.faders.iter().any(|fader| fader.owner == owner);
                 let at = self.fader(owner, Priority::Normal);
@@ -2399,8 +2390,7 @@ impl Playback {
                     Some(at) => &mut fader.fades[at],
                     None => {
                         let current = self.values[index].into();
-                        let fade = Fade { can_fade, intensity, ..Fade::fixed(index, 1, current) };
-                        fader.fades.push(fade);
+                        fader.fades.push(planned.fade(index, 1, current));
                         fader.fades.last_mut().expect("just added")
                     }
                 };
@@ -2481,9 +2471,8 @@ impl Playback {
         self.with_desk(|desk, playback| desk.before_tick(&layout, playback, elapsed_ms));
         // A tap may have begun a round, whose first step is drawn now.
         self.change_waiting_matrices();
-        let plan = self.plan.clone();
         self.patterns.begin_tick();
-        let stage = Stage { plan: &plan, values: &self.values, sources: &mut *self.patterns };
+        let stage = Stage { plan: &self.plan, values: &self.values, sources: &mut *self.patterns };
         for change in self.runner.tick(stage, elapsed_ms) {
             self.change_fader(change);
         }
