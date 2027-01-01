@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use qlcrs_core::{Node, Patch, RdmQuestion, Role};
 use qlcrs_device::rdm::Asked;
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Interface, Listener, bind_shared, find_interface, interfaces, known_devices};
+use qlcrs_net::{Interface, Listener, Networks, bind_shared, find_interface};
 
 use crate::network::{Network, Port};
 use crate::packet::{self, Sequence};
@@ -16,8 +16,6 @@ use crate::settings::{Settings, roles};
 
 /// How often an unchanged universe is sent again.
 const REFRESH: Duration = Duration::from_secs(2);
-/// How often to look for network interfaces that came or went.
-const LOOK_AROUND: Duration = Duration::from_secs(1);
 /// How often to ask for nodes.
 const POLL: Duration = Duration::from_secs(3);
 
@@ -25,12 +23,12 @@ pub struct ArtNet {
     socket: Arc<UdpSocket>,
     /// Missing while another program has the port of Art-Net for itself.
     listener: Option<Listener>,
+    networks: Networks,
     network: Arc<Mutex<Network>>,
     lines: BTreeMap<LineId, Line>,
     started: Instant,
     /// What the engine was told last.
     nodes: Option<Vec<Node>>,
-    looked: Option<Instant>,
     polled: Option<Instant>,
 }
 
@@ -101,7 +99,7 @@ impl Driver for ArtNet {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if self.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AROUND) {
+        if self.networks.is_due() {
             self.look_around(replies);
         }
         if self.polled.is_none_or(|polled| polled.elapsed() >= POLL) {
@@ -128,11 +126,11 @@ impl ArtNet {
         Ok(Self {
             socket: Arc::new(socket),
             listener: None,
+            networks: Networks::default(),
             network: Arc::default(),
             lines: BTreeMap::new(),
             started: Instant::now(),
             nodes: None,
-            looked: None,
             polled: None,
         })
     }
@@ -192,8 +190,8 @@ impl ArtNet {
         let mut network = self.network.lock().expect("listening does not panic");
         let Some(line) = self.lines.get_mut(&id) else { return };
         let mut settings =
-            Settings::new(line.universe, line.role, &line.patch, &network.interfaces);
-        let interface = find_interface(&line.patch, &network.interfaces);
+            Settings::new(line.universe, line.role, &line.patch, self.networks.interfaces());
+        let interface = find_interface(&line.patch, self.networks.interfaces());
         line.told.uses(id, interface.map(|interface| interface.id()), replies);
         if line.role == Role::Input && self.listener.is_none() {
             let reason = format!("Another program uses port {}", packet::PORT);
@@ -234,16 +232,12 @@ impl ArtNet {
     }
 
     fn look_around(&mut self, replies: &Replies) {
-        let is_first = self.looked.replace(Instant::now()).is_none();
         self.listen(replies);
-        let now = interfaces();
+        self.networks.look_around(&roles(), replies);
         let asked = self.asked();
         let mut network = self.network();
         let nodes = network.nodes(&asked);
-        if is_first || network.interfaces != now {
-            replies.send(Reply::Devices(known_devices(&now, &roles())));
-            network.interfaces = now;
-        }
+        network.interfaces = self.networks.interfaces().to_vec();
         drop(network);
         // The first answers take a moment, and the engine still knows those from before a restart.
         if self.started.elapsed() >= POLL && self.nodes.as_ref() != Some(&nodes) {

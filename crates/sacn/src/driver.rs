@@ -3,18 +3,15 @@ use std::collections::btree_map::Entry;
 use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use qlcrs_core::{Patch, Role, UNIVERSE_SIZE};
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Interface, Listener, bind_shared, find_interface, interfaces, known_devices};
+use qlcrs_net::{Listener, Networks, bind_shared, find_interface};
 use socket2::SockRef;
 
 use crate::packet::{self, Sequence};
 use crate::settings::{Settings, Source, roles};
-
-/// How often to look for networks that came or went.
-const LOOK_AROUND: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Sacn {
@@ -23,8 +20,7 @@ pub struct Sacn {
     sequences: BTreeMap<u16, Sequence>,
     /// Lines can share them, because only one socket gets the packets for an address.
     sources: BTreeMap<Source, (Listener, Listeners)>,
-    interfaces: Vec<Interface>,
-    looked: Option<Instant>,
+    networks: Networks,
 }
 
 struct Line {
@@ -89,15 +85,10 @@ impl Driver for Sacn {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if self.looked.is_some_and(|looked| looked.elapsed() < LOOK_AROUND) {
+        if !self.networks.is_due() {
             return;
         }
-        let is_first = self.looked.replace(Instant::now()).is_none();
-        let now = interfaces();
-        if is_first || self.interfaces != now {
-            replies.send(Reply::Devices(known_devices(&now, &roles())));
-            self.interfaces = now;
-        }
+        self.networks.look_around(&roles(), replies);
         for id in self.lines.keys().copied().collect::<Vec<_>>() {
             self.connect(id, replies);
         }
@@ -109,9 +100,9 @@ impl Sacn {
     /// Connects a line, unless it works with the same settings already.
     fn connect(&mut self, id: LineId, replies: &Replies) {
         let Some(line) = self.lines.get_mut(&id) else { return };
-        let interface = find_interface(&line.patch, &self.interfaces);
+        let interface = find_interface(&line.patch, self.networks.interfaces());
         line.told.uses(id, interface.map(|interface| interface.id()), replies);
-        let state = match Settings::new(line.universe, &line.patch, &self.interfaces) {
+        let state = match Settings::new(line.universe, &line.patch, self.networks.interfaces()) {
             Ok(settings) => {
                 let is_new = line.settings.as_ref() != Some(&settings);
                 if !is_new && line.connection.is_some() {
@@ -152,7 +143,7 @@ impl Sacn {
                 let mut cards = settings
                     .interface
                     .iter()
-                    .chain(&self.interfaces)
+                    .chain(self.networks.interfaces())
                     .filter_map(|interface| interface.card.filter(|card| *card != [0; 6]));
                 Connection::Output { socket, card: cards.next().unwrap_or(packet::NO_CARD) }
             }

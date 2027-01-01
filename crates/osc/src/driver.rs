@@ -2,17 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use qlcrs_core::{Patch, Role, UNIVERSE_SIZE};
 use qlcrs_device::{Driver, Frame, Light, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Interface, Listener, bind_shared, find_interface, interfaces, known_devices};
+use qlcrs_net::{Listener, Networks, bind_shared, find_interface};
 
 use crate::message;
 use crate::settings::{Settings, roles};
 
-/// How often to look for networks that came or went.
-const LOOK_AROUND: Duration = Duration::from_secs(1);
 /// How many controls of a universe are remembered. Nobody has that many, but a broken program could
 /// send new paths without an end.
 const MOST_CONTROLS: usize = 4096;
@@ -25,8 +23,7 @@ pub struct Osc {
     /// By port. Lines can share them, because only one socket gets the packets for a port.
     listeners: BTreeMap<u16, (Listener, Listeners)>,
     memories: Arc<Mutex<BTreeMap<u16, Memory>>>,
-    interfaces: Vec<Interface>,
-    looked: Option<Instant>,
+    networks: Networks,
     /// A line was opened or closed, which can change the settings of others.
     has_new_lines: bool,
 }
@@ -118,13 +115,8 @@ impl Driver for Osc {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if self.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AROUND) {
-            let is_first = self.looked.replace(Instant::now()).is_none();
-            let now = interfaces();
-            if is_first || self.interfaces != now {
-                replies.send(Reply::Devices(known_devices(&now, &roles())));
-                self.interfaces = now;
-            }
+        if self.networks.is_due() {
+            self.networks.look_around(&roles(), replies);
             // Also tries again what failed.
             self.has_new_lines = true;
         }
@@ -144,8 +136,7 @@ impl Osc {
             lines: BTreeMap::new(),
             listeners: BTreeMap::new(),
             memories: Arc::default(),
-            interfaces: Vec::new(),
-            looked: None,
+            networks: Networks::default(),
             has_new_lines: false,
         })
     }
@@ -157,7 +148,7 @@ impl Osc {
             return;
         }
         for (&id, line) in &mut self.lines {
-            let interface = find_interface(&line.patch, &self.interfaces);
+            let interface = find_interface(&line.patch, self.networks.interfaces());
             line.told.uses(id, interface.map(|interface| interface.id()), replies);
         }
         for id in self.lines.keys().copied().collect::<Vec<_>>() {
@@ -179,7 +170,7 @@ impl Osc {
     /// Returns whether something is different from before.
     fn connect(&mut self, id: LineId, replies: &Replies) -> Result<bool, LineState> {
         let line = &self.lines[&id];
-        let interface = |line: &Line| find_interface(&line.patch, &self.interfaces);
+        let interface = |line: &Line| find_interface(&line.patch, self.networks.interfaces());
         let is_same = |other: &Line| {
             other.universe == line.universe
                 && (other.patch.device == line.patch.device
@@ -188,7 +179,8 @@ impl Osc {
         let others = self.lines.iter().filter(|(other, it)| **other != id && is_same(it));
         let patches: Vec<_> =
             [&line.patch].into_iter().chain(others.map(|(_, line)| &line.patch)).collect();
-        let settings = Settings::new(line.universe, line.role, &patches, &self.interfaces);
+        let settings =
+            Settings::new(line.universe, line.role, &patches, self.networks.interfaces());
         let (universe, role) = (line.universe, line.role);
         let is_new = line.settings != settings.as_ref().ok().copied();
         if is_new {

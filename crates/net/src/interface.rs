@@ -1,9 +1,13 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant};
 
 use if_addrs::{IfAddr, get_if_addrs};
 use qlcrs_core::{DeviceOption, KnownDevice, Patch, Role};
-use qlcrs_device::known_device;
+use qlcrs_device::{Replies, ToldDevices, known_device};
+
+/// How often to look for networks that came or went.
+const LOOK_AROUND: Duration = Duration::from_secs(1);
 
 /// An address that this computer has in a network. Projects call it the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +20,7 @@ pub struct Interface {
 }
 
 impl Interface {
-    /// The name of QLC+ for it, and the `id` in [`known_devices`].
+    /// The name of QLC+ for it, and the `id` of its [`KnownDevice`].
     pub fn id(&self) -> String {
         self.address.to_string()
     }
@@ -27,8 +31,35 @@ impl Interface {
     }
 }
 
-/// In the order in which QLC+ numbers them.
-pub fn interfaces() -> Vec<Interface> {
+/// The networks that this computer is in, which can come and go.
+#[derive(Debug, Default)]
+pub struct Networks {
+    interfaces: Vec<Interface>,
+    looked: Option<Instant>,
+    told: ToldDevices,
+}
+
+impl Networks {
+    /// Whether it is time to look around again.
+    pub fn is_due(&self) -> bool {
+        self.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AROUND)
+    }
+
+    /// `roles` is what the adapter can do with each of them, which the engine is told when they
+    /// change.
+    pub fn look_around(&mut self, roles: &BTreeMap<Role, Vec<DeviceOption>>, replies: &Replies) {
+        self.looked = Some(Instant::now());
+        self.interfaces = interfaces();
+        self.told.tell(known_devices(&self.interfaces, roles), replies);
+    }
+
+    /// As [`Self::look_around`] found them, in the order in which QLC+ numbers them.
+    pub fn interfaces(&self) -> &[Interface] {
+        &self.interfaces
+    }
+}
+
+fn interfaces() -> Vec<Interface> {
     let mut interfaces: Vec<_> = get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -61,8 +92,7 @@ pub fn find_interface(patch: &Patch, interfaces: &[Interface]) -> Option<Interfa
     })
 }
 
-/// `roles` is what an adapter can do with each of them.
-pub fn known_devices(
+fn known_devices(
     interfaces: &[Interface],
     roles: &BTreeMap<Role, Vec<DeviceOption>>,
 ) -> Vec<KnownDevice> {
