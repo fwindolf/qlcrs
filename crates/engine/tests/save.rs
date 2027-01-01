@@ -73,7 +73,7 @@ impl Folder {
         engine
     }
 
-    /// What is kept of edits, once there is something new.
+    /// What is kept of edits, once it is not the same any more.
     fn wait_for_edits(&self, before: &[u8]) -> Vec<u8> {
         let limit = Instant::now() + Duration::from_secs(20);
         while Instant::now() < limit {
@@ -441,6 +441,35 @@ fn edits_and_the_running_show_come_back_after_a_crash() {
     assert_eq!(name(&engine), "Both");
 }
 
+/// The lights stand still while the engine opens a show.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_hangs_does_not_hold_up_a_show_with_edits() {
+    let folder = Folder::new("hanging-disk");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Edited");
+    engine.end();
+
+    let path = folder.0.join("old/show.qxw");
+    let import = read_project(SHOW, &Library::default()).unwrap();
+    let mut engine = folder.next_engine();
+    let unsaved = Unsaved::read(&folder.state(), Some(&path));
+    // Whoever opens a pipe to write waits until somebody reads it.
+    let edits = folder.edits().unwrap();
+    fs::remove_file(&edits).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&edits).status().unwrap().success());
+    let reader = thread::spawn(move || {
+        thread::sleep(Duration::from_secs(3));
+        fs::File::open(edits)
+    });
+    let start = Instant::now();
+    engine.open(Some(path), import.show, import.original, unsaved);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    assert_eq!(name(&engine), "Edited");
+    reader.join().unwrap().unwrap();
+}
+
 #[test]
 fn a_crash_loses_at_most_the_last_line() {
     let folder = Folder::new("torn");
@@ -560,10 +589,14 @@ fn edits_that_end_the_engine_do_so_twice_at_most() {
     folder.open(&mut engine, "old/show.qxw");
     rename(&mut engine, "Fatal");
     engine.end();
+    let mut kept = folder.wait_for_edits(b"");
     for _ in 0..2 {
         assert!(folder.open(&mut folder.next_engine(), "old/show.qxw").has_unsaved);
+        // A busy disk gets the attempt a little later.
+        kept = folder.wait_for_edits(&kept);
     }
     let opened = folder.open(&mut folder.next_engine(), "old/show.qxw");
+    folder.wait_for_edits(&kept);
     assert!(!opened.has_unsaved);
     let problem = opened.problem.unwrap();
     let path = problem.split("They are in ").nth(1).unwrap().trim_end_matches('.');

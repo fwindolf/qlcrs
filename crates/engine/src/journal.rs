@@ -101,32 +101,53 @@ fn to_line(line: &impl Serialize) -> io::Result<Vec<u8>> {
 
 /// Something to do on the disk.
 pub enum Step {
-    Start { path: PathBuf, header: Box<Header>, lines: Vec<u8>, is_own: bool },
-    Append { path: PathBuf, lines: Vec<u8> },
+    Start {
+        path: PathBuf,
+        header: Box<Header>,
+        lines: Vec<u8>,
+        is_own: bool,
+    },
+    Append {
+        path: PathBuf,
+        lines: Vec<u8>,
+    },
+    /// Goes on after the `good` part of what an engine before this one kept, and counts the attempt.
+    Try {
+        path: PathBuf,
+        good: u64,
+    },
+    /// Nobody could use what is in there.
+    SetAside(PathBuf),
     Remove(PathBuf),
 }
 
 impl Step {
     fn path(&self) -> &Path {
         match self {
-            Self::Start { path, .. } | Self::Append { path, .. } | Self::Remove(path) => path,
+            Self::Start { path, .. }
+            | Self::Append { path, .. }
+            | Self::Try { path, .. }
+            | Self::SetAside(path)
+            | Self::Remove(path) => path,
         }
     }
 
     /// Adds the step to those that wait for the disk, and leaves out what it replaces.
     pub fn add_to(mut self, steps: &mut VecDeque<Self>) {
-        if !matches!(self, Self::Append { .. }) {
+        if matches!(self, Self::Start { .. } | Self::SetAside(_) | Self::Remove(_)) {
+            let mut is_others = false;
             steps.retain(|step| {
                 let is_replaced = step.path() == self.path();
-                if is_replaced
-                    && let Self::Start { is_own: false, .. } = step
-                    && let Self::Start { is_own, .. } = &mut self
-                {
-                    // The file on the disk is still somebody else's.
-                    *is_own = false;
-                }
+                is_others |= is_replaced
+                    && matches!(step, Self::Start { is_own: false, .. } | Self::SetAside(_));
                 !is_replaced
             });
+            // The file on the disk is still somebody else's.
+            match &mut self {
+                Self::Start { is_own, .. } => *is_own &= !is_others,
+                Self::Remove(path) if is_others => self = Self::SetAside(std::mem::take(path)),
+                _ => {}
+            }
         }
         steps.push_back(self);
     }
@@ -134,14 +155,16 @@ impl Step {
     pub fn run(&self) -> io::Result<()> {
         match self {
             Self::Start { path, header, lines, is_own } => {
-                if !is_own && path.exists() {
-                    fs::rename(path, old(path))?;
+                if !is_own {
+                    set_aside(path)?;
                 }
                 let mut content = to_line(header)?;
                 content.extend_from_slice(lines);
                 qlcrs_api::write_whole(path, &content)
             }
             Self::Append { path, lines } => append(path, lines),
+            Self::Try { path, good } => try_again(path, *good),
+            Self::SetAside(path) => set_aside(path),
             Self::Remove(path) => match fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
@@ -161,9 +184,25 @@ fn append(path: &Path, lines: &[u8]) -> io::Result<()> {
     })
 }
 
+/// Counts the attempt before the edits can end the engine. A crash of the program does not lose what
+/// the system has not brought to the disk yet, so nobody waits for that.
+fn try_again(path: &Path, good: u64) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    file.set_len(good)?;
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(&to_line(&Line::Tried)?)
+}
+
 /// Where edits go that nobody could use.
 fn old(path: &Path) -> PathBuf {
     path.with_extension("old")
+}
+
+fn set_aside(path: &Path) -> io::Result<()> {
+    match fs::rename(path, old(path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Stands for the path of a new show, which has no file until it is saved.
@@ -258,11 +297,19 @@ pub struct Recovered {
     pub kept: Option<Show>,
     /// Why some edits are missing.
     pub problem: Option<String>,
+    /// Comes before the show can end the engine.
+    pub step: Option<Step>,
 }
 
 impl Recovered {
     pub fn unedited(show: Show) -> Self {
-        Self { history: History::new(show), is_edited: false, kept: None, problem: None }
+        Self {
+            history: History::new(show),
+            is_edited: false,
+            kept: None,
+            problem: None,
+            step: None,
+        }
     }
 }
 
@@ -317,34 +364,39 @@ impl Journal {
     /// Goes on with what an engine before this one kept. `count` says how many edits there were
     /// when it kept what was running.
     pub fn recover(&mut self, show: Show, unsaved: Unsaved, count: Option<u64>) -> Recovered {
-        let at_start = |history: History, problem: Option<String>| Recovered {
-            kept: (count == Some(0)).then(|| history.show().clone()),
-            history,
-            is_edited: false,
-            problem,
+        let at_start = |show: Show| Recovered {
+            kept: (count == Some(0)).then(|| show.clone()),
+            ..Recovered::unedited(show)
         };
-        let Some(kept) = unsaved.0 else { return at_start(History::new(show), None) };
+        let Some(kept) = unsaved.0 else { return at_start(show) };
+        let aside = || (old(&self.path), Some(Step::SetAside(self.path.clone())));
         let name = self.project.file_name().unwrap_or_default().display();
-        let problem = match &kept.header {
+        let (problem, step) = match &kept.header {
             None => {
-                let path = self.set_aside();
-                format!("Edits that were not saved cannot be read. They are in {path}.")
+                let (path, step) = aside();
+                let path = path.display();
+                (format!("Edits that were not saved cannot be read. They are in {path}."), step)
             }
-            Some(header) if header.file != self.file.hash && !self.is_new() => format!(
-                "Edits that were not saved are left out, because {name} has changed since. To get \
-                 them back, open its earlier version before you edit this one."
+            Some(header) if header.file != self.file.hash && !self.is_new() => (
+                format!(
+                    "Edits that were not saved are left out, because {name} has changed since. To \
+                     get them back, open its earlier version before you edit this one."
+                ),
+                None,
             ),
             Some(_) if kept.tries >= MAX_TRIES => {
-                let path = self.set_aside();
-                format!(
+                let (path, step) = aside();
+                let path = path.display();
+                let problem = format!(
                     "Edits that were not saved are left out, because QLCrs ended twice with them. \
                      They are in {path}."
-                )
+                );
+                (problem, step)
             }
-            Some(_) => String::new(),
+            Some(_) => (String::new(), None),
         };
         let Some(header) = kept.header.filter(|_| problem.is_empty()) else {
-            return at_start(History::new(show), Some(problem));
+            return Recovered { problem: Some(problem), step, ..at_start(show) };
         };
 
         self.count = header.first;
@@ -367,12 +419,8 @@ impl Journal {
         self.written = kept.good as usize;
         self.needs_show = is_damaged;
         self.is_started = !is_damaged;
-        if self.is_started {
-            self.unproven = Some(Duration::ZERO);
-            if let Err(error) = self.try_again(kept.good) {
-                eprintln!("cannot write to {}: {error}", self.path.display());
-            }
-        }
+        self.unproven = self.is_started.then_some(Duration::ZERO);
+        let attempt = || Step::Try { path: self.path.clone(), good: kept.good };
         Recovered {
             // They may all be undone.
             is_edited: is_whole || !history.done().is_empty(),
@@ -381,23 +429,7 @@ impl Journal {
             problem: is_damaged.then(|| {
                 "Only some edits that were not saved are back. The rest cannot be read.".into()
             }),
-        }
-    }
-
-    /// Counts the attempt before the edits can end the engine. A crash of the program does not
-    /// lose what the system has not brought to the disk yet, so nobody waits for that.
-    fn try_again(&self, good: u64) -> io::Result<()> {
-        let mut file = OpenOptions::new().write(true).open(&self.path)?;
-        file.set_len(good)?;
-        file.seek(SeekFrom::End(0))?;
-        file.write_all(&to_line(&Line::Tried)?)
-    }
-
-    fn set_aside(&self) -> String {
-        let to = old(&self.path);
-        match fs::rename(&self.path, &to) {
-            Ok(()) => to.display().to_string(),
-            Err(_) => self.path.display().to_string(),
+            step: self.is_started.then(attempt),
         }
     }
 
