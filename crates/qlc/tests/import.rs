@@ -190,6 +190,36 @@ fn names_fixtures_that_do_not_fit() {
 }
 
 #[test]
+fn what_has_the_number_for_none_is_left_out() {
+    let of = |id: u32| {
+        format!(
+            r#"<Workspace><Engine>
+            <Fixture><Manufacturer>Generic</Manufacturer><Model>Generic</Model><Mode>Generic</Mode>
+            <ID>{id}</ID><Name>Dimmers</Name><Universe>0</Universe><Address>0</Address>
+            <Channels>4</Channels></Fixture>
+            <FixtureGroup ID="{id}"><Name>Row</Name></FixtureGroup>
+            <Palette ID="{id}" Type="Dimmer" Name="Half" Value="127"/>
+            <Function ID="{id}" Type="Scene" Name="Warm"/>
+            <Function ID="1" Type="Collection" Name="All"><Step Number="0">{id}</Step></Function>
+            </Engine></Workspace>"#
+        )
+    };
+    let import = read_project(&of(7), &library()).unwrap();
+    let show = &import.show;
+    let counts = (show.fixtures.len(), show.groups.len(), show.palettes.len());
+    assert_eq!((counts, show.functions.len()), ((1, 1, 1), 2));
+    assert_eq!(import.skipped, []);
+
+    let import = read_project(&of(u32::MAX), &library()).unwrap();
+    let names = ["Dimmers", "Row", "Half", "Warm"];
+    assert_eq!(import.skipped, names.map(|name| Skipped::NoNumber { name: name.into() }));
+    let show = import.show;
+    assert_eq!((show.next_fixture_id(), show.next_function_id()), (FixtureId(1), FunctionId(2)));
+    assert_eq!((show.next_group_id(), show.palettes.len()), (GroupId(0), 0));
+    assert!(show.functions[&FunctionId(1)].children().is_empty());
+}
+
+#[test]
 fn reports_everything_it_leaves_out() {
     let import = read_project(SHOW, &library()).unwrap();
     let unsupported = |what: &str, count| Skipped::Unsupported { what: what.into(), count };
@@ -308,14 +338,19 @@ fn rejects_files_of_another_kind() {
 
 #[test]
 fn pages_without_a_name_have_the_one_of_their_version() {
-    for (version, expected) in [("4.14.3", ["Page: 1", "Page: 2"]), ("5.4.0", ["Page 1", "Page 2"])]
+    let of_5 = ["Page 1", "Page 2"];
+    for (version, expected) in
+        [("4.14.3", ["Page: 1", "Page: 2"]), ("5.4.0", of_5), ("5", of_5), ("6.0.0", of_5)]
     {
         let file = format!(
             r#"<Workspace><Creator><Version>{version}</Version></Creator><VirtualConsole>
             <Frame ID="1"><Multipage PagesNum="2" CurrentPage="0"/></Frame>
             </VirtualConsole></Workspace>"#
         );
-        let show = read_project(&file, &library()).unwrap().show;
+        let import = read_project(&file, &library()).unwrap();
+        // It is saved as what it was read as.
+        assert_eq!(import.original.is_qlc5(), expected == of_5, "{version}");
+        let show = import.show;
         let pages = show.console[&WidgetId(1)].frame().unwrap().pages.as_ref().unwrap();
         let names: Vec<_> = pages.pages.iter().map(|page| page.name.as_str()).collect();
         assert_eq!(names, expected, "{version}");

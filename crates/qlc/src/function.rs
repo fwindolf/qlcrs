@@ -13,6 +13,7 @@ use qlcrs_core::{
 use roxmltree::Node;
 
 use crate::fixture::{finite, rgb};
+use crate::project::NONE;
 use crate::write::{Part, Parts};
 use crate::xml::{child, child_text, elements, number, numbers, text};
 use crate::{Library, Skipped};
@@ -27,6 +28,8 @@ pub(crate) struct Functions {
     /// Sequences that came before their scene in the file.
     before_scene: Vec<FunctionId>,
     left_out: BTreeMap<FunctionId, Skipped>,
+    /// See [`Skipped::NoNumber`]. Nothing can refer to them.
+    without_number: Vec<Skipped>,
     /// Functions of a type that is not supported yet.
     unsupported: BTreeMap<FunctionId, String>,
     /// Functions with values for channels that do not exist, and how many.
@@ -39,6 +42,11 @@ pub(crate) struct Functions {
 impl Functions {
     pub fn read_palette(&mut self, show: &mut Show, node: Node, skip: &mut impl FnMut(String)) {
         let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };
+        if id == NONE {
+            let name = node.attribute("Name").unwrap_or_default().to_owned();
+            self.without_number.push(Skipped::NoNumber { name });
+            return;
+        }
         let id = PaletteId(id);
         let field = |name| node.attribute(name).unwrap_or_default();
         match read_look(field("Type"), field("Value")) {
@@ -59,6 +67,11 @@ impl Functions {
         skip: &mut impl FnMut(String),
     ) {
         let id = FunctionId(node.attribute("ID").map_or(0, number));
+        if id.0 == NONE {
+            let name = node.attribute("Name").unwrap_or_default().to_owned();
+            self.without_number.push(Skipped::NoNumber { name });
+            return;
+        }
         if self.read.contains_key(&id)
             || self.left_out.contains_key(&id)
             || self.unsupported.contains_key(&id)
@@ -229,7 +242,8 @@ impl Functions {
             let name = self.read.get(&id)?.name.clone();
             Some(Skipped::Values { id, name, count })
         });
-        let skipped = self.left_out.into_values().chain(lost).collect();
+        let skipped = self.without_number.into_iter().chain(self.left_out.into_values());
+        let skipped = skipped.chain(lost).collect();
         let read = &self.read;
         self.parts.retain(|_, part| match part {
             Part::Function(id) => read.contains_key(id),

@@ -23,6 +23,7 @@ use qlcrs_core::{
     UNIVERSE_SIZE, Universe,
 };
 
+use crate::project::{self, NONE};
 use crate::xml::number;
 use crate::{Companion, Error, Library, read_project_with};
 
@@ -409,7 +410,7 @@ struct Used {
 
 impl Used {
     fn collect(&mut self, element: &Element) {
-        let parse = |text: &str| text.trim().parse::<u32>().ok().filter(|id| *id != u32::MAX);
+        let parse = |text: &str| text.trim().parse::<u32>().ok().filter(|id| *id != NONE);
         let attribute = |name| element.attribute(name).and_then(parse);
         let own = || attribute("ID").into_iter().chain(parse(&element.text));
         match element.name.as_str() {
@@ -455,7 +456,7 @@ impl Ids {
         // `known` is what the show had, and `ids` what it has.
         let renumber = |taken: &BTreeSet<u32>, known: &BTreeSet<u32>, ids: &BTreeSet<u32>| {
             let last = ids.last().max(taken.last()).copied().unwrap_or(0);
-            let free = (last.saturating_add(1)..u32::MAX).chain(0..last);
+            let free = (last.saturating_add(1)..NONE).chain(0..last);
             let mut free = free.filter(|id| !taken.contains(id) && !ids.contains(id));
             let clashing = ids.difference(known).filter(|id| taken.contains(id));
             clashing.filter_map(|id| Some((*id, free.next()?))).collect()
@@ -498,7 +499,7 @@ impl Ids {
 
 fn is_qlc5(file: &Element) -> bool {
     let version = file.child("Creator").and_then(|creator| creator.child("Version"));
-    version.is_some_and(|version| version.text.trim().starts_with("5."))
+    version.is_some_and(|version| project::is_qlc5(&version.text))
 }
 
 /// Writes the parts of one show the way QLC+ 4.14 does.

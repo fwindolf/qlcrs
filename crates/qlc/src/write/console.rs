@@ -14,8 +14,7 @@ use super::merge::merge;
 use super::{Writer, relocate};
 use crate::console::is_known_matrix_control;
 use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS, VOLUME_BAR};
-
-const NONE: u32 = u32::MAX;
+use crate::project::NONE;
 
 /// What a frame of the original file contains, in its order.
 enum Inside {

@@ -50,6 +50,8 @@ pub enum Skipped {
     UnknownProfile { profile: String },
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
+    /// A fixture, group, palette or function has the number that QLC+ uses for none.
+    NoNumber { name: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
     Overlapping { fixture: String },
     /// The fixture does not fit at its address, which is counted from 1. QLC+ moves it, too, unless
@@ -100,6 +102,9 @@ impl fmt::Display for Skipped {
             Self::UnknownScript { name, script, .. } => {
                 write!(f, "{name}: left out, because script {script} was not found")
             }
+            Self::NoNumber { name } => {
+                write!(f, "{name}: left out, because the number {NONE} stands for nothing")
+            }
             Self::Overlapping { fixture } => {
                 write!(f, "{fixture}: left out, because its addresses are taken")
             }
@@ -135,6 +140,15 @@ impl fmt::Display for Skipped {
             }
         }
     }
+}
+
+/// QLC+ writes it where something refers to nothing.
+pub(crate) const NONE: u32 = u32::MAX;
+
+/// Whether this version of QLC+ has the console with pages and what came with it.
+pub(crate) fn is_qlc5(version: &str) -> bool {
+    let major = version.trim().split('.').next().and_then(|major| major.parse().ok());
+    major.is_some_and(|major: u32| major >= 5)
 }
 
 /// Reads a `.qxw` file that has no companion.
@@ -186,8 +200,7 @@ pub fn read_project_with(
                 import.parts.extend(parts);
                 drop_unknown_functions(&mut import);
                 let startup = part.attribute("Autostart").and_then(|id| id.parse().ok());
-                // QLC+ writes the highest number for none.
-                if let Some(id) = startup.filter(|id| *id != u32::MAX).map(FunctionId) {
+                if let Some(id) = startup.filter(|id| *id != NONE).map(FunctionId) {
                     match import.show.functions.contains_key(&id) {
                         true => import.show.startup = Some(id),
                         false => import.skipped.push(Skipped::Startup { id }),
@@ -378,6 +391,11 @@ impl Import {
     /// Drops heads of fixtures that do not exist, because they have no effect.
     fn read_group(&mut self, node: Node) {
         let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };
+        if id == NONE {
+            let name = child_text(node, "Name").unwrap_or_default().to_owned();
+            self.skipped.push(Skipped::NoNumber { name });
+            return;
+        }
         let mut group = FixtureGroup::default();
         let mut heads = BTreeMap::new();
         for child in elements(node) {
@@ -409,7 +427,7 @@ impl Import {
     /// Leaves out channels that do not exist, as QLC+ does.
     fn read_channels_group(&mut self, node: Node, skip: &mut impl FnMut(String)) {
         let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
-        let Some(id) = id.filter(|id| *id != u32::MAX).map(ChannelsGroupId) else {
+        let Some(id) = id.filter(|id| *id != NONE).map(ChannelsGroupId) else {
             return skip("ChannelsGroup without a number".into());
         };
         let field = |name| node.attribute(name).map(number);
@@ -449,7 +467,7 @@ impl Import {
     fn read_cue_stacks(&mut self, engine: Node, skip: &mut impl FnMut(String)) {
         for node in elements(engine) {
             let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
-            let Some(id) = id.filter(|id| *id != u32::MAX).map(CueStackId) else {
+            let Some(id) = id.filter(|id| *id != NONE).map(CueStackId) else {
                 skip("CueStack without a number".into());
                 continue;
             };
@@ -485,6 +503,10 @@ impl Import {
         let field = |name| child_text(node, name).unwrap_or_default();
         let id = FixtureId(number(field("ID")));
         let name = field("Name").to_owned();
+        if id.0 == NONE {
+            self.skipped.push(Skipped::NoNumber { name });
+            return;
+        }
         let count = number(field("Channels")).max(1) as usize;
         let mut address = number(field("Address"));
         if address as usize + count > UNIVERSE_SIZE {

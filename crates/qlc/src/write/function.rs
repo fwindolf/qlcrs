@@ -2,20 +2,19 @@ use std::collections::BTreeMap;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use qlcrs_core::{
-    Axis, Blend, Drives, Efx, EfxFixture, Fan, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
-    PictureMotion, RunOrder, Scene, ScriptLanguage, Shape, Speed, SpeedSource, Spread, Tempo,
-    TextMotion, Timeline, Timing, Values, VideoPlace, VideoView,
+    Axis, Blend, Drives, Efx, EfxFixture, Fan, FanAxis, FanShape, FixtureGroup, FixtureId,
+    Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId,
+    PatternRef, PictureMotion, RunOrder, Scene, ScriptLanguage, Shape, Speed, SpeedSource, Spread,
+    Tempo, TextMotion, Timeline, Timing, Values, VideoPlace, VideoView,
 };
 
 use super::Writer;
 use super::element::Element;
 use crate::function::{FAN_ORDERS, PRESETS};
+use crate::project::NONE;
 
 /// What QLC+ writes as a number in the lines of a script.
 const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-
-const NONE: u32 = u32::MAX;
 
 /// The beats of a bar, if the timeline shows bars, and the tempo, as far as QLC+ can save them.
 pub(crate) fn saved_tempo(timeline: &Timeline) -> (Option<u8>, u16) {
@@ -375,8 +374,19 @@ impl Writer<'_> {
         if let Some(Fan { shape, axis, order, amount, to }) = fan {
             let order = FAN_ORDERS.iter().find(|(known, _)| known == order);
             let order = order.map_or("Ascending", |(_, name)| name);
-            palette.set("Fan", format!("{shape:?}"));
-            palette.set("Layout", format!("{axis:?}{order}"));
+            let shape = match shape {
+                FanShape::Linear => "Linear",
+                FanShape::Sine => "Sine",
+                FanShape::Square => "Square",
+                FanShape::Saw => "Saw",
+            };
+            let axis = match axis {
+                FanAxis::X => "X",
+                FanAxis::Y => "Y",
+                FanAxis::Z => "Z",
+            };
+            palette.set("Fan", shape);
+            palette.set("Layout", format!("{axis}{order}"));
             palette.set("Amount", amount);
             match look {
                 Look::Colour { .. } => palette.set("FanValue", format!("#{to:06x}")),

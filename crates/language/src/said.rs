@@ -190,6 +190,7 @@ pub const SAID: &[&str] = &[
     "MIDI template {name} not found",
     "input profile {name} not found",
     "{name}: left out, because script {script} was not found",
+    "{name}: left out, because the number {number} stands for nothing",
     "{fixture}: left out, because its addresses are taken",
     "{fixture}: starts at address 1, because it does not fit at {address}",
     "function {id} does not start with the show, because it is missing",

@@ -2052,6 +2052,7 @@
 "{name}, tap" = "{name}, Tap"
 "{name}: 1 value for a channel that does not exist" = "{name}: 1 Wert für einen Kanal, den es nicht gibt"
 "{name}: left out, because script {script} was not found" = "{name}: fehlt, weil Skript {script} nicht gefunden wurde"
+"{name}: left out, because the number {number} stands for nothing" = "{name}: fehlt, weil die Nummer {number} für nichts steht"
 "{name}: left out, because {what} is not supported yet" = "{name}: fehlt, weil {what} noch nicht unterstützt wird"
 "{name}: modifier" = "{name}: Modifizierer"
 "{name}: the show keeps its own definition, the library has another" = "{name}: Die Show behält ihre eigene Definition, die Bibliothek hat eine andere"

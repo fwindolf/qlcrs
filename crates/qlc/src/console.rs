@@ -13,7 +13,7 @@ use qlcrs_core::{
 use roxmltree::Node;
 
 use crate::library::Library;
-use crate::project::{Import, Skipped};
+use crate::project::{Import, NONE, Skipped, is_qlc5};
 use crate::write::Part;
 use crate::xml::{child, child_text, elements, number, text};
 
@@ -27,8 +27,7 @@ pub(crate) fn read_console(
     let ids = node.descendants().filter(is_widget).filter_map(id_of).collect();
     let root = node.document().root_element();
     let version = child(root, "Creator").and_then(|node| child_text(node, "Version"));
-    let major = version.and_then(|version| version.trim().split('.').next()?.parse().ok());
-    let is_qlc5 = major.is_some_and(|major: u32| major >= 5);
+    let is_qlc5 = version.is_some_and(is_qlc5);
     let mut reader = Reader { ids, next: 0, import, library, skip, is_qlc5 };
     for node in elements(node) {
         match node.tag_name().name() {
@@ -78,7 +77,7 @@ fn is_widget(node: &Node) -> bool {
 
 fn id_of(node: Node) -> Option<u32> {
     // The highest number stands for none in QLC+.
-    node.attribute("ID")?.trim().parse().ok().filter(|&id| id != u32::MAX)
+    node.attribute("ID")?.trim().parse().ok().filter(|&id| id != NONE)
 }
 
 fn is_true(node: Node, name: &str) -> bool {
@@ -136,7 +135,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
     }
 
     fn function(&mut self, widget: Node, id: &str) -> Option<FunctionId> {
-        let id = id.trim().parse().ok().filter(|&id| id != u32::MAX)?;
+        let id = id.trim().parse().ok().filter(|&id| id != NONE)?;
         let id = FunctionId(id);
         if !self.import.show.functions.contains_key(&id) {
             let widget = name_of(widget);
