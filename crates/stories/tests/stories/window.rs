@@ -39,6 +39,11 @@ pub fn tests() -> Vec<Test> {
         stop_all_fading,
         blackout,
         grand_master,
+        grand_master_limit but "what it does to the light is only tested with the engine",
+        grand_master_all_channels but "what it does to the light is only tested with the engine",
+        grand_master_by_controller but "that it follows is only tested with the engine",
+        grand_master_hidden,
+        grand_master_inverted,
         switch_areas but "shows are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
@@ -352,17 +357,93 @@ fn blackout() {
     });
 }
 
+/// Opens the settings of the grand master, changes them and takes them.
+fn set_master(screen: &Screen, change: impl Fn(&mut TestAppContext), cx: &mut TestAppContext) {
+    screen.click("settings", cx);
+    turn_to(screen, "settings-tabs", 1, cx);
+    change(cx);
+    screen.click("take", cx);
+}
+
+/// Pulls its handle from one height to another.
+fn pull_master(screen: &Screen, from: f32, to: f32, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("grand-master").bounds();
+        let at = |part| point(track.center().x, track.bottom() - track.size.height * part);
+        window.drag(at(from), at(to), cx);
+    })
+    .unwrap();
+}
+
 fn grand_master() {
     in_window("story-master", |screen, cx| {
-        cx.update_window(screen.window, |_, window, cx| {
-            window.render_frame(cx);
-            let track = window.find("grand-master").bounds();
-            let at = |part| point(track.left() + track.size.width * part, track.center().y);
-            window.drag(at(1.0), at(0.5), cx);
-        })
-        .unwrap();
-        // The middle, give or take the width of the thumb.
-        screen.wait(cx, |session| (120..=136).contains(&session.now().live.grand_master));
+        screen.click("Virtual Console", cx);
+        pull_master(screen, 0.99, 0.5, cx);
+        // The middle, give or take the height of the handle.
+        screen.wait(cx, |session| (110..=145).contains(&session.now().live.grand_master));
+        // The other pages say that it dims.
+        screen.click("Functions", cx);
+        screen.click("dimmed", cx);
+        assert!(is_there(screen, "grand-master", cx));
+    });
+}
+
+fn grand_master_limit() {
+    in_window("story-master-limit", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        set_master(screen, |cx| screen.click("Limit", cx), cx);
+        screen.wait(cx, |session| session.now().show.grand_master.limits);
+    });
+}
+
+fn grand_master_all_channels() {
+    in_window("story-master-all", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        set_master(screen, |cx| screen.click("All channels", cx), cx);
+        screen.wait(cx, |session| session.now().show.grand_master.all_channels);
+    });
+}
+
+fn grand_master_by_controller() {
+    in_window("story-master-input", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        let connect = |cx: &mut TestAppContext| {
+            screen.click("master-input-detect", cx);
+            console::editing::properties::use_control(screen, 7, cx);
+        };
+        set_master(screen, connect, cx);
+        screen.wait(cx, |session| session.now().show.grand_master.control == Some((1, 7)));
+    });
+}
+
+fn grand_master_hidden() {
+    in_window("story-master-hidden", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        pull_master(screen, 0.99, 0.5, cx);
+        screen.wait(cx, |session| session.now().live.grand_master < 200);
+        let value = screen.session.read_with(cx, |session, _| session.now().live.grand_master);
+        set_master(screen, |cx| screen.click("master-shown", cx), cx);
+        screen.wait(cx, |session| session.now().show.grand_master.hidden);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(session.now().live.grand_master, value);
+        });
+        // It goes once it does nothing, or nobody could end that.
+        assert!(is_there(screen, "grand-master", cx));
+        act(screen, LiveAction::GrandMaster(255), cx);
+        screen.wait(cx, |session| session.now().live.grand_master == 255);
+        assert!(!is_there(screen, "grand-master", cx));
+    });
+}
+
+fn grand_master_inverted() {
+    in_window("story-master-inverted", |screen, cx| {
+        screen.click("Virtual Console", cx);
+        set_master(screen, |cx| screen.click("Inverted", cx), cx);
+        screen.wait(cx, |session| session.now().show.grand_master.inverted);
+        // It was at 100%, which is at the bottom now.
+        pull_master(screen, 0.01, 0.75, cx);
+        screen.wait(cx, |session| (40..=90).contains(&session.now().live.grand_master));
     });
 }
 

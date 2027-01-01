@@ -144,8 +144,7 @@ impl Console {
     }
 
     fn set_picture(&mut self, ids: &[WidgetId], path: &Path, cx: &mut Context<Self>) {
-        let project = self.session.read(cx).now().project.clone();
-        let picture = for_project(path, project.as_deref().and_then(Path::parent));
+        let picture = for_project(path, self.session.read(cx).now().folder.as_deref());
         let set = |widget: &mut Widget| {
             widget.style.picture = Some(picture.clone());
             // As in QLC+, only one of them is set.

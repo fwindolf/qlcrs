@@ -12,6 +12,7 @@ use super::Console;
 use super::edits::{self, Copied, GRID, New, Place};
 use super::widgets::{has_no_pages, is_page, size_of};
 use crate::shared::parts::count;
+use crate::shared::scaled::unit;
 use crate::theme::colours;
 
 /// How large the corner is that changes the size, as in QLC+.
@@ -182,8 +183,8 @@ impl Console {
     }
 
     /// From the window to the console.
-    fn on_board(&self, at: Point<Pixels>) -> (i32, i32) {
-        let at = at - self.scroll.bounds().origin - self.scroll.offset();
+    fn on_board(&self, at: Point<Pixels>, cx: &App) -> (i32, i32) {
+        let at = (at - self.scroll.bounds().origin - self.scroll.offset()) / Self::zoom(cx);
         (f32::from(at.x).floor() as i32, f32::from(at.y).floor() as i32)
     }
 
@@ -193,7 +194,7 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spot = self.spot(self.on_board(event.position), cx);
+        let spot = self.spot(self.on_board(event.position, cx), cx);
         self.editing.clicks.insert(spot.frame, spot.at);
         self.editing.awaited.clear();
         self.editing.areas.clear();
@@ -249,6 +250,7 @@ impl Console {
             return;
         }
         let what = drag.what;
+        let by = by / Self::zoom(cx);
         let by = (f32::from(by.x) as i32, f32::from(by.y) as i32);
         let grid = if event.modifiers.alt { 1 } else { GRID };
         let show = &self.session.read(cx).now().show;
@@ -274,7 +276,7 @@ impl Console {
             Dragged::Widgets { .. } => "Move",
             Dragged::Corner(_) => "Resize",
             Dragged::Selection => {
-                let band = self.band(&drag);
+                let band = self.band(&drag, cx);
                 let page = self.page;
                 // Without pages, both are the same.
                 let top = self.layers.inside(None).iter().filter(|_| page.is_some());
@@ -308,8 +310,8 @@ impl Console {
     }
 
     /// The frame that the mouse draws, on the console.
-    fn band(&self, drag: &Drag) -> Area {
-        let (from, to) = (self.on_board(drag.from), self.on_board(drag.to));
+    fn band(&self, drag: &Drag, cx: &App) -> Area {
+        let (from, to) = (self.on_board(drag.from, cx), self.on_board(drag.to, cx));
         Area {
             x: from.0.min(to.0),
             y: from.1.min(to.1),
@@ -509,10 +511,10 @@ impl Console {
         let around = |area: Area| {
             div()
                 .absolute()
-                .left(px(area.x as f32))
-                .top(px(area.y as f32))
-                .w(px(area.width as f32))
-                .h(px(area.height as f32))
+                .left(unit(area.x as f32))
+                .top(unit(area.y as f32))
+                .w(unit(area.width as f32))
+                .h(unit(area.height as f32))
         };
         let show = &self.session.read(cx).now().show;
         let selected = self.editing.selected.iter().filter_map(|&id| {
@@ -531,7 +533,7 @@ impl Console {
                         .absolute()
                         .right_0()
                         .bottom_0()
-                        .size(px(CORNER as f32))
+                        .size(unit(CORNER as f32))
                         .bg(colours.edit_ink)
                         .border_1()
                         .border_color(colours.raised)
@@ -542,7 +544,7 @@ impl Console {
         });
         let is_band = |drag: &&Drag| drag.moves && matches!(drag.what, Dragged::Selection);
         let band = self.editing.drag.as_ref().filter(is_band).map(|drag| {
-            let line = around(self.band(drag)).border_1().border_color(colours.edit_ink);
+            let line = around(self.band(drag, cx)).border_1().border_color(colours.edit_ink);
             line.bg(colours.edit_ink.opacity(0.15)).into_any_element()
         });
         selected.chain(band).collect()

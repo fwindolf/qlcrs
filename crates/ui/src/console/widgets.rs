@@ -20,6 +20,7 @@ use super::Console;
 use crate::icons::QlcIcon;
 use crate::shared::font::QtFont;
 use crate::shared::parts::{number, play_sign};
+use crate::shared::scaled::unit;
 use crate::theme::{Colours, colours, sizes};
 
 /// QLC+ numbers the page of a widget also in a frame without pages, when the one around that has some.
@@ -32,17 +33,17 @@ pub fn has_no_pages(show: &Show, frame: WidgetId) -> bool {
 /// What QLC+ makes of a collapsed frame.
 const COLLAPSED: (u32, u32) = (200, 40);
 /// The positions in projects of QLC+ leave exactly this much for the header of a frame.
-const HEADER: Pixels = px(40.0);
-const HEADER_BUTTON: Pixels = px(32.0);
+const HEADER: Rems = rems(2.5);
+const HEADER_BUTTON: Rems = rems(2.0);
 /// The handle of a slider and the longest arc of a knob.
-const HANDLE: Pixels = px(16.0);
+const HANDLE: Rems = rems(1.0);
 const KNOB_TURN: f32 = 270.0;
 const LINE_HEIGHT: f32 = 1.2;
 /// The size of text in widgets without a font, in pixels.
 const SMALL_TEXT: f32 = 12.0;
-/// The border of a button.
-const BORDER: Pixels = px(3.0);
-const ICON: Pixels = px(26.0);
+/// The border of a button and its picture, in pixels.
+const BORDER: f32 = 3.0;
+const ICON: f32 = 26.0;
 
 /// The size on the screen, which is not the one in the project while a frame is collapsed.
 pub fn size_of(widget: &Widget) -> (u32, u32) {
@@ -121,13 +122,18 @@ pub fn readable_on(background: Rgba) -> Rgba {
     if contrast(black, background) > contrast(white, background) { black } else { white }
 }
 
+/// A colour that was chosen for another background, unless it cannot be read on this one.
+fn legible(chosen: Option<Rgba>, background: Rgba) -> Option<Rgba> {
+    chosen.filter(|chosen| contrast(*chosen, background) >= READABLE)
+}
+
 fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
     // Close lines, because the names have to fit where they fit in QLC+.
     let element = element.line_height(relative(LINE_HEIGHT));
     let Some(font) = font.and_then(QtFont::read) else { return element.text_xs() };
     element
         .font_family(font.family)
-        .text_size(px(font.size))
+        .text_size(unit(font.size))
         .font_weight(FontWeight(font.weight))
         .when(font.italic, |text| text.italic())
         .when(font.underline, |text| text.underline())
@@ -137,10 +143,10 @@ fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
 fn place(area: Area, (width, height): (u32, u32)) -> Div {
     div()
         .absolute()
-        .left(px(area.x as f32))
-        .top(px(area.y as f32))
-        .w(px(width as f32))
-        .h(px(height as f32))
+        .left(unit(area.x as f32))
+        .top(unit(area.y as f32))
+        .w(unit(width as f32))
+        .h(unit(height as f32))
 }
 
 fn cover() -> Div {
@@ -191,7 +197,7 @@ impl Console {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(caption_within(widget, &own, px(0.0)))
+                    .child(caption_within(widget, &own, 0.0))
                     .into_any_element()
             }
             WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
@@ -226,10 +232,9 @@ impl Console {
         with_font(element, own.font.as_deref())
     }
 
-    /// Paths in a project are full, or relative to its folder.
+    /// Paths in a project are full, or relative to the folder that it was opened from.
     fn path_of(&self, picture: &str, cx: &App) -> PathBuf {
-        let project = self.session.read(cx).now().project.as_ref();
-        match project.and_then(|project| project.parent()) {
+        match &self.session.read(cx).now().folder {
             Some(folder) => folder.join(picture),
             None => picture.into(),
         }
@@ -325,7 +330,10 @@ impl Console {
     ) -> impl IntoElement + use<> {
         let colours = colours(cx);
         let key = |part: &'static str| (part, id.0 as usize);
-        let foreground = widget.style.foreground.map_or(colours.ink, rgb);
+        let behind = if frame.solo.is_some() { colours.danger_soft } else { colours.raised };
+        // The user chose the colour for the frame, and the label has another background.
+        let chosen = widget.style.foreground.map(rgb);
+        let foreground = legible(chosen, behind).unwrap_or(colours.ink);
         let runs_inside = frame.collapsed && self.runs_inside(id, &|_| true, cx);
         let is_paged = frame.pages.is_some() && !frame.collapsed;
         let label = h_flex()
@@ -336,7 +344,7 @@ impl Console {
             .gap_1()
             .justify_center()
             .rounded(sizes().radius_sm)
-            .bg(if frame.solo.is_some() { colours.danger_soft } else { colours.raised })
+            .bg(behind)
             .text_color(foreground)
             .font_weight(FontWeight::BOLD)
             .when(runs_inside, |label| label.child(play_sign(colours)))
@@ -367,7 +375,7 @@ impl Console {
             .w_full()
             .h(HEADER)
             .p_1()
-            .gap(px(2.0))
+            .gap(unit(2.0))
             .child(collapse)
             .child(label)
             .children(enable)
@@ -404,7 +412,7 @@ impl Console {
         let list = Button::new(key("pages"))
             .outline()
             .h(HEADER_BUTTON)
-            .w(px(84.0))
+            .w(unit(84.0))
             .px_1()
             .child(
                 h_flex()
@@ -428,7 +436,7 @@ impl Console {
                 })
             });
         h_flex()
-            .gap(px(2.0))
+            .gap(unit(2.0))
             .flex_shrink_0()
             .child(step("page-back", IconName::ChevronLeft, "Previous page", back))
             .child(list)
@@ -468,12 +476,12 @@ impl Console {
         let picture = match (&button.action, &button.icon) {
             (ButtonAction::Blackout, _) => Some(QlcIcon::Blackout.image().into_any_element()),
             (ButtonAction::StopAll { .. }, _) => Some(QlcIcon::StopAll.image().into_any_element()),
-            (_, Some(icon)) => {
-                Some(img(self.path_of(icon, cx)).size(ICON).flex_shrink_0().into_any_element())
-            }
+            (_, Some(icon)) => Some(
+                img(self.path_of(icon, cx)).size(unit(ICON)).flex_shrink_0().into_any_element(),
+            ),
             _ => None,
         };
-        let beside = BORDER * 2.0 + if picture.is_some() { ICON } else { px(0.0) };
+        let beside = BORDER * 2.0 + if picture.is_some() { ICON } else { 0.0 };
         let is_flash = matches!(button.action, ButtonAction::Flash { .. });
         let name = widget.function().and_then(|id| self.name_of(id, cx));
         // The button may be too small for its own name.
@@ -492,9 +500,9 @@ impl Console {
             .items_center()
             .justify_center()
             .children(picture)
-            .child(caption_within(widget, &own, beside).px(BORDER))
+            .child(caption_within(widget, &own, beside).px(unit(BORDER)))
             .when(is_flash, |element| {
-                let sign = QlcIcon::Flash.image().absolute().top(px(2.0)).right(px(2.0));
+                let sign = QlcIcon::Flash.image().absolute().top(unit(2.0)).right(unit(2.0));
                 element.child(sign.size_4())
             })
             .child(border_of(button, state, colours(cx)))
@@ -535,7 +543,7 @@ impl Console {
             false => self.fader(id, part, slider, &own, cx).into_any_element(),
         };
         let key = |name: &'static str| (name, id.0 as usize);
-        let small = |name| div().id(key(name)).test_support().flex_shrink_0().size(px(24.0));
+        let small = |name| div().id(key(name)).test_support().flex_shrink_0().size(unit(24.0));
         let extra = match &slider.drives {
             SliderDrives::Level(level) => {
                 let picked = (level.colour != ClickAndGo::Nothing).then_some(colour).flatten();
@@ -621,7 +629,7 @@ impl Console {
                         }
                     }))
                     .on_scroll(cx.listener(move |this, event, _, cx| {
-                        if this.takes_wheel(id, cx) {
+                        if this.takes_wheel(id, event, cx) {
                             cx.stop_propagation();
                             this.wheel(id, value, event, cx);
                         }
@@ -645,15 +653,16 @@ impl Console {
             SliderDrives::Submaster { .. } if !own.is_coloured => colours.ok_ink,
             _ => fill,
         };
-        let line = || div().absolute().left(relative(0.5)).ml(px(-2.0)).w(px(4.0)).rounded_full();
+        let line =
+            || div().absolute().left(relative(0.5)).ml(unit(-2.0)).w(unit(4.0)).rounded_full();
         let lengths = self.lengths.clone();
         let filled = line().h(relative(part)).bg(fill);
         let handle = div()
             .absolute()
             .bottom(relative(up))
             .left(relative(0.5))
-            .ml(px(-16.0))
-            .w(px(32.0))
+            .ml(unit(-16.0))
+            .w(unit(32.0))
             .h(HANDLE)
             .rounded(sizes().radius_sm)
             .border_1()
@@ -776,9 +785,9 @@ pub fn caption(widget: &Widget) -> Div {
 }
 
 /// The caption with as many lines as fit into the widget next to something else.
-fn caption_within(widget: &Widget, own: &Around, other: Pixels) -> Div {
+fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     let size = own.font.as_deref().and_then(QtFont::read).map_or(SMALL_TEXT, |font| font.size);
-    let room = widget.area.height as f32 - f32::from(other);
+    let room = widget.area.height as f32 - other;
     let lines = (room / (size * LINE_HEIGHT)).floor().max(1.0);
     caption(widget).line_clamp(lines as usize).text_ellipsis()
 }
@@ -801,4 +810,30 @@ fn border_of(button: &core::Button, state: ButtonState, colours: &'static Colour
 
 fn frame_line(colour: Rgba) -> Div {
     cover().rounded(sizes().radius_sm).border_color(colour).border_3()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::rgb;
+    use qlcrs_core::Style;
+
+    use super::{Around, READABLE, contrast, legible, readable_on};
+
+    #[test]
+    fn text_is_never_dark_on_dark() {
+        let ground =
+            Around { background: rgb(0x1a_1a1a), is_coloured: false, font: None, enabled: true };
+        for background in [0x00_0000, 0x33_3333, 0x80_8080, 0x00_00ff, 0xff_0000, 0xff_ffff] {
+            let own =
+                ground.inside(&Style { background: Some(background), ..Style::default() }, true);
+            let text = readable_on(own.background);
+            assert!(contrast(text, own.background) >= READABLE, "{background:06x}");
+        }
+        // The text has the colour that was chosen, so the background gives way.
+        let style = Style { foreground: Some(0x33_3333), ..Style::default() };
+        let own = ground.inside(&style, true);
+        assert!(contrast(rgb(0x33_3333), own.background) >= READABLE);
+        assert_eq!(legible(Some(rgb(0x33_3333)), ground.background), None);
+        assert_eq!(legible(Some(rgb(0xff_ff00)), ground.background), Some(rgb(0xff_ff00)));
+    }
 }

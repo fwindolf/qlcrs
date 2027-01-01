@@ -69,7 +69,7 @@ The arrangement is that of QLC+ 4.
 - **Toolbar on top**: file, undo and redo, Monitor, Address tool and full screen on the left. Dump DMX, Live edit, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides.
 - **Second toolbar**: the buttons of QLC+ 4 for this tab, in the same order, with the same icons and names.
 - **Functions**: a tree by type, then folder. The scene editor opens below it, the other editors on the right.
-- **Virtual Console**: the grand master as a vertical fader on the left. Double-click or the context menu opens the properties of a widget in a window.
+- **Virtual Console**: the grand master as a vertical fader on the left, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window.
 - **Fixtures**: universes first, then groups, in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
 - Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end.

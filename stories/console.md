@@ -40,6 +40,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | console-picture | 4 5 | chooses a background picture | it is shown and found again after moving the project |
 | console-text-colour | 4 5 | chooses the text colour | it is shown |
 | console-font | 4 5 | chooses the font | it is shown, and widgets in a frame take it over |
+| console-zoom | 5 | makes the console smaller or larger on the screen | all widgets are seen and hit there, and the show stays as it is |
 | console-border | 4 | chooses a sunken, raised or no border | it is shown |
 | console-reset-looks | 4 5 | goes back to the default colour, picture or font | the widget looks like its frame |
 | console-default-sizes | 4 | sets the size of new widgets by kind | new ones have it |

@@ -186,7 +186,7 @@ impl Desk {
                 .into_any_element(),
         };
         let travel = &self.travels[usize::from(!matches!(fader, Fader::Channel(_)))];
-        let track = draw_fader(fader.key("fader"), title.clone(), value, travel, cx)
+        let track = draw_fader(fader.key("fader"), title.clone(), value, travel, false, cx)
             .test_support()
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .on_mouse_down(

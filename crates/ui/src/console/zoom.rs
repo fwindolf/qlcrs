@@ -1,0 +1,150 @@
+//! How large the console is in this window. It is kept for this computer, and the show stays as it is.
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use super::{Console, Held};
+use crate::settings::{change, settings};
+use crate::shared::parts::number;
+use crate::theme::colours;
+
+const SMALLEST: f32 = 0.2;
+const LARGEST: f32 = 2.0;
+/// For a click, and for a notch of the wheel.
+const STEP: f32 = 1.15;
+const WHEEL_STEP: f32 = 1.1;
+/// Below this height of the window, the fader needs the room of everything that can go.
+const LOW: Pixels = px(640.0);
+
+/// What the room for the console depends on. Messages take room as well, but must not change the
+/// size of the widgets during a show.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Room {
+    window: Size<Pixels>,
+    is_designing: bool,
+    opened: u64,
+}
+
+/// Ctrl alone is for the small steps of sliders.
+pub(super) fn is_zoom(event: &ScrollEvent, cx: &App) -> bool {
+    event.modifiers.secondary(cx) && event.modifiers.shift
+}
+
+impl Console {
+    pub(super) fn zoom(cx: &App) -> f32 {
+        // The file of the settings may hold anything.
+        let zoom = settings(cx).console_zoom.filter(|zoom| zoom.is_finite());
+        zoom.unwrap_or(1.0).clamp(SMALLEST, LARGEST)
+    }
+
+    /// What is at the point `around` of the window stays there.
+    fn set_zoom(&mut self, zoom: f32, around: Point<Pixels>, cx: &mut Context<Self>) {
+        let before = Self::zoom(cx);
+        let zoom = zoom.clamp(SMALLEST, LARGEST);
+        let at = around - self.scroll.bounds().origin;
+        let on_board = at - self.scroll.offset();
+        let offset = at - on_board * (zoom / before);
+        self.scroll.set_offset(offset.min(&Point::default()));
+        change(cx, |settings| settings.console_zoom = Some(zoom));
+        cx.notify();
+    }
+
+    fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        change(cx, |settings| settings.console_fits = false);
+        self.set_zoom(zoom, self.scroll.bounds().center(), cx);
+    }
+
+    /// Shows the whole console, until the user zooms.
+    fn fit(&mut self, cx: &mut Context<Self>) {
+        let (width, height) = self.extent(cx);
+        let room = self.scroll.bounds().size;
+        let zoom =
+            (f32::from(room.width) / width as f32).min(f32::from(room.height) / height as f32);
+        self.set_zoom(zoom, self.scroll.bounds().center(), cx);
+        change(cx, |settings| settings.console_fits = true);
+    }
+
+    /// Called with every frame, once the room for the console is known.
+    pub(super) fn keep_fitting(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let room = Room {
+            window: window.viewport_size(),
+            is_designing: self.is_designing(),
+            opened: self.opened,
+        };
+        if settings(cx).console_fits && self.fitted.replace(room) != Some(room) {
+            // This frame has its sizes already.
+            let this = cx.weak_entity();
+            cx.defer(move |cx| _ = this.update(cx, |this, cx| this.fit(cx)));
+        }
+    }
+
+    /// The wheel together with Ctrl and Shift. Gives whether it was for the zoom.
+    pub(super) fn wheel_zoom(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        if !is_zoom(event, cx) {
+            return false;
+        }
+        // With Shift, most systems turn the wheel sideways.
+        let along = match event.delta {
+            ScrollDelta::Lines(way) => ScrollDelta::Lines(point(0.0, way.x + way.y)),
+            ScrollDelta::Pixels(way) => ScrollDelta::Pixels(point(px(0.0), way.x + way.y)),
+        };
+        let steps = super::notches(&ScrollEvent { delta: along, ..event.clone() });
+        change(cx, |settings| settings.console_fits = false);
+        self.set_zoom(Self::zoom(cx) * WHEEL_STEP.powf(steps), event.position, cx);
+        // The same turn must not go on with a slider that got under the pointer.
+        self.scrolled = Some(cx.background_executor().now());
+        true
+    }
+
+    /// Stands beside the console, because it must not cover a widget.
+    pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let now = self.session.read(cx).now();
+        // Hidden, it still has to be there while it dims, or nobody could end that.
+        let shows_master = !now.show.grand_master.hidden
+            || now.live.grand_master < u8::MAX
+            || matches!(self.held, Some(Held::Master { .. }));
+        let low = window.viewport_size().height < LOW;
+        v_flex()
+            .w(rems(3.5))
+            .flex_shrink_0()
+            .p_1()
+            .gap_4()
+            .justify_end()
+            .border_r_1()
+            .border_color(colours(cx).line)
+            .children(shows_master.then(|| self.draw_master(low, cx)))
+            .child(Self::zoom_bar(low, cx))
+    }
+
+    fn zoom_bar(low: bool, cx: &mut Context<Self>) -> Div {
+        let zoom = Self::zoom(cx);
+        let fits = settings(cx).console_fits;
+        let button = |id: &'static str, label: &'static str, name: &'static str| {
+            let button = Button::new(id).outline().small().px_0().label(label).tooltip(name);
+            if low { button.flex_1().min_w_0() } else { button.w_full() }
+        };
+        let larger = button("zoom-in", "+", "Zoom in (Ctrl+Shift+wheel)")
+            .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) * STEP, cx)));
+        let smaller = button("zoom-out", "−", "Zoom out (Ctrl+Shift+wheel)")
+            .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) / STEP, cx)));
+        let fit = button("zoom-fit", "Fit", "Fit to window")
+            .selected(fits)
+            .on_click(cx.listener(|this, _, _, cx| this.fit(cx)));
+        let original = button("zoom-original", "1:1", "Original size")
+            .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1.0, cx)));
+        let percent = number(format!("{}%", (zoom * 100.0).round()))
+            .id("zoom")
+            .test_support()
+            .text_xs()
+            .text_center();
+        let bar = v_flex().w_full().gap_1();
+        match low {
+            true => bar
+                .child(h_flex().gap_1().child(smaller).child(larger))
+                .child(percent)
+                .child(h_flex().gap_1().child(fit).child(original)),
+            false => bar.child(larger).child(percent).child(smaller).child(fit).child(original),
+        }
+    }
+}

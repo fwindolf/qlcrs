@@ -24,9 +24,16 @@ const LONGEST: f64 = i32::MAX as f64;
 const BEFORE_REPEAT: Duration = Duration::from_millis(250);
 const REPEAT: Duration = Duration::from_millis(60);
 
-/// The time that somebody types.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Typed {
+    /// Of a dial.
+    Time(WidgetId),
+    Master,
+}
+
+/// What somebody types.
 pub(super) struct Typing {
-    id: WidgetId,
+    what: Typed,
     /// What it showed before.
     text: String,
     input: Entity<InputState>,
@@ -261,6 +268,16 @@ impl Console {
     fn type_time(&mut self, id: WidgetId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dial) = self.dial_of(id, cx).filter(|_| self.operating) else { return };
         let text = duration::write(self.dial_state(id, &dial, cx).0);
+        self.type_into(Typed::Time(id), text, window, cx);
+    }
+
+    pub(super) fn type_into(
+        &mut self,
+        what: Typed,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(text.clone()));
         let done = cx.subscribe_in(&input, window, move |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.take_typed(true, window, cx),
@@ -279,16 +296,22 @@ impl Console {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
-        self.typing = Some(Typing { id, text, input, _done: done, _escape: escape });
+        self.typing = Some(Typing { what, text, input, _done: done, _escape: escape });
         cx.notify();
     }
 
     fn take_typed(&mut self, takes_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Typing { id, text, input, .. }) = &self.typing else { return };
+        let Some(Typing { what, text, input, .. }) = &self.typing else { return };
         let typed = input.read(cx).value();
-        let time = duration::read(&typed).filter(|_| typed.as_ref() != text);
-        if let Some(time) = time {
-            self.use_dial(*id, DialAction::Time(time), cx);
+        let (what, changed) = (*what, typed.as_ref() != text);
+        match what {
+            _ if !changed => {}
+            Typed::Time(id) => {
+                if let Some(time) = duration::read(&typed) {
+                    self.use_dial(id, DialAction::Time(time), cx);
+                }
+            }
+            Typed::Master => self.type_master(&typed, cx),
         }
         self.stop_typing(takes_focus, window, cx);
     }
@@ -443,6 +466,24 @@ impl Console {
             .into_any_element()
     }
 
+    /// The field for it, while it is typed.
+    pub(super) fn typed_field(
+        &self,
+        what: Typed,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let typing = self.typing.as_ref().filter(|typing| typing.what == what)?;
+        let field = div()
+            .min_w_0()
+            // Before the click does something, so that it has the last word.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.take_typed(true, window, cx);
+            }))
+            .child(Input::new(&typing.input).xsmall().aria_label(label));
+        Some(field)
+    }
+
     fn time_field(
         &self,
         id: WidgetId,
@@ -450,17 +491,8 @@ impl Console {
         works: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(typing) = self.typing.as_ref().filter(|typing| typing.id == id) {
-            return div()
-                .id(("dial-typing", id.0 as usize))
-                .flex_1()
-                .min_w_0()
-                // Before the click does something, so that it has the last word.
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                    this.take_typed(true, window, cx);
-                }))
-                .child(Input::new(&typing.input).xsmall().aria_label("Time"))
-                .into_any_element();
+        if let Some(field) = self.typed_field(Typed::Time(id), "Time", cx) {
+            return field.flex_1().into_any_element();
         }
         let colours = colours(cx);
         number(duration::write(time))

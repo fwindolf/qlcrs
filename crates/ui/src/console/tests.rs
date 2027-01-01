@@ -7,11 +7,13 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseDownEvent, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, point,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point,
+    px, size,
 };
 use qlcrs_core::{
-    Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, LiveAction,
-    Page, Pages, Slider, SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+    Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, GrandMaster,
+    LiveAction, Page, Pages, Slider, SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind,
+    WidgetState,
 };
 
 use qlcrs_api::Request;
@@ -512,5 +514,145 @@ fn a_page_that_someone_else_turns_is_not_selected(cx: &mut TestAppContext) {
     screen.settle(cx);
     screen.press(&["delete"], cx);
     screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console.len(), 2));
+}
+
+#[gpui_kit::test]
+fn the_zoom_changes_what_is_seen_but_not_the_show(cx: &mut TestAppContext) {
+    let screen = design("qlcrs-console-zoom", vec![(A, widget((1700, 900), 9, flash("7")))], cx);
+    let seen = |cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(A)).bounds()
+        })
+        .unwrap()
+    };
+    screen.click("zoom-original", cx);
+    let full = seen(cx);
+    screen.click("zoom-fit", cx);
+    let small = seen(cx);
+    let zoom = small.size.width / full.size.width;
+    assert!((0.3..0.8).contains(&zoom), "{zoom}");
+    assert!(small.right() < px(1200.0) && small.bottom() < px(800.0), "{small:?}");
+    // The hand moves it as far as it sees.
+    let (from, to) = (small.center(), small.center() - point(px(100.0), px(50.0)));
+    cx.update_window(screen.window, |_, window, cx| window.drag(from, to, cx)).unwrap();
+    screen.wait(cx, |session| session.now().show.console[&A].area.x < 1700);
+    let area = screen.session.read_with(cx, |session, _| session.now().show.console[&A].area);
+    assert!((f32::from(area.x as i16) - (1700.0 - 100.0 / zoom)).abs() <= 5.0, "{area:?}");
+    assert_eq!((area.width, area.height), (100, 100));
+    // The wheel with Ctrl and Shift zooms around the pointer, as far as there is something to
+    // scroll.
+    zoom_at(&screen, seen(cx).center(), 3.0, cx);
+    zoom_at(&screen, seen(cx).center(), 3.0, cx);
+    let before = seen(cx);
+    zoom_at(&screen, before.center(), 3.0, cx);
+    let after = seen(cx);
+    assert!(after.size.width > before.size.width * 1.05, "{after:?}");
+    let moved = after.center() - before.center();
+    assert!(moved.x.abs() < px(3.0) && moved.y.abs() < px(3.0), "{before:?} {after:?}");
+}
+
+/// Most systems give the wheel sideways while Shift is held.
+fn zoom_at(screen: &Screen, position: Point<Pixels>, lines: f32, cx: &mut TestAppContext) {
+    let modifiers = Modifiers { shift: true, ..cx.update(|cx| Modifiers::secondary_key(cx)) };
+    send(screen, MouseMoveEvent { position, modifiers, ..Default::default() }, cx);
+    let delta = ScrollDelta::Lines(point(lines, 0.0));
+    send(screen, ScrollEvent { position, delta, modifiers, ..Default::default() }, cx);
+}
+
+#[gpui_kit::test]
+fn all_of_the_console_can_be_scrolled_to(cx: &mut TestAppContext) {
+    let widgets = vec![(A, widget((1700, 900), 9, flash("7")))];
+    let screen = design("console-sideways", widgets, cx);
+    screen.click("zoom-original", cx);
+    let position = point(px(600.0), px(400.0));
+    // One direction after the other, because only the larger one counts.
+    for way in [point(-100.0, 0.0), point(0.0, -100.0)] {
+        let delta = ScrollDelta::Lines(way);
+        send(&screen, ScrollEvent { position, delta, ..Default::default() }, cx);
+    }
+    let seen = cx.update_window(screen.window, |_, window, _| window.find(on(A)).bounds()).unwrap();
+    assert!(seen.right() < px(1200.0) && seen.bottom() < px(800.0), "{seen:?}");
+}
+
+#[gpui_kit::test]
+fn zooming_moves_no_slider(cx: &mut TestAppContext) {
+    let widgets = vec![(A, widget((720, 20), 50, slider(WARM)))];
+    let screen = on_console("zoom-slider", widgets, cx);
+    screen.click("zoom-original", cx);
+    let bounds = |cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(A)).bounds()
+        })
+        .unwrap()
+    };
+    let before = bounds(cx);
+    zoom_at(&screen, before.center(), 3.0, cx);
+    assert!(bounds(cx).size.width > before.size.width);
+    // What is under the pointer now belongs to the same turn, also without the keys.
+    scroll(&screen, A, 3.0, cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let Some(WidgetState::Slider { value, .. }) = session.now().desk.get(&A) else { panic!() };
+        assert_eq!(*value, 0);
+    });
+}
+
+#[gpui_kit::test]
+fn a_console_that_fits_goes_on_fitting(cx: &mut TestAppContext) {
+    let screen = design("console-fits", vec![(A, widget((20, 20), 9, flash("7")))], cx);
+    let width = |cx: &mut TestAppContext| {
+        // The first frame finds out how much room there is.
+        cx.run_until_parked();
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(A)).bounds().size.width
+        })
+        .unwrap()
+    };
+    screen.click("zoom-fit", cx);
+    let large = width(cx);
+    cx.simulate_window_resize(screen.window, size(px(900.0), px(800.0)));
+    width(cx);
+    let small = width(cx);
+    assert!(small < large, "{small:?} {large:?}");
+    screen.click("zoom-out", cx);
+    let chosen = width(cx);
+    cx.simulate_window_resize(screen.window, size(px(1200.0), px(800.0)));
+    width(cx);
+    assert_eq!(width(cx), chosen);
+}
+
+#[gpui_kit::test]
+fn a_hidden_grand_master_is_there_while_it_dims(cx: &mut TestAppContext) {
+    let screen = on_console("master-hidden", vec![], cx);
+    screen.session.update(cx, |session, cx| {
+        let hidden = GrandMaster { hidden: true, ..session.now().show.grand_master };
+        session.edit("Hide".into(), vec![Command::SetGrandMaster(hidden)], cx);
+        session.act(LiveAction::GrandMaster(100), cx);
+    });
+    screen.wait(cx, |session| session.now().live.grand_master == 100);
+    screen.click("grand-master-value", cx);
+    screen.write("100", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| session.now().live.grand_master == 255);
+    let is_there = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find("grand-master").is_some()
+    });
+    assert!(!is_there.unwrap());
+}
+
+#[gpui_kit::test]
+fn typing_the_grand_master_deletes_no_widget(cx: &mut TestAppContext) {
+    let screen = two_buttons("master-typed", cx);
+    screen.press(&["main-a"], cx);
+    screen.click("grand-master-value", cx);
+    screen.press(&["delete", "delete", "backspace"], cx);
+    screen.write("40", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| session.now().live.grand_master == 102);
     screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console.len(), 2));
 }

@@ -20,6 +20,10 @@ pub struct Settings {
     pub takes_function_name: Option<bool>,
     /// Whether a tick for a channel group is for all fixtures of the same type and mode.
     pub groups_same_type: bool,
+    /// How large the virtual console is. Nothing until the user chooses.
+    pub console_zoom: Option<f32>,
+    /// Whether the virtual console stays as large as the window has room for.
+    pub console_fits: bool,
 }
 
 struct Kept {

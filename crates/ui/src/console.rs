@@ -9,6 +9,7 @@ mod editing;
 mod edits;
 mod frame;
 mod looks;
+mod master;
 mod matrix;
 mod pads;
 mod slider;
@@ -16,6 +17,7 @@ mod slider;
 mod tests;
 mod tools;
 mod widgets;
+mod zoom;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_api::Request;
@@ -35,8 +37,11 @@ use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
 pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
+use self::zoom::{Room, is_zoom};
 use crate::session::{Session, Status};
+use crate::shared::fader::Travel;
 use crate::shared::keys;
+use crate::shared::scaled::{scaled, unit};
 
 /// With Shift, a slider moves this many times slower than the hand.
 const FINE: f32 = 8.0;
@@ -68,13 +73,15 @@ pub struct Console {
     /// The page that the engine had open last. A controller can open another one.
     engine_page: Option<WidgetId>,
     focus: FocusHandle,
-    /// The time of a dial that is being typed.
+    /// What is being typed into the console.
     typing: Option<Typing>,
     /// While a button of a dial is held.
     repeat: Option<Task<()>>,
     stepped: Option<Stepped>,
     /// How far the handle of each slider can go.
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
+    master_travel: Travel,
+    fitted: Option<Room>,
     /// What each dial turns around.
     middles: Rc<RefCell<BTreeMap<WidgetId, Point<Pixels>>>>,
     operating: bool,
@@ -97,6 +104,11 @@ enum Held {
         value: f32,
     },
     Dial(Turning),
+    Master {
+        at: Pixels,
+        /// Finer than what is sent.
+        value: f32,
+    },
 }
 
 /// Where the wheel has moved a slider.
@@ -172,9 +184,11 @@ impl Console {
             engine_page: None,
             focus: cx.focus_handle(),
             typing: None,
+            fitted: None,
             repeat: None,
             stepped: None,
             lengths: Rc::default(),
+            master_travel: Travel::default(),
             middles: Rc::default(),
             operating: false,
             editing: Editing::default(),
@@ -278,9 +292,9 @@ impl Console {
 
     /// Whether a turn of the wheel is for the slider, and not for the console that it scrolls. A
     /// turn that began by scrolling must not change the light when a slider gets under the pointer.
-    fn takes_wheel(&self, id: WidgetId, cx: &App) -> bool {
+    fn takes_wheel(&self, id: WidgetId, event: &ScrollEvent, cx: &App) -> bool {
         let scrolls = self.scrolled.is_some_and(|at| is_same_turn(at, cx));
-        self.under == Some(id) && !scrolls
+        self.under == Some(id) && !scrolls && !is_zoom(event, cx)
     }
 
     /// Moves a slider in the same steps as QLC+ 4.
@@ -292,13 +306,9 @@ impl Console {
             return;
         };
         let (low, high) = slider.range();
-        let lines = match event.delta {
-            ScrollDelta::Lines(lines) => lines.y,
-            ScrollDelta::Pixels(pixels) => pixels.y / WHEEL_LINE,
-        };
         let (step, step_with_ctrl) = if slider.knob { KNOB_STEPS } else { FADER_STEPS };
         let step = if event.modifiers.secondary(cx) { step_with_ctrl } else { step };
-        let steps = lines / NOTCH * if slider.inverted { -step } else { step };
+        let steps = notches(event) * if slider.inverted { -step } else { step };
         let last = self.wheel.take().filter(|last| last.id == id && is_same_turn(last.at, cx));
         let before = last.map_or(f32::from(shown), |last| last.value);
         let value = (before + steps).clamp(f32::from(low), f32::from(high));
@@ -430,9 +440,13 @@ impl Console {
     /// released before the next frame.
     fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
+        let fitting = this.clone();
         let is_designing = self.is_designing();
         canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, window, cx| {
+                _ = fitting.update(cx, |this, cx| this.keep_fitting(window, cx));
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
             move |_, hitbox, window, _| {
                 // The console may be closed when one of these comes.
                 let (moving, grabbing) = (this.clone(), this.clone());
@@ -440,6 +454,7 @@ impl Console {
                     if phase.capture() {
                         _ = moving.update(cx, |this, cx| {
                             this.drag_to(event.position.y, event.modifiers.shift, cx);
+                            this.drag_master(event.position.y, event.modifiers.shift, cx);
                             this.turn_dial(event.position, event.modifiers.shift, cx);
                             this.drag_widgets(event, cx);
                         });
@@ -468,21 +483,31 @@ impl Console {
     }
 }
 
+/// How far the wheel was turned.
+fn notches(event: &ScrollEvent) -> f32 {
+    let lines = match event.delta {
+        ScrollDelta::Lines(lines) => lines.y,
+        ScrollDelta::Pixels(pixels) => pixels.y / WHEEL_LINE,
+    };
+    lines / NOTCH
+}
+
 /// Whether the wheel was moved so short ago that the user has not stopped turning it.
 fn is_same_turn(last: Instant, cx: &App) -> bool {
     cx.background_executor().now().duration_since(last) < WHEEL_REST
 }
 
 impl Render for Console {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let around = Around::nothing(cx);
         let (width, height) = self.extent(cx);
+        let zoom = Self::zoom(cx);
         let is_connected = self.session.read(cx).status == Status::Connected;
         let board = div()
             .relative()
             .flex_shrink_0()
-            .w(px(width as f32))
-            .h(px(height as f32))
+            .w(unit(width as f32))
+            .h(unit(height as f32))
             // It may not be true any more.
             .when(!is_connected, |board| board.opacity(OFF))
             .children(self.draw_inside(None, 0, &around, cx))
@@ -497,7 +522,21 @@ impl Render for Console {
             .on_scroll(cx.listener(|this, _, _, cx| {
                 this.scrolled = Some(cx.background_executor().now());
             }))
-            .child(board);
+            .child(
+                div()
+                    .id("console-room")
+                    // The scroll bars go by the size of this one.
+                    .w(px(width as f32 * zoom))
+                    .h(px(height as f32 * zoom))
+                    .min_size_full()
+                    .flex_shrink_0()
+                    .on_scroll(cx.listener(|this, event, _, cx| {
+                        if this.wheel_zoom(event, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(scaled(zoom, board)),
+            );
         let this = cx.entity();
         v_flex()
             .size_full()
@@ -505,16 +544,18 @@ impl Render for Console {
             .children(tools)
             .children(self.page_tabs(cx))
             .child(
-                div()
-                    .id("console-area")
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .child(scrolled)
-                    // Before the scroll bars, so that they get their clicks first.
-                    .child(self.follow_pointer(cx))
-                    .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
-                    .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
+                h_flex().flex_1().min_h_0().items_stretch().child(self.side(window, cx)).child(
+                    div()
+                        .id("console-area")
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .child(scrolled)
+                        // Before the scroll bars, so that they get their clicks first.
+                        .child(self.follow_pointer(cx))
+                        .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
+                        .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
+                ),
             )
     }
 }

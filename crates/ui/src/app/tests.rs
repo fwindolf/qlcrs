@@ -15,12 +15,13 @@ use crate::testing::{Screen, open, start_engine};
 #[gpui_kit::test]
 fn only_the_thumb_moves_the_grand_master(cx: &mut TestAppContext) {
     let (screen, _) = open("master", cx);
+    screen.click("Virtual Console", cx);
     // From one place on the track to another, as parts of its length.
     let drag = |from: f32, to: f32, cx: &mut TestAppContext| {
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
             let track = window.find("grand-master").bounds();
-            let at = |part| point(track.left() + track.size.width * part, track.center().y);
+            let at = |part| point(track.center().x, track.bottom() - track.size.height * part);
             window.drag(at(from), at(to), cx);
         })
         .unwrap();
@@ -36,7 +37,7 @@ fn only_the_thumb_moves_the_grand_master(cx: &mut TestAppContext) {
     drag(0.5, 0.2, cx);
     settle(true, cx);
     assert_eq!(master(cx), 255);
-    drag(1.0, 0.5, cx);
+    drag(0.99, 0.5, cx);
     screen.wait(cx, |session| (120..=136).contains(&session.now().live.grand_master));
     let half = master(cx);
     drag(0.2, 0.1, cx);
@@ -135,20 +136,6 @@ fn a_dialog_covers_neither_blackout_nor_stop_all(cx: &mut TestAppContext) {
     screen.press(&["escape"], cx);
     assert!(!has_dialog(&screen, cx));
     screen.session.read_with(cx, |session, _| assert!(session.now().live.operating));
-}
-
-#[gpui_kit::test]
-fn a_dialog_leaves_the_grand_master_usable(cx: &mut TestAppContext) {
-    let screen = asked_to_end("dialog-master", cx);
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        let track = window.find("grand-master").bounds();
-        let middle = point(track.center().x, track.center().y);
-        window.drag(point(track.right(), middle.y), middle, cx);
-    })
-    .unwrap();
-    screen.wait(cx, |session| (120..=136).contains(&session.now().live.grand_master));
-    assert!(has_dialog(&screen, cx));
 }
 
 #[gpui_kit::test]

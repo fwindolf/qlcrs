@@ -33,6 +33,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | Story | In QLC+ 4 | Here | Reason |
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
+| `grand-master-hidden` | it is never there | it is there while it is below 100% | nobody could end that during a show |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
 | `delete-functions`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete` | a question comes first | it is done at once | undo brings everything back |
 | `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |

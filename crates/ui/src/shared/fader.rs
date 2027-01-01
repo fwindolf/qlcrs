@@ -9,7 +9,8 @@ use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
 
 const SHORTEST: Rems = rems(3.0);
-const CAP: Rems = rems(1.0);
+/// The height of the handle.
+pub const CAP: Rems = rems(1.0);
 /// With Shift, a fader moves this many times slower than the hand.
 const FINE: f32 = 8.0;
 const PAGE_STEP: i16 = 16;
@@ -38,18 +39,31 @@ pub fn stepped(value: u8, key: &str) -> Option<u8> {
     Some(value.clamp(0, 255) as u8)
 }
 
-/// The track with the handle. It fills the height that is left.
+/// A value in percent. Only the ends are 0 and 100, so that one step away from them is seen.
+pub fn percent(value: u8) -> String {
+    let percent = match value {
+        0 => 0,
+        255 => 100,
+        _ => ((f32::from(value) / 2.55).round() as u8).clamp(1, 99),
+    };
+    format!("{percent}%")
+}
+
+/// The track with the handle. It fills the height that is left. Inverted, up is less.
 pub fn fader(
     id: impl Into<ElementId>,
     title: SharedString,
     value: u8,
     travel: &Travel,
+    inverted: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let colours = colours(cx);
-    let place = f32::from(value) / 255.0;
+    let part = f32::from(value) / 255.0;
+    let place = if inverted { 1.0 - part } else { part };
     let travel = travel.clone();
-    let bar = || div().absolute().bottom_0().left(relative(0.5)).ml(px(-2.0)).w(px(4.0));
+    let bar = || div().absolute().left(relative(0.5)).ml(px(-2.0)).w(px(4.0));
+    let filled = bar().h(relative(part)).rounded_full().bg(colours.ink_muted);
     div()
         .id(id)
         .role(Role::Slider)
@@ -62,7 +76,7 @@ pub fn fader(
         .w_full()
         .flex_1()
         .min_h(SHORTEST)
-        .child(bar().top_0().rounded_full().bg(colours.well))
+        .child(bar().top_0().bottom_0().rounded_full().bg(colours.well))
         .child(
             // Where the lower edge of the handle can be.
             div()
@@ -76,7 +90,7 @@ pub fn fader(
                         .absolute()
                         .size_full(),
                 )
-                .child(bar().h(relative(place)).rounded_full().bg(colours.ink_muted))
+                .child(if inverted { filled.top_0() } else { filled.bottom_0() })
                 .child(
                     div()
                         .absolute()
@@ -125,7 +139,7 @@ pub fn value_button(
 mod tests {
     use gpui_kit::px;
 
-    use super::{Travel, moved, stepped};
+    use super::{Travel, moved, percent, stepped};
 
     #[test]
     fn faders_follow_the_hand_and_stop_at_the_ends() {
@@ -137,5 +151,10 @@ mod tests {
         assert_eq!(stepped(250, "pageup"), Some(255));
         assert_eq!(stepped(0, "down"), Some(0));
         assert_eq!(stepped(9, "a"), None);
+    }
+
+    #[test]
+    fn only_the_ends_are_nothing_and_everything() {
+        assert_eq!([0, 1, 128, 254, 255].map(percent), ["0%", "1%", "50%", "99%", "100%"]);
     }
 }

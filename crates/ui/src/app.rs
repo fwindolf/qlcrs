@@ -13,7 +13,6 @@ use gpui_kit::base::TOP_PRIORITY;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -33,6 +32,7 @@ use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
+use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, tool};
 use crate::theme::{colours, sizes};
 use crate::{launch, main_key, theme};
@@ -69,7 +69,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// Below this width, the top bar has no room for the words "Grand master".
+/// Below this width, the bar below has no room for more words than the names of the pages.
 const ROOMY: Pixels = px(1040.0);
 
 /// In milliseconds, as QLC+ offers them.
@@ -119,7 +119,6 @@ pub struct App {
     console: Entity<Console>,
     desk: Entity<Desk>,
     devices: Entity<Devices>,
-    grand_master: Entity<SliderState>,
     /// The notice whose list is open.
     open_list: Option<Listed>,
     /// What does not play although it should, and whose notice the user has closed.
@@ -129,22 +128,7 @@ pub struct App {
 
 impl App {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let grand_master =
-            cx.new(|_| SliderState::new().min(0.0).max(255.0).step(1.0).default_value(255.0));
-        cx.subscribe(&grand_master, |this, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Change(SliderValue::Single(value)) = event {
-                this.act(LiveAction::GrandMaster(*value as u8), cx);
-            }
-        })
-        .detach();
-        cx.observe_in(&session, window, |this, session, window, cx| {
-            let value = f32::from(session.read(cx).now().live.grand_master);
-            this.grand_master.update(cx, |slider, cx| {
-                // Another client can move it too.
-                if slider.value() != SliderValue::Single(value) {
-                    slider.set_value(value, window, cx);
-                }
-            });
+        cx.observe(&session, |this, _, cx| {
             this.follow_silent(cx);
             cx.notify();
         })
@@ -173,7 +157,6 @@ impl App {
             desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
-            grand_master,
             open_list: None,
             known_silent: Vec::new(),
             focus,
@@ -317,12 +300,13 @@ impl App {
         .detach();
     }
 
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let colours = colours(cx);
         let live = self.session.read(cx).now();
         let waiting = problems(live);
         let held = live.simple_desk.values.len();
+        let roomy = window.viewport_size().width >= ROOMY;
         let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
         let tab = |page: Page| {
             let on = self.page == page;
@@ -353,7 +337,11 @@ impl App {
                 // It wins over what plays, on every other page too.
                 .when(page == Page::Desk && plays, |tab| tab.child(play_sign(colours)))
                 .when(page == Page::Desk && held > 0, |tab| {
-                    tab.child(number(format!("{held} held")).text_color(colours.edit_ink))
+                    let text = if roomy { format!("{held} held") } else { held.to_string() };
+                    let sign = div().id("held").text_color(colours.edit_ink).child(number(text));
+                    tab.child(sign.tooltip(move |window, cx| {
+                        Tooltip::new(format!("{held} held")).build(window, cx)
+                    }))
                 });
             if !page.is_built() {
                 return tab
@@ -453,7 +441,7 @@ impl App {
                         line.child(text.text_color(theme.muted_foreground).child("Not saved"))
                     }),
             )
-            .child(within_reach(self.master(window, cx), window.has_active_dialog(cx), cx))
+            .children(self.master(window, cx))
             .children(self.emergency(window, cx))
             .child(divider(cx))
             .child(
@@ -476,37 +464,21 @@ impl App {
             )
     }
 
-    fn master(&self, window: &Window, cx: &gpui_kit::App) -> impl IntoElement + use<> {
-        let session = self.session.read(cx);
-        let connected = session.status == Status::Connected;
-        let master = f32::from(session.now().live.grand_master) / 255.0 * 100.0;
+    /// Only while it dims, because that is easily forgotten on the other pages.
+    fn master(&self, window: &Window, cx: &mut Context<Self>) -> Option<Button> {
+        let master = self.session.read(cx).now().live.grand_master;
         let roomy = window.viewport_size().width >= ROOMY;
-        h_flex()
-            .gap_2()
-            .mr_2()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .when(roomy, |line| line.child("Grand master"))
-            .child(
-                div()
-                    .id("grand-master")
-                    .test_support()
-                    .w(if roomy { px(130.0) } else { px(80.0) })
-                    .relative()
-                    .tooltip(|window, cx| Tooltip::new("Grand master").build(window, cx))
-                    .child(
-                        Slider::new(&self.grand_master)
-                            .accessibility_label("Grand master")
-                            .disabled(!connected),
-                    )
-                    .children(beside_the_thumb(master / 100.0)),
-            )
-            .child(
-                number(format!("{master:.0}%"))
-                    .w_12()
-                    .text_right()
-                    .when(master < 100.0, |text| text.font_semibold().text_color(colours(cx).ink)),
-            )
+        let name = if roomy { "Grand master" } else { "Master" };
+        (master < u8::MAX).then(|| {
+            Button::new("dimmed")
+                .ghost()
+                .h(sizes().control_lg)
+                .label(format!("{name} {}", percent(master)))
+                .tooltip("Grand master, in the virtual console")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.show_page(Page::Console, window, cx);
+                }))
+        })
     }
 
     /// What stops the light. An open dialog covers only the menu, which would open behind it.
@@ -675,7 +647,7 @@ impl Render for App {
             .child(self.bar(window, cx))
             .child(v_flex().flex_1().min_h_0().child(self.content(cx)))
             .child(self.notices(window, cx))
-            .child(self.tabs(cx))
+            .child(self.tabs(window, cx))
     }
 }
 
@@ -686,25 +658,6 @@ fn within_reach(control: impl IntoElement, is_behind: bool, cx: &gpui_kit::App) 
     }
     let back = div().rounded(cx.theme().radius).bg(cx.theme().title_bar).occlude();
     deferred(back.child(control)).with_priority(TOP_PRIORITY).into_any_element()
-}
-
-/// Covers the track of a slider on both sides of its thumb, because a slip that only touches the
-/// track must not change the light.
-fn beside_the_thumb(position: f32) -> [Stateful<Div>; 2] {
-    let cover = |id: &'static str| {
-        div()
-            .id(id)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    };
-    // The thumb is 1 rem wide.
-    [
-        cover("below-the-thumb").left_0().right(relative(1.0 - position)).mr(rems(0.5)),
-        cover("above-the-thumb").right_0().left(relative(position)).ml(rems(0.5)),
-    ]
 }
 
 /// The options of the command line.

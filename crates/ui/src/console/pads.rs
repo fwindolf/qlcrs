@@ -1,15 +1,17 @@
-//! The settings of the console. So far, they are the lights that all pads have in common.
+//! The settings of the console: the lights that all pads have in common, and the grand master.
 
 use std::collections::BTreeSet;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Command, PadLights, Show, Widget, WidgetId, WidgetKind};
 
 use super::Console;
 use super::editing::names;
+use super::master::MasterFields;
 use crate::shared::choice::Choice;
 use crate::shared::dialog::ask;
 use crate::shared::feedback::{LightFields, States, kinds_of_light};
@@ -109,6 +111,31 @@ impl PadForm {
     }
 }
 
+struct Settings {
+    /// Of [`TABS`].
+    tab: usize,
+    pads: Entity<PadForm>,
+    master: Entity<MasterFields>,
+}
+
+const TABS: [&str; 2] = ["Pads", "Grand Master"];
+
+impl Render for Settings {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = TabBar::new("settings-tabs").segmented().selected_index(self.tab).children(TABS);
+        let tabs = tabs.on_click(cx.listener(|this, tab: &usize, _, cx| {
+            this.tab = *tab;
+            cx.notify();
+        }));
+        // As high as the higher one, so that the buttons below do not move.
+        let page = div().min_h(rems(27.5)).child(match self.tab {
+            0 => self.pads.clone().into_any_element(),
+            _ => self.master.clone().into_any_element(),
+        });
+        v_flex().gap_3().child(h_flex().child(tabs)).child(page)
+    }
+}
+
 impl Render for PadForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted =
@@ -133,20 +160,27 @@ impl Console {
             .then(|| cx.new(|cx| LightFields::new(&kinds, usual, States::Button, window, cx)));
         let own = exceptions(&show, usual).into_iter();
         let own = own.map(|id| (id, name_of(&show, id), pad_of(&show, id))).collect();
-        let form = cx.new(|_| PadForm { lights, own, common: BTreeSet::new() });
+        let pads = cx.new(|_| PadForm { lights, own, common: BTreeSet::new() });
+        let before = show.grand_master;
+        let master = cx.new(|cx| MasterFields::new(self.session.clone(), before, cx));
+        let form = cx.new(|_| Settings { tab: 0, pads, master });
         let shown = form.clone();
         let this = cx.weak_entity();
         ask("Virtual Console settings", form, "OK", px(560.0), window, cx, move |_, cx| {
             let form = shown.read(cx);
-            let Some(new) = form.lights.as_ref().map(|lights| lights.read(cx).now()) else {
-                return true;
-            };
-            let common = form.common.clone();
+            let pads = form.pads.read(cx);
+            let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
+            let common = pads.common.clone();
+            let master = form.master.read(cx).now(cx);
             // The console may be closed by now.
             _ = this.update(cx, |this, cx| {
                 let show = &this.session.read(cx).ahead();
-                let commands = change_pads(show, usual, new, &common);
-                this.edit("Change the pad lights".into(), commands, cx);
+                let pads = new.map(|new| change_pads(show, usual, new, &common));
+                let mut commands = pads.unwrap_or_default();
+                // Without a change, somebody else may have made one.
+                let changed = (master != before).then_some(Command::SetGrandMaster(master));
+                commands.extend(changed);
+                this.edit("Virtual Console settings".into(), commands, cx);
             });
             true
         });

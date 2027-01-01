@@ -21,5 +21,6 @@ pub mod number_field;
 pub mod order;
 pub mod parts;
 pub mod picture_file;
+pub mod scaled;
 pub mod tree;
 pub mod trigger;

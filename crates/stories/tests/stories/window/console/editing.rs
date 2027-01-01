@@ -27,6 +27,7 @@ pub fn tests() -> Vec<Test> {
         console_picture but "not checked after moving the project",
         console_text_colour,
         console_font,
+        console_zoom,
         console_reset_looks,
         console_context_menu but "without border and without what belongs to one kind of widget",
     ];
@@ -102,8 +103,11 @@ fn drag_by(screen: &Screen, from: Point<Pixels>, by: (f32, f32), cx: &mut TestAp
 }
 
 fn shift_click(screen: &Screen, id: WidgetId, cx: &mut TestAppContext) {
+    click_with(screen, id, Modifiers { shift: true, ..Default::default() }, cx);
+}
+
+fn click_with(screen: &Screen, id: WidgetId, modifiers: Modifiers, cx: &mut TestAppContext) {
     let position = center(screen, on(id), cx);
-    let modifiers = Modifiers { shift: true, ..Default::default() };
     let button = MouseButton::Left;
     mouse(screen, MouseDownEvent { button, position, modifiers, ..Default::default() }, cx);
     mouse(screen, MouseUpEvent { button, position, modifiers, ..Default::default() }, cx);
@@ -351,7 +355,8 @@ fn console_rename() {
 /// Selects both buttons and gives them this colour with a tool.
 fn colour_both(screen: &Screen, tool: &'static str, cx: &mut TestAppContext) {
     screen.click(on(A), cx);
-    shift_click(screen, B, cx);
+    let ctrl = cx.update(|cx| Modifiers::secondary_key(cx));
+    click_with(screen, B, ctrl, cx);
     screen.click(tool, cx);
     screen.click(("colour", 0xff_0000_usize), cx);
     screen.click("take", cx);
@@ -376,6 +381,49 @@ fn console_picture() {
         let picture = |session: &Session, id| get(session, id).style.picture.clone();
         screen.wait(cx, |session| picture(session, A) == Some("/pictures/stage.png".into()));
         screen.session.read_with(cx, |session, _| assert_eq!(picture(session, B), None));
+
+        // After "Save as", paths still begin at the folder that the show was opened from.
+        let other = std::env::temp_dir().join(format!("qlcrs-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        let first = screen.session.read_with(cx, |session, _| session.now().folder.clone());
+        let first = first.unwrap();
+        screen.click("save-as", cx);
+        cx.run_until_parked();
+        let path = other.join("Show.qxw");
+        cx.simulate_new_path_selection(move |_| Some(path));
+        screen.wait(cx, |session| !session.has_unsaved());
+        let far = other.join("far.png");
+        let near = first.join("near.png");
+        for (chosen, kept) in
+            [(far.clone(), far.to_string_lossy().into_owned()), (near, "near.png".into())]
+        {
+            screen.click(on(A), cx);
+            screen.click("picture", cx);
+            cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+            screen.wait(cx, move |session| picture(session, A) == Some(kept.clone()));
+        }
+        std::fs::remove_dir_all(other).unwrap();
+    });
+}
+
+fn console_zoom() {
+    designing("story-console-zoom", |screen, cx| {
+        let width = |cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(on(A)).bounds().size.width
+            })
+            .unwrap()
+        };
+        screen.click("zoom-original", cx);
+        let original = width(cx);
+        screen.click("zoom-in", cx);
+        assert!(width(cx) > original);
+        screen.click("zoom-out", cx);
+        screen.click("zoom-out", cx);
+        assert!(width(cx) < original);
+        screen.click("zoom-original", cx);
+        assert_eq!(width(cx), original);
     });
 }
 

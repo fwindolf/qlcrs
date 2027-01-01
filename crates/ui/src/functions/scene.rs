@@ -1139,7 +1139,7 @@ impl SceneEditor {
                 }))
                 .into_any_element(),
         };
-        let track = draw_fader(key("fader"), title.clone(), value, &self.travel, cx)
+        let track = draw_fader(key("fader"), title.clone(), value, &self.travel, false, cx)
             .test_support()
             .on_mouse_down(
                 MouseButton::Left,
