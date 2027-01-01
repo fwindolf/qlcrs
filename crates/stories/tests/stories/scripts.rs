@@ -26,6 +26,10 @@ pub fn tests() -> Vec<Test> {
     ]
 }
 
+/// The keys for the start and the end of the text.
+const START: &str = if cfg!(target_os = "macos") { "main-up" } else { "main-home" };
+const END: &str = if cfg!(target_os = "macos") { "main-down" } else { "main-end" };
+
 /// Opens a script with this text.
 fn in_script(name: &str, text: &'static str, story: fn(&Screen, &mut TestAppContext)) {
     in_window(name, move |screen, cx| {
@@ -50,7 +54,7 @@ fn wait_for_text(screen: &Screen, wanted: &str, cx: &mut TestAppContext) {
 /// Writes at the end of the script.
 fn write(screen: &Screen, text: &str, cx: &mut TestAppContext) {
     screen.click("script-text", cx);
-    screen.press(&["main-end"], cx);
+    screen.press(&[END], cx);
     for (at, line) in text.split('\n').enumerate() {
         if at > 0 {
             screen.press(&["enter"], cx);
@@ -182,7 +186,7 @@ fn script_functions() {
     in_script("story-script-functions", "waitfunctionstop:6", |screen, cx| {
         write(screen, "", cx);
         for (entry, command) in [(2, "stopfunction"), (1, "startfunction")] {
-            screen.press(&["main-home"], cx);
+            screen.press(&[START], cx);
             add(screen, entry, cx);
             let name = name_of(screen, LOOP, cx);
             pick(screen, &name, cx);
@@ -244,7 +248,7 @@ fn script_blackout() {
         screen.click("blackout-state", cx);
         screen.click("take", cx);
         wait_for_text(screen, "blackout:off", cx);
-        screen.press(&["main-home"], cx);
+        screen.press(&[START], cx);
         add(screen, 3, cx);
         screen.click("take", cx);
         wait_for_text(screen, "blackout:on\nblackout:off", cx);
