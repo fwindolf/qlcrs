@@ -1,4 +1,4 @@
-//! What stands in for the editors of shows and sounds: the name, a test on stage,
+//! What stands in for the editor of shows: the name, a test on stage,
 //! what the function consists of, and why it does not play. Nothing in it can be edited yet.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -67,7 +67,7 @@ struct Line {
     note: String,
 }
 
-/// The functions on a timeline. A sound consists of nothing.
+/// The functions on a timeline.
 fn parts_of(show: &Show, function: &Function) -> Vec<Line> {
     let FunctionKind::Timeline(timeline) = &function.kind else { return Vec::new() };
     let items = timeline.tracks.iter().flat_map(|track| {

@@ -6,6 +6,7 @@ use qlcrs_core::{Function, FunctionId, FunctionKind};
 use crate::functions::collection::CollectionEditor;
 use crate::functions::efx::EfxEditor;
 use crate::functions::matrix::MatrixEditor;
+use crate::functions::media::{MediaEditor, Medium};
 use crate::functions::player::Player;
 use crate::functions::scene::{Edited, SceneEditor};
 use crate::functions::script::ScriptEditor;
@@ -21,6 +22,8 @@ pub enum Editor {
     Matrix(Entity<MatrixEditor>),
     Efx(Entity<EfxEditor>),
     Script(Entity<ScriptEditor>),
+    Sound(Entity<MediaEditor>),
+    Video(Entity<MediaEditor>),
     /// For everything that has no editor of its own yet.
     Other(Entity<Player>),
 }
@@ -61,7 +64,15 @@ impl Editor {
             FunctionKind::Script(_) => {
                 Self::Script(cx.new(|cx| ScriptEditor::new(session, id, window, cx)))
             }
-            _ => Self::Other(cx.new(|cx| Player::new(session, id, window, cx))),
+            FunctionKind::Audio(_) => {
+                Self::Sound(cx.new(|cx| MediaEditor::new(session, id, Medium::Sound, window, cx)))
+            }
+            FunctionKind::Video(_) => {
+                Self::Video(cx.new(|cx| MediaEditor::new(session, id, Medium::Video, window, cx)))
+            }
+            FunctionKind::Timeline(_) => {
+                Self::Other(cx.new(|cx| Player::new(session, id, window, cx)))
+            }
         }
     }
 
@@ -75,7 +86,9 @@ impl Editor {
             FunctionKind::Matrix(_) => matches!(self, Self::Matrix(_)),
             FunctionKind::Efx(_) => matches!(self, Self::Efx(_)),
             FunctionKind::Script(_) => matches!(self, Self::Script(_)),
-            _ => matches!(self, Self::Other(_)),
+            FunctionKind::Audio(_) => matches!(self, Self::Sound(_)),
+            FunctionKind::Video(_) => matches!(self, Self::Video(_)),
+            FunctionKind::Timeline(_) => matches!(self, Self::Other(_)),
         }
     }
 
@@ -87,6 +100,7 @@ impl Editor {
             Self::Matrix(editor) => editor.read(cx).name.clone(),
             Self::Efx(editor) => editor.read(cx).name.clone(),
             Self::Script(editor) => editor.read(cx).name.clone(),
+            Self::Sound(editor) | Self::Video(editor) => editor.read(cx).name.clone(),
             Self::Other(player) => player.read(cx).name.clone(),
         }
     }
@@ -101,6 +115,9 @@ impl Editor {
             Self::Matrix(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
             Self::Efx(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
             Self::Script(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
+            Self::Sound(editor) | Self::Video(editor) => {
+                editor.update(cx, |editor, cx| editor.finish_typing(cx));
+            }
             Self::Collection(_) | Self::Other(_) => {
                 self.name(cx).update(cx, |name, cx| name.finish(cx));
             }
@@ -145,6 +162,7 @@ impl Editor {
             Self::Matrix(editor) => Some(editor.clone().into()),
             Self::Efx(editor) => Some(editor.clone().into()),
             Self::Script(editor) => Some(editor.clone().into()),
+            Self::Sound(editor) | Self::Video(editor) => Some(editor.clone().into()),
             Self::Other(player) => Some(player.clone().into()),
         }
     }

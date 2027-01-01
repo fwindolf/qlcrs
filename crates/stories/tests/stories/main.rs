@@ -4,6 +4,7 @@ mod definitions;
 mod editors;
 mod effects;
 mod engine;
+mod media;
 mod scripts;
 mod web;
 mod window;
@@ -111,6 +112,7 @@ fn main() -> ExitCode {
         window::tests(),
         definitions::tests(),
         editors::tests(),
+        media::tests(),
         effects::tests(),
         scripts::tests(),
         wizard::tests(),

@@ -1,10 +1,13 @@
 //! An adapter for tests: it plays nothing, but complains about every sound with what it was told. Who
 //! listens hears a sound that is as loud as their volume.
+//!
+//! With `--info` it tells about a file what its name says: `broken` cannot be played, and `slow`
+//! takes a moment to read.
 
-use std::thread;
 use std::time::Duration;
+use std::{env, thread};
 
-use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role};
+use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role, SoundInfo, VideoInfo};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundState, serve};
 
 #[derive(Default)]
@@ -78,6 +81,35 @@ impl Driver for Sounds {
     fn idle(&mut self, _: &Replies) {}
 }
 
+fn sound_info(file: &str) -> Result<SoundInfo, String> {
+    let info = SoundInfo { duration_ms: 61_500, channels: 2, sample_rate: 44_100, bitrate: 320 };
+    if file.contains("broken") { Err(format!("{file}: broken")) } else { Ok(info) }
+}
+
+fn video_info(file: &str) -> Result<VideoInfo, String> {
+    let info = VideoInfo {
+        duration_ms: if file.ends_with(".mp4") { 61_500 } else { 0 },
+        width: 1920,
+        height: 1080,
+        video_codec: "h264".into(),
+        audio_codec: String::new(),
+    };
+    if file.contains("broken") { Err(format!("{file}: broken")) } else { Ok(info) }
+}
+
 fn main() {
+    let mut arguments = env::args().skip(1);
+    if let (Some("--info"), Some(file)) = (arguments.next().as_deref(), arguments.next()) {
+        if file.contains("slow") {
+            thread::sleep(Duration::from_millis(500));
+        }
+        let is_video = [".mp4", ".png", ".m3u8"].iter().any(|end| file.ends_with(end));
+        let answer = match is_video {
+            true => serde_json::to_string(&video_info(&file)),
+            false => serde_json::to_string(&sound_info(&file)),
+        };
+        println!("{}", answer.unwrap());
+        return;
+    }
     serve(Sounds::default());
 }

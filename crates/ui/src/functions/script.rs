@@ -8,9 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, Input, InputEvent, InputState, Paste, Redo, Undo,
-};
+use gpui_kit::component::input::{Copy, Cut, Editor, EditorState, InputEvent, Paste, Redo, Undo};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -18,7 +16,7 @@ use qlcrs_core::{Command, FunctionId, FunctionKind, Script, ScriptLanguage};
 
 use self::commands::Change;
 
-use super::form::{label, problem};
+use super::form::{form_of_field, label, problem, text_field};
 use super::player::problems_of;
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
@@ -31,7 +29,7 @@ use crate::shared::form::{Form, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
-use crate::shared::parts::{divider, form_line, test_switch, tool, toolbar};
+use crate::shared::parts::{divider, test_switch, tool, toolbar};
 use crate::theme::colours;
 
 /// What is typed becomes an edit once the hand rests this long.
@@ -472,29 +470,6 @@ impl ScriptEditor {
 
 fn script_of(function: &qlcrs_core::Function) -> Option<&Script> {
     if let FunctionKind::Script(script) = &function.kind { Some(script) } else { None }
-}
-
-fn text_field(text: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
-    let field = cx.new(|cx| InputState::new(window, cx).default_value(text));
-    // The dialog takes the focus when it opens.
-    let later = field.clone();
-    window.defer(cx, move |window, cx| {
-        later.update(cx, |field, cx| {
-            field.focus(window, cx);
-            field.select_all(window, cx);
-        });
-    });
-    field
-}
-
-fn form_of_field(
-    name: &'static str,
-    field: Entity<InputState>,
-) -> impl Fn(&mut Window, &mut App) -> AnyElement {
-    move |_, cx| {
-        let field = div().id("field").test_support().child(Input::new(&field).aria_label(name));
-        form_line(name, field, cx).into_any_element()
-    }
 }
 
 #[cfg(unix)]

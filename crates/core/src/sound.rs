@@ -39,6 +39,9 @@ pub struct SoundInfo {
     pub duration_ms: u32,
     pub channels: u16,
     pub sample_rate: u32,
+    /// In kb/s, on average.
+    #[serde(default)]
+    pub bitrate: u32,
 }
 
 /// What a video or picture is that can be shown.

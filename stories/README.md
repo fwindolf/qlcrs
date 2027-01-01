@@ -88,6 +88,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `add-type-channel`, `edit-mode` | removing a channel or a mode asks first | it is done at once | the editor has undo for every step |
 | `open-fixture-type` | there is one definition for all shows | it asks which one to edit if the show has another one than the library | the newer one must not get lost |
 | `capabilities-overlap` | the editor says so, and still saves | it does not save | QLC+ leaves out the second one when it reads the file |
+| `audio-change-file`, `video-address` | the function is renamed after the new file | only if it still has the name of the old one | a name that the user typed is not lost |
 
 ## Tests
 

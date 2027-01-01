@@ -731,6 +731,7 @@ fn new_function() {
             "new-matrix",
             "new-script",
         ];
+        // The ones for audio and video open files first, see the stories there.
         for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6", "7"]) {
             screen.click(button, cx);
             screen.wait(cx, |session| count(session) == before + 1);

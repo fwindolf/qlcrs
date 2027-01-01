@@ -31,5 +31,8 @@ pub fn info(path: &Path) -> Result<SoundInfo, String> {
         Duration::from_secs_f64(frames / f64::from(sample_rate))
     });
     let duration_ms = u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
-    Ok(SoundInfo { duration_ms, channels, sample_rate })
+    let size = path.metadata().map_or(0, |it| it.len());
+    let bitrate = (size * 8).checked_div(duration_ms.into()).unwrap_or(0);
+    let bitrate = u32::try_from(bitrate).unwrap_or(u32::MAX);
+    Ok(SoundInfo { duration_ms, channels, sample_rate, bitrate })
 }

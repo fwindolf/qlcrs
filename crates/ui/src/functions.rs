@@ -9,6 +9,7 @@ mod efx;
 mod folders;
 mod form;
 mod matrix;
+mod media;
 mod patterns;
 mod player;
 mod scene;
@@ -38,10 +39,13 @@ use self::edits::{FIRST_PATTERN, New};
 use self::folders::{
     Folders, Moved, ask_for_folder, ask_for_name, folder_of, parent_of, path_of, renamed,
 };
+use self::media::{Medium, duration_of, look, unplayable};
 use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
+use crate::shared::dialog::tell;
+use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of};
 use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
 use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
@@ -79,6 +83,8 @@ pub fn bindings() -> Vec<KeyBinding> {
     keys.push(KeyBinding::new(main_key!("5"), NewFunction(New::Collection), page));
     keys.push(KeyBinding::new(main_key!("6"), NewFunction(New::Matrix), page));
     keys.push(KeyBinding::new(main_key!("7"), NewFunction(New::Script), page));
+    keys.push(KeyBinding::new(main_key!("8"), NewFunction(New::Audio), page));
+    keys.push(KeyBinding::new(main_key!("9"), NewFunction(New::Video), page));
     keys.push(KeyBinding::new(main_key!("w"), OpenWizard, page));
     keys.extend(scene::bindings());
     keys.extend(steps::bindings());
@@ -515,11 +521,65 @@ impl Functions {
         // Beside what is selected.
         let folder = self.place().map_or(String::new(), |path| folder_of(&path).to_owned());
         let lacks_pattern = !self.rows.show.scripts.contains_key(FIRST_PATTERN);
-        if new == New::Matrix && lacks_pattern {
-            self.new_matrix(folder, cx);
-        } else {
-            self.make(new, folder, None, cx);
+        match new {
+            New::Matrix if lacks_pattern => self.new_matrix(folder, cx),
+            New::Audio => self.new_media(Medium::Sound, folder, window, cx),
+            New::Video => self.new_media(Medium::Video, folder, window, cx),
+            _ => self.make(new, folder, None, cx),
         }
+    }
+
+    /// Makes a function for each file that the user chooses.
+    fn new_media(
+        &mut self,
+        medium: Medium,
+        folder: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, what) = match medium {
+            Medium::Sound => ("Open audio files", "audio function"),
+            Medium::Video => ("Open video files", "video"),
+        };
+        let opened = self.opened;
+        pick_files(title, window, cx, move |this: &mut Self, paths, window, cx| {
+            let session = this.session.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let (mut files, mut refused) = (Vec::new(), Vec::new());
+                for path in paths {
+                    // The window may be closed by now.
+                    let Ok((source, found)) = cx.update(|_, cx| {
+                        let source = for_project(&path, session.read(cx).now().folder.as_deref());
+                        let found = look(&session, medium, &source, cx);
+                        (source, found)
+                    }) else {
+                        return;
+                    };
+                    match (found.await, medium) {
+                        (Err(error), Medium::Sound) => refused.push(error),
+                        // A video can be added before its player is installed. Its editor says so.
+                        (found, _) => files.push((source, duration_of(&found))),
+                    }
+                }
+                // The same, or it may show another project.
+                _ = this.update_in(cx, |this, window, cx| {
+                    if this.opened != opened {
+                        return;
+                    }
+                    if !refused.is_empty() {
+                        tell(unplayable(refused.len()), refused, window, cx);
+                    }
+                    if !files.is_empty() {
+                        let label = format!("Add {}", count(files.len(), what));
+                        let (commands, ids) = edits::media(&this.rows.show, &folder, medium, files);
+                        // As in QLC+, which opens the last one.
+                        this.awaited = ids.last().copied().into_iter().collect();
+                        this.edit(label, commands, cx);
+                    }
+                });
+            })
+            .detach();
+        });
     }
 
     /// Gets the first pattern of a matrix from the library.

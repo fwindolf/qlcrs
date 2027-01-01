@@ -13,10 +13,34 @@ pub fn pick_file<V: 'static>(
     cx: &mut Context<V>,
     then: impl FnOnce(&mut V, PathBuf, &mut Window, &mut Context<V>) + 'static,
 ) {
+    pick(title, false, window, cx, |this, paths, window, cx| {
+        if let Some(path) = paths.into_iter().next() {
+            then(this, path, window, cx);
+        }
+    });
+}
+
+/// The same for several files at once. There is at least one.
+pub fn pick_files<V: 'static>(
+    title: &str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl FnOnce(&mut V, Vec<PathBuf>, &mut Window, &mut Context<V>) + 'static,
+) {
+    pick(title, true, window, cx, then);
+}
+
+fn pick<V: 'static>(
+    title: &str,
+    multiple: bool,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl FnOnce(&mut V, Vec<PathBuf>, &mut Window, &mut Context<V>) + 'static,
+) {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
-        multiple: false,
+        multiple,
         prompt: Some(title.to_owned().into()),
     });
     cx.spawn_in(window, async move |this, cx| {
@@ -24,8 +48,8 @@ pub fn pick_file<V: 'static>(
         // What asked may be closed by now.
         _ = this.update_in(cx, |this, window, cx| match chosen {
             Ok(paths) => {
-                if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
-                    then(this, path, window, cx);
+                if let Some(paths) = paths.filter(|paths| !paths.is_empty()) {
+                    then(this, paths, window, cx);
                 }
             }
             Err(error) => {

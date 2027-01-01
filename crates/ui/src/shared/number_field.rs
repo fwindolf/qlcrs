@@ -238,6 +238,15 @@ impl NumberField {
             cx.emit(Chosen(value));
         }
     }
+
+    /// Takes a number that was typed, for who cannot wait for [`Chosen`], such as before an undo.
+    pub fn take_typed(&mut self, cx: &App) -> Option<u32> {
+        let value = self.value(cx);
+        (value != self.shown).then(|| {
+            self.shown = value;
+            value
+        })
+    }
 }
 
 fn write(value: u32, is_decimal: bool) -> String {

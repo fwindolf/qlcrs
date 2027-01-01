@@ -103,7 +103,13 @@ fn tells_what_a_file_is() {
             }
         }
     };
-    let info = SoundInfo { duration_ms: 1000, channels: 1, sample_rate: RATE };
+    let info = SoundInfo {
+        duration_ms: 1000,
+        channels: 1,
+        sample_rate: RATE,
+        // 16 bits for each of them, and the head of the file.
+        bitrate: RATE * 16 / 1000,
+    };
     let song = folder.path().join("song.wav");
     assert_eq!(ask(Request::SoundInfo(song)), Ok(Answer::SoundInfo(info)));
     let project = folder.path().join("show.qxw");

@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Chaser, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix, PatternRef,
-    RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing,
+    Audio, Chaser, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix, PatternRef,
+    RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing, Video, VideoView,
 };
 
+use super::media::{Medium, name_of_file};
 use crate::icons::QlcIcon;
 use crate::shared::function_tree::{kind_of, name_of};
 
@@ -101,10 +102,12 @@ pub enum New {
     Collection,
     Matrix,
     Script,
+    Audio,
+    Video,
 }
 
 impl New {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Scene,
         Self::Chaser,
         Self::Sequence,
@@ -112,6 +115,8 @@ impl New {
         Self::Collection,
         Self::Matrix,
         Self::Script,
+        Self::Audio,
+        Self::Video,
     ];
 
     /// The ID of its button, its icon, the tooltip and what the edit is called.
@@ -126,6 +131,8 @@ impl New {
             }
             Self::Matrix => ("new-matrix", QlcIcon::Matrix, "New RGB matrix", "Add RGB matrix"),
             Self::Script => ("new-script", QlcIcon::Script, "New script", "Add script"),
+            Self::Audio => ("new-audio", QlcIcon::Audio, "New audio", "Add audio"),
+            Self::Video => ("new-video", QlcIcon::Video, "New video", "Add video"),
         }
     }
 }
@@ -159,6 +166,8 @@ pub fn new(
             FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
         }
         New::Script => FunctionKind::Script(Script::default()),
+        New::Audio => audio(String::new()),
+        New::Video => video(String::new()),
         New::Efx => {
             speed.duration = 20_000;
             FunctionKind::Efx(Efx::default())
@@ -189,6 +198,35 @@ const TIMING: Timing = Timing {
     fade_out: SpeedSource::Function,
     duration: SpeedSource::Common,
 };
+
+/// A function for each file, with how long it plays.
+pub fn media(
+    show: &Show,
+    folder: &str,
+    medium: Medium,
+    files: Vec<(String, u32)>,
+) -> (Vec<Command>, Vec<FunctionId>) {
+    let ids = (show.next_function_id().0..).map(FunctionId);
+    let make = |(id, (source, duration)): (FunctionId, (String, u32))| {
+        let name = name_of_file(&source);
+        let kind = match medium {
+            Medium::Sound => audio(source),
+            Medium::Video => video(source),
+        };
+        let speed = Speed { duration, ..Speed::default() };
+        let function = Function { folder: folder.to_owned(), speed, ..function(name, kind) };
+        (Command::PutFunction(id, function), id)
+    };
+    ids.zip(files).map(make).unzip()
+}
+
+fn audio(file: String) -> FunctionKind {
+    FunctionKind::Audio(Audio { file, device: String::new(), volume: 100, loops: false })
+}
+
+fn video(source: String) -> FunctionKind {
+    FunctionKind::Video(Video { source, loops: false, view: VideoView::default() })
+}
 
 /// A new matrix, with the speed that it has in QLC+.
 pub fn matrix(group: Option<GroupId>, pattern: PatternRef) -> (Speed, FunctionKind) {

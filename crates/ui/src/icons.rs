@@ -21,6 +21,7 @@ macro_rules! icons {
 icons! {
     New = "filenew",
     Open = "fileopen",
+    Global = "global",
     Save = "filesave",
     SaveAs = "filesaveas",
     Import = "fileimport",

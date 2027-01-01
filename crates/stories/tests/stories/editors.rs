@@ -672,7 +672,12 @@ fn choose_own(
     wait_for_matrix(screen, |matrix| wanted(&matrix.pattern), cx);
 }
 
-fn type_into(screen: &Screen, field: impl Into<ElementId>, text: &str, cx: &mut TestAppContext) {
+pub fn type_into(
+    screen: &Screen,
+    field: impl Into<ElementId>,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
     screen.click(field, cx);
     screen.press(&["main-a"], cx);
     screen.write(text, cx);

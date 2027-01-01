@@ -79,8 +79,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | RGB matrix editor | editor | rgbmatrixeditor | `matrix-group`, `matrix-pattern`, `matrix-colours`, `matrix-reset-colour`, `matrix-pattern-options`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum`, `matrix-blend-mode`, `matrix-control-mode`, `matrix-dimmer-control`, `matrix-run-order`, `matrix-speed`, `matrix-preview`, `matrix-to-sequence`, `matrix-test`, `test-function` | Functions: RGB matrix | partly: the preview does not show sound |
 | Script editor | editor | scripteditor | `script-write`, `script-check`, `script-functions`, `script-stop-on-exit`, `script-test` | Functions: script editor, partly: without `script-stop-on-exit` | yes |
 | Script editor, dialogs to insert a command | dialog | scripteditor | `script-insert-command`, `script-fixture`, `script-wait-random`, `script-blackout`, `script-system-command` | Functions: script editor | yes |
-| Audio editor | editor | audioeditor | `audio-add-files`, `audio-change-file`, `audio-fades`, `audio-volume`, `audio-loop`, `audio-device`, `test-function` | Functions: audio editor, partly: without `audio-add-files` | no |
-| Video editor | editor | videoeditor | `video-add-files`, `video-address`, `video-screen`, `video-loop`, `test-function` | Functions: video editor, partly: without `video-add-files` | no |
+| Audio editor | editor | audioeditor | `audio-add-files`, `audio-change-file`, `audio-fades`, `audio-volume`, `audio-loop`, `audio-device`, `test-function` | Functions: audio editor | yes |
+| Video editor | editor | videoeditor | `video-add-files`, `video-address`, `video-screen`, `video-loop`, `test-function` | Functions: video editor | yes |
 
 ## Shows
 

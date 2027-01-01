@@ -1,11 +1,13 @@
-//! What the options of matrices and effects have in common.
+//! What the options of functions have in common.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::RunOrder;
 
+use crate::shared::parts::form_line;
 use crate::theme::colours;
 
 const ORDERS: [(RunOrder, &str); 3] =
@@ -69,4 +71,32 @@ pub fn run_order<V: 'static>(
                     })),
             ),
         )
+}
+
+/// For a small window that asks for one text.
+pub fn text_field(
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    let field = cx.new(|cx| InputState::new(window, cx).default_value(text));
+    // The dialog takes the focus when it opens.
+    let later = field.clone();
+    window.defer(cx, move |window, cx| {
+        later.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+    });
+    field
+}
+
+pub fn form_of_field(
+    name: &'static str,
+    field: Entity<InputState>,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement {
+    move |_, cx| {
+        let field = div().id("field").test_support().child(Input::new(&field).aria_label(name));
+        form_line(name, field, cx).into_any_element()
+    }
 }

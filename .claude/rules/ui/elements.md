@@ -26,6 +26,7 @@ paths:
   field has it, no key of the console works.
 - A button of the kit does not take the focus, so a field does not notice the click. A command finishes what is being
   typed first if it uses it or moves what it belongs to.
+  It sends that edit itself, because an event of the field arrives only after the command, such as an undo.
 - A control that stands for several others, such as the fader of a group, still agrees with them after they were
   changed or reset elsewhere.
 - Long text is cut at the end and readable in a tooltip. A region that shrinks says which of its parts gives way.
