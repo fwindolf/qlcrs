@@ -17,6 +17,7 @@ use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
 use crate::app::App;
+use crate::arguments::{self, Options};
 use crate::launch::Launch;
 use crate::session::Session;
 
@@ -97,6 +98,11 @@ pub(crate) fn start_engine(socket: &str, find: fn(&str) -> Option<PathBuf>) {
     thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
 }
 
+/// The test project.
+pub fn project() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
+}
+
 /// Opens the test project. Also returns the name of the engine's socket.
 pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
     open_with(test, |_| None, cx)
@@ -108,6 +114,16 @@ pub(crate) fn open_with(
     find: fn(&str) -> Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Screen, String) {
+    open_as(test, find, &arguments::parse([project().into()]).unwrap(), cx)
+}
+
+/// The same with the options of the command line, except for the engine.
+pub fn open_as(
+    test: &str,
+    find: fn(&str) -> Option<PathBuf>,
+    options: &Options,
+    cx: &mut TestAppContext,
+) -> (Screen, String) {
     // Answers come from real threads.
     cx.executor().allow_parking();
     let socket = format!("qlcrs-ui-{test}-{}", std::process::id());
@@ -116,13 +132,21 @@ pub(crate) fn open_with(
     // Dialogs slide in real time, so on a slow computer a click would miss what it is for. One that fades out
     // would still be there, depending on how long the test waited before.
     cx.update(|cx| cx.set_reduce_motion(true));
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
     // There is no engine to start next to a test, so it keeps trying.
-    let launch = Launch { socket: socket.clone(), resources: Some("unused".into()) };
-    let session = cx.new(|cx| Session::new(launch, Some(project), cx));
+    let launch = Launch { socket: socket.clone(), resources: Some("unused".into()), log: None };
+    let session = cx.new(|cx| {
+        let mut session = Session::new(launch, options.project.clone(), cx);
+        session.set_operate(options.operate);
+        session.notice = options.notice.clone();
+        session
+    });
     let mut app = None;
     let window = cx.open_window(size(px(1200.0), px(800.0)), |window, cx| {
-        let view = cx.new(|cx| App::new(session.clone(), window, cx));
+        let view = cx.new(|cx| {
+            let app = App::new(session.clone(), window, cx);
+            app.place_close_button(options.close_button, cx);
+            app
+        });
         app = Some(view.clone());
         // Fields only notice that they are left in an active window.
         window.activate_window();

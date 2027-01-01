@@ -1,5 +1,6 @@
 //! Finds the engine, or starts it.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Receiver;
@@ -17,6 +18,8 @@ pub struct Launch {
     pub socket: String,
     /// The folder with the fixtures, scripts and modifiers of QLC+.
     pub resources: Option<PathBuf>,
+    /// Where an engine that is started now writes what goes wrong, and its adapters, too.
+    pub log: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -44,7 +47,7 @@ impl Launch {
             Err(_) => {}
         }
         let resources = self.resources.as_deref().ok_or(LaunchError::NoResources)?;
-        let mut engine = engine_command(&self.socket, resources)?.spawn().map_err(|error| {
+        let mut engine = self.engine_command(resources)?.spawn().map_err(|error| {
             LaunchError::Failed(format!("The engine program could not be started: {error}"))
         })?;
         let until = Instant::now() + START;
@@ -76,23 +79,33 @@ pub fn installed(name: &str) -> io::Result<PathBuf> {
     Ok(env::current_exe()?.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX)))
 }
 
-fn engine_command(socket: &str, resources: &Path) -> io::Result<Command> {
-    let mut command = Command::new(installed("qlcrs-engine")?);
-    command.args(["--socket", socket]).arg(resources);
-    command.stdin(Stdio::null()).stdout(Stdio::null());
-    // Closing the terminal or pressing Ctrl+C there must not end the show.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-        );
+impl Launch {
+    fn engine_command(&self, resources: &Path) -> io::Result<Command> {
+        let mut command = Command::new(installed("qlcrs-engine")?);
+        command.args(["--socket", &self.socket]).arg(resources);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        // The show matters more than its log.
+        if let Some(Ok(log)) = self.log.as_deref().map(open_log) {
+            command.stderr(log);
+        }
+        // Closing the terminal or pressing Ctrl+C there must not end the show.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            std::os::windows::process::CommandExt::creation_flags(
+                &mut command,
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+            );
+        }
+        Ok(command)
     }
-    Ok(command)
+}
+
+pub fn open_log(log: &Path) -> io::Result<File> {
+    File::options().append(true).create(true).open(log)
 }
 
 /// Where the installers of QLC+ put the fixtures.

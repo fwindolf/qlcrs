@@ -19,6 +19,9 @@ Start the user interface. It uses the fixtures of an installed QLC+, or of the f
     cargo build --workspace
     target/debug/qlcrs [--resources <QLC+ folder>] [<project.qxw>]
 
+It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen`; `--help` lists them. On Windows
+only a debug build can show that list.
+
 It starts the engine, which plays the show, or joins the one that runs already. The engine also works
 alone:
 

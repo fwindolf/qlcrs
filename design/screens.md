@@ -24,7 +24,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Window with six tabs | window | app | `switch-areas`, `detach-area`, `colours-of-interface`, `tooltips`, `language` | Window and toolbar, partly: without `detach-area`, `colours-of-interface`, `tooltips`, `language` | partly |
-| Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `open-recent`, `unsaved-mark`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | partly |
+| Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `open-recent`, `unsaved-mark`, `open-help`, `about` | partly |
 | File dialogs for open and save as | dialog | app | `open-project`, `save-project-as` | Window and toolbar | partly |
 | Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | partly |
 | Errors after opening | window | app | `open-reports-problems` | no | yes |

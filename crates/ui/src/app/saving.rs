@@ -57,8 +57,10 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
     if now.status != Status::Connected {
         return true;
     }
-    let runs = !now.now().live.active.is_empty();
-    if !runs && !now.has_unsaved() {
+    let is_kiosk = now.is_kiosk();
+    // A kiosk takes the show with it, because nobody could operate it any more.
+    let runs = !now.now().live.active.is_empty() && !is_kiosk;
+    if !runs && !now.has_unsaved() && !is_kiosk {
         session.update(cx, |session, cx| session.ask(Request::Shutdown, cx));
         return true;
     }
@@ -72,6 +74,18 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
                 Some(0) => return cx.update(|cx| cx.quit()),
                 Some(1) => {}
                 _ => return,
+            }
+        }
+        if is_kiosk {
+            // Somebody in the audience may have found the button.
+            const ANSWERS: (&[&str], usize) = (&["Close", "Cancel"], 1);
+            let question = "Close the program?";
+            let text = Some("The show ends, too.");
+            let answer =
+                handle.update(cx, |_, window, cx| choose(question, text, ANSWERS, window, cx));
+            let Ok(answer) = answer else { return };
+            if answer.await != Ok(0) {
+                return;
             }
         }
         let asked = handle.update(cx, |_, window, cx| ask_to_save(&session, window, cx));

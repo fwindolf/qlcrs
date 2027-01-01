@@ -1,6 +1,7 @@
 //! Draws the widgets of the console where the project puts them, in the colours, fonts and pictures
 //! that the user gave them.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
@@ -17,6 +18,7 @@ use qlcrs_core::{
 };
 
 use super::Console;
+use crate::app::may_close;
 use crate::icons::QlcIcon;
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::parts::{number, play_sign};
@@ -166,9 +168,43 @@ impl Console {
             })
             .map(|(id, widget)| match self.editing.areas.get(&id) {
                 Some(&area) => self.draw(id, &Widget { area, ..widget.clone() }, around, cx),
-                None => self.draw(id, widget, around, cx),
+                None => self.draw(id, &self.as_collapsed(id, widget), around, cx),
             })
             .collect()
+    }
+
+    /// A frame as the user of a kiosk left it.
+    fn as_collapsed<'a>(&self, id: WidgetId, widget: &'a Widget) -> Cow<'a, Widget> {
+        let mut widget = Cow::Borrowed(widget);
+        if let Some(&collapsed) = self.collapsed.get(&id)
+            && let WidgetKind::Frame(frame) = &mut widget.to_mut().kind
+        {
+            frame.collapsed = collapsed;
+        }
+        widget
+    }
+
+    /// Above all widgets and with their zoom, as in QLC+.
+    pub(super) fn draw_close_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let place = self.close_button?;
+        let button = Button::new("close-program")
+            .size_full()
+            .icon(IconName::X)
+            .tooltip("Close the program")
+            .on_click(cx.listener(|this, _, window, cx| {
+                if may_close(&this.session, window, cx) {
+                    cx.quit();
+                }
+            }));
+        let pixels = |length: Pixels| unit(length.into());
+        let element = div()
+            .absolute()
+            .left(pixels(place.origin.x))
+            .top(pixels(place.origin.y))
+            .w(pixels(place.size.width))
+            .h(pixels(place.size.height));
+        // What it covers must not get the click.
+        Some(element.block_mouse_except_scroll().child(button))
     }
 
     fn draw(
@@ -766,8 +802,8 @@ impl Console {
             true => self.layers.inside(Some(id)).iter().filter_map(get).collect(),
             false => vec![(id, widget)],
         });
-        widgets.fold(SIZE, |(right, bottom), (_, widget)| {
-            let (width, height) = size_of(widget);
+        widgets.fold(SIZE, |(right, bottom), (id, widget)| {
+            let (width, height) = size_of(&self.as_collapsed(id, widget));
             let end = |start: i32, length: u32| start.max(0).unsigned_abs().saturating_add(length);
             (right.max(end(widget.area.x, width)), bottom.max(end(widget.area.y, height)))
         })

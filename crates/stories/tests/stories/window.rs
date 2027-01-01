@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, point,
-    run_test,
+    AppContext, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, bounds,
+    point, px, run_test, size,
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
@@ -22,8 +22,9 @@ use qlcrs_core::{
     Function, FunctionId, FunctionKind, GenericMode, GroupId, GroupInput, LiveAction, Merge,
     Modifier, NewFixtures, PatternRef, Scene, Show,
 };
-use qlcrs_ui::session::{ControlUsed, ListLosses, Session};
-use qlcrs_ui::testing::{Screen, open, own_library};
+use qlcrs_ui::arguments::parse;
+use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
+use qlcrs_ui::testing::{Screen, open_as, own_library, project};
 
 use crate::{Test, tests};
 
@@ -117,6 +118,10 @@ pub fn tests() -> Vec<Test> {
         channel_group_input,
         order_channel_groups,
         delete_channel_group,
+        start_with_project,
+        start_operating,
+        start_kiosk,
+        kiosk_close_button,
     ];
     all.extend(console::tests());
     all.extend(desk::tests());
@@ -154,6 +159,15 @@ const REDS: ChannelsGroupId = ChannelsGroupId(0);
 
 /// Opens the test project in a window. The name keeps the engines of the tests apart.
 pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    started_with(&[], name, story);
+}
+
+/// The same after a start with this in front of the project on the command line.
+fn started_with(
+    arguments: &[&str],
+    name: &str,
+    story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
     // What the macro for GPUI tests does, which only makes tests for the harness of Rust.
     run_test(
         1,
@@ -161,7 +175,9 @@ pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefU
         0,
         &mut |dispatcher, _| {
             let mut cx = TestAppContext::build(dispatcher.clone(), None);
-            let (screen, _) = open(name, &mut cx);
+            let options =
+                parse(arguments.iter().map(Into::into).chain([project().into()])).unwrap();
+            let (screen, _) = open_as(name, |_| None, &options, &mut cx);
             story(&screen, &mut cx);
             drop(screen);
             cx.run_until_parked();
@@ -1950,4 +1966,99 @@ fn delete_channel_group() {
         let left = screen.session.read_with(cx, |session, _| channel_groups(session).remove(0));
         assert_eq!(left.name, "Reds");
     });
+}
+
+fn start_with_project() {
+    started_with(&["--open"], "story-start-project", |screen, cx| {
+        let open = screen.session.read_with(cx, |session, _| session.now().project.clone());
+        assert_eq!(open, Some(project()));
+    });
+}
+
+fn start_operating() {
+    started_with(&["--operate"], "story-start-operating", |screen, cx| {
+        screen.wait(cx, |session| session.now().live.operating);
+        // It is only about the start.
+        screen.click("mode", cx);
+        screen.wait(cx, |session| !session.now().live.operating);
+        screen.settle(cx);
+        assert!(!screen.session.read_with(cx, |session, _| session.now().live.operating));
+    });
+}
+
+fn start_kiosk() {
+    started_with(&["--kiosk"], "story-start-kiosk", |screen, cx| {
+        let operates = |session: &Session| session.now().live.operating;
+        screen.wait(cx, operates);
+        assert!(is_there(screen, "console", cx));
+        for name in ["mode", "save", "open", "undo", "Functions", "Simple Desk"] {
+            assert!(!is_there(screen, name, cx), "{name}");
+        }
+        // Nobody there can do anything about parts that are missing.
+        screen.wait(cx, |session| session.losses.is_some());
+        assert!(!is_there(screen, "dismiss-losses", cx));
+        // No key leads out of it either.
+        let number = screen.session.read_with(cx, |session, _| session.now().number);
+        screen.press(&["main-z", "main-shift-s", "main-a", "delete"], cx);
+        screen.settle(cx);
+        let now = screen.session.read_with(cx, |session, _| session.now().clone());
+        assert!(now.live.operating);
+        assert_eq!(now.number, number);
+        // QLC+ forgets at the end of a kiosk which frames were collapsed, so this is no edit.
+        let songs = |cx: &mut TestAppContext| {
+            let height = cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(("widget", 2_usize)).bounds().size.height
+            });
+            height.unwrap()
+        };
+        let open = songs(cx);
+        for is_open in [false, true] {
+            screen.click(("collapse", 2_usize), cx);
+            screen.settle(cx);
+            assert_eq!(songs(cx) == open, is_open);
+        }
+        assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), number);
+        // Another window can, and then it goes back at once.
+        act(screen, LiveAction::Operate(false), cx);
+        screen.settle(cx);
+        screen.wait(cx, operates);
+    });
+}
+
+fn kiosk_close_button() {
+    started_with(
+        &["--kiosk", "--closebutton", "30,40,80,50"],
+        "story-kiosk-close",
+        |screen, cx| {
+            screen.wait(cx, |session| session.now().live.operating);
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                // From the corner of the console, next to the grand master.
+                let place = window.find("close-program").bounds();
+                let corner = window.find("console").bounds().origin;
+                assert!(corner.x > px(0.0));
+                let from_corner = point(px(30.0), px(40.0));
+                assert_eq!(place, bounds(corner + from_corner, size(px(80.0), px(50.0))));
+            })
+            .unwrap();
+            // It ends a show that runs, too.
+            act(screen, LiveAction::Start(LOOP), cx);
+            screen.wait(cx, |session| !session.now().live.active.is_empty());
+            screen.click("close-program", cx);
+            cx.run_until_parked();
+            screen.click("Cancel", cx);
+            screen.settle(cx);
+            // The safe answer is the one for Enter.
+            screen.click("close-program", cx);
+            cx.run_until_parked();
+            screen.press(&["enter"], cx);
+            screen.settle(cx);
+            assert!(screen.session.read_with(cx, |session, _| session.status == Status::Connected));
+            screen.click("close-program", cx);
+            cx.run_until_parked();
+            screen.click("Close", cx);
+            screen.wait(cx, |session| session.status != Status::Connected);
+        },
+    );
 }

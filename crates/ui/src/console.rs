@@ -70,6 +70,10 @@ pub struct Console {
     scrolled: Option<Instant>,
     /// Which of [`Layers::pages`] is open.
     page: Option<WidgetId>,
+    /// The frames that were collapsed or expanded in a kiosk, which does not change the show.
+    collapsed: BTreeMap<WidgetId, bool>,
+    /// Where a kiosk has a button to close the program.
+    pub close_button: Option<Bounds<Pixels>>,
     /// The page that the engine had open last. A controller can open another one.
     engine_page: Option<WidgetId>,
     focus: FocusHandle,
@@ -181,6 +185,8 @@ impl Console {
             under: None,
             scrolled: None,
             page: None,
+            collapsed: BTreeMap::new(),
+            close_button: None,
             engine_page: None,
             focus: cx.focus_handle(),
             typing: None,
@@ -204,7 +210,8 @@ impl Console {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let now = session.now();
-        let operating = now.live.operating;
+        // A kiosk switches back at once.
+        let operating = now.live.operating || session.is_kiosk();
         let opened = session.opened;
         if self.layers.of.as_ptr() != Arc::as_ptr(&now.show) {
             self.layers = Layers::new(&now.show);
@@ -216,6 +223,7 @@ impl Console {
         self.follow_page(cx);
         if std::mem::replace(&mut self.opened, opened) != opened {
             // The same numbers mean other widgets now.
+            self.collapsed.clear();
             self.forget_project(window, cx);
         }
         if self.operating != operating {
@@ -421,7 +429,7 @@ impl Console {
         }
     }
 
-    /// Belongs to the show, as in QLC+.
+    /// Belongs to the show, as in QLC+, except in a kiosk.
     fn collapse(&mut self, id: WidgetId, cx: &mut Context<Self>) {
         let mut widget = match self.session.read(cx).now().show.console.get(&id) {
             Some(widget) => widget.clone(),
@@ -429,6 +437,11 @@ impl Console {
         };
         let WidgetKind::Frame(frame) = &mut widget.kind else { return };
         frame.collapsed = !frame.collapsed;
+        if self.session.read(cx).is_kiosk() {
+            let collapsed = self.collapsed.entry(id).or_insert(!frame.collapsed);
+            *collapsed = !*collapsed;
+            return cx.notify();
+        }
         let what = if frame.collapsed { "Collapse" } else { "Expand" };
         let label = format!("{what} {}", widget.caption);
         self.session.update(cx, |session, cx| {
@@ -511,7 +524,8 @@ impl Render for Console {
             // It may not be true any more.
             .when(!is_connected, |board| board.opacity(OFF))
             .children(self.draw_inside(None, 0, &around, cx))
-            .children(self.draw_selection(cx));
+            .children(self.draw_selection(cx))
+            .children(self.draw_close_button(cx));
         let tools = self.is_designing().then(|| self.tools(cx));
         let scrolled = div()
             .id("console")

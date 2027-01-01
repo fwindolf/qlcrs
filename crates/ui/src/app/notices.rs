@@ -112,7 +112,8 @@ impl App {
             _ => None,
         };
         let notice = session.notice.clone();
-        let losses = session.losses.clone();
+        // Who uses a kiosk can do nothing about it.
+        let losses = session.losses.clone().filter(|_| !session.is_kiosk());
         let silent = silent(session.now());
         // Without an engine nothing plays at all, which is said already.
         let is_news = lost.is_none() && silent.iter().any(|it| !self.known_silent.contains(it));

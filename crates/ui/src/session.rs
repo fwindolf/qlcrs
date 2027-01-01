@@ -87,7 +87,21 @@ pub struct Session {
     is_monitored: bool,
     watches_devices: bool,
     watches_sound: bool,
+    operate: Operate,
+    /// The ID of the request to start operate mode.
+    starting: Option<u64>,
     _connection: Task<()>,
+}
+
+/// What the command line says about operate mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Operate {
+    #[default]
+    AsItIs,
+    /// Once the first project is open.
+    AtStart,
+    /// Whatever somebody else does, and only the console is there.
+    Always,
 }
 
 /// A fader or button of a controller was used.
@@ -133,7 +147,34 @@ impl Session {
             is_monitored: false,
             watches_devices: false,
             watches_sound: false,
+            operate: Operate::AsItIs,
+            starting: None,
             _connection: Self::keep_connected(cx),
+        }
+    }
+
+    pub fn set_operate(&mut self, operate: Operate) {
+        self.operate = operate;
+    }
+
+    /// Whether the window only shows the console, for somebody who must not change the show.
+    pub fn is_kiosk(&self) -> bool {
+        self.operate == Operate::Always
+    }
+
+    /// Switches to operate mode if the command line says so.
+    fn start_operating(&mut self, cx: &mut Context<Self>) {
+        let operating = self.now().live.operating;
+        // Opening a project would end it.
+        let is_ready = self.client.is_some() && self.opening.is_none() && self.starting.is_none();
+        if !is_ready || self.operate == Operate::AsItIs {
+            return;
+        }
+        if !operating {
+            self.starting = self.ask(Request::Act(LiveAction::Operate(true)), cx);
+        }
+        if self.operate == Operate::AtStart {
+            self.operate = Operate::AsItIs;
         }
     }
 
@@ -418,6 +459,7 @@ impl Session {
         } else if let Some(project) = reopen {
             (self.opening, self.opens_again) = (self.ask(Request::OpenAgain(project), cx), true);
         }
+        self.start_operating(cx);
         cx.notify();
     }
 
@@ -460,6 +502,7 @@ impl Session {
         self.status = Status::Lost(reason);
         self.client = None;
         self.opening = None;
+        self.starting = None;
         self.saving = None;
         self.edits.clear();
         self.questions.clear();
@@ -509,11 +552,13 @@ impl Session {
                 FromEngine::Refused(reason) => return Err(reason),
             }
         }
+        self.start_operating(cx);
         Ok(())
     }
 
     fn answered(&mut self, id: u64, result: Result<Answer, String>, cx: &mut Context<Self>) {
         self.edits.remove(&id);
+        self.starting.take_if(|starting| *starting == id);
         let question = self.questions.remove(&id);
         let opened = self.opening == Some(id);
         if opened {
@@ -571,7 +616,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn everybody_hears_which_control_was_used(cx: &mut TestAppContext) {
-        let launch = Launch { socket: "qlcrs-ui-no-input".into(), resources: None };
+        let launch = Launch { socket: "qlcrs-ui-no-input".into(), resources: None, log: None };
         let session = cx.new(|cx| Session::new(launch, None, cx));
         let heard = std::rc::Rc::new(std::cell::Cell::new(None));
         let (used, told) = (ControlUsed { universe: 1, channel: 7, value: 3 }, heard.clone());
@@ -586,7 +631,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_notice_about_a_show_goes_away_with_it(cx: &mut TestAppContext) {
         // Without an engine, and without the files to start one.
-        let launch = Launch { socket: "qlcrs-ui-no-engine".into(), resources: None };
+        let launch = Launch { socket: "qlcrs-ui-no-engine".into(), resources: None, log: None };
         let session = cx.new(|cx| Session::new(launch, None, cx));
         session.update(cx, |session, cx| {
             session.take(vec![opened(true)], cx).unwrap();

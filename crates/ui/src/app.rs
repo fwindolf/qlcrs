@@ -23,7 +23,8 @@ use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
 use self::notices::{Listed, Silent};
-use self::saving::{ask_to_save, may_close, save};
+pub use self::saving::may_close;
+use self::saving::{ask_to_save, save};
 use crate::console::{self, Console};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
@@ -35,7 +36,7 @@ use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, tool};
 use crate::theme::{colours, sizes};
-use crate::{launch, main_key, monitor, theme};
+use crate::{main_key, monitor, theme};
 
 actions!(
     qlcrs,
@@ -188,7 +189,7 @@ impl App {
         })
         .detach();
         Self {
-            page: Page::Functions,
+            page: if session.read(cx).is_kiosk() { Page::Console } else { Page::Functions },
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
@@ -202,6 +203,11 @@ impl App {
             focus,
             left: None,
         }
+    }
+
+    /// Where the console of a kiosk has a button to close the program.
+    pub fn place_close_button(&self, place: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
+        self.console.update(cx, |console, _| console.close_button = place);
     }
 
     #[cfg(test)]
@@ -385,7 +391,8 @@ impl App {
 
     /// Where the keys that are pressed now belong to.
     fn context(&self, cx: &gpui_kit::App) -> String {
-        let designs = !self.session.read(cx).now().live.operating;
+        let session = self.session.read(cx);
+        let designs = !session.now().live.operating && !session.is_kiosk();
         match designs && self.page == Page::Console {
             true => format!("{CONTEXT} {}", console::CONTEXT),
             false => CONTEXT.into(),
@@ -682,7 +689,8 @@ impl App {
                     .into_any_element()
             }
             Status::Connecting => empty("Starting", None, cx).into_any_element(),
-            _ if session.now().project.is_none()
+            _ if !session.is_kiosk()
+                && session.now().project.is_none()
                 && session.now().show.functions.is_empty()
                 && session.now().show.fixtures.is_empty() =>
             {
@@ -709,6 +717,7 @@ impl App {
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let is_kiosk = self.session.read(cx).is_kiosk();
         let context = KeyContext::parse(&self.context(cx)).unwrap_or_default();
         v_flex()
             .track_focus(&self.focus)
@@ -725,12 +734,6 @@ impl Render for App {
             .on_modifiers_changed(cx.listener(|this, event, _, cx| {
                 this.console.update(cx, |console, cx| console.modifiers_changed(event, cx));
             }))
-            .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
-                this.choose_project(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SaveProject, _, cx| this.save(false, cx)))
-            .on_action(cx.listener(|this, _: &SaveProjectAs, _, cx| this.save(true, cx)))
-            .on_action(cx.listener(|this, _: &SwitchMode, window, cx| this.switch_mode(window, cx)))
             .on_action(cx.listener(|this, _: &StopAll, _, cx| {
                 this.act(LiveAction::StopAll { fade_out: 0 }, cx);
             }))
@@ -750,23 +753,33 @@ impl Render for App {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
-            .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.finish_typing(cx);
                 if may_close(&this.session, window, cx) {
                     cx.quit();
                 }
             }))
+            .when(!is_kiosk, |view| {
+                view.on_action(cx.listener(|this, _: &OpenProject, window, cx| {
+                    this.choose_project(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
+                .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
+                .on_action(cx.listener(|this, _: &SaveProject, _, cx| this.save(false, cx)))
+                .on_action(cx.listener(|this, _: &SaveProjectAs, _, cx| this.save(true, cx)))
+                .on_action(
+                    cx.listener(|this, _: &SwitchMode, window, cx| this.switch_mode(window, cx)),
+                )
+                .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
+                .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
+            })
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.bar(window, cx))
+            .when(!is_kiosk, |view| view.child(self.bar(window, cx)))
             .child(v_flex().flex_1().min_h_0().child(self.content(cx)))
             .child(self.notices(window, cx))
-            .child(self.tabs(window, cx))
+            .when(!is_kiosk, |view| view.child(self.tabs(window, cx)))
     }
 }
 
@@ -777,10 +790,4 @@ fn within_reach(control: impl IntoElement, is_behind: bool, cx: &gpui_kit::App) 
     }
     let back = div().rounded(cx.theme().radius).bg(cx.theme().title_bar).occlude();
     deferred(back.child(control)).with_priority(TOP_PRIORITY).into_any_element()
-}
-
-/// The options of the command line.
-pub struct Options {
-    pub launch: launch::Launch,
-    pub project: Option<PathBuf>,
 }
