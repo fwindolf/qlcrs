@@ -842,7 +842,7 @@ fn context_menu(
         this.delete_selected(cx);
     });
     let locked = page.fixtures().into_iter().map(|id| Scope::Item(Part::Fixture(id))).collect();
-    let lock = fixtures.then(|| lock_item(&page.session, locked, cx));
+    let lock = fixtures.then(|| lock_item(&page.session, locked, cx)).flatten();
     let is_one = page.one_fixture().is_some();
     let properties =
         item(tr!("Properties"), can_edit, |this, window, cx| this.change_fixture(window, cx));

@@ -1,5 +1,7 @@
 //! The commands that build the console: as buttons, shortcuts and a menu, all as in QLC+ 4.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
 use qlcrs_core::{Border, Button, Style, Widget, WidgetId, WidgetKind};
@@ -7,7 +9,7 @@ use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::edits::New;
-use crate::agents::switch_lock;
+use crate::agents::{are_known, switch_lock};
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Status;
@@ -350,7 +352,11 @@ impl Console {
         let menu = menu.action_context(this.read(cx).focus.clone());
         let menu = with(EDIT, cx)(menu, window, cx).separator();
         let menu = with(OWN, cx)(menu, window, cx);
-        let frames = this.read(cx).selected_frames(cx);
+        let session = this.read(cx).session.read(cx);
+        let frames = match are_known(session) {
+            true => this.read(cx).selected_frames(cx),
+            false => BTreeSet::new(),
+        };
         let menu = match frames.is_subset(&this.read(cx).session.read(cx).now().show.locks) {
             _ if frames.is_empty() => menu,
             true => with(UNLOCK, cx)(menu, window, cx),

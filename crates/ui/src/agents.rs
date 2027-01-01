@@ -16,6 +16,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::*;
+use qlcrs_api::{AgentMode, AgentState};
 use qlcrs_core::Part;
 use qlcrs_language::{count, tr};
 
@@ -28,6 +29,17 @@ pub use self::settings::{ask_about_agents, name_of_mode};
 use crate::session::Session;
 use crate::shared::parts::number;
 use crate::theme::colours;
+
+/// Whether there is an agent, or something that an agent left or may not do. Without, the window says nothing about
+/// agents, so that nobody who works without one has to learn about them.
+pub fn are_known(session: &Session) -> bool {
+    let now = session.now();
+    let AgentState { mode, released, tasks, waiting } = &now.agents;
+    session.mirror.clients.values().any(|client| client.is_agent)
+        || *mode != AgentMode::default()
+        || !(released.is_empty() && tasks.is_empty() && waiting.is_empty())
+        || !now.show.locks.is_empty()
+}
 
 fn words_of(mark: Mark) -> &'static str {
     match (mark.waits, mark.does) {

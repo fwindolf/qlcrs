@@ -912,13 +912,13 @@ impl Functions {
                 let folder = folder_scope(&entry.item().id).filter(|_| one);
                 let rename =
                     item(tr!("Rename…"), |this, window, cx| this.rename_selected(window, cx));
-                return menu
+                let lock = lock_item(&session, folder.into_iter().collect(), cx);
+                let menu = menu
                     .item(rename.disabled(!one))
                     .item(new_folder.disabled(!one))
-                    .item(move_to.disabled(!can_move))
-                    .item(lock_item(&session, folder.into_iter().collect(), cx))
-                    .separator()
-                    .item(delete);
+                    .item(move_to.disabled(!can_move));
+                let menu = lock.into_iter().fold(menu, |menu, item| menu.item(item));
+                return menu.separator().item(delete);
             };
             let is_startup = menu_of.read(cx).rows.show.startup == Some(id);
             let startup = {

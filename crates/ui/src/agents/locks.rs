@@ -8,6 +8,7 @@ use gpui_kit::*;
 use qlcrs_core::{Command, Scope, Show};
 use qlcrs_language::{count, tr};
 
+use super::are_known;
 use super::rows::name_of_scope;
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
@@ -52,25 +53,32 @@ pub fn switch_lock(session: &Entity<Session>, scopes: &BTreeSet<Scope>, cx: &mut
     });
 }
 
-/// The line of a context menu for these things.
-pub fn lock_item(session: &Entity<Session>, scopes: BTreeSet<Scope>, cx: &App) -> PopupMenuItem {
+/// The line of a context menu for these things. `None` while nobody works with agents.
+pub fn lock_item(
+    session: &Entity<Session>,
+    scopes: BTreeSet<Scope>,
+    cx: &App,
+) -> Option<PopupMenuItem> {
     let now = session.read(cx);
+    if !are_known(now) {
+        return None;
+    }
     let show = &now.now().show;
     let can = now.status == Status::Connected && !scopes.is_empty();
     let is_locked = !scopes.is_empty() && scopes.is_subset(&show.locks);
     let outer = scopes.iter().next().and_then(|scope| around(show, scope));
     if let Some(outer) = outer.filter(|_| !is_locked && scopes.len() == 1) {
         let name = name_of_scope(show, outer);
-        return PopupMenuItem::new(tr!("Locked for agents with {name}", name)).disabled(true);
+        let item = PopupMenuItem::new(tr!("Locked for agents with {name}", name));
+        return Some(item.disabled(true));
     }
     let name = match is_locked {
         true => tr!("Unlock for agents"),
         false => tr!("Lock for agents"),
     };
     let session = session.clone();
-    PopupMenuItem::new(name)
-        .disabled(!can)
-        .on_click(move |_, _, cx| switch_lock(&session, &scopes, cx))
+    let item = PopupMenuItem::new(name).disabled(!can);
+    Some(item.on_click(move |_, _, cx| switch_lock(&session, &scopes, cx)))
 }
 
 /// Beside what is locked itself. What is in it has no sign of its own.

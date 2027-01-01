@@ -373,6 +373,22 @@ fn the_dialog_changes_the_mode_and_the_locks(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn without_an_agent_nothing_tells_of_agents(cx: &mut TestAppContext) {
+    let (screen, socket) = open("agent-none", cx);
+    let has_lock = |cx: &mut TestAppContext| {
+        let scopes = [Scope::Item(Part::Fixture(DIMMERS))].into();
+        cx.update(|cx| super::lock_item(&screen.session, scopes, cx).is_some())
+    };
+    let is_known = |cx: &mut TestAppContext| {
+        screen.session.read_with(cx, |session, _| super::are_known(session))
+    };
+    assert!(!is_there(&screen, "agents", cx) && !is_known(cx) && !has_lock(cx));
+    let _agent = Agent::join(&socket);
+    screen.wait(cx, super::are_known);
+    assert!(is_there(&screen, "agents", cx) && has_lock(cx));
+}
+
+#[gpui_kit::test]
 fn a_lock_goes_along_when_its_folder_is_renamed(cx: &mut TestAppContext) {
     let (screen, _) = open("agent-lock-folder", cx);
     let in_folder = |folder: &str| {

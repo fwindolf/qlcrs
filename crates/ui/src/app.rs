@@ -37,7 +37,7 @@ use self::languages::menu_name;
 use self::notices::{Listed, Silent};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
-use crate::agents::ask_about_agents;
+use crate::agents::{are_known, ask_about_agents};
 use crate::arguments::Options;
 use crate::console::{self, Consoles};
 use crate::desk::Desk;
@@ -1240,14 +1240,15 @@ fn help_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
             let language = PopupMenuItem::new(menu_name()).on_click(move |_, window, cx| {
                 app.update(cx, |app, cx| app.ask_for_language(window, cx));
             });
-            let agents = PopupMenuItem::new(tr!("Agents…"))
-                .on_click(move |_, window, cx| ask_about_agents(&session, window, cx));
+            let agents = are_known(session.read(cx)).then(|| {
+                PopupMenuItem::new(tr!("Agents…"))
+                    .on_click(move |_, window, cx| ask_about_agents(&session, window, cx))
+            });
             let about = PopupMenuItem::new(tr!("About QLCrs"))
                 .on_click(|_, window, cx| show_about(window, cx));
-            menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual))
-                .item(about)
-                .item(language)
-                .item(agents)
+            let menu =
+                menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual)).item(about).item(language);
+            agents.into_iter().fold(menu, |menu, item| menu.item(item))
         },
     )
 }
