@@ -210,6 +210,37 @@ fn all_others_are_cloned_where_there_is_room() {
 }
 
 #[test]
+fn it_says_what_changes() {
+    let show = show();
+    let mut remap = Remap { rig: new_rig(), pairs: Vec::new() };
+    let of = |remap: &Remap| {
+        let (olds, news) = remap.changes(&show);
+        (olds[&PAR], olds[&PAR_2], news[&MOVER])
+    };
+    assert_eq!(of(&remap), (RemapChange::Alone, RemapChange::Alone, RemapChange::Alone));
+    remap.connect_fixtures(&show, PAR, MOVER);
+    assert_eq!(of(&remap), (RemapChange::Type, RemapChange::Alone, RemapChange::Type));
+
+    let new = remap.clone_fixture(&show, PAR_2).unwrap();
+    let change = |remap: &Remap| {
+        let (olds, news) = remap.changes(&show);
+        assert_eq!(olds[&PAR_2], news[&new]);
+        news[&new]
+    };
+    assert_eq!(change(&remap), RemapChange::Nothing);
+    remap.rig.fixtures.get_mut(&new).unwrap().name = "Other".into();
+    assert_eq!(change(&remap), RemapChange::Name);
+    remap.rig.fixtures.get_mut(&new).unwrap().address = 400;
+    assert_eq!(change(&remap), RemapChange::Address);
+    remap.disconnect_channels((PAR_2, 0), (new, 0));
+    assert_eq!(change(&remap), RemapChange::Channels);
+    // With several new ones, the old one shows the largest change.
+    remap.connect_fixtures(&show, PAR_2, MOVER);
+    assert_eq!(remap.changes(&show).0[&PAR_2], RemapChange::Type);
+    assert_eq!(remap.changes(&show).1[&new], RemapChange::Channels);
+}
+
+#[test]
 fn another_mover_keeps_what_it_can_do() {
     let show = stage();
     // It has one head, and no colours.

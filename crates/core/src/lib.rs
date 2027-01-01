@@ -94,7 +94,7 @@ pub use playback::{
 };
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use rdm::{RdmAnswer, RdmQuestion, Uid};
-pub use remap::{ChannelRef, Remap};
+pub use remap::{Change as RemapChange, ChannelRef, Remap};
 pub use rig::{
     Addition, Corner, LeftOut, LeftOutReason, NewFixtures, NewPanel, Obstacle, add_rig,
     change_fixture,

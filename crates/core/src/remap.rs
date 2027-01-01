@@ -22,6 +22,20 @@ pub struct Remap {
     pub pairs: Vec<(ChannelRef, ChannelRef)>,
 }
 
+/// What is different once a fixture has taken the place of another one. The later ones tell more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Change {
+    Nothing,
+    Name,
+    Address,
+    /// Some channels are connected with nothing, or with another one.
+    Channels,
+    /// Another type or mode.
+    Type,
+    /// It is connected with nothing.
+    Alone,
+}
+
 /// Whether the new channel does what the old one did, as QLC+ decides it.
 fn is_like(old: &ChannelDef, new: &ChannelDef) -> bool {
     let has_colour = new.group == ChannelGroup::Intensity;
@@ -64,6 +78,55 @@ impl Remap {
     pub fn clone_others(&mut self, show: &Show) -> Vec<FixtureId> {
         let others: Vec<_> = self.unconnected(show).collect();
         others.into_iter().filter_map(|id| self.clone_fixture(show, id)).collect()
+    }
+
+    /// What changes for each old fixture, and what is different in each new one. Of several changes it is the largest.
+    pub fn changes(
+        &self,
+        show: &Show,
+    ) -> (BTreeMap<FixtureId, Change>, BTreeMap<FixtureId, Change>) {
+        let alone = |show: &Show| show.fixtures.keys().map(|id| (*id, Change::Alone)).collect();
+        let (mut olds, mut news): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            (alone(show), alone(&self.rig));
+        let mut links: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for &((old, from), (new, to)) in &self.pairs {
+            links.entry((old, new)).or_default().insert((from, to));
+        }
+        // In the order of the changes, so that the last one that is written is the largest.
+        let mut changes: Vec<_> = links
+            .into_iter()
+            .filter_map(|((old, new), channels)| {
+                Some((self.change(show, old, new, &channels)?, old, new))
+            })
+            .collect();
+        changes.sort();
+        for (change, old, new) in changes {
+            olds.insert(old, change);
+            news.insert(new, change);
+        }
+        (olds, news)
+    }
+
+    fn change(
+        &self,
+        show: &Show,
+        old: FixtureId,
+        new: FixtureId,
+        channels: &BTreeSet<(u16, u16)>,
+    ) -> Option<Change> {
+        let (from, to) = (show.fixtures.get(&old)?, self.rig.fixtures.get(&new)?);
+        let count = show.channel_count(from).max(self.rig.channel_count(to)) as u16;
+        Some(if (&from.def, &from.mode) != (&to.def, &to.mode) {
+            Change::Type
+        } else if !channels.iter().copied().eq((0..count).map(|at| (at, at))) {
+            Change::Channels
+        } else if (from.universe, from.address) != (to.universe, to.address) {
+            Change::Address
+        } else if from.name != to.name {
+            Change::Name
+        } else {
+            Change::Nothing
+        })
     }
 
     fn put(&mut self, id: FixtureId, fixture: Fixture, def: &Arc<FixtureDef>) {
