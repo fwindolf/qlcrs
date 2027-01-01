@@ -146,7 +146,7 @@ Opening one window per widget is slow for eight buttons. With several widgets se
 
 ## Icons
 
-What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. They are in [icons](icons/README.md). A tree shows the kind of function with its icon. Beside it stand at most two colours if the function sets nothing but colour, or the XY symbol if it sets nothing but pan and tilt. The space stays empty for all others, so that the names stand in one line. One that does more shows neither, because a colour would hide the rest. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. They are in [icons](icons/README.md). A tree shows the kind of function with its icon. Beside it stand at most two colours if the function sets nothing but colour, or the XY pad in lines if it sets nothing but pan and tilt. The space stays empty for all others, so that the names stand in one line. One that does more shows neither, because a colour would hide the rest. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |

@@ -51,7 +51,7 @@ pub fn hint_sign(hint: &Hint, colours: &Colours) -> Div {
                 .border_color(colours.edge)
                 .children(shown.iter().map(part))
         }
-        Hint::Position => sign.child(QlcIcon::XyPad.image()),
+        Hint::Position => sign.child(QlcIcon::Position.image().size_4()),
         Hint::Colours(_) | Hint::Mixed => sign,
     }
 }
