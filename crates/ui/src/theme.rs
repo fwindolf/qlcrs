@@ -59,6 +59,11 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     danger_ink = "danger-ink",
     danger_soft = "danger-soft",
     ok_ink = "ok-ink",
+    device = "device",
+    device_edge = "device-edge",
+    device_control = "device-control",
+    device_well = "device-well",
+    device_ink = "device-ink",
     gobo = "gobo",
     console_off = "console-off",
     console_on = "console-on",
@@ -396,6 +401,7 @@ mod tests {
     fn everything_can_be_read_in_both_themes() {
         const PLAIN: [&str; 6] = ["ground", "surface", "raised", "page", "field", "bar"];
         let pairs: &[(&str, &[&str], f32)] = &[
+            ("device-ink", &["device", "device-control", "device-well"], 3.0),
             ("ink", &PLAIN, 7.0),
             ("ink", &["hover", "well", "live-soft", "edit-soft", "danger-soft"], 7.0),
             ("ink", &["fixture-even", "fixture-odd"], 7.0),

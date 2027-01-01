@@ -1,7 +1,9 @@
 //! Chooses the input profile of a universe, which names the faders and buttons of its controller, and
 //! keeps the profiles that the user made.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
@@ -9,13 +11,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, ProfileEntry, Request};
-use qlcrs_core::{Command, InputProfile, InputProtocol, Show};
+use qlcrs_core::{Command, ControllerLayout, InputProfile, InputProtocol, Show};
 use qlcrs_language::{text, tr, translate};
 
 use super::lines::universe;
 use super::profile_editor::edit_profile;
 use crate::icons::QlcIcon;
-use crate::session::{Session, Status};
+use crate::session::{ControlUsed, Session, Status};
+use crate::shared::controller::{ControlLook, controller};
 use crate::shared::dialog::choose;
 use crate::shared::parts::{tool, toolbar, universe_name};
 use crate::shared::tree::tree_row;
@@ -26,8 +29,18 @@ actions!(profiles, [PressProfile]);
 const LIST: &str = "ProfileList";
 const NONE: &str = text!("None");
 
+/// How long the control that was used last is marked, as in QLC+.
+const USED: Duration = Duration::from_millis(300);
+
 pub fn bindings() -> Vec<KeyBinding> {
     ["space", "enter"].map(|key| KeyBinding::new(key, PressProfile, Some(LIST))).into()
+}
+
+/// The controller of the selected profile.
+struct Picture {
+    name: String,
+    /// Not there as long as the library has not answered.
+    parts: Option<(Arc<ControllerLayout>, Arc<InputProfile>)>,
 }
 
 pub struct Profiles {
@@ -50,6 +63,13 @@ pub struct Profiles {
     awaited: Option<String>,
     /// Chosen, but its content is not here yet.
     wanted: Option<(u16, String)>,
+    /// The profiles of the library that have a layout.
+    layouts: BTreeSet<String>,
+    picture: Option<Picture>,
+    /// What the controller of the universe has sent since it is shown.
+    values: BTreeMap<u32, u8>,
+    /// The control that was used last, until its mark goes.
+    used: Option<(u32, Task<()>)>,
 }
 
 /// The names of the library, and those that only the show has.
@@ -82,18 +102,25 @@ impl Profiles {
             this.tree.update(cx, |tree, cx| tree.focus(window, cx));
         })
         .detach();
+        cx.subscribe(&session, |this, _, used: &ControlUsed, cx| this.hear(used, cx)).detach();
+        let tree = cx.new(|cx| TreeState::new(cx));
+        cx.observe(&tree, |this, _, cx| this.draw(cx)).detach();
         let mut this = Self {
             show: Arc::default(),
             universe: 0,
             library: Vec::new(),
             rows: Vec::new(),
             shown: None,
-            tree: cx.new(|cx| TreeState::new(cx)),
+            tree,
             way_in,
             is_open: false,
             is_connected: false,
             awaited: None,
             wanted: None,
+            layouts: BTreeSet::new(),
+            picture: None,
+            values: BTreeMap::new(),
+            used: None,
             session,
         };
         this.list(cx);
@@ -103,6 +130,7 @@ impl Profiles {
     pub fn show(&mut self, universe: u16, cx: &mut Context<Self>) {
         if self.universe != universe {
             self.universe = universe;
+            self.forget_values();
             self.list(cx);
         }
     }
@@ -110,10 +138,82 @@ impl Profiles {
     /// The names are asked for again, because files may be new.
     pub fn open(&mut self, is_open: bool, cx: &mut Context<Self>) {
         self.is_open = is_open;
+        self.forget_values();
         self.is_connected = self.session.read(cx).status == Status::Connected;
         if is_open && self.is_connected {
             self.ask_for_names(cx);
         }
+    }
+
+    fn forget_values(&mut self) {
+        self.values.clear();
+        self.used = None;
+    }
+
+    fn hear(&mut self, used: &ControlUsed, cx: &mut Context<Self>) {
+        if !self.is_open || used.universe != self.universe {
+            return;
+        }
+        self.values.insert(used.channel, used.value);
+        let ends = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(USED).await;
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                this.used = None;
+                cx.notify();
+            });
+        });
+        self.used = Some((used.channel, ends));
+        cx.notify();
+    }
+
+    /// Gets the picture of the selected profile, if it has one.
+    fn draw(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected(cx);
+        let Some(name) = selected
+            .filter(|name| self.show.layouts.contains_key(name) || self.layouts.contains(name))
+        else {
+            if self.picture.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let layout = self.show.layouts.get(&name).cloned();
+        let profile = self.show.profiles.get(&name).cloned();
+        if let Some(parts) = layout.clone().zip(profile.clone()) {
+            self.picture = Some(Picture { name, parts: Some(parts) });
+            return cx.notify();
+        }
+        if self.picture.as_ref().is_some_and(|picture| picture.name == name) {
+            return;
+        }
+        self.picture = Some(Picture { name: name.clone(), parts: None });
+        cx.notify();
+        let (layout_answer, profile_answer) = self.session.update(cx, |session, cx| {
+            let mut ask = |key| session.question(Request::LibraryItem(key), cx);
+            (ask(LibraryKey::Layout(name.clone())), ask(LibraryKey::Profile(name.clone())))
+        });
+        cx.spawn(async move |this, cx| {
+            let layout = match (layout, layout_answer.await) {
+                (Some(layout), _) => layout,
+                (None, Ok(Answer::LibraryItem(LibraryItem::Layout(layout)))) => layout,
+                _ => return,
+            };
+            let profile = match (profile, profile_answer.await) {
+                (Some(profile), _) => profile,
+                (None, Ok(Answer::LibraryItem(LibraryItem::Profile(profile)))) => profile,
+                _ => return,
+            };
+            // The window may be closed by now, or show another one.
+            _ = this.update(cx, |this, cx| {
+                let picture = this.picture.as_mut().filter(|picture| picture.name == name);
+                if let Some(picture) = picture {
+                    picture.parts = Some((layout, profile));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn chosen(&self) -> Option<String> {
@@ -153,6 +253,7 @@ impl Profiles {
                 tree.scroll_to_item(at.unwrap_or_default(), ScrollStrategy::Nearest);
             }
         });
+        self.draw(cx);
         cx.notify();
     }
 
@@ -163,6 +264,9 @@ impl Profiles {
                 // The window may be closed by now.
                 _ = this.update(cx, |this, cx| {
                     this.library = library.profiles.clone();
+                    this.layouts = library.layouts.clone();
+                    // It can be another one by now.
+                    this.picture = None;
                     this.list(cx);
                 });
             }
@@ -442,7 +546,30 @@ impl Render for Profiles {
                 tool("edit-profile", QlcIcon::Edit, tr!("Edit the selected input profile"), is_any)
                     .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
             );
-        v_flex().size_full().child(bar).children(hint).child(list)
+        let picture = self.picture.as_ref().and_then(|picture| picture.parts.as_ref());
+        let picture = picture.map(|(layout, profile)| {
+            // The buttons of the console are for the controller that the universe has.
+            let is_chosen = self.chosen().as_ref() == Some(&layout.profile);
+            let lights = is_chosen.then(|| self.show.pad_colours(self.universe, profile));
+            let lights = lights.unwrap_or_default();
+            let used = self.used.as_ref().map(|(channel, _)| *channel);
+            let look = |channel| ControlLook {
+                light: lights.get(&channel).copied().map(rgb),
+                value: self.values.get(&channel).copied().unwrap_or_default(),
+                is_used: used == Some(channel),
+            };
+            // The list needs its room, too.
+            let high = (window.viewport_size().height * 0.35).min(window.rem_size() * 16.0);
+            let most = size(window.rem_size() * 28.0, high);
+            h_flex()
+                .flex_shrink_0()
+                .justify_center()
+                .p_3()
+                .border_t_1()
+                .border_color(colours(cx).line)
+                .child(controller("controller", layout, profile, most, look, cx))
+        });
+        v_flex().size_full().child(bar).children(hint).child(list).children(picture)
     }
 }
 

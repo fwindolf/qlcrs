@@ -1,8 +1,9 @@
 //! The list of universes, and the commands that change it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Command, Show, Universe};
+use crate::{Command, InputProfile, Show, Universe, WidgetKind};
 
 /// QLC+ has as many in a new project.
 const AT_FIRST: u16 = 4;
@@ -19,6 +20,22 @@ impl Show {
             Some(universe) if !universe.name.is_empty() => universe.name.clone(),
             _ => format!("Universe {}", u32::from(id) + 1),
         }
+    }
+
+    /// The colours that a controller in this universe shows while the functions of its buttons run, as 0xRRGGBB and
+    /// by channel.
+    pub fn pad_colours(&self, universe: u16, profile: &InputProfile) -> BTreeMap<u32, u32> {
+        let buttons = self.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::Button(button) => button.trigger.control.as_ref(),
+            _ => None,
+        });
+        let here = buttons.filter(|control| control.universe == universe);
+        here.filter_map(|control| {
+            let light = profile.feedback(control).on.value;
+            let (_, colour) = profile.colours.get(&light).filter(|_| light > 0)?;
+            Some((control.channel, *colour))
+        })
+        .collect()
     }
 
     /// Changes a universe. The first change puts all others of the list in the show, too, so that
