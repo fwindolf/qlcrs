@@ -746,6 +746,10 @@ mod tests {
         // It stays open, as a real device does.
         let mut default = rig.speaker.take().unwrap();
         rig.take_speaker();
+        // The speaker is there a moment before the player knows it.
+        while rig.player.sounds[&ID].line == DeviceRef::default() {
+            rig.player.idle(&rig.replies);
+        }
         rig.settle();
         assert_eq!(rig.hear(2), [0.4, 0.5]);
         let sound = &rig.player.sounds[&ID];
