@@ -297,6 +297,7 @@ fn matrix_colours() {
 }
 
 /// Whether the first par is lit in each step of a text. It is in the middle of a grid that is narrower than a letter.
+/// Each system has other fonts, but in all of them the middle of an I is lit.
 fn texts(text: MatrixText, ticks: usize) -> Vec<bool> {
     let x = if text.motion == TextMotion::Vertical { 2 } else { 0 };
     let it = change(plain_matrix(0xff_0000), |matrix| matrix.pattern = PatternRef::Text(text));
@@ -311,7 +312,7 @@ fn texts(text: MatrixText, ticks: usize) -> Vec<bool> {
 
 fn matrix_text() {
     let font = "Sans Serif,-1,16,5,75,0,0,0,0,0".to_owned();
-    let text = MatrixText { text: "M M".into(), font, ..MatrixText::default() };
+    let text = MatrixText { text: "I I".into(), font, ..MatrixText::default() };
     // Both letters are in the middle of a grid that is too narrow for them.
     assert_eq!(texts(text.clone(), 3), [true, false, true]);
     let across = texts(MatrixText { motion: TextMotion::Horizontal, ..text.clone() }, 30);
@@ -350,7 +351,7 @@ fn matrix_offset() {
         loaded_pars(&mut Stage::new(), picture(PictureMotion::Still, (1, 0)), 1),
         [[GREEN, BLUE]]
     );
-    let text = MatrixText { text: "M".into(), shift: (0, 20), ..MatrixText::default() };
+    let text = MatrixText { text: "I".into(), shift: (0, 20), ..MatrixText::default() };
     assert_eq!(texts(MatrixText { shift: (0, 0), ..text.clone() }, 1), [true]);
     assert_eq!(texts(text, 1), [false], "it is below the grid");
 }
