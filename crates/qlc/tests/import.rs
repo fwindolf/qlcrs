@@ -663,3 +663,20 @@ fn reads_the_function_that_starts_with_the_show() {
     assert_eq!(read("4"), (None, vec![Skipped::Startup { id: FunctionId(4) }]));
     assert_eq!(read("4294967295"), (None, vec![]));
 }
+
+#[test]
+fn a_sequence_needs_a_scene() {
+    let of = |kind: &str| {
+        let file = format!(
+            r#"<Workspace><Engine><Function ID="1" Type="{kind}" Name="Below"/>
+            <Function ID="2" Type="Sequence" Name="Steps" BoundScene="1"/>
+            <Function ID="3" Type="Sequence" Name="Itself" BoundScene="3"/></Engine></Workspace>"#
+        );
+        let import = read_project(&file, &library()).unwrap();
+        let skipped: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
+        (import.show.functions.into_keys().map(|id| id.0).collect::<Vec<_>>(), skipped)
+    };
+    let left_out = |name| format!("{name}: left out, because a missing scene is not supported yet");
+    assert_eq!(of("Scene"), (vec![1, 2], vec![left_out("Itself")]));
+    assert_eq!(of("Collection"), (vec![1], vec![left_out("Steps"), left_out("Itself")]));
+}

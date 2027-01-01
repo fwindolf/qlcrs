@@ -222,6 +222,10 @@ impl Functions {
                 FunctionKind::Script(script) => {
                     script.functions().find(|id| !self.read.contains_key(id) && self.exists(*id))
                 }
+                FunctionKind::Sequence(sequence) => {
+                    let scene = self.read.get(&sequence.scene).and_then(Function::scene);
+                    scene.is_none().then_some(sequence.scene)
+                }
                 _ => {
                     let children = function.children();
                     children.into_iter().find(|child| !self.read.contains_key(child))
