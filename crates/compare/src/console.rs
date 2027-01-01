@@ -39,7 +39,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
         let can_send = |control: &Control| {
             // Everything that listens to it has to be comparable.
             show.console.iter().all(|(other, widget)| {
-                let listens = triggers(widget).iter().any(|trigger| {
+                let listens = widget.triggers().iter().any(|trigger| {
                     trigger.control.is_some_and(|other| {
                         (other.universe, other.channel) == (control.universe, control.channel)
                     })
@@ -81,7 +81,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 // Doubling an endless time gives nonsense in QLC+.
                 let is_endless = dial.presets.iter().any(|preset| preset.time == FOREVER);
                 let factors = [&dial.double, &dial.halve];
-                let mut controls = triggers(widget);
+                let mut controls = widget.triggers();
                 controls.retain(|trigger| !is_endless || !factors.contains(trigger));
                 let controls: Vec<_> = controls
                     .iter()
@@ -115,7 +115,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 let crossfades = list.side_fader == SideFader::Crossfade;
                 // In QLC+, the crossfader starts cues while the list pauses, and a cue that is skipped
                 // to in the middle of a crossfade shows at full.
-                let controls = if crossfades { vec![&list.fader] } else { triggers(widget) };
+                let controls = if crossfades { vec![&list.fader] } else { widget.triggers() };
                 let controls: Vec<_> = controls
                     .into_iter()
                     .filter_map(|trigger| trigger.control)
@@ -174,7 +174,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                     let mut controls = matrix.controls.iter();
                     controls.find(|control| control.trigger == *trigger).map(|own| &own.sets)
                 };
-                let controls = triggers(widget).into_iter().filter_map(|trigger| {
+                let controls = widget.triggers().into_iter().filter_map(|trigger| {
                     let sets = setting(trigger);
                     let is_button =
                         sets.is_some_and(|sets| !matches!(sets, MatrixSetting::Knob(..)));
@@ -212,7 +212,7 @@ pub fn choose_steps(show: &Show, file: &str, qlc4: bool) -> (usize, Vec<Timed>) 
                 add(0, DeskAction::Matrix(id, action));
             }
             WidgetKind::XyPad(pad) => {
-                let controls = triggers(widget).into_iter().filter_map(|trigger| trigger.control);
+                let controls = widget.triggers().into_iter().filter_map(|trigger| trigger.control);
                 let controls: Vec<_> = controls.filter(can_send).collect();
                 if !controls.is_empty() && random.below(3) == 0 {
                     let Control { universe, channel, .. } = controls[random.below(controls.len())];
@@ -511,7 +511,7 @@ pub struct Lights<'a> {
 impl<'a> Lights<'a> {
     pub fn new(show: &Show, recorded: &'a [(isize, DeskLight)]) -> Self {
         let mut uses = BTreeMap::new();
-        for control in show.console.values().flat_map(triggers).filter_map(|t| t.control) {
+        for control in show.console.values().flat_map(Widget::triggers).filter_map(|t| t.control) {
             *uses.entry((control.universe, control.channel)).or_insert(0) += 1;
         }
         for (&id, widget) in &show.console {
@@ -560,7 +560,7 @@ impl<'a> Lights<'a> {
             if let WidgetKind::Matrix(matrix) = &widget.kind
                 && matrix.function.is_none_or(|function| !show.functions.contains_key(&function))
             {
-                for control in triggers(widget).into_iter().filter_map(|trigger| trigger.control) {
+                for control in widget.triggers().into_iter().filter_map(|trigger| trigger.control) {
                     uses.remove(&(control.universe, control.channel));
                 }
             }
@@ -690,45 +690,6 @@ fn trigger(widget: &Widget) -> Option<&Trigger> {
         | WidgetKind::Matrix(_)
         | WidgetKind::Label => None,
     }
-}
-
-fn triggers(widget: &Widget) -> Vec<&Trigger> {
-    let mut triggers = Vec::from_iter(trigger(widget));
-    match &widget.kind {
-        WidgetKind::Frame(frame) => {
-            triggers.push(&frame.enable);
-            if let Some(pages) = &frame.pages {
-                triggers.extend([&pages.next, &pages.previous]);
-                triggers.extend(pages.pages.iter().map(|page| &page.open));
-            }
-        }
-        WidgetKind::Slider(slider) => match &slider.drives {
-            SliderDrives::Level(level) => triggers.extend(&level.follows),
-            SliderDrives::Function { flash, .. } => triggers.extend(flash),
-            SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => {}
-        },
-        WidgetKind::SpeedDial(dial) => {
-            triggers.extend([&dial.fader, &dial.tap, &dial.double, &dial.halve]);
-            triggers.extend([&dial.reset, &dial.apply]);
-            triggers.extend(dial.presets.iter().map(|preset| &preset.trigger));
-        }
-        WidgetKind::CueList(list) => {
-            triggers.extend([&list.next, &list.previous, &list.play, &list.stop]);
-        }
-        WidgetKind::XyPad(pad) => {
-            triggers.extend([&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine]);
-            triggers.extend([&pad.width, &pad.height]);
-            triggers.extend(pad.presets.iter().map(|preset| &preset.trigger));
-        }
-        WidgetKind::Matrix(matrix) => {
-            triggers.push(&matrix.fader);
-            triggers.extend(matrix.controls.iter().map(|control| &control.trigger));
-        }
-        WidgetKind::Clock(clock) => triggers.extend([&clock.play, &clock.reset]),
-        WidgetKind::AudioTriggers(audio) => triggers.extend([&audio.toggle, &audio.volume]),
-        WidgetKind::Button(_) | WidgetKind::Label => {}
-    }
-    triggers
 }
 
 /// QLC+ 4 cannot read the fractions of a place from QLC+ 5, and takes 0.

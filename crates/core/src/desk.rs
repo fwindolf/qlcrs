@@ -1544,14 +1544,8 @@ impl Desk {
             return;
         };
         let Some(&WidgetState::Frame { page, .. }) = self.state.get(&id) else { return };
-        let last = pages.pages.len().saturating_sub(1) as u16;
-        let new = match (forward, pages.wrap) {
-            (true, true) if page >= last => 0,
-            (true, _) => (page + 1).min(last),
-            (false, true) if page == 0 => last,
-            (false, _) => page.saturating_sub(1),
-        };
-        self.turn(console, id, new);
+        let new = if forward { pages.after(page) } else { pages.before(page) };
+        self.turn(console, id, new.unwrap_or(page));
     }
 
     fn operate_frame(
@@ -1989,7 +1983,7 @@ impl Desk {
         is_used: &dyn Fn(&Trigger) -> bool,
     ) -> Vec<(WidgetId, &'a WidgetKind)> {
         let widgets =
-            console.iter().filter(|(id, widget)| self.hears(console, **id, &widget.kind, is_used));
+            console.iter().filter(|(id, widget)| self.hears(console, **id, widget, is_used));
         let mut widgets = Vec::from_iter(widgets);
         // The last one decides about what they share, like in QLC+.
         widgets.sort_by_key(|(_, widget)| widget.layer);
@@ -2000,52 +1994,13 @@ impl Desk {
         &self,
         console: &Console,
         id: WidgetId,
-        kind: &WidgetKind,
+        widget: &Widget,
         is_used: &dyn Fn(&Trigger) -> bool,
     ) -> bool {
-        match kind {
-            WidgetKind::Label => false,
-            WidgetKind::Frame(_) => self.is_reachable(console, id),
-            WidgetKind::Button(button) => is_used(&button.trigger) && self.is_usable(console, id),
-            WidgetKind::SpeedDial(dial) => {
-                let own =
-                    [&dial.fader, &dial.tap, &dial.double, &dial.halve, &dial.reset, &dial.apply];
-                let presets = dial.presets.iter().map(|preset| &preset.trigger);
-                own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
-            }
-            WidgetKind::Clock(clock) => {
-                [&clock.play, &clock.reset].into_iter().any(is_used) && self.is_usable(console, id)
-            }
-            WidgetKind::AudioTriggers(triggers) => {
-                [&triggers.toggle, &triggers.volume].into_iter().any(is_used)
-                    && self.is_usable(console, id)
-            }
-            WidgetKind::Matrix(matrix) => {
-                let controls = matrix.controls.iter().map(|control| &control.trigger);
-                [&matrix.fader].into_iter().chain(controls).any(is_used)
-                    && self.is_usable(console, id)
-            }
-            WidgetKind::XyPad(pad) => {
-                let own =
-                    [&pad.pan, &pad.pan_fine, &pad.tilt, &pad.tilt_fine, &pad.width, &pad.height];
-                let presets = pad.presets.iter().map(|preset| &preset.trigger);
-                own.into_iter().chain(presets).any(is_used) && self.is_usable(console, id)
-            }
-            WidgetKind::CueList(list) => {
-                (is_used(&list.fader)
-                    || cue_buttons(list).iter().any(|(trigger, _)| is_used(trigger)))
-                    && self.is_usable(console, id)
-            }
-            WidgetKind::Slider(slider) => {
-                let extra = match &slider.drives {
-                    SliderDrives::Level(level) => level.follows.as_ref(),
-                    SliderDrives::Function { flash, .. } => flash.as_ref(),
-                    SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => None,
-                };
-                (is_used(&slider.trigger) || extra.is_some_and(is_used))
-                    && self.is_usable(console, id)
-            }
+        if widget.frame().is_some() {
+            return self.is_reachable(console, id);
         }
+        widget.triggers().into_iter().any(is_used) && self.is_usable(console, id)
     }
 
     fn input(&mut self, layout: &Layout, playback: &mut Playback, source: (u16, u32), value: u8) {
@@ -2160,7 +2115,7 @@ impl Desk {
                 // Out of reach, it stays where it is, and goes on from there afterwards. Like in QLC+, a
                 // control that is let go meanwhile goes on too, as the widget did not hear of it.
                 let is_used = |trigger: &Trigger| is_control(trigger, source);
-                if !self.is_open(console, id) || !self.hears(console, id, &widget.kind, &is_used) {
+                if !self.is_open(console, id) || !self.hears(console, id, widget, &is_used) {
                     turn.at = f64::from(shown);
                     turn.before = shown;
                     continue;

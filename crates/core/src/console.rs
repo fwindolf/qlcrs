@@ -258,6 +258,23 @@ pub struct Pages {
     pub pages: Vec<Page>,
 }
 
+impl Pages {
+    /// Where the button for the next page leads. `None` if it does nothing.
+    pub fn after(&self, page: u16) -> Option<u16> {
+        if page < self.last() { Some(page + 1) } else { self.wrap.then_some(0) }
+    }
+
+    /// The same for the button for the previous page.
+    pub fn before(&self, page: u16) -> Option<u16> {
+        page.checked_sub(1).or(self.wrap.then_some(self.last()))
+    }
+
+    fn last(&self) -> u16 {
+        // A show has fewer pages than that.
+        self.pages.len().saturating_sub(1) as u16
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub name: String,
@@ -725,6 +742,65 @@ impl Widget {
     }
 
     /// Everything that a key or a controller can operate.
+    pub fn triggers(&self) -> Vec<&Trigger> {
+        match &self.kind {
+            WidgetKind::Label => vec![],
+            WidgetKind::Frame(frame) => {
+                let mut triggers = vec![&frame.enable];
+                if let Some(pages) = &frame.pages {
+                    triggers.extend([&pages.next, &pages.previous]);
+                    triggers.extend(pages.pages.iter().map(|page| &page.open));
+                }
+                triggers
+            }
+            WidgetKind::Button(button) => vec![&button.trigger],
+            WidgetKind::Slider(slider) => {
+                let other = match &slider.drives {
+                    SliderDrives::Level(level) => level.follows.as_ref(),
+                    SliderDrives::Function { flash, .. } => flash.as_ref(),
+                    SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => None,
+                };
+                [&slider.trigger].into_iter().chain(other).collect()
+            }
+            WidgetKind::SpeedDial(SpeedDial {
+                fader,
+                tap,
+                double,
+                halve,
+                reset,
+                apply,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter().map(|preset| &preset.trigger);
+                [fader, tap, double, halve, reset, apply].into_iter().chain(presets).collect()
+            }
+            WidgetKind::Clock(clock) => vec![&clock.play, &clock.reset],
+            WidgetKind::AudioTriggers(AudioTriggers { toggle, volume, .. }) => vec![toggle, volume],
+            WidgetKind::Matrix(MatrixWidget { fader, controls, .. }) => {
+                let controls = controls.iter().map(|control| &control.trigger);
+                [fader].into_iter().chain(controls).collect()
+            }
+            WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
+                vec![fader, next, previous, play, stop]
+            }
+            WidgetKind::XyPad(XyPad {
+                pan,
+                pan_fine,
+                tilt,
+                tilt_fine,
+                width,
+                height,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter().map(|preset| &preset.trigger);
+                [pan, pan_fine, tilt, tilt_fine, width, height].into_iter().chain(presets).collect()
+            }
+        }
+    }
+
+    /// The same as [`Self::triggers`].
     pub(crate) fn triggers_mut(&mut self) -> Vec<&mut Trigger> {
         match &mut self.kind {
             WidgetKind::Label => vec![],
@@ -765,7 +841,7 @@ impl Widget {
                 [fader].into_iter().chain(controls).collect()
             }
             WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
-                vec![play, stop, next, previous, fader]
+                vec![fader, next, previous, play, stop]
             }
             WidgetKind::XyPad(XyPad {
                 pan,
@@ -785,8 +861,7 @@ impl Widget {
 
     /// The keys that operate it, in the notation of Qt.
     pub fn keys(&self) -> Vec<String> {
-        let mut copy = self.clone();
-        copy.triggers_mut().into_iter().filter_map(|trigger| trigger.key.take()).collect()
+        self.triggers().into_iter().filter_map(|trigger| trigger.key.clone()).collect()
     }
 
     /// What the pad of a button shows.

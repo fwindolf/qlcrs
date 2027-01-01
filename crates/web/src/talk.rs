@@ -428,18 +428,12 @@ impl<'a> Talk<'a> {
                 else {
                     return Ok(());
                 };
-                // A show has fewer pages than that.
-                let last = (pages.pages.len().max(1) - 1) as u16;
-                DeskAction::Turn(
-                    id,
-                    match (turn, page) {
-                        (WidgetCommand::NextPage, page) if page < last => page + 1,
-                        (WidgetCommand::NextPage, _) if pages.wrap => 0,
-                        (WidgetCommand::PreviousPage, 1..) => page - 1,
-                        (WidgetCommand::PreviousPage, 0) if pages.wrap => last,
-                        _ => return Ok(()),
-                    },
-                )
+                let new = match turn {
+                    WidgetCommand::NextPage => pages.after(page),
+                    _ => pages.before(page),
+                };
+                let Some(new) = new else { return Ok(()) };
+                DeskAction::Turn(id, new)
             }
             (WidgetKind::Clock(_), WidgetCommand::ToggleClock) => {
                 DeskAction::Clock(id, ClockAction::Toggle)

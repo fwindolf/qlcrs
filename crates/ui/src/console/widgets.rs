@@ -397,9 +397,6 @@ impl Console {
                 }),
             )
         };
-        let last = pages.pages.len().saturating_sub(1) as u16;
-        let back = page.checked_sub(1).or(pages.wrap.then_some(last));
-        let on = if page < last { Some(page + 1) } else { pages.wrap.then_some(0) };
         let name = pages.pages.get(usize::from(page)).map_or(String::new(), |it| it.name.clone());
         let runs_elsewhere = self.runs_inside(id, &|other| other != page, cx);
         let names: Vec<_> = (0..)
@@ -436,9 +433,14 @@ impl Console {
         h_flex()
             .gap(unit(2.0))
             .flex_shrink_0()
-            .child(step("page-back", IconName::ChevronLeft, tr!("Previous page"), back))
+            .child(step(
+                "page-back",
+                IconName::ChevronLeft,
+                tr!("Previous page"),
+                pages.before(page),
+            ))
             .child(list)
-            .child(step("page-on", IconName::ChevronRight, tr!("Next page"), on))
+            .child(step("page-on", IconName::ChevronRight, tr!("Next page"), pages.after(page)))
     }
 
     /// Whether something runs that has a widget in the frame, on a page that `counts`.
