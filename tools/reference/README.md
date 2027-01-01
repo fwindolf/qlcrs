@@ -29,6 +29,9 @@ dimmed after the sequence has ended. A function that a chaser starts twice in a 
 list plays again, loses the level of the chaser and shows at full. QLCrs does neither, so the
 reference program corrects both.
 
+Channels with two bytes, such as pan and pan fine, can be added to those of other functions. In 4.14.3, the sum ends at
+65025 instead of 65535. QLCrs does the same as 5.4.0, and `build.sh` corrects 4.14.3.
+
 The test of a chaser in random order starts at the step that is selected in the editor. QLC+ starts at another one. The
 function also keeps its level, which QLC+ sets to full for the test.
 

@@ -24,6 +24,9 @@ if [ "$1" = 4.14.3 ]; then
     universe=$out/src/engine/src/universe.cpp
     sed -i 's|(float(value) / pow(255.0, channelCount))|(float(value) / float(pow(256.0, channelCount) - 1))|' "$universe"
     grep -q 'float(pow(256.0, channelCount) - 1)' "$universe"
+    # Two bytes that are added to others end at 255 * 255 in 4.14.3, a little below full.
+    sed -i 's|fmin(float(currentValue + value), pow(255.0, channelCount))|fmin(float(currentValue + value), float(pow(256.0, channelCount) - 1))|' "$universe"
+    grep -q 'fmin(float(currentValue + value), float(pow(256.0' "$universe"
     # Simple Desk counts channels over all universes, and these three expect the address in the universe.
     # After the first universe, everything would be a dimmer, fade in from 0 and reset nothing.
     fade=$out/src/engine/src/fadechannel.cpp fader=$out/src/engine/src/genericfader.cpp
