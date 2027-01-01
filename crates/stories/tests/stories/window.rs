@@ -6,6 +6,7 @@ mod devices;
 mod fixtures;
 mod folders;
 mod monitor;
+mod project;
 
 use std::collections::BTreeSet;
 use std::panic::RefUnwindSafe;
@@ -49,9 +50,6 @@ pub fn tests() -> Vec<Test> {
         stop_all_fading,
         blackout,
         grand_master,
-        grand_master_limit but "what it does to the light is only tested with the engine",
-        grand_master_all_channels but "what it does to the light is only tested with the engine",
-        grand_master_by_controller but "that it follows is only tested with the engine",
         grand_master_hidden,
         grand_master_inverted,
         switch_areas but "shows are missing",
@@ -84,7 +82,6 @@ pub fn tests() -> Vec<Test> {
         scene_live,
         scene_blind,
         scene_light_heads,
-        live_edit_scene_blind but "a scene that runs opens blind, too",
         clone_sequence,
         delete_sequence_with_scene,
         test_function,
@@ -134,6 +131,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(desk::tests());
     all.extend(monitor::tests());
     all.extend(devices::tests());
+    all.extend(project::tests());
     all.extend(fixtures::tests());
     all.extend(folders::tests());
     all
@@ -435,34 +433,6 @@ fn grand_master() {
         screen.click("Functions", cx);
         screen.click("dimmed", cx);
         assert!(is_there(screen, "grand-master", cx));
-    });
-}
-
-fn grand_master_limit() {
-    in_window("story-master-limit", |screen, cx| {
-        screen.click("Virtual Console", cx);
-        set_master(screen, |cx| screen.click("Limit", cx), cx);
-        screen.wait(cx, |session| session.now().show.grand_master.limits);
-    });
-}
-
-fn grand_master_all_channels() {
-    in_window("story-master-all", |screen, cx| {
-        screen.click("Virtual Console", cx);
-        set_master(screen, |cx| screen.click("All channels", cx), cx);
-        screen.wait(cx, |session| session.now().show.grand_master.all_channels);
-    });
-}
-
-fn grand_master_by_controller() {
-    in_window("story-master-input", |screen, cx| {
-        screen.click("Virtual Console", cx);
-        let connect = |cx: &mut TestAppContext| {
-            screen.click("master-input-detect", cx);
-            console::editing::properties::use_control(screen, 7, cx);
-        };
-        set_master(screen, connect, cx);
-        screen.wait(cx, |session| session.now().show.grand_master.control == Some((1, 7)));
     });
 }
 
@@ -1242,16 +1212,6 @@ fn scene_light_heads() {
         screen.wait(cx, |session| !session.is_previewing());
         screen.click("blind", cx);
         screen.wait(cx, is_dark);
-    });
-}
-
-fn live_edit_scene_blind() {
-    in_editor("story-operate-blind", |screen, cx| {
-        watch(screen, cx);
-        type_value(screen, (DIMMERS, 0), "200", cx);
-        screen.wait(cx, |session| on_stage(session) == Some(200));
-        screen.click("mode", cx);
-        screen.wait(cx, |session| on_stage(session) == Some(0));
     });
 }
 

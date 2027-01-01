@@ -1,12 +1,15 @@
 //! The window, arranged as QLC+ 4: what affects the whole show on top, the areas as tabs at the
 //! bottom.
 
+mod detached;
+mod help;
 mod notices;
 mod saving;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -23,9 +26,12 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
+use self::detached::Place;
+use self::help::show_about;
 use self::notices::{Listed, Silent};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
+use crate::arguments::Options;
 use crate::console::{self, Console};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
@@ -34,6 +40,7 @@ use crate::fixtures::address_tool::show_address_tool;
 use crate::functions::{Functions, NewFolder, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
+use crate::settings::{remember, settings};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, switch, tool};
@@ -53,6 +60,7 @@ actions!(
         SwitchMode,
         StopAll,
         SwitchFullScreen,
+        OpenManual,
         Quit
     ]
 );
@@ -83,6 +91,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("shift-z"), Redo, everywhere),
         KeyBinding::new(main_key!("f12"), SwitchMode, everywhere),
         KeyBinding::new(main_key!("f11"), SwitchFullScreen, everywhere),
+        KeyBinding::new("shift-f1", OpenManual, everywhere),
         // Also while a dialog has the focus.
         KeyBinding::new(main_key!("shift-escape"), StopAll, None),
         KeyBinding::new(main_key!("q"), Quit, None),
@@ -142,6 +151,19 @@ impl Page {
     }
 }
 
+pub fn main_window(options: &Options, cx: &gpui_kit::App) -> WindowOptions {
+    let usual = WindowBounds::centered(None, size(px(1280.0), px(820.0)), cx);
+    WindowOptions {
+        window_bounds: Some(match options.is_full_screen {
+            true => WindowBounds::Fullscreen(usual.get_bounds()),
+            false => usual,
+        }),
+        window_min_size: Some(size(px(860.0), px(520.0))),
+        titlebar: Some(TitlebarOptions { title: Some("QLCrs".into()), ..Default::default() }),
+        ..Default::default()
+    }
+}
+
 pub struct App {
     session: Entity<Session>,
     page: Page,
@@ -153,6 +175,11 @@ pub struct App {
     /// The one that was opened last. The user may have closed it.
     monitor: Option<AnyWindowHandle>,
     opens_monitor: bool,
+    /// The areas in a window of their own, which is missing while it opens.
+    detached: Vec<(Page, Option<Place>)>,
+    /// The main window, if this is such a window.
+    main: Option<Place>,
+    own: Place,
     /// The notice whose list is open.
     open_list: Option<Listed>,
     /// What does not play although it should, and whose notice the user has closed.
@@ -166,9 +193,10 @@ pub struct App {
 
 impl App {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&session, |this, _, cx| {
-            this.follow_silent(cx);
-            cx.notify();
+        cx.observe(&session, |_, session, cx| {
+            if let Some(project) = session.read(cx).now().project.clone() {
+                remember(&project, cx);
+            }
         })
         .detach();
         let app = cx.weak_entity();
@@ -180,7 +208,10 @@ impl App {
             let closes = session.is_ok_and(|session| may_close(&session, window, cx));
             if closes {
                 // Alone, it would keep the program running.
-                _ = app.update(cx, |this, cx| this.close_monitor(cx));
+                _ = app.update(cx, |this, cx| {
+                    this.close_monitor(cx);
+                    this.close_detached(cx);
+                });
             }
             closes
         });
@@ -190,6 +221,21 @@ impl App {
             // The window may be closed by now.
             _ = app.update(cx, |this, cx| this.act(LiveAction::StopAll { fade_out: 0 }, cx));
         });
+        let first = if session.read(cx).is_kiosk() { Page::Console } else { Page::Functions };
+        Self::build(session, first, window, cx)
+    }
+
+    fn build(
+        session: Entity<Session>,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&session, |this, _, cx| {
+            this.follow_silent(cx);
+            cx.notify();
+        })
+        .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         // Without a focus no shortcut works. After a dialog, it goes back to where it was.
@@ -205,7 +251,7 @@ impl App {
         })
         .detach();
         Self {
-            page: if session.read(cx).is_kiosk() { Page::Console } else { Page::Functions },
+            page,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
@@ -215,6 +261,9 @@ impl App {
             monitor: None,
             is_new: false,
             opens_monitor: false,
+            detached: Vec::new(),
+            main: None,
+            own: Place { window: window.window_handle(), app: cx.weak_entity() },
             open_list: None,
             known_silent: Vec::new(),
             focus,
@@ -252,6 +301,9 @@ impl App {
     }
 
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_detached(page, cx) {
+            return;
+        }
         self.page = page;
         self.functions.update(cx, |functions, cx| {
             functions.show_on_stage(page == Page::Functions, cx);
@@ -322,8 +374,8 @@ impl App {
     fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
         let operating = self.session.read(cx).now().live.operating;
         if operating && matches!(action, LiveAction::StopAll { .. }) {
-            // In a show, all means all.
-            self.functions.update(cx, |functions, cx| functions.go_blind(cx));
+            // In a show, all means all, whichever window it comes from.
+            self.in_main(cx, |main, _, cx| main.go_blind(cx));
         }
         self.session.update(cx, |session, cx| session.act(action, cx));
     }
@@ -361,12 +413,42 @@ impl App {
         });
     }
 
+    fn open_recent(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        // A drive of the network that is gone answers late.
+        let found = cx.background_spawn({
+            let path = path.clone();
+            async move { path.exists() }
+        });
+        self.replace_show(window, cx, |_, cx| {
+            cx.spawn(async move |this, cx| {
+                let found = found.await;
+                // The window may be closed by now.
+                _ = this.update(cx, |this, cx| {
+                    this.session.update(cx, |session, cx| match found {
+                        true => session.open(path, cx),
+                        false => {
+                            session.tell(format!("{} was moved or deleted.", path.display()), cx);
+                        }
+                    });
+                });
+            })
+            .detach();
+        });
+    }
+
     fn new_project(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.replace_show(window, cx, |this, cx| {
             this.is_new = true;
             this.session.update(cx, |session, cx| session.start_new(cx));
             cx.notify();
         });
+    }
+
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        if may_close(&self.session, window, cx) {
+            cx.quit();
+        }
     }
 
     fn save(&mut self, as_new: bool, cx: &mut Context<Self>) {
@@ -487,7 +569,12 @@ impl App {
             tab.tab_index(0)
                 .when(!on, |tab| tab.hover(|style| style.bg(theme.muted)))
                 .focus_visible(|style| style.shadow(focus_ring(cx)))
-                .on_click(cx.listener(move |this, _, window, cx| this.show_page(page, window, cx)))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    match event.click_count() {
+                        2 => this.detach(page, window, cx),
+                        _ => this.show_page(page, window, cx),
+                    }
+                }))
         };
         h_flex()
             .h(sizes().bar)
@@ -497,8 +584,22 @@ impl App {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.sidebar)
-            .children(Page::ALL.map(tab))
+            .children(Page::ALL.into_iter().filter(|page| !self.is_detached(*page)).map(tab))
             .child(div().flex_1())
+            .child(
+                Button::new("help")
+                    .ghost()
+                    .compact()
+                    .child(QlcIcon::Help.image())
+                    .tooltip("Help")
+                    .accessibility_label("Help")
+                    .dropdown_menu(|menu, _, _| {
+                        menu.menu("Manual of QLC+", Box::new(OpenManual)).item(
+                            PopupMenuItem::new("About QLCrs")
+                                .on_click(|_, window, cx| show_about(window, cx)),
+                        )
+                    }),
+            )
             .child(
                 Button::new("theme")
                     .ghost()
@@ -571,6 +672,9 @@ impl App {
         let tools = roomy.then(|| self.tools(cx));
         let live_edit = roomy.then(|| self.live_edit(cx));
         let more = (!roomy).then(|| self.folded(cx));
+        let now = self.session.read(cx);
+        let can_open = now.status == Status::Connected && !now.now().live.operating;
+        let recent = self.recent(can_open, cx);
         let theme = cx.theme();
         let session = self.session.read(cx);
         let now = session.now();
@@ -619,6 +723,7 @@ impl App {
                 .loading(session.is_opening())
                 .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),
             )
+            .child(recent)
             .child(
                 command("save", QlcIcon::Save, "Save", (&SaveProject, context), connected)
                     .loading(session.is_saving())
@@ -684,6 +789,33 @@ impl App {
                     .disabled(!connected)
                     .on_click(cx.listener(|this, _, window, cx| this.switch_mode(window, cx))),
             )
+    }
+
+    /// The projects that were open last.
+    fn recent(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all = settings(cx).recent.clone();
+        let app = cx.entity();
+        let operating = self.session.read(cx).now().live.operating;
+        Button::new("open-recent")
+            .ghost()
+            .compact()
+            .w(sizes().control_sm)
+            .icon(IconName::ChevronDown)
+            .tooltip(match operating {
+                true => "Recent projects, in design mode only",
+                false => "Recent projects",
+            })
+            .disabled(!enabled || all.is_empty())
+            .dropdown_menu(move |menu, _, _| {
+                all.iter().fold(menu, |menu, path| {
+                    let (app, path) = (app.clone(), path.clone());
+                    let shown = path.clone();
+                    let item = PopupMenuItem::element(move |_, cx| recent_project(&shown, cx));
+                    menu.item(item.on_click(move |_, window, cx| {
+                        app.update(cx, |app, cx| app.open_recent(path.clone(), window, cx));
+                    }))
+                })
+            })
     }
 
     /// Only while it dims, because that is easily forgotten on the other pages.
@@ -787,6 +919,7 @@ impl App {
             Status::Connecting => empty("Starting", None, cx).into_any_element(),
             _ if !session.is_kiosk()
                 && !self.is_new
+                && self.main.is_none()
                 && session.now().project.is_none()
                 && session.now().show.functions.is_empty()
                 && session.now().show.fixtures.is_empty() =>
@@ -820,6 +953,7 @@ impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let is_kiosk = self.session.read(cx).is_kiosk();
+        let is_whole = !is_kiosk && self.main.is_none();
         let context = KeyContext::parse(&self.context(cx)).unwrap_or_default();
         v_flex()
             .track_focus(&self.focus)
@@ -870,12 +1004,15 @@ impl Render for App {
                 }
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                this.finish_typing(cx);
-                if may_close(&this.session, window, cx) {
-                    cx.quit();
+                if this.main.is_some() {
+                    return this.after_edits(cx, |main, window, cx| {
+                        window.activate_window();
+                        main.quit(window, cx);
+                    });
                 }
+                this.quit(window, cx);
             }))
-            .when(!is_kiosk, |view| {
+            .when(is_whole, |view| {
                 view.on_action(cx.listener(|this, _: &NewProject, window, cx| {
                     this.new_project(window, cx);
                 }))
@@ -883,23 +1020,43 @@ impl Render for App {
                     this.choose_project(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
-                .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
-                .on_action(cx.listener(|this, _: &SaveProject, _, cx| this.save(false, cx)))
-                .on_action(cx.listener(|this, _: &SaveProjectAs, _, cx| this.save(true, cx)))
                 .on_action(
                     cx.listener(|this, _: &SwitchMode, window, cx| this.switch_mode(window, cx)),
                 )
+            })
+            // What a window with only one area has, too.
+            .when(!is_kiosk, |view| {
+                view.on_action(cx.listener(|this, _: &SaveProject, _, cx| {
+                    this.after_edits(cx, |main, _, cx| main.save(false, cx));
+                }))
+                .on_action(cx.listener(|this, _: &SaveProjectAs, _, cx| {
+                    this.after_edits(cx, |main, _, cx| main.save(true, cx));
+                }))
+                .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
+                .on_action(cx.listener(|this, _: &OpenManual, _, cx| this.open_manual(cx)))
                 .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
                 .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
             })
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .when(!is_kiosk, |view| view.child(self.bar(window, cx)))
+            .when(is_whole, |view| view.child(self.bar(window, cx)))
             .child(v_flex().flex_1().min_h_0().child(self.content(cx)))
             .child(self.notices(window, cx))
-            .when(!is_kiosk, |view| view.child(self.tabs(window, cx)))
+            .when(is_whole, |view| view.child(self.tabs(window, cx)))
     }
+}
+
+/// The versions of a show often differ only in the end of their names, so these are whole.
+fn recent_project(path: &Path, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    v_flex().max_w(rems(30.0)).child(part(path.file_name())).child(
+        div()
+            .truncate()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(part(path.parent().map(Path::as_os_str))),
+    )
 }
 
 /// Draws a control of the bar in front of an open dialog.

@@ -125,6 +125,8 @@ pub struct SceneEditor {
     travel: Travel,
     /// Edits are on stage at once. Turned off by "Blind" and for shows, as in QLC+.
     is_live: bool,
+    /// The scene runs in a show. Once it ends, its light must not stay because somebody edits it.
+    runs_in_show: bool,
     is_shown: bool,
     operating: bool,
     /// What lights the heads that the scene points somewhere, or would.
@@ -210,6 +212,7 @@ impl SceneEditor {
         .detach();
         let operating = session.read(cx).now().live.operating;
         let (Edited::Scene(id) | Edited::Step { sequence: id, .. }) = edited;
+        let runs = session.read(cx).is_active(id);
         let named = Named::Function(id);
         let name = cx.new(|cx| NameField::new(session.clone(), named, "Scene name", window, cx));
         let input = cx.new(|cx| InputState::new(window, cx));
@@ -247,7 +250,8 @@ impl SceneEditor {
             controlled: Vec::new(),
             resting: None,
             travel: Rc::new(Cell::new(px(100.0))),
-            is_live: !operating,
+            is_live: !operating || runs,
+            runs_in_show: operating && runs,
             is_shown,
             operating,
             lit: BTreeMap::new(),
@@ -270,6 +274,11 @@ impl SceneEditor {
             self.is_live = !operating;
         }
         self.operating = operating;
+        let (Edited::Scene(id) | Edited::Step { sequence: id, .. }) = self.edited;
+        let runs = operating && self.session.read(cx).is_active(id);
+        if std::mem::replace(&mut self.runs_in_show, runs) && operating && !runs {
+            self.is_live = false;
+        }
         let fixtures = self.fixtures(cx);
         // What is no longer in the scene is not selected either, or "none" would mean "all".
         if self.awaited.iter().any(|id| fixtures.contains(id)) {
@@ -281,13 +290,17 @@ impl SceneEditor {
     }
 
     fn put_on_stage(&mut self, cx: &mut Context<Self>) {
+        let mut moved = Values::default();
+        for &(id, value) in &self.controlled {
+            channels::set(&mut moved, &self.moved_by(Fader::Group(id), cx), Some(value));
+        }
+        if let Some(drag) = &self.drag {
+            channels::set(&mut moved, &drag.channels, Some(drag.value.round() as u8));
+        }
         let mut staged = self.values(cx).cloned().map(Staged::from);
         if let Some(Staged { values, light: lights }) = &mut staged {
-            for &(id, value) in &self.controlled {
-                channels::set(values, &self.moved_by(Fader::Group(id), cx), Some(value));
-            }
-            if let Some(drag) = &self.drag {
-                channels::set(values, &drag.channels, Some(drag.value.round() as u8));
+            for (id, channels) in &moved {
+                values.entry(*id).or_default().extend(channels);
             }
             let fixtures = self.fixtures(cx);
             let wanted = self.session.read(cx).head_light;
@@ -295,6 +308,10 @@ impl SceneEditor {
             if wanted.is_on {
                 *lights = self.lit.iter().map(|(id, lit)| (*id, lit.values.clone())).collect();
             }
+        }
+        if self.runs_in_show {
+            // It lights the stage itself, perhaps dimmed or below what was started later.
+            staged = Some(Staged::from(moved)).filter(|staged| !staged.values.is_empty());
         }
         let staged = staged.filter(|_| self.is_shown && self.is_on_stage(cx));
         let me = cx.entity_id();
@@ -311,7 +328,7 @@ impl SceneEditor {
     }
 
     fn has_light(&self, cx: &App) -> bool {
-        self.session.read(cx).head_light.is_on && self.is_on_stage(cx)
+        self.session.read(cx).head_light.is_on && self.is_on_stage(cx) && !self.runs_in_show
     }
 
     fn change_light(&mut self, change: impl FnOnce(&mut HeadLight), cx: &mut Context<Self>) {
@@ -326,6 +343,8 @@ impl SceneEditor {
             Some("Light the heads: not while Blind is on")
         } else if !self.is_on_stage(cx) {
             Some("Light the heads: not while the sequence runs")
+        } else if self.runs_in_show {
+            Some("Light the heads: not while the scene runs in a show")
         } else if self.lit.is_empty() {
             Some("Light the heads: no pan or tilt is set here")
         } else if self.lit.values().all(|lit| lit.values.is_empty()) {
@@ -384,7 +403,7 @@ impl SceneEditor {
 
     pub fn show_on_stage(&mut self, is_shown: bool, cx: &mut Context<Self>) {
         self.is_shown = is_shown;
-        if self.operating && !is_shown {
+        if self.operating && !is_shown && !self.runs_in_show {
             // Coming back must not light anything.
             self.is_live = false;
         }

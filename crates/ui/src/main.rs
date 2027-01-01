@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 use qlcrs_api::own_folder;
-use qlcrs_ui::app::App;
+use qlcrs_ui::app::{App, main_window};
 use qlcrs_ui::arguments::{self, Ended};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::{init, settings, theme, without_window};
@@ -39,16 +39,7 @@ fn main() {
         settings::load(own_folder().map(|folder| folder.join("window.json")), cx);
         theme::apply(cx);
         cx.on_app_quit(settings::finish).detach();
-        let usual = WindowBounds::centered(None, size(px(1280.0), px(820.0)), cx);
-        let window_options = WindowOptions {
-            window_bounds: Some(match options.is_full_screen {
-                true => WindowBounds::Fullscreen(usual.get_bounds()),
-                false => usual,
-            }),
-            window_min_size: Some(size(px(860.0), px(520.0))),
-            titlebar: Some(TitlebarOptions { title: Some("QLCrs".into()), ..Default::default() }),
-            ..Default::default()
-        };
+        let window_options = main_window(&options, cx);
         gpui_kit::open_window(window_options, cx, move |window, cx| {
             window.observe_window_appearance(|_, cx| theme::apply(cx)).detach();
             let session = cx.new(|cx| {

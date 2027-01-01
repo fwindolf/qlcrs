@@ -74,7 +74,12 @@ fn wrong(text: impl std::fmt::Display) -> Ended {
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, Ended> {
     let mut arguments = arguments.into_iter().peekable();
     let mut options = Options {
-        launch: Launch { socket: qlcrs_api::DEFAULT_SOCKET.into(), resources: None, log: None },
+        launch: Launch {
+            socket: qlcrs_api::DEFAULT_SOCKET.into(),
+            resources: None,
+            log: None,
+            only_joins: false,
+        },
         project: None,
         operate: Operate::AsItIs,
         is_full_screen: false,
@@ -175,10 +180,9 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
                 continue;
             }
             "-d" | "--debug" => {
-                // The level of QLC+ 4.
+                // The level of QLC+ 4. The log of QLCrs always has everything.
                 arguments
                     .next_if(|level| level.to_str().is_some_and(|it| it.parse::<u8>().is_ok()));
-                options.tell(format!("QLCrs has no {text} yet."));
                 continue;
             }
             _ if text.starts_with('-') => return Err(wrong(format!("QLCrs has no {text}."))),
@@ -270,7 +274,7 @@ mod tests {
     fn a_shortcut_of_qlc_starts_with_what_there_is() {
         let options = read("--nowm --overscan --server -l de -d 1 -o show.qxw").unwrap();
         assert_eq!(options.project, Some(absolute("show.qxw").unwrap()));
-        let missing = ["--server", "-l", "-d"].map(|name| format!("QLCrs has no {name} yet."));
+        let missing = ["--server", "-l"].map(|name| format!("QLCrs has no {name} yet."));
         assert_eq!(options.notice, Some(missing.join(" ")));
         assert_eq!(read("--nowm --overscan").unwrap().notice, None);
     }

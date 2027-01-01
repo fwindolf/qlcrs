@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Snapshot;
-use qlcrs_core::FunctionId;
+use qlcrs_core::{FunctionId, LiveAction};
 
 use super::App;
 use crate::session::{ListLosses, Losses, Status};
@@ -116,7 +116,9 @@ impl App {
         let losses = session.losses.clone().filter(|_| !session.is_kiosk());
         let silent = silent(session.now());
         // Without an engine nothing plays at all, which is said already.
-        let is_news = lost.is_none() && silent.iter().any(|it| !self.known_silent.contains(it));
+        // The main window says it for all.
+        let is_told_here = lost.is_none() && self.main.is_none();
+        let is_news = is_told_here && silent.iter().any(|it| !self.known_silent.contains(it));
         let parts: Vec<_> = silent.iter().map(|it| described(it, session.now())).collect();
         let silent = is_news.then(|| {
             let close = close("dismiss-silent").on_click(cx.listener(|this, _, _, cx| {
@@ -179,7 +181,16 @@ impl App {
             let list = (Listed::Fixtures, parts.as_slice(), highest);
             self.with_list(list, (false, text), close, cx).into_any_element()
         });
-        let all = v_flex().flex_shrink_0().children(lost).children(silent);
+        // The main window has a button for it.
+        let is_dark = self.main.is_some() && self.session.read(cx).now().live.blackout;
+        let blackout = is_dark.then(|| {
+            let end = Button::new("end-blackout")
+                .small()
+                .label("Turn off")
+                .on_click(cx.listener(|this, _, _, cx| this.act(LiveAction::Blackout(false), cx)));
+            line(false, "Blackout is on.", cx).child(end)
+        });
+        let all = v_flex().flex_shrink_0().children(blackout).children(lost).children(silent);
         all.children(notice).children(losses).children(list)
     }
 

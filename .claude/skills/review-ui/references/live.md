@@ -9,7 +9,7 @@ second look. The audience sees every mistake.
 | S2 | Is each state its own? | Two of these look the same: running, running because something else started it, selected, focused, pressed, waiting for a mapping, disabled, not available |
 | S3 | Does the screen say what is true on stage? | It shows what was asked for as if it had happened; blackout, a lowered grand master or a lost output is not visible on every page |
 | S4 | Are blackout, stop all and grand master always there? | They move, scroll away, or hide behind a dialog or a page |
-| S5 | Is an accident hard? | Something destructive or loud sits next to something used all the time; one stray click, key or turn of the wheel changes the light; a key acts on stage while a text field has the focus |
+| S5 | Is an accident hard? | Opening or selecting something changes the light, also while it runs dimmed or covered by something later; Something destructive or loud sits next to something used all the time; one stray click, key or turn of the wheel changes the light; a key acts on stage while a text field has the focus |
 | S6 | Is an accident cheap? | An edit cannot be undone; a live action cannot be reversed with the same control |
 | S7 | Does nothing get in the way? | While a show runs, a dialog or notice takes the focus, a page is rebuilt or a list jumps. A question is only right before something that cannot be undone |
 | S8 | Does it act at once, on press? | A flash or a cue waits for the release, a second click or an animation. The press itself is not visible within 0.1 seconds |

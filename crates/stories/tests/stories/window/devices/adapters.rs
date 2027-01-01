@@ -84,6 +84,7 @@ fn set(
     fields: &[(&'static str, &str)],
     cx: &mut TestAppContext,
 ) {
+    until_there(screen, button, cx);
     screen.click(button, cx);
     for (field, text) in fields {
         type_into(screen, field, text, cx);
@@ -132,7 +133,29 @@ fn until_slider(screen: &Screen, wanted: u8, cx: &mut TestAppContext) {
     });
 }
 
-/// A controller that `tests/adapter/pads.rs` plugs in as long as its file is there.
+/// The program of `tests/adapter/pads.rs` finds the controllers in its own folder. So each test has one, or it would
+/// see those of the others, too.
+macro_rules! pads {
+    ($test:literal) => {
+        |name: &str| (name == "MIDI").then(|| pads_program($test))
+    };
+}
+
+fn pads_folder(test: &str) -> PathBuf {
+    let folder = format!("pads-{test}-{}", std::process::id());
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder)
+}
+
+fn pads_program(test: &str) -> PathBuf {
+    let program = Path::new(env!("CARGO_BIN_EXE_story-pads"));
+    let own = pads_folder(test).join(program.file_name().unwrap());
+    if !own.exists() {
+        fs::hard_link(program, &own).unwrap();
+    }
+    own
+}
+
+/// A controller, which is plugged in as long as its file is there.
 struct Pad {
     id: String,
     file: PathBuf,
@@ -140,8 +163,7 @@ struct Pad {
 
 impl Pad {
     fn new(name: &str) -> Self {
-        let id = format!("{name}-{}", std::process::id());
-        let folder = std::env::temp_dir().join("qlcrs-story-pads");
+        let (id, folder) = (name.to_owned(), pads_folder(name));
         fs::create_dir_all(&folder).unwrap();
         let pad = Self { file: folder.join(&id).with_extension("pad"), id };
         pad.plug_in();
@@ -173,18 +195,26 @@ impl Pad {
 
 impl Drop for Pad {
     fn drop(&mut self) {
-        self.unplug();
+        // Windows keeps the program until it has ended.
+        let _ = fs::remove_dir_all(self.file.parent().unwrap());
     }
 }
 
 pub fn midi_options_arrive() {
     let pad = Pad::new("options");
-    with_adapter(only!("MIDI", "story-pads"), "story-midi-arrives", |screen, cx| {
+    with_adapter(pads!("options"), "story-midi-arrives", |screen, cx| {
         light_up(screen, cx);
         connect(screen, 0, &format!("Output-MIDI-{}", pad.id), cx);
         // MIDI has half the steps of DMX. Without settings, it is a controller on the first channel.
         until(screen, "the controller", cx, || pad.got("176 1 50"));
         let configure = |fields: &[(&'static str, usize)], cx: &mut TestAppContext| {
+            // It starts from the settings that the window knows, so the last ones must be there.
+            screen.settle(cx);
+            // On a busy computer the engine can take the adapter for stuck and restart it, without devices so far.
+            screen.wait(cx, |session| {
+                let devices = session.now().devices.known.get("MIDI");
+                devices.is_some_and(|all| all.iter().any(|it| it.name == pad.id))
+            });
             screen.click("configure-MIDI", cx);
             screen.settle(cx);
             for &(field, steps) in fields {
@@ -206,7 +236,7 @@ pub fn midi_options_arrive() {
 
 pub fn device_replug() {
     let pad = Pad::new("replug");
-    with_adapter(only!("MIDI", "story-pads"), "story-device-replug", |screen, cx| {
+    with_adapter(pads!("replug"), "story-device-replug", |screen, cx| {
         /// What QLC+ makes of note 5.
         const NOTE: u32 = 133;
         put_slider(screen, 0, NOTE, cx);
@@ -232,7 +262,7 @@ pub fn device_replug() {
 
 pub fn midi_clock() {
     let pad = Pad::new("clock");
-    with_adapter(only!("MIDI", "story-pads"), "story-midi-clock", |screen, cx| {
+    with_adapter(pads!("clock"), "story-midi-clock", |screen, cx| {
         connect(screen, 0, &format!("Input-MIDI-{}", pad.id), cx);
         until_connected(screen, Connection::Input(0), cx);
         // Start, a beat after 23 more messages, and stop, with the controls that QLC+ makes of them.

@@ -202,7 +202,12 @@ pub fn open_as(
     // would still be there, depending on how long the test waited before.
     cx.update(|cx| cx.set_reduce_motion(true));
     // There is no engine to start next to a test, so it keeps trying.
-    let launch = Launch { socket: socket.clone(), resources: Some("unused".into()), log: None };
+    let launch = Launch {
+        socket: socket.clone(),
+        resources: Some("unused".into()),
+        log: None,
+        only_joins: false,
+    };
     let session = cx.new(|cx| {
         let mut session = Session::new(launch, options.project.clone(), cx);
         session.set_operate(options.operate);

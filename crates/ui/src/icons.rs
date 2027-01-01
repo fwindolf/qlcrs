@@ -28,6 +28,7 @@ icons! {
     Export = "fileexport",
     Monitor = "monitor",
     FullScreen = "fullscreen",
+    Help = "help",
     StopAll = "panic",
     Blackout = "blackout",
     Operate = "operate",

@@ -13,7 +13,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
-| [Main window](#main-window) | 10 | 1 | 3 | 6 | 6 |
+| [Main window](#main-window) | 10 | 1 | 3 | 6 | 9 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 14 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
@@ -22,22 +22,22 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 54 | 39 | 32 | 98 |
+| **All** | 125 | 54 | 39 | 32 | 101 |
 
 ## Main window
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Window with six tabs | window | app | `switch-areas`, `detach-area`, `colours-of-interface`, `tooltips`, `language` | Window and toolbar, partly: without `detach-area`, `colours-of-interface`, `tooltips`, `language` | partly |
-| Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `open-recent`, `unsaved-mark`, `open-help`, `about` | partly |
+| Window with six tabs | window | app | `switch-areas`, `detach-area`, `colours-of-interface`, `tooltips`, `language` | Window and toolbar, partly: without `language` | partly |
+| Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `live-edit-console` | partly |
 | File dialogs for open and save as | dialog | app | `open-project`, `save-project-as` | Window and toolbar | partly |
 | Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | yes |
 | Errors after opening | window | app | `open-reports-problems` | no | yes |
-| Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | no | no |
+| Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | Functions, in the editor itself | yes |
 | Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | no |
 | Address tool (DIP switches) | dialog | addresstool | `dip-switches` | no | yes |
-| About | dialog | aboutbox | `about` | no | no |
-| Debug log | window | debugbox | `write-log` | no | no |
+| About | dialog | aboutbox | `about` | no | yes |
+| Debug log | window | debugbox | `write-log` | no | partly |
 
 ## Fixtures
 

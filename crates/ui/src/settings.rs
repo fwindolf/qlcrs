@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::*;
 use qlcrs_api::write_whole;
@@ -30,6 +30,22 @@ pub struct Settings {
     pub new_dial_time: u32,
     /// Whether buttons show what they do with a small light instead of their border.
     pub buttons_have_led: bool,
+    /// The projects that were open last, the newest first.
+    pub recent: Vec<PathBuf>,
+}
+
+/// So many projects are kept, as in QLC+.
+const MOST_RECENT: usize = 10;
+
+pub fn remember(project: &Path, cx: &mut App) {
+    if settings(cx).recent.first().is_some_and(|first| first == project) {
+        return;
+    }
+    change(cx, |settings| {
+        settings.recent.retain(|other| other != project);
+        settings.recent.insert(0, project.into());
+        settings.recent.truncate(MOST_RECENT);
+    });
 }
 
 struct Kept {

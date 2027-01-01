@@ -1,4 +1,4 @@
-//! The MIDI adapter on a computer where each controller is a file in [`FOLDER`], for as long as the file is there.
+//! The MIDI adapter on a computer where each controller is a file beside this program, for as long as it is there.
 //! A test appends what the controller sends, one message per line, as numbers. What the controller gets is in a file
 //! beside it, in the same way. How much of it was heard is there, too, because a slow computer can make the engine
 //! restart this.
@@ -13,8 +13,6 @@ use std::time::Duration;
 use qlcrs_device::serve;
 use qlcrs_midi::Midi;
 use qlcrs_midi::ports::{Device, Listener, Ports};
-
-const FOLDER: &str = "qlcrs-story-pads";
 
 struct Files(PathBuf);
 
@@ -75,5 +73,6 @@ impl Ports for Files {
 }
 
 fn main() {
-    serve(Midi::new(Files(std::env::temp_dir().join(FOLDER))));
+    let program = std::env::current_exe().unwrap();
+    serve(Midi::new(Files(program.parent().unwrap().into())));
 }

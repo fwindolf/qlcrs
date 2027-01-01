@@ -21,6 +21,8 @@ pub struct Launch {
     pub resources: Option<PathBuf>,
     /// Where an engine that is started now writes what goes wrong, and its adapters, too.
     pub log: Option<PathBuf>,
+    /// Never starts an engine, because another window of this program does.
+    pub only_joins: bool,
 }
 
 /// How browsers reach the show.
@@ -66,6 +68,9 @@ impl Launch {
             Ok(connected) => return Ok(connected),
             // It runs, but it does not accept this client.
             Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
+            Err(_) if self.only_joins => {
+                return Err(LaunchError::Failed("The engine ended unexpectedly.".into()));
+            }
             Err(_) => {}
         }
         let resources = self.resources.as_deref().ok_or(LaunchError::NoResources)?;

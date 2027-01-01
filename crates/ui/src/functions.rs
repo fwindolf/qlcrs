@@ -105,6 +105,8 @@ pub struct Functions {
     held: Option<(Held, Task<()>)>,
     /// Selected as soon as the engine has made them.
     awaited: BTreeSet<FunctionId>,
+    /// What was selected in the other window that had this page, until the show is here.
+    brought: BTreeSet<FunctionId>,
     editor: Option<(FunctionId, Editor)>,
     /// The rows that this list selected itself after it was made again, which the user did not.
     listed: Option<Vec<usize>>,
@@ -156,6 +158,7 @@ impl Functions {
             selected: BTreeSet::new(),
             held: None,
             awaited: BTreeSet::new(),
+            brought: BTreeSet::new(),
             editor: None,
             reveal: false,
             listed: None,
@@ -172,7 +175,7 @@ impl Functions {
             // The same numbers mean other functions now.
             self.opened = session.opened;
             self.selected.clear();
-            self.awaited.clear();
+            self.awaited = std::mem::take(&mut self.brought);
             self.folders = Folders::default();
             self.rows = FunctionRows::default();
             self.editor = None;
@@ -266,6 +269,25 @@ impl Functions {
         self.listed = None;
         self.open_editor(window, cx);
         cx.notify();
+    }
+
+    pub fn selected(&self) -> BTreeSet<FunctionId> {
+        self.selected.clone()
+    }
+
+    /// Goes on with what was selected in another window.
+    pub fn bring(
+        &mut self,
+        selected: BTreeSet<FunctionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opened == 0 {
+            self.brought = selected;
+        } else if self.selected != selected {
+            self.awaited = selected;
+            self.load(window, cx);
+        }
     }
 
     fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {

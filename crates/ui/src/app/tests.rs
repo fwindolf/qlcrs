@@ -130,11 +130,18 @@ fn the_monitor_keeps_the_last_values_until_the_next_engine(cx: &mut TestAppConte
     });
 }
 
-/// Alone, it would keep the program running.
+/// Alone, they would keep the program running.
 #[gpui_kit::test]
-fn the_monitor_closes_with_the_main_window(cx: &mut TestAppContext) {
+fn the_other_windows_close_with_the_main_window(cx: &mut TestAppContext) {
     let (screen, _) = open("close-monitor", cx);
     with_monitor(&screen, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.double_click("Fixtures", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()).len(), 3);
     assert!(VisualTestContext::from_window(screen.window, cx).simulate_close());
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows()).len(), 1);

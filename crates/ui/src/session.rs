@@ -724,7 +724,12 @@ mod tests {
 
     #[gpui_kit::test]
     fn everybody_hears_which_control_was_used(cx: &mut TestAppContext) {
-        let launch = Launch { socket: "qlcrs-ui-no-input".into(), resources: None, log: None };
+        let launch = Launch {
+            socket: "qlcrs-ui-no-input".into(),
+            resources: None,
+            log: None,
+            only_joins: false,
+        };
         let session = cx.new(|cx| Session::new(launch, None, cx));
         let heard = std::rc::Rc::new(std::cell::Cell::new(None));
         let (used, told) =
@@ -743,7 +748,12 @@ mod tests {
     #[gpui_kit::test]
     fn a_notice_about_a_show_goes_away_with_it(cx: &mut TestAppContext) {
         // Without an engine, and without the files to start one.
-        let launch = Launch { socket: "qlcrs-ui-no-engine".into(), resources: None, log: None };
+        let launch = Launch {
+            socket: "qlcrs-ui-no-engine".into(),
+            resources: None,
+            log: None,
+            only_joins: false,
+        };
         let session = cx.new(|cx| Session::new(launch, None, cx));
         session.update(cx, |session, cx| {
             session.take(vec![opened(true)], cx).unwrap();
