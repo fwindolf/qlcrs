@@ -66,6 +66,26 @@ fn playing(show: &History) -> Playback {
     playback
 }
 
+#[test]
+fn a_restart_goes_on_after_a_universe_was_removed() {
+    let mut show = show();
+    for universe in [0, 1] {
+        let add = Command::PutUniverse(universe, Universe::default());
+        show.apply("test", "Universe", vec![add]).unwrap();
+    }
+    let mut playback = playing(&show);
+    let desk = [(DmxChannel::new(1, 5), 40)].into();
+    playback.act_simple_desk(None, SimpleDeskAction::Set(desk));
+    playback.tick(TICK * 10);
+    show.apply("test", "Remove", vec![Command::RemoveUniverse(1)]).unwrap();
+    playback.set_plan(plan(&show));
+    playback.tick(TICK);
+    let mut restored = restarted(&playback, &show, Duration::ZERO);
+    for tick in 0..50 {
+        assert_eq!(restored.tick(TICK)[0], playback.tick(TICK)[0], "tick {tick}");
+    }
+}
+
 /// Goes through a file, like after a crash.
 fn restarted(playback: &Playback, show: &History, later: Duration) -> Playback {
     let file = serde_json::to_string(&playback.saved()).unwrap();
