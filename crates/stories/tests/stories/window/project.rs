@@ -29,6 +29,8 @@ pub fn tests() -> Vec<Test> {
         tooltips,
         open_help,
         about,
+        language,
+        start_with_language,
         write_log,
     ]
 }
@@ -444,20 +446,11 @@ fn colours_of_interface() {
 
 fn tooltips() {
     in_window("story-tooltips", |screen, cx| {
-        // What a screen reader hears says what is shown.
         VisualTestContext::from_window(screen.window, cx).simulate_accessibility_activation();
-        let says = |text: &str, cx: &mut TestAppContext| {
-            cx.run_until_parked();
-            let shown = cx.update_window(screen.window, |_, window, cx| {
-                window.render_frame(cx);
-                window.debug_a11y_tree_json().unwrap()
-            });
-            shown.unwrap().contains(text)
-        };
-        assert!(!says("Tooltip", cx));
+        assert!(!says(screen, "Tooltip", cx));
         cx.update_window(screen.window, |_, window, cx| window.hover("save", cx)).unwrap();
         cx.executor().advance_clock(Duration::from_secs(1));
-        assert!(says("Tooltip", cx));
+        assert!(says(screen, "Tooltip", cx));
     });
 }
 
@@ -485,6 +478,52 @@ fn about() {
         until_there(screen, SharedString::from(version), cx);
         let licence = "QLCrs and QLC+ are under the Apache License 2.0.";
         assert!(is_there(screen, SharedString::from(licence), cx));
+    });
+}
+
+/// What a screen reader hears says what is shown.
+fn says(screen: &Screen, text: &str, cx: &mut TestAppContext) -> bool {
+    cx.run_until_parked();
+    let shown = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    shown.unwrap().contains(text)
+}
+
+fn language() {
+    in_window("story-language", |screen, cx| {
+        VisualTestContext::from_window(screen.window, cx).simulate_accessibility_activation();
+        let label = |text: &str| format!("\"label\": \"{text}\"");
+        screen.click("Fixtures", cx);
+        assert!(says(screen, &label("Fixtures"), cx));
+        assert!(says(screen, &label("Search fixtures"), cx));
+        screen.click("help", cx);
+        screen.press(&["down", "down", "down", "enter"], cx);
+        screen.click("language-de", cx);
+        screen.click("take", cx);
+        // The page is still open. A field keeps its text longer than a tab.
+        for (english, german) in [("Fixtures", "Geräte"), ("Search fixtures", "Geräte suchen")] {
+            assert!(says(screen, &label(german), cx), "{german}");
+            assert!(!says(screen, &label(english), cx), "{english}");
+        }
+        assert_eq!(cx.update(|cx| settings::settings(cx).language.clone()), Some("de".into()));
+        // Who works on a new project is not asked again which one to open.
+        screen.click("new", cx);
+        screen.wait(cx, |session| session.now().show.fixtures.is_empty());
+        screen.click("help", cx);
+        screen.press(&["down", "down", "down", "enter"], cx);
+        screen.click("language-en", cx);
+        screen.click("take", cx);
+        assert!(says(screen, &label("Fixtures"), cx));
+        assert!(!says(screen, "new-first", cx));
+    });
+}
+
+fn start_with_language() {
+    started_with(&["--locale", "de_DE"], "story-start-language", |screen, cx| {
+        VisualTestContext::from_window(screen.window, cx).simulate_accessibility_activation();
+        assert!(says(screen, "\"label\": \"Virtuelle Konsole\"", cx));
     });
 }
 

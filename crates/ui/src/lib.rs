@@ -52,3 +52,14 @@ pub fn init(cx: &mut App) {
         .flatten(),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn every_text_can_be_translated() {
+        let problems = qlcrs_language::check::problems(&[Path::new("src")]).unwrap();
+        assert!(problems.is_empty(), "{problems}");
+    }
+}

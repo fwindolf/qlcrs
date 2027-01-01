@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request};
 use qlcrs_core::{Command, Modifier};
+use qlcrs_language::tr;
 
 use super::curve::{Curve, Point};
 use crate::icons::QlcIcon;
@@ -107,8 +108,8 @@ impl CurveEditor {
             field
         };
         let mut this = Self {
-            input: field("curve-input", "Original DMX value", input),
-            output: field("curve-output", "Modified DMX value", output),
+            input: field("curve-input", tr!("Original DMX value"), input),
+            output: field("curve-output", tr!("Modified DMX value"), output),
             session,
             names: Vec::new(),
             built_in: BTreeSet::new(),
@@ -274,7 +275,7 @@ impl CurveEditor {
         self.session.update(cx, |session, cx| {
             let known = session.now().show.modifiers.get(&modifier.name);
             if known.is_some_and(|known| *known != modifier) {
-                let label = format!("Change curve {}", modifier.name);
+                let label = tr!("Change curve {name}", name = modifier.name);
                 session.edit(label, vec![Command::PutModifier(modifier.clone())], cx);
             }
         });
@@ -418,7 +419,7 @@ impl CurveEditor {
             .id("curve")
             .test_support()
             .role(Role::Group)
-            .aria_label("Curve")
+            .aria_label(tr!("Curve"))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::grab))
@@ -469,7 +470,7 @@ impl CurveEditor {
         // Above the list, because it is no template.
         let draft = self.draft.as_ref().map(|(_, name)| {
             Button::new("draft")
-                .label(format!("Back to {name}, not saved"))
+                .label(tr!("Back to {name}, not saved", name))
                 .on_click(cx.listener(|this, _, window, cx| this.restore_draft(window, cx)))
         });
         let list = v_flex()
@@ -479,7 +480,7 @@ impl CurveEditor {
             .on_key_down(cx.listener(Self::step))
             .focus_visible(|list| list.border_color(look.edit_ink))
             .role(Role::ListBox)
-            .aria_label("Templates")
+            .aria_label(tr!("Templates"))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -503,36 +504,42 @@ impl Render for CurveEditor {
         let (can_add, can_remove) = (self.curve.can_add(), !self.curve.is_end());
         let tools = h_flex()
             .gap_1()
-            .child(tool("add-point", QlcIcon::Add, "Add a new handler", can_add).on_click(
+            .child(tool("add-point", QlcIcon::Add, tr!("Add a new handler"), can_add).on_click(
                 cx.listener(|this, _, window, cx| {
                     this.curve.add();
                     this.show_point(window, cx);
                 }),
             ))
             .child(
-                tool("remove-point", QlcIcon::Remove, "Remove the selected handler", can_remove)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.curve.remove();
-                        this.show_point(window, cx);
-                    })),
+                tool(
+                    "remove-point",
+                    QlcIcon::Remove,
+                    tr!("Remove the selected handler"),
+                    can_remove,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.curve.remove();
+                    this.show_point(window, cx);
+                })),
             )
             .child(div().flex_1())
             .child(
                 Button::new("save-curve")
-                    .label("Save")
+                    .label(tr!("Save"))
                     .disabled(!can_save)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         let name = self.typed_name(cx);
         let note = match is_changed {
             false => None,
-            true if is_taken => {
-                Some(("curve-taken", "This one came with QLC+. Choose another name.".to_owned()))
-            }
+            true if is_taken => Some((
+                "curve-taken",
+                tr!("This one came with QLC+. Choose another name.").to_owned(),
+            )),
             true if self.replaces_another(cx) => {
-                Some(("curve-replaces", format!("{name} exists. Save replaces it.")))
+                Some(("curve-replaces", tr!("{name} exists. Save replaces it.", name)))
             }
-            true => Some(("curve-unsaved", "Save the curve to use it.".to_owned())),
+            true => Some(("curve-unsaved", tr!("Save the curve to use it.").to_owned())),
         };
         let note = note.map(|(id, note)| div().id(id).test_support().truncate().child(note));
         let form = v_flex()
@@ -545,13 +552,13 @@ impl Render for CurveEditor {
                 div()
                     .id("curve-name")
                     .test_support()
-                    .child(Input::new(&self.name).aria_label("Name")),
+                    .child(Input::new(&self.name).aria_label(tr!("Name"))),
             )
             .child(div().h_5().text_sm().children(note))
             .child(self.input.clone())
             .child(self.output.clone())
             .child(tools)
-            .child(Button::new("unset-curve").label("Unset modifier").on_click(cx.listener(
+            .child(Button::new("unset-curve").label(tr!("Unset modifier")).on_click(cx.listener(
                 |this, _, window, cx| {
                     let then = this.then.clone();
                     window.defer(cx, move |window, cx| {
@@ -581,8 +588,8 @@ pub fn ask_for_curve(
     let (asked, shown) = (form.clone(), form.clone());
     let ready = move |cx: &App| shown.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    let title = format!("Channel modifier editor: {channel}");
-    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
+    let title = tr!("Channel modifier editor: {channel}", channel);
+    ask_when(title, form.clone(), (tr!("OK"), ready), width, window, cx, move |_, cx| {
         let form = asked.read(cx);
         let is_ready = form.is_ready(cx);
         if is_ready {

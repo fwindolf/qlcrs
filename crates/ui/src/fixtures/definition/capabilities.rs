@@ -9,6 +9,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Capability, ChannelDef, Needs, Shows, capability_presets};
+use qlcrs_language::tr;
 
 use super::draft::{Draft, edit, type_in};
 use super::fields::{Picks, input, line, listed, put, row, small, start, text};
@@ -49,7 +50,7 @@ enum Which {
 }
 
 fn presets() -> Vec<Choice<&'static str>> {
-    let custom = Choice { value: "", title: "Custom".into() };
+    let custom = Choice { value: "", title: tr!("Custom").into() };
     let known = capability_presets().map(|it| Choice { value: it.id, title: it.id.into() });
     std::iter::once(custom).chain(known).collect()
 }
@@ -233,9 +234,10 @@ impl CapabilityList {
                 let left = this.change_channel(|channel| channel.take_capabilities(new), cx);
                 this.show(window, cx);
                 if let Some(left) = left.filter(|left| *left > 0) {
-                    let text = format!("{left} of {many} overlap with others and were left out.");
+                    let text =
+                        tr!("{left} of {many} overlap with others and were left out.", left, many);
                     window.defer(cx, |window, cx| {
-                        tell("Some capabilities are missing", vec![text], window, cx);
+                        tell(tr!("Some capabilities are missing"), vec![text], window, cx);
                     });
                 }
             });
@@ -263,7 +265,7 @@ impl CapabilityList {
         cx: &mut Context<Self>,
     ) {
         let this = cx.weak_entity();
-        pick_colour("Colour", now, window, cx, move |colour, cx| {
+        pick_colour(tr!("Colour"), now, window, cx, move |colour, cx| {
             _ = this.update(cx, |this, cx| {
                 let change = |it: &mut Capability| {
                     it.shows = Some(match (&it.shows, which) {
@@ -282,7 +284,7 @@ impl CapabilityList {
     }
 
     fn pick_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_file("Open gobo file", window, cx, |this, path, _, cx| {
+        pick_file(tr!("Open gobo file"), window, cx, |this, path, _, cx| {
             // QLC+ looks for its own pictures on every computer, so their folder stays out of the file.
             let resources = this.session.read(cx).launch.resources.clone();
             let folders = ["Gobos", "gobos"].map(|name| resources.as_ref().map(|it| it.join(name)));
@@ -321,16 +323,23 @@ impl CapabilityList {
     ) -> AnyElement {
         let ink = if clashes { colours(cx).danger_ink } else { colours(cx).ink };
         let value = || div().w(VALUE).flex_shrink_0();
-        let name = SharedString::from(format!("{} to {}: {}", it.min, it.max, it.name));
+        let name = SharedString::from(tr!(
+            "{min} to {max}: {name}",
+            min = it.min,
+            max = it.max,
+            name = it.name
+        ));
         let line = row(("capability", at), name, on, cx).h(sizes(cx).row).text_color(ink);
         let line = match on {
             true => {
                 let field = |id: &'static str, label: &'static str, field: &Entity<InputState>| {
                     div().id(id).test_support().child(Input::new(field).aria_label(label))
                 };
-                line.child(value().child(field("capability-min", "Min", &self.min)))
-                    .child(value().child(field("capability-max", "Max", &self.max)))
-                    .child(field("capability-name", "Description", &self.name).flex_1().min_w_0())
+                line.child(value().child(field("capability-min", tr!("Min"), &self.min)))
+                    .child(value().child(field("capability-max", tr!("Max"), &self.max)))
+                    .child(
+                        field("capability-name", tr!("Description"), &self.name).flex_1().min_w_0(),
+                    )
             }
             false => line
                 .child(value().px_3().child(number(it.min.to_string())))
@@ -365,8 +374,8 @@ impl CapabilityList {
     fn details(&self, it: &Capability, cx: &mut Context<Self>) -> Div {
         let preset = Select::new(&self.preset)
             .id("capability-preset")
-            .accessibility_label("Capability preset")
-            .search_placeholder("Search presets");
+            .accessibility_label(tr!("Capability preset"))
+            .search_placeholder(tr!("Search presets"));
         let needs = it.needs();
         let (first, second) = match it.shows {
             Some(Shows::Colour(first, second)) => (Some(first), second),
@@ -389,17 +398,19 @@ impl CapabilityList {
         let parts = h_flex().gap_2();
         let parts = match needs {
             Needs::Nothing => parts,
-            Needs::Colour => parts.child(colour("first-colour", "Colour", first, Which::First, cx)),
+            Needs::Colour => {
+                parts.child(colour("first-colour", tr!("Colour"), first, Which::First, cx))
+            }
             Needs::Colours => parts
-                .child(colour("first-colour", "Colour 1", first, Which::First, cx))
-                .child(colour("second-colour", "Colour 2", second, Which::Second, cx)),
+                .child(colour("first-colour", tr!("Colour 1"), first, Which::First, cx))
+                .child(colour("second-colour", tr!("Colour 2"), second, Which::Second, cx)),
             Needs::Value(unit) => {
-                parts.child(value("first-value", "Value", &self.first)).child(unit)
+                parts.child(value("first-value", tr!("Value"), &self.first)).child(unit)
             }
             Needs::Values(unit) => parts
-                .child(value("first-value", "From", &self.first))
+                .child(value("first-value", tr!("From"), &self.first))
                 .child("to")
-                .child(value("second-value", "To", &self.second))
+                .child(value("second-value", tr!("To"), &self.second))
                 .child(unit),
             Needs::Picture => {
                 let path = match &it.shows {
@@ -407,7 +418,7 @@ impl CapabilityList {
                     _ => None,
                 };
                 let name = path.map(|name| name.to_string_lossy().into_owned());
-                let open = Button::new("gobo-picture").outline().label("Picture…");
+                let open = Button::new("gobo-picture").outline().label(tr!("Picture…"));
                 let open = open.on_click(cx.listener(|this, _, window, cx| {
                     this.pick_picture(window, cx);
                 }));
@@ -416,7 +427,7 @@ impl CapabilityList {
         };
         let preset = div().flex_1().min_w_0().child(preset);
         let parts = (!matches!(needs, Needs::Nothing)).then_some(parts);
-        line("Capability preset", h_flex().gap_2().child(preset).children(parts), cx)
+        line(tr!("Capability preset"), h_flex().gap_2().child(preset).children(parts), cx)
     }
 }
 
@@ -439,19 +450,20 @@ impl Render for CapabilityList {
         let many = channel.all_capabilities().len();
         let is_full = channel.capabilities.iter().any(|it| it.max == u8::MAX);
         let clashes = (0..channel.capabilities.len()).any(|at| has_clash(&channel, at));
-        let add = small("add-capability", "Add", can_change && !is_full)
+        let add = small("add-capability", tr!("Add"), can_change && !is_full)
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-        let add = if can_change && is_full { add.tooltip("A capability ends at 255") } else { add };
+        let add =
+            if can_change && is_full { add.tooltip(tr!("A capability ends at 255")) } else { add };
         let head = h_flex()
             .gap_2()
-            .child(div().flex_1().text_sm().font_semibold().child("Capabilities"))
+            .child(div().flex_1().text_sm().font_semibold().child(tr!("Capabilities")))
             .child(add)
             .child(
-                small("remove-capability", "Remove", can_change && self.selected.is_some())
+                small("remove-capability", tr!("Remove"), can_change && self.selected.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
             .child(
-                small("capability-wizard", "Wizard…", can_change)
+                small("capability-wizard", tr!("Wizard…"), can_change)
                     .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))),
             );
         let rows = uniform_list("capability-rows", many, cx.processor(Self::rows));
@@ -459,16 +471,16 @@ impl Render for CapabilityList {
         let titles = h_flex()
             .px_2()
             .gap_2()
-            .child(title().w(VALUE).px_3().child("Min"))
-            .child(title().w(VALUE).px_3().child("Max"))
-            .child(title().flex_1().px_3().child("Description"));
-        let list = listed("capabilities", "Capabilities", many, cx)
+            .child(title().w(VALUE).px_3().child(tr!("Min")))
+            .child(title().w(VALUE).px_3().child(tr!("Max")))
+            .child(title().flex_1().px_3().child(tr!("Description")));
+        let list = listed("capabilities", tr!("Capabilities"), many, cx)
             .flex_1()
             .min_h_0()
             .child(titles)
             .child(rows.track_scroll(&self.scroll).flex_1().min_h_0());
         let note = clashes.then(|| {
-            let text = "Capabilities overlap. QLC+ leaves out the second one.";
+            let text = tr!("Capabilities overlap. QLC+ leaves out the second one.");
             let note = div().id("capabilities-overlap").test_support().text_sm();
             note.text_color(colours(cx).danger_ink).child(text)
         });

@@ -115,6 +115,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `trigger-on-off` | a control can only turn them on or off | another one can move the input volume, as in version 5 | a show of either version can be edited |
 | `audio-change-file`, `video-address` | the function is renamed after the new file | only if it still has the name of the old one | a name that the user typed is not lost |
 | `matrix-dimmer-control` | a box that only shows for old shows which have it on, and goes away with the tick | the control mode is "Dimmer" | the box does nothing else |
+| `language` | the program speaks the language of the computer, without a choice | the last entry of the help menu is a list, as in the settings of version 5 | the language of the computer may be another one than that of the user |
+| `start-with-language` | `--locale` wants the name of a file, so `de_AT` gives English | the country may be another one or missing | an Austrian reads German |
 
 ## Tests
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use qlcrs_api::{Client, ENDED, FromEngine, Mirror, Request, WEB_CLIENTS};
 use qlcrs_core::LiveAction;
+use qlcrs_language::tr;
 
 use crate::arguments::Options;
 use crate::launch::{Launch, LaunchError};
@@ -32,7 +33,7 @@ pub fn run(options: Options, stops: &AtomicBool) -> Result<(), String> {
     let started = started.and_then(|()| engine.operate(operates)).and_then(|()| match web {
         Some(page) => launch
             .open_to_browsers(&page, |reason| eprintln!("{reason}"))
-            .map_err(|error| format!("The web page could not be started: {error}")),
+            .map_err(|error| tr!("The web page could not be started: {error}", error)),
         None => Ok(()),
     });
     if started.is_err() {
@@ -86,7 +87,7 @@ impl Engine {
     fn ask(&mut self, request: Request) -> Result<(), String> {
         let question = self.client.ask(request).map_err(|error| error.to_string())?;
         loop {
-            match self.messages.recv().map_err(|_| "The engine does not answer.")? {
+            match self.messages.recv().map_err(|_| tr!("The engine does not answer."))? {
                 FromEngine::Answer { id, result } if id == question => return result.map(|_| ()),
                 FromEngine::Refused(reason) => return Err(reason),
                 message => self.hear(message),

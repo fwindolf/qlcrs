@@ -4,6 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_core::{Capability, CapabilityRow};
+use qlcrs_language::tr;
 
 use super::fields::{input, line};
 use crate::shared::dialog::ask_when;
@@ -20,7 +21,7 @@ struct RowForm {
 
 impl RowForm {
     fn new(start: u8, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Gobo #"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Gobo #")));
         cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let mut field = |id, label, value, least| {
             let field = cx.new(|cx| {
@@ -30,9 +31,9 @@ impl RowForm {
             field
         };
         Self {
-            start: field("row-start", "Start", start.into(), 0),
-            width: field("row-width", "Width", 10, 1),
-            amount: field("row-amount", "Amount", 5, 1),
+            start: field("row-start", tr!("Start"), start.into(), 0),
+            width: field("row-width", tr!("Width"), 10, 1),
+            amount: field("row-amount", tr!("Amount"), 5, 1),
             name,
         }
     }
@@ -60,15 +61,15 @@ impl Render for RowForm {
         let sample = div().id("row-sample").h(rems(12.0)).overflow_y_scroll().p_2().border_1();
         let wanted = self.amount.read(cx).value(cx) as usize;
         let about = match all.len() {
-            many if many < wanted => format!("Only {many} of {wanted} fit up to 255."),
-            _ => "# stands for the number of each.".into(),
+            many if many < wanted => tr!("Only {many} of {wanted} fit up to 255.", many, wanted),
+            _ => tr!("# stands for the number of each.").into(),
         };
         v_flex()
             .gap_2()
             .child(self.start.clone())
             .child(self.width.clone())
             .child(self.amount.clone())
-            .child(line("Name", input("row-name", "Name", &self.name), cx))
+            .child(line(tr!("Name"), input("row-name", tr!("Name"), &self.name), cx))
             .child(div().ml(rems(8.5)).text_sm().text_color(colours(cx).ink_muted).child(about))
             .child(sample.border_color(colours(cx).line).rounded_md().children(rows))
     }
@@ -88,10 +89,18 @@ pub fn ask_for_row(
     };
     let width = rems(28.0).to_pixels(window.rem_size());
     let name = form.read(cx).name.clone();
-    ask_when("Capability wizard", form, ("Create", ready), width, window, cx, move |window, cx| {
-        let new = asked.read(cx).capabilities(cx);
-        then(new, window, cx);
-        true
-    });
+    ask_when(
+        tr!("Capability wizard"),
+        form,
+        (tr!("Create"), ready),
+        width,
+        window,
+        cx,
+        move |window, cx| {
+            let new = asked.read(cx).capabilities(cx);
+            then(new, window, cx);
+            true
+        },
+    );
     name.update(cx, |name, cx| name.focus(window, cx));
 }

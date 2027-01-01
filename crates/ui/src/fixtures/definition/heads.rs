@@ -6,6 +6,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::FixtureMode;
+use qlcrs_language::tr;
 
 use super::draft::{Draft, edit};
 use super::fields::{Picks, listed, row};
@@ -104,7 +105,7 @@ impl Render for HeadList {
                 Some(def.channels.get(at)?.name.clone())
             });
             let channels = channels.collect::<Vec<_>>().join(", ");
-            SharedString::from(format!("Head {}: {channels}", at + 1))
+            SharedString::from(tr!("Head {number}: {channels}", number = at + 1, channels))
         });
         let names: Vec<_> = names.collect();
         let selected = self.selected.filter(|at| *at < many);
@@ -114,39 +115,39 @@ impl Render for HeadList {
                 .on_click(cx.listener(move |this, _, window, cx| this.pick(at, window, cx)))
         });
         let rows: Vec<_> = rows.collect();
-        let list = listed("def-heads", "Heads", many, cx).w(rems(13.0)).h_full();
+        let list = listed("def-heads", tr!("Heads"), many, cx).w(rems(13.0)).h_full();
         let list = match many {
-            0 => list.child(empty("No heads", None, cx)),
+            0 => list.child(empty(tr!("No heads"), None, cx)),
             _ => list.overflow_y_scroll().children(rows),
         };
         let (raises, lowers) =
             (selected.is_some_and(|at| at > 0), selected.is_some_and(|at| at + 1 < many));
         let tools = v_flex()
             .gap_1()
-            .child(tool("add-head", QlcIcon::Add, "Add head", true).on_click(cx.listener(
+            .child(tool("add-head", QlcIcon::Add, tr!("Add head"), true).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.change(|mode| mode.heads.push(Vec::new()), cx);
                     this.selected = this.mode(cx).map(|mode| mode.heads.len() - 1);
                 },
             )))
             .child(
-                tool("remove-head", QlcIcon::Remove, "Remove head", selected.is_some())
+                tool("remove-head", QlcIcon::Remove, tr!("Remove head"), selected.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
             )
-            .child(tool("raise-head", QlcIcon::Up, "Raise head", raises).on_click(cx.listener(
-                move |this, _, _, cx| {
+            .child(tool("raise-head", QlcIcon::Up, tr!("Raise head"), raises).on_click(
+                cx.listener(move |this, _, _, cx| {
                     if let Some(at) = selected {
                         this.swap(at, at - 1, cx);
                     }
-                },
-            )))
-            .child(tool("lower-head", QlcIcon::Down, "Lower head", lowers).on_click(cx.listener(
-                move |this, _, _, cx| {
+                }),
+            ))
+            .child(tool("lower-head", QlcIcon::Down, tr!("Lower head"), lowers).on_click(
+                cx.listener(move |this, _, _, cx| {
                     if let Some(at) = selected {
                         this.swap(at, at + 1, cx);
                     }
-                },
-            )));
+                }),
+            ));
         let channels = selected.map(|_| {
             let channels = mode.channels.len();
             let rows = uniform_list("head-channels", channels, cx.processor(Self::channels));

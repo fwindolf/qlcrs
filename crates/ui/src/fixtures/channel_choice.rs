@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
 use qlcrs_core::Show;
+use qlcrs_language::tr;
 
 use super::channel_list::{ChannelList, Column, Pressed};
 use super::options::{Channel, on_same_mode};
@@ -123,11 +124,11 @@ pub fn pick_channels(
     cx: &mut App,
     then: impl Fn(Vec<Channel>, &mut Window, &mut App) + 'static,
 ) {
-    let choice = cx.new(|cx| ChannelChoice::new(session, "Selected", chosen, window, cx));
+    let choice = cx.new(|cx| ChannelChoice::new(session, tr!("Selected"), chosen, window, cx));
     let (asked, filled) = (choice.clone(), choice.clone());
     let ready = move |cx: &App| !filled.read(cx).chosen(cx).is_empty();
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    ask_when(title, choice.clone(), ("OK", ready), width, window, cx, move |window, cx| {
+    ask_when(title, choice.clone(), (tr!("OK"), ready), width, window, cx, move |window, cx| {
         let chosen = asked.read(cx).chosen(cx);
         let any = !chosen.is_empty();
         if any {

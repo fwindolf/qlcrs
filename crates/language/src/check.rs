@@ -1,0 +1,173 @@
+//! Finds texts in the code that nobody can translate, and those without a translation.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::{fs, io};
+
+use crate::{Language, OTHERS};
+
+/// What is wrong with the texts in these folders and in their translations. Empty if nothing is.
+pub fn problems(folders: &[&Path]) -> io::Result<String> {
+    let mut texts = BTreeMap::new();
+    for folder in folders {
+        read(folder, &mut texts)?;
+    }
+    let mut problems = String::new();
+    for language in OTHERS {
+        let file = format!("crates/language/texts/{}.toml", language.code);
+        let found = match toml::from_str::<BTreeMap<String, String>>(language.file) {
+            Ok(found) => found,
+            Err(error) => {
+                _ = writeln!(problems, "{file}: {error}");
+                continue;
+            }
+        };
+        if language.is_complete() {
+            let missing = texts.iter().filter(|(text, _)| !found.contains_key(*text));
+            for (text, place) in missing {
+                _ = writeln!(problems, "{file} lacks {text:?} = \"\" ({place})");
+            }
+        }
+        for (text, translation) in &found {
+            if !texts.contains_key(text) {
+                _ = writeln!(problems, "{file} has {text:?}, which is no text any more");
+            }
+            if names(text) != names(translation) {
+                _ = writeln!(problems, "{file}: {text:?} has other names in braces");
+            }
+            if shortcut(translation).is_some_and(|key| shortcut(text) != Some(key)) {
+                _ = writeln!(problems, "{file}: {text:?} has a shortcut in its translation");
+            }
+        }
+        if !is_sorted(language) {
+            _ = writeln!(problems, "{file} is not in the order of the English texts");
+        }
+    }
+    Ok(problems)
+}
+
+/// Two that add a text at the end of a file would always be in each other's way.
+fn is_sorted(language: Language) -> bool {
+    language.file.lines().is_sorted()
+}
+
+/// The names in braces.
+fn names(text: &str) -> BTreeSet<&str> {
+    let parts = text.split('{').skip(1).filter_map(|part| part.split_once('}'));
+    parts.map(|(name, _)| name).collect()
+}
+
+/// The key in brackets that some translators of QLC+ wrote behind a name, such as `(D)` or `(Ctrl+D)`.
+fn shortcut(text: &str) -> Option<&str> {
+    let (_, inside) = text.rsplit_once('(')?;
+    let (key, _) = inside.split_once(')')?;
+    let is_letter = key.len() == 1 && key.starts_with(|it: char| it.is_ascii_uppercase());
+    (is_letter || key.contains('+')).then_some(key)
+}
+
+/// Adds the texts in a folder, each with the place of one of them.
+fn read(folder: &Path, texts: &mut BTreeMap<String, String>) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            read(&path, texts)?;
+        } else if path.extension().is_some_and(|it| it == "rs") {
+            let code = fs::read_to_string(&path)?;
+            for text in marked(&code) {
+                texts.entry(text).or_insert_with(|| path.display().to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The keys of all [`tr!`](crate::tr), [`text!`](crate::text) and [`count!`](crate::count) in a file.
+fn marked(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, texts) in [("tr!(", 1), ("text!(", 1), ("count!(", 2)] {
+        for (at, _) in code.match_indices(name) {
+            // Such as `print_text!`.
+            if code[..at].ends_with(|before: char| before.is_alphanumeric() || before == '_') {
+                continue;
+            }
+            let mut rest = &code[at + name.len()..];
+            for _ in 0..texts {
+                // In front of the texts is only the number, which has no quotes.
+                let Some((text, after)) = rest.find('"').and_then(|at| literal(&rest[at..])) else {
+                    continue;
+                };
+                rest = after;
+                let meaning = rest.trim_start().strip_prefix("=>").map(str::trim_start);
+                match meaning.and_then(literal) {
+                    Some((other, after)) => {
+                        rest = after;
+                        found.push(format!("{text} => {other}"));
+                    }
+                    None => found.push(text),
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Reads the string that the code begins with. Gives what follows, too.
+fn literal(code: &str) -> Option<(String, &str)> {
+    let mut rest = code.strip_prefix('"')?;
+    let mut text = String::new();
+    loop {
+        let at = rest.find(['"', '\\'])?;
+        text += &rest[..at];
+        let is_end = rest[at..].starts_with('"');
+        rest = &rest[at + 1..];
+        if is_end {
+            return Some((text, rest));
+        }
+        match rest.chars().next()? {
+            '\n' => rest = rest.trim_start(),
+            'n' => {
+                text.push('\n');
+                rest = &rest[1..];
+            }
+            other => {
+                text.push(other);
+                rest = &rest[other.len_utf8()..];
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{marked, shortcut};
+
+    #[test]
+    fn texts_are_found_as_the_compiler_reads_them() {
+        let code = r#"
+            tr!("One \
+                 line"), text!("Two"), tr!("a fader" => "Level"), other_tr!("No"),
+            count!(all.len(), "{count} \"head\"", "{count} heads"), tr!(
+                "Delete {name}?", name = "Three"
+            )
+        "#;
+        let expected = [
+            "One line",
+            "a fader => Level",
+            "Delete {name}?",
+            "Two",
+            "{count} \"head\"",
+            "{count} heads",
+        ];
+        assert_eq!(marked(code), expected);
+    }
+
+    #[test]
+    fn a_unit_is_no_shortcut_that_was_added() {
+        assert_eq!(shortcut("Supprimer (D)"), Some("D"));
+        assert_eq!(shortcut("Smazat (CTRL+D)…"), Some("CTRL+D"));
+        assert_eq!(shortcut("Fein (LSB)"), None);
+        // Both the text and its translation have it.
+        assert_eq!(shortcut("Leistung (W)"), shortcut("Power (W)"));
+    }
+}

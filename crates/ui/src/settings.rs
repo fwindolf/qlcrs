@@ -21,6 +21,8 @@ pub enum Skin {
 #[serde(default)]
 pub struct Settings {
     pub skin: Skin,
+    /// Its code. Nothing until the user chooses, so the window speaks like the system.
+    pub language: Option<String>,
     /// Nothing until the user chooses. The window looks like the system so far.
     pub is_dark: Option<bool>,
     /// The types of functions without a tick where functions are chosen.

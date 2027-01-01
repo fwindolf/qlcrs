@@ -8,6 +8,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use crate::theme::{colours, sizes};
 
@@ -76,7 +77,7 @@ pub fn menu(
     then: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let then: Chosen = Rc::new(then);
-    let shown = now.clone().unwrap_or_else(|| "Choose…".into());
+    let shown = now.clone().unwrap_or_else(|| tr!("Choose…").into());
     let name = format!("{label}: {shown}");
     Button::new(id)
         .outline()
@@ -108,7 +109,7 @@ pub fn offers(
         .ghost()
         .xsmall()
         .icon(IconName::ChevronDown)
-        .accessibility_label(format!("{label}: list"))
+        .accessibility_label(tr!("{label}: list", label))
         .dropdown_menu(move |menu, _, _| {
             let items = all.iter().fold(menu, |menu, text| {
                 let field = typed.clone();

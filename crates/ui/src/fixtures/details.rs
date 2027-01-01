@@ -7,10 +7,11 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Fixture, FixtureId, Show};
+use qlcrs_language::{count, tr};
 
 use crate::shared::channel_mark::{channel_kind, channel_mark};
 use crate::shared::look::Light;
-use crate::shared::parts::{count, number, universe_name};
+use crate::shared::parts::{number, universe_name};
 use crate::theme::{Colours, colours, sizes};
 
 /// A low window shows at least so many channels and scrolls.
@@ -53,7 +54,7 @@ impl Totals {
     pub fn weight(&self) -> String {
         // Definitions have at most two digits after the point. The sum of them is less exact.
         let kilos = (self.weight_kg * 100.0).round() / 100.0;
-        self.known(format!("{kilos} kg"), self.without_weight)
+        self.known(tr!("{kilos} kg", kilos), self.without_weight)
     }
 
     pub fn power(&self) -> String {
@@ -63,8 +64,12 @@ impl Totals {
     fn known(&self, sum: String, without: usize) -> String {
         match without {
             0 => sum,
-            all if all == self.fixtures => "Not known".into(),
-            some => format!("{sum}, not known for {}", count(some, "fixture")),
+            all if all == self.fixtures => tr!("Not known").into(),
+            some => tr!(
+                "{sum}, not known for {fixtures}",
+                sum,
+                fixtures = count!(some, "{count} fixture", "{count} fixtures")
+            ),
         }
     }
 }
@@ -109,10 +114,10 @@ fn heading(name: String) -> Div {
 pub fn totals_view(name: String, totals: &Totals, cx: &App) -> impl IntoElement + use<> {
     v_flex().id("totals").test_support().p_5().gap_1().child(heading(name)).child(
         facts()
-            .child(fact("Fixtures", totals.fixtures.to_string(), cx))
-            .child(fact("Channels", totals.channels.to_string(), cx))
-            .child(fact("Weight", totals.weight(), cx))
-            .child(fact("Power", totals.power(), cx)),
+            .child(fact(tr!("Fixtures"), totals.fixtures.to_string(), cx))
+            .child(fact(tr!("Channels"), totals.channels.to_string(), cx))
+            .child(fact(tr!("Weight"), totals.weight(), cx))
+            .child(fact(tr!("Power"), totals.power(), cx)),
     )
 }
 
@@ -138,13 +143,14 @@ pub fn fixture_view(
     let colours = colours(cx);
     let def = show.definitions.get(&fixture.def);
     let of_def = |get: fn(&qlcrs_core::FixtureDef) -> &String| {
-        def.map_or_else(|| "Not known".to_owned(), |def| get(def).clone())
+        def.map_or_else(|| tr!("Not known").to_owned(), |def| get(def).clone())
     };
     let totals = Totals::of(show, [id]);
     let first = usize::from(fixture.address);
     let many = show.channel_count(fixture);
     let values: Vec<_> = (first..first + many).map(|at| frame.get(at).copied()).collect();
-    let titles = ["Channel", "DMX", "Name", "Type", "Value"].map(|title| title.into_any_element());
+    let titles = [tr!("Channel"), "DMX", tr!("Name"), tr!("Type"), tr!("Value")]
+        .map(|title| title.into_any_element());
     let channels_of = show.clone();
     let list = uniform_list(
         ("channels", id.0 as usize),
@@ -189,14 +195,14 @@ pub fn fixture_view(
         })
         .child(
             facts()
-                .child(fact("Manufacturer", of_def(|def| &def.manufacturer), cx))
-                .child(fact("Model", of_def(|def| &def.model), cx))
-                .child(fact("Mode", fixture.mode.clone(), cx))
-                .child(fact("Universe", universe_name(show, fixture.universe), cx))
-                .child(fact("Address", address_range(show, fixture), cx))
-                .child(fact("Channels", many.to_string(), cx))
-                .child(fact("Weight", totals.weight(), cx))
-                .child(fact("Power", totals.power(), cx)),
+                .child(fact(tr!("Manufacturer"), of_def(|def| &def.manufacturer), cx))
+                .child(fact(tr!("Model"), of_def(|def| &def.model), cx))
+                .child(fact(tr!("Mode"), fixture.mode.clone(), cx))
+                .child(fact(tr!("Universe"), universe_name(show, fixture.universe), cx))
+                .child(fact(tr!("Address"), address_range(show, fixture), cx))
+                .child(fact(tr!("Channels"), many.to_string(), cx))
+                .child(fact(tr!("Weight"), totals.weight(), cx))
+                .child(fact(tr!("Power"), totals.power(), cx)),
         )
         .child(
             columns(h_flex(), titles)

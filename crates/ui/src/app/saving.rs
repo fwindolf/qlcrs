@@ -4,6 +4,7 @@ use std::path::Path;
 
 use gpui_kit::*;
 use qlcrs_api::Request;
+use qlcrs_language::{text, tr};
 
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
@@ -18,7 +19,7 @@ pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
             project => {
                 let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
                 let name = project.as_deref().and_then(Path::file_stem);
-                let name = name.map_or("Show".into(), |name| name.to_string_lossy());
+                let name = name.map_or(tr!("Show").into(), |name| name.to_string_lossy());
                 let name = format!("{name}.qxw");
                 let chosen = cx.update(|cx| cx.prompt_for_new_path(folder, Some(&name))).await;
                 let Ok(Ok(Some(path))) = chosen else { return false };
@@ -40,8 +41,8 @@ pub fn ask_to_save(session: &Entity<Session>, window: &Window, cx: &App) -> Task
         if !connected {
             return true;
         }
-        const ANSWERS: &[&str] = &["Save", "Don't save", "Cancel"];
-        match ask(window, "The project has unsaved changes", None, ANSWERS, cx).await {
+        const ANSWERS: &[&str] = &[text!("Save"), text!("Don't save"), text!("Cancel")];
+        match ask(window, tr!("The project has unsaved changes"), None, ANSWERS, cx).await {
             Some(0) => cx.update(|cx| save(&session, false, cx)).await,
             Some(1) => true,
             _ => false,
@@ -69,9 +70,10 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
     let session = session.clone();
     cx.spawn(async move |cx| {
         if runs {
-            const ANSWERS: &[&str] = &["Keep playing", "End the show", "Cancel"];
-            let text = Some("It can go on without this window.");
-            match ask(handle, "The show is still running", text, ANSWERS, cx).await {
+            const ANSWERS: &[&str] =
+                &[text!("Keep playing"), text!("End the show"), text!("Cancel")];
+            let text = Some(tr!("It can go on without this window."));
+            match ask(handle, tr!("The show is still running"), text, ANSWERS, cx).await {
                 Some(0) => return cx.update(|cx| cx.quit()),
                 Some(1) => {}
                 _ => return,
@@ -79,9 +81,9 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
         }
         if is_kiosk {
             // Somebody in the audience may have found the button.
-            const ANSWERS: (&[&str], usize) = (&["Close", "Cancel"], 1);
-            let question = "Close the program?";
-            let text = Some("The show ends, too.");
+            const ANSWERS: (&[&str], usize) = (&[text!("Close"), text!("Cancel")], 1);
+            let question = tr!("Close the program?");
+            let text = Some(tr!("The show ends, too."));
             let answer = handle.update(cx, |_, window, cx| {
                 choose(question, text.map(Into::into), ANSWERS, window, cx)
             });

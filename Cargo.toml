@@ -15,6 +15,7 @@ qlcrs-api = { path = "crates/api" }
 qlcrs-core = { path = "crates/core" }
 qlcrs-device = { path = "crates/device" }
 qlcrs-engine = { path = "crates/engine" }
+qlcrs-language = { path = "crates/language" }
 qlcrs-midi = { path = "crates/midi" }
 qlcrs-net = { path = "crates/net" }
 qlcrs-online = { path = "crates/online" }

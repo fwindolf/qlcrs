@@ -8,10 +8,11 @@ use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, GroupHead, GroupId, Show};
+use qlcrs_language::{count, tr};
 
 use crate::icons::QlcIcon;
 use crate::shared::dialog::ask_when;
-use crate::shared::parts::{address_of, count, empty, number, universe_name};
+use crate::shared::parts::{address_of, empty, number, universe_name};
 use crate::shared::tree::{folder_sign, id_of, item_of, search_field, tree_row};
 use crate::theme::colours;
 
@@ -65,7 +66,7 @@ impl FixturePicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search fixtures"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search fixtures")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(cx);
@@ -131,7 +132,10 @@ impl FixturePicker {
             // One of several chosen heads would be out of sight otherwise.
             let some = offer.heads.iter().filter(|&&head| chosen.contains(&(id, head))).count();
             let heads = offer.heads.iter().map(|&head| {
-                TreeItem::new(head_item((id, head)), format!("Head {}", u32::from(head) + 1))
+                TreeItem::new(
+                    head_item((id, head)),
+                    tr!("Head {number}", number = u32::from(head) + 1),
+                )
             });
             item.folder(true).expanded(some > 0 && some < offer.heads.len()).children(heads)
         };
@@ -156,8 +160,9 @@ impl FixturePicker {
         named.sort_by_key(|(_, name)| name.to_lowercase());
         let groups = named.into_iter().map(|(item, name)| TreeItem::new(item, name.clone()));
         let groups: Vec<_> = groups.collect();
-        let groups = (!groups.is_empty())
-            .then(|| TreeItem::new("groups", "Fixture groups").expanded(true).children(groups));
+        let groups = (!groups.is_empty()).then(|| {
+            TreeItem::new("groups", tr!("Fixture groups")).expanded(true).children(groups)
+        });
         let items: Vec<_> = items.chain(groups).collect();
         self.is_empty = items.is_empty();
         self.tree.update(cx, |tree, cx| {
@@ -248,22 +253,20 @@ impl Render for FixturePicker {
                 );
             tree_row(row, cx).child(line)
         });
-        let selected =
-            count(self.chosen(cx).len(), if self.has_heads { "head" } else { "fixture" });
+        let chosen = self.chosen(cx).len();
+        let selected = match self.has_heads {
+            true => count!(chosen, "{count} head selected", "{count} heads selected"),
+            false => count!(chosen, "{count} fixture selected", "{count} fixtures selected"),
+        };
         v_flex()
             .h_96()
             .gap_2()
             .child(search_field(&self.search))
             .child(match self.is_empty {
-                true => empty("No fixtures", None, cx).into_any_element(),
+                true => empty(tr!("No fixtures"), None, cx).into_any_element(),
                 false => div().flex_1().min_h_0().child(list).into_any_element(),
             })
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colours(cx).ink_muted)
-                    .child(format!("{selected} selected")),
-            )
+            .child(div().text_sm().text_color(colours(cx).ink_muted).child(selected))
     }
 }
 
@@ -277,7 +280,7 @@ fn pick(
     let (shown, asked) = (picker.clone(), picker.clone());
     let ready = move |cx: &App| !asked.read(cx).chosen(cx).is_empty();
     let width = rems(28.0).to_pixels(window.rem_size());
-    ask_when(title, picker.clone(), ("Add", ready), width, window, cx, move |_, cx| {
+    ask_when(title, picker.clone(), (tr!("Add"), ready), width, window, cx, move |_, cx| {
         let chosen = shown.read(cx).chosen(cx);
         let any = !chosen.is_empty();
         if any {
@@ -298,7 +301,7 @@ pub fn pick_fixtures(
 ) {
     let without = without.into_iter().map(|id| (id, 0)).collect();
     let picker = cx.new(|cx| FixturePicker::new(show, false, &without, window, cx));
-    pick("Add fixtures", picker, window, cx, move |chosen, cx| {
+    pick(tr!("Add fixtures"), picker, window, cx, move |chosen, cx| {
         then(chosen.into_iter().map(|(id, _)| id).collect(), cx);
     });
 }

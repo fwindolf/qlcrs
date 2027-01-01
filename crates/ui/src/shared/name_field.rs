@@ -4,6 +4,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureGroup, Function, FunctionId, GroupId, Show};
+use qlcrs_language::tr;
 
 use crate::session::Session;
 use crate::shared::parts::universe_name;
@@ -121,7 +122,7 @@ impl NameField {
             if self.named.name(show).is_some_and(|before| before != name)
                 && let Some(commands) = self.named.rename(show, name.clone())
             {
-                session.edit(format!("Rename to {name}"), commands, cx);
+                session.edit(tr!("Rename to {name}", name), commands, cx);
             }
         });
     }

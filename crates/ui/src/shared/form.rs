@@ -4,13 +4,14 @@ use std::ops::RangeInclusive;
 
 use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::*;
+use qlcrs_language::translate;
 
 use super::number_field::NumberField;
 
 /// How wide the labels are.
 pub const LABEL: Rems = rems(10.0);
 
-/// A number whose name lines up with the other fields.
+/// A number whose name lines up with the other fields. The name is marked with `text!`, and the id, too.
 pub fn number(
     label: &'static str,
     value: u32,
@@ -18,7 +19,9 @@ pub fn number(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<NumberField> {
-    cx.new(|cx| NumberField::new(label, label, value, range, window, cx).aligned_to(LABEL))
+    cx.new(|cx| {
+        NumberField::new(label, translate(label), value, range, window, cx).aligned_to(LABEL)
+    })
 }
 
 /// A part of the window with a name.

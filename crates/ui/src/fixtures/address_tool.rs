@@ -5,13 +5,14 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::UNIVERSE_SIZE;
+use qlcrs_language::{text, tr, translate};
 
 use crate::shared::dialog::{ask, show};
 use crate::shared::number_field::NumberField;
 use crate::shared::parts::focus_ring;
 use crate::theme::{colours, sizes};
 
-const TITLE: &str = "Address tool";
+const TITLE: &str = text!("Address tool");
 
 /// In rems.
 const WIDTH: f32 = 34.0;
@@ -20,7 +21,8 @@ const SWITCHES: u32 = 10;
 const LAST: u32 = UNIVERSE_SIZE as u32;
 
 /// What the blocks of switches are made of.
-const COLOURS: [(&str, u32); 3] = [("Red", 0xe7354a), ("Blue", 0x0165df), ("Black", 0x000000)];
+const COLOURS: [(&str, u32); 3] =
+    [(text!("Red"), 0xe7354a), (text!("Blue"), 0x0165df), (text!("Black"), 0x000000)];
 
 /// The address after a switch was moved. Nothing below the first address and above the last one is
 /// possible, as in QLC+.
@@ -43,7 +45,7 @@ struct AddressTool {
 impl AddressTool {
     fn new(address: u32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let address = cx.new(|cx| {
-            NumberField::new("dip-address", "Address", address, 1..=LAST, window, cx).aligned()
+            NumberField::new("dip-address", tr!("Address"), address, 1..=LAST, window, cx).aligned()
         });
         cx.observe(&address, |_, _, cx| cx.notify()).detach();
         Self { address, colour: 1, upside_down: false, from_right: false }
@@ -60,7 +62,7 @@ impl AddressTool {
             .id(("switch", switch as usize + 1))
             .test_support()
             .role(Role::Switch)
-            .aria_label(format!("Switch {}", switch + 1))
+            .aria_label(tr!("Switch {number}", number = switch + 1))
             .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
             .tab_index(0)
             .focus_visible(|style| style.shadow(focus_ring(cx)))
@@ -90,8 +92,10 @@ impl AddressTool {
         let numbers = h_flex()
             .w_full()
             .children(order.iter().map(|switch| column().child((switch + 1).to_string())));
-        let on =
-            h_flex().w_full().child(column().child("ON")).children((1..SWITCHES).map(|_| column()));
+        let on = h_flex()
+            .w_full()
+            .child(column().child(tr!("ON")))
+            .children((1..SWITCHES).map(|_| column()));
         let (above, below) = if self.upside_down { (numbers, on) } else { (on, numbers) };
         let switches: Vec<_> =
             order.into_iter().map(|switch| column().child(self.switch(switch, cx))).collect();
@@ -120,7 +124,7 @@ impl Render for AddressTool {
                 .id(*name)
                 .test_support()
                 .role(Role::RadioButton)
-                .aria_label(*name)
+                .aria_label(translate(name))
                 .aria_toggled(if is_chosen { Toggled::True } else { Toggled::False })
                 .tab_index(0)
                 .focus_visible(|style| style.shadow(focus_ring(cx)))
@@ -146,14 +150,14 @@ impl Render for AddressTool {
         let swatches: Vec<_> = swatches.collect();
         let colour = div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted);
         let turned = Checkbox::new("upside-down")
-            .label("Reverse vertically")
+            .label(tr!("Reverse vertically"))
             .checked(self.upside_down)
             .on_change(cx.listener(|this, &on: &bool, _, cx| {
                 this.upside_down = on;
                 cx.notify();
             }));
         let mirrored = Checkbox::new("from-right")
-            .label("Reverse horizontally")
+            .label(tr!("Reverse horizontally"))
             .checked(self.from_right)
             .on_change(cx.listener(|this, &on: &bool, _, cx| {
                 this.from_right = on;
@@ -167,7 +171,7 @@ impl Render for AddressTool {
                     .justify_between()
                     .gap_4()
                     .child(self.address.clone())
-                    .child(h_flex().gap_2().child(colour.child("Colour")).children(swatches)),
+                    .child(h_flex().gap_2().child(colour.child(tr!("Colour"))).children(swatches)),
             )
             .child(h_flex().gap_6().child(turned).child(mirrored))
     }
@@ -181,7 +185,7 @@ fn open(address: u32, window: &mut Window, cx: &mut App) -> (Entity<AddressTool>
 /// Only to look something up.
 pub fn show_address_tool(window: &mut Window, cx: &mut App) {
     let (tool, width) = open(1, window, cx);
-    show(TITLE, tool.clone(), width, window, cx);
+    show(translate(TITLE), tool.clone(), width, window, cx);
     tool.read(cx).address.clone().update(cx, |field, cx| field.focus(window, cx));
 }
 
@@ -194,7 +198,7 @@ pub fn ask_for_address(
 ) {
     let (tool, width) = open(address, window, cx);
     let asked = tool.clone();
-    ask(TITLE, tool.clone(), "OK", width, window, cx, move |window, cx| {
+    ask(translate(TITLE), tool.clone(), tr!("OK"), width, window, cx, move |window, cx| {
         then(asked.read(cx).value(cx), window, cx);
         true
     });

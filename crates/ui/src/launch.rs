@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use qlcrs_api::{Client, FromEngine, Right, Snapshot};
+use qlcrs_language::tr;
 
 const CLIENT: &str = "QLCrs";
 /// Reading the fixture library takes the engine a moment, on a slow disk even longer.
@@ -69,13 +70,13 @@ impl Launch {
             // It runs, but it does not accept this client.
             Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
             Err(_) if self.only_joins => {
-                return Err(LaunchError::Failed("The engine ended unexpectedly.".into()));
+                return Err(LaunchError::Failed(tr!("The engine ended unexpectedly.").into()));
             }
             Err(_) => {}
         }
         let resources = self.resources.as_deref().ok_or(LaunchError::NoResources)?;
         let mut engine = self.engine_command(resources)?.spawn().map_err(|error| {
-            LaunchError::Failed(format!("The engine program could not be started: {error}"))
+            LaunchError::Failed(tr!("The engine program could not be started: {error}", error))
         })?;
         let until = Instant::now() + START;
         loop {
@@ -90,12 +91,15 @@ impl Launch {
                 Err(_) => {}
             }
             if let Some(status) = engine.try_wait()? {
-                return Err(LaunchError::Failed(format!("The engine ended at once ({status}).")));
+                return Err(LaunchError::Failed(tr!(
+                    "The engine ended at once ({status}).",
+                    status
+                )));
             }
             if Instant::now() > until {
                 let _ = engine.kill();
                 let _ = engine.wait();
-                return Err(LaunchError::Failed("The engine does not answer.".into()));
+                return Err(LaunchError::Failed(tr!("The engine does not answer.").into()));
             }
         }
     }
@@ -140,7 +144,7 @@ impl Launch {
                 let text = String::from_utf8_lossy(&output.stderr);
                 failed(match text.trim().lines().last() {
                     Some(reason) => reason.into(),
-                    None => format!("The web page ended ({}).", output.status),
+                    None => tr!("The web page ended ({status}).", status = output.status),
                 });
             }
         });
@@ -187,6 +191,17 @@ pub fn has_fixtures(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resources_are_found_in_every_language() {
+        let folder = std::env::temp_dir().join(format!("qlcrs-resources-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("Fixtures")).unwrap();
+        let german = qlcrs_language::Language::of_locale("de").unwrap();
+        qlcrs_language::speak(german);
+        let found = has_fixtures(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(found);
+    }
 
     #[test]
     fn the_web_page_gets_its_options() {

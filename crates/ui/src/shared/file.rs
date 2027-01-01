@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, PathPromptOptions, Window};
+use qlcrs_language::tr;
 
 use crate::shared::dialog::tell;
 
@@ -53,7 +54,7 @@ fn pick<V: 'static>(
                 }
             }
             Err(error) => {
-                tell("The files cannot be shown", vec![error.to_string()], window, cx);
+                tell(tr!("The files cannot be shown"), vec![error.to_string()], window, cx);
             }
         });
     })

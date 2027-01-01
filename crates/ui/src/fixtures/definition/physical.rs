@@ -5,6 +5,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::Physical;
+use qlcrs_language::{text, tr, translate};
 
 use super::draft::Copied;
 use super::fields::{input, line, offers, put};
@@ -105,25 +106,25 @@ const LEFT: usize = 3;
 /// In the groups, with the words and the limits of QLC+.
 const GROUPS: &[(&str, &[Property])] = &[
     (
-        "Bulb",
+        text!("Bulb"),
         &[
             Property {
                 id: "bulb",
-                label: "Type",
+                label: text!("Type"),
                 takes: Takes::Text(BULBS),
                 get: |it| it.bulb.clone(),
                 set: |it, text| it.bulb = text.into(),
             },
             Property {
                 id: "lumens",
-                label: "Lumens",
+                label: text!("Lumens"),
                 takes: whole(999_999),
                 get: |it| it.lumens.to_string(),
                 set: |it, text| it.lumens = number(text),
             },
             Property {
                 id: "colour-temperature",
-                label: "Colour temp (K)",
+                label: text!("Colour temp (K)"),
                 takes: whole(99_999),
                 get: |it| it.colour_temperature.to_string(),
                 set: |it, text| it.colour_temperature = number(text),
@@ -131,25 +132,25 @@ const GROUPS: &[(&str, &[Property])] = &[
         ],
     ),
     (
-        "Lens",
+        text!("Lens"),
         &[
             Property {
                 id: "lens",
-                label: "Name",
+                label: text!("Name"),
                 takes: Takes::Text(&["Other", "PC", "Fresnel"]),
                 get: |it| it.lens.clone(),
                 set: |it, text| it.lens = text.into(),
             },
             Property {
                 id: "least-degrees",
-                label: "Min degrees",
+                label: text!("Min degrees"),
                 takes: DEGREES,
                 get: |it| it.beam_degrees.0.to_string(),
                 set: |it, text| it.beam_degrees.0 = number(text),
             },
             Property {
                 id: "most-degrees",
-                label: "Max degrees",
+                label: text!("Max degrees"),
                 takes: DEGREES,
                 get: |it| it.beam_degrees.1.to_string(),
                 set: |it, text| it.beam_degrees.1 = number(text),
@@ -157,18 +158,18 @@ const GROUPS: &[(&str, &[Property])] = &[
         ],
     ),
     (
-        "Electrical",
+        text!("Electrical"),
         &[
             Property {
                 id: "watts",
-                label: "Power (W)",
+                label: text!("Power (W)"),
                 takes: whole(99_999),
                 get: |it| it.watts.to_string(),
                 set: |it, text| it.watts = number(text),
             },
             Property {
                 id: "connector",
-                label: "DMX connector",
+                label: text!("DMX connector"),
                 takes: Takes::Text(CONNECTORS),
                 get: |it| it.connector.clone(),
                 set: |it, text| it.connector = text.into(),
@@ -176,39 +177,39 @@ const GROUPS: &[(&str, &[Property])] = &[
         ],
     ),
     (
-        "Head(s)",
+        text!("Head(s)"),
         &[
             Property {
                 id: "movement",
-                label: "Type",
+                label: text!("Type"),
                 takes: Takes::Text(MOVEMENTS),
                 get: |it| it.movement.clone(),
                 set: |it, text| it.movement = text.into(),
             },
             Property {
                 id: "pan-degrees",
-                label: "Pan max degrees",
+                label: text!("Pan max degrees"),
                 takes: whole(999),
                 get: |it| it.pan_degrees.to_string(),
                 set: |it, text| it.pan_degrees = number(text),
             },
             Property {
                 id: "tilt-degrees",
-                label: "Tilt max degrees",
+                label: text!("Tilt max degrees"),
                 takes: whole(999),
                 get: |it| it.tilt_degrees.to_string(),
                 set: |it, text| it.tilt_degrees = number(text),
             },
             Property {
                 id: "layout-columns",
-                label: "Layout columns",
+                label: text!("Layout columns"),
                 takes: Takes::Whole { least: 1, most: 999 },
                 get: |it| it.layout.unwrap_or((1, 1)).0.to_string(),
                 set: |it, text| set_layout(it, |layout| layout.0 = number(text)),
             },
             Property {
                 id: "layout-rows",
-                label: "Layout rows",
+                label: text!("Layout rows"),
                 takes: Takes::Whole { least: 1, most: 999 },
                 get: |it| it.layout.unwrap_or((1, 1)).1.to_string(),
                 set: |it, text| set_layout(it, |layout| layout.1 = number(text)),
@@ -216,32 +217,32 @@ const GROUPS: &[(&str, &[Property])] = &[
         ],
     ),
     (
-        "Dimensions",
+        text!("Dimensions"),
         &[
             Property {
                 id: "weight",
-                label: "Weight (kg)",
+                label: text!("Weight (kg)"),
                 takes: Takes::Decimal { most: 999.99, places: 2 },
                 get: |it| it.weight_kg.to_string(),
                 set: |it, text| it.weight_kg = number(text),
             },
             Property {
                 id: "width",
-                label: "Width (mm)",
+                label: text!("Width (mm)"),
                 takes: whole(9999),
                 get: |it| it.width_mm.to_string(),
                 set: |it, text| it.width_mm = number(text),
             },
             Property {
                 id: "height",
-                label: "Height (mm)",
+                label: text!("Height (mm)"),
                 takes: whole(9999),
                 get: |it| it.height_mm.to_string(),
                 set: |it, text| it.height_mm = number(text),
             },
             Property {
                 id: "depth",
-                label: "Depth (mm)",
+                label: text!("Depth (mm)"),
                 takes: whole(9999),
                 get: |it| it.depth_mm.to_string(),
                 set: |it, text| it.depth_mm = number(text),
@@ -351,20 +352,21 @@ impl Render for PhysicalForm {
         let groups = GROUPS.iter().map(|(name, properties)| {
             let lines = properties.iter().zip(fields.by_ref()).map(|(property, field)| {
                 let Property { id, label, .. } = *property;
+                let label = translate(label);
                 let field = match property.takes {
                     Takes::Text(all) => offers(id, label, field, all).into_any_element(),
                     _ => input(id, label, field).into_any_element(),
                 };
                 line(label, field, cx)
             });
-            group(*name).children(lines)
+            group(translate(name)).children(lines)
         });
         let mut left: Vec<_> = groups.collect();
         let right = left.split_off(LEFT);
         let can_paste = cx.try_global::<Copied>().is_some_and(|it| it.physical.is_some());
         let tools = h_flex()
             .gap_2()
-            .child(Button::new("copy-physical").outline().label("Copy").on_click(cx.listener(
+            .child(Button::new("copy-physical").outline().label(tr!("Copy")).on_click(cx.listener(
                 |this, _, _, cx| {
                     cx.default_global::<Copied>().physical = Some(this.now.clone());
                     cx.notify();
@@ -373,7 +375,7 @@ impl Render for PhysicalForm {
             .child(
                 Button::new("paste-physical")
                     .outline()
-                    .label("Paste")
+                    .label(tr!("Paste"))
                     .disabled(!can_paste)
                     .on_click(cx.listener(|this, _, window, cx| {
                         let copied = cx.default_global::<Copied>().physical.clone();

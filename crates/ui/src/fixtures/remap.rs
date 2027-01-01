@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, FixtureId, Remap, Show, add_rig};
+use qlcrs_language::{text, tr, translate};
 
 use self::rows::{Line, Row, Side, items, lines, warning};
 use super::details::address_range;
@@ -32,7 +33,7 @@ use crate::shared::parts::{number, tool};
 use crate::shared::tree::{folder_sign, tree_row};
 use crate::theme::{colours, sizes};
 
-const TITLE: &str = "Remap fixtures";
+const TITLE: &str = text!("Remap fixtures");
 
 /// In rems.
 const WIDTH: f32 = 72.0;
@@ -129,8 +130,8 @@ struct RemapForm {
 /// Beside the project, so that this one stays as it is.
 fn name_for(project: Option<&Path>) -> String {
     let name = project.and_then(Path::file_stem);
-    let name = name.map_or("Show".into(), |name| name.to_string_lossy());
-    format!("{name} (remapped).qxw")
+    let name = name.map_or(tr!("Show").into(), |name| name.to_string_lossy());
+    tr!("{name} (remapped).qxw", name)
 }
 
 /// Nothing if the open project has no folder yet.
@@ -142,10 +143,10 @@ fn file_for(project: Option<&Path>, name: &str) -> Option<PathBuf> {
 /// Why no new file can be there.
 fn obstacle(path: &Path) -> Option<String> {
     if path.exists() {
-        return Some(format!("{} exists already. Choose another name.", path.display()));
+        return Some(tr!("{file} exists already. Choose another name.", file = path.display()));
     }
     let folder = path.parent().filter(|folder| !folder.is_dir())?;
-    Some(format!("There is no folder {}.", folder.display()))
+    Some(tr!("There is no folder {file}.", file = folder.display()))
 }
 
 fn with_ending(name: &str) -> String {
@@ -229,9 +230,10 @@ impl RemapForm {
                 }
                 self.remap.connect_fixtures(&self.show, old, new);
                 if !self.remap.pairs.iter().any(|(from, to)| (from.0, to.0) == (old, new)) {
-                    let text =
-                        "They have no channels of the same kind. Connect single channels instead.";
-                    tell("The fixtures were not connected", vec![text.into()], window, cx);
+                    let text = tr!(
+                        "They have no channels of the same kind. Connect single channels instead."
+                    );
+                    tell(tr!("The fixtures were not connected"), vec![text.into()], window, cx);
                 }
             }
             Some(Choice::Channels(old, new)) => {
@@ -255,8 +257,8 @@ impl RemapForm {
     fn clone_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Row::Fixture(id)) = self.source.selected(cx) else { return };
         let Some(new) = self.remap.clone_fixture(&self.show, id) else {
-            let text = "Its address is in use on the right. Delete what is there first.";
-            return tell("The fixture cannot be cloned", vec![text.into()], window, cx);
+            let text = tr!("Its address is in use on the right. Delete what is there first.");
+            return tell(tr!("The fixture cannot be cloned"), vec![text.into()], window, cx);
         };
         self.show_new(new, cx);
     }
@@ -267,10 +269,10 @@ impl RemapForm {
         self.refill(cx);
         let title = match self.remap.unconnected(&self.show).count() {
             0 => return,
-            1 => "1 fixture was not cloned".into(),
-            count => format!("{count} fixtures were not cloned"),
+            1 => tr!("1 fixture was not cloned").into(),
+            count => tr!("{count} fixtures were not cloned", count),
         };
-        let text = "Their addresses are in use on the right. Delete what is there first.";
+        let text = tr!("Their addresses are in use on the right. Delete what is there first.");
         tell(title, vec![text.into()], window, cx);
     }
 
@@ -304,8 +306,8 @@ impl RemapForm {
             self.remap.remove_fixture(id);
             return self.refill(cx);
         }
-        let question = format!("Delete {} with its connections?", fixture.name);
-        let answer = choose(question, None, (&["Delete", "Cancel"], 1), window, cx);
+        let question = tr!("Delete {name} with its connections?", name = fixture.name);
+        let answer = choose(question, None, (&[text!("Delete"), text!("Cancel")], 1), window, cx);
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
                 // The window may be closed by now.
@@ -319,7 +321,7 @@ impl RemapForm {
     }
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_file("Import fixtures", window, cx, |this, path, window, cx| {
+        pick_file(tr!("Import fixtures"), window, cx, |this, path, window, cx| {
             let request = Request::ReadFixtureList(path);
             let answer = this.session.update(cx, |session, cx| session.question(request, cx));
             cx.spawn_in(window, async move |this, cx| {
@@ -358,14 +360,14 @@ impl RemapForm {
         let new: Vec<_> = new.collect();
         commands.extend(fixtures);
         if let Err(error) = self.remap.rig.apply(&commands) {
-            return tell("The list was not imported", vec![format!("{error}.")], window, cx);
+            return tell(tr!("The list was not imported"), vec![format!("{error}.")], window, cx);
         }
         if let Some(&first) = new.first() {
             self.show_new(first, cx);
         }
         if new.iter().any(|&new| !self.remap.namesakes(&self.show, new).is_empty()) {
-            const ANSWERS: &[&str] = &["Connect", "Don't connect"];
-            let question = "Connect fixtures with the same name?";
+            const ANSWERS: &[&str] = &[text!("Connect"), text!("Don't connect")];
+            let question = tr!("Connect fixtures with the same name?");
             let answer = choose(question, None, (ANSWERS, 0), window, cx);
             cx.spawn(async move |this, cx| {
                 if answer.await == Ok(0) {
@@ -378,7 +380,7 @@ impl RemapForm {
             .detach();
         }
         if !losses.is_empty() {
-            tell("Not everything was imported", losses, window, cx);
+            tell(tr!("Not everything was imported"), losses, window, cx);
         }
     }
 
@@ -416,7 +418,7 @@ impl RemapForm {
                         this.change_show(path, window, cx);
                     }
                     Ok(Err(error)) => {
-                        tell("The files cannot be shown", vec![error.to_string()], window, cx);
+                        tell(tr!("The files cannot be shown"), vec![error.to_string()], window, cx);
                     }
                     _ => {}
                 }
@@ -432,18 +434,18 @@ impl RemapForm {
         }
         // The engine never replaces another file, and with this window the connections would be gone.
         if let Some(problem) = obstacle(&path) {
-            return tell("The new project cannot be saved", vec![problem], window, cx);
+            return tell(tr!("The new project cannot be saved"), vec![problem], window, cx);
         }
         let show = self.session.read(cx).ahead();
         let commands = self.remap.commands(&show);
         if let Err(error) = Show::clone(&show).apply(&commands) {
             let text = vec![format!("{error}.")];
-            return tell("The fixtures cannot be exchanged", text, window, cx);
+            return tell(tr!("The fixtures cannot be exchanged"), text, window, cx);
         }
         self.is_busy = true;
         let changed = self
             .session
-            .update(cx, |session, cx| session.edit_and_wait(TITLE.into(), commands, cx));
+            .update(cx, |session, cx| session.edit_and_wait(translate(TITLE).into(), commands, cx));
         cx.spawn_in(window, async move |this, cx| {
             let is_changed = changed.await.is_ok();
             _ = this.update_in(cx, |this, window, cx| {
@@ -465,8 +467,9 @@ impl RemapForm {
         if self.remap.rig.fixtures.is_empty() {
             return true;
         }
-        let question = "Discard the new fixtures and their connections?";
-        let answer = choose(question, None, (&["Discard", "Keep editing"], 1), window, cx);
+        let question = tr!("Discard the new fixtures and their connections?");
+        let answer =
+            choose(question, None, (&[text!("Discard"), text!("Keep editing")], 1), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 // It may be closed by now.
@@ -532,8 +535,8 @@ impl RemapForm {
             tree_row(row, cx).child(this.read(cx).row(side, entry, cx))
         });
         let title = match side {
-            Side::Source => "Source fixtures",
-            Side::Target => "Remapped fixtures",
+            Side::Source => tr!("Source fixtures"),
+            Side::Target => tr!("Remapped fixtures"),
         };
         let head = h_flex()
             .h(sizes(cx).row_sm)
@@ -545,7 +548,7 @@ impl RemapForm {
             .text_sm()
             .text_color(look.ink_muted)
             .child(div().flex_1().min_w_0().truncate().child(title))
-            .child(div().w(rems(ADDRESS)).child("Address"));
+            .child(div().w(rems(ADDRESS)).child(tr!("Address")));
         let is_empty = show.fixtures.is_empty();
         v_flex()
             .flex_1()
@@ -560,7 +563,7 @@ impl RemapForm {
                 is_empty,
                 |list| {
                     let text = div().p_3().text_sm().text_color(look.ink_muted);
-                    list.child(text.child("Import, add or clone fixtures"))
+                    list.child(text.child(tr!("Import, add or clone fixtures")))
                 },
             ))
     }
@@ -624,31 +627,31 @@ impl RemapForm {
         let line = || div().h(px(1.0)).w_6().my_1().bg(colours(cx).line);
         let name = |name: &'static str, enabled: bool| match enabled {
             true => name,
-            false => "Select a fixture in both lists, or a channel in both",
+            false => tr!("Select a fixture in both lists, or a channel in both"),
         };
         let clone = match can_clone {
-            true => "Clone the selected source fixture and connect it",
-            false => "Select a source fixture to clone it",
+            true => tr!("Clone the selected source fixture and connect it"),
+            false => tr!("Select a source fixture to clone it"),
         };
         let has_others = self.remap.unconnected(&self.show).next().is_some();
         let others = match has_others {
-            true => "Clone all source fixtures that are not connected",
-            false => "All source fixtures are connected",
+            true => tr!("Clone all source fixtures that are not connected"),
+            false => tr!("All source fixtures are connected"),
         };
         v_flex()
             .flex_shrink_0()
             .items_center()
             // In the smallest window the list beside it is hardly higher.
             .child(
-                tool("import-targets", QlcIcon::Import, "Import fixtures…", true)
+                tool("import-targets", QlcIcon::Import, tr!("Import fixtures…"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
             )
             .child(
-                tool("add-target", QlcIcon::Add, "Add target fixture…", true)
+                tool("add-target", QlcIcon::Add, tr!("Add target fixture…"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool("remove-target", QlcIcon::Remove, "Delete target fixture", can_remove)
+                tool("remove-target", QlcIcon::Remove, tr!("Delete target fixture"), can_remove)
                     .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
             .child(line())
@@ -662,12 +665,17 @@ impl RemapForm {
             )
             .child(line())
             .child(
-                tool("connect", QlcIcon::Remap, name("Connect", can_connect), can_connect)
+                tool("connect", QlcIcon::Remap, name(tr!("Connect"), can_connect), can_connect)
                     .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
             )
             .child(
-                tool("disconnect", QlcIcon::Close, name("Disconnect", can_connect), can_connect)
-                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
+                tool(
+                    "disconnect",
+                    QlcIcon::Close,
+                    name(tr!("Disconnect"), can_connect),
+                    can_connect,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
             )
     }
 }
@@ -682,7 +690,7 @@ impl Render for RemapForm {
             h_flex().id("lost").test_support().gap_2().child(sign).child(text)
         });
         let names = Checkbox::new("take-names")
-            .label("Remap fixture names")
+            .label(tr!("Remap fixture names"))
             .checked(self.takes_names)
             .on_change(cx.listener(|this, &on: &bool, _, cx| {
                 this.takes_names = on;
@@ -709,12 +717,10 @@ impl Render for RemapForm {
                         .flex_1()
                         .min_w_0()
                         .gap_2()
-                        .child(label.child("Destination project name"))
-                        .child(
-                            name.child(
-                                Input::new(&self.name).aria_label("Destination project name"),
-                            ),
-                        ),
+                        .child(label.child(tr!("Destination project name")))
+                        .child(name.child(
+                            Input::new(&self.name).aria_label(tr!("Destination project name")),
+                        )),
                 ),
             )
             .child(div().h_5().flex_shrink_0().text_sm().children(lost))
@@ -735,7 +741,15 @@ pub fn ask_to_remap(session: Entity<Session>, window: &mut Window, cx: &mut App)
         move |window: &mut Window, cx: &mut App| left.update(cx, |form, cx| form.leave(window, cx));
     let room = window.viewport_size().width - rems(4.0).to_pixels(window.rem_size());
     let width = room.min(rems(WIDTH).to_pixels(window.rem_size()));
-    ask_and_keep(TITLE, form.clone(), ("OK", ready), width, window, cx, (take, leave));
+    ask_and_keep(
+        translate(TITLE),
+        form.clone(),
+        (tr!("OK"), ready),
+        width,
+        window,
+        cx,
+        (take, leave),
+    );
     form.read(cx).source.tree.clone().update(cx, |tree, cx| tree.focus(window, cx));
 }
 

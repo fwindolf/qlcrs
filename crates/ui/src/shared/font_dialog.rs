@@ -6,6 +6,7 @@ use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::{IndexPath, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use crate::shared::dialog::ask;
 use crate::shared::font::QtFont;
@@ -41,7 +42,8 @@ impl FontChoice {
             SelectState::new(SearchableVec::new(families), row, window, cx).searchable(true)
         });
         let size = cx.new(|cx| {
-            NumberField::new("Size", "Size", font.points(), 1..=200, window, cx).aligned_to(LABEL)
+            NumberField::new("Size", tr!("Size"), font.points(), 1..=200, window, cx)
+                .aligned_to(LABEL)
         });
         let changed = [
             cx.observe(&family, |_, _, cx| cx.notify()),
@@ -70,7 +72,7 @@ impl Render for FontChoice {
                 },
             ))
         };
-        let select = Select::new(&self.family).accessibility_label("Font");
+        let select = Select::new(&self.family).accessibility_label(tr!("Font"));
         let font = self.chosen(cx);
         let sample = div()
             .h_16()
@@ -86,16 +88,22 @@ impl Render for FontChoice {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().w(LABEL).text_sm().text_color(colours(cx).ink_muted).child("Font"))
+                    .child(
+                        div()
+                            .w(LABEL)
+                            .text_sm()
+                            .text_color(colours(cx).ink_muted)
+                            .child(tr!("Font")),
+                    )
                     .child(div().id("family").test_support().flex_1().child(select)),
             )
             .child(self.size.clone())
             .child(
                 h_flex()
                     .gap_4()
-                    .child(tick("Bold", font.is_bold(), QtFont::set_bold))
-                    .child(tick("Italic", font.italic, |font, on| font.italic = on))
-                    .child(tick("Underline", font.underline, |font, on| font.underline = on)),
+                    .child(tick(tr!("Bold"), font.is_bold(), QtFont::set_bold))
+                    .child(tick(tr!("Italic"), font.italic, |font, on| font.italic = on))
+                    .child(tick(tr!("Underline"), font.underline, |font, on| font.underline = on)),
             )
             .child(sample)
     }
@@ -111,7 +119,7 @@ pub fn pick_font(
 ) {
     let form = cx.new(|cx| FontChoice::new(now, window, cx));
     let choice = form.clone();
-    ask(title, form, "OK", WIDTH, window, cx, move |_, cx| {
+    ask(title, form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
         then(choice.read(cx).chosen(cx), cx);
         true
     });

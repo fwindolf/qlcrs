@@ -3,26 +3,34 @@
 use std::collections::BTreeMap;
 
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
+use qlcrs_language::{text, translate};
 
 use crate::icons::QlcIcon;
 
 pub struct Kind {
+    /// In English, because folders and settings are kept with it.
     pub name: &'static str,
     pub icon: QlcIcon,
 }
 
+impl Kind {
+    pub fn label(&self) -> &'static str {
+        translate(self.name)
+    }
+}
+
 pub fn kind_of(kind: &FunctionKind) -> Kind {
     let (name, icon) = match kind {
-        FunctionKind::Scene(_) => ("Scene", QlcIcon::Scene),
-        FunctionKind::Chaser(_) => ("Chaser", QlcIcon::Chaser),
-        FunctionKind::Sequence(_) => ("Sequence", QlcIcon::Sequence),
-        FunctionKind::Efx(_) => ("EFX", QlcIcon::Efx),
-        FunctionKind::Collection(_) => ("Collection", QlcIcon::Collection),
-        FunctionKind::Matrix(_) => ("RGB Matrix", QlcIcon::Matrix),
-        FunctionKind::Timeline(_) => ("Show", QlcIcon::Show),
-        FunctionKind::Script(_) => ("Script", QlcIcon::Script),
-        FunctionKind::Audio(_) => ("Audio", QlcIcon::Audio),
-        FunctionKind::Video(_) => ("Video", QlcIcon::Video),
+        FunctionKind::Scene(_) => (text!("Scene"), QlcIcon::Scene),
+        FunctionKind::Chaser(_) => (text!("Chaser"), QlcIcon::Chaser),
+        FunctionKind::Sequence(_) => (text!("Sequence"), QlcIcon::Sequence),
+        FunctionKind::Efx(_) => (text!("EFX"), QlcIcon::Efx),
+        FunctionKind::Collection(_) => (text!("Collection"), QlcIcon::Collection),
+        FunctionKind::Matrix(_) => (text!("RGB Matrix"), QlcIcon::Matrix),
+        FunctionKind::Timeline(_) => (text!("Show"), QlcIcon::Show),
+        FunctionKind::Script(_) => (text!("Script"), QlcIcon::Script),
+        FunctionKind::Audio(_) => (text!("Audio"), QlcIcon::Audio),
+        FunctionKind::Video(_) => (text!("Video"), QlcIcon::Video),
     };
     Kind { name, icon }
 }
@@ -75,7 +83,7 @@ impl Folder {
 /// How a function is called where it is listed.
 pub fn name_of(id: FunctionId, function: &Function) -> String {
     match function.name.trim() {
-        "" => format!("{} {}", kind_of(&function.kind).name, id.0),
+        "" => format!("{} {}", kind_of(&function.kind).label(), id.0),
         name => name.to_owned(),
     }
 }

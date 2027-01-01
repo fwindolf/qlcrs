@@ -6,11 +6,11 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::FixtureDef;
+use qlcrs_language::{count, tr};
 
 use crate::fixtures::online::problem_line;
 use crate::session::Session;
 use crate::shared::dialog::ask_when;
-use crate::shared::parts::count;
 use crate::theme::colours;
 
 /// In rems.
@@ -64,22 +64,22 @@ impl Render for Offer {
                 row.child(it.clone())
             });
             return content
-                .child("QLC+ only takes complete types. Add this first:")
+                .child(tr!("QLC+ only takes complete types. Add this first:"))
                 .child(list.children(rows));
         }
         let (channels, modes) = (self.def.channels.len(), self.def.modes.len());
-        let about = format!(
-            "{}, {}, by {}",
-            count(channels, "channel"),
-            count(modes, "mode"),
-            self.def.author
+        let about = tr!(
+            "{channels}, {modes}, by {author}",
+            channels = count!(channels, "{count} channel", "{count} channels"),
+            modes = count!(modes, "{count} mode", "{count} modes"),
+            author = self.def.author
         );
         let about = div().text_sm().text_color(look.ink_muted).child(about);
         content
             .child(v_flex().child(self.def.title()).child(about))
             .child(
-                "Open GitHub, which also copies the file. Replace everything in the large field there with \
-                 it, and propose it with your own account. Everybody can see it then.",
+                tr!("Open GitHub, which also copies the file. Replace everything in the large field there with \
+                 it, and propose it with your own account. Everybody can see it then."),
             )
             .children(self.problem.as_ref().map(|it| problem_line("offer-problem", it, cx)))
     }
@@ -104,8 +104,8 @@ pub fn offer(session: Entity<Session>, def: FixtureDef, window: &mut Window, cx:
         offer.missing.is_empty() && !offer.is_opening
     };
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    let action = ("Open GitHub", ready);
-    ask_when("Offer to QLC+", offer, action, width, window, cx, move |window, cx| {
+    let action = (tr!("Open GitHub"), ready);
+    ask_when(tr!("Offer to QLC+"), offer, action, width, window, cx, move |window, cx| {
         opens.update(cx, |offer, cx| {
             if offer.missing.is_empty() && !offer.is_opening {
                 offer.open(window, cx);

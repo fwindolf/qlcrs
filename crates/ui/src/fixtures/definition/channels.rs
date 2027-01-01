@@ -5,6 +5,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{ChannelDef, ChannelGroup, Colour, channel_presets};
+use qlcrs_language::{text, tr, translate};
 
 use super::capabilities::CapabilityList;
 use super::draft::{Copied, Draft, Went, edit, first_change, type_in};
@@ -42,11 +43,11 @@ fn kinds() -> Vec<Choice<Kind>> {
         let colours = colours.map(move |it| ((group, Some(it)), it.name()));
         std::iter::once(((group, None), group.name())).chain(colours)
     });
-    kinds.map(|(value, title)| Choice { value, title: title.into() }).collect()
+    kinds.map(|(value, title)| Choice { value, title: translate(title).into() }).collect()
 }
 
 fn presets() -> Vec<Choice<&'static str>> {
-    let custom = Choice { value: "", title: "Custom".into() };
+    let custom = Choice { value: "", title: tr!("Custom").into() };
     let known = channel_presets()
         .map(|it| Choice { value: it.id, title: format!("{} ({})", it.name, it.id).into() });
     std::iter::once(custom).chain(known).collect()
@@ -72,12 +73,12 @@ impl ChannelPage {
             choices(kinds(), window, cx, |this: &mut Self, (group, colour), _, cx| {
                 this.change(|channel| (channel.group, channel.colour) = (group, colour), cx);
             });
-        let roles = named(&[(false, "Coarse (MSB)"), (true, "Fine (LSB)")]);
+        let roles = named(&[(false, text!("Coarse (MSB)")), (true, text!("Fine (LSB)"))]);
         let (fine, on_fine) = choices(roles, window, cx, |this: &mut Self, fine, _, cx| {
             this.change(|channel| channel.fine = fine, cx);
         });
         let default = cx.new(|cx| {
-            NumberField::new("channel-default", "Default value", 0, 0..=255, window, cx)
+            NumberField::new("channel-default", tr!("Default value"), 0, 0..=255, window, cx)
                 .aligned_to(rems(8.0))
         });
         let on_default = cx.subscribe(&default, |this, _, Chosen(value), cx| {
@@ -161,25 +162,25 @@ impl ChannelPage {
         let can_paste = cx.try_global::<Copied>().is_some_and(|it| it.channel.is_some());
         v_flex()
             .gap_1()
-            .child(tool("add-channel", QlcIcon::Add, "Add channel", true).on_click(cx.listener(
-                |this, _, window, cx| {
-                    let name = "New channel".into();
+            .child(tool("add-channel", QlcIcon::Add, tr!("Add channel"), true).on_click(
+                cx.listener(|this, _, window, cx| {
+                    let name = tr!("New channel").into();
                     // As in QLC+.
                     let group = ChannelGroup::Intensity;
                     this.add(ChannelDef { name, group, ..ChannelDef::default() }, window, cx);
-                },
-            )))
+                }),
+            ))
             .child(
-                tool("remove-channel", QlcIcon::Remove, "Remove channel", any)
+                tool("remove-channel", QlcIcon::Remove, tr!("Remove channel"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
-            .child(tool("copy-channel", QlcIcon::Copy, "Copy channel", any).on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(tool("copy-channel", QlcIcon::Copy, tr!("Copy channel"), any).on_click(
+                cx.listener(|this, _, _, cx| {
                     cx.default_global::<Copied>().channel = this.channel(cx).cloned();
                     cx.notify();
-                },
-            )))
-            .child(tool("paste-channel", QlcIcon::Paste, "Paste channel", can_paste).on_click(
+                }),
+            ))
+            .child(tool("paste-channel", QlcIcon::Paste, tr!("Paste channel"), can_paste).on_click(
                 cx.listener(|this, _, window, cx| {
                     if let Some(channel) = cx.default_global::<Copied>().channel.clone() {
                         this.add(channel, window, cx);
@@ -190,9 +191,9 @@ impl ChannelPage {
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let many = self.draft.read(cx).def().channels.len();
-        let list = listed("def-channels", "Channels", many, cx).w(rems(17.0)).h_full();
+        let list = listed("def-channels", tr!("Channels"), many, cx).w(rems(17.0)).h_full();
         if many == 0 {
-            return list.child(empty("No channels", None, cx));
+            return list.child(empty(tr!("No channels"), None, cx));
         }
         let rows = uniform_list("def-channel-rows", many, cx.processor(Self::rows));
         list.child(rows.track_scroll(&self.scroll).flex_1().min_h_0())
@@ -222,10 +223,10 @@ impl ChannelPage {
         let has_preset = !channel.preset.is_empty();
         let preset = Select::new(&self.preset)
             .id("channel-preset")
-            .accessibility_label("Preset")
-            .search_placeholder("Search presets");
-        let kind = Select::new(&self.kind).id("channel-type").accessibility_label("Type");
-        let fine = Select::new(&self.fine).id("channel-role").accessibility_label("Role");
+            .accessibility_label(tr!("Preset"))
+            .search_placeholder(tr!("Search presets"));
+        let kind = Select::new(&self.kind).id("channel-type").accessibility_label(tr!("Type"));
+        let fine = Select::new(&self.fine).id("channel-role").accessibility_label(tr!("Role"));
         let half = || div().flex_1().min_w_0();
         v_flex()
             .id("channel-fields")
@@ -236,13 +237,13 @@ impl ChannelPage {
             // For the focus rings of the fields at the edges.
             .px_1()
             .gap_2()
-            .child(line("Name", input("channel-name", "Name", &self.name), cx))
-            .child(line("Preset", preset, cx))
+            .child(line(tr!("Name"), input("channel-name", tr!("Name"), &self.name), cx))
+            .child(line(tr!("Preset"), preset, cx))
             .child(
                 h_flex()
                     .gap_4()
-                    .child(half().child(line("Type", kind.disabled(has_preset), cx)))
-                    .child(half().child(line("Role", fine.disabled(has_preset), cx))),
+                    .child(half().child(line(tr!("Type"), kind.disabled(has_preset), cx)))
+                    .child(half().child(line(tr!("Role"), fine.disabled(has_preset), cx))),
             )
             .child(self.default.clone())
             .child(self.capabilities.clone())

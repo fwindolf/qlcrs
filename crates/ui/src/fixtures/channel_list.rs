@@ -12,6 +12,7 @@ use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Show};
+use qlcrs_language::tr;
 
 use super::options::Channel;
 use super::rows::{Row, in_order};
@@ -73,8 +74,8 @@ impl ChannelList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search fixtures and channels"));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("Search fixtures and channels")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(cx);
@@ -280,8 +281,8 @@ impl Render for ChannelList {
         let titles = self.columns.iter().map(|(title, _)| title.into_any_element()).collect();
         let titles = self.line(
             "titles".into(),
-            "Name".into_any_element(),
-            "Type".into_any_element(),
+            tr!("Name").into_any_element(),
+            tr!("Type").into_any_element(),
             titles,
         );
         v_flex()
@@ -297,7 +298,7 @@ impl Render for ChannelList {
             )
             .child(
                 Checkbox::new("for-type")
-                    .label("Apply changes to fixtures of the same type")
+                    .label(tr!("Apply changes to fixtures of the same type"))
                     .checked(self.for_type)
                     .on_change(cx.listener(|this, &on, _, cx| this.set_for_type(on, cx))),
             )
@@ -313,7 +314,7 @@ impl Render for ChannelList {
                     .child(titles),
             )
             .child(match is_empty {
-                true => empty("No channel fits", None, cx).into_any_element(),
+                true => empty(tr!("No channel fits"), None, cx).into_any_element(),
                 false => div()
                     .key_context(LIST)
                     // Shift and Tab would come back to the tree otherwise.
@@ -334,13 +335,13 @@ impl Render for ChannelList {
                     .child(div().flex_1())
                     .child(
                         Button::new("collapse-all")
-                            .label("Collapse all")
+                            .label(tr!("Collapse all"))
                             .disabled(searching)
                             .on_click(cx.listener(|this, _, _, cx| this.open_all(false, cx))),
                     )
                     .child(
                         Button::new("expand-all")
-                            .label("Expand all")
+                            .label(tr!("Expand all"))
                             .on_click(cx.listener(|this, _, _, cx| this.open_all(true, cx))),
                     ),
             )

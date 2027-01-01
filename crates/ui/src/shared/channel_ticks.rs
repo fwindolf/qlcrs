@@ -11,6 +11,7 @@ use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree}
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Capability, ChannelDef, Fixture, FixtureId, Show};
+use qlcrs_language::tr;
 
 use crate::icons::QlcIcon;
 use crate::shared::channel_mark::{channel_kind, channel_mark};
@@ -86,7 +87,7 @@ impl ChannelTicks {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hint = "Search fixtures and channels";
+        let hint = tr!("Search fixtures and channels");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -267,18 +268,26 @@ impl ChannelTicks {
             Group { field, _chosen: chosen }
         });
         let field = form.read(cx).field.clone();
-        ask("Select channels by group", form, "OK", px(420.0), window, cx, move |_, cx| {
-            let Some(group) = field.read(cx).selected_value().copied() else { return false };
-            // The window behind may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                let ids: Vec<_> = this.show.fixtures.keys().copied().collect();
-                let channels = ids.into_iter().flat_map(|id| this.channels(id));
-                let channels = channels.filter(|(_, def)| channel_kind(def) == group);
-                let channels: Vec<_> = channels.map(|(channel, _)| channel).collect();
-                this.tick(channels, true, cx);
-            });
-            true
-        });
+        ask(
+            tr!("Select channels by group"),
+            form,
+            tr!("OK"),
+            px(420.0),
+            window,
+            cx,
+            move |_, cx| {
+                let Some(group) = field.read(cx).selected_value().copied() else { return false };
+                // The window behind may be closed by now.
+                _ = this.update(cx, |this, cx| {
+                    let ids: Vec<_> = this.show.fixtures.keys().copied().collect();
+                    let channels = ids.into_iter().flat_map(|id| this.channels(id));
+                    let channels = channels.filter(|(_, def)| channel_kind(def) == group);
+                    let channels: Vec<_> = channels.map(|(channel, _)| channel).collect();
+                    this.tick(channels, true, cx);
+                });
+                true
+            },
+        );
     }
 
     fn row(&self, row: usize, entry: &TreeEntry, this: &Entity<Self>, cx: &App) -> AnyElement {
@@ -364,7 +373,7 @@ struct Group {
 
 impl Render for Group {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let field = Select::new(&self.field).accessibility_label("Channel group");
+        let field = Select::new(&self.field).accessibility_label(tr!("Channel group"));
         div().id("channel-group").test_support().child(field)
     }
 }
@@ -389,33 +398,33 @@ impl Render for ChannelTicks {
             .text_color(look.ink_muted)
             .child(columns(
                 "titles",
-                "Name",
-                "Type".into(),
-                (!self.by_universe).then(|| "Range".into()),
+                tr!("Name"),
+                tr!("Type").into(),
+                (!self.by_universe).then(|| tr!("Range").into()),
             ));
         let tools = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(button("tick-all", "All").on_click(cx.listener(|this, _, _, cx| {
+            .child(button("tick-all", tr!("All")).on_click(cx.listener(|this, _, _, cx| {
                 this.tick(this.found.clone(), true, cx);
             })))
-            .child(button("tick-none", "None").on_click(cx.listener(|this, _, _, cx| {
+            .child(button("tick-none", tr!("None")).on_click(cx.listener(|this, _, _, cx| {
                 this.tick(this.found.clone(), false, cx);
             })))
             .child(
-                button("tick-invert", "Invert")
+                button("tick-invert", tr!("Invert"))
                     .on_click(cx.listener(|this, _, _, cx| this.invert(cx))),
             )
             .child(
-                button("tick-group", "By group…")
+                button("tick-group", tr!("By group…"))
                     .disabled(self.show.fixtures.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.ask_for_group(window, cx))),
             )
             .child(div().flex_1())
             .children((!self.by_universe).then(|| {
-                button("from-capability", "From capability")
+                button("from-capability", tr!("From capability"))
                     .disabled(range.is_none())
-                    .tooltip("Set the value range to the range that is selected in the list")
+                    .tooltip(tr!("Set the value range to the range that is selected in the list"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some((low, high)) = this.selected_range(cx) {
                             cx.emit(RangeChosen(low, high));
@@ -429,8 +438,8 @@ impl Render for ChannelTicks {
             .child(match is_empty {
                 true => {
                     let text = match self.show.fixtures.is_empty() {
-                        true => "No fixtures",
-                        false => "No channel fits",
+                        true => tr!("No fixtures"),
+                        false => tr!("No channel fits"),
                     };
                     v_flex().h(rems(TREE)).child(empty(text, None, cx)).into_any_element()
                 }

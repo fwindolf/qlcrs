@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use qlcrs_core::{Fixture, Show};
+use qlcrs_language::tr;
 
 use crate::icons::QlcIcon;
 use crate::theme::{Colours, colours, sizes, tabular};
@@ -80,7 +81,7 @@ fn stays_on(button: Button, soft: Rgba, ink: Rgba, cx: &App) -> Button {
 
 /// Tries a function out on stage, or ends that.
 pub fn test_switch(enabled: bool, runs: bool, cx: &App) -> Button {
-    let button = tool("test", QlcIcon::Play, "Test", enabled).toggled(runs);
+    let button = tool("test", QlcIcon::Play, tr!("Test"), enabled).toggled(runs);
     let Colours { live_soft, live_ink, .. } = *colours(cx);
     if runs { stays_on(button, live_soft, live_ink, cx) } else { button }
 }
@@ -119,7 +120,8 @@ pub const FORM_LABEL: Rems = rems(5.0);
 
 /// A label and a field beside it.
 pub fn form_line(label_text: &'static str, field: impl IntoElement, cx: &App) -> impl IntoElement {
-    let label = div().w(FORM_LABEL).flex_shrink_0().text_sm();
+    // Some names are longer in another language.
+    let label = div().min_w(FORM_LABEL).whitespace_nowrap().flex_shrink_0().text_sm();
     let label = label.text_color(colours(cx).ink_muted).child(label_text);
     h_flex().gap_2().child(label).child(div().flex_1().min_w_0().child(field))
 }

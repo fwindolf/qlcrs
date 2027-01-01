@@ -3,6 +3,7 @@
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use super::group::SIDES;
 use crate::shared::dialog::ask_when;
@@ -17,8 +18,8 @@ struct NewGroup {
 
 impl Render for NewGroup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = div().text_sm().text_color(colours(cx).ink_muted).child("Group name");
-        let name = Input::new(&self.name).aria_label("Group name");
+        let label = div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Group name"));
+        let name = Input::new(&self.name).aria_label(tr!("Group name"));
         v_flex()
             .gap_3()
             .child(
@@ -41,16 +42,17 @@ pub fn ask_for_group(
 ) {
     let form = cx.new(|cx| NewGroup {
         name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
-        width: cx.new(|cx| NumberField::new("group-width", "Width", side, SIDES, window, cx)),
-        height: cx.new(|cx| NumberField::new("group-height", "Height", side, SIDES, window, cx)),
+        width: cx.new(|cx| NumberField::new("group-width", tr!("Width"), side, SIDES, window, cx)),
+        height: cx
+            .new(|cx| NumberField::new("group-height", tr!("Height"), side, SIDES, window, cx)),
     });
     let (asked, named) = (form.clone(), form.clone());
     let ready = move |cx: &App| !named.read(cx).name.read(cx).value().trim().is_empty();
     let width = rems(28.0).to_pixels(window.rem_size());
     ask_when(
-        "New fixture group",
+        tr!("New fixture group"),
         form.clone(),
-        ("Create", ready),
+        (tr!("Create"), ready),
         width,
         window,
         cx,

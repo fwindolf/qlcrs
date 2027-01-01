@@ -6,6 +6,7 @@ use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::FixtureMode;
+use qlcrs_language::{text, tr, translate};
 
 use super::draft::{Draft, Went, edit, first_change, type_in};
 use super::fields::{Picks, input, line, listed, put, row, start, text};
@@ -16,7 +17,7 @@ use crate::icons::QlcIcon;
 use crate::shared::parts::{empty, number, tool};
 use crate::theme::colours;
 
-const TABS: [&str; 3] = ["Channels", "Heads", "Physical"];
+const TABS: [&str; 3] = [text!("Channels"), text!("Heads"), text!("Physical")];
 
 pub struct ModePage {
     draft: Entity<Draft>,
@@ -119,20 +120,20 @@ impl ModePage {
         let any = self.selected.is_some();
         v_flex()
             .gap_1()
-            .child(tool("add-mode", QlcIcon::Add, "Add mode", true).on_click(cx.listener(
+            .child(tool("add-mode", QlcIcon::Add, tr!("Add mode"), true).on_click(cx.listener(
                 |this, _, window, cx| {
-                    let name = "New mode".into();
+                    let name = tr!("New mode").into();
                     this.add(FixtureMode { name, ..FixtureMode::default() }, window, cx);
                 },
             )))
             .child(
-                tool("remove-mode", QlcIcon::Remove, "Remove mode", any)
+                tool("remove-mode", QlcIcon::Remove, tr!("Remove mode"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
-            .child(tool("clone-mode", QlcIcon::Copy, "Clone mode", any).on_click(cx.listener(
+            .child(tool("clone-mode", QlcIcon::Copy, tr!("Clone mode"), any).on_click(cx.listener(
                 |this, _, window, cx| {
                     if let Some(mode) = this.mode(cx).cloned() {
-                        let name = format!("Copy of {}", mode.name);
+                        let name = tr!("Copy of {name}", name = mode.name);
                         this.add(FixtureMode { name, ..mode }, window, cx);
                     }
                 },
@@ -142,9 +143,9 @@ impl ModePage {
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let modes = self.draft.read(cx).def().modes.iter();
         let modes: Vec<_> = modes.map(|mode| (mode.name.clone(), mode.channels.len())).collect();
-        let list = listed("def-modes", "Modes", modes.len(), cx).w(rems(17.0)).h_full();
+        let list = listed("def-modes", tr!("Modes"), modes.len(), cx).w(rems(17.0)).h_full();
         if modes.is_empty() {
-            return list.child(empty("No modes", None, cx));
+            return list.child(empty(tr!("No modes"), None, cx));
         }
         let rows = modes.into_iter().enumerate().map(|(at, (name, channels))| {
             let name = SharedString::from(name);
@@ -179,8 +180,8 @@ impl ModePage {
             .child(
                 h_flex()
                     .gap_4()
-                    .child(choice("global-physical", "Use global settings", false, cx))
-                    .child(choice("own-physical", "Override global settings", true, cx)),
+                    .child(choice("global-physical", tr!("Use global settings"), false, cx))
+                    .child(choice("own-physical", tr!("Override global settings"), true, cx)),
             )
             .children(has_own.then(|| self.physical.clone()))
     }
@@ -207,7 +208,7 @@ impl Render for ModePage {
             let tabs = TabBar::new("mode-tabs")
                 .segmented()
                 .selected_index(self.tab)
-                .children(TABS)
+                .children(TABS.map(translate))
                 .on_click(cx.listener(|this, open: &usize, _, cx| {
                     this.tab = *open;
                     cx.notify();
@@ -226,7 +227,7 @@ impl Render for ModePage {
                 // For the focus rings of the fields at the edges.
                 .px_1()
                 .gap_2()
-                .child(line("Mode name", input("mode-name", "Mode name", &self.name), cx))
+                .child(line(tr!("Mode name"), input("mode-name", tr!("Mode name"), &self.name), cx))
                 .child(h_flex().child(tabs))
                 .child(page)
         });

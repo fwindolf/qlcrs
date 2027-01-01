@@ -3,6 +3,7 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{ALIAS, Alias, Capability, FixtureDef};
+use qlcrs_language::tr;
 
 use super::draft::{Draft, edit};
 use super::fields::{Picks, line, listed, menu, row, small};
@@ -117,26 +118,29 @@ impl AliasPage {
         let (channels, all) = (self.channels(cx), self.all_channels(cx));
         let channel = self.channel.clone().filter(|it| channels.contains(it));
         let becomes = self.becomes.clone().filter(|it| all.contains(it));
-        let mode = field("alias-mode", "Mode", self.mode(cx), Self::modes, |this, name| {
+        let mode = field("alias-mode", tr!("Mode"), self.mode(cx), Self::modes, |this, name| {
             this.mode = Some(name);
         });
-        let channel = field("alias-channel", "Replace", channel, Self::channels, |this, name| {
-            this.channel = Some(name);
-        });
-        let becomes = field("alias-becomes", "With", becomes, Self::all_channels, |this, name| {
-            this.becomes = Some(name);
-        });
+        let channel =
+            field("alias-channel", tr!("Replace"), channel, Self::channels, |this, name| {
+                this.channel = Some(name);
+            });
+        let becomes =
+            field("alias-becomes", tr!("With"), becomes, Self::all_channels, |this, name| {
+                this.becomes = Some(name);
+            });
         let new = self.alias(cx);
         let can_add = new.as_ref().is_some_and(|new| !it.aliases.contains(new));
-        let add = small("add-alias", "Add", can_add).on_click(cx.listener(|this, _, _, cx| {
-            if let Some(alias) = this.alias(cx) {
-                this.change(|it| it.aliases.push(alias), cx);
-            }
-        }));
+        let add =
+            small("add-alias", tr!("Add"), can_add).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(alias) = this.alias(cx) {
+                    this.change(|it| it.aliases.push(alias), cx);
+                }
+            }));
         let rows = it.aliases.iter().enumerate().map(|(at, alias)| {
             let Alias { mode, channel, becomes } = alias;
-            let text = format!("{mode}: {channel} becomes {becomes}");
-            let remove = tool("remove-alias", QlcIcon::Remove, "Remove", true);
+            let text = tr!("{mode}: {channel} becomes {becomes}", mode, channel, becomes);
+            let remove = tool("remove-alias", QlcIcon::Remove, tr!("Remove"), true);
             let remove = remove.on_click(cx.listener(move |this, _, _, cx| {
                 let remove = |it: &mut Capability| {
                     if at < it.aliases.len() {
@@ -162,9 +166,9 @@ impl AliasPage {
             .min_w_0()
             .h_full()
             .gap_2()
-            .child(line("Mode", mode, cx))
-            .child(line("Replace", channel, cx))
-            .child(line("With", becomes, cx))
+            .child(line(tr!("Mode"), mode, cx))
+            .child(line(tr!("Replace"), channel, cx))
+            .child(line(tr!("With"), becomes, cx))
             .child(h_flex().justify_end().child(add))
             .child(list.border_1().border_color(colours(cx).line).rounded_md().children(rows))
     }
@@ -192,9 +196,10 @@ impl Render for AliasPage {
             })
             .collect();
         if all.is_empty() {
-            let about = "Give a capability of a channel the preset Alias first. In its range, \
-                         other channels can then be swapped.";
-            return h_flex().size_full().child(empty("No aliases", Some(about), cx));
+            let about =
+                tr!("Give a capability of a channel the preset Alias first. In its range, \
+                         other channels can then be swapped.");
+            return h_flex().size_full().child(empty(tr!("No aliases"), Some(about), cx));
         }
         let rows = all.iter().enumerate().map(|(at, (channel, it))| {
             let name = format!("{channel}: {} ({} - {})", it.name, it.min, it.max);
@@ -204,7 +209,7 @@ impl Render for AliasPage {
                 .on_click(cx.listener(move |this, _, window, cx| this.pick(at, window, cx)))
         });
         let rows: Vec<_> = rows.collect();
-        let list = listed("alias-ranges", "Capabilities with aliases", all.len(), cx);
+        let list = listed("alias-ranges", tr!("Capabilities with aliases"), all.len(), cx);
         let list = list.w(rems(22.0)).h_full().overflow_y_scroll().children(rows);
         let fields = all.get(self.selected).map(|(_, it)| self.fields(it, cx));
         h_flex().size_full().items_start().gap_4().child(list).children(fields)

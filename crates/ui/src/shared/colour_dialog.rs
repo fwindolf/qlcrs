@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use gpui_kit::base::ColorPickerState;
+use qlcrs_language::tr;
 
 use crate::shared::dialog::{ask, ask_and_keep};
 use crate::shared::parts::focus_ring;
@@ -141,9 +142,9 @@ impl Render for ColourChoice {
         v_flex()
             .gap_3()
             .child(v_flex().gap_1().children(rows))
-            .child(slider("Hue", sliders.hue()))
-            .child(slider("Saturation", sliders.saturation()))
-            .child(slider("Lightness", sliders.lightness()))
+            .child(slider(tr!("Hue"), sliders.hue()))
+            .child(slider(tr!("Saturation"), sliders.saturation()))
+            .child(slider(tr!("Lightness"), sliders.lightness()))
             .child(
                 h_flex()
                     .gap_2()
@@ -160,7 +161,7 @@ impl Render for ColourChoice {
                             .id("colour-code")
                             .test_support()
                             .w_32()
-                            .child(Input::new(state.hex_input()).aria_label("Colour code")),
+                            .child(Input::new(state.hex_input()).aria_label(tr!("Colour code"))),
                     ),
             )
     }
@@ -190,7 +191,7 @@ pub fn try_colours(
         left(None, false, cx);
         true
     };
-    ask_and_keep(title, content, ("OK", |_: &App| true), px(420.0), window, cx, (take, leave));
+    ask_and_keep(title, content, (tr!("OK"), |_: &App| true), px(420.0), window, cx, (take, leave));
 }
 
 /// Asks for a colour, as red, green and blue.
@@ -203,7 +204,7 @@ pub fn pick_colour(
 ) {
     let content = ColourChoice::new(Some(now), window, cx, |_, _| {});
     let state = content.read(cx).state.clone();
-    ask(title, content, "OK", px(420.0), window, cx, move |_, cx| {
+    ask(title, content, tr!("OK"), px(420.0), window, cx, move |_, cx| {
         let chosen = state.read(cx).displayed_color();
         chosen.inspect(|colour| then(hex(*colour), cx)).is_some()
     });

@@ -20,6 +20,7 @@ use qlcrs_core::{
     Command, DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle,
     Show, UNIVERSE_SIZE, change_fixture,
 };
+use qlcrs_language::{count, text, tr};
 
 use super::address_tool::ask_for_address;
 use super::definition::{Start, edit_definition};
@@ -30,7 +31,7 @@ use crate::session::Session;
 use crate::shared::dialog::{ask_when, choose, tell};
 use crate::shared::file::pick_file;
 use crate::shared::number_field::NumberField;
-use crate::shared::parts::{count, empty, form_line, number, tool, universe_name};
+use crate::shared::parts::{empty, form_line, number, tool, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
@@ -178,7 +179,7 @@ impl FixtureForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Quick search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Quick search")));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(window, cx);
@@ -257,10 +258,10 @@ impl FixtureForm {
         let address = before.as_ref().map_or(1, |fixture| u32::from(fixture.address) + 1);
         let channels = before.as_ref().map_or(1, |fixture| show.channel_count(fixture) as u32);
         let mut this = Self {
-            address: field("address", "Address", address, 1..=last),
-            channels: field("dimmer-channels", "Channels", channels, 1..=last),
-            amount: field("quantity", "Quantity", 1, 1..=last),
-            gap: field("gap", "Address gap", 0, 0..=last - 1),
+            address: field("address", tr!("Address"), address, 1..=last),
+            channels: field("dimmer-channels", tr!("Channels"), channels, 1..=last),
+            amount: field("quantity", tr!("Quantity"), 1, 1..=last),
+            gap: field("gap", tr!("Address gap"), 0, 0..=last - 1),
             opened: session.read(cx).opened,
             session,
             purpose,
@@ -458,9 +459,13 @@ impl FixtureForm {
             let start = if def == of_show {
                 Start::Edit(def)
             } else {
-                const ANSWERS: &[&str] =
-                    &["Edit that of the library", "Edit that of this show", "Cancel"];
-                let question = format!("This show has another {} than the library", def.title());
+                const ANSWERS: &[&str] = &[
+                    text!("Edit that of the library"),
+                    text!("Edit that of this show"),
+                    text!("Cancel"),
+                ];
+                let question =
+                    tr!("This show has another {title} than the library", title = def.title());
                 let answer =
                     cx.update(|window, cx| choose(question, None, (ANSWERS, 2), window, cx));
                 let Ok(answer) = answer else { return };
@@ -529,7 +534,7 @@ impl FixtureForm {
                     }
                 };
                 let Some(key) = loaded.into_iter().next() else {
-                    return tell("The fixture could not be loaded", failed, window, cx);
+                    return tell(tr!("The fixture could not be loaded"), failed, window, cx);
                 };
                 if let Online::Here(types) = &mut this.online {
                     types.retain(|it| it.file != file);
@@ -553,18 +558,18 @@ impl FixtureForm {
         }
         let all = match &self.online {
             Online::Unasked => {
-                let button = Button::new("search-online").label("Search online");
+                let button = Button::new("search-online").label(tr!("Search online"));
                 let button = button
                     .on_click(cx.listener(|this, _, window, cx| this.search_online(window, cx)));
                 return (Some(button.into_any_element()), None);
             }
-            Online::Asked => return (Some("Searching …".into_any_element()), None),
+            Online::Asked => return (Some(tr!("Searching …").into_any_element()), None),
             Online::Here(types) => types,
         };
         let found: Vec<_> = all.iter().filter(|it| fits(&title_of(it), &search)).cloned().collect();
         if found.is_empty() {
             let none = div().id("none-online").test_support();
-            let none = none.child("No other fixture online");
+            let none = none.child(tr!("No other fixture online"));
             return (Some(none.into_any_element()), None);
         }
         let many = found.len();
@@ -585,8 +590,8 @@ impl FixtureForm {
             let (this, file) = (this.clone(), it.file.clone());
             let button = Button::new(SharedString::from(format!("download {file}")))
                 .small()
-                .label("Download")
-                .accessibility_label(format!("Download {}", title_of(it)))
+                .label(tr!("Download"))
+                .accessibility_label(tr!("Download {name}", name = title_of(it)))
                 .loading(loading.as_ref() == Some(&file))
                 .disabled(loading.is_some())
                 .on_click(move |_, window, cx| {
@@ -596,12 +601,13 @@ impl FixtureForm {
             Some(div().track_focus(&rows[at]).child(button).into_any_element())
         });
         let list = list.track_scroll(&self.online_scroll).h(height);
-        let about = div().id("found-online").test_support().child(format!("{many} more from QLC+"));
+        let about =
+            div().id("found-online").test_support().child(tr!("{many} more from QLC+", many));
         (Some(about.into_any_element()), Some(list.into_any_element()))
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_file("Open fixture definition", window, cx, |this, path, window, cx| {
+        pick_file(tr!("Open fixture definition"), window, cx, |this, path, window, cx| {
             let request = Request::ReadDefinition(path);
             let answer = this.session.update(cx, |session, cx| session.question(request, cx));
             this._opens = cx.spawn_in(window, async move |this, cx| {
@@ -635,21 +641,21 @@ impl FixtureForm {
         let command = Command::PutDefinition(def.clone());
         // A mode may be gone that a fixture is in, or a channel that a scene sets.
         if let Err(error) = (*self.show).clone().apply(std::slice::from_ref(&command)) {
-            let text = format!("This show goes on with the type as it was. {error}");
-            tell(format!("{title} is saved"), vec![text], window, cx);
+            let text = tr!("This show goes on with the type as it was. {error}", error);
+            tell(tr!("{title} is saved", title), vec![text], window, cx);
             return keep(self, window, cx);
         }
         let users = self.show.fixtures.values().filter(|fixture| fixture.def == key).count();
-        const ANSWERS: &[&str] = &["Use the new one", "Keep for this show"];
-        let users = count(users, "fixture");
-        let question = format!("{title} changed. This show uses it for {users}");
+        const ANSWERS: &[&str] = &[text!("Use the new one"), text!("Keep for this show")];
+        let users = count!(users, "{count} fixture", "{count} fixtures");
+        let question = tr!("{title} changed. This show uses it for {users}", title, users);
         let about = what_moves(&self.show, &old, &def);
         let answer = choose(question, about, (ANSWERS, 1), window, cx);
         self._opens = cx.spawn_in(window, async move |this, cx| {
             let takes = matches!(answer.await, Ok(0));
             _ = this.update_in(cx, |this, window, cx| match takes {
                 true => this.session.update(cx, |session, cx| {
-                    session.edit(format!("Change type {title}"), vec![command], cx);
+                    session.edit(tr!("Change type {title}", title), vec![command], cx);
                 }),
                 false => keep(this, window, cx),
             });
@@ -666,7 +672,7 @@ impl FixtureForm {
     ) {
         self.wanted = Some(DefKey::of(&def));
         if !self.is_named {
-            let name = if is_dimmer(&def) { "Dimmers".to_owned() } else { def.model.clone() };
+            let name = if is_dimmer(&def) { tr!("Dimmers").to_owned() } else { def.model.clone() };
             self.name.update(cx, |field, cx| field.set_value(name, window, cx));
         }
         let modes: Vec<SharedString> =
@@ -725,7 +731,7 @@ impl FixtureForm {
         let mode = if is_dimmer(&def) { 0 } else { row(&self.mode) };
         let typed = self.name.read(cx).value().trim().to_owned();
         let name = match typed.as_str() {
-            "" if is_dimmer(&def) => "Generic Dimmer".to_owned(),
+            "" if is_dimmer(&def) => tr!("Generic Dimmer").to_owned(),
             "" => def.model.clone(),
             _ => typed,
         };
@@ -769,8 +775,11 @@ fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
         Purpose::Add(group) => {
             let (last, commands) = new.commands(&this.show, group);
             let label = match new.amount {
-                1 => format!("Add {}", new.name),
-                many => format!("Add {}", count(many.into(), "fixture")),
+                1 => tr!("Add {name}", name = new.name),
+                many => tr!(
+                    "Add {fixtures}",
+                    fixtures = count!(many, "{count} fixture", "{count} fixtures")
+                ),
             };
             (label, last, commands)
         }
@@ -783,7 +792,7 @@ fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
                 address: new.address,
                 ..before.clone()
             };
-            let label = format!("Change {}", before.name);
+            let label = tr!("Change {name}", name = before.name);
             (label, id, change_fixture(&this.show, id, after, &new.def))
         }
     };
@@ -849,7 +858,7 @@ impl Render for FixtureForm {
                     .child(search_field(&self.search)),
             )
             .child(match self.found {
-                0 => empty("No fixture fits", None, cx).into_any_element(),
+                0 => empty(tr!("No fixture fits"), None, cx).into_any_element(),
                 _ => div().flex_1().min_h_0().child(list).into_any_element(),
             })
             .child(
@@ -858,7 +867,10 @@ impl Render for FixtureForm {
                     .justify_between()
                     .text_sm()
                     .text_color(look.ink_muted)
-                    .child(format!("{} found", count(self.found, "fixture")))
+                    .child(tr!(
+                        "{fixtures} found",
+                        fixtures = count!(self.found, "{count} fixture", "{count} fixtures")
+                    ))
                     .children(beside),
             )
             .children(self.problem.as_ref().map(|it| problem_line("online-problem", it, cx)))
@@ -867,23 +879,23 @@ impl Render for FixtureForm {
                 h_flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(Button::new("new-type").label("New definition").on_click(
+                    .child(Button::new("new-type").label(tr!("New definition")).on_click(
                         cx.listener(|this, _, window, cx| this.open_editor(Start::New, window, cx)),
                     ))
                     .child(
                         Button::new("edit-type")
-                            .label("Edit definition")
+                            .label(tr!("Edit definition"))
                             .disabled(self.def.is_none() || is_dimmer)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.edit_type(window, cx);
                             })),
                     )
                     .child(
-                        Button::new("open-type").label("Open file…").on_click(
+                        Button::new("open-type").label(tr!("Open file…")).on_click(
                             cx.listener(|this, _, window, cx| this.open_file(window, cx)),
                         ),
                     )
-                    .child(Button::new("update-library").label("Update library…").on_click(
+                    .child(Button::new("update-library").label(tr!("Update library…")).on_click(
                         cx.listener(|this, _, window, cx| this.update_library(window, cx)),
                     )),
             );
@@ -903,9 +915,9 @@ impl Render for FixtureForm {
             });
         let problem =
             new.as_ref().and_then(|new| self.obstacle(new)).map(|obstacle| match obstacle {
-                Obstacle::Fixture => "Address already used".to_owned(),
-                Obstacle::End(0) => format!("Goes past channel {UNIVERSE_SIZE}"),
-                Obstacle::End(fit) => format!("Only {fit} fit before the end of the universe"),
+                Obstacle::Fixture => tr!("Address already used").to_owned(),
+                Obstacle::End(0) => tr!("Goes past channel {last}", last = UNIVERSE_SIZE),
+                Obstacle::End(fit) => tr!("Only {fit} fit before the end of the universe", fit),
             });
         let has_room = new.as_ref().is_some_and(|new| self.free_address(new).is_some());
         let is_change = self.changes().is_some();
@@ -917,14 +929,21 @@ impl Render for FixtureForm {
         let name = div().id("fixture-name").test_support();
         let properties = v_flex()
             .gap_2()
-            .child(form_line("Name", name.child(Input::new(&self.name).aria_label("Name")), cx))
+            .child(form_line(
+                tr!("Name"),
+                name.child(Input::new(&self.name).aria_label(tr!("Name"))),
+                cx,
+            ))
             .when(!is_dimmer, |form| {
-                let mode = Select::new(&self.mode).id("fixture-mode").accessibility_label("Mode");
-                form.child(form_line("Mode", mode, cx))
+                let mode =
+                    Select::new(&self.mode).id("fixture-mode").accessibility_label(tr!("Mode"));
+                form.child(form_line(tr!("Mode"), mode, cx))
             })
             .child(form_line(
-                "Universe",
-                Select::new(&self.universe).id("fixture-universe").accessibility_label("Universe"),
+                tr!("Universe"),
+                Select::new(&self.universe)
+                    .id("fixture-universe")
+                    .accessibility_label(tr!("Universe")),
                 cx,
             ))
             .child(
@@ -932,16 +951,17 @@ impl Render for FixtureForm {
                     .gap_2()
                     .child(self.address.clone())
                     .child(
-                        tool("dip-switches", QlcIcon::DipSwitches, "Address tool", true).on_click(
-                            cx.listener(|this, _, window, cx| this.look_up_address(window, cx)),
-                        ),
+                        tool("dip-switches", QlcIcon::DipSwitches, tr!("Address tool"), true)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.look_up_address(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("next-free")
-                            .label("Next free")
+                            .label(tr!("Next free"))
                             .disabled(!has_room)
                             .when(new.is_some() && !has_room, |button| {
-                                button.tooltip("No room in this universe")
+                                button.tooltip(tr!("No room in this universe"))
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.take_free_address(window, cx)
@@ -954,7 +974,7 @@ impl Render for FixtureForm {
             ))
             .map(|form| match is_dimmer {
                 true => form.child(self.channels.clone()),
-                false => form.child(form_line("Channels", number(many.to_string()), cx)),
+                false => form.child(form_line(tr!("Channels"), number(many.to_string()), cx)),
             })
             .child(channel_list.h(rems(channel_rows)));
         let names = new.as_ref().filter(|new| new.amount > 1).map(|new| {
@@ -975,7 +995,7 @@ impl Render for FixtureForm {
             .gap_4()
             .child(properties)
             .when(!is_change, |form| {
-                form.child(GroupBox::new().title("Multiple fixtures").child(several))
+                form.child(GroupBox::new().title(tr!("Multiple fixtures")).child(several))
             });
         h_flex().h(height).items_start().gap_4().child(types).child(form)
     }
@@ -1024,10 +1044,10 @@ fn open(
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let title = match purpose {
-        Purpose::Add(_) => "Add fixture",
-        Purpose::Change(_) => "Fixture properties",
+        Purpose::Add(_) => tr!("Add fixture"),
+        Purpose::Change(_) => tr!("Fixture properties"),
     };
-    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
+    ask_when(title, form.clone(), (tr!("OK"), ready), width, window, cx, move |_, cx| {
         accept(&asked, cx)
     });
     form.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));

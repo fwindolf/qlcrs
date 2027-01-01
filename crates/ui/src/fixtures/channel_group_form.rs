@@ -8,13 +8,14 @@ use gpui_kit::*;
 use qlcrs_core::{
     ChannelsGroup, ChannelsGroupId, Command, Control, Feedback, GroupInput, Show, Trigger,
 };
+use qlcrs_language::{count, tr};
 
 use super::channel_choice::{ChannelChoice, WIDTH, height};
 use crate::session::Session;
 use crate::settings::{change, settings};
 use crate::shared::dialog::ask_when;
 use crate::shared::feedback::States;
-use crate::shared::parts::{count, form_line};
+use crate::shared::parts::form_line;
 use crate::shared::trigger::TriggerField;
 use crate::theme::colours;
 
@@ -34,7 +35,7 @@ impl Form {
     ) -> Self {
         let channels = before.channels.iter().copied().collect();
         let channels =
-            cx.new(|cx| ChannelChoice::new(session.clone(), "Group", channels, window, cx));
+            cx.new(|cx| ChannelChoice::new(session.clone(), tr!("Group"), channels, window, cx));
         cx.observe(&channels, |_, _, cx| cx.notify()).detach();
         let list = channels.read(cx).list.clone();
         let for_type = settings(cx).groups_same_type;
@@ -57,7 +58,7 @@ impl Form {
             let (id, trigger) = ("group-input", Trigger { control, key: None });
             let session = session.clone();
             let mut field =
-                TriggerField::new(session, id, "External input", trigger, States::Slider, cx);
+                TriggerField::new(session, id, tr!("External input"), trigger, States::Slider, cx);
             field.hide_key();
             field.hide_feedback();
             field
@@ -101,14 +102,18 @@ fn merge(now: &ChannelsGroup, before: &ChannelsGroup, wanted: ChannelsGroup) -> 
 impl Render for Form {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = div().id("channel-group-name").test_support();
-        let name = name.child(Input::new(&self.name).aria_label("Name"));
+        let name = name.child(Input::new(&self.name).aria_label(tr!("Name")));
         let chosen = div().text_sm().text_color(colours(cx).ink_muted);
         let beside = v_flex()
             .w(rems(19.0))
             .flex_shrink_0()
             .gap_4()
-            .child(form_line("Name", name, cx))
-            .child(chosen.child(count(self.channels.read(cx).len(), "channel")))
+            .child(form_line(tr!("Name"), name, cx))
+            .child(chosen.child(count!(
+                self.channels.read(cx).len(),
+                "{count} channel",
+                "{count} channels"
+            )))
             .child(self.input.clone());
         h_flex()
             .h(height(window))
@@ -132,14 +137,15 @@ pub fn ask_for_channel_group(
         group.map(|(_, group)| group.clone())
     };
     let show = session.read(cx).now().show.clone();
-    let new = || ChannelsGroup { name: "New Group".into(), ..ChannelsGroup::default() };
+    let new = || ChannelsGroup { name: tr!("New Group").into(), ..ChannelsGroup::default() };
     let before = change.and_then(|id| find(&show, id)).unwrap_or_else(new);
     let form = cx.new(|cx| Form::new(session, &before, window, cx));
     let (asked, filled) = (form.clone(), form.clone());
     let ready = move |cx: &App| filled.read(cx).group(cx).is_some();
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    let title = if change.is_some() { "Channel group properties" } else { "Add channel group" };
-    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
+    let title =
+        if change.is_some() { tr!("Channel group properties") } else { tr!("Add channel group") };
+    ask_when(title, form.clone(), (tr!("OK"), ready), width, window, cx, move |_, cx| {
         let form = asked.read(cx);
         let Some(wanted) = form.group(cx) else { return false };
         let session = form.session.clone();
@@ -147,20 +153,21 @@ pub fn ask_for_channel_group(
         let show = session.read(cx).ahead();
         let Some(id) = change else {
             let id = show.next_channels_group_id();
-            let label = format!("Add {}", wanted.name);
+            let label = tr!("Add {name}", name = wanted.name);
             let command = Command::PutChannelsGroup(id, wanted);
             session.update(cx, |session, cx| session.edit(label, vec![command], cx));
             added(id, cx);
             return true;
         };
         let Some(now) = find(&show, id) else {
-            let text = format!("{} was deleted meanwhile, so it was not changed.", before.name);
+            let text =
+                tr!("{name} was deleted meanwhile, so it was not changed.", name = before.name);
             session.update(cx, |session, cx| session.tell(text, cx));
             return true;
         };
         let group = merge(&now, &before, wanted);
         if group != now {
-            let label = format!("Change {}", group.name);
+            let label = tr!("Change {name}", name = group.name);
             let command = Command::PutChannelsGroup(id, group);
             session.update(cx, |session, cx| session.edit(label, vec![command], cx));
         }

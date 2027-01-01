@@ -6,6 +6,7 @@ use gpui_kit::component::searchable_list::{
 };
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
+use qlcrs_language::translate;
 
 #[derive(Clone)]
 pub struct Choice<T> {
@@ -84,5 +85,5 @@ where
 }
 
 pub fn named<T: Copy>(all: &[(T, &'static str)]) -> Vec<Choice<T>> {
-    all.iter().map(|&(value, title)| Choice { value, title: title.into() }).collect()
+    all.iter().map(|&(value, title)| Choice { value, title: translate(title).into() }).collect()
 }

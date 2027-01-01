@@ -7,6 +7,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{FixtureDef, FixtureMode};
+use qlcrs_language::tr;
 
 use super::draft::{Draft, edit};
 use super::fields::{Picks, listed, menu, row};
@@ -69,7 +70,7 @@ impl ModeChannels {
         let is_full = (0..channels).all(|at| mode.channels.contains(&at));
         Button::new("add-to-mode")
             .outline()
-            .label("Add a channel…")
+            .label(tr!("Add a channel…"))
             .disabled(is_full)
             .dropdown_menu(move |menu, _, cx| {
                 let page = this.read(cx);
@@ -88,7 +89,7 @@ impl ModeChannels {
                         this.update(cx, |this, cx| this.change(add, cx));
                     })
                 };
-                let all = item("All of them".into(), free.iter().map(|(at, _)| *at).collect());
+                let all = item(tr!("All of them").into(), free.iter().map(|(at, _)| *at).collect());
                 let menu = menu.item(all).separator();
                 free.into_iter()
                     .fold(menu, |menu, (at, name)| menu.item(item(name, vec![at])))
@@ -121,7 +122,7 @@ impl ModeChannels {
         let (shown, chosen) = (cx.entity(), cx.entity());
         let acts_on = menu(
             ("acts-on", at),
-            "Acts on",
+            tr!("Acts on"),
             Some(now.into()),
             move |cx| {
                 let list = shown.read(cx);
@@ -166,10 +167,10 @@ impl ModeChannels {
         };
         v_flex()
             .gap_1()
-            .child(moves("raise-channel", QlcIcon::Up, "Raise channel", raises, cx))
-            .child(moves("lower-channel", QlcIcon::Down, "Lower channel", lowers, cx))
+            .child(moves("raise-channel", QlcIcon::Up, tr!("Raise channel"), raises, cx))
+            .child(moves("lower-channel", QlcIcon::Down, tr!("Lower channel"), lowers, cx))
             .child(
-                tool("remove-from-mode", QlcIcon::Remove, "Remove from mode", at.is_some())
+                tool("remove-from-mode", QlcIcon::Remove, tr!("Remove from mode"), at.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
             )
     }
@@ -203,12 +204,13 @@ impl Render for ModeChannels {
             .px_2()
             .gap_2()
             .child(title().w_8().child("#"))
-            .child(title().flex_1().min_w(rems(7.5)).child("Channel"))
-            .child(title().w(ACTS_ON).min_w(rems(4.0)).child("Acts on"));
+            .child(title().flex_1().min_w(rems(7.5)).child(tr!("Channel")))
+            .child(title().w(ACTS_ON).min_w(rems(4.0)).child(tr!("Acts on")));
         let rows = uniform_list("mode-channel-rows", many, cx.processor(Self::rows));
-        let list = listed("mode-channels", "Channels of the mode", many, cx).flex_1().min_w_0();
+        let list =
+            listed("mode-channels", tr!("Channels of the mode"), many, cx).flex_1().min_w_0();
         let list = match many {
-            0 => list.h_full().child(empty("No channels", None, cx)),
+            0 => list.h_full().child(empty(tr!("No channels"), None, cx)),
             _ => {
                 let rows = rows.track_scroll(&self.scroll).flex_1().min_h_0();
                 list.h_full().child(titles).child(rows)

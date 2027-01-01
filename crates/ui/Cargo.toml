@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [features]
 # Opens the window in the tests of other crates.
-test-support = ["dep:qlcrs-engine", "dep:qlcrs-online", "dep:qlcrs-qlc", "gpui-kit/test-support"]
+test-support = ["dep:qlcrs-engine", "dep:qlcrs-online", "dep:qlcrs-qlc", "gpui-kit/test-support", "qlcrs-language/test-support"]
 
 [lints]
 workspace = true
@@ -26,6 +26,7 @@ gpui-kit = "1.2"
 image = { version = "0.25", default-features = false }
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
+qlcrs-language.workspace = true
 qlcrs-patterns.workspace = true
 qlcrs-script.workspace = true
 qlcrs-engine = { workspace = true, optional = true }
@@ -37,5 +38,6 @@ serde_json.workspace = true
 [dev-dependencies]
 gpui-kit = { version = "1.2", features = ["test-support"] }
 qlcrs-engine.workspace = true
+qlcrs-language = { workspace = true, features = ["test-support"] }
 qlcrs-online = { workspace = true, features = ["fake"] }
 qlcrs-qlc.workspace = true

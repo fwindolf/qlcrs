@@ -26,6 +26,7 @@ use gpui_kit::component::{Disableable as _, IconName, WindowExt as _, h_flex, v_
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{DefKey, DefProblem, FIXTURE_KINDS, FixtureDef};
+use qlcrs_language::{text, tr, translate};
 
 use self::aliases::AliasPage;
 use self::channels::ChannelPage;
@@ -38,6 +39,7 @@ use self::physical::{Changed, PhysicalForm};
 use crate::app::{Redo, Undo};
 use crate::main_key;
 use crate::session::Session;
+use crate::shared::channel_mark::name_of_kind;
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::choose;
 use crate::theme::colours;
@@ -57,7 +59,8 @@ const WIDTH: f32 = 61.0;
 const PAGE: f32 = 32.0;
 const HEAD_AND_FOOT: f32 = 17.0;
 
-const TABS: [&str; 5] = ["General", "Physical", "Channels", "Modes", "Aliases"];
+const TABS: [&str; 5] =
+    [text!("General"), text!("Physical"), text!("Channels"), text!("Modes"), text!("Aliases")];
 const GENERAL: usize = 0;
 const PHYSICAL: usize = 1;
 const CHANNELS: usize = 2;
@@ -112,7 +115,8 @@ impl DefinitionEditor {
         if !kinds.contains(&def.kind) {
             kinds.push(def.kind.clone());
         }
-        let kinds = kinds.into_iter().map(|it| Choice { title: it.clone().into(), value: it });
+        let kinds =
+            kinds.into_iter().map(|it| Choice { title: name_of_kind(&it).into(), value: it });
         let (kind, on_kind) =
             choices(kinds.collect(), window, cx, |this: &mut Self, kind: String, _, cx| {
                 edit(&this.draft, cx, |def| def.kind = kind);
@@ -235,8 +239,8 @@ impl DefinitionEditor {
         if !self.draft.read(cx).is_changed() {
             return true;
         }
-        const ANSWERS: &[&str] = &["Save", "Don't save", "Cancel"];
-        let question = "The fixture definition has unsaved changes";
+        const ANSWERS: &[&str] = &[text!("Save"), text!("Don't save"), text!("Cancel")];
+        let question = tr!("The fixture definition has unsaved changes");
         let answer = choose(question, None, (ANSWERS, 2), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -277,31 +281,32 @@ impl DefinitionEditor {
     }
 
     fn general(&self, cx: &App) -> Div {
-        let kind = Select::new(&self.kind).id("def-type").accessibility_label("Type");
+        let kind = Select::new(&self.kind).id("def-type").accessibility_label(tr!("Type"));
         v_flex()
             .max_w(rems(36.0))
             .gap_2()
             .child(line(
-                "Manufacturer",
-                input("def-manufacturer", "Manufacturer", &self.manufacturer),
+                tr!("Manufacturer"),
+                input("def-manufacturer", tr!("Manufacturer"), &self.manufacturer),
                 cx,
             ))
-            .child(line("Model", input("def-model", "Model", &self.model), cx))
-            .child(line("Type", kind, cx))
-            .child(line("Author", input("def-author", "Author", &self.author), cx))
+            .child(line(tr!("Model"), input("def-model", tr!("Model"), &self.model), cx))
+            .child(line(tr!("Type"), kind, cx))
+            .child(line(tr!("Author"), input("def-author", tr!("Author"), &self.author), cx))
     }
 }
 
 impl Render for DefinitionEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = colours(cx);
-        let tabs =
-            TabBar::new("def-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, open: &usize, _, cx| {
-                    this.tab = *open;
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("def-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, open: &usize, _, cx| {
+                this.tab = *open;
+                cx.notify();
+            }));
         let rem = window.rem_size();
         let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(rem);
         let height = room.min(rems(PAGE).to_pixels(rem)).max(rems(10.0).to_pixels(rem));
@@ -319,7 +324,7 @@ impl Render for DefinitionEditor {
             Some(problem) if self.was_tried || draft.is_taken() => Some((problem, look.danger_ink)),
             None if draft.hides_another() => {
                 let name = draft.def().title();
-                Some((format!("Save replaces another {name} in the library."), look.ink_muted))
+                Some((tr!("Save replaces another {name} in the library.", name), look.ink_muted))
             }
             _ => None,
         };
@@ -337,8 +342,8 @@ impl Render for DefinitionEditor {
         };
         let steps = h_flex()
             .gap_1()
-            .child(back("undo-definition", IconName::Undo2, "Undo", draft.can_undo(), false))
-            .child(back("redo-definition", IconName::Redo2, "Redo", draft.can_redo(), true));
+            .child(back("undo-definition", IconName::Undo2, tr!("Undo"), draft.can_undo(), false))
+            .child(back("redo-definition", IconName::Redo2, tr!("Redo"), draft.can_redo(), true));
         // Before the fields hear them, which only know their own text.
         v_flex()
             .track_focus(&self.focus)
@@ -372,14 +377,14 @@ pub fn edit_definition(
         let is_saving = editor.read(cx).is_saving;
         let name = editor.read(cx).draft.read(cx).def().title();
         let title = match name.trim() {
-            "" => "Fixture definition editor".into(),
-            name => SharedString::from(format!("Fixture definition editor: {name}")),
+            "" => tr!("Fixture definition editor").into(),
+            name => SharedString::from(tr!("Fixture definition editor: {name}", name)),
         };
         let footer = DialogFooter::new()
-            .child(Button::new("export-definition").label("Export…").on_click(
+            .child(Button::new("export-definition").label(tr!("Export…")).on_click(
                 move |_, window, cx| exports.update(cx, |editor, cx| editor.export(window, cx)),
             ))
-            .child(Button::new("offer-definition").label("Offer to QLC+…").on_click(
+            .child(Button::new("offer-definition").label(tr!("Offer to QLC+…")).on_click(
                 move |_, window, cx| {
                     let editor = offers.read(cx);
                     let def = editor.draft.read(cx).def().clone().trimmed();
@@ -387,9 +392,9 @@ pub fn edit_definition(
                 },
             ))
             .child(div().flex_1())
-            .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))
+            .child(div().child(DialogClose::new().trigger(|button| button.label(tr!("Cancel")))))
             .child(div().child(DialogAction::new().child(
-                Button::new("save-definition").primary().label("Save").disabled(is_saving),
+                Button::new("save-definition").primary().label(tr!("Save")).disabled(is_saving),
             )));
         let buttons = DialogButtonProps::default()
             .on_ok(move |_, window, cx| {

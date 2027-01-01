@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
@@ -124,7 +125,7 @@ pub fn value_button(
     number(shown.clone())
         .id(id)
         .role(Role::Button)
-        .aria_label(format!("{title}, value {shown}"))
+        .aria_label(tr!("{title}, value {shown}", title, shown))
         .tab_index(0)
         .w_full()
         .flex_shrink_0()

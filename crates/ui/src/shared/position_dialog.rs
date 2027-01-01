@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Show};
+use qlcrs_language::tr;
 
 use crate::shared::dialog::ask_and_keep;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
@@ -87,7 +88,7 @@ impl PositionChoice {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let axes = [("pan", "Pan °", degrees.0), ("tilt", "Tilt °", degrees.1)];
+        let axes = [("pan", tr!("Pan °"), degrees.0), ("tilt", tr!("Tilt °"), degrees.1)];
         let mut place = 0;
         let fields = axes.map(|(id, name, degrees)| {
             let axis = place;
@@ -237,7 +238,7 @@ impl Render for PositionChoice {
             .id("position-pad")
             .test_support()
             .role(Role::Group)
-            .aria_label("Position")
+            .aria_label(tr!("Position"))
             .track_focus(&self.focus.clone().tab_stop(true))
             .relative()
             .size(rems(size))
@@ -298,7 +299,7 @@ pub fn try_positions(
     };
     let focus = choice.read(cx).focus.clone();
     let width = rems(PAD + 5.0).to_pixels(window.rem_size());
-    ask_and_keep(title, choice, ("OK", |_: &App| true), width, window, cx, (take, leave));
+    ask_and_keep(title, choice, (tr!("OK"), |_: &App| true), width, window, cx, (take, leave));
     window.focus(&focus, cx);
 }
 

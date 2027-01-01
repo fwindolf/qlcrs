@@ -5,6 +5,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Feedback, InputProfile, InputProtocol, PadLights, Signal};
+use qlcrs_language::{text, tr, translate};
 
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
@@ -27,9 +28,9 @@ pub enum States {
 impl States {
     fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Button => &["Off", "On", "Started elsewhere"],
-            Self::Other => &["Off", "On"],
-            Self::Slider => &["Lower value", "Upper value"],
+            Self::Button => &[text!("Off"), text!("On"), text!("Started elsewhere")],
+            Self::Other => &[text!("Off"), text!("On")],
+            Self::Slider => &[text!("Lower value"), text!("Upper value")],
         }
     }
 }
@@ -41,7 +42,7 @@ pub fn kinds_of_light(profile: Option<&InputProfile>) -> Vec<Choice<Option<u8>>>
     let Some(known) = known else { return Vec::new() };
     let kinds =
         known.iter().map(|(&kind, name)| Choice { value: Some(kind), title: name.clone().into() });
-    let usual = Choice { value: None, title: "From plugin settings".into() };
+    let usual = Choice { value: None, title: tr!("From plugin settings").into() };
     [usual].into_iter().chain(kinds).collect()
 }
 
@@ -92,7 +93,7 @@ impl LightFields {
         // The profile does not have to know the ones in a project.
         for kind in [now.off, now.on, now.elsewhere].into_iter().flatten() {
             if self.kinds.iter().all(|known| known.value != Some(kind)) {
-                let title = format!("MIDI channel {}", u32::from(kind) + 1).into();
+                let title = tr!("MIDI channel {number}", number = u32::from(kind) + 1).into();
                 self.kinds.push(Choice { value: Some(kind), title });
                 for field in &self.fields {
                     let kinds = self.kinds.clone();
@@ -106,7 +107,7 @@ impl LightFields {
     }
 
     fn field(&self, state: usize) -> impl IntoElement + use<> {
-        let name = self.states.names()[state];
+        let name = translate(self.states.names()[state]);
         let field = Select::new(&self.fields[state]).accessibility_label(name);
         div().id(("light", state)).test_support().flex_1().child(field)
     }
@@ -123,7 +124,7 @@ fn light_mut(lights: &mut PadLights, state: usize) -> &mut Option<u8> {
 impl Render for LightFields {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line = |(state, name): (usize, &&'static str)| {
-            let name = div().w(LABEL).text_color(colours(cx).ink_muted).child(*name);
+            let name = div().w(LABEL).text_color(colours(cx).ink_muted).child(translate(name));
             h_flex().gap_2().text_sm().child(name).child(self.field(state))
         };
         v_flex().gap_2().children(self.states.names().iter().enumerate().map(line))
@@ -169,7 +170,7 @@ impl Render for FeedbackForm {
             let colour = self.colours.iter().find(|(known, ..)| *known == value);
             let chosen = Radio::new(("state", state))
                 .checked(self.state == state)
-                .aria_label(self.states.names()[state])
+                .aria_label(translate(self.states.names()[state]))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state = state;
                     cx.notify();
@@ -203,7 +204,7 @@ impl Render for FeedbackForm {
             .children(lines)
             .children(has_colours.then(|| h_flex().flex_wrap().gap_1().children(known)))
             .children(self.lights.clone().map(|lights| {
-                v_flex().gap_2().child(div().text_sm().child("MIDI channel")).child(lights)
+                v_flex().gap_2().child(div().text_sm().child(tr!("MIDI channel"))).child(lights)
             }))
     }
 }
@@ -220,7 +221,8 @@ pub fn ask_for_feedback(
 ) {
     let values = [now.off.value, now.on.value, now.elsewhere.value];
     let names = states.names().iter().zip(values);
-    let fields = names.map(|(name, value)| number(name, value.into(), 0..=255, window, cx));
+    let fields =
+        names.map(|(name, value)| number(translate(name), value.into(), 0..=255, window, cx));
     let values: Vec<_> = fields.collect();
     let kinds = kinds_of_light(profile);
     let lights = (states != States::Button && !kinds.is_empty())
@@ -236,7 +238,7 @@ pub fn ask_for_feedback(
     });
     let first = form.read(cx).values[0].clone();
     let shown = form.clone();
-    ask("Custom feedback", form, "OK", px(420.0), window, cx, move |_, cx| {
+    ask(tr!("Custom feedback"), form, tr!("OK"), px(420.0), window, cx, move |_, cx| {
         let form = shown.read(cx);
         let signal = |state: usize, before: Signal| match form.values.get(state) {
             Some(field) => Signal { value: field.read(cx).value(cx) as u8, ..before },

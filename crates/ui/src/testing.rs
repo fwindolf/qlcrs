@@ -15,6 +15,7 @@ use qlcrs_core::{
     ProfileControl, Show,
 };
 use qlcrs_engine::{Engine, Server, serve};
+use qlcrs_language::{ENGLISH, speak};
 use qlcrs_online::Repository;
 use qlcrs_qlc::Library;
 
@@ -200,6 +201,8 @@ pub fn open_as(
     let socket = socket_of(test);
     start_engine(&socket, find);
     cx.update(crate::init);
+    // The thread may have spoken another one in the test before.
+    speak(options.language.unwrap_or(ENGLISH));
     // Names and steps are the same in both looks, so the stories can run with either.
     if std::env::var_os("QLCRS_LOOK").is_some_and(|look| look == "modern") {
         cx.update(|cx| change_skin(Skin::Modern, cx));

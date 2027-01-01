@@ -12,6 +12,7 @@ use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{IndexPath, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Corner, GroupId, NewPanel, PIXEL_ORDERS, Show, UNIVERSE_SIZE};
+use qlcrs_language::tr;
 
 use super::group::SIDES;
 use super::new_fixture::universe_names;
@@ -131,15 +132,20 @@ impl PanelForm {
             field
         };
         Self {
-            address: field("address", "Address", u32::from(address) + 1, 1..=UNIVERSE_SIZE as u32),
-            columns: field("panel-columns", "Columns", panel.columns.into(), SIDES),
-            rows: field("panel-rows", "Rows", panel.rows.into(), SIDES),
-            width: field("panel-width", "Width", panel.size_mm.0, 1..=LARGEST_MM),
-            height: field("panel-height", "Height", panel.size_mm.1, 1..=LARGEST_MM),
+            address: field(
+                "address",
+                tr!("Address"),
+                u32::from(address) + 1,
+                1..=UNIVERSE_SIZE as u32,
+            ),
+            columns: field("panel-columns", tr!("Columns"), panel.columns.into(), SIDES),
+            rows: field("panel-rows", tr!("Rows"), panel.rows.into(), SIDES),
+            width: field("panel-width", tr!("Width"), panel.size_mm.0, 1..=LARGEST_MM),
+            height: field("panel-height", tr!("Height"), panel.size_mm.1, 1..=LARGEST_MM),
             opened: session.read(cx).opened,
             session,
             show,
-            name: cx.new(|cx| InputState::new(window, cx).default_value("RGB Panel")),
+            name: cx.new(|cx| InputState::new(window, cx).default_value(tr!("RGB Panel"))),
             universe,
             pixel,
             fine: panel.pixel.ends_with(FINE),
@@ -213,38 +219,44 @@ impl Render for PanelForm {
         let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(window.rem_size());
         let panel = self.panel(cx);
         let problem = match (panel.line_channels(), panel.fits(&self.show)) {
-            (None, _) if self.vertical => Some("A column has more channels than a universe"),
-            (None, _) => Some("A row has more channels than a universe"),
-            (Some(_), false) => Some("Address already used"),
+            (None, _) if self.vertical => Some(tr!("A column has more channels than a universe")),
+            (None, _) => Some(tr!("A row has more channels than a universe")),
+            (Some(_), false) => Some(tr!("Address already used")),
             (Some(_), true) => None,
         };
         let problem = problem
             .map(|problem| div().id("panel-problem").test_support().child(problem.to_owned()));
         let name = div().id("panel-name").test_support();
-        let fine = Checkbox::new("fine").label("16 bit").checked(self.fine).on_change(cx.listener(
-            |this, &fine: &bool, _, cx| {
+        let fine = Checkbox::new("fine").label(tr!("16 bit")).checked(self.fine).on_change(
+            cx.listener(|this, &fine: &bool, _, cx| {
                 this.fine = fine;
                 cx.notify();
-            },
-        ));
+            }),
+        );
         let properties = v_flex()
             .gap_2()
-            .child(form_line("Name", name.child(Input::new(&self.name).aria_label("Name")), cx))
             .child(form_line(
-                "Universe",
-                Select::new(&self.universe).id("panel-universe").accessibility_label("Universe"),
+                tr!("Name"),
+                name.child(Input::new(&self.name).aria_label(tr!("Name"))),
+                cx,
+            ))
+            .child(form_line(
+                tr!("Universe"),
+                Select::new(&self.universe)
+                    .id("panel-universe")
+                    .accessibility_label(tr!("Universe")),
                 cx,
             ))
             .child(
                 h_flex().gap_2().child(self.address.clone()).child(
-                    Button::new("next-free").label("Next free").on_click(
+                    Button::new("next-free").label(tr!("Next free")).on_click(
                         cx.listener(|this, _, window, cx| this.take_free_place(window, cx)),
                     ),
                 ),
             )
             .child(form_line(
-                "Components",
-                Select::new(&self.pixel).id("components").accessibility_label("Components"),
+                tr!("Components"),
+                Select::new(&self.pixel).id("components").accessibility_label(tr!("Components")),
                 cx,
             ))
             .child(form_line("", fine, cx))
@@ -255,7 +267,7 @@ impl Render for PanelForm {
             .gap_2()
             .child(self.columns.clone())
             .child(self.rows.clone())
-            .child(form_line("Total pixels", number(pixels.to_string()), cx));
+            .child(form_line(tr!("Total pixels"), number(pixels.to_string()), cx));
         let millimetres = |field: &Entity<NumberField>| {
             h_flex().gap_2().child(field.clone()).child(div().text_sm().child("mm"))
         };
@@ -265,27 +277,28 @@ impl Render for PanelForm {
         let corner = |label, corner, cx: &mut Context<Self>| {
             div().w_1_2().child(self.radio(label, corner, |this| &mut this.first, first, cx))
         };
-        let corners = v_flex()
-            .gap_2()
-            .child(h_flex().child(corner("Top-left", Corner::TopLeft, cx)).child(corner(
-                "Top-right",
-                Corner::TopRight,
-                cx,
-            )))
-            .child(h_flex().child(corner("Bottom-left", Corner::BottomLeft, cx)).child(corner(
-                "Bottom-right",
-                Corner::BottomRight,
-                cx,
-            )));
+        let corners =
+            v_flex()
+                .gap_2()
+                .child(h_flex().child(corner(tr!("Top-left"), Corner::TopLeft, cx)).child(corner(
+                    tr!("Top-right"),
+                    Corner::TopRight,
+                    cx,
+                )))
+                .child(
+                    h_flex()
+                        .child(corner(tr!("Bottom-left"), Corner::BottomLeft, cx))
+                        .child(corner(tr!("Bottom-right"), Corner::BottomRight, cx)),
+                );
         let (snake, vertical) = (self.snake, self.vertical);
         let displacement = v_flex()
             .gap_2()
-            .child(self.radio("Snake", true, |this| &mut this.snake, snake, cx))
-            .child(self.radio("Zig zag", false, |this| &mut this.snake, snake, cx));
+            .child(self.radio(tr!("Snake"), true, |this| &mut this.snake, snake, cx))
+            .child(self.radio(tr!("Zig zag"), false, |this| &mut this.snake, snake, cx));
         let direction = v_flex()
             .gap_2()
-            .child(self.radio("Horizontal", false, |this| &mut this.vertical, vertical, cx))
-            .child(self.radio("Vertical", true, |this| &mut this.vertical, vertical, cx));
+            .child(self.radio(tr!("Horizontal"), false, |this| &mut this.vertical, vertical, cx))
+            .child(self.radio(tr!("Vertical"), true, |this| &mut this.vertical, vertical, cx));
         let part = |title: &'static str, content: Div| {
             div().flex_1().min_w_0().child(GroupBox::new().title(title).child(content))
         };
@@ -295,9 +308,12 @@ impl Render for PanelForm {
             .max_h(room)
             .overflow_y_scroll()
             .gap_4()
-            .child(pair(part("Panel properties", properties), part("Orientation", corners)))
-            .child(pair(part("Size", size), part("Physical", physical)))
-            .child(pair(part("Displacement", displacement), part("Direction", direction)))
+            .child(pair(
+                part(tr!("Panel properties"), properties),
+                part(tr!("Orientation"), corners),
+            ))
+            .child(pair(part(tr!("Size"), size), part(tr!("Physical"), physical)))
+            .child(pair(part(tr!("Displacement"), displacement), part(tr!("Direction"), direction)))
     }
 }
 
@@ -313,18 +329,26 @@ pub fn ask_for_panel(
     let (asked, filled) = (form.clone(), form.clone());
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    ask_when("Add RGB panel", form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
-        let form = asked.read(cx);
-        if !form.is_ready(cx) {
-            return false;
-        }
-        let panel = form.panel(cx);
-        let Some((group, commands)) = panel.commands(&form.show) else { return false };
-        let label = format!("Add {}", panel.name);
-        form.session.clone().update(cx, |session, cx| session.edit(label, commands, cx));
-        then(group, panel, cx);
-        true
-    });
+    ask_when(
+        tr!("Add RGB panel"),
+        form.clone(),
+        (tr!("OK"), ready),
+        width,
+        window,
+        cx,
+        move |_, cx| {
+            let form = asked.read(cx);
+            if !form.is_ready(cx) {
+                return false;
+            }
+            let panel = form.panel(cx);
+            let Some((group, commands)) = panel.commands(&form.show) else { return false };
+            let label = tr!("Add {name}", name = panel.name);
+            form.session.clone().update(cx, |session, cx| session.edit(label, commands, cx));
+            then(group, panel, cx);
+            true
+        },
+    );
     form.read(cx).name.clone().update(cx, |name, cx| {
         name.focus(window, cx);
         name.select_all(window, cx);

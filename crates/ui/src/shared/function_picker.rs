@@ -16,6 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, SelectionChange, WindowExt as _, h_f
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
+use qlcrs_language::tr;
 
 use crate::session::Session;
 use crate::settings::{change, settings};
@@ -80,7 +81,7 @@ struct FunctionPicker {
 
 impl FunctionPicker {
     fn new(pick: Pick, then: Then, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search functions"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search functions")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(cx);
@@ -370,7 +371,7 @@ impl Render for FunctionPicker {
                 let name = kind.name;
                 h_flex().gap_2().child(kind.icon.image().size_4()).child(
                     Checkbox::new(SharedString::from(format!("types-{name}")))
-                        .label(name)
+                        .label(kind.label())
                         .checked(!hidden.contains(name))
                         .on_change(cx.listener(move |this, _, _, cx| this.switch_kind(name, cx))),
                 )
@@ -384,8 +385,8 @@ impl Render for FunctionPicker {
                 }),
             )
         };
-        let all = which("all", "All functions", false);
-        let running = which("running-only", "Running functions", true);
+        let all = which("all", tr!("All functions"), false);
+        let running = which("running-only", tr!("Running functions"), true);
         // The rest of the dialog needs its room in a small window, too.
         let rem = |rems: f32| gpui_kit::rems(rems).to_pixels(window.rem_size());
         let height = (window.viewport_size().height - rem(20.0)).clamp(rem(6.0), rem(26.0));
@@ -430,9 +431,9 @@ impl Render for FunctionPicker {
                     })
                     .child(match self.rows.folders.is_empty() {
                         true => empty(
-                            "No function fits",
+                            tr!("No function fits"),
                             (!self.kinds.is_empty())
-                                .then_some("Change the search or the ticks below."),
+                                .then_some(tr!("Change the search or the ticks below.")),
                             cx,
                         )
                         .into_any_element(),
@@ -444,7 +445,7 @@ impl Render for FunctionPicker {
             // Some of them may be hidden by the search.
             .when(self.pick.several, |view| {
                 let text = div().text_sm().text_color(colours(cx).ink_muted);
-                view.child(text.child(format!("{count} selected")))
+                view.child(text.child(tr!("{count} selected", count)))
             })
     }
 }
@@ -475,6 +476,8 @@ pub fn pick_functions_from(
         picker.list(cx);
     });
     let shown = picker.clone();
-    ask(title, picker.clone(), "OK", width, window, cx, move |window, cx| take(&shown, window, cx));
+    ask(title, picker.clone(), tr!("OK"), width, window, cx, move |window, cx| {
+        take(&shown, window, cx)
+    });
     picker.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));
 }

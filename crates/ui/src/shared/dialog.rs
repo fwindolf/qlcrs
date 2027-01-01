@@ -11,6 +11,7 @@ use gpui_kit::component::{
     Disableable as _, WindowExt as _, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit::*;
+use qlcrs_language::{tr, translate};
 
 /// Shows `content` above "Cancel" and a button called `action`. `take` gives whether the content is
 /// complete, and only then the dialog closes. The caller moves the focus into the content.
@@ -75,13 +76,14 @@ pub fn ask_in_steps(
     let (take, leave) = (Rc::new(take), Rc::new(leave));
     window.open_dialog(cx, move |dialog, _, cx| {
         let (take, leave) = (take.clone(), leave.clone());
-        let footer =
-            DialogFooter::new()
-                .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))
-                .children(step(cx))
-                .child(div().child(DialogAction::new().child(
+        let footer = DialogFooter::new()
+            .child(div().child(DialogClose::new().trigger(|button| button.label(tr!("Cancel")))))
+            .children(step(cx))
+            .child(div().child(
+                DialogAction::new().child(
                     Button::new("take").primary().label(action.clone()).disabled(!ready(cx)),
-                )));
+                ),
+            ));
         dialog
             .w(width)
             // A slip beside the dialog must not lose what was entered.
@@ -107,7 +109,7 @@ pub fn show(
 ) {
     let (title, content) = (title.into(), content.into());
     window.open_dialog(cx, move |dialog, _, _| {
-        let close = DialogAction::new().child(Button::new("take").primary().label("OK"));
+        let close = DialogAction::new().child(Button::new("take").primary().label(tr!("OK")));
         dialog
             .w(width)
             .title(title.clone())
@@ -122,7 +124,7 @@ pub fn tell(title: impl Into<SharedString>, text: Vec<String>, window: &mut Wind
     let text: Vec<_> = text.into_iter().map(SharedString::from).collect();
     window.open_dialog(cx, move |dialog, window, _| {
         let lines = v_flex().id("lines").gap_3().max_h_96();
-        let close = DialogAction::new().child(Button::new("take").primary().label("OK"));
+        let close = DialogAction::new().child(Button::new("take").primary().label(tr!("OK")));
         dialog
             .w(rems(28.0).to_pixels(window.rem_size()))
             .title(title.clone())
@@ -151,6 +153,7 @@ impl Global for Waiting {}
 pub fn choose(
     question: impl Into<SharedString>,
     text: Option<SharedString>,
+    // Marked with `text!`.
     (answers, safe): (&'static [&'static str], usize),
     window: &mut Window,
     cx: &mut App,
@@ -170,7 +173,7 @@ pub fn choose(
         let others = answers.iter().enumerate().rev().filter(|(number, _)| *number != safe);
         let buttons = others.chain([(safe, &answers[safe])]).map(|(number, answer)| {
             let reply = reply.clone();
-            let button = Button::new(*answer).label(*answer);
+            let button = Button::new(*answer).label(translate(answer));
             let button = match number == safe {
                 true => button.primary().track_focus(&on_safe),
                 false => button,

@@ -1,0 +1,19 @@
+[package]
+name = "qlcrs-language"
+description = "The texts of QLCrs in other languages."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Lets one test speak another language than those beside it, and finds texts that nobody translated.
+test-support = []
+
+[lints]
+workspace = true
+
+[dependencies]
+sys-locale = "0.3"
+toml = "1"

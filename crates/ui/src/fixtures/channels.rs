@@ -8,6 +8,7 @@ use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Merge, Show};
+use qlcrs_language::{text, tr, translate};
 
 use super::channel_list::{ChannelList, Column};
 use super::curve_editor::{Done, ask_for_curve};
@@ -20,7 +21,8 @@ use crate::theme::colours;
 const WIDTH: f32 = 60.0;
 const HEIGHT: f32 = 30.0;
 const HEAD_AND_FOOT: f32 = 13.0;
-const COLUMNS: [Column; 3] = [("Can fade", 5.0), ("Behaviour", 8.0), ("Modifier", 10.0)];
+const COLUMNS: [Column; 3] =
+    [(text!("Can fade"), 5.0), (text!("Behaviour"), 8.0), (text!("Modifier"), 10.0)];
 
 struct ChannelProperties {
     session: Entity<Session>,
@@ -48,7 +50,15 @@ impl ChannelProperties {
             // The window may be closed by now.
             this.upgrade().map_or(Vec::new(), |this| this.read(cx).cells(channel, name, &this, cx))
         };
-        let list = cx.new(|cx| ChannelList::new(&session, COLUMNS.into(), cells, window, cx));
+        let list = cx.new(|cx| {
+            ChannelList::new(
+                &session,
+                COLUMNS.map(|(name, width)| (translate(name), width)).into(),
+                cells,
+                window,
+                cx,
+            )
+        });
         Self {
             opened: session.read(cx).opened,
             show: session.read(cx).now().show.clone(),
@@ -76,7 +86,7 @@ impl ChannelProperties {
         let Some(merge) = self.changes.merge(&self.show, channel) else { return Vec::new() };
         let key = |what: &str| SharedString::from(format!("{what}-{}-{}", channel.0.0, channel.1));
         let fade = Checkbox::new(key("fade"))
-            .accessibility_label(format!("{} can fade", name))
+            .accessibility_label(tr!("{name} can fade", name = name))
             .checked(self.changes.can_fade(&self.show, channel))
             .on_change({
                 let this = this.clone();
@@ -112,7 +122,7 @@ impl ChannelProperties {
             .small()
             .w_full()
             .label(curve.as_ref().map_or("...".into(), |curve| curve.name.clone()))
-            .accessibility_label(format!("{}: modifier", name))
+            .accessibility_label(tr!("{name}: modifier", name = name))
             // The column is narrow.
             .when_some(curve.as_ref(), |button, curve| button.tooltip(curve.name.clone()))
             .on_click({
@@ -159,13 +169,13 @@ impl Render for ChannelProperties {
 pub fn ask_for_channels(session: Entity<Session>, window: &mut Window, cx: &mut App) {
     let form = cx.new(|cx| ChannelProperties::new(session, window, cx));
     let asked = form.clone();
-    let title = "Channel properties configuration";
+    let title = tr!("Channel properties configuration");
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    ask(title, form.clone(), "OK", width, window, cx, move |_, cx| {
+    ask(title, form.clone(), tr!("OK"), width, window, cx, move |_, cx| {
         let form = asked.read(cx);
         let session = form.session.clone();
         if session.read(cx).now().live.operating {
-            let text = "Channel properties cannot change in operate mode.";
+            let text = tr!("Channel properties cannot change in operate mode.");
             session.update(cx, |session, cx| session.tell(text, cx));
             return false;
         }
@@ -173,7 +183,7 @@ pub fn ask_for_channels(session: Entity<Session>, window: &mut Window, cx: &mut 
         let commands = form.changes.commands(&session.read(cx).now().show);
         if !commands.is_empty() {
             session.update(cx, |session, cx| {
-                session.edit("Change channel properties".into(), commands, cx);
+                session.edit(tr!("Change channel properties").into(), commands, cx);
             });
         }
         true

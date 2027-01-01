@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Dump, FixtureId, FunctionId, FunctionKind, Show, WidgetId, WidgetKind};
+use qlcrs_language::{count, tr};
 
 use crate::console::widget_title;
 use crate::icons::QlcIcon;
@@ -22,7 +23,7 @@ use crate::shared::dialog::ask_when;
 use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
-use crate::shared::parts::{count, empty, form_line, tool};
+use crate::shared::parts::{empty, form_line, tool};
 use crate::shared::tree::search_field;
 use crate::theme::{colours, sizes};
 
@@ -90,7 +91,7 @@ impl DumpForm {
             fixture.is_some_and(|it| usize::from(*channel) < show.channel_count(it))
         });
         let name = cx.new(|cx| InputState::new(window, cx).default_value(new_name(&show)));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list_targets(cx);
@@ -102,12 +103,12 @@ impl DumpForm {
         // "OK" waits for a tick.
         cx.observe(&channels, |_, _, cx| cx.notify()).detach();
         let universes: BTreeSet<_> = show.fixtures.values().map(|it| it.universe).collect();
-        let all = show.fixtures.values().map(|it| show.channel_count(it)).sum();
-        let all = format!(
-            "Dump all channels ({}, {}, {})",
-            count(universes.len(), "universe"),
-            count(show.fixtures.len(), "fixture"),
-            count(all, "channel"),
+        let all: usize = show.fixtures.values().map(|it| show.channel_count(it)).sum();
+        let all = tr!(
+            "Dump all channels ({universes}, {fixtures}, {channels})",
+            universes = count!(universes.len(), "{count} universe", "{count} universes"),
+            fixtures = count!(show.fixtures.len(), "{count} fixture", "{count} fixtures"),
+            channels = count!(all, "{count} channel", "{count} channels")
         );
         let mut this = Self {
             session,
@@ -159,7 +160,7 @@ impl DumpForm {
     fn choose_scene(&self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select a scene to overwrite".into(),
+            title: tr!("Select a scene to overwrite").into(),
             several: false,
             fits: |kind| matches!(kind, FunctionKind::Scene(_)),
             without: BTreeSet::new(),
@@ -259,8 +260,8 @@ impl DumpForm {
                     widgets,
                 };
                 match dump.commands(&show, &stage) {
-                    Some(commands) => session.edit("Dump DMX values".into(), commands, cx),
-                    None => session.tell("The scene is not there any more.", cx),
+                    Some(commands) => session.edit(tr!("Dump DMX values").into(), commands, cx),
+                    None => session.tell(tr!("The scene is not there any more."), cx),
                 }
             });
         })
@@ -272,10 +273,10 @@ impl DumpForm {
         if targets.is_empty() {
             let searching = !self.search.read(cx).value().trim().is_empty();
             let text = match (searching, self.choice.target) {
-                (true, _) => "No name fits",
-                (false, Target::Chaser) => "No chasers",
-                (false, Target::Button) => "No buttons for functions",
-                (false, Target::Slider) => "No sliders for functions",
+                (true, _) => tr!("No name fits"),
+                (false, Target::Chaser) => tr!("No chasers"),
+                (false, Target::Button) => tr!("No buttons for functions"),
+                (false, Target::Slider) => tr!("No sliders for functions"),
             };
             return empty(text, None, cx).into_any_element();
         }
@@ -317,7 +318,7 @@ impl Render for DumpForm {
         };
         let which = [
             which("dump-all", self.all.clone(), false),
-            which("dump-some", "Dump selected channels".into(), true),
+            which("dump-some", tr!("Dump selected channels").into(), true),
         ];
         let target = self.choice.target;
         let to = |id: &'static str, label: &'static str, value: Target| {
@@ -327,31 +328,36 @@ impl Render for DumpForm {
                 .on_click(cx.listener(move |this, _, _, cx| this.aim_at(value, cx)))
         };
         let to = [
-            to("add-to-chaser", "Chaser", Target::Chaser),
-            to("add-to-button", "Button", Target::Button),
-            to("add-to-slider", "Slider", Target::Slider),
+            to("add-to-chaser", tr!("Chaser"), Target::Chaser),
+            to("add-to-button", tr!("Button"), Target::Button),
+            to("add-to-slider", tr!("Slider"), Target::Slider),
         ];
         let only_lit = Checkbox::new("only-lit")
-            .label("Dump only non-zero values")
+            .label(tr!("Dump only non-zero values"))
             .checked(self.choice.only_lit)
             .on_change(cx.listener(|this, &on, _, cx| {
                 this.choice.only_lit = on;
                 cx.notify();
             }));
         let overwrites = self.scene.is_some();
-        let name = Input::new(&self.name).aria_label("Scene name").disabled(overwrites);
+        let name = Input::new(&self.name).aria_label(tr!("Scene name")).disabled(overwrites);
         let name = h_flex()
             .gap_2()
             .child(div().id("dump-name").test_support().flex_1().child(name))
             .when(overwrites, |line| {
                 line.child(
-                    tool("dump-new", QlcIcon::New, "A new scene instead", true)
+                    tool("dump-new", QlcIcon::New, tr!("A new scene instead"), true)
                         .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
                 )
             })
             .child(
-                tool("dump-over", QlcIcon::Scene, "Select an existing scene to overwrite", true)
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_scene(window, cx))),
+                tool(
+                    "dump-over",
+                    QlcIcon::Scene,
+                    tr!("Select an existing scene to overwrite"),
+                    true,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.choose_scene(window, cx))),
             );
         let list = div()
             .h(rems(LIST))
@@ -363,19 +369,25 @@ impl Render for DumpForm {
         let ticked = self.ticked();
         let targets = v_flex()
             .gap_2()
-            .child(h_flex().flex_wrap().gap_x_4().text_sm().child("Add to:").children(to).when(
-                ticked > 0,
-                |line| {
-                    let ticked = format!("{ticked} selected");
-                    line.child(div().id("dump-ticked").test_support().child(ticked))
-                },
-            ))
+            .child(
+                h_flex().flex_wrap().gap_x_4().text_sm().child(tr!("Add to:")).children(to).when(
+                    ticked > 0,
+                    |line| {
+                        let ticked = tr!("{ticked} selected", ticked);
+                        line.child(div().id("dump-ticked").test_support().child(ticked))
+                    },
+                ),
+            )
             .child(search_field(&self.search))
             .child(list);
         v_flex()
             .gap_3()
-            .child(form_line(if overwrites { "Overwrite" } else { "Scene name" }, name, cx))
-            .child(group("Dump options").children(which).child(only_lit))
+            .child(form_line(
+                if overwrites { tr!("Overwrite") } else { tr!("Scene name") },
+                name,
+                cx,
+            ))
+            .child(group(tr!("Dump options")).children(which).child(only_lit))
             .child(
                 h_flex()
                     .items_start()
@@ -393,7 +405,7 @@ impl Render for DumpForm {
 }
 
 fn new_name(show: &Show) -> String {
-    format!("New Scene From Live {}", show.next_function_id().0)
+    tr!("New Scene From Live {number}", number = show.next_function_id().0)
 }
 
 /// Asks what of the stage goes into which scene.
@@ -403,7 +415,7 @@ pub fn ask_about_dump(session: Entity<Session>, window: &mut Window, cx: &mut Ap
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let name = form.read(cx).name.clone();
-    ask_when("Dump DMX values", form, ("OK", ready), width, window, cx, move |_, cx| {
+    ask_when(tr!("Dump DMX values"), form, (tr!("OK"), ready), width, window, cx, move |_, cx| {
         let is_ready = shown.read(cx).is_ready(cx);
         if is_ready {
             shown.update(cx, |form, cx| form.take(cx));

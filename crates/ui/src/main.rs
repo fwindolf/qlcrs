@@ -7,12 +7,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 use qlcrs_api::own_folder;
+use qlcrs_language::{Language, speak};
+use qlcrs_ui::app::languages::start_speaking;
 use qlcrs_ui::app::{App, main_window};
 use qlcrs_ui::arguments::{self, Ended};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::{init, settings, theme, without_window};
 
 fn main() {
+    speak(Language::of_system());
     let mut options = match arguments::parse(env::args_os().skip(1)) {
         Ok(options) => options,
         Err(Ended::Told(text)) => return println!("{text}"),
@@ -37,6 +40,7 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         init(cx);
         settings::load(own_folder().map(|folder| folder.join("window.json")), cx);
+        start_speaking(options.language, cx);
         theme::apply(cx);
         cx.on_app_quit(settings::finish).detach();
         let window_options = main_window(&options, cx);

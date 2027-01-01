@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, Context, Window};
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, LeftOut, LeftOutReason, Show, add_rig};
+use qlcrs_language::{text, tr, translate};
 
 use super::Fixtures;
 use super::details::address_range;
@@ -17,12 +18,12 @@ use crate::shared::parts::universe_name;
 const EXTENSION: &str = "qxfl";
 
 /// For undo.
-pub const IMPORT: &str = "Import fixtures";
+pub const IMPORT: &str = text!("Import fixtures");
 
 impl Fixtures {
     pub(super) fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget_last(cx);
-        pick_file("Import fixtures", window, cx, |this, path, window, cx| {
+        pick_file(tr!("Import fixtures"), window, cx, |this, path, window, cx| {
             this.import_from(path, window, cx);
         });
     }
@@ -70,9 +71,9 @@ impl Fixtures {
         cx: &mut Context<Self>,
     ) {
         let problem = match self.can_edit(cx) {
-            false => Some("Nothing was imported, because the show is operated now."),
+            false => Some(tr!("Nothing was imported, because the show is operated now.")),
             true if rig.fixtures.is_empty() && rig.groups.is_empty() => {
-                Some("There are no fixtures in this list.")
+                Some(tr!("There are no fixtures in this list."))
             }
             true => None,
         };
@@ -85,9 +86,10 @@ impl Fixtures {
         let mut parts: Vec<_> =
             added.left_out.iter().map(|left_out| sentence(&show, rig, left_out)).collect();
         let smaller = added.smaller_groups.iter();
-        parts.extend(smaller.map(|name| format!("The group {name} has fewer fixtures.")));
+        parts.extend(smaller.map(|name| tr!("The group {name} has fewer fixtures.", name)));
         let lost = added.lost_groups.iter();
-        parts.extend(lost.map(|name| format!("The group {name} was left out with its fixtures.")));
+        parts
+            .extend(lost.map(|name| tr!("The group {name} was left out with its fixtures.", name)));
         parts.extend(skipped.iter().map(|it| format!("{it}.")));
 
         let new = added.commands.iter().filter_map(|command| match command {
@@ -98,7 +100,7 @@ impl Fixtures {
         // It could hide what is new.
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         self.list(cx);
-        self.edit(IMPORT.into(), added.commands, cx);
+        self.edit(translate(IMPORT).into(), added.commands, cx);
         let losses = (!parts.is_empty()).then_some(ListLosses::Imported(parts));
         self.session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
     }
@@ -109,7 +111,7 @@ impl Fixtures {
         let project = self.session.read(cx).now().project.clone();
         let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
         let name = project.as_deref().and_then(Path::file_stem);
-        let name = name.map_or("Fixtures".into(), |name| name.to_string_lossy());
+        let name = name.map_or(tr!("Fixtures").into(), |name| name.to_string_lossy());
         let chosen = cx.prompt_for_new_path(folder, Some(&format!("{name}.{EXTENSION}")));
         let session = self.session.clone();
         let opened = session.read(cx).opened;
@@ -118,7 +120,9 @@ impl Fixtures {
                 Ok(Ok(Some(path))) => path,
                 Ok(Err(error)) => {
                     let text = vec![error.to_string()];
-                    _ = cx.update(|window, cx| tell("The files cannot be shown", text, window, cx));
+                    _ = cx.update(|window, cx| {
+                        tell(tr!("The files cannot be shown"), text, window, cx)
+                    });
                     return;
                 }
                 _ => return,
@@ -126,8 +130,8 @@ impl Fixtures {
             // The dialog has asked about a file with the name that it knows, and only about that.
             let whole = with_extension(path.clone());
             if whole != path && whole.exists() {
-                let question = format!("Replace {}?", whole.display());
-                const ANSWERS: &[&str] = &["Replace", "Cancel"];
+                let question = tr!("Replace {file}?", file = whole.display());
+                const ANSWERS: &[&str] = &[text!("Replace"), text!("Cancel")];
                 let answer =
                     cx.update(|window, cx| choose(question, None, (ANSWERS, 1), window, cx));
                 let Ok(answer) = answer else { return };
@@ -139,7 +143,10 @@ impl Fixtures {
             let answer = session.update(cx, |session, cx| {
                 // The file has the name of the project that was open.
                 if session.opened != opened {
-                    session.tell("Nothing was exported, because another project is open now.", cx);
+                    session.tell(
+                        tr!("Nothing was exported, because another project is open now."),
+                        cx,
+                    );
                     return None;
                 }
                 Some(session.question(request, cx))
@@ -151,7 +158,7 @@ impl Fixtures {
             };
             let parts: Vec<_> = changed
                 .iter()
-                .map(|it| format!("The list only has the name of the {it}."))
+                .map(|it| tr!("The list only has the name of the {it}.", it))
                 .collect();
             let losses = (!parts.is_empty()).then_some(ListLosses::Exported(parts));
             session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
@@ -175,14 +182,14 @@ pub(super) fn sentence(show: &Show, rig: &Show, LeftOut { fixture, reason }: &Le
         format!("{}, {}", universe_name(show, fixture.universe), address_range(rig, fixture));
     let reason = match reason {
         LeftOutReason::Taken(by) => match show.fixtures.get(by) {
-            Some(by) => format!("{} has these addresses", by.name),
-            None => "these addresses are in use".into(),
+            Some(by) => tr!("{name} has these addresses", name = by.name),
+            None => tr!("these addresses are in use").into(),
         },
-        LeftOutReason::End => "the universe ends before its last channel".into(),
-        LeftOutReason::NoType => "its type is missing".into(),
+        LeftOutReason::End => tr!("the universe ends before its last channel").into(),
+        LeftOutReason::NoType => tr!("its type is missing").into(),
         LeftOutReason::Refused(error) => error.clone(),
     };
-    format!("{} ({place}) was left out: {reason}.", fixture.name)
+    tr!("{name} ({place}) was left out: {reason}.", name = fixture.name, place, reason)
 }
 
 #[cfg(test)]

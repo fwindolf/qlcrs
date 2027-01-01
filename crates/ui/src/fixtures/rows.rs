@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 use qlcrs_core::{Fixture, FixtureId, GroupId, Show};
+use qlcrs_language::tr;
 
 use crate::shared::parts::universe_name;
 
@@ -143,7 +144,7 @@ pub fn items(show: &Show, branches: &[Branch], is_open: impl Fn(&str) -> bool) -
     let mut above_groups = true;
     for branch in branches {
         if matches!(branch.row, Row::Group(_)) && std::mem::take(&mut above_groups) {
-            items.push(TreeItem::new(GROUPS, "Fixture groups").disabled(true));
+            items.push(TreeItem::new(GROUPS, tr!("Fixture groups")).disabled(true));
         }
         let item = branch.row.item();
         let is_open = is_open(&item);

@@ -9,13 +9,14 @@ use gpui_kit::component::{SelectionChange, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{ChannelsGroup, ChannelsGroupId, Command, Control, Feedback, Show};
+use qlcrs_language::{count, tr};
 
 use super::channel_group_form::ask_for_channel_group;
 use super::{ClearSelection, DeleteFixtures, LIST};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::channel_mark::channel_mark;
-use crate::shared::parts::{count, empty, number};
+use crate::shared::parts::{empty, number};
 use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
 use crate::theme::{colours, sizes};
@@ -158,7 +159,7 @@ impl ChannelGroups {
             && let Some(command) = moved(&show, id, down)
         {
             let name = self.group(id).map_or("", |group| &group.name);
-            self.edit(format!("Move {name}"), vec![command], cx);
+            self.edit(tr!("Move {name}", name), vec![command], cx);
             self.reveal = true;
         }
     }
@@ -166,11 +167,11 @@ impl ChannelGroups {
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let one = self.one().and_then(|id| self.group(id));
         let what = one.map_or_else(
-            || count(self.selected.len(), "channel group"),
+            || count!(self.selected.len(), "{count} channel group", "{count} channel groups"),
             |group| group.name.clone(),
         );
         let commands = self.selected.iter().map(|&id| Command::RemoveChannelsGroup(id)).collect();
-        self.edit(format!("Delete {what}"), commands, cx);
+        self.edit(tr!("Delete {what}", what), commands, cx);
     }
 
     /// Adds a group, which is selected then, or changes the selected one.
@@ -190,8 +191,9 @@ impl ChannelGroups {
         let page = v_flex().id("group-channels").test_support().size_full().p_5().gap_1();
         let heading = |text: String| div().text_lg().font_semibold().child(text);
         let Some(group) = self.one().and_then(|id| self.group(id)) else {
-            let many =
-                (self.selected.len() > 1).then(|| count(self.selected.len(), "channel group"));
+            let many = (self.selected.len() > 1).then(|| {
+                count!(self.selected.len(), "{count} channel group", "{count} channel groups")
+            });
             return page.children(many.map(heading)).into_any_element();
         };
         let look = colours(cx);
@@ -199,9 +201,12 @@ impl ChannelGroups {
             let feedback = Feedback::default();
             let control = Control { universe: input.universe, channel: input.channel, feedback };
             let (universe, channel) = names_of(&self.show, Some(control));
-            format!("External input: {universe}, {channel}")
+            tr!("External input: {universe}, {channel}", universe, channel)
         });
-        let facts = [Some(count(group.channels.len(), "channel")), input].into_iter().flatten();
+        let facts =
+            [Some(count!(group.channels.len(), "{count} channel", "{count} channels")), input]
+                .into_iter()
+                .flatten();
         let facts = facts.map(|fact| div().text_sm().text_color(look.ink_muted).child(fact));
         let (show, channels) = (self.show.clone(), group.channels.clone());
         let row = move |at: usize, cx: &App| {
@@ -283,11 +288,11 @@ impl ChannelGroups {
             .border_color(look.line)
             .text_sm()
             .text_color(look.ink_muted)
-            .child(div().flex_1().child("Name"))
-            .child("Channels");
+            .child(div().flex_1().child(tr!("Name")))
+            .child(tr!("Channels"));
         let (deletes, clears) = (this.clone(), this.clone());
         let list = match page.show.channels_groups.is_empty() {
-            true => empty("No channel groups", None, cx).into_any_element(),
+            true => empty(tr!("No channel groups"), None, cx).into_any_element(),
             false => div()
                 .key_context(LIST)
                 // Shift and Tab would come back to the tree otherwise.

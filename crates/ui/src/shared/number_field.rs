@@ -9,6 +9,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use crate::shared::parts::FORM_LABEL;
 use crate::theme::colours;
@@ -179,7 +180,7 @@ impl NumberField {
             return;
         }
         self.is_mixed = is_mixed;
-        let hint = if is_mixed { "Mixed" } else { "" };
+        let hint = if is_mixed { tr!("Mixed") } else { "" };
         self.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
         self.show_again(window, cx);
         cx.notify();
@@ -270,7 +271,9 @@ fn read(text: &str, is_decimal: bool) -> Option<u32> {
 impl Render for NumberField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted);
-        let label = label.when_some(self.label_width, |label, width| label.w(width));
+        // Some names are longer in another language.
+        let label = label
+            .when_some(self.label_width, |label, width| label.min_w(width).whitespace_nowrap());
         let label = (!self.hides_label).then(|| label.child(self.label));
         h_flex().flex_shrink_0().gap_2().children(label).child(
             div().id(self.id).test_support().w(rems(8.0)).child(

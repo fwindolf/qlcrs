@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::FunctionId;
+use qlcrs_language::{tr, translate};
 
 use super::{App, Page};
 use crate::launch::Launch;
@@ -67,7 +68,7 @@ impl App {
     }
 
     /// Before an area goes away, with its window or to another one.
-    fn let_go(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         self.finish_typing(cx);
         self.console.update(cx, |console, cx| console.let_go(cx));
         self.desk.update(cx, |desk, cx| desk.let_go(cx));
@@ -88,7 +89,14 @@ impl App {
     }
 
     /// The main window goes on with the area beside it, and always keeps one.
-    pub(super) fn detach(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    /// Without bounds, its window goes to the middle of the screen.
+    pub(super) fn detach(
+        &mut self,
+        page: Page,
+        bounds: Option<WindowBounds>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = Page::ALL.iter().position(|other| *other == page).unwrap_or_default();
         let (before, after) = Page::ALL.split_at(at);
         let mut others = after.iter().skip(1).chain(before.iter().rev());
@@ -104,10 +112,10 @@ impl App {
         // Two engines could start at once after one has ended.
         let launch = Launch { only_joins: true, ..self.session.read(cx).launch.clone() };
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, SIZE, cx)),
+            window_bounds: bounds.or_else(|| Some(WindowBounds::centered(None, SIZE, cx))),
             window_min_size: Some(SMALLEST),
             titlebar: Some(TitlebarOptions {
-                title: Some(page.look().0.into()),
+                title: Some(translate(page.look().0).into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -149,7 +157,7 @@ impl App {
                 Err(error) => {
                     this.attach(page, cx);
                     this.session.update(cx, |session, cx| {
-                        session.tell(format!("The window could not be opened: {error}"), cx);
+                        session.tell(tr!("The window could not be opened: {error}", error), cx);
                     });
                 }
             });
@@ -202,11 +210,16 @@ impl App {
         }
     }
 
-    fn selected(&self, cx: &gpui_kit::App) -> Selected {
+    pub(super) fn selected(&self, cx: &gpui_kit::App) -> Selected {
         (self.functions.read(cx).selected(), self.shows.read(cx).chosen())
     }
 
-    fn bring(&self, (functions, show): Selected, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn bring(
+        &self,
+        (functions, show): Selected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.functions.update(cx, |page, cx| page.bring(functions, window, cx));
         self.shows.update(cx, |page, cx| page.bring(show, window, cx));
     }
@@ -214,6 +227,15 @@ impl App {
     fn attach(&mut self, page: Page, cx: &mut Context<Self>) {
         self.detached.retain(|(other, _)| *other != page);
         cx.notify();
+    }
+
+    /// The areas that have their own window, and where these are.
+    pub(super) fn places(&self, cx: &mut Context<Self>) -> Vec<(Page, Option<WindowBounds>)> {
+        let bounds = |place: &Place, cx: &mut Context<Self>| {
+            place.window.update(cx, |_, window, _| window.window_bounds()).ok()
+        };
+        let places = self.detached.iter();
+        places.map(|(page, place)| (*page, place.as_ref().and_then(|it| bounds(it, cx)))).collect()
     }
 
     /// Without the main window, they would keep the program running.

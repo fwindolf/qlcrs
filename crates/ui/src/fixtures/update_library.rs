@@ -11,12 +11,13 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, OnlineState, OnlineType, Request};
 use qlcrs_core::{Command, DefKey, FixtureDef, Show};
+use qlcrs_language::{count, tr};
 
 use super::online::{FocusedRows, fits, problem_line, title_of, type_list};
 use crate::session::Session;
 use crate::shared::dialog::{ask_when, tell};
 use crate::shared::form::group;
-use crate::shared::parts::{count, empty};
+use crate::shared::parts::empty;
 use crate::shared::tree::search_field;
 use crate::theme::colours;
 
@@ -49,8 +50,13 @@ pub fn what_moves(show: &Show, old: &FixtureDef, new: &FixtureDef) -> Option<Sha
         };
         let (before, now) = (channels(old), channels(new));
         if before.len() != now.len() {
-            let now = count(now.len(), "channel");
-            changes.push(format!("Mode {mode} now has {now} instead of {}.", before.len()));
+            let now = count!(now.len(), "{count} channel", "{count} channels");
+            changes.push(tr!(
+                "Mode {mode} now has {now} instead of {count}.",
+                mode,
+                now,
+                count = before.len()
+            ));
         }
         // The first one tells enough. The others follow from it most of the time.
         let moved = before.iter().enumerate().find_map(|(from, name)| {
@@ -59,17 +65,29 @@ pub fn what_moves(show: &Show, old: &FixtureDef, new: &FixtureDef) -> Option<Sha
         });
         if let Some((name, from, to)) = moved {
             moves = true;
-            changes.push(format!("In mode {mode}, {name} moves from channel {from} to {to}."));
+            changes.push(tr!(
+                "In mode {mode}, {name} moves from channel {from} to {to}.",
+                mode,
+                name,
+                from,
+                to
+            ));
             continue;
         }
         // Mostly a better name for the same thing. The user sees if it is not.
         let mut pairs = before.iter().zip(&now).zip(1..);
         if let Some(((old, new), at)) = pairs.find(|((old, new), _)| old != new) {
-            changes.push(format!("In mode {mode}, channel {at} is {new} instead of {old}."));
+            changes.push(tr!(
+                "In mode {mode}, channel {at} is {new} instead of {old}.",
+                mode,
+                at,
+                new,
+                old
+            ));
         }
     }
     if moves {
-        changes.push("Scenes may set the wrong channels then.".into());
+        changes.push(tr!("Scenes may set the wrong channels then.").into());
     }
     (!changes.is_empty()).then(|| changes.join(" ").into())
 }
@@ -116,7 +134,7 @@ async fn definition(
     let answer = session.update(cx, |session, cx| session.question_from_window(request, cx));
     match answer.await? {
         Answer::LibraryItem(LibraryItem::Definition(def)) => Ok(def),
-        _ => Err("The engine gave another answer.".into()),
+        _ => Err(tr!("The engine gave another answer.").into()),
     }
 }
 
@@ -127,7 +145,7 @@ impl UpdateForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search")));
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -273,8 +291,8 @@ impl UpdateForm {
                 this.change_show(cx);
                 window.close_dialog(cx);
                 if !failures.is_empty() {
-                    let many = count(failures.len(), "fixture");
-                    tell(format!("{many} could not be updated"), failures, window, cx);
+                    let many = count!(failures.len(), "{count} fixture", "{count} fixtures");
+                    tell(tr!("{many} could not be updated", many), failures, window, cx);
                 }
             });
         });
@@ -287,8 +305,12 @@ impl UpdateForm {
         let commands: Vec<_> = takes.map(|it| Command::PutDefinition(it.new.clone())).collect();
         self.session.update(cx, |session, cx| {
             if !commands.is_empty() && session.opened == self.opened {
-                let many = count(commands.len(), "fixture definition");
-                session.edit(format!("Update {many}"), commands, cx);
+                let many = count!(
+                    commands.len(),
+                    "{count} fixture definition",
+                    "{count} fixture definitions"
+                );
+                session.edit(tr!("Update {many}", many), commands, cx);
             }
         });
     }
@@ -297,23 +319,22 @@ impl UpdateForm {
         let look = colours(cx);
         let title = SharedString::from(it.new.title());
         let about = match &it.refusal {
-            Some(refusal) => Some(format!("It keeps the one it has. {refusal}").into()),
-            None => it.moves.clone().or_else(|| Some("No channel moves.".into())),
+            Some(refusal) => Some(tr!("It keeps the one it has. {refusal}", refusal).into()),
+            None => it.moves.clone().or_else(|| Some(tr!("No channel moves.").into())),
         };
         let about = about.map(|about: SharedString| {
             let line = div().id(("moves", at)).test_support().role(Role::Label);
             line.aria_label(about.clone()).text_sm().text_color(look.ink_muted).child(about)
         });
         let many = div().text_sm().text_color(look.ink_muted);
-        let name = h_flex()
-            .gap_2()
-            .child(div().min_w_0().truncate().child(title))
-            .child(many.flex_shrink_0().child(count(it.fixtures, "fixture")));
+        let name = h_flex().gap_2().child(div().min_w_0().truncate().child(title)).child(
+            many.flex_shrink_0().child(count!(it.fixtures, "{count} fixture", "{count} fixtures")),
+        );
         let choice = it.refusal.is_none().then(|| {
             RadioGroup::horizontal(("version", at))
                 .children([
-                    Radio::new("keep-version").label("Keep for this show"),
-                    Radio::new("new-version").label("Use the new one"),
+                    Radio::new("keep-version").label(tr!("Keep for this show")),
+                    Radio::new("new-version").label(tr!("Use the new one")),
                 ])
                 .selected_index(Some(usize::from(it.takes)))
                 .on_change(cx.listener(move |this, chosen: &usize, _, cx| {
@@ -336,11 +357,12 @@ impl Render for UpdateForm {
         let content = v_flex().track_focus(&self.focus);
         let problem = self.problem.as_ref().map(|it| problem_line("update-problem", it, cx));
         if !self.is_listed {
-            let text = if problem.is_some() { "No list" } else { "Searching …" };
+            let text = if problem.is_some() { tr!("No list") } else { tr!("Searching …") };
             return content.h(height).child(empty(text, None, cx)).children(problem);
         }
         if self.types.is_empty() && self.used.is_empty() {
-            let text = if problem.is_some() { "No list" } else { "The library is up to date" };
+            let text =
+                if problem.is_some() { tr!("No list") } else { tr!("The library is up to date") };
             return content.h(height).child(empty(text, None, cx)).children(problem);
         }
         // What is left for the other list, which is only there to look at.
@@ -360,10 +382,11 @@ impl Render for UpdateForm {
             let list = v_flex().id("used").max_h(used_height).overflow_y_scroll().gap_3();
             // The focus ring needs the room.
             let list = list.track_scroll(&self.scroll).p_1();
-            group(format!("Used in this show ({})", self.used.len())).child(list.children(rows))
+            group(tr!("Used in this show ({count})", count = self.used.len()))
+                .child(list.children(rows))
         });
         let tabs = STATES.map(|state| {
-            let name = if state == OnlineState::New { "New" } else { "Changed" };
+            let name = if state == OnlineState::New { tr!("New") } else { tr!("Changed") };
             SharedString::from(format!("{name} ({})", self.of(state).count()))
         });
         let shown = STATES.iter().position(|state| *state == self.shown).unwrap_or(0);
@@ -378,16 +401,16 @@ impl Render for UpdateForm {
         let all = self.of(self.shown).filter(|it| fits(&title_of(it), &search));
         let all: Vec<_> = all.cloned().collect();
         let list = match all.is_empty() {
-            true => empty("No fixture fits", None, cx).into_any_element(),
+            true => empty(tr!("No fixture fits"), None, cx).into_any_element(),
             false => type_list("online-types", all, |_, _| None).size_full().into_any_element(),
         };
         let progress = self.loading.map(|(done, all)| {
-            let text = format!("{done} of {all} loaded");
+            let text = tr!("{done} of {all} loaded", done, all);
             div().id("loaded").test_support().text_sm().child(text)
         });
         // The search and the tabs only change what is in sight.
         let many = (progress.is_none() && problem.is_none() && !self.types.is_empty()).then(|| {
-            let text = format!("Update loads all {}", self.types.len());
+            let text = tr!("Update loads all {count}", count = self.types.len());
             div().text_sm().text_color(colours(cx).ink_muted).child(text)
         });
         content
@@ -417,11 +440,19 @@ pub fn update_library(
     let focus = form.read(cx).focus.clone();
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
-    ask_when("Update library", form, ("Update", ready), width, window, cx, move |window, cx| {
-        loads.update(cx, |form, cx| form.load(window, cx));
-        // It closes when everything is loaded.
-        false
-    });
+    ask_when(
+        tr!("Update library"),
+        form,
+        (tr!("Update"), ready),
+        width,
+        window,
+        cx,
+        move |window, cx| {
+            loads.update(cx, |form, cx| form.load(window, cx));
+            // It closes when everything is loaded.
+            false
+        },
+    );
     focus.focus(window, cx);
 }
 

@@ -38,6 +38,7 @@ use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Show};
+use qlcrs_language::{count, tr};
 
 pub use self::channel_choice::pick_channels;
 use self::channel_groups::ChannelGroups;
@@ -54,7 +55,7 @@ use self::rows::{Branch, Row, branches, in_order, members};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::look::Look;
-use crate::shared::parts::{count, divider, empty, number, tool, toolbar, universe_name};
+use crate::shared::parts::{divider, empty, number, tool, toolbar, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
@@ -124,7 +125,7 @@ enum Beside {
 
 impl Fixtures {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search fixtures"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search fixtures")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(cx);
@@ -294,7 +295,7 @@ impl Fixtures {
             Some(Row::Fixture(id) | Row::Member(_, id)) => Beside::Fixture(id),
             None if self.selected.is_empty() => {
                 let all = show.fixtures.keys().copied();
-                Beside::Totals("All fixtures".into(), Totals::of(show, all))
+                Beside::Totals(tr!("All fixtures").into(), Totals::of(show, all))
             }
             // The same one in its universe and in a group.
             None if fixtures.len() == 1
@@ -302,7 +303,7 @@ impl Fixtures {
             {
                 Beside::Fixture(fixtures.into_iter().next().expect("there is one"))
             }
-            None => Beside::Totals("Selected fixtures".into(), Totals::of(show, fixtures)),
+            None => Beside::Totals(tr!("Selected fixtures").into(), Totals::of(show, fixtures)),
         };
         cx.notify();
     }
@@ -368,13 +369,19 @@ impl Fixtures {
             _ => None,
         };
         let label = match (one, fixtures.len(), groups.len()) {
-            (Some(name), ..) => format!("Delete {name}"),
-            (None, fixtures, 0) => format!("Delete {}", count(fixtures, "fixture")),
-            (None, 0, groups) => format!("Delete {}", count(groups, "fixture group")),
-            (None, fixtures, groups) => format!(
-                "Delete {} and {}",
-                count(fixtures, "fixture"),
-                count(groups, "fixture group")
+            (Some(name), ..) => tr!("Delete {name}", name),
+            (None, fixtures, 0) => tr!(
+                "Delete {fixtures}",
+                fixtures = count!(fixtures, "{count} fixture", "{count} fixtures")
+            ),
+            (None, 0, groups) => tr!(
+                "Delete {fixture_groups}",
+                fixture_groups = count!(groups, "{count} fixture group", "{count} fixture groups")
+            ),
+            (None, fixtures, groups) => tr!(
+                "Delete {fixtures} and {fixture_groups}",
+                fixtures = count!(fixtures, "{count} fixture", "{count} fixtures"),
+                fixture_groups = count!(groups, "{count} fixture group", "{count} fixture groups")
             ),
         };
         self.edit(label, edits::delete(&self.show, &fixtures, &groups), cx);
@@ -385,7 +392,11 @@ impl Fixtures {
         if let Some(command) = edits::add_to_group(&self.show, group, &fixtures) {
             let name = &self.show.groups[&group].name;
             self.edit(
-                format!("Add {} to {name}", count(fixtures.len(), "fixture")),
+                tr!(
+                    "Add {fixtures} to {name}",
+                    fixtures = count!(fixtures.len(), "{count} fixture", "{count} fixtures"),
+                    name
+                ),
                 vec![command],
                 cx,
             );
@@ -395,7 +406,7 @@ impl Fixtures {
     fn add_to_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fixtures = in_order(&self.show, self.fixtures());
         let side = edits::square(&self.show, &fixtures);
-        let name = format!("New Group {}", self.show.next_group_id().0);
+        let name = tr!("New Group {next_group_id}", next_group_id = self.show.next_group_id().0);
         let (this, opened) = (cx.weak_entity(), self.opened);
         ask_for_group(name, side, window, cx, move |name, size, cx| {
             // The window may be closed by now.
@@ -404,7 +415,7 @@ impl Fixtures {
                 if this.opened != opened || !this.can_edit(cx) {
                     return;
                 }
-                let label = format!("Add {name}");
+                let label = tr!("Add {name}", name);
                 let (id, command) = edits::new_group(&this.show, name, size, &fixtures);
                 this.awaited = BTreeSet::from([Row::Group(id)]);
                 this.edit(label, vec![command], cx);
@@ -461,10 +472,11 @@ impl Fixtures {
 
     fn remove_from_groups(&mut self, cx: &mut Context<Self>) {
         let members = self.grouped();
-        let label = match members.len() {
-            1 => "Remove 1 fixture from its group".to_owned(),
-            many => format!("Remove {many} fixtures from groups"),
-        };
+        let label = count!(
+            members.len(),
+            "Remove 1 fixture from its group",
+            "Remove {count} fixtures from groups"
+        );
         self.edit(label, edits::remove_from_groups(&self.show, &members), cx);
     }
 
@@ -501,8 +513,8 @@ impl Fixtures {
             (here && self.one_fixture().is_some()) || (there && groups.one().is_some());
         let [can_rise, can_sink] = [false, true].map(|down| there && groups.can_move(down));
         let this = cx.entity();
-        let name = |name: &'static str| if can_edit { name } else { "Not in operate mode" };
-        let add = if self.in_channels { "Add channel group" } else { "Add fixture" };
+        let name = |name: &'static str| if can_edit { name } else { tr!("Not in operate mode") };
+        let add = if self.in_channels { tr!("Add channel group") } else { tr!("Add fixture") };
         let shift = |id, icon, text, enabled, down, cx: &mut Context<Self>| {
             tool(id, icon, name(text), enabled).on_click(cx.listener(move |this, _, _, cx| {
                 this.channel_groups.update(cx, |groups, cx| groups.shift(down, cx));
@@ -514,56 +526,62 @@ impl Fixtures {
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool("add-panel", QlcIcon::Panel, name("Add RGB panel"), here)
+                tool("add-panel", QlcIcon::Panel, name(tr!("Add RGB panel")), here)
                     .on_click(cx.listener(|this, _, window, cx| this.add_panel(window, cx))),
             )
             .child(
-                tool("delete", QlcIcon::Remove, name("Delete"), can_delete)
+                tool("delete", QlcIcon::Remove, name(tr!("Delete")), can_delete)
                     .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
             )
             .child(
-                tool("properties", QlcIcon::Maintenance, name("Properties"), can_change)
+                tool("properties", QlcIcon::Maintenance, name(tr!("Properties")), can_change)
                     .on_click(cx.listener(|this, _, window, cx| this.change(window, cx))),
             )
             .child(
-                tool("channels", QlcIcon::Fade, name("Channel properties"), here && any).on_click(
-                    cx.listener(|this, _, window, cx| {
+                tool("channels", QlcIcon::Fade, name(tr!("Channel properties")), here && any)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         ask_for_channels(this.session.clone(), window, cx);
-                    }),
-                ),
+                    })),
             )
             .child(divider(cx))
             .child(
-                tool("group", QlcIcon::Group, name("Add fixture to group"), here && fixtures)
+                tool("group", QlcIcon::Group, name(tr!("Add fixture to group")), here && fixtures)
                     .dropdown_menu(move |menu, _, cx| group_menu(&this, menu, cx)),
             )
             .child(
                 tool(
                     "ungroup",
                     QlcIcon::Ungroup,
-                    name("Remove fixture from group"),
+                    name(tr!("Remove fixture from group")),
                     here && grouped,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.remove_from_groups(cx))),
             )
             .child(divider(cx))
-            .child(shift("up", QlcIcon::Up, "Move channel group up", can_rise, false, cx))
-            .child(shift("down", QlcIcon::Down, "Move channel group down", can_sink, true, cx))
+            .child(shift("up", QlcIcon::Up, tr!("Move channel group up"), can_rise, false, cx))
+            .child(shift("down", QlcIcon::Down, tr!("Move channel group down"), can_sink, true, cx))
             .child(divider(cx))
             .child(
-                tool("import-fixtures", QlcIcon::Import, name("Import fixtures…"), here)
+                tool("import-fixtures", QlcIcon::Import, name(tr!("Import fixtures…")), here)
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
             )
             .child(
-                tool("export-fixtures", QlcIcon::Export, name("Export fixtures…"), here && any)
-                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                tool(
+                    "export-fixtures",
+                    QlcIcon::Export,
+                    name(tr!("Export fixtures…")),
+                    here && any,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
             )
-            .child(tool("remap", QlcIcon::Remap, name("Remap fixtures…"), here && any).on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.finish_typing(cx);
-                    ask_to_remap(this.session.clone(), window, cx);
-                }),
-            ))
+            .child(
+                tool("remap", QlcIcon::Remap, name(tr!("Remap fixtures…")), here && any).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.finish_typing(cx);
+                        ask_to_remap(this.session.clone(), window, cx);
+                    }),
+                ),
+            )
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -658,16 +676,22 @@ impl Fixtures {
         let hidden = self.selected.len() - targets.len();
         let selected = match (fixtures, groups) {
             (0, 0) => None,
-            (_, 0) => Some(format!("{} selected", count(fixtures, "fixture"))),
-            (0, _) => Some(format!("{} selected", count(groups, "group"))),
-            _ => Some(format!(
-                "{} and {} selected",
-                count(fixtures, "fixture"),
-                count(groups, "group")
+            (_, 0) => Some(tr!(
+                "{fixtures} selected",
+                fixtures = count!(fixtures, "{count} fixture", "{count} fixtures")
+            )),
+            (0, _) => Some(tr!(
+                "{groups} selected",
+                groups = count!(groups, "{count} group", "{count} groups")
+            )),
+            _ => Some(tr!(
+                "{fixtures} and {groups} selected",
+                fixtures = count!(fixtures, "{count} fixture", "{count} fixtures"),
+                groups = count!(groups, "{count} group", "{count} groups")
             )),
         }
         .filter(|_| fixtures + groups > 1);
-        let hidden = (hidden > 0).then(|| format!("{hidden} selected but hidden"));
+        let hidden = (hidden > 0).then(|| tr!("{hidden} selected but hidden", hidden));
         let facts = selected
             .into_iter()
             .chain(hidden)
@@ -680,8 +704,8 @@ impl Fixtures {
             .border_color(colours.line)
             .text_sm()
             .text_color(colours.ink_muted)
-            .child(div().flex_1().child("Name"))
-            .child(columns("Universe".into(), "Address".into()));
+            .child(div().flex_1().child(tr!("Name")))
+            .child(columns(tr!("Universe").into(), tr!("Address").into()));
         v_flex()
             .size_full()
             .bg(colours.surface)
@@ -706,9 +730,9 @@ impl Fixtures {
             .child(titles)
             .child(match self.branches.is_empty() {
                 true if self.show.fixtures.is_empty() => {
-                    empty("No fixtures", None, cx).into_any_element()
+                    empty(tr!("No fixtures"), None, cx).into_any_element()
                 }
-                true => empty("No fixture fits", None, cx).into_any_element(),
+                true => empty(tr!("No fixture fits"), None, cx).into_any_element(),
                 // Without the search field, where these keys are for the text.
                 false => div()
                     .key_context(LIST)
@@ -756,7 +780,7 @@ impl Fixtures {
 fn columns(universe: String, address: String) -> impl IntoElement {
     h_flex()
         .flex_shrink_0()
-        .child(number(universe).w_16().text_right())
+        .child(number(universe).w_20().text_right().truncate())
         .child(number(address).w_24().text_right())
 }
 
@@ -771,7 +795,7 @@ fn group_menu(this: &Entity<Fixtures>, menu: PopupMenu, cx: &App) -> PopupMenu {
         }))
     });
     let this = this.clone();
-    menu.item(PopupMenuItem::new("New group…").on_click(move |_, window, cx| {
+    menu.item(PopupMenuItem::new(tr!("New group…")).on_click(move |_, window, cx| {
         this.update(cx, |this, cx| this.add_to_new_group(window, cx));
     }))
     .scrollable(true)
@@ -796,22 +820,24 @@ fn context_menu(
             this.update(cx, |this, cx| act(this, window, cx));
         })
     };
-    let rename = item("Rename", can_edit, |this, window, cx| this.rename(window, cx));
-    let remove = item("Remove from group", can_edit && grouped, |this, _, cx| {
+    let rename = item(tr!("Rename"), can_edit, |this, window, cx| this.rename(window, cx));
+    let remove = item(tr!("Remove from group"), can_edit && grouped, |this, _, cx| {
         this.remove_from_groups(cx);
     });
-    let delete = item("Delete", can_edit && (fixtures || groups), |this, _, cx| {
+    let delete = item(tr!("Delete"), can_edit && (fixtures || groups), |this, _, cx| {
         this.delete_selected(cx);
     });
     let is_one = page.one_fixture().is_some();
     let properties =
-        item("Properties", can_edit, |this, window, cx| this.change_fixture(window, cx));
+        item(tr!("Properties"), can_edit, |this, window, cx| this.change_fixture(window, cx));
     let menu = if one_group { menu.item(rename) } else { menu };
     let menu = if is_one { menu.item(properties) } else { menu };
     let menu = if can_edit && fixtures {
         let this = this.clone();
-        menu.submenu("Add to group", window, cx, move |menu, _, cx| group_menu(&this, menu, cx))
-            .item(remove)
+        menu.submenu(tr!("Add to group"), window, cx, move |menu, _, cx| {
+            group_menu(&this, menu, cx)
+        })
+        .item(remove)
     } else {
         menu
     };
@@ -835,7 +861,7 @@ impl Render for Fixtures {
         let tabs = TabBar::new("fixture-lists")
             .segmented()
             .selected_index(usize::from(self.in_channels))
-            .children(["Fixture groups", "Channel groups"])
+            .children([tr!("Fixture groups"), tr!("Channel groups")])
             .on_click(cx.listener(|this, &tab: &usize, window, cx| {
                 this.finish_typing(cx);
                 this.in_channels = tab == 1;

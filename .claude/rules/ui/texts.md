@@ -1,0 +1,20 @@
+---
+paths:
+  - "crates/ui/**/*.rs"
+  - "crates/language/**"
+---
+# Texts
+
+- Every text that the user reads is written in English where it is shown, inside the macros of `crates/language`, and
+  its German goes into `crates/language/texts/de.toml` in the same change. The other languages fall back to English.
+- A translator gets whole sentences with names in braces. Never join words into a sentence or append an "s", because
+  other languages have another order and other endings. What is counted has one text for one and one for many.
+- A constant or a table only marks its text, and it is translated where it is shown. So the language can change while
+  the window is open.
+- What is saved, compared or used as an id stays English, also the name of a folder. Translate it on the way to the
+  screen. Names that the user or a fixture file gave are never translated. The name of an edit is sent to the engine
+  in the language of the window, so compare it in all languages.
+- Use the word of QLC+ 4 in that language if it has the same text, except where its translator took it for something
+  else. German says "du".
+- A word that needs two translations gets its meaning written in front of it.
+- A test that looks for a text runs in English. Elements are found by their id in every language.

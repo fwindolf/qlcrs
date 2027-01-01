@@ -9,6 +9,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Cell, Command, Direction, FixtureGroup, FixtureId, GroupHead, GroupId, Show};
+use qlcrs_language::{count, text, tr, translate};
 
 use super::details::Totals;
 use super::rows::members;
@@ -56,12 +57,22 @@ const FILLS: [(&str, QlcIcon, &str, Direction); 4] = [
     (
         "fill-right",
         QlcIcon::Right,
-        "Add heads to the right, from the selected cell",
+        text!("Add heads to the right, from the selected cell"),
         Direction::Right,
     ),
-    ("fill-left", QlcIcon::Left, "Add heads to the left, from the selected cell", Direction::Left),
-    ("fill-down", QlcIcon::Down, "Add heads downwards, from the selected cell", Direction::Down),
-    ("fill-up", QlcIcon::Up, "Add heads upwards, from the selected cell", Direction::Up),
+    (
+        "fill-left",
+        QlcIcon::Left,
+        text!("Add heads to the left, from the selected cell"),
+        Direction::Left,
+    ),
+    (
+        "fill-down",
+        QlcIcon::Down,
+        text!("Add heads downwards, from the selected cell"),
+        Direction::Down,
+    ),
+    ("fill-up", QlcIcon::Up, text!("Add heads upwards, from the selected cell"), Direction::Up),
 ];
 
 pub struct GroupEditor {
@@ -126,16 +137,17 @@ impl GroupEditor {
         let show = session.read(cx).now().show.clone();
         let size = show.groups.get(&id).map_or((1, 1), |group| (group.width, group.height));
         let name = cx.new(|cx| {
-            NameField::new(session.clone(), Named::Group(id), "Fixture group name", window, cx)
+            NameField::new(session.clone(), Named::Group(id), tr!("Fixture group name"), window, cx)
         });
-        let columns = cx.new(|cx| NumberField::new("columns", "Width", size.0, SIDES, window, cx));
-        let rows = cx.new(|cx| NumberField::new("rows", "Height", size.1, SIDES, window, cx));
+        let columns =
+            cx.new(|cx| NumberField::new("columns", tr!("Width"), size.0, SIDES, window, cx));
+        let rows = cx.new(|cx| NumberField::new("rows", tr!("Height"), size.1, SIDES, window, cx));
         cx.subscribe(&columns, |this, _, Chosen(width), cx| {
-            this.edit("Resize", cx, |group| group.width = *width);
+            this.edit(text!("Resize {name}"), cx, |group| group.width = *width);
         })
         .detach();
         cx.subscribe(&rows, |this, _, Chosen(height), cx| {
-            this.edit("Resize", cx, |group| group.height = *height);
+            this.edit(text!("Resize {name}"), cx, |group| group.height = *height);
         })
         .detach();
         let mut this = Self {
@@ -197,7 +209,13 @@ impl GroupEditor {
         !self.session.read(cx).now().live.operating
     }
 
-    fn edit(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut FixtureGroup)) {
+    /// `label` has the name of the group in it.
+    fn edit(
+        &mut self,
+        label: &'static str,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut FixtureGroup),
+    ) {
         let ahead = self.session.read(cx).ahead();
         let Some(before) = ahead.groups.get(&self.group).filter(|_| self.can_edit(cx)) else {
             return;
@@ -205,7 +223,7 @@ impl GroupEditor {
         let mut after = before.clone();
         change(&mut after);
         if after != *before {
-            let label = format!("{what} {}", before.name);
+            let label = qlcrs_language::fill(label, &[("name", &before.name)]);
             let command = Command::PutGroup(self.group, after);
             self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
         }
@@ -236,7 +254,7 @@ impl GroupEditor {
     }
 
     fn exchange(&mut self, from: Cell, to: Cell, window: &Window, cx: &mut Context<Self>) {
-        self.edit("Arrange heads in", cx, |group| group.swap(from, to));
+        self.edit(text!("Arrange heads in {name}"), cx, |group| group.swap(from, to));
         self.select(to, window, cx);
     }
 
@@ -249,7 +267,7 @@ impl GroupEditor {
 
     fn clear(&mut self, cx: &mut Context<Self>) {
         let cell = self.selected;
-        self.edit("Remove a head from", cx, |group| group.clear(cell));
+        self.edit(text!("Remove a head from {name}"), cx, |group| group.clear(cell));
     }
 
     fn ask_for_heads(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -259,10 +277,10 @@ impl GroupEditor {
         let without = group.heads.iter().map(|head| (head.fixture, head.head)).collect();
         let this = cx.weak_entity();
         let title = match direction {
-            Direction::Right => "Add heads to the right",
-            Direction::Left => "Add heads to the left",
-            Direction::Down => "Add heads downwards",
-            Direction::Up => "Add heads upwards",
+            Direction::Right => tr!("Add heads to the right"),
+            Direction::Left => tr!("Add heads to the left"),
+            Direction::Down => tr!("Add heads downwards"),
+            Direction::Up => tr!("Add heads upwards"),
         };
         pick_heads(title, self.show.clone(), without, window, cx, move |heads, cx| {
             // The group may be gone by now.
@@ -275,7 +293,7 @@ impl GroupEditor {
         let mut left = 0;
         let mut next = from;
         let mut replaced = 0;
-        self.edit("Add heads to", cx, |group| {
+        self.edit(text!("Add heads to {name}"), cx, |group| {
             let before = group.heads.len();
             left = group.fill(from, direction, heads.iter().copied());
             replaced = before + heads.len() - left - group.heads.len();
@@ -287,13 +305,19 @@ impl GroupEditor {
         self.selected = next;
         let replaced = match replaced {
             0 => None,
-            1 => Some("1 head was replaced and is not in the group any more.".to_owned()),
-            _ => Some(format!("{replaced} heads were replaced and are not in the group any more.")),
+            _ => Some(count!(
+                replaced,
+                "1 head was replaced and is not in the group any more.",
+                "{count} heads were replaced and are not in the group any more."
+            )),
         };
         let left = match left {
             0 => None,
-            1 => Some("1 head did not fit into the grid.".to_owned()),
-            _ => Some(format!("{left} heads did not fit into the grid.")),
+            _ => Some(count!(
+                left,
+                "1 head did not fit into the grid.",
+                "{count} heads did not fit into the grid."
+            )),
         };
         let told: Vec<_> = replaced.into_iter().chain(left).collect();
         if !told.is_empty() {
@@ -313,7 +337,7 @@ impl GroupEditor {
         let fixture = head.and_then(|head| Some((head, self.show.fixtures.get(&head.fixture)?)));
         let selected = self.selected == cell;
         let gap = size.height * (GAP / CELL_HEIGHT);
-        let place = format!("column {}, row {}", cell.x + 1, cell.y + 1);
+        let place = tr!("column {column}, row {row}", column = cell.x + 1, row = cell.y + 1);
         let look = div()
             .id(SharedString::from(format!("cell-{}-{}", cell.x, cell.y)))
             .test_support()
@@ -352,7 +376,7 @@ impl GroupEditor {
             }))
         });
         let Some((head, fixture)) = fixture else {
-            return look.aria_label(format!("Empty, {place}"));
+            return look.aria_label(tr!("Empty, {place}", place));
         };
         let name = SharedString::from(fixture.name.clone());
         let facts = format!(
@@ -362,22 +386,25 @@ impl GroupEditor {
             u32::from(fixture.universe) + 1
         );
         let tip = SharedString::from(format!("{name}\n{facts}"));
-        look.aria_label(format!("{name}, head {}, {place}", u32::from(head.head) + 1))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .when(self.can_edit(cx), |look| {
-                let dragged = Dragged { group, from: cell, name: name.clone() };
-                look.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            })
-            .child(
-                v_flex()
-                    .size_full()
-                    .px_2()
-                    .justify_center()
-                    .child(
-                        div().text_sm().line_height(rems(1.2)).w_full().line_clamp(3).child(name),
-                    )
-                    .child(number(facts).text_xs().truncate().text_color(colours.ink_muted)),
-            )
+        look.aria_label(tr!(
+            "{name}, head {number}, {place}",
+            name,
+            number = u32::from(head.head) + 1,
+            place
+        ))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(self.can_edit(cx), |look| {
+            let dragged = Dragged { group, from: cell, name: name.clone() };
+            look.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        })
+        .child(
+            v_flex()
+                .size_full()
+                .px_2()
+                .justify_center()
+                .child(div().text_sm().line_height(rems(1.2)).w_full().line_clamp(3).child(name))
+                .child(number(facts).text_xs().truncate().text_color(colours.ink_muted)),
+        )
     }
 
     /// Draws only the cells in sight.
@@ -401,7 +428,7 @@ impl GroupEditor {
         div()
             .id("grid")
             .role(Role::Grid)
-            .aria_label("Fixture group")
+            .aria_label(tr!("Fixture group"))
             .key_context(GRID)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &GoRight, window, cx| {
@@ -447,9 +474,11 @@ impl Render for GroupEditor {
         let can_edit = self.can_edit(cx);
         let filled = self.cells.contains_key(&(self.selected.y, self.selected.x));
         let fills = FILLS.map(|(id, icon, name, direction)| {
-            tool(id, icon, name, can_edit).on_click(cx.listener(move |this, _, window, cx| {
-                this.ask_for_heads(direction, window, cx);
-            }))
+            tool(id, icon, translate(name), can_edit).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.ask_for_heads(direction, window, cx);
+                },
+            ))
         });
         v_flex()
             .size_full()
@@ -473,27 +502,26 @@ impl Render for GroupEditor {
                     .pb_2()
                     .gap_x_4()
                     .text_sm()
-                    .child(format!("Weight: {}", self.totals.weight()))
-                    .child(format!("Power: {}", self.totals.power())),
+                    .child(tr!("Weight: {weight}", weight = self.totals.weight()))
+                    .child(tr!("Power: {power}", power = self.totals.power())),
             )
             .child(
                 toolbar(cx).children(fills).child(divider(cx)).child(
                     tool(
                         "clear-cell",
                         QlcIcon::Remove,
-                        "Remove the selected head",
+                        tr!("Remove the selected head"),
                         can_edit && filled,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
                 ),
             )
             .when(self.outside > 0, |view| {
-                let what = match self.outside {
-                    1 => "1 head is outside the grid, so matrices leave it out.".to_owned(),
-                    many => {
-                        format!("{many} heads are outside the grid, so matrices leave them out.")
-                    }
-                };
+                let what = count!(
+                    self.outside,
+                    "1 head is outside the grid, so matrices leave it out.",
+                    "{count} heads are outside the grid, so matrices leave them out."
+                );
                 view.child(div().id("outside").test_support().px_3().pt_2().text_sm().child(what))
             })
             .child(div().flex_1().min_h_0().p_3().child(self.grid(window, cx)))

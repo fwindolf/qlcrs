@@ -1,6 +1,7 @@
 //! The manual, and what the program is.
 
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use super::{App, Page};
 use crate::shared::dialog::tell;
@@ -26,15 +27,19 @@ impl App {
 }
 
 pub(super) fn show_about(window: &mut Window, cx: &mut gpui_kit::App) {
-    let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+    let version = tr!("Version {number}", number = env!("CARGO_PKG_VERSION"));
     let lines = [
         &version,
-        "After Q Light Controller Plus by Heikki Junnila, Massimo Callegari and contributors, \
-         www.qlcplus.org. Its icons are used here.",
-        "QLCrs and QLC+ are under the Apache License 2.0.",
-        "The font Atkinson Hyperlegible Next is under the SIL Open Font License 1.1, the icons of \
+        tr!(
+            "After Q Light Controller Plus by Heikki Junnila, Massimo Callegari and contributors, \
+         www.qlcplus.org. Its icons are used here."
+        ),
+        tr!("QLCrs and QLC+ are under the Apache License 2.0."),
+        tr!(
+            "The font Atkinson Hyperlegible Next is under the SIL Open Font License 1.1, the icons of \
          Lucide are under the ISC License, and the library serialport is under the Mozilla Public \
-         License 2.0.",
+         License 2.0."
+        ),
     ];
     tell("QLCrs", lines.map(Into::into).into(), window, cx);
 }

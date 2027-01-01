@@ -10,6 +10,7 @@ use gpui_kit::component::{Disableable as _, Selectable as _, WindowExt as _, h_f
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Control, Feedback, InputProfile, PadLights, Show, Trigger};
+use qlcrs_language::{text, tr};
 
 use crate::session::{ControlUsed, Session};
 use crate::shared::choice::{Choice, Choices, choices, show};
@@ -56,7 +57,7 @@ pub fn profile_of(show: &Show, universe: u16) -> Option<&InputProfile> {
 /// The names of the universe and of the control in it.
 pub fn names_of(show: &Show, control: Option<Control>) -> (String, String) {
     let Some(Control { universe, channel, .. }) = control else {
-        return ("None".into(), "None".into());
+        return (tr!("None").into(), tr!("None").into());
     };
     let known = profile_of(show, universe).and_then(|profile| profile.controls.get(&channel));
     let number = channel + 1;
@@ -231,7 +232,7 @@ impl Render for TriggerField {
         };
         let feedback = Button::new(id("feedback"))
             .outline()
-            .label("Custom Feedback…")
+            .label(tr!("Custom Feedback…"))
             .disabled(control.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.customize(window, cx)));
         let controls = h_flex()
@@ -240,7 +241,11 @@ impl Render for TriggerField {
             .child(
                 Button::new(id("detect"))
                     .outline()
-                    .label(if self.detects { "Press a control…" } else { "Auto Detect" })
+                    .label(if self.detects {
+                        tr!("Press a control…")
+                    } else {
+                        tr!("Auto Detect")
+                    })
                     .selected(self.detects)
                     .when(self.detects, |button| {
                         button.border_dashed().border_color(colours(cx).edit_ink)
@@ -253,27 +258,30 @@ impl Render for TriggerField {
             .child(
                 Button::new(id("choose"))
                     .outline()
-                    .label("Choose…")
+                    .label(tr!("Choose…"))
                     .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
             )
             .children(self.has_feedback.then_some(feedback))
-            .child(clear("no-control", "Disconnect", control.is_some()).on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(clear("no-control", tr!("Disconnect"), control.is_some()).on_click(
+                cx.listener(|this, _, _, cx| {
                     (this.trigger.control, this.detects) = (None, false);
                     this.changed(cx);
-                },
-            )));
+                }),
+            ));
         let has_key = key.is_some();
         let keys = h_flex()
             .gap_2()
-            .child(line("Key combination", key.unwrap_or_else(|| "None".into()), cx).flex_1())
+            .child(
+                line(tr!("Key combination"), key.unwrap_or_else(|| tr!("None").into()), cx)
+                    .flex_1(),
+            )
             .child(
                 Button::new(id("set-key"))
                     .outline()
-                    .label("Set key…")
+                    .label(tr!("Set key…"))
                     .on_click(cx.listener(|this, _, window, cx| this.ask_for_key(window, cx))),
             )
-            .child(clear("no-key", "Clear key", has_key).on_click(cx.listener(
+            .child(clear("no-key", tr!("Clear key"), has_key).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.trigger.key = None;
                     this.changed(cx);
@@ -287,8 +295,8 @@ impl Render for TriggerField {
                 true => this.stop_waiting(cx),
                 false => cx.propagate(),
             }))
-            .child(line("Input universe", universe, cx))
-            .child(line("Input channel", channel, cx))
+            .child(line(tr!("Input universe"), universe, cx))
+            .child(line(tr!("Input channel"), channel, cx))
             .child(controls)
             .children(self.has_key.then_some(keys))
     }
@@ -345,7 +353,7 @@ impl ControlChoice {
             });
         show(&named, &channel, window, cx);
         // Controllers of QLC+ have channels up to this one.
-        let channel = number("Channel", channel + 1, 1..=65536, window, cx);
+        let channel = number(text!("Channel"), channel + 1, 1..=65536, window, cx);
         Self { session, universe, universes, named, channel, _chosen: [on_universe, on_name] }
     }
 
@@ -364,12 +372,12 @@ impl Render for ControlChoice {
             h_flex().gap_2().child(label).child(div().id(name).test_support().flex_1().child(field))
         };
         let has_names = profile_of(&self.session.read(cx).now().show, self.universe).is_some();
-        let universes = Select::new(&self.universes).accessibility_label("Universe");
-        let named = Select::new(&self.named).accessibility_label("Control");
+        let universes = Select::new(&self.universes).accessibility_label(tr!("Universe"));
+        let named = Select::new(&self.named).accessibility_label(tr!("Control"));
         v_flex()
             .gap_3()
-            .child(field("Universe", universes.into_any_element()))
-            .children(has_names.then(|| field("Control", named.into_any_element())))
+            .child(field(tr!("Universe"), universes.into_any_element()))
+            .children(has_names.then(|| field(tr!("Control"), named.into_any_element())))
             .child(self.channel.clone())
     }
 }
@@ -383,7 +391,7 @@ fn ask_for_control(
 ) {
     let choice = cx.new(|cx| ControlChoice::new(session, now, window, cx));
     let chosen = choice.clone();
-    ask("Select input channel", choice, "OK", px(420.0), window, cx, move |_, cx| {
+    ask(tr!("Select input channel"), choice, tr!("OK"), px(420.0), window, cx, move |_, cx| {
         let chosen = chosen.read(cx);
         then(chosen.universe, chosen.channel.read(cx).value(cx) - 1, cx);
         true
@@ -418,11 +426,11 @@ fn ask_for_key(window: &mut Window, cx: &mut App, then: impl Fn(String, &mut App
         Form::new(move |_, cx| {
             // Lives as long as the window.
             let _ = &listening;
-            let text = "Press the key or the combination.";
+            let text = tr!("Press the key or the combination.");
             div().text_sm().text_color(colours(cx).ink_muted).child(text).into_any_element()
         })
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(px(360.0)).title("Set key").child(form.clone())
+        dialog.w(px(360.0)).title(tr!("Set key")).child(form.clone())
     });
 }

@@ -8,6 +8,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Snapshot;
 use qlcrs_core::{FunctionId, LiveAction};
+use qlcrs_language::{count, tr};
 
 use super::App;
 use crate::session::{ListLosses, Losses, Status};
@@ -47,7 +48,7 @@ pub(super) fn silent(now: &Snapshot) -> Vec<Silent> {
 fn described(Silent { function, problem }: &Silent, now: &Snapshot) -> String {
     let name = match function {
         Some(id) => now.show.functions.get(id).map_or("", |function| &function.name),
-        None => "Audio input",
+        None => tr!("Audio input"),
     };
     format!("{name}: {problem}")
 }
@@ -57,12 +58,12 @@ fn summary(silent: &[Silent]) -> String {
     let functions: BTreeSet<_> = silent.iter().filter_map(|it| it.function).collect();
     let input = silent.iter().any(|it| it.function.is_none());
     match (functions.len(), input) {
-        (1, true) => "A function and the audio input do not work as they should.".into(),
-        (1, false) => "A function does not play as it should.".into(),
+        (1, true) => tr!("A function and the audio input do not work as they should.").into(),
+        (1, false) => tr!("A function does not play as it should.").into(),
         (count, true) => {
-            format!("{count} functions and the audio input do not work as they should.")
+            tr!("{count} functions and the audio input do not work as they should.", count)
         }
-        (count, false) => format!("{count} functions do not play as they should."),
+        (count, false) => tr!("{count} functions do not play as they should.", count),
     }
 }
 
@@ -85,7 +86,7 @@ fn line(is_failure: bool, text: impl IntoElement, cx: &gpui_kit::App) -> Div {
 }
 
 fn close(id: &'static str) -> Button {
-    Button::new(id).small().ghost().icon(IconName::X).tooltip("Close")
+    Button::new(id).small().ghost().icon(IconName::X).tooltip(tr!("Close"))
 }
 
 impl App {
@@ -135,7 +136,7 @@ impl App {
             }
         });
         let save_as = is_not_saved.then(|| {
-            let button = Button::new("save-elsewhere").small().label("Save as…");
+            let button = Button::new("save-elsewhere").small().label(tr!("Save as…"));
             button.on_click(cx.listener(|this, _, _, cx| this.save(true, cx)))
         });
         let notice = notice.map(|notice| {
@@ -146,15 +147,12 @@ impl App {
             ))
         });
         let losses = losses.map(|losses| {
-            let parts = match losses.parts().len() {
-                1 => "1 part".to_owned(),
-                count => format!("{count} parts"),
-            };
+            let parts = count!(losses.parts().len(), "{count} part", "{count} parts");
             let text = match losses {
                 // Not supported yet, wrong in the file, or only replaced.
-                Losses::Opened(_) => format!("Missing or different in this project: {parts}."),
+                Losses::Opened(_) => tr!("Missing or different in this project: {parts}.", parts),
                 Losses::Saved(_) => {
-                    format!("QLC+ will read {parts} of the saved project differently.")
+                    tr!("QLC+ will read {parts} of the saved project differently.", parts)
                 }
             };
             let close = close("dismiss-losses").on_click(cx.listener(|this, _, _, cx| {
@@ -176,10 +174,10 @@ impl App {
             let count = parts.len();
             let text = match losses {
                 ListLosses::Imported(_) => {
-                    format!("Left out or different after the import: {count} parts.")
+                    tr!("Left out or different after the import: {count} parts.", count)
                 }
                 ListLosses::Exported(_) => {
-                    format!("QLC+ will read {count} parts of the exported list differently.")
+                    tr!("QLC+ will read {count} parts of the exported list differently.", count)
                 }
             };
             let list = (Listed::Fixtures, parts.as_slice(), highest);
@@ -190,9 +188,9 @@ impl App {
         let blackout = is_dark.then(|| {
             let end = Button::new("end-blackout")
                 .small()
-                .label("Turn off")
+                .label(tr!("Turn off"))
                 .on_click(cx.listener(|this, _, _, cx| this.act(LiveAction::Blackout(false), cx)));
-            line(false, "Blackout is on.", cx).child(end)
+            line(false, tr!("Blackout is on."), cx).child(end)
         });
         let all = v_flex().flex_shrink_0().children(blackout).children(lost).children(silent);
         all.children(notice).children(losses).children(list)
@@ -221,7 +219,7 @@ impl App {
         let show = Button::new(button)
             .small()
             .ghost()
-            .label(if is_open { "Hide" } else { "Show" })
+            .label(if is_open { tr!("Hide") } else { tr!("a button" => "Show") })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_list = if is_open { None } else { Some(list) };
                 cx.notify();

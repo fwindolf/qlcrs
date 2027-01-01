@@ -5,9 +5,10 @@ use std::collections::{BTreeSet, HashMap};
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 use qlcrs_core::{ChannelRef, FixtureId, Remap, Show};
+use qlcrs_language::count;
 
 use crate::fixtures::rows::in_order;
-use crate::shared::parts::{count, universe_name};
+use crate::shared::parts::universe_name;
 
 /// The fixtures of the show, or those that take their place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +39,9 @@ impl Row {
         match self {
             Self::Universe(universe) => format!("{side}-universe {universe}"),
             Self::Fixture(FixtureId(id)) => format!("{side}-fixture {id}"),
-            Self::Channel((FixtureId(id), channel)) => format!("{side}-channel {id} {channel}"),
+            Self::Channel((FixtureId(id), channel)) => {
+                format!("{side}-channel {id} {channel}")
+            }
         }
         .into()
     }
@@ -116,23 +119,25 @@ pub fn warning(show: &Show, remap: &Remap) -> Option<String> {
             _ => {}
         }
     }
-    let lose = |many| if many == 1 { "loses" } else { "lose" };
-    let all = |many| {
-        let who = name.filter(|name| many == 1 && !name.is_empty());
-        let who = who.cloned().unwrap_or_else(|| count(many, "source fixture"));
-        format!("{who} {} all values", lose(many))
+    let who = match name.filter(|name| none == 1 && !name.is_empty()) {
+        Some(name) => name.clone(),
+        None => count!(none, "{count} source fixture", "{count} source fixtures"),
     };
+    let all = count!(none, "{who} loses all values", "{who} lose all values", who);
     match (none, some) {
         (0, 0) => None,
-        (none, 0) => Some(all(none)),
-        (0, some) => Some(format!(
-            "{} {} the values of some channels",
-            count(some, "source fixture"),
-            lose(some)
+        (_, 0) => Some(all),
+        (0, some) => Some(count!(
+            some,
+            "{count} source fixture loses the values of some channels",
+            "{count} source fixtures lose the values of some channels"
         )),
-        (none, some) => {
-            Some(format!("{}, and {some} {} those of some channels", all(none), lose(some)))
-        }
+        (_, some) => Some(count!(
+            some,
+            "{all}, and {count} loses those of some channels",
+            "{all}, and {count} lose those of some channels",
+            all
+        )),
     }
 }
 

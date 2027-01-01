@@ -9,6 +9,7 @@ use gpui_kit::component::tree::{TreeEntry, TreeItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FunctionId, Show};
+use qlcrs_language::tr;
 
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -84,6 +85,11 @@ impl FunctionRows {
             .or_else(|| first.map(|function| kind_of(&function.kind).icon))
             .unwrap_or(QlcIcon::Folder);
         let path = SharedString::from(folder.path.clone());
+        // The first ones are the types.
+        let name = match first.map(|function| kind_of(&function.kind)) {
+            Some(kind) if folder.path == kind.name => kind.label().into(),
+            _ => folder.name.clone(),
+        };
         self.folders.insert(path.clone(), FolderRow { icon, all });
         let inner = folder.folders.iter();
         let folders: Vec<_> =
@@ -91,7 +97,7 @@ impl FunctionRows {
         let functions = folder.functions.iter().filter_map(|&id| {
             Some(TreeItem::new(item_of(id.0), name_of(id, self.show.functions.get(&id)?)))
         });
-        TreeItem::new(path.clone(), folder.name.clone())
+        TreeItem::new(path.clone(), name)
             .folder(true)
             .expanded(is_open(&path))
             .children(folders)
@@ -128,8 +134,8 @@ impl FunctionRows {
         let active = session.is_active(id);
         let hint = self.hints.get(&id).unwrap_or(&Hint::Mixed);
         let words = match hint {
-            Hint::Colours(_) => format!("{label} (only colour)"),
-            Hint::Position => format!("{label} (only pan and tilt)"),
+            Hint::Colours(_) => tr!("{label} (only colour)", label),
+            Hint::Position => tr!("{label} (only pan and tilt)", label),
             Hint::Mixed => label.to_string(),
         };
         let words = SharedString::from(words);

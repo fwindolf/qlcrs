@@ -11,6 +11,7 @@ use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
+use qlcrs_language::tr;
 
 use crate::launch::{Launch, LaunchError, WebPage};
 
@@ -227,7 +228,7 @@ impl Session {
         // The window may be closed by then.
         let started = launch.open_to_browsers(page, |reason| _ = sender.send(reason));
         if let Err(error) = started {
-            self.tell(format!("The web page could not be started: {error}"), cx);
+            self.tell(tr!("The web page could not be started: {error}", error), cx);
         }
         cx.spawn(async move |this, cx| {
             if let Ok(reason) = failure.await {
@@ -295,7 +296,7 @@ impl Session {
     pub fn ask(&mut self, request: Request, cx: &mut Context<Self>) -> Option<u64> {
         let asked = self.client.as_mut()?.ask(request);
         // A broken connection is noticed by the side that reads.
-        asked.inspect_err(|error| self.tell(format!("The engine is gone: {error}"), cx)).ok()
+        asked.inspect_err(|error| self.tell(tr!("The engine is gone: {error}", error), cx)).ok()
     }
 
     /// Asks for something that is no edit. Without an answer it is dropped, and the user was told.
@@ -321,7 +322,7 @@ impl Session {
         if let Some(id) = self.ask(request, cx) {
             self.questions.insert(id, Asker::Result(answer));
         }
-        async { wait.await.unwrap_or_else(|_| Err("The engine is gone.".into())) }
+        async { wait.await.unwrap_or_else(|_| Err(tr!("The engine is gone.").into())) }
     }
 
     /// Whether a question has no answer yet.
@@ -635,7 +636,7 @@ impl Session {
     /// it.
     fn tell_recovery(&mut self) {
         let recovery = &self.now().recovery;
-        let back = "The engine ended before the show was saved. Your edits are back.";
+        let back = tr!("The engine ended before the show was saved. Your edits are back.");
         let now = recovery.problem.clone().or_else(|| recovery.has_unsaved.then(|| back.into()));
         let before = std::mem::replace(&mut self.told_recovery, now.clone());
         if now.is_some() || self.notice == before {
@@ -644,7 +645,7 @@ impl Session {
     }
 
     fn lost(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
-        let reason = reason.unwrap_or_else(|| "The engine ended unexpectedly.".into());
+        let reason = reason.unwrap_or_else(|| tr!("The engine ended unexpectedly.").into());
         self.status = Status::Lost(reason);
         self.client = None;
         self.opening = None;
@@ -695,7 +696,7 @@ impl Session {
                     }
                     let operating = self.now().live.operating;
                     let taken = self.mirror.take(event);
-                    taken.map_err(|_| "This window missed a change of the show.")?;
+                    taken.map_err(|_| tr!("This window missed a change of the show."))?;
                     if is_opened || operating != self.now().live.operating {
                         // A show must not begin with it.
                         self.head_light.is_on = false;

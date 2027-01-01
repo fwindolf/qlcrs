@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 use qlcrs_core::{ChannelDef, DefKey, FixtureDef, Physical};
+use qlcrs_language::tr;
 
 /// What the window begins with.
 pub enum Start {
@@ -107,7 +108,7 @@ impl Draft {
         let problem = self.def.problems().first().map(ToString::to_string);
         problem.or_else(|| {
             let name = self.def.title();
-            self.is_taken().then(|| format!("{name} exists. Choose another model name."))
+            self.is_taken().then(|| tr!("{name} exists. Choose another model name.", name))
         })
     }
 

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf, absolute};
 
 use gpui_kit::{Bounds, Pixels, bounds, point, px, size};
 
+use qlcrs_language::{Language, tr};
+
 use crate::launch::{Launch, WebPage, has_fixtures, installed_resources, open_log};
 use crate::session::Operate;
 
@@ -21,6 +23,7 @@ usage: qlcrs [options] [<project.qxw>]
   -wp, --web-port <port>       the port for browsers instead of 9999
   -wa, --web-auth              like --web, but browsers have to log in
   -a, --web-auth-file <file>   where the users of the web page are kept
+  -l, --locale <language>      speak another language than the computer, such as de
   -g, --log                    write messages of the engine to QLCrs.log in your home folder
   -v, --version                show the version
   -h, --help                   show this text
@@ -36,6 +39,7 @@ pub struct Options {
     pub close_button: Option<Bounds<Pixels>>,
     pub without_window: bool,
     pub web: Option<WebPage>,
+    pub language: Option<Language>,
     /// What the user has to know about the options, in the window.
     pub notice: Option<String>,
 }
@@ -53,7 +57,9 @@ impl Options {
         if let Some(log) = self.launch.log.take() {
             match open_log(&log) {
                 Ok(_) => self.launch.log = Some(log),
-                Err(error) => self.tell(format!("{} is not written: {error}.", log.display())),
+                Err(error) => {
+                    self.tell(tr!("{file} is not written: {error}.", file = log.display(), error))
+                }
             }
         }
     }
@@ -86,6 +92,7 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
         close_button: None,
         without_window: false,
         web: None,
+        language: None,
         notice: None,
     };
     let (mut is_web, mut page) = (false, WebPage::default());
@@ -171,12 +178,20 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
             "-m" | "--nowm" | "-r" | "--overscan" | "-3" | "--no3d" => continue,
             // A shortcut of QLC+ still has to bring up the show.
             "-9" | "--openlast" | "-s" | "--server" | "-sa" | "--server-allow-all" => {
-                options.tell(format!("QLCrs has no {text} yet."));
+                options.tell(tr!("QLCrs has no {text} yet.", text));
                 continue;
             }
-            "-l" | "--locale" | "-platform" => {
+            "-l" | "--locale" => {
+                let locale = value()?.to_string_lossy().into_owned();
+                options.language = Language::of_locale(&locale);
+                if options.language.is_none() {
+                    options.tell(tr!("QLCrs does not speak {locale}.", locale));
+                }
+                continue;
+            }
+            "-platform" => {
                 value()?;
-                options.tell(format!("QLCrs has no {text} yet."));
+                options.tell(tr!("QLCrs has no {text} yet.", text));
                 continue;
             }
             "-d" | "--debug" => {
@@ -274,8 +289,12 @@ mod tests {
     fn a_shortcut_of_qlc_starts_with_what_there_is() {
         let options = read("--nowm --overscan --server -l de -d 1 -o show.qxw").unwrap();
         assert_eq!(options.project, Some(absolute("show.qxw").unwrap()));
-        let missing = ["--server", "-l"].map(|name| format!("QLCrs has no {name} yet."));
-        assert_eq!(options.notice, Some(missing.join(" ")));
+        assert_eq!(options.notice.as_deref(), Some("QLCrs has no --server yet."));
+        assert_eq!(options.language.map(|language| language.code), Some("de"));
+        // QLC+ stays English then.
+        let options = read("--locale xx_XX").unwrap();
+        assert_eq!(options.notice.as_deref(), Some("QLCrs does not speak xx_XX."));
+        assert_eq!(options.language, None);
         assert_eq!(read("--nowm --overscan").unwrap().notice, None);
     }
 
