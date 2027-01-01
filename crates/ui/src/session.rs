@@ -84,6 +84,7 @@ pub struct Session {
     /// Opened if the next engine has no project, because the last one ended.
     reopen: Option<PathBuf>,
     watching: bool,
+    is_monitored: bool,
     watches_devices: bool,
     watches_sound: bool,
     _connection: Task<()>,
@@ -129,6 +130,7 @@ impl Session {
             open_next: project,
             reopen: None,
             watching: false,
+            is_monitored: false,
             watches_devices: false,
             watches_sound: false,
             _connection: Self::keep_connected(cx),
@@ -274,9 +276,26 @@ impl Session {
     }
 
     pub fn watch(&mut self, watching: bool, cx: &mut Context<Self>) {
-        if self.watching != watching {
-            self.watching = watching;
-            self.ask(Request::WatchFrames(watching), cx);
+        let before = self.watches_frames();
+        self.watching = watching;
+        self.ask_for_frames(before, cx);
+    }
+
+    /// The same for the window of the monitor, which goes on when the page does not need them.
+    pub fn watch_for_monitor(&mut self, watching: bool, cx: &mut Context<Self>) {
+        let before = self.watches_frames();
+        self.is_monitored = watching;
+        self.ask_for_frames(before, cx);
+    }
+
+    fn watches_frames(&self) -> bool {
+        self.watching || self.is_monitored
+    }
+
+    fn ask_for_frames(&mut self, before: bool, cx: &mut Context<Self>) {
+        let now = self.watches_frames();
+        if now != before {
+            self.ask(Request::WatchFrames(now), cx);
         }
     }
 
@@ -382,7 +401,7 @@ impl Session {
         self.preview = None;
         self.tell_recovery();
         self.client = Some(client);
-        if self.watching {
+        if self.watches_frames() {
             self.ask(Request::WatchFrames(true), cx);
         }
         if self.watches_devices {

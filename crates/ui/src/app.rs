@@ -35,12 +35,13 @@ use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, tool};
 use crate::theme::{colours, sizes};
-use crate::{launch, main_key, theme};
+use crate::{launch, main_key, monitor, theme};
 
 actions!(
     qlcrs,
     [
         OpenProject,
+        OpenMonitor,
         SaveProject,
         SaveProjectAs,
         Undo,
@@ -69,7 +70,7 @@ fn command(
 /// The shortcuts that work on every page.
 pub fn bindings() -> Vec<KeyBinding> {
     let everywhere = Some(CONTEXT);
-    vec![
+    let mut all = vec![
         KeyBinding::new(main_key!("o"), OpenProject, None),
         KeyBinding::new(main_key!("s"), SaveProject, everywhere),
         KeyBinding::new(main_key!("shift-s"), SaveProjectAs, everywhere),
@@ -80,7 +81,12 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Also while a dialog has the focus.
         KeyBinding::new(main_key!("shift-escape"), StopAll, None),
         KeyBinding::new(main_key!("q"), Quit, None),
-    ]
+    ];
+    // There, it minimises the window.
+    if !cfg!(target_os = "macos") {
+        all.push(KeyBinding::new("ctrl-m", OpenMonitor, everywhere));
+    }
+    all
 }
 
 /// Below this width, the bar below has no room for more words than the names of the pages.
@@ -133,6 +139,9 @@ pub struct App {
     console: Entity<Console>,
     desk: Entity<Desk>,
     devices: Entity<Devices>,
+    /// The one that was opened last. The user may have closed it.
+    monitor: Option<AnyWindowHandle>,
+    opens_monitor: bool,
     /// The notice whose list is open.
     open_list: Option<Listed>,
     /// What does not play although it should, and whose notice the user has closed.
@@ -155,7 +164,12 @@ impl App {
                 this.finish_typing(cx);
                 this.session.clone()
             });
-            session.is_ok_and(|session| may_close(&session, window, cx))
+            let closes = session.is_ok_and(|session| may_close(&session, window, cx));
+            if closes {
+                // Alone, it would keep the program running.
+                _ = app.update(cx, |this, cx| this.close_monitor(cx));
+            }
+            closes
         });
         // Dialogs are beside the page, so its shortcuts don't reach from there.
         let app = cx.weak_entity();
@@ -181,6 +195,8 @@ impl App {
             desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
+            monitor: None,
+            opens_monitor: false,
             open_list: None,
             known_silent: Vec::new(),
             focus,
@@ -236,6 +252,43 @@ impl App {
         let shows_light = matches!(page, Page::Fixtures | Page::Desk);
         self.session.update(cx, |session, cx| session.watch(shows_light, cx));
         cx.notify();
+    }
+
+    /// There is only one, which comes to the front.
+    fn open_monitor(&mut self, cx: &mut Context<Self>) {
+        let is_there = self.monitor.is_some_and(|window| {
+            window.update(cx, |_, window, _| window.activate_window()).is_ok()
+        });
+        if is_there || self.opens_monitor {
+            return;
+        }
+        self.opens_monitor = true;
+        let opening = monitor::open(self.session.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let window = opened.as_ref().ok().copied();
+            let kept = this.update(cx, |this, cx| {
+                this.opens_monitor = false;
+                match opened {
+                    Ok(window) => this.monitor = Some(window),
+                    Err(error) => this.session.update(cx, |session, cx| {
+                        session.tell(format!("The monitor could not be opened: {error}"), cx);
+                    }),
+                }
+            });
+            // The main window was closed in between.
+            if let (Err(_), Some(window)) = (kept, window) {
+                _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
+    }
+
+    fn close_monitor(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.monitor.take() {
+            // The user may have closed it.
+            _ = window.update(cx, |_, window, _| window.remove_window());
+        }
     }
 
     fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
@@ -482,6 +535,11 @@ impl App {
             )
             .child(divider(cx))
             .child(
+                command("monitor", QlcIcon::Monitor, "Monitor", (&OpenMonitor, context), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_monitor(cx))),
+            )
+            .child(divider(cx))
+            .child(
                 command(
                     "full-screen",
                     QlcIcon::FullScreen,
@@ -692,6 +750,7 @@ impl Render for App {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
             .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))

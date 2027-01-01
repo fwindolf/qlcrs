@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, TestAppContext, VisualTestContext, point};
-use qlcrs_core::{FunctionId, LiveAction};
+use gpui_kit::{AnyWindowHandle, AppContext, TestAppContext, VisualTestContext, point};
+use qlcrs_core::{DmxChannel, FunctionId, LiveAction, SimpleDeskAction};
 
 use super::{Page, SaveProjectAs};
 use crate::session::Status;
@@ -93,6 +93,63 @@ fn a_new_engine_gets_the_same_project(cx: &mut TestAppContext) {
     screen.session.update(cx, |session, _| session.launch.socket = socket);
     screen
         .wait(cx, |session| session.status == Status::Connected && session.now().project.is_some());
+}
+
+/// Opens the monitor, and gives its window.
+fn with_monitor(screen: &Screen, cx: &mut TestAppContext) -> AnyWindowHandle {
+    screen.click("monitor", cx);
+    cx.run_until_parked();
+    screen.wait(cx, |session| !session.mirror.frames.is_empty());
+    let all = cx.update(|cx| cx.windows());
+    all.into_iter().find(|window| *window != screen.window).unwrap()
+}
+
+/// The first page does not need the light, so only the monitor asks for it.
+#[gpui_kit::test]
+fn the_monitor_keeps_the_last_values_until_the_next_engine(cx: &mut TestAppContext) {
+    let (screen, socket) = open("lost-monitor", cx);
+    let monitor = with_monitor(&screen, cx);
+    let values = [(DmxChannel::new(0, 0), 77)].into();
+    let request = qlcrs_api::Request::SimpleDesk(SimpleDeskAction::Set(values));
+    screen.session.update(cx, |session, cx| session.ask(request, cx));
+    screen.wait(cx, |session| session.mirror.frames[0][0] == 77);
+    screen.session.update(cx, |session, cx| session.ask(qlcrs_api::Request::Shutdown, cx));
+    screen.wait(cx, |session| matches!(session.status, Status::Lost(_)));
+    cx.run_until_parked();
+    let label = cx.update_window(monitor, |_, window, cx| {
+        window.render_frame(cx);
+        // "Dimmers" is fixture 1.
+        window.find(("monitor-channel", 512_usize)).label().unwrap_or_default().to_string()
+    });
+    assert!(label.unwrap().ends_with("value 77"));
+    let socket = format!("{socket}-next");
+    start_engine(&socket, |_| None);
+    screen.session.update(cx, |session, _| session.launch.socket = socket);
+    screen.wait(cx, |session| {
+        session.status == Status::Connected && !session.mirror.frames.is_empty()
+    });
+}
+
+/// Alone, it would keep the program running.
+#[gpui_kit::test]
+fn the_monitor_closes_with_the_main_window(cx: &mut TestAppContext) {
+    let (screen, _) = open("close-monitor", cx);
+    with_monitor(&screen, cx);
+    assert!(VisualTestContext::from_window(screen.window, cx).simulate_close());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_monitor_also_knows_the_key_that_stops_all(cx: &mut TestAppContext) {
+    const LOOP: FunctionId = FunctionId(6);
+    let (screen, _) = open("stop-monitor", cx);
+    let window = with_monitor(&screen, cx);
+    let monitor = Screen { window, app: screen.app.clone(), session: screen.session.clone() };
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Start(LOOP), cx));
+    screen.wait(cx, |session| session.is_active(LOOP));
+    monitor.press(&["main-shift-escape"], cx);
+    screen.wait(cx, |session| !session.is_active(LOOP));
 }
 
 #[gpui_kit::test]

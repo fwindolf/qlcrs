@@ -1,5 +1,8 @@
 //! Fonts in the notation of Qt, as QLC+ saves them with widgets and matrices.
 
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{AbsoluteLength, FontWeight, Styled};
+
 /// What a widget or a matrix asks for. A font that this computer does not have is replaced by the system.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QtFont {
@@ -129,6 +132,21 @@ fn weight(weight: f32, parts: usize) -> f32 {
     }
     let fits = QT5.iter().rev().find(|(from, _)| weight >= *from);
     fits.map_or(400.0, |(_, weight)| *weight)
+}
+
+/// The size is separate, because the console scales it.
+pub fn in_font<E: Styled + FluentBuilder>(
+    element: E,
+    font: &QtFont,
+    size: impl Into<AbsoluteLength>,
+) -> E {
+    element
+        .font_family(font.family.clone())
+        .text_size(size)
+        .font_weight(FontWeight(font.weight))
+        .when(font.italic, |text| text.italic())
+        .when(font.underline, |text| text.underline())
+        .when(font.strikeout, |text| text.line_through())
 }
 
 #[cfg(test)]

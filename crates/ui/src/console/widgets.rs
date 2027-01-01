@@ -18,7 +18,7 @@ use qlcrs_core::{
 
 use super::Console;
 use crate::icons::QlcIcon;
-use crate::shared::font::QtFont;
+use crate::shared::font::{QtFont, in_font};
 use crate::shared::parts::{number, play_sign};
 use crate::shared::scaled::unit;
 use crate::theme::{Colours, colours, sizes};
@@ -131,13 +131,7 @@ fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
     // Close lines, because the names have to fit where they fit in QLC+.
     let element = element.line_height(relative(LINE_HEIGHT));
     let Some(font) = font.and_then(QtFont::read) else { return element.text_xs() };
-    element
-        .font_family(font.family)
-        .text_size(unit(font.size))
-        .font_weight(FontWeight(font.weight))
-        .when(font.italic, |text| text.italic())
-        .when(font.underline, |text| text.underline())
-        .when(font.strikeout, |text| text.line_through())
+    in_font(element, &font, unit(font.size))
 }
 
 fn place(area: Area, (width, height): (u32, u32)) -> Div {

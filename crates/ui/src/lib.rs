@@ -8,6 +8,7 @@ mod fixtures;
 mod functions;
 mod icons;
 pub mod launch;
+mod monitor;
 pub mod session;
 pub mod settings;
 mod shared;

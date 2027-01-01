@@ -24,6 +24,7 @@ icons! {
     SaveAs = "filesaveas",
     Import = "fileimport",
     Export = "fileexport",
+    Monitor = "monitor",
     FullScreen = "fullscreen",
     StopAll = "panic",
     Blackout = "blackout",

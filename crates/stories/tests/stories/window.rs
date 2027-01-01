@@ -3,6 +3,7 @@
 mod console;
 mod desk;
 mod devices;
+mod monitor;
 
 use std::panic::RefUnwindSafe;
 use std::path::PathBuf;
@@ -119,6 +120,7 @@ pub fn tests() -> Vec<Test> {
     ];
     all.extend(console::tests());
     all.extend(desk::tests());
+    all.extend(monitor::tests());
     all.extend(devices::tests());
     all
 }
