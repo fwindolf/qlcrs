@@ -9,7 +9,7 @@ use qlcrs_core::{
 };
 
 /// Several universes can use the same device of these kinds, each with settings of its own.
-const SHARED: [&str; 4] = ["ArtNet", "E1.31", "OSC", "SPI"];
+const SHARED: [&str; 5] = ["ArtNet", "E1.31", "OS2L", "OSC", "SPI"];
 /// The sound has no universe.
 pub const SOUND: &str = "Audio";
 
@@ -442,6 +442,16 @@ mod tests {
         assert!(!tick(&mut show, &rig, 1, ("MIDI", "usb-1"), Role::Input));
         assert_eq!(uses(&show, &rig, 1, "usb-1")[0], Use::Elsewhere(0));
         assert_eq!(uses(&show, &rig, 1, "usb-2"), [Use::Free; 3]);
+    }
+
+    #[test]
+    fn a_dj_program_can_control_several_universes() {
+        let (mut show, mut rig) = (Show::default(), rig());
+        rig.known.insert("OS2L".into(), vec![known("OS2L line", "OS2L line", &[Role::Input])]);
+        rig.adapters.insert("OS2L".into(), AdapterState::Running);
+        for universe in [0, 1] {
+            assert!(tick(&mut show, &rig, universe, ("OS2L", "OS2L line"), Role::Input));
+        }
     }
 
     #[test]
