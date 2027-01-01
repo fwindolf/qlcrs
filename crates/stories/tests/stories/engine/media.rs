@@ -207,6 +207,8 @@ fn trigger_target() {
 fn trigger_thresholds() {
     let (mut stage, _) = ear(1, 1, BarDrives::Function(Some(TEN)));
     stage.operate(DeskAction::Enable(EAR, true));
+    // It may have heard the full volume that it has at first.
+    stage.sounds(0);
     for (percent, runs) in [(39, false), (40, true), (20, true), (19, false), (39, false)] {
         stage.sounds(percent);
         assert_eq!(!stage.running().is_empty(), runs, "{percent}%");
