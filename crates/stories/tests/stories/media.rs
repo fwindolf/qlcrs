@@ -93,7 +93,10 @@ fn open_files(screen: &Screen, button: &'static str, files: &[PathBuf], cx: &mut
 /// A file next to the project, and one in another folder.
 fn files(screen: &Screen, names: [&str; 2], cx: &mut TestAppContext) -> [PathBuf; 2] {
     let folder = screen.session.read_with(cx, |session, _| session.now().folder.clone());
-    [folder.expect("the project is a file").join(names[0]), PathBuf::from("/music").join(names[1])]
+    [
+        folder.expect("the project is a file").join(names[0]),
+        PathBuf::from(format!("/music/{}", names[1])),
+    ]
 }
 
 fn named<'a>(session: &'a Session, name: &str) -> Option<&'a Function> {
