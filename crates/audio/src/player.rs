@@ -55,7 +55,7 @@ impl Line {
 enum News {
     Output(DeviceRef, Result<Output, String>),
     /// The number says for which attempt.
-    Voice(SoundId, u64, Result<Arc<Control>, String>),
+    Voice(SoundId, u64, Result<(Voice, Arc<Control>), String>),
 }
 
 struct Playing {
@@ -202,6 +202,12 @@ impl Player {
                     self.lines.remove(&device);
                     thread::spawn(move || drop(output));
                 }
+                // It was given up and searched again, and that was faster.
+                News::Output(device, output)
+                    if matches!(self.lines.get(&device), Some(Line::Open { .. })) =>
+                {
+                    thread::spawn(move || drop(output));
+                }
                 News::Output(device, Ok(output)) => {
                     self.lines.insert(device, Line::Open { output, since: Instant::now() });
                 }
@@ -211,18 +217,23 @@ impl Player {
                 News::Voice(id, attempt, voice) => {
                     let sound = self.sounds.get_mut(&id).filter(|sound| sound.attempt == attempt);
                     match (sound, voice) {
-                        (Some(sound), Ok(control)) => {
+                        (Some(sound), Ok((voice, control))) => {
                             sound.is_opening = false;
                             sound.reported_ms = control.position_ms();
                             sound.voice = Some(control);
+                            // Before it is heard.
                             sound.tell();
+                            let Some(Line::Open { output, .. }) = self.lines.get(&sound.line)
+                            else {
+                                unreachable!("it stays open while a sound needs it")
+                            };
+                            output.mixer.add(voice);
                         }
                         (Some(_), Err(error)) => {
                             self.sounds.remove(&id);
                             send(replies, id, SoundState::Failed(error));
                         }
-                        (None, Ok(control)) => control.end(0),
-                        (None, Err(_)) => {}
+                        (None, _) => {}
                     }
                 }
             }
@@ -305,7 +316,7 @@ impl Player {
                 sound.problem = Some(problem.clone());
                 send(replies, id, SoundState::Problem(problem));
             }
-            let Line::Open { output, .. } = line else { continue };
+            let Line::Open { .. } = line else { continue };
             if sound.voice.is_some() || sound.is_opening {
                 // One that ends needs no other device any more.
                 if sound.line == name || sound.fade_out_ms.is_some() {
@@ -316,13 +327,10 @@ impl Player {
             sound.line = name;
             sound.count_wait();
             sound.is_opening = true;
-            let (mixer, settings) = (output.mixer.clone(), sound.settings.clone());
+            let settings = sound.settings.clone();
             let (sender, attempt) = (self.sender.clone(), sound.attempt);
             thread::spawn(move || {
-                let voice = careful(|| Voice::open(&settings)).map(|(voice, control)| {
-                    mixer.add(voice);
-                    control
-                });
+                let voice = careful(|| Voice::open(&settings));
                 let _ = sender.send(News::Voice(id, attempt, voice));
             });
         }
@@ -618,6 +626,20 @@ mod tests {
         assert_eq!(rig.hear(3), [0.8, 0.4, 0.0]);
         assert_eq!(rig.states(), [], "the engine knows");
         assert!(rig.player.sounds.is_empty());
+    }
+
+    #[test]
+    fn a_sound_that_ends_while_its_file_opens_is_never_heard() {
+        let (_folder, settings) = stairs();
+        write(&settings.file, (0..RATE).map(|_| 1.0));
+        let mut rig = Rig::new();
+        rig.player.handle(Request::Play { sound: ID, settings }, &rig.replies);
+        rig.player.handle(Request::EndSound { sound: ID, fade_out_ms: 0 }, &rig.replies);
+        for _ in 0..30 {
+            thread::sleep(Duration::from_millis(10));
+            assert_eq!(rig.hear(1), [0.0]);
+            rig.player.idle(&rig.replies);
+        }
     }
 
     #[test]
