@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, ElementId, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
+    Keystroke, Pixels, Point, TestAppContext, px, size,
+};
 use qlcrs_api::{Devices, Event, FromEngine};
 use qlcrs_core::{
     ChannelDef, FixtureDef, FixtureMode, GenericMode, InputProfile, LiveAction, Modifier,
@@ -240,7 +243,36 @@ pub fn open_as(
     (screen, socket)
 }
 
+/// An event as the system sends it.
+pub fn send(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
+pub fn key(screen: &Screen, key: &'static str, down: bool, cx: &mut TestAppContext) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    match down {
+        true => {
+            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+            send(screen, event, cx);
+        }
+        false => send(screen, KeyUpEvent { keystroke }, cx),
+    }
+}
+
 impl Screen {
+    pub fn center(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Point<Pixels> {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds().center()
+        })
+        .unwrap()
+    }
+
     /// Waits for an answer of the engine.
     pub fn wait(&self, cx: &mut TestAppContext, wanted: impl Fn(&Session) -> bool) {
         let until = Instant::now() + Duration::from_secs(20);
@@ -257,7 +289,7 @@ impl Screen {
         }
     }
 
-    pub fn click(&self, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) {
+    pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             window.click(id, cx);

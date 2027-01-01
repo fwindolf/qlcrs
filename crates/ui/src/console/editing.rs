@@ -576,6 +576,9 @@ impl Console {
     pub(super) fn forget_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = Editing::default();
         self.cues = CueViews::default();
+        // Nothing that is held goes on in another show, which has not heard of its beginning either.
+        (self.held, self.repeat, self.wheel, self.typing) = (None, None, None, None);
+        self.keys.clear();
         if std::mem::take(&mut self.has_asked) {
             window.defer(cx, |window, cx| window.close_all_dialogs(cx));
         }

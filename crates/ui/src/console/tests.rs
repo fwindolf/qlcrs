@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    AppContext, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point,
     px, size,
 };
@@ -19,9 +19,12 @@ use qlcrs_core::{
 use qlcrs_api::Request;
 
 use super::edits::{self, New, Place};
+use crate::arguments;
 use crate::session::Session;
-use crate::testing::{Screen, open};
+use crate::testing::{Screen, key, open, open_as, project, send};
 
+/// A slider of the test project, for the scene below.
+const FADER: WidgetId = WidgetId(8);
 /// Scenes and chasers of the test project.
 const WARM: FunctionId = FunctionId(3);
 const PALETTES: FunctionId = FunctionId(23);
@@ -78,26 +81,6 @@ fn on_console(test: &str, widgets: Vec<(WidgetId, Widget)>, cx: &mut TestAppCont
     screen
 }
 
-fn send(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.dispatch_event(event.to_platform_input(), cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-}
-
-fn key(screen: &Screen, key: &'static str, down: bool, cx: &mut TestAppContext) {
-    let keystroke = Keystroke::parse(key).unwrap();
-    match down {
-        true => {
-            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
-            send(screen, event, cx);
-        }
-        false => send(screen, KeyUpEvent { keystroke }, cx),
-    }
-}
-
 fn is_active(screen: &Screen, function: FunctionId, cx: &mut TestAppContext) -> bool {
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| session.is_active(function))
@@ -108,12 +91,7 @@ fn on(id: WidgetId) -> (&'static str, usize) {
 }
 
 fn scroll(screen: &Screen, over: WidgetId, lines: f32, cx: &mut TestAppContext) {
-    let position = cx
-        .update_window(screen.window, |_, window, cx| {
-            window.render_frame(cx);
-            window.find(on(over)).bounds().center()
-        })
-        .unwrap();
+    let position = screen.center(on(over), cx);
     send(screen, MouseMoveEvent { position, ..Default::default() }, cx);
     let delta = ScrollDelta::Lines(point(0.0, lines));
     send(screen, ScrollEvent { position, delta, ..Default::default() }, cx);
@@ -493,6 +471,33 @@ fn nothing_of_the_last_project_reaches_the_next(cx: &mut TestAppContext) {
         assert_eq!(session.now().show.console, before.console);
         assert!(before.console.values().all(|widget| widget.style.picture.is_none()));
     });
+}
+
+#[gpui_kit::test]
+fn a_held_slider_does_not_move_in_the_next_project(cx: &mut TestAppContext) {
+    // Here the show is operated as soon as it is open.
+    let options = arguments::parse(["--kiosk".into(), project().into()]).unwrap();
+    let (screen, _) = open_as("console-held", |_| None, &options, cx);
+    screen.wait(cx, |session| session.now().live.operating);
+    let value = |session: &Session| session.now().desk.get(&FADER).cloned();
+    let at = screen.center(on(FADER), cx);
+    let button = MouseButton::Left;
+    send(&screen, MouseDownEvent { button, position: at, ..Default::default() }, cx);
+    let pull = |by, cx: &mut TestAppContext| {
+        let position = at + point(px(0.0), px(by));
+        send(&screen, MouseMoveEvent { position, ..Default::default() }, cx);
+    };
+    let before = screen.session.read_with(cx, |session, _| value(session));
+    pull(-20.0, cx);
+    screen.wait(cx, |session| value(session) != before);
+
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.session.update(cx, |session, cx| session.open(project(), cx));
+    screen.wait(cx, |session| session.opened != opened && session.now().live.operating);
+    let before = screen.session.read_with(cx, |session, _| value(session));
+    pull(-40.0, cx);
+    screen.settle(cx);
+    assert_eq!(screen.session.read_with(cx, |session, _| value(session)), before);
 }
 
 #[gpui_kit::test]

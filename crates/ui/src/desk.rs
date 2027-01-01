@@ -3,6 +3,8 @@
 mod clone;
 mod cues;
 mod strips;
+#[cfg(test)]
+mod tests;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,6 +147,8 @@ pub struct Desk {
     /// One of [`TABS`].
     tab: usize,
     held: Option<Held>,
+    /// The key that is down on the flash button of a playback.
+    flash_key: Option<(CueStackId, String)>,
     /// What a fader has sent last.
     sent: Option<(Fader, u8, Instant)>,
     /// Draws again when [`UNTIL_ANSWER`] is over.
@@ -171,7 +175,7 @@ pub struct Desk {
     cues: UniformListScrollHandle,
     /// [`Session::opened`] of the project that is shown.
     opened: u64,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl Desk {
@@ -188,8 +192,11 @@ impl Desk {
         let page_field =
             cx.new(|cx| NumberField::new("desk-page", tr!("Page"), 1, 1..=PAGES, window, cx));
         let input = cx.new(|cx| InputState::new(window, cx));
+        let focus = cx.focus_handle();
         let subscriptions = [
             chosen,
+            // Whatever has the focus then hears the key go up.
+            cx.on_focus_out(&focus, window, |this, _, _, cx| this.end_flash_key(cx)),
             cx.subscribe_in(&page_field, window, |this, _, chosen: &Chosen, window, cx| {
                 this.open_page(chosen.0 - 1, window, cx);
             }),
@@ -217,11 +224,12 @@ impl Desk {
             patched: Patched::default(),
             tab: 0,
             held: None,
+            flash_key: None,
             sent: None,
             _answer: Task::ready(()),
             typing: None,
             input,
-            focus: cx.focus_handle(),
+            focus,
             travels: [(); 2].map(|()| Rc::new(Cell::default())),
             stack: CueStackId(0),
             edits_cue: false,
@@ -257,11 +265,13 @@ impl Desk {
             self.selected.clear();
             self.edited = None;
             self.pages.clear();
+            // Nothing that is held goes on in another show.
+            (self.held, self.flash_key, self.sent) = (None, None, None);
             self.typing = None;
             self.open_page(0, window, cx);
         }
         if !is_connected {
-            self.held = None;
+            (self.held, self.flash_key) = (None, None);
             self.typing = None;
         }
         let is_same = std::ptr::eq(self.patched.of.as_ptr(), Arc::as_ptr(&show));
@@ -442,15 +452,31 @@ impl Desk {
                     self.keep_in_cue(fader, value, cx);
                 }
             }
-            Some(Held::Flash(id)) => self.act(SimpleDeskAction::Flash(id, false), cx),
+            Some(Held::Flash(id)) => self.end_flash(id, cx),
             None => return,
         }
         cx.notify();
     }
 
+    fn end_flash_key(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.flash_key.take() {
+            self.end_flash(id, cx);
+        }
+    }
+
+    /// The mouse and a key can hold the same playback.
+    fn end_flash(&mut self, id: CueStackId, cx: &mut Context<Self>) {
+        let has_mouse = matches!(self.held, Some(Held::Flash(held)) if held == id);
+        let has_key = self.flash_key.as_ref().is_some_and(|(held, _)| *held == id);
+        if !has_mouse && !has_key {
+            self.act(SimpleDeskAction::Flash(id, false), cx);
+        }
+    }
+
     /// Ends what is held, because its end may not be noticed.
     pub fn let_go(&mut self, cx: &mut Context<Self>) {
         self.end_hold(cx);
+        self.end_flash_key(cx);
     }
 
     fn step(&mut self, fader: Fader, key: &str, cx: &mut Context<Self>) -> bool {
@@ -692,9 +718,9 @@ impl Render for Desk {
             .size_full()
             .track_focus(&self.focus)
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                let is_meant = matches!(event.keystroke.key.as_str(), "space" | "enter");
-                if is_meant && matches!(this.held, Some(Held::Flash(_))) {
-                    this.end_hold(cx);
+                let is_it = |(_, key): &(_, String)| *key == event.keystroke.key;
+                if this.flash_key.as_ref().is_some_and(is_it) {
+                    this.end_flash_key(cx);
                 }
             }))
             .child(self.tools(cx))

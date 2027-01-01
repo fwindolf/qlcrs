@@ -305,10 +305,18 @@ impl Desk {
         self.show_edited_cue(cx);
     }
 
-    /// Until the mouse button or the key goes up.
-    fn flash(&mut self, id: CueStackId, cx: &mut Context<Self>) {
+    /// Until the mouse button goes up.
+    fn flash_with_mouse(&mut self, id: CueStackId, cx: &mut Context<Self>) {
         if self.held.is_none() && self.has_cues(id, cx) {
             self.held = Some(Held::Flash(id));
+            self.act(SimpleDeskAction::Flash(id, true), cx);
+        }
+    }
+
+    /// Until the key goes up.
+    fn flash_with_key(&mut self, id: CueStackId, key: &str, cx: &mut Context<Self>) {
+        if self.flash_key.is_none() && self.has_cues(id, cx) {
+            self.flash_key = Some((id, key.into()));
             self.act(SimpleDeskAction::Flash(id, true), cx);
         }
     }
@@ -409,11 +417,12 @@ impl Desk {
                 .child("F")
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| this.flash(id, cx)),
+                    cx.listener(move |this, _, _, cx| this.flash_with_mouse(id, cx)),
                 )
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "space" | "enter") {
-                        this.flash(id, cx);
+                    let key = event.keystroke.key.as_str();
+                    if matches!(key, "space" | "enter") {
+                        this.flash_with_key(id, key, cx);
                         cx.stop_propagation();
                     }
                 }));
