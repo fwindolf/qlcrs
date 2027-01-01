@@ -198,6 +198,8 @@ fn a_browser_that_left_the_network_holds_no_button() {
 #[test]
 fn a_second_page_says_if_it_is_not_what_was_asked_for() {
     let page = Page::open("second", None);
+    // It answers once it has joined the engine.
+    assert!(request(&page, "GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 200 "));
     let (socket, port) = (page.socket(), page.port());
     assert_eq!(found(socket, port, false), Found::Same);
     assert_eq!(found(socket, port, true), Found::Other);
