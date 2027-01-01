@@ -49,6 +49,9 @@ impl Driver for Devices {
                         address,
                         name,
                         description: String::new(),
+                        universes: vec![0],
+                        is_silent: false,
+                        broadcast: None,
                     }]));
                 }
             }

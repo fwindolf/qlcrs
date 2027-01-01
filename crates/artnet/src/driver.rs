@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use qlcrs_core::{Node, Patch, RdmQuestion, Role};
 use qlcrs_device::rdm::Asked;
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Listener, bind_shared, find_interface, interfaces, known_devices};
+use qlcrs_net::{Interface, Listener, bind_shared, find_interface, interfaces, known_devices};
 
 use crate::network::{Network, Port};
 use crate::packet::{self, Sequence};
@@ -237,8 +237,9 @@ impl ArtNet {
         let is_first = self.looked.replace(Instant::now()).is_none();
         self.listen(replies);
         let now = interfaces();
+        let asked = self.asked();
         let mut network = self.network();
-        let nodes = network.nodes();
+        let nodes = network.nodes(&asked);
         if is_first || network.interfaces != now {
             replies.send(Reply::Devices(known_devices(&now, &roles())));
             network.interfaces = now;
@@ -254,9 +255,14 @@ impl ArtNet {
         }
     }
 
-    fn poll(&self) {
+    /// Where nodes are searched.
+    fn asked(&self) -> Vec<Interface> {
         let outputs = self.lines.values().filter(|line| line.role == Role::Output);
-        let interfaces = outputs.filter_map(|line| line.settings.as_ref()?.interface);
+        outputs.filter_map(|line| line.settings.as_ref()?.interface).collect()
+    }
+
+    fn poll(&self) {
+        let interfaces = self.asked().into_iter();
         for address in interfaces.map(|interface| interface.broadcast).collect::<BTreeSet<_>>() {
             // Failed outputs report it, and the next search follows soon.
             let _ = self.socket.send_to(&packet::poll(), (address, packet::PORT));

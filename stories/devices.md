@@ -30,7 +30,7 @@ In QLC+ 4: `inputoutputmanager.cpp`, `inputoutputpatcheditor.cpp`, `inputprofile
 | device-same-model | 4 5 | uses several controllers of one model | each keeps its universe |
 | artnet-output | 4 5 | sets address, Art-Net universe, port and mode of an output | the packets arrive there |
 | artnet-input | 4 5 | receives Art-Net | values reach the console |
-| artnet-nodes | 4 5 | looks which nodes are in the network | they are listed |
+| artnet-nodes | 4 5 | looks which nodes are in the network | they are listed with the universes that reach them, also one that stopped answering |
 | sacn | 4 5 | sends and receives E1.31, by multicast or address, with a priority | packets are right |
 | osc | 4 5 | sends and receives OSC, with ports and addresses | values and feedback arrive |
 | midi-options | 4 5 | sets channel, mode and start message of a MIDI device | notes, controllers and programs work that way |

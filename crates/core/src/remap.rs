@@ -54,6 +54,18 @@ impl Remap {
         Some(new)
     }
 
+    /// The old fixtures without any connection.
+    pub fn unconnected<'a>(&'a self, show: &'a Show) -> impl Iterator<Item = FixtureId> + 'a {
+        let connected: BTreeSet<_> = self.pairs.iter().map(|(old, _)| old.0).collect();
+        show.fixtures.keys().copied().filter(move |id| !connected.contains(id))
+    }
+
+    /// Clones all fixtures that are not connected yet, as far as their addresses are free. Gives the new ones.
+    pub fn clone_others(&mut self, show: &Show) -> Vec<FixtureId> {
+        let others: Vec<_> = self.unconnected(show).collect();
+        others.into_iter().filter_map(|id| self.clone_fixture(show, id)).collect()
+    }
+
     fn put(&mut self, id: FixtureId, fixture: Fixture, def: &Arc<FixtureDef>) {
         if let Some(Command::PutDefinition(def)) = self.rig.put_definition(def, &fixture.mode) {
             self.rig.definitions.insert(fixture.def.clone(), def);

@@ -105,15 +105,23 @@ pub fn warning(show: &Show, remap: &Remap) -> Option<String> {
     }
     let channels: BTreeSet<_> = remap.pairs.iter().map(|(old, _)| *old).collect();
     let (mut none, mut some) = (0, 0);
+    let mut name = None;
     for (&id, fixture) in &show.fixtures {
         match channels.range((id, 0)..=(id, u16::MAX)).count() {
-            0 => none += 1,
+            0 => {
+                none += 1;
+                name = Some(&fixture.name);
+            }
             connected if connected < show.channel_count(fixture) => some += 1,
             _ => {}
         }
     }
     let lose = |many| if many == 1 { "loses" } else { "lose" };
-    let all = |many| format!("{} {} all values", count(many, "source fixture"), lose(many));
+    let all = |many| {
+        let who = name.filter(|name| many == 1 && !name.is_empty());
+        let who = who.cloned().unwrap_or_else(|| count(many, "source fixture"));
+        format!("{who} {} all values", lose(many))
+    };
     match (none, some) {
         (0, 0) => None,
         (none, 0) => Some(all(none)),

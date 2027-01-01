@@ -91,7 +91,14 @@ impl Driver for Pads {
             }]));
             let address = std::net::Ipv4Addr::LOCALHOST;
             let (name, description) = ("Node".into(), String::new());
-            replies.send(Reply::Nodes(vec![Node { address, name, description }]));
+            replies.send(Reply::Nodes(vec![Node {
+                address,
+                name,
+                description,
+                universes: Vec::new(),
+                is_silent: false,
+                broadcast: None,
+            }]));
         }
     }
 }

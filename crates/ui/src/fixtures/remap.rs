@@ -261,6 +261,19 @@ impl RemapForm {
         self.show_new(new, cx);
     }
 
+    fn clone_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remap.clone_others(&self.show);
+        self.target.open_universes(&self.remap.rig);
+        self.refill(cx);
+        let title = match self.remap.unconnected(&self.show).count() {
+            0 => return,
+            1 => "1 fixture was not cloned".into(),
+            count => format!("{count} fixtures were not cloned"),
+        };
+        let text = "Their addresses are in use on the right. Delete what is there first.";
+        tell(title, vec![text.into()], window, cx);
+    }
+
     fn show_new(&mut self, new: FixtureId, cx: &mut Context<Self>) {
         self.target.open_universes(&self.remap.rig);
         self.refill(cx);
@@ -617,10 +630,15 @@ impl RemapForm {
             true => "Clone the selected source fixture and connect it",
             false => "Select a source fixture to clone it",
         };
+        let has_others = self.remap.unconnected(&self.show).next().is_some();
+        let others = match has_others {
+            true => "Clone all source fixtures that are not connected",
+            false => "All source fixtures are connected",
+        };
         v_flex()
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            // In the smallest window the list beside it is hardly higher.
             .child(
                 tool("import-targets", QlcIcon::Import, "Import fixtures…", true)
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
@@ -637,6 +655,10 @@ impl RemapForm {
             .child(
                 tool("clone-source", QlcIcon::Copy, clone, can_clone)
                     .on_click(cx.listener(|this, _, window, cx| this.clone_selected(window, cx))),
+            )
+            .child(
+                tool("clone-others", QlcIcon::CopyToAll, others, has_others)
+                    .on_click(cx.listener(|this, _, window, cx| this.clone_others(window, cx))),
             )
             .child(line())
             .child(

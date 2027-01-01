@@ -223,4 +223,34 @@ fn remap_automatically() {
         assert_eq!(scene(&show), [(front.0.0, 1, 9)]);
         std::fs::remove_dir_all(folder).unwrap();
     });
+    in_remap("qlcrs-story-remap-others", |screen, folder, cx| {
+        // All tools have room in the smallest window.
+        let smallest = size(px(860.0), px(520.0));
+        VisualTestContext::from_window(screen.window, cx).simulate_resize(smallest);
+        cx.run_until_parked();
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let list = window.find("connections").bounds();
+            assert!(window.find("disconnect").bounds().bottom() <= list.bottom());
+        })
+        .unwrap();
+        let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        // One lamp is exchanged, and all others stay.
+        screen.click("add-target", cx);
+        type_into(screen, "dimmer-channels", "2", cx);
+        type_into(screen, "fixture-name", "New", cx);
+        type_into(screen, "address", "400", cx);
+        accept_inner(screen, "dimmer-channels", cx);
+        click(screen, "source-fixture 1", cx);
+        screen.click("connect", cx);
+        screen.click("clone-others", cx);
+        let show = remapped(screen, folder, cx);
+        let names = |show: &Show| -> BTreeSet<_> {
+            show.fixtures.values().map(|it| (it.address, it.name.clone())).collect()
+        };
+        let mut expected = names(&before);
+        expected.retain(|(_, name)| *name != before.fixtures[&DIMMERS].name);
+        expected.insert((399, "New".into()));
+        assert_eq!(names(&show), expected);
+    });
 }

@@ -193,6 +193,23 @@ fn clones_change_nothing() {
 }
 
 #[test]
+fn all_others_are_cloned_where_there_is_room() {
+    let show = show();
+    // The new one is connected with the first and takes the place of the second.
+    let address = show.fixtures[&PAR_2].address;
+    let mut rig = new_rig();
+    let moved = Fixture { address, ..rig.fixtures[&MOVER].clone() };
+    rig.apply(&[Command::PutFixture(MOVER, moved)]).unwrap();
+    let mut remap = Remap { rig, pairs: Vec::new() };
+    remap.connect_fixtures(&show, PAR, MOVER);
+    assert_eq!(remap.clone_others(&show), []);
+    assert!(remap.unconnected(&show).eq([PAR_2]));
+    remap.rig.fixtures.get_mut(&MOVER).unwrap().address = 400;
+    assert_eq!(remap.clone_others(&show).len(), 1);
+    assert_eq!(remap.unconnected(&show).next(), None);
+}
+
+#[test]
 fn another_mover_keeps_what_it_can_do() {
     let show = stage();
     // It has one head, and no colours.

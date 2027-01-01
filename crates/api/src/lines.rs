@@ -1,9 +1,12 @@
 //! Which devices there are for a universe, and what connects them with it, for every client that lists them.
 
 use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
 
 use crate::{AdapterState, Connection, ConnectionState, Devices};
-use qlcrs_core::{Command, DeviceOption, DeviceRef, KnownDevice, Patch, Role, Show, Universe};
+use qlcrs_core::{
+    Command, DeviceOption, DeviceRef, KnownDevice, Node, Patch, Role, Show, Universe,
+};
 
 /// Several universes can use the same device of these kinds, each with settings of its own.
 const SHARED: [&str; 4] = ["ArtNet", "E1.31", "OSC", "SPI"];
@@ -157,6 +160,29 @@ pub fn used_by(show: &Show, devices: &Devices, line: &DeviceLine) -> Vec<(u16, R
             }
     });
     mine.map(|(id, (_, role, _))| (id, role)).collect()
+}
+
+/// The universes of the show whose output reaches a node, in the order of the show, each with its number
+/// in the protocol.
+pub fn sent_to(show: &Show, devices: &Devices, adapter: &str, node: &Node) -> Vec<(u16, u16)> {
+    let reaches = |connection: Connection| {
+        let (_, used) = devices.settings.iter().find(|(other, _)| *other == connection)?;
+        let to: Ipv4Addr = used.get("outputIP")?.parse().ok()?;
+        let universe: u16 = used.get("outputUni")?.parse().ok()?;
+        // One that does not say what it takes can still be the only one that gets it.
+        let is_alone = to == node.address && node.universes.is_empty();
+        let arrives = to == node.address || to.is_broadcast() || node.broadcast == Some(to);
+        (is_alone || (arrives && node.universes.contains(&universe))).then_some(universe)
+    };
+    let sends = |(&id, universe): (&u16, &Universe)| {
+        let mut outputs = patches(id, universe).filter(|(_, role, _)| *role == Role::Output);
+        outputs
+            .find_map(|(connection, _, patch)| {
+                reaches(connection).filter(|_| patch.adapter == adapter)
+            })
+            .map(|number| (id, number))
+    };
+    show.universes.iter().filter_map(sends).collect()
 }
 
 /// What can be set for a patch. Without its device, the settings are those of another one of its
@@ -323,10 +349,10 @@ mod tests {
 
     use crate::{AdapterState, Connection, ConnectionState, Devices};
     use qlcrs_core::{
-        DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role, Show, Universe,
+        DeviceOption, DeviceRef, KnownDevice, Node, OptionKind, Patch, Role, Show, Universe,
     };
 
-    use super::{Use, connect, lines, used_by};
+    use super::{Use, connect, lines, sent_to, used_by};
 
     fn known(id: &str, name: &str, roles: &[Role]) -> KnownDevice {
         let device = DeviceRef { id: Some(id.into()), name: Some(name.into()), line: None };
@@ -341,6 +367,42 @@ mod tests {
         let known: BTreeMap<_, _> = [("MIDI".into(), midi), ("ArtNet".into(), net)].into();
         let adapters = known.keys().cloned().map(|name| (name, AdapterState::Running));
         Devices { adapters: adapters.collect(), known, ..Devices::default() }
+    }
+
+    #[test]
+    fn a_node_is_named_by_the_universes_that_reach_it() {
+        let (device, options) = (DeviceRef::default(), BTreeMap::new());
+        let output = Patch { adapter: "ArtNet".into(), device, options };
+        let universe = Universe { outputs: vec![output], ..Universe::default() };
+        let all = (0..4).map(|id| (id, universe.clone()));
+        let show = Show { universes: all.collect(), ..Show::default() };
+        let uses = |id, ip: &str, number: &str| {
+            let used = [("outputIP", ip), ("outputUni", number)];
+            let used = used.map(|(name, value)| (name.into(), value.into()));
+            (Connection::Output(id, 0), used.into())
+        };
+        let settings = vec![
+            uses(0, "10.0.0.255", "0"),
+            uses(1, "10.0.0.7", "1"),
+            uses(2, "10.0.0.8", "1"),
+            uses(3, "10.1.255.255", "0"),
+        ];
+        let devices = Devices { settings, ..Devices::default() };
+        let gets = |address: [u8; 4], broadcast: [u8; 4], universes: &[u16]| {
+            let (name, description) = (String::new(), String::new());
+            let (address, universes) = (address.into(), universes.into());
+            let broadcast = Some(broadcast.into());
+            let node = Node { address, broadcast, name, description, universes, is_silent: false };
+            sent_to(&show, &devices, "ArtNet", &node)
+        };
+        let near = [10, 0, 0, 255];
+        assert_eq!(gets([10, 0, 0, 7], near, &[0, 1]), [(0, 0), (1, 1)]);
+        assert_eq!(gets([10, 0, 0, 8], near, &[0]), [(0, 0)]);
+        assert!(gets([10, 0, 0, 7], near, &[5]).is_empty());
+        assert_eq!(gets([10, 0, 0, 7], near, &[]), [(1, 1)]);
+        // The size of a network cannot be seen in its address.
+        assert_eq!(gets([10, 1, 254, 3], [10, 1, 255, 255], &[0]), [(3, 0)]);
+        assert!(gets([10, 1, 2, 3], [10, 1, 3, 255], &[0]).is_empty());
     }
 
     fn tick(show: &mut Show, rig: &Devices, id: u16, name: (&str, &str), role: Role) -> bool {

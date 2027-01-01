@@ -1,5 +1,6 @@
 //! The whole way from a click in the window through the engine and the real adapters to what a device gets.
 
+use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
@@ -54,6 +55,19 @@ fn until(screen: &Screen, what: &str, cx: &mut TestAppContext, mut is_done: impl
 fn until_connected(screen: &Screen, connection: Connection, cx: &mut TestAppContext) {
     screen.wait(cx, |session| {
         session.now().devices.connections.contains(&(connection, ConnectionState::Connected))
+    });
+}
+
+/// A connection works with its old settings until the adapter has the new ones.
+fn until_used(
+    screen: &Screen,
+    connection: Connection,
+    (option, value): (&str, &str),
+    cx: &mut TestAppContext,
+) {
+    screen.wait(cx, |session| {
+        let mut all = session.now().devices.settings.iter();
+        all.any(|(it, used)| *it == connection && used.get(option).is_some_and(|it| it == value))
     });
 }
 
@@ -324,7 +338,6 @@ pub fn artnet_nodes() {
     let node = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     with_adapter(only!("ArtNet", "story-artnet"), "story-artnet-nodes", |screen, cx| {
         connect_artnet(screen, cx);
-        screen.click(SharedString::from(format!("device-ArtNet-{LOCALHOST}")), cx);
         let row = SharedString::from(format!("node-ArtNet-{LOCALHOST}"));
         assert!(!is_there(screen, row.clone(), cx));
         let mut answer = [&b"Art-Net\0\0\x21"[..], &[0; 230]].concat();
@@ -335,7 +348,11 @@ pub fn artnet_nodes() {
             let nodes = session.now().devices.nodes.get("ArtNet");
             nodes.is_some_and(|nodes| nodes.iter().any(|node| node.name == "Balcony"))
         });
-        assert!(is_there(screen, row, cx));
+        assert!(is_there(screen, row.clone(), cx));
+        // The user must see when it stops, for example because it lost its power.
+        let silent = SharedString::from(format!("silent-{row}"));
+        assert!(!is_there(screen, silent.clone(), cx));
+        until_there(screen, silent, cx);
     });
 }
 
@@ -345,7 +362,7 @@ pub fn artnet_input() {
         put_slider(screen, 0, 2, cx);
         connect(screen, 0, &format!("Input-ArtNet-{LOCALHOST}"), cx);
         set(screen, "configure-ArtNet", &[("option inputUni 0", "5")], cx);
-        until_connected(screen, Connection::Input(0), cx);
+        until_used(screen, Connection::Input(0), ("inputUni", "5"), cx);
         let console = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let packet = [&b"Art-Net\0\0\x50\0\x0e\0\0"[..], &[5, 0, 0, 4], &[0, 0, 77, 0]].concat();
         console.send_to(&packet, (Ipv4Addr::LOCALHOST, PORT)).unwrap();
@@ -437,9 +454,8 @@ pub fn osc() {
         receive(screen, &socket, cx, |packet| {
             packet.starts_with(b"/0/dmx/1\0") && packet.ends_with(&value)
         });
-        for connection in [Connection::Input(OLD), Connection::Feedback(OLD)] {
-            until_connected(screen, connection, cx);
-        }
+        until_used(screen, Connection::Input(OLD), ("inputPort", OSC_PORT), cx);
+        until_used(screen, Connection::Feedback(OLD), ("feedbackPort", &port), cx);
         let fader = |value: f32| [&b"/fader\0\0,f\0\0"[..], &value.to_be_bytes()].concat();
         socket.send_to(&fader(0.5), format!("{LOCALHOST}:{OSC_PORT}")).unwrap();
         until_slider(screen, 127, cx);
@@ -461,8 +477,13 @@ pub fn os2l() {
         connect(screen, 0, "Input-OS2L-OS2L line", cx);
         set(screen, "configure-OS2L", &[("option hostPort 0", &port.to_string())], cx);
         drop(taken);
-        until_connected(screen, Connection::Input(0), cx);
-        let mut program = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let program = RefCell::new(None);
+        screen.wait(cx, |_| {
+            let found = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok();
+            program.replace(found);
+            program.borrow().is_some()
+        });
+        let mut program = program.into_inner().unwrap();
         for (control, message) in [
             (BEAT, r#"{"evt":"beat","pos":0}"#),
             (BUTTON, r#"{"evt":"btn","name":"123456789","state":"on"}"#),

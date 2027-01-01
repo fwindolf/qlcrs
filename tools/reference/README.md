@@ -140,7 +140,7 @@ QLCrs differs from QLC+ on purpose here:
 | An Art-Net input gets nothing if the last byte of its universe in the network is 128 or more. | It gets its values. |
 | Answers to a search for Art-Net devices have 8 bits of the universe where the standard has 4. | They have 4. |
 | Only the first of several inputs for the same Art-Net universe gets values. | All of them do. |
-| An Art-Net node stays in the list for good. | It goes when it has not answered for 10 seconds. |
+| An Art-Net node stays in the list for good. | After 10 seconds without an answer it says "No answer", and it goes when nothing searches in its network any more. |
 | OSC sends no dark channels at the start. | It sends all channels in use, because the receiver may still have others from before. |
 | An OSC control that was not used yet gets no light if its profile does not know its path. | It gets the light as soon as it is used. |
 | Every OSC name in a profile is used as a path. | Only those that begin with `/` are, for the others the path that came in counts. |

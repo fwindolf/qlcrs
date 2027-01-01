@@ -29,6 +29,10 @@ pub enum Packet<'a> {
     PollReply {
         name: String,
         description: String,
+        /// What it takes from the network.
+        universes: Vec<u16>,
+        /// The number of its network card, by which it is known under another address.
+        card: [u8; 6],
     },
     /// Devices that a node has found at its output.
     Devices {
@@ -53,10 +57,21 @@ pub fn read(packet: &[u8]) -> Option<Packet<'_>> {
             Some(Packet::Dmx { universe: u16::from_le_bytes([low, high]), values })
         }
         POLL => Some(Packet::Poll),
-        POLL_REPLY => Some(Packet::PollReply {
-            name: text(rest.get(16..34)?),
-            description: text(rest.get(34..98)?),
-        }),
+        POLL_REPLY => {
+            let &[net, part] = rest.get(8..10)?.as_array()?;
+            // Some leave out the end.
+            let ports = rest.get(164..184).unwrap_or(&[0; 20]);
+            // Each of up to four ports says what it is, and has the last part of its universe.
+            let takes = (0..4).filter(|port| ports[*port] & 0x80 != 0);
+            let universe =
+                |port: usize| u16::from_be_bytes([net & 0x7f, part << 4 | ports[16 + port] & 15]);
+            Some(Packet::PollReply {
+                name: text(rest.get(16..34)?),
+                description: text(rest.get(34..98)?),
+                universes: takes.map(universe).collect(),
+                card: rest.get(191..197).and_then(|it| it.as_array().copied()).unwrap_or_default(),
+            })
+        }
         TOD_DATA => {
             let (head, devices) = rest.split_first_chunk::<18>()?;
             let count = usize::from(head[17]);
@@ -239,8 +254,22 @@ mod tests {
             [output[174], output[178], output[182], output[186], output[190]],
             [0x80, 0, 0x80, 0, 4]
         );
-        let (name, description) = (NAME.into(), LONG_NAME.into());
-        assert_eq!(read(&output), Some(Packet::PollReply { name, description }));
+        let reply = |universes: &[u16]| {
+            let (name, description) = (NAME.into(), LONG_NAME.into());
+            let (universes, card) = (universes.into(), [1, 2, 3, 4, 5, 6]);
+            Some(Packet::PollReply { name, description, universes, card })
+        };
+        assert_eq!(read(&output), reply(&[0x1234]));
+        assert_eq!(read(&input), reply(&[]));
+        // A converter with two outputs.
+        let mut two = output.clone();
+        (two[175], two[191]) = (0x80, 7);
+        assert_eq!(read(&two), reply(&[0x1234, 0x1237]));
+        // One that leaves out the end.
+        let Some(Packet::PollReply { name, universes, card, .. }) = read(&output[..194]) else {
+            panic!("it is not read")
+        };
+        assert_eq!((name.as_str(), universes, card), (NAME, vec![0x1234], [0; 6]));
     }
 
     #[test]

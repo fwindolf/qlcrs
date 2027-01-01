@@ -99,9 +99,15 @@ pub struct KnownDevice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub address: Ipv4Addr,
+    /// What is sent there reaches it, too. `None` if it is in no network of this computer.
+    pub broadcast: Option<Ipv4Addr>,
     /// As it calls itself.
     pub name: String,
     pub description: String,
+    /// The universes that it takes from the network, in the numbers of its protocol.
+    pub universes: Vec<u16>,
+    /// It answered before, and no longer does.
+    pub is_silent: bool,
 }
 
 /// One of the [`Patch::options`].

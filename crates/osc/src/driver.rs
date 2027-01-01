@@ -197,13 +197,18 @@ impl Osc {
             line.settings = settings.as_ref().ok().copied();
             // Somebody else gets the values.
             line.sent = [None; UNIVERSE_SIZE];
-            if let Ok(settings) = settings {
-                replies.send(Reply::Settings { line: id, options: settings.options(role) });
-            }
         }
-        if let Settings::ListenAt(port) = settings? {
-            self.listen(id, universe, port, replies)
-                .map_err(|error| LineState::Failed(error.to_string()))?;
+        let settings = settings?;
+        let listening = match settings {
+            Settings::ListenAt(port) => Some(self.listen(id, universe, port, replies)),
+            _ => None,
+        };
+        if is_new {
+            // Whoever sees them can rely on them.
+            replies.send(Reply::Settings { line: id, options: settings.options(role) });
+        }
+        if let Some(listening) = listening {
+            listening.map_err(|error| LineState::Failed(error.to_string()))?;
             // It may have failed before with the same settings.
             return Ok(true);
         }

@@ -275,8 +275,10 @@ fn both_sides_find_each_other() {
     };
     assert_eq!(comparable(next(0x21)), comparable(search.sent[0].clone()));
 
-    // It is gone when it no longer answers.
-    wait_for(&events, |event| *event == Event::Nodes(Vec::new()));
+    // It stays in the list when it no longer answers.
+    let is_silent =
+        |event: &Event| matches!(event, Event::Nodes(nodes) if nodes.iter().any(|it| it.is_silent));
+    wait_for(&events, is_silent);
 }
 
 /// Other systems do not have a second address of their own to send to.

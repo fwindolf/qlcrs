@@ -13,13 +13,15 @@ use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Request};
-use qlcrs_core::{Role, Show};
+use qlcrs_core::{Node, Role, Show};
 
-use super::lines::{DeviceLine, ROLES, Use, connect, full_name, lines, patches, universe, used_by};
+use super::lines::{
+    DeviceLine, ROLES, Use, connect, full_name, lines, patches, sent_to, universe, used_by,
+};
 use super::role_name;
 use super::settings::ask_for_settings;
 use crate::session::Session;
-use crate::shared::parts::{count, universe_name};
+use crate::shared::parts::universe_name;
 use crate::shared::tree::{folder_sign, tree_row};
 use crate::theme::{colours, sizes};
 
@@ -51,6 +53,14 @@ fn kind_row(kind: &str) -> SharedString {
 
 fn device_row(line: &DeviceLine) -> SharedString {
     format!("device-{}-{}", line.adapter, line.key).into()
+}
+
+fn nodes_row(kind: &str) -> SharedString {
+    format!("nodes-{kind}").into()
+}
+
+fn node_row(kind: &str, node: &Node) -> SharedString {
+    format!("node-{kind}-{}", node.address).into()
 }
 
 impl Mapping {
@@ -122,9 +132,15 @@ impl Mapping {
         let items = self.kinds.iter().map(|(kind, devices)| {
             let devices =
                 devices.iter().map(|line| TreeItem::new(device_row(line), line.name.clone()));
+            let nodes = self.devices.nodes.get(kind).map_or(&[][..], |nodes| nodes);
+            let heading = (!nodes.is_empty()).then(|| nodes_row(kind));
+            let heading = heading.map(|row| TreeItem::new(row, "Nodes").disabled(true));
+            let nodes =
+                nodes.iter().map(|node| TreeItem::new(node_row(kind, node), node.name.clone()));
+            let inside = devices.chain(heading).chain(nodes);
             let row = kind_row(kind);
             let is_open = !self.closed.contains(&row);
-            TreeItem::new(row, kind.clone()).expanded(is_open).children(devices)
+            TreeItem::new(row, kind.clone()).expanded(is_open).children(inside)
         });
         let items: Vec<_> = items.collect();
         let chosen = self.chosen.clone();
@@ -307,6 +323,78 @@ impl Mapping {
             .into_any_element()
     }
 
+    /// Another device in the network, and which universe of the show it gets.
+    fn node(&self, kind: &str, node: &Node, cx: &App) -> AnyElement {
+        let look = colours(cx);
+        let gets = sent_to(&self.show, &self.devices, kind, node);
+        let (got, numbers): (Vec<_>, Vec<_>) =
+            gets.into_iter().map(|(id, number)| (universe_name(&self.show, id), number)).unzip();
+        // Nothing of the show is sent to these, and their numbers help to find out why.
+        let open: Vec<_> =
+            node.universes.iter().filter(|number| !numbers.contains(number)).collect();
+        let open = match open[..] {
+            [] => String::new(),
+            [number] => format!("Art-Net universe {number}"),
+            _ => {
+                let numbers: Vec<_> = open.iter().map(ToString::to_string).collect();
+                format!("Art-Net universes {}", numbers.join(", "))
+            }
+        };
+        let missing = match !got.is_empty() && !open.is_empty() {
+            true => format!("Nothing is sent to {open}"),
+            false => String::new(),
+        };
+        let gets = if got.is_empty() { open } else { got.join(", ") };
+        let name = [&node.name, &node.description].into_iter().find(|name| !name.is_empty());
+        let shown = name.cloned().unwrap_or_else(|| "No name".into());
+        let whole = [&shown, &node.description, &gets, &missing].map(String::as_str);
+        let mut whole = whole.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        whole.dedup();
+        let whole = whole.join("\n");
+        let row = node_row(kind, node);
+        let silent = node.is_silent.then(|| {
+            div()
+                .id(SharedString::from(format!("silent-{row}")))
+                .test_support()
+                .flex_shrink_0()
+                .text_color(look.danger_ink)
+                .child("No answer")
+        });
+        h_flex()
+            .id(row)
+            .test_support()
+            .w_full()
+            .pl_10()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(name.is_none(), |it| it.text_color(look.ink_muted))
+                    .child(shown),
+            )
+            .child(
+                div()
+                    .w(rems(7.5))
+                    .flex_shrink_0()
+                    .text_color(look.ink_muted)
+                    .child(node.address.to_string()),
+            )
+            // Twice as wide as the name.
+            .child(
+                h_flex()
+                    .flex_1()
+                    .flex_grow(2.0)
+                    .min_w_0()
+                    .gap_4()
+                    .child(div().min_w_0().truncate().text_color(look.ink_muted).child(gets))
+                    .children(silent),
+            )
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+            .into_any_element()
+    }
+
     fn row(&self, entry: &TreeEntry, cx: &Context<Self>) -> AnyElement {
         let row = &entry.item().id;
         for (kind, devices) in &self.kinds {
@@ -316,11 +404,19 @@ impl Mapping {
             if let Some(line) = devices.iter().find(|line| device_row(line) == *row) {
                 return self.device(line, cx);
             }
+            if nodes_row(kind) == *row {
+                let text = div().pl_6().text_sm().text_color(colours(cx).ink_muted);
+                return text.child("Nodes").into_any_element();
+            }
+            let mut nodes = self.devices.nodes.get(kind).into_iter().flatten();
+            if let Some(node) = nodes.find(|node| node_row(kind, node) == *row) {
+                return self.node(kind, node, cx);
+            }
         }
         div().into_any_element()
     }
 
-    /// Where the device is used, and what else answers in its network.
+    /// Where the device is used.
     fn details(&self, line: &DeviceLine, cx: &App) -> AnyElement {
         let look = colours(cx);
         let used = used_by(&self.show, &self.devices, line).into_iter();
@@ -330,19 +426,6 @@ impl Mapping {
         if used.is_empty() {
             used.push("Not used".into());
         }
-        let nodes = self.devices.nodes.get(&line.adapter).into_iter().flatten();
-        let nodes: Vec<_> = nodes
-            .map(|node| {
-                let address = node.address.to_string();
-                h_flex()
-                    .id(SharedString::from(format!("node-{}-{address}", line.adapter)))
-                    .test_support()
-                    .gap_3()
-                    .child(address)
-                    .child(node.name.clone())
-            })
-            .collect();
-        let many = nodes.len();
         let name = full_name(&line.adapter, &line.name);
         v_flex()
             .id("device-details")
@@ -361,10 +444,6 @@ impl Mapping {
                 line.problem.clone().map(|text| div().text_color(look.danger_ink).child(text)),
             )
             .children(used)
-            .when(many > 0, |details| {
-                let heading = div().pt_2().text_color(look.ink_muted).child(count(many, "node"));
-                details.child(heading).children(nodes)
-            })
             .into_any_element()
     }
 }

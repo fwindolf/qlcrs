@@ -78,7 +78,7 @@ In QLC+ 4: `fixturemanager.cpp`, `addfixture.ui`, `addrgbpanel.ui`, `channelssel
 | import-fixtures | 4 | adds the fixtures of a `.qxfl` file | they are in the project with their groups |
 | remap-fixtures | 4 5 | connects each old fixture to one or more new ones | scenes, effects, console and groups use the new ones, in a new file |
 | remap-channel | 4 5 | connects single channels | only these move |
-| remap-automatically | 4 5 | connects fixtures by name, or clones the old ones | channels of the same kind are connected |
+| remap-automatically | 4 5 | connects fixtures by name, or clones the old ones, one or all others | channels of the same kind are connected |
 
 ## RDM
 
