@@ -10,6 +10,7 @@ mod matrix;
 mod patterns;
 mod player;
 mod scene;
+mod script;
 mod speeds;
 mod steps;
 mod tester;
@@ -65,6 +66,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     keys.push(KeyBinding::new(main_key!("4"), NewFunction(New::Efx), page));
     keys.push(KeyBinding::new(main_key!("5"), NewFunction(New::Collection), page));
     keys.push(KeyBinding::new(main_key!("6"), NewFunction(New::Matrix), page));
+    keys.push(KeyBinding::new(main_key!("7"), NewFunction(New::Script), page));
     keys.extend(scene::bindings());
     keys.extend(steps::bindings());
     keys.extend(collection::bindings());

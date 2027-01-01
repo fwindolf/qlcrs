@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Chaser, Command, Efx, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
-    Sequence, Show, Speed, SpeedSource, Timing,
+    Script, Sequence, Show, Speed, SpeedSource, Timing,
 };
 
 use crate::icons::QlcIcon;
@@ -100,11 +100,19 @@ pub enum New {
     Efx,
     Collection,
     Matrix,
+    Script,
 }
 
 impl New {
-    pub const ALL: [Self; 6] =
-        [Self::Scene, Self::Chaser, Self::Sequence, Self::Efx, Self::Collection, Self::Matrix];
+    pub const ALL: [Self; 7] = [
+        Self::Scene,
+        Self::Chaser,
+        Self::Sequence,
+        Self::Efx,
+        Self::Collection,
+        Self::Matrix,
+        Self::Script,
+    ];
 
     /// The ID of its button, its icon, the tooltip and what the edit is called.
     pub fn look(self) -> (&'static str, QlcIcon, &'static str, &'static str) {
@@ -117,6 +125,7 @@ impl New {
                 ("new-collection", QlcIcon::Collection, "New collection", "Add collection")
             }
             Self::Matrix => ("new-matrix", QlcIcon::Matrix, "New RGB matrix", "Add RGB matrix"),
+            Self::Script => ("new-script", QlcIcon::Script, "New script", "Add script"),
         }
     }
 }
@@ -149,6 +158,7 @@ pub fn new(
             ));
             FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
         }
+        New::Script => FunctionKind::Script(Script::default()),
         New::Efx => {
             speed.duration = 20_000;
             FunctionKind::Efx(Efx::default())

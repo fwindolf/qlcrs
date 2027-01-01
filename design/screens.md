@@ -15,14 +15,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 10 |
-| [Functions](#functions) | 19 | 8 | 10 | 1 | 10 |
+| [Functions](#functions) | 19 | 8 | 10 | 1 | 13 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 3 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 11 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 125 | 54 | 39 | 32 | 64 |
+| **All** | 125 | 54 | 39 | 32 | 67 |
 
 ## Main window
 
@@ -77,8 +77,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Effect (EFX) editor, tab Movement | editor | efxeditor<br>efxpreviewarea | `effect-pattern`, `effect-size-place`, `effect-lissajous`, `effect-relative`, `effect-run-order`, `effect-speed`, `effect-preview`, `effect-colour-background`, `effect-test`, `test-function` | Functions: EFX, Movement tab | yes |
 | Collection editor | editor | collectioneditor | `collection-add`, `collection-remove`, `collection-order`, `collection-not-itself`, `collection-test`, `test-function` | Functions: collection, partly: without `collection-not-itself` | partly |
 | RGB matrix editor | editor | rgbmatrixeditor | `matrix-group`, `matrix-pattern`, `matrix-colours`, `matrix-reset-colour`, `matrix-pattern-options`, `matrix-text`, `matrix-image`, `matrix-offset`, `matrix-audio-spectrum`, `matrix-blend-mode`, `matrix-control-mode`, `matrix-dimmer-control`, `matrix-run-order`, `matrix-speed`, `matrix-preview`, `matrix-to-sequence`, `matrix-test`, `test-function` | Functions: RGB matrix | partly: the preview does not show sound |
-| Script editor | editor | scripteditor | `script-write`, `script-check`, `script-functions`, `script-stop-on-exit`, `script-test` | Functions: script editor, partly: without `script-stop-on-exit` | no |
-| Script editor, dialogs to insert a command | dialog | scripteditor | `script-insert-command`, `script-fixture`, `script-wait-random`, `script-blackout`, `script-system-command` | Functions: script editor | no |
+| Script editor | editor | scripteditor | `script-write`, `script-check`, `script-functions`, `script-stop-on-exit`, `script-test` | Functions: script editor, partly: without `script-stop-on-exit` | yes |
+| Script editor, dialogs to insert a command | dialog | scripteditor | `script-insert-command`, `script-fixture`, `script-wait-random`, `script-blackout`, `script-system-command` | Functions: script editor | yes |
 | Audio editor | editor | audioeditor | `audio-add-files`, `audio-change-file`, `audio-fades`, `audio-volume`, `audio-loop`, `audio-device`, `test-function` | Functions: audio editor, partly: without `audio-add-files` | no |
 | Video editor | editor | videoeditor | `video-add-files`, `video-address`, `video-screen`, `video-loop`, `test-function` | Functions: video editor, partly: without `video-add-files` | no |
 

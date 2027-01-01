@@ -13,10 +13,10 @@ use super::widgets::{Around, readable_on};
 use super::{Console, edits};
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog::ask;
+use crate::shared::file::{for_project, pick_file};
 use crate::shared::font::QtFont;
 use crate::shared::font_dialog::pick_font;
 use crate::shared::form::Form;
-use crate::shared::picture_file::{for_project, pick_picture};
 use crate::theme::colours;
 
 /// The width of these windows.
@@ -133,10 +133,10 @@ impl Console {
         });
     }
 
-    pub(super) fn choose_picture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.looked_at();
         let opened = self.opened;
-        pick_picture("Select background image", cx, move |this, path, cx| {
+        pick_file("Select background image", window, cx, move |this, path, _, cx| {
             if this.opened == opened && this.is_designing() {
                 this.set_picture(&ids, &path, cx);
             }

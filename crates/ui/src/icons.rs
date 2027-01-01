@@ -82,6 +82,8 @@ icons! {
     Square = "square",
     Close = "fileclose",
     Cut = "editcut",
+    Undo = "undo",
+    Other = "other",
     Shuffle = "random",
     Button = "button",
     ButtonMatrix = "buttonmatrix",

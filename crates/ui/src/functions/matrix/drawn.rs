@@ -10,10 +10,10 @@ use super::{MatrixEditor, line};
 use crate::functions::form::group;
 use crate::icons::QlcIcon;
 use crate::shared::choice::{Choices, choices, named, show};
+use crate::shared::file::{for_project, pick_file};
 use crate::shared::font::QtFont;
 use crate::shared::font_dialog::pick_font;
 use crate::shared::parts::tool;
-use crate::shared::picture_file::{for_project, pick_picture};
 
 /// As far as QLC+ shifts a text or a picture.
 const FARTHEST: i32 = 255;
@@ -179,7 +179,7 @@ impl Drawn {
             PatternRef::Picture(_) => {
                 let file = Input::new(&self.file).aria_label("File");
                 let open = tool("open-picture", QlcIcon::Open, "Select image", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_picture(cx)));
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_picture(window, cx)));
                 let motion =
                     Select::new(&self.picture_motion).accessibility_label("Animation style");
                 group("Image").child(beside("picture", file, open)).child(line(
@@ -232,8 +232,8 @@ impl MatrixEditor {
         });
     }
 
-    fn choose_picture(&mut self, cx: &mut Context<Self>) {
-        pick_picture("Select image", cx, |this, path, cx| {
+    fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pick_file("Select image", window, cx, |this, path, _, cx| {
             let file = for_project(&path, this.session.read(cx).now().folder.as_deref());
             this.change("Change the picture", cx, |_, matrix| {
                 if let PatternRef::Picture(picture) = &mut matrix.pattern {

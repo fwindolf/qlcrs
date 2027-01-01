@@ -8,6 +8,7 @@ use crate::functions::efx::EfxEditor;
 use crate::functions::matrix::MatrixEditor;
 use crate::functions::player::Player;
 use crate::functions::scene::{Edited, SceneEditor};
+use crate::functions::script::ScriptEditor;
 use crate::functions::steps::StepsEditor;
 use crate::session::Session;
 use crate::shared::name_field::NameField;
@@ -19,6 +20,7 @@ pub enum Editor {
     Collection(Entity<CollectionEditor>),
     Matrix(Entity<MatrixEditor>),
     Efx(Entity<EfxEditor>),
+    Script(Entity<ScriptEditor>),
     /// For everything that has no editor of its own yet.
     Other(Entity<Player>),
 }
@@ -56,6 +58,9 @@ impl Editor {
             FunctionKind::Efx(_) => {
                 Self::Efx(cx.new(|cx| EfxEditor::new(session, id, is_shown, window, cx)))
             }
+            FunctionKind::Script(_) => {
+                Self::Script(cx.new(|cx| ScriptEditor::new(session, id, window, cx)))
+            }
             _ => Self::Other(cx.new(|cx| Player::new(session, id, window, cx))),
         }
     }
@@ -69,6 +74,7 @@ impl Editor {
             FunctionKind::Collection(_) => matches!(self, Self::Collection(_)),
             FunctionKind::Matrix(_) => matches!(self, Self::Matrix(_)),
             FunctionKind::Efx(_) => matches!(self, Self::Efx(_)),
+            FunctionKind::Script(_) => matches!(self, Self::Script(_)),
             _ => matches!(self, Self::Other(_)),
         }
     }
@@ -80,6 +86,7 @@ impl Editor {
             Self::Collection(editor) => editor.read(cx).name.clone(),
             Self::Matrix(editor) => editor.read(cx).name.clone(),
             Self::Efx(editor) => editor.read(cx).name.clone(),
+            Self::Script(editor) => editor.read(cx).name.clone(),
             Self::Other(player) => player.read(cx).name.clone(),
         }
     }
@@ -93,6 +100,7 @@ impl Editor {
             }
             Self::Matrix(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
             Self::Efx(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
+            Self::Script(editor) => editor.update(cx, |editor, cx| editor.finish_typing(cx)),
             Self::Collection(_) | Self::Other(_) => {
                 self.name(cx).update(cx, |name, cx| name.finish(cx));
             }
@@ -136,6 +144,7 @@ impl Editor {
             Self::Collection(editor) => Some(editor.clone().into()),
             Self::Matrix(editor) => Some(editor.clone().into()),
             Self::Efx(editor) => Some(editor.clone().into()),
+            Self::Script(editor) => Some(editor.clone().into()),
             Self::Other(player) => Some(player.clone().into()),
         }
     }

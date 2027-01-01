@@ -1,9 +1,7 @@
 //! The window that adds or changes a group of channels, such as all reds.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -11,8 +9,7 @@ use qlcrs_core::{
     ChannelsGroup, ChannelsGroupId, Command, Control, Feedback, GroupInput, Show, Trigger,
 };
 
-use super::channel_list::{ChannelList, Column, Pressed};
-use super::options::{Channel, on_same_mode};
+use super::channel_choice::{ChannelChoice, WIDTH, height};
 use crate::session::Session;
 use crate::settings::{change, settings};
 use crate::shared::dialog::ask_when;
@@ -21,21 +18,10 @@ use crate::shared::parts::{count, form_line};
 use crate::shared::trigger::TriggerField;
 use crate::theme::colours;
 
-/// In rems.
-const WIDTH: f32 = 60.0;
-const HEIGHT: f32 = 34.0;
-const HEAD_AND_FOOT: f32 = 13.0;
-const COLUMNS: [Column; 1] = [("Group", 4.0)];
-
 struct Form {
     session: Entity<Session>,
-    show: Arc<Show>,
-    /// [`Session::opened`] of the project that the group is for.
-    opened: u64,
     name: Entity<InputState>,
-    list: Entity<ChannelList>,
-    /// The channels with a tick.
-    channels: BTreeSet<Channel>,
+    channels: Entity<ChannelChoice>,
     input: Entity<TriggerField>,
 }
 
@@ -46,42 +32,18 @@ impl Form {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&session, |this, session, cx| {
-            let session = session.read(cx);
-            if this.opened == session.opened {
-                this.show = session.now().show.clone();
-            }
-            cx.notify();
-        })
-        .detach();
-        let this = cx.weak_entity();
-        let cells = move |channel, name: &SharedString, cx: &App| {
-            // The window may be closed by now.
-            let Some(this) = this.upgrade() else { return Vec::new() };
-            let is_in = this.read(cx).channels.contains(&channel);
-            let id = SharedString::from(format!("in-group-{}-{}", channel.0.0, channel.1));
-            let tick = Checkbox::new(id).accessibility_label(name.clone()).checked(is_in);
-            let tick = tick.on_change(move |&on, _, cx| {
-                this.update(cx, |this, cx| this.tick(channel, on, cx));
-            });
-            vec![tick.into_any_element()]
-        };
-        let list = cx.new(|cx| ChannelList::new(&session, COLUMNS.into(), cells, window, cx));
+        let channels = before.channels.iter().copied().collect();
+        let channels =
+            cx.new(|cx| ChannelChoice::new(session.clone(), "Group", channels, window, cx));
+        cx.observe(&channels, |_, _, cx| cx.notify()).detach();
+        let list = channels.read(cx).list.clone();
         let for_type = settings(cx).groups_same_type;
-        list.update(cx, |list, cx| {
-            list.set_for_type(for_type, cx);
-            list.reveal(before.channels.iter().copied(), cx);
-        });
+        list.update(cx, |list, cx| list.set_for_type(for_type, cx));
         cx.observe(&list, |_, list, cx| {
             let for_type = list.read(cx).is_for_type();
             if settings(cx).groups_same_type != for_type {
                 change(cx, |settings| settings.groups_same_type = for_type);
             }
-        })
-        .detach();
-        cx.subscribe(&list, |this, _, &Pressed(channel), cx| {
-            let on = !this.channels.contains(&channel);
-            this.tick(channel, on, cx);
         })
         .detach();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(before.name.clone()));
@@ -100,45 +62,16 @@ impl Form {
             field.hide_feedback();
             field
         });
-        Self {
-            opened: session.read(cx).opened,
-            show: session.read(cx).now().show.clone(),
-            name,
-            list,
-            channels: before.channels.iter().copied().collect(),
-            input,
-            session,
-        }
-    }
-
-    fn tick(&mut self, channel: Channel, on: bool, cx: &mut Context<Self>) {
-        let channels = match self.list.read(cx).is_for_type() {
-            true => on_same_mode(&self.show, channel),
-            false => vec![channel],
-        };
-        for channel in channels {
-            match on {
-                true => self.channels.insert(channel),
-                false => self.channels.remove(&channel),
-            };
-        }
-        cx.notify();
+        Self { name, channels, input, session }
     }
 
     /// What the window shows. Nothing without a channel.
     fn group(&self, cx: &App) -> Option<ChannelsGroup> {
-        let session = self.session.read(cx);
-        // Others may have removed fixtures meanwhile.
-        let is_there = |&(id, channel): &Channel| {
-            let fixture = self.show.fixtures.get(&id);
-            fixture.is_some_and(|it| usize::from(channel) < self.show.channel_count(it))
-        };
-        let channels: Vec<_> = self.channels.iter().copied().filter(is_there).collect();
+        let channels = self.channels.read(cx).chosen(cx);
         let control = self.input.read(cx).trigger().control;
         let input =
             control.map(|Control { universe, channel, .. }| GroupInput { universe, channel });
-        let is_ready =
-            !channels.is_empty() && session.opened == self.opened && !session.now().live.operating;
+        let is_ready = !channels.is_empty() && !self.session.read(cx).now().live.operating;
         let name = self.name.read(cx).value().trim().to_owned();
         is_ready.then(|| ChannelsGroup { name, channels, input, ..ChannelsGroup::default() })
     }
@@ -167,8 +100,6 @@ fn merge(now: &ChannelsGroup, before: &ChannelsGroup, wanted: ChannelsGroup) -> 
 
 impl Render for Form {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rem = window.rem_size();
-        let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(rem);
         let name = div().id("channel-group-name").test_support();
         let name = name.child(Input::new(&self.name).aria_label("Name"));
         let chosen = div().text_sm().text_color(colours(cx).ink_muted);
@@ -177,13 +108,13 @@ impl Render for Form {
             .flex_shrink_0()
             .gap_4()
             .child(form_line("Name", name, cx))
-            .child(chosen.child(count(self.channels.len(), "channel")))
+            .child(chosen.child(count(self.channels.read(cx).len(), "channel")))
             .child(self.input.clone());
         h_flex()
-            .h(room.min(rems(HEIGHT).to_pixels(rem)))
+            .h(height(window))
             .items_start()
             .gap_4()
-            .child(div().flex_1().min_w_0().h_full().child(self.list.clone()))
+            .child(div().flex_1().min_w_0().h_full().child(self.channels.clone()))
             .child(beside)
     }
 }

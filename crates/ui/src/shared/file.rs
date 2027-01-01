@@ -1,14 +1,17 @@
-//! Choosing the file of a picture.
+//! Choosing a file, such as the one of a picture.
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{Context, PathPromptOptions};
+use gpui_kit::{Context, PathPromptOptions, Window};
+
+use crate::shared::dialog::tell;
 
 /// Asks for a file. The window goes on working meanwhile, so what asked may be closed by then.
-pub fn pick_picture<V: 'static>(
+pub fn pick_file<V: 'static>(
     title: &str,
+    window: &mut Window,
     cx: &mut Context<V>,
-    then: impl FnOnce(&mut V, PathBuf, &mut Context<V>) + 'static,
+    then: impl FnOnce(&mut V, PathBuf, &mut Window, &mut Context<V>) + 'static,
 ) {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
@@ -16,12 +19,19 @@ pub fn pick_picture<V: 'static>(
         multiple: false,
         prompt: Some(title.to_owned().into()),
     });
-    cx.spawn(async move |this, cx| {
-        if let Ok(Ok(Some(paths))) = chosen.await
-            && let Some(path) = paths.into_iter().next()
-        {
-            _ = this.update(cx, |this, cx| then(this, path, cx));
-        }
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(chosen) = chosen.await else { return };
+        // What asked may be closed by now.
+        _ = this.update_in(cx, |this, window, cx| match chosen {
+            Ok(paths) => {
+                if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
+                    then(this, path, window, cx);
+                }
+            }
+            Err(error) => {
+                tell("The files cannot be shown", vec![error.to_string()], window, cx);
+            }
+        });
     })
     .detach();
 }

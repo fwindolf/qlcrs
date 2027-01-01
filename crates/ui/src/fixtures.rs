@@ -1,6 +1,7 @@
 //! The fixtures by universe and by group, with the details of what is selected beside them. A group
 //! opens as its grid.
 
+mod channel_choice;
 mod channel_group_form;
 mod channel_groups;
 mod channel_list;
@@ -32,6 +33,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Show};
 
+pub use self::channel_choice::pick_channels;
 use self::channel_groups::ChannelGroups;
 use self::channels::ask_for_channels;
 use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
@@ -39,6 +41,7 @@ use self::group::GroupEditor;
 use self::new_fixture::{Purpose, Remembered, ask_for_fixture};
 use self::new_group::ask_for_group;
 use self::new_panel::ask_for_panel;
+pub use self::options::Channel;
 use self::rows::{Branch, Row, branches, in_order, members};
 use crate::icons::QlcIcon;
 use crate::session::Session;

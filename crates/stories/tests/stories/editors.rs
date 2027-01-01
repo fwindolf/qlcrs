@@ -136,13 +136,13 @@ fn collection_order() {
     });
 }
 
-fn name_of(screen: &Screen, id: FunctionId, cx: &mut TestAppContext) -> String {
+pub fn name_of(screen: &Screen, id: FunctionId, cx: &mut TestAppContext) -> String {
     let session = screen.session.read_with(cx, |session, _| session.now().show.clone());
     session.functions[&id].name.clone()
 }
 
 /// Chooses the function that the search finds.
-fn pick(screen: &Screen, search: &str, cx: &mut TestAppContext) {
+pub fn pick(screen: &Screen, search: &str, cx: &mut TestAppContext) {
     screen.write(search, cx);
     screen.press(&["down", "enter"], cx);
 }

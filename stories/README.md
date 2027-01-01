@@ -47,6 +47,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `effect-size-place` | only the fields change the shape | the mouse moves, sizes and turns it in the preview, too | the shape is seen where it is changed |
 | `effect-preview` | the preview only shows | Ctrl and a click points all heads there until somebody ends it, in design mode only | a place on the grid can be looked at on stage |
 | `effect-lissajous` | its fields are grey for other shapes | they are only there for Lissajous | the others stay in sight without scrolling |
+| `script-insert-command` | a random number goes to the start of the line, and a program without arguments gets an empty one | the number goes to the cursor, and there is no argument | there, the number is part of no command |
 | `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
 | `device-same-model` | a device that another universe uses is not in the list | it is there without a tick to set, and says which universe has it | it must be clear where a controller is |
 | `universe-delete` | also works in operate mode | only works in design mode | the lights of the universe would go out in the middle of a show |

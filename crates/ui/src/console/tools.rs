@@ -163,7 +163,7 @@ impl Console {
             Do::ToFront => self.stack_selected(true, cx),
             Do::ToBack => self.stack_selected(false, cx),
             Do::Background => self.choose_background(window, cx),
-            Do::Picture => self.choose_picture(cx),
+            Do::Picture => self.choose_picture(window, cx),
             Do::TextColour => self.choose_text_colour(window, cx),
             Do::Font => self.choose_font(window, cx),
             Do::NoBackground => {

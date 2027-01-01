@@ -47,8 +47,8 @@ pub fn tests() -> Vec<Test> {
         switch_areas but "shows are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
-        new_function but "not shows, scripts, audio and video",
-        edit_function_from_list but "shows, scripts, audio and video can only be renamed",
+        new_function but "not shows, audio and video",
+        edit_function_from_list but "shows, audio and video can only be renamed",
         rename_function,
         clone_functions,
         delete_functions,
@@ -609,9 +609,16 @@ fn new_function() {
             session.now().show.functions.values().filter(|function| !function.hidden).count()
         };
         let mut before = screen.session.read_with(cx, |session, _| count(session));
-        let buttons =
-            ["new-scene", "new-chaser", "new-sequence", "new-efx", "new-collection", "new-matrix"];
-        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6"]) {
+        let buttons = [
+            "new-scene",
+            "new-chaser",
+            "new-sequence",
+            "new-efx",
+            "new-collection",
+            "new-matrix",
+            "new-script",
+        ];
+        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6", "7"]) {
             screen.click(button, cx);
             screen.wait(cx, |session| count(session) == before + 1);
             assert!(is_there(screen, "name", cx), "{button}");
@@ -1689,9 +1696,9 @@ fn add_channel_group() {
         screen.click("add-fixture", cx);
         screen.write("Dim", cx);
         screen.click("expand-all", cx);
-        click(screen, "in-group-1-0", cx);
-        click(screen, "in-group-1-1", cx);
-        click(screen, "in-group-1-0", cx);
+        click(screen, "tick-channel-1-0", cx);
+        click(screen, "tick-channel-1-1", cx);
+        click(screen, "tick-channel-1-0", cx);
         screen.click("take", cx);
         let names = |session: &Session| -> Vec<_> {
             channel_groups(session).into_iter().map(|group| group.name).collect()
@@ -1702,7 +1709,7 @@ fn add_channel_group() {
         // It is selected, so that it can be changed at once.
         screen.click("properties", cx);
         type_into(screen, "channel-group-name", "Dimmers", cx);
-        click(screen, "in-group-1-0", cx);
+        click(screen, "tick-channel-1-0", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| {
             let group = &channel_groups(session)[2];
@@ -1748,7 +1755,7 @@ fn channel_group_same_type() {
             }
             screen.click("expand-all", cx);
             match key {
-                None => click(screen, "in-group-0-1", cx),
+                None => click(screen, "tick-channel-0-1", cx),
                 Some(key) => {
                     click(screen, "channel 0 0", cx);
                     screen.press(&[key], cx);

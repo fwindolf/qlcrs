@@ -7,7 +7,9 @@ use futures::channel::oneshot;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter};
-use gpui_kit::component::{Disableable as _, WindowExt as _};
+use gpui_kit::component::{
+    Disableable as _, WindowExt as _, scroll::ScrollableElement as _, v_flex,
+};
 use gpui_kit::*;
 
 /// Shows `content` above "Cancel" and a button called `action`. `take` gives whether the content is
@@ -52,6 +54,26 @@ pub fn ask_when(
             .child(content.clone())
             .button_props(DialogButtonProps::default().on_ok(move |_, window, cx| take(window, cx)))
             .footer(footer)
+    });
+}
+
+/// Shows paragraphs until somebody closes them.
+pub fn tell(title: impl Into<SharedString>, text: Vec<String>, window: &mut Window, cx: &mut App) {
+    let title = title.into();
+    let text: Vec<_> = text.into_iter().map(SharedString::from).collect();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let lines = v_flex().id("lines").gap_3().max_h_96();
+        let close = DialogAction::new().child(Button::new("take").primary().label("OK"));
+        dialog
+            .w(rems(28.0).to_pixels(window.rem_size()))
+            .title(title.clone())
+            .child(div().id("told").test_support().child(lines.overflow_y_scrollbar().children(
+                text.iter().map(|text| {
+                    // Its text is its name.
+                    div().id(text.clone()).test_support().child(text.clone())
+                }),
+            )))
+            .footer(DialogFooter::new().child(div().child(close)))
     });
 }
 
