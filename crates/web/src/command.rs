@@ -23,6 +23,13 @@ pub enum Command {
     ResetChannel(DmxChannel),
     ResetUniverse(u16),
     Widget(WidgetId, WidgetCommand),
+    /// Only our own page sends it: the note of a cue as it is in the show with the number `since`.
+    Note {
+        function: FunctionId,
+        cue: u32,
+        since: u64,
+        note: String,
+    },
     AddUser {
         name: String,
         password: String,
@@ -119,6 +126,12 @@ impl Command {
                 let pick = Pick::Key { adapter: adapter.into(), key };
                 Self::Setup(SetupCommand::Connect(universe.parse().ok()?, role_of(role)?, pick))
             }
+            ["QLCRS", "NOTE", since, function, cue, _, ..] => Self::Note {
+                function: FunctionId(function.parse().ok()?),
+                cue: cue.parse().ok()?,
+                since: since.parse().ok()?,
+                note: text.splitn(6, '|').nth(5)?.into(),
+            },
             ["QLC+IO", name, ref rest @ ..] => Self::Setup(SetupCommand::parse(name, rest)?),
             ["QLC+CMD", "opMode", ..] => Self::SwitchMode,
             ["QLC+API", name, ref rest @ ..] => Self::parse_api(name, rest)?,
@@ -300,6 +313,10 @@ mod tests {
             ("7|255", widget(WidgetCommand::Value(255))),
             ("7|STEP|2", widget(WidgetCommand::Cue(2))),
             ("7|CUE_STEP_NOTE|2|a|b", widget(WidgetCommand::CueNote(2, "a|b".into()))),
+            (
+                "QLCRS|NOTE|9|7|2|a|b",
+                Command::Note { function: FunctionId(7), cue: 2, since: 9, note: "a|b".into() },
+            ),
             ("7|FRAME_DISABLE|1", widget(WidgetCommand::Enable(true))),
             ("7|MATRIX_COLOR_CHANGE|COLOR_2|255", widget(WidgetCommand::MatrixColour(1, 0xff))),
         ] {

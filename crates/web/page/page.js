@@ -724,7 +724,8 @@ class Widget {
     const end = (text) => {
       input.onblur = null;
       cell.textContent = text;
-      if (text !== old) this.send("CUE_STEP_NOTE", at, text);
+      // Somebody may have moved the cues since this console was drawn.
+      if (text !== old) send("QLCRS", "NOTE", show.number, this.face.own.function, at, text);
       letGo(cell);
     };
     input.onblur = () => end(input.value);

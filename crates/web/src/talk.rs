@@ -349,6 +349,9 @@ impl<'a> Talk<'a> {
                 }
             }
             Command::Widget(id, command) => self.use_widget(id, command),
+            Command::Note { function, cue, since, note } => {
+                self.write_note(function, cue, since, note)
+            }
             Command::AddUser { name, password, level } => {
                 self.change_users(|users| users.add(&name, &password, level))
             }
@@ -421,7 +424,7 @@ impl<'a> Talk<'a> {
             }
             (WidgetKind::CueList(list), WidgetCommand::CueNote(at, note)) => {
                 return match list.function {
-                    Some(function) => self.write_note(function, at, note),
+                    Some(function) => self.write_note(function, at, now.number, note),
                     None => Ok(()),
                 };
             }
@@ -478,8 +481,15 @@ impl<'a> Talk<'a> {
         self.send(Request::Operate(action))
     }
 
-    /// The note is a part of the show, so writing it is an edit.
-    fn write_note(&mut self, function: FunctionId, at: u32, note: String) -> io::Result<()> {
+    /// The note is a part of the show, so writing it is an edit. It is for the cue that was at this place in the
+    /// show with the number `since`, and the engine refuses it if somebody else has changed the cues after that.
+    fn write_note(
+        &mut self,
+        function: FunctionId,
+        at: u32,
+        since: u64,
+        note: String,
+    ) -> io::Result<()> {
         let now = &self.mirror.now;
         let Some(mut changed) = now.show.functions.get(&function).cloned() else { return Ok(()) };
         let step = match &mut changed.kind {
@@ -494,7 +504,8 @@ impl<'a> Talk<'a> {
         let Some(step) = step else { return Ok(()) };
         *step = note;
         let label = format!("Write a note in {}", changed.name);
-        self.edit(label, vec![qlcrs_core::Command::PutFunction(function, changed)]).map(|_| ())
+        let commands = vec![qlcrs_core::Command::PutFunction(function, changed)];
+        self.send(Request::Apply(Proposal { label, commands, blind: false, number: since }))
     }
 
     fn act(&mut self, action: LiveAction) -> io::Result<()> {

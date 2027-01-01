@@ -188,6 +188,7 @@ fn own(show: &Show, kind: &WidgetKind, state: Option<&WidgetState>) -> Value {
             json!({ "low": low, "high": high, "knob": slider.knob, "inverted": slider.inverted })
         }
         WidgetKind::CueList(list) => json!({
+            "function": list.function.map(|function| function.0),
             "cues": list.function.map_or_else(Vec::new, |function| cues(show, function)),
             "top": match list.side_fader {
                 SideFader::None => None,

@@ -97,6 +97,57 @@ fn a_cue_lasts_as_long_as_the_chaser_says_unless_it_has_its_own_time() {
 }
 
 #[test]
+fn a_note_is_not_written_to_another_cue_than_it_was_for() {
+    let mut page = Page::open("note", None);
+    let mut browser = page.browser(None);
+    let (chaser, list) = (FunctionId(6), WidgetId(7));
+    page.edit(|show| {
+        let kind = WidgetKind::CueList(CueList { function: Some(chaser), ..CueList::default() });
+        Command::PutWidget(list, Widget { kind, ..show.console[&list].clone() })
+    });
+    browser.ask_until("getWidgetType|7", "7|Cue list");
+    let put_cues = |notes: &[&str], page: &mut Page| {
+        page.edit(|show| {
+            let mut function = show.functions[&chaser].clone();
+            let step = |note: &&str| ChaserStep {
+                function: FunctionId(3),
+                speed: Speed::default(),
+                note: (*note).into(),
+            };
+            let steps = notes.iter().map(step).collect();
+            function.kind = FunctionKind::Chaser(Chaser { steps, timing: Timing::default() });
+            Command::PutFunction(chaser, function)
+        });
+    };
+    let notes = |now: &Snapshot| match &now.show.functions[&chaser].kind {
+        FunctionKind::Chaser(chaser) => {
+            chaser.steps.iter().map(|step| step.note.clone()).collect::<Vec<_>>()
+        }
+        _ => Vec::new(),
+    };
+    put_cues(&["one", "two"], &mut page);
+    browser.send("QLCRS|SHOW");
+    let drawn = loop {
+        let show = browser.read_show();
+        let mut widgets = show["widgets"].as_array().unwrap().iter();
+        let list = widgets.find(|widget| widget["id"] == 7).unwrap();
+        if list["own"]["cues"][1][4] == "two" {
+            break show["number"].as_u64().unwrap();
+        }
+    };
+    browser.send(&format!("QLCRS|NOTE|{drawn}|6|1|a|b"));
+    page.until(|now| notes(now) == ["one", "a|b"]);
+
+    put_cues(&["new", "one", "a|b"], &mut page);
+    page.until(|now| notes(now).len() == 3);
+    // The browser has heard of it, but its user still writes into the old list.
+    while browser.read_show()["number"].as_u64() < Some(drawn + 2) {}
+    browser.send(&format!("QLCRS|NOTE|{drawn}|6|1|late"));
+    browser.expect("ALERT|Somebody else has changed function 6 in the meantime.");
+    page.until(|now| notes(now) == ["new", "one", "a|b"]);
+}
+
+#[test]
 fn a_function_is_as_a_browser_wanted_it_last() {
     let mut page = Page::open("switches", None);
     let mut browser = page.browser(None);
