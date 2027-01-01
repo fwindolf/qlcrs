@@ -10,10 +10,12 @@ use crate::{Error, read_fixture, read_midi_template, read_modifier, read_profile
 
 /// What the folder of the user has below it. Only Linux tells the letters apart.
 const OWN_FOLDERS: [&str; 5] = if cfg!(any(windows, target_os = "macos")) {
-    ["Fixtures", OWN_PROFILES, "MidiTemplates", "RGBScripts", OWN_MODIFIERS]
+    [OWN_FIXTURES, OWN_PROFILES, "MidiTemplates", "RGBScripts", OWN_MODIFIERS]
 } else {
-    ["fixtures", OWN_PROFILES, "miditemplates", "rgbscripts", OWN_MODIFIERS]
+    [OWN_FIXTURES, OWN_PROFILES, "miditemplates", "rgbscripts", OWN_MODIFIERS]
 };
+const OWN_FIXTURES: &str =
+    if cfg!(any(windows, target_os = "macos")) { "Fixtures" } else { "fixtures" };
 const OWN_MODIFIERS: &str = if cfg!(any(windows, target_os = "macos")) {
     "ModifiersTemplates"
 } else {
@@ -46,6 +48,16 @@ pub fn curves_of_qlc() -> Option<PathBuf> {
 /// Where QLC+ 4 looks for the input profiles of the user.
 pub fn profiles_of_qlc() -> Option<PathBuf> {
     Some(own_folder_of_qlc()?.join(OWN_PROFILES))
+}
+
+/// Where QLC+ 4 looks for the fixture definitions of the user.
+pub fn fixtures_of_qlc() -> Option<PathBuf> {
+    Some(own_folder_of_qlc()?.join(OWN_FIXTURES))
+}
+
+/// Like [`file_names`], for a definition. QLC+ names them like this.
+pub fn definition_files(def: &FixtureDef) -> impl Iterator<Item = String> + use<> {
+    file_names(&format!("{}-{}", def.manufacturer, def.model).replace(' ', "-"), "qxf")
 }
 
 /// Names that every system can have for a file, for one with this name inside. The first that is not
@@ -81,6 +93,10 @@ pub struct Library {
     own_modifiers: BTreeMap<String, Option<PathBuf>>,
     /// The curves that QLC+ has on this computer.
     modifiers_of_qlc: BTreeMap<String, Arc<Modifier>>,
+    /// The files of the definitions that were made here.
+    own_definitions: BTreeMap<DefKey, PathBuf>,
+    /// The definitions that QLC+ has on this computer.
+    definitions_of_qlc: BTreeMap<DefKey, Arc<FixtureDef>>,
     definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
     modifiers: BTreeMap<String, Arc<Modifier>>,
     scripts: BTreeMap<String, Arc<str>>,
@@ -96,6 +112,7 @@ pub struct Library {
 #[derive(Default)]
 struct OwnFiles {
     curves: BTreeMap<String, PathBuf>,
+    definitions: BTreeMap<DefKey, PathBuf>,
     profiles: BTreeMap<String, PathBuf>,
 }
 
@@ -134,11 +151,12 @@ impl Library {
         self.modifiers_of_qlc = self.modifiers.clone();
         self.profiles_of_qlc.extend(own.profiles.clone());
         self.take(own);
+        self.definitions_of_qlc = self.definitions.clone();
         failed
     }
 
     /// Adds what the user has in a folder of QLCrs, which is made like that of QLC+ and does not have
-    /// to exist. New curves and profiles go there. It replaces what is in the folder of QLC+.
+    /// to exist. New curves, profiles and definitions go there. It replaces what is in the folder of QLC+.
     pub fn keep_own_in(&mut self, folder: PathBuf) -> Vec<(PathBuf, Error)> {
         let (own, files, failed) = Self::read_own(&folder);
         for (name, file) in files.curves {
@@ -148,6 +166,7 @@ impl Library {
         }
         self.take(own);
         self.own_profiles = files.profiles;
+        self.own_definitions = files.definitions;
         self.own = Some(folder);
         failed
     }
@@ -177,7 +196,9 @@ impl Library {
                 let curve = own.modifiers.keys().find(|&name| !files.curves.contains_key(name));
                 files.curves.extend(curve.cloned().map(|name| (name, path.clone())));
                 let profile = own.profiles.keys().find(|&name| !files.profiles.contains_key(name));
-                files.profiles.extend(profile.cloned().map(|name| (name, path)));
+                files.profiles.extend(profile.cloned().map(|name| (name, path.clone())));
+                let def = own.definitions.keys().find(|&key| !files.definitions.contains_key(key));
+                files.definitions.extend(def.cloned().map(|key| (key, path)));
             }
         }
         (own, files, failed)
@@ -221,6 +242,41 @@ impl Library {
         self.modifiers.insert(modifier.name.clone(), modifier);
     }
 
+    /// Whether QLC+ has this definition on this computer.
+    pub fn qlc_has_definition(&self, def: &FixtureDef) -> bool {
+        self.definitions_of_qlc.get(&DefKey::of(def)).is_some_and(|known| **known == *def)
+    }
+
+    /// Where a definition belongs that takes the place of `before`, if any: into its file, or into a new one
+    /// if that is not from here. Nothing without [`Self::keep_own_in`].
+    pub fn file_of_definition(&self, def: &FixtureDef, before: Option<&DefKey>) -> Option<PathBuf> {
+        if let Some(known) = before.and_then(|before| self.own_definitions.get(before)) {
+            return Some(known.clone());
+        }
+        let folder = self.own.as_ref()?.join(OWN_FIXTURES);
+        let mut files = definition_files(def).map(|file| folder.join(file));
+        files.find(|path| !path.exists())
+    }
+
+    /// Adds a definition that is in this file now, in place of `before`.
+    pub fn put_own_definition(
+        &mut self,
+        def: Arc<FixtureDef>,
+        file: PathBuf,
+        before: Option<&DefKey>,
+    ) {
+        if let Some(before) = before.filter(|before| self.own_definitions.remove(before).is_some())
+        {
+            match self.definitions_of_qlc.get(before) {
+                Some(known) => self.definitions.insert(before.clone(), known.clone()),
+                None => self.definitions.remove(before),
+            };
+        }
+        let key = DefKey::of(&def);
+        self.own_definitions.insert(key.clone(), file);
+        self.definitions.insert(key, def);
+    }
+
     /// Ignores files of any other kind.
     fn read_file(&mut self, path: &Path) -> io::Result<Result<(), Error>> {
         let text = || Ok::<_, io::Error>(String::from_utf8_lossy(&fs::read(path)?).into_owned());
@@ -238,9 +294,12 @@ impl Library {
         })
     }
 
-    /// Keeps the first definition when two share a manufacturer and model, as QLC+ does.
+    /// One that QLC+ has, too. Keeps the first definition when two share a manufacturer and model, as QLC+
+    /// does.
     pub fn add(&mut self, def: FixtureDef) {
-        self.definitions.entry(DefKey::of(&def)).or_insert_with(|| Arc::new(def));
+        let key = DefKey::of(&def);
+        let def = self.definitions.entry(key.clone()).or_insert_with(|| Arc::new(def));
+        self.definitions_of_qlc.insert(key, def.clone());
     }
 
     /// One that QLC+ has, too.

@@ -57,30 +57,7 @@ fn rgb_of(colour: Colour) -> u32 {
 /// What the channel does, in one word.
 pub fn channel_kind(channel: &ChannelDef) -> &'static str {
     match (channel.group, channel.colour) {
-        (ChannelGroup::Intensity, Some(colour)) => match colour {
-            Colour::Red => "Red",
-            Colour::Green => "Green",
-            Colour::Blue => "Blue",
-            Colour::Cyan => "Cyan",
-            Colour::Magenta => "Magenta",
-            Colour::Yellow => "Yellow",
-            Colour::Amber => "Amber",
-            Colour::White => "White",
-            Colour::Uv => "UV",
-            Colour::Lime => "Lime",
-            Colour::Indigo => "Indigo",
-        },
-        (ChannelGroup::Intensity, None) => "Intensity",
-        (ChannelGroup::Colour, _) => "Colour",
-        (ChannelGroup::Gobo, _) => "Gobo",
-        (ChannelGroup::Speed, _) => "Speed",
-        (ChannelGroup::Pan, _) => "Pan",
-        (ChannelGroup::Tilt, _) => "Tilt",
-        (ChannelGroup::Shutter, _) => "Shutter",
-        (ChannelGroup::Prism, _) => "Prism",
-        (ChannelGroup::Beam, _) => "Beam",
-        (ChannelGroup::Effect, _) => "Effect",
-        (ChannelGroup::Maintenance, _) => "Maintenance",
-        (ChannelGroup::Nothing, _) => "Nothing",
+        (ChannelGroup::Intensity, Some(colour)) => colour.name(),
+        (group, _) => group.name(),
     }
 }

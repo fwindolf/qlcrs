@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 42;
+pub const VERSION: u32 = 43;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -92,6 +92,20 @@ pub enum Request {
     SaveProfile(Arc<InputProfile>),
     /// Deletes an input profile that [`Self::SaveProfile`] kept. One of QLC+ with this name counts again.
     DeleteProfile(String),
+    /// Keeps a fixture definition for all projects. Shows keep the one that they have.
+    SaveDefinition {
+        definition: Arc<FixtureDef>,
+        /// The one that was changed. Without it, the definition must not exist yet. If it came with QLC+, it
+        /// stays, and has to be covered by one with the same name.
+        replaces: Option<DefKey>,
+    },
+    /// The definition in a `.qxf` file. The answer is [`Answer::LibraryItem`].
+    ReadDefinition(PathBuf),
+    /// Writes a definition into a new `.qxf` file, which QLC+ reads too.
+    WriteDefinition {
+        path: PathBuf,
+        definition: Arc<FixtureDef>,
+    },
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Asks the fixtures behind an output over RDM, which not every kind of device can do. The light

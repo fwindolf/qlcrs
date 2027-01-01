@@ -112,7 +112,7 @@ impl Global for Waiting {}
 /// all within reach and lets no click through.
 pub fn choose(
     question: impl Into<SharedString>,
-    text: Option<&'static str>,
+    text: Option<SharedString>,
     (answers, safe): (&'static [&'static str], usize),
     window: &mut Window,
     cx: &mut App,
@@ -152,7 +152,7 @@ pub fn choose(
             .overlay_closable(false)
             .on_close(move |_, _, _| _ = dismissed.take())
             .title(question.clone())
-            .children(text)
+            .children(text.clone())
             .footer(DialogFooter::new().children(buttons))
     });
     focus.focus(window, cx);

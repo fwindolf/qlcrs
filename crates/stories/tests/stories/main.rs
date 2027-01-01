@@ -1,5 +1,6 @@
 //! Runs the user stories in `stories/` against QLCrs. See the README there.
 
+mod definitions;
 mod editors;
 mod effects;
 mod engine;
@@ -96,11 +97,17 @@ fn print_summary(states: &[(&Story, State)]) {
 fn main() -> ExitCode {
     let arguments = Arguments::from_args();
     let engine = engine::tests();
-    let window: Vec<_> =
-        [window::tests(), editors::tests(), effects::tests(), scripts::tests(), web::tests()]
-            .into_iter()
-            .flatten()
-            .collect();
+    let window: Vec<_> = [
+        window::tests(),
+        definitions::tests(),
+        editors::tests(),
+        effects::tests(),
+        scripts::tests(),
+        web::tests(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let checked = read_all().and_then(|stories| {
         check(&stories, &engine)?;
         check(&stories, &window)?;

@@ -15,13 +15,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, FixtureType, LibraryItem, LibraryKey, Request};
 use qlcrs_core::{
-    DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle, Show,
-    UNIVERSE_SIZE, change_fixture,
+    Command, DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle,
+    Show, UNIVERSE_SIZE, change_fixture,
 };
 
+use super::definition::{Start, edit_definition};
 use crate::icons::QlcIcon;
 use crate::session::Session;
-use crate::shared::dialog::ask_when;
+use crate::shared::dialog::{ask_when, choose, tell};
+use crate::shared::file::pick_file;
 use crate::shared::number_field::NumberField;
 use crate::shared::parts::{count, empty, form_line, number, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
@@ -64,6 +66,8 @@ pub struct FixtureForm {
     then: Then,
     /// By maker, with the generic ones last, as in QLC+.
     types: Vec<(String, Vec<String>)>,
+    /// What the library has. The show can have others.
+    library: BTreeSet<DefKey>,
     search: Entity<InputState>,
     tree: Entity<TreeState>,
     /// The makers that are open without a search.
@@ -85,6 +89,8 @@ pub struct FixtureForm {
     amount: Entity<NumberField>,
     gap: Entity<NumberField>,
     _waits: Task<()>,
+    /// Opens a file, or asks whether the show follows a change.
+    _opens: Task<()>,
 }
 
 fn item_of(key: &DefKey) -> SharedString {
@@ -131,6 +137,23 @@ fn by_maker(library: &[FixtureType], show: &Show) -> Vec<(String, Vec<String>)> 
 pub(super) fn universe_names(show: &Show, at: u16) -> Vec<SharedString> {
     let many = show.universe_range().end.max(at.saturating_add(1));
     (0..many).map(|universe| universe_name(show, universe).into()).collect()
+}
+
+/// Which modes of the show get more or fewer channels with the new definition. Then addresses overlap, or stay
+/// free.
+fn new_sizes(show: &Show, old: &FixtureDef, new: &FixtureDef) -> Option<SharedString> {
+    let key = DefKey::of(new);
+    let modes: BTreeSet<_> =
+        show.fixtures.values().filter(|it| it.def == key).map(|it| &it.mode).collect();
+    let size = |def: &FixtureDef, mode: &str| def.mode_channels(mode).map_or(0, |it| it.len());
+    let changes = modes.into_iter().filter_map(|mode| {
+        let (before, now) = (size(old, mode), size(new, mode) as u64);
+        (before as u64 != now).then(|| {
+            format!("Mode {mode} now has {} instead of {before}.", count(now as _, "channel"))
+        })
+    });
+    let changes = changes.collect::<Vec<_>>().join(" ");
+    (!changes.is_empty()).then(|| changes.into())
 }
 
 impl FixtureForm {
@@ -229,6 +252,7 @@ impl FixtureForm {
             purpose,
             then,
             types: Vec::new(),
+            library: BTreeSet::new(),
             search,
             tree,
             open: remembered.makers,
@@ -240,6 +264,7 @@ impl FixtureForm {
             mode,
             universe,
             _waits: Task::ready(()),
+            _opens: Task::ready(()),
             show,
         };
         this.types = by_maker(&[], &this.show);
@@ -267,6 +292,8 @@ impl FixtureForm {
                 // The window may be closed by now.
                 _ = this.update_in(cx, |this, window, cx| {
                     this.types = by_maker(&library.fixtures, &this.show);
+                    let all = library.fixtures.iter();
+                    this.library = all.map(|it| DefKey::new(&it.manufacturer, &it.model)).collect();
                     this.list(window, cx);
                 });
             }
@@ -365,6 +392,107 @@ impl FixtureForm {
             });
         });
         cx.notify();
+    }
+
+    fn open_editor(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        let known = self.types.iter().flat_map(|(maker, models)| {
+            models.iter().map(|model| DefKey::new(maker, model)).collect::<Vec<_>>()
+        });
+        let known = known.collect();
+        let this = cx.weak_entity();
+        edit_definition(self.session.clone(), start, known, window, cx, move |def, window, cx| {
+            // The form may be closed by now.
+            _ = this.update(cx, |this, cx| this.saved(def, window, cx));
+        });
+    }
+
+    /// Edits the definition of the library. That of the show can be an older one, so the user is asked.
+    fn edit_type(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(of_show) = self.def.clone() else { return };
+        let key = DefKey::of(&of_show);
+        if !self.library.contains(&key) {
+            return self.open_editor(Start::Edit(of_show), window, cx);
+        }
+        let request = Request::LibraryItem(LibraryKey::Definition(key));
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        self._opens = cx.spawn_in(window, async move |this, cx| {
+            // Otherwise the user was told why.
+            let Ok(Answer::LibraryItem(LibraryItem::Definition(def))) = answer.await else {
+                return;
+            };
+            let start = if def == of_show {
+                Start::Edit(def)
+            } else {
+                const ANSWERS: &[&str] =
+                    &["Edit that of the library", "Edit that of this show", "Cancel"];
+                let question = format!("This show has another {} than the library", def.title());
+                let answer =
+                    cx.update(|window, cx| choose(question, None, (ANSWERS, 2), window, cx));
+                let Ok(answer) = answer else { return };
+                match answer.await {
+                    Ok(0) => Start::Edit(def),
+                    Ok(1) => Start::Other(of_show),
+                    _ => return,
+                }
+            };
+            _ = this.update_in(cx, |this, window, cx| this.open_editor(start, window, cx));
+        });
+    }
+
+    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pick_file("Open fixture definition", window, cx, |this, path, window, cx| {
+            let request = Request::ReadDefinition(path);
+            let answer = this.session.update(cx, |session, cx| session.question(request, cx));
+            this._opens = cx.spawn_in(window, async move |this, cx| {
+                // Otherwise the user was told why.
+                if let Ok(Answer::LibraryItem(LibraryItem::Definition(def))) = answer.await {
+                    _ = this.update_in(cx, |this, window, cx| {
+                        this.open_editor(Start::Other(def), window, cx);
+                    });
+                }
+            });
+        });
+    }
+
+    /// A type was made or changed. It is selected, in the version that the show has from now on.
+    fn saved(&mut self, def: Arc<FixtureDef>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open.insert(def.manufacturer.clone().into());
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        let key = DefKey::of(&def);
+        let known = self.show.definitions.get(&key).filter(|known| **known != def).cloned();
+        let mode = self.fixtures(cx).map(|new| new.mode);
+        self.take(def.clone(), mode.as_deref(), window, cx);
+        self.ask_for_library(window, cx);
+        let Some(known) = known else { return };
+        let title = def.title();
+        let old = known.clone();
+        let keep = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if this.wanted.as_ref() == Some(&DefKey::of(&known)) {
+                this.take(known, mode.as_deref(), window, cx);
+            }
+        };
+        let command = Command::PutDefinition(def.clone());
+        // A mode may be gone that a fixture is in, or a channel that a scene sets.
+        if let Err(error) = (*self.show).clone().apply(std::slice::from_ref(&command)) {
+            let text = format!("This show goes on with the type as it was. {error}");
+            tell(format!("{title} is saved"), vec![text], window, cx);
+            return keep(self, window, cx);
+        }
+        let users = self.show.fixtures.values().filter(|fixture| fixture.def == key).count();
+        const ANSWERS: &[&str] = &["Use the new one", "Keep for this show"];
+        let users = count(users, "fixture");
+        let question = format!("{title} changed. This show uses it for {users}");
+        let about = new_sizes(&self.show, &old, &def);
+        let answer = choose(question, about, (ANSWERS, 1), window, cx);
+        self._opens = cx.spawn_in(window, async move |this, cx| {
+            let takes = matches!(answer.await, Ok(0));
+            _ = this.update_in(cx, |this, window, cx| match takes {
+                true => this.session.update(cx, |session, cx| {
+                    session.edit(format!("Change type {title}"), vec![command], cx);
+                }),
+                false => keep(this, window, cx),
+            });
+        });
     }
 
     /// Fills the form for a type.
@@ -559,6 +687,26 @@ impl Render for FixtureForm {
                     .text_sm()
                     .text_color(look.ink_muted)
                     .child(format!("{} found", count(self.found, "fixture"))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("new-type").label("New definition").on_click(
+                        cx.listener(|this, _, window, cx| this.open_editor(Start::New, window, cx)),
+                    ))
+                    .child(
+                        Button::new("edit-type")
+                            .label("Edit definition")
+                            .disabled(self.def.is_none() || is_dimmer)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.edit_type(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("open-type").label("Open file…").on_click(
+                            cx.listener(|this, _, window, cx| this.open_file(window, cx)),
+                        ),
+                    ),
             );
         let channels = new.as_ref().and_then(|new| new.def.mode_channels(&new.mode));
         let channels: Vec<SharedString> = channels

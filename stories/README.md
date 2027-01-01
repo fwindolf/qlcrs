@@ -60,6 +60,13 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `pick-no-function` | for the function that starts with the show, the list has "<No function>" | the button that chose it also switches it off; a widget has "Detach", as in QLC+ | it is where the function was chosen, without a list to open |
 | `stack-edit-cue` | "Edit cue stack" opens fields for the name and dials for the times | both are typed in the list at any time, a time for all selected cues; "Edit cue stack" puts the selected cue on the faders, as before | the steps of a chaser work the same way |
 | `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |
+| `new-fixture-type`, `open-fixture-type` | the fixture definition editor is a program of its own, and QLC+ reads new types when it starts | it opens from "Add fixture", and a saved type is selected there at once | a lamp without a type turns up while fixtures are added |
+| `open-fixture-type` | a saved type goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxf` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
+| `add-type-channel`, `edit-capabilities`, `edit-mode`, `edit-heads` | channels, modes and heads open windows of their own, one over the other | the fields are beside the list | the next one is one click away |
+| `clone-mode` | it asks for a name first | the copy is there, and its name is ready to be typed | no window to close |
+| `add-type-channel`, `edit-mode` | removing a channel or a mode asks first | it is done at once | the editor has undo for every step |
+| `open-fixture-type` | there is one definition for all shows | it asks which one to edit if the show has another one than the library | the newer one must not get lost |
+| `capabilities-overlap` | the editor says so, and still saves | it does not save | QLC+ leaves out the second one when it reads the file |
 
 ## Tests
 

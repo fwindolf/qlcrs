@@ -230,7 +230,7 @@ fn view(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
     turn_to(screen, "scene-views", tab, cx);
 }
 
-fn turn_to(screen: &Screen, tabs: &'static str, tab: usize, cx: &mut TestAppContext) {
+pub fn turn_to(screen: &Screen, tabs: &'static str, tab: usize, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
         window.within(tabs).click(tab, cx);
@@ -1096,18 +1096,18 @@ const GROUP: GroupId = GroupId(4);
 /// The group that a test makes.
 const NEW_GROUP: GroupId = GroupId(5);
 
-fn in_fixtures(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+pub fn in_fixtures(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     in_window(name, |screen, cx| {
         screen.click("Fixtures", cx);
         story(screen, cx);
     });
 }
 
-fn click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
+pub fn click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
     screen.click(SharedString::from(id), cx);
 }
 
-fn sees(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> bool {
+pub fn sees(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> bool {
     is_there(screen, SharedString::from(id), cx)
 }
 
@@ -1119,7 +1119,7 @@ fn cells(session: &Session, group: GroupId, fixture: FixtureId) -> Vec<(u32, u32
 }
 
 /// Chooses an entry of the menu that is open.
-fn choose(screen: &Screen, steps: usize, cx: &mut TestAppContext) {
+pub fn choose(screen: &Screen, steps: usize, cx: &mut TestAppContext) {
     for _ in 0..steps {
         screen.press(&["down"], cx);
     }
@@ -1136,7 +1136,7 @@ fn fixtures_by_universe() {
 }
 
 /// Opens the form for a new fixture and selects a type.
-fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestAppContext) {
+pub fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestAppContext) {
     screen.click("add-fixture", cx);
     screen.settle(cx);
     screen.write(search, cx);
@@ -1144,14 +1144,14 @@ fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestA
     screen.settle(cx);
 }
 
-fn type_into(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+pub fn type_into(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
     screen.click(field, cx);
     screen.press(&["main-a"], cx);
     screen.write(text, cx);
 }
 
 /// Accepts the form and returns the fixtures that are new then, in the order of their addresses.
-fn add(screen: &Screen, amount: usize, cx: &mut TestAppContext) -> Vec<Fixture> {
+pub fn add(screen: &Screen, amount: usize, cx: &mut TestAppContext) -> Vec<Fixture> {
     let fixtures = |session: &Session| session.now().show.fixtures.clone();
     let before = screen.session.read_with(cx, |session, _| fixtures(session));
     screen.click("take", cx);

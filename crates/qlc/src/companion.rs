@@ -252,8 +252,8 @@ fn damaged(error: serde_json::Error) -> String {
     format!("it is damaged: {error}")
 }
 
-/// The reader makes these to fit the fixture, so there is no file for them.
-fn is_made_up(def: &FixtureDef) -> bool {
+/// QLC+ makes these to fit the fixture, so there is no file for them.
+pub fn is_made_up(def: &FixtureDef) -> bool {
     def.manufacturer == "Unknown"
         || def.manufacturer == "Generic" && matches!(def.model.as_str(), "Generic" | "RGBPanel")
 }

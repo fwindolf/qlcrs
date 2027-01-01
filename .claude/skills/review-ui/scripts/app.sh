@@ -49,6 +49,8 @@ start)
     DISPLAY=:$(tr -d '\n' < "$state/number")
     export DISPLAY
     echo "$DISPLAY" > "$state/display"
+    # What a review saves is not for the library of the user.
+    export XDG_STATE_HOME=$state
     "$root/target/debug/qlcrs" --socket "$(basename "$state")" \
         --resources "${QLCRS_REVIEW_RESOURCES:-$root/resources}" "$project" > "$state/qlcrs.log" 2>&1 &
     echo $! >> "$state/pids"

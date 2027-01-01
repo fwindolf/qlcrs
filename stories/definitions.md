@@ -37,6 +37,6 @@ they differ only in spaces, in how older files name a picture, and in values tha
 | edit-mode | 4 5 | makes a mode from channels in an order | fixtures in that mode have these channels |
 | clone-mode | 4 | clones a mode | the copy has the same channels |
 | edit-heads | 4 5 | says which channels of a mode belong to which head | each head can be used on its own in groups, effects and pads |
-| channel-acts-on | 4 5 | says which channel another one acts on | a dimmer dims only that channel |
+| channel-acts-on | 4 5 | says which channel another one acts on | the type keeps it, which changes no light in QLC+ either |
 | alias-channel | 4 5 | lets a range replace a channel by another one | the scene editor shows the other channel while the value is in that range |
 | mode-physical | 4 5 | gives a mode physical values of its own | they replace the general ones |

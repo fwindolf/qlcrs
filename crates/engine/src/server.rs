@@ -10,15 +10,16 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{
-    Answer, ClientInfo, ENDED, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION,
-    socket_name,
+    Answer, ClientInfo, ENDED, Event, FromEngine, LibraryItem, Request, Right, Rights, ToEngine,
+    VERSION, socket_name,
 };
-use qlcrs_core::{CueStackId, DeskAction, Show, SimpleDeskAction, WidgetId};
+use qlcrs_core::{CueStackId, DeskAction, FixtureDef, Show, SimpleDeskAction, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
 use crate::library::{self, Shelf};
-use crate::project::{open_fixture_list, open_project};
+use crate::project::{open_definition, open_fixture_list, open_project};
+use crate::save::write_definition;
 use crate::{Engine, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
@@ -465,10 +466,41 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
-            Incoming::Ask { client, id, request: Request::ReadFixtureList(file) } => {
-                let (sender, library) = (server.sender.clone(), server.library.library());
+            Incoming::Ask {
+                client,
+                id,
+                request: Request::SaveDefinition { definition, replaces },
+            } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
                 thread::spawn(move || {
-                    let result = open_fixture_list(&file, &library).map(|list| {
+                    let result = library.save_definition(definition, replaces.as_ref());
+                    let result = result.map(|()| Answer::Done);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::ReadDefinition(file) } => {
+                let sender = server.sender.clone();
+                thread::spawn(move || {
+                    let item = |def: FixtureDef| LibraryItem::Definition(def.into());
+                    let result = open_definition(&file).map(|def| Answer::LibraryItem(item(def)));
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask {
+                client,
+                id,
+                request: Request::WriteDefinition { path, definition },
+            } => {
+                let sender = server.sender.clone();
+                thread::spawn(move || {
+                    let result = write_definition(&path, &definition).map(|()| Answer::Done);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::ReadFixtureList(file) } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                thread::spawn(move || {
+                    let result = open_fixture_list(&file, &library.library()).map(|list| {
                         let skipped = list.skipped.iter().map(ToString::to_string).collect();
                         Answer::FixtureList { rig: Box::new(list.show), skipped }
                     });
@@ -476,10 +508,10 @@ impl Clients {
                 });
             }
             Incoming::Ask { client, id, request: Request::WriteFixtureList { path, replace } } => {
-                let (sender, library) = (server.sender.clone(), server.library.library());
+                let (sender, library) = (server.sender.clone(), server.library.clone());
                 let write = engine.write_fixture_list(path, replace);
                 thread::spawn(move || {
-                    let result = write(&library).map(|changed| Answer::Saved { changed });
+                    let result = write(&library.library()).map(|changed| Answer::Saved { changed });
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
@@ -591,6 +623,9 @@ impl Clients {
             | Request::SaveModifier(_)
             | Request::SaveProfile(_)
             | Request::DeleteProfile(_)
+            | Request::SaveDefinition { .. }
+            | Request::ReadDefinition(_)
+            | Request::WriteDefinition { .. }
             | Request::Rdm { .. }
             | Request::ReadFixtureList(_)
             | Request::WriteFixtureList { .. }

@@ -43,15 +43,15 @@ fn read_channel(node: Node) -> Option<ChannelDef> {
         ..ChannelDef::default()
     };
     if !channel.preset.is_empty() {
-        apply_preset(&mut channel);
+        channel.follow_preset();
     }
     for child in elements(node) {
         match child.tag_name().name() {
             "Group" => {
                 channel.fine = child.attribute("Byte").is_some_and(|byte| number(byte) == 1);
-                channel.group = group(text(child));
+                channel.group = ChannelGroup::named(text(child)).unwrap_or_default();
             }
-            "Colour" => channel.colour = colour(text(child)),
+            "Colour" => channel.colour = Colour::named(text(child)),
             "Capability" => channel.capabilities.push(read_capability(child)),
             _ => {}
         }
@@ -194,66 +194,4 @@ fn read_mode(node: Node, channels: &[ChannelDef]) -> Option<FixtureMode> {
         mode.heads.push(channels);
     }
     Some(mode)
-}
-
-/// Presets are named after their group, such as `IntensityRedFine` or `BeamZoomSmallBig`.
-pub(crate) fn apply_preset(channel: &mut ChannelDef) {
-    let preset = channel.preset.as_str();
-    let (name, fine) = match preset.strip_suffix("Fine") {
-        Some(name) => (name, true),
-        None => (preset, false),
-    };
-    let groups = [
-        ("PositionPan", ChannelGroup::Pan),
-        ("PositionXAxis", ChannelGroup::Pan),
-        ("PositionTilt", ChannelGroup::Tilt),
-        ("PositionYAxis", ChannelGroup::Tilt),
-        ("Speed", ChannelGroup::Speed),
-        ("Color", ChannelGroup::Colour),
-        ("Gobo", ChannelGroup::Gobo),
-        ("Shutter", ChannelGroup::Shutter),
-        ("Beam", ChannelGroup::Beam),
-        ("Prism", ChannelGroup::Prism),
-        ("NoFunction", ChannelGroup::Nothing),
-    ];
-    channel.group = groups
-        .iter()
-        .find(|(prefix, _)| name.starts_with(prefix))
-        .map_or(ChannelGroup::Intensity, |&(_, group)| group);
-    channel.colour = name.strip_prefix("Intensity").and_then(colour);
-    channel.fine = fine;
-}
-
-fn group(name: &str) -> ChannelGroup {
-    match name {
-        "Intensity" => ChannelGroup::Intensity,
-        "Colour" => ChannelGroup::Colour,
-        "Gobo" => ChannelGroup::Gobo,
-        "Speed" => ChannelGroup::Speed,
-        "Pan" => ChannelGroup::Pan,
-        "Tilt" => ChannelGroup::Tilt,
-        "Shutter" => ChannelGroup::Shutter,
-        "Prism" => ChannelGroup::Prism,
-        "Beam" => ChannelGroup::Beam,
-        "Effect" => ChannelGroup::Effect,
-        "Maintenance" => ChannelGroup::Maintenance,
-        _ => ChannelGroup::Nothing,
-    }
-}
-
-pub(crate) fn colour(name: &str) -> Option<Colour> {
-    Some(match name {
-        "Red" => Colour::Red,
-        "Green" => Colour::Green,
-        "Blue" => Colour::Blue,
-        "Cyan" => Colour::Cyan,
-        "Magenta" => Colour::Magenta,
-        "Yellow" => Colour::Yellow,
-        "Amber" => Colour::Amber,
-        "White" => Colour::White,
-        "UV" => Colour::Uv,
-        "Lime" => Colour::Lime,
-        "Indigo" => Colour::Indigo,
-        _ => return None,
-    })
 }

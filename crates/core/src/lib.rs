@@ -9,6 +9,7 @@ mod clock;
 mod command;
 mod console;
 mod cue;
+mod definition;
 mod desk;
 mod dial;
 mod dump;
@@ -55,6 +56,10 @@ pub use console::{
     WidgetKind, XyPad, console_pages,
 };
 pub use cue::{CueAction, CueState, Playing};
+pub use definition::{
+    ALIAS, CapabilityPreset, CapabilityRow, ChannelPreset, DefProblem, FIXTURE_KINDS, Needs,
+    capability_presets, channel_presets,
+};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
 pub use dial::{DialAction, Tapping};
 pub use dump::Dump;

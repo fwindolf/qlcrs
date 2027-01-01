@@ -344,7 +344,7 @@ impl App {
         }
         let answer = choose(
             "Functions are still running",
-            Some("Design mode stops them."),
+            Some("Design mode stops them.".into()),
             (&["Stop and design", "Cancel"], 1),
             window,
             cx,

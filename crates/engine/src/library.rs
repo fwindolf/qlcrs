@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use qlcrs_api::{FixtureType, LibraryItem, LibraryKey, LibraryList, ProfileEntry, write_whole};
-use qlcrs_core::{InputProfile, Modifier};
-use qlcrs_qlc::{Library, write_modifier, write_profile};
+use qlcrs_core::{DefKey, FixtureDef, InputProfile, Modifier};
+use qlcrs_qlc::{Library, is_made_up, read_fixture, write_fixture, write_modifier, write_profile};
 
 /// The library, which clients can add to.
 pub struct Shelf(Mutex<(Arc<Library>, Arc<LibraryList>)>);
@@ -83,6 +83,44 @@ impl Shelf {
         }
         shelf.1 = list(&shelf.0).into();
         Ok(())
+    }
+
+    /// Takes the place of `before`, if any.
+    pub fn save_definition(
+        &self,
+        def: Arc<FixtureDef>,
+        before: Option<&DefKey>,
+    ) -> Result<(), String> {
+        let content = file_of(&def)?;
+        let key = DefKey::of(&def);
+        let mut shelf = self.lock();
+        let library = Arc::make_mut(&mut shelf.0);
+        if before != Some(&key) && library.get(&key).is_some() {
+            return Err(format!("{} exists. Choose another model name.", def.title()));
+        }
+        let file = library.file_of_definition(&def, before);
+        let file = file.ok_or("There is no folder for fixtures on this computer.")?;
+        write_whole(&file, content.as_bytes())
+            .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+        library.put_own_definition(def, file, before);
+        shelf.1 = list(&shelf.0).into();
+        Ok(())
+    }
+}
+
+/// The `.qxf` file of a definition, if it can be used and nothing of it would be lost.
+pub fn file_of(def: &FixtureDef) -> Result<String, String> {
+    if let Some(problem) = def.problems().first() {
+        return Err(problem.to_string());
+    }
+    if is_made_up(def) {
+        return Err(format!("QLC+ makes {} itself. Choose another name.", def.title()));
+    }
+    let file = write_fixture(def);
+    match read_fixture(&file) {
+        Ok(read) if read == *def => Ok(file),
+        Ok(_) => Err("QLC+ would read this fixture differently.".into()),
+        Err(error) => Err(format!("QLC+ could not read this fixture: {error}")),
     }
 }
 

@@ -81,8 +81,9 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
             const ANSWERS: (&[&str], usize) = (&["Close", "Cancel"], 1);
             let question = "Close the program?";
             let text = Some("The show ends, too.");
-            let answer =
-                handle.update(cx, |_, window, cx| choose(question, text, ANSWERS, window, cx));
+            let answer = handle.update(cx, |_, window, cx| {
+                choose(question, text.map(Into::into), ANSWERS, window, cx)
+            });
             let Ok(answer) = answer else { return };
             if answer.await != Ok(0) {
                 return;
@@ -107,7 +108,8 @@ async fn ask(
     answers: &'static [&'static str],
     cx: &mut AsyncApp,
 ) -> Option<usize> {
-    let answer =
-        window.update(cx, |_, window, cx| choose(question, text, (answers, 0), window, cx));
+    let answer = window.update(cx, |_, window, cx| {
+        choose(question, text.map(Into::into), (answers, 0), window, cx)
+    });
     answer.ok()?.await.ok()
 }

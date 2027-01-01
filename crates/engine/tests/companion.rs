@@ -10,7 +10,9 @@ use qlcrs_core::{
     Modifier, Patch, Place, ProfileControl, Show, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
-use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture, read_modifier, read_profile};
+use qlcrs_qlc::{
+    Companion, Import, Library, Original, read_fixture, read_modifier, read_profile, read_project,
+};
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
  <Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Small</Mode>
@@ -415,4 +417,22 @@ fn an_own_profile_goes_along_with_the_show() {
     let told = running.save("new.qxw", &other).unwrap().changed;
     assert!(told.iter().any(|it| it.contains("another one in the library")), "{told:?}");
     assert_eq!(*folder.open("new.qxw", &other).show.profiles["Maker My Pads"], newer);
+}
+
+#[test]
+fn a_fixture_type_that_qlc_does_not_have_goes_along_with_the_show() {
+    let folder = Folder::new("type");
+    let known = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &known);
+    running.add_type("Wash");
+    let told = running.save("new.qxw", &known).unwrap().changed;
+    assert_eq!(told.len(), 1, "only the one that is missing: {told:?}");
+    assert!(told[0].contains("Acme-Wash.qxf"), "{told:?}");
+
+    // Once it is where QLC+ looks for it, the show is the same there.
+    let mut qlc = library("Dimmer", &["Small"]);
+    qlc.add(read_fixture(&folder.read("Acme-Wash.qxf")).unwrap());
+    let in_qlc = read_project(&folder.read("new.qxw"), &qlc).unwrap();
+    assert_eq!(in_qlc.show.definitions, running.engine.show().definitions);
+    assert_eq!(running.save("new.qxw", &qlc).unwrap().changed, [""; 0]);
 }

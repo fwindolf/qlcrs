@@ -8,6 +8,7 @@ mod channel_list;
 mod channels;
 mod curve;
 mod curve_editor;
+mod definition;
 mod details;
 mod edits;
 mod group;
@@ -73,6 +74,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     ];
     keys.extend(group::bindings());
     keys.extend(channel_list::bindings());
+    keys.extend(definition::bindings());
     keys
 }
 

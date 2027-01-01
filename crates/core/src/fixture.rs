@@ -22,6 +22,46 @@ pub enum ChannelGroup {
     Nothing,
 }
 
+impl ChannelGroup {
+    /// In the order of QLC+, which is that of their names.
+    pub const ALL: [Self; 12] = [
+        Self::Beam,
+        Self::Colour,
+        Self::Effect,
+        Self::Gobo,
+        Self::Intensity,
+        Self::Maintenance,
+        Self::Nothing,
+        Self::Pan,
+        Self::Prism,
+        Self::Shutter,
+        Self::Speed,
+        Self::Tilt,
+    ];
+
+    /// As in files of QLC+ and on screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Beam => "Beam",
+            Self::Colour => "Colour",
+            Self::Effect => "Effect",
+            Self::Gobo => "Gobo",
+            Self::Intensity => "Intensity",
+            Self::Maintenance => "Maintenance",
+            Self::Nothing => "Nothing",
+            Self::Pan => "Pan",
+            Self::Prism => "Prism",
+            Self::Shutter => "Shutter",
+            Self::Speed => "Speed",
+            Self::Tilt => "Tilt",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|group| group.name() == name)
+    }
+}
+
 /// The primary colour an intensity channel mixes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Colour {
@@ -36,6 +76,44 @@ pub enum Colour {
     Uv,
     Lime,
     Indigo,
+}
+
+impl Colour {
+    /// In the order of QLC+.
+    pub const ALL: [Self; 11] = [
+        Self::Red,
+        Self::Green,
+        Self::Blue,
+        Self::Cyan,
+        Self::Magenta,
+        Self::Yellow,
+        Self::Amber,
+        Self::White,
+        Self::Uv,
+        Self::Lime,
+        Self::Indigo,
+    ];
+
+    /// As in files of QLC+ and on screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Cyan => "Cyan",
+            Self::Magenta => "Magenta",
+            Self::Yellow => "Yellow",
+            Self::Amber => "Amber",
+            Self::White => "White",
+            Self::Uv => "UV",
+            Self::Lime => "Lime",
+            Self::Indigo => "Indigo",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|colour| colour.name() == name)
+    }
 }
 
 /// How a channel combines values when several scenes set it.

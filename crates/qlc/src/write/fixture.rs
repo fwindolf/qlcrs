@@ -1,9 +1,6 @@
-use qlcrs_core::{
-    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Physical, Shows,
-};
+use qlcrs_core::{Capability, ChannelDef, FixtureDef, FixtureMode, Physical, Shows};
 
 use super::Element;
-use crate::fixture::apply_preset;
 
 /// Writes a `.qxf` file, which QLC+ reads too.
 pub fn write_fixture(def: &FixtureDef) -> String {
@@ -31,15 +28,15 @@ fn write_channel(channel: &ChannelDef) -> Element {
     let mut usual = ChannelDef { capabilities: Vec::new(), colour: None, ..channel.clone() };
     if !channel.preset.is_empty() {
         element.set("Preset", &channel.preset);
-        apply_preset(&mut usual);
+        usual.follow_preset();
         if usual == *channel {
             return element;
         }
     }
     let group = Element::new("Group").with("Byte", u8::from(channel.fine));
-    element.children.push(group.containing(group_name(channel.group)));
+    element.children.push(group.containing(channel.group.name()));
     if let Some(colour) = channel.colour {
-        element.field("Colour", colour_name(colour));
+        element.field("Colour", colour.name());
     } else if usual.colour.is_some() {
         element.field("Colour", "Generic");
     }
@@ -129,37 +126,4 @@ fn write_physical(physical: &Physical) -> Element {
             .with("DmxConnector", &physical.connector),
     );
     element
-}
-
-fn group_name(group: ChannelGroup) -> &'static str {
-    match group {
-        ChannelGroup::Intensity => "Intensity",
-        ChannelGroup::Colour => "Colour",
-        ChannelGroup::Gobo => "Gobo",
-        ChannelGroup::Speed => "Speed",
-        ChannelGroup::Pan => "Pan",
-        ChannelGroup::Tilt => "Tilt",
-        ChannelGroup::Shutter => "Shutter",
-        ChannelGroup::Prism => "Prism",
-        ChannelGroup::Beam => "Beam",
-        ChannelGroup::Effect => "Effect",
-        ChannelGroup::Maintenance => "Maintenance",
-        ChannelGroup::Nothing => "Nothing",
-    }
-}
-
-fn colour_name(colour: Colour) -> &'static str {
-    match colour {
-        Colour::Red => "Red",
-        Colour::Green => "Green",
-        Colour::Blue => "Blue",
-        Colour::Cyan => "Cyan",
-        Colour::Magenta => "Magenta",
-        Colour::Yellow => "Yellow",
-        Colour::Amber => "Amber",
-        Colour::White => "White",
-        Colour::Uv => "UV",
-        Colour::Lime => "Lime",
-        Colour::Indigo => "Indigo",
-    }
 }

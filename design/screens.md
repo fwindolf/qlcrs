@@ -20,9 +20,9 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 4 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
-| [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
-| [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 125 | 54 | 39 | 32 | 72 |
+| [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
+| [Web page](#web-page) | 3 | 0 | 0 | 3 | 2 |
+| **All** | 125 | 54 | 39 | 32 | 85 |
 
 ## Main window
 
@@ -174,17 +174,17 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Window with open, save and new | window | fixtureeditor/app | `new-fixture-type`, `open-fixture-type`, `offer-fixture-type` | Fixtures: fixture definition editor, partly: without `open-fixture-type` | no |
-| Tab General | tab | fixtureeditor/fixtureeditor | `new-fixture-type` | Fixtures: fixture definition editor | no |
-| Tab Physical | tab | fixtureeditor/editphysical | `edit-physical` | Fixtures: fixture definition editor | no |
-| Tab Channels | tab | fixtureeditor/fixtureeditor | `add-type-channel`, `copy-type-channel` | Fixtures: fixture definition editor, partly: without `copy-type-channel` | no |
-| Tab Modes | tab | fixtureeditor/fixtureeditor | `clone-mode` | Fixtures: fixture definition editor | no |
-| Tab Aliases | tab | fixtureeditor/fixtureeditor | `alias-channel` | no | no |
-| Edit channel | dialog | fixtureeditor/editchannel | `add-type-channel`, `channel-presets`, `edit-capabilities`, `capabilities-overlap` | Fixtures: fixture definition editor, in the tab Channels, partly: without `channel-presets`, `capabilities-overlap` | no |
-| Capability wizard | dialog | fixtureeditor/capabilitywizard | `capability-wizard` | no | no |
-| Edit mode: Channels, Heads, Physical | dialog | fixtureeditor/editmode | `edit-mode`, `edit-heads`, `channel-acts-on`, `mode-physical` | Fixtures: fixture definition editor, in the tab Modes, partly: without `edit-heads`, `channel-acts-on`, `mode-physical` | no |
-| Channels of a mode | dialog | fixtureeditor/addchannelsdialog | `edit-mode` | Fixtures: fixture definition editor, in the tab Modes | no |
-| Edit head | dialog | fixtureeditor/edithead | `edit-heads` | no | no |
+| Window with open, save and new | window | fixtureeditor/app | `new-fixture-type`, `open-fixture-type`, `offer-fixture-type` | Fixtures: fixture definition editor, partly: without `open-fixture-type` | yes |
+| Tab General | tab | fixtureeditor/fixtureeditor | `new-fixture-type` | Fixtures: fixture definition editor | yes |
+| Tab Physical | tab | fixtureeditor/editphysical | `edit-physical` | Fixtures: fixture definition editor | yes |
+| Tab Channels | tab | fixtureeditor/fixtureeditor | `add-type-channel`, `copy-type-channel` | Fixtures: fixture definition editor, partly: without `copy-type-channel` | yes |
+| Tab Modes | tab | fixtureeditor/fixtureeditor | `clone-mode` | Fixtures: fixture definition editor | yes |
+| Tab Aliases | tab | fixtureeditor/fixtureeditor | `alias-channel` | no | yes |
+| Edit channel | dialog | fixtureeditor/editchannel | `add-type-channel`, `channel-presets`, `edit-capabilities`, `capabilities-overlap` | Fixtures: fixture definition editor, in the tab Channels, partly: without `channel-presets`, `capabilities-overlap` | yes |
+| Capability wizard | dialog | fixtureeditor/capabilitywizard | `capability-wizard` | no | yes |
+| Edit mode: Channels, Heads, Physical | dialog | fixtureeditor/editmode | `edit-mode`, `edit-heads`, `channel-acts-on`, `mode-physical` | Fixtures: fixture definition editor, in the tab Modes, partly: without `edit-heads`, `channel-acts-on`, `mode-physical` | yes |
+| Channels of a mode | dialog | fixtureeditor/addchannelsdialog | `edit-mode` | Fixtures: fixture definition editor, in the tab Modes | yes |
+| Edit head | dialog | fixtureeditor/edithead | `edit-heads` | no | yes |
 
 ## Web page
 

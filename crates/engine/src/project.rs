@@ -4,7 +4,10 @@ use std::fmt::Display;
 use std::path::Path;
 use std::{fs, io};
 
-use qlcrs_qlc::{Companion, Import, Library, Skipped, read_fixture_list, read_project_with};
+use qlcrs_core::FixtureDef;
+use qlcrs_qlc::{
+    Companion, Import, Library, Skipped, read_fixture, read_fixture_list, read_project_with,
+};
 
 pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
     let file = read(path)?;
@@ -21,6 +24,10 @@ pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
 
 pub fn open_fixture_list(path: &Path, library: &Library) -> Result<Import, String> {
     read_fixture_list(&read(path)?, library).map_err(|error| cannot_open(path, &error))
+}
+
+pub fn open_definition(path: &Path) -> Result<FixtureDef, String> {
+    read_fixture(&read(path)?).map_err(|error| cannot_open(path, &error))
 }
 
 fn read(path: &Path) -> Result<String, String> {

@@ -16,10 +16,11 @@ mod stage;
 mod write;
 mod xml;
 
-pub use companion::Companion;
+pub use companion::{Companion, is_made_up};
 pub use fixture::read_fixture;
 pub use library::{
-    Library, curves_of_qlc, file_names, own_folder_of_qlc, profile_files, profiles_of_qlc,
+    Library, curves_of_qlc, definition_files, file_names, fixtures_of_qlc, own_folder_of_qlc,
+    profile_files, profiles_of_qlc,
 };
 pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;

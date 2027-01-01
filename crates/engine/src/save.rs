@@ -7,13 +7,15 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use qlcrs_core::{Fixture, InputProfile, Modifier, Show};
+use qlcrs_core::{DefKey, Fixture, FixtureDef, InputProfile, Modifier, Show};
 use qlcrs_qlc::{
-    Companion, Library, Original, curves_of_qlc, file_names, profile_files, profiles_of_qlc,
-    read_fixture_list, read_modifier, read_profile, write_modifier, write_profile,
+    Companion, Library, Original, curves_of_qlc, definition_files, file_names, fixtures_of_qlc,
+    profile_files, profiles_of_qlc, read_fixture, read_fixture_list, read_modifier, read_profile,
+    write_fixture, write_modifier, write_profile,
 };
 
 use crate::journal::Fingerprint;
+use crate::library::file_of;
 
 /// Everything that saving needs, so that the show can go on meanwhile.
 pub struct Saving {
@@ -74,6 +76,8 @@ impl Saving {
         let profiles = companion.profiles.iter();
         let profiles: Vec<_> =
             profiles.filter(|profile| !library.qlc_has_profile(profile)).cloned().collect();
+        let types = companion.definitions.values();
+        let types: Vec<_> = types.filter(|def| !library.qlc_has_definition(def)).cloned().collect();
 
         let own = self.own.unwrap_or_default();
         let is_needed = own.companion.is_some() || !companion.is_empty();
@@ -97,6 +101,7 @@ impl Saving {
         changed.extend(curves.iter().map(|curve| Beside::curve(&self.path, curve).save()));
         let profiles = profiles.iter().map(|profile| Beside::profile(&self.path, profile).save());
         changed.extend(profiles);
+        changed.extend(types.iter().map(|def| Beside::definition(&self.path, def).save()));
         Ok(Saved {
             path: self.path,
             number: self.number,
@@ -148,6 +153,20 @@ impl Beside {
         }
     }
 
+    fn definition(project: &Path, def: &FixtureDef) -> Self {
+        let key = DefKey::of(def);
+        let files = definition_files(def).take(NAMES);
+        Self {
+            what: format!("fixture type {}", def.title()),
+            content: write_fixture(def),
+            files: files.map(|file| project.with_file_name(file)).collect(),
+            is_same: Box::new(move |text| {
+                read_fixture(text).is_ok_and(|it| DefKey::of(&it) == key)
+            }),
+            folder: fixtures_of_qlc(),
+        }
+    }
+
     fn save(&self) -> String {
         let (what, content) = (&self.what, &self.content);
         // An earlier one of this, but never a file that somebody else made.
@@ -172,6 +191,14 @@ impl Beside {
             folder.map_or("its own folder in QLC+".into(), |folder| folder.display().to_string());
         format!("{what}, until {file} is copied from the folder of the show to {folder}")
     }
+}
+
+/// Writes the definition into a file that nobody has yet.
+pub(crate) fn write_definition(path: &Path, def: &FixtureDef) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(no_folder(path));
+    }
+    replace(path, Some(file_of(def)?.as_bytes()), None)
 }
 
 /// Writes a file, or makes sure that there is none.

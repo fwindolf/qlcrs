@@ -59,14 +59,16 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             allow(rights, Right::EditDevices)
         }
         Request::SaveProfile(_) | Request::DeleteProfile(_) => allow(rights, Right::EditDevices),
-        Request::SaveModifier(_) | Request::ReadFixtureList(_) => {
-            allow(rights, Right::EditFixtures)
-        }
+        Request::SaveModifier(_)
+        | Request::SaveDefinition { .. }
+        | Request::ReadDefinition(_)
+        | Request::ReadFixtureList(_) => allow(rights, Right::EditFixtures),
         Request::New
         | Request::Open(_)
         | Request::OpenAgain(_)
         | Request::Save(_)
         | Request::WriteFixtureList { .. }
+        | Request::WriteDefinition { .. }
         | Request::RestartAdapter(_)
         | Request::Rdm { .. }
         | Request::SetRights { .. }

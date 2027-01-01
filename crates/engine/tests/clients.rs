@@ -1520,3 +1520,66 @@ fn a_curve_is_saved_for_all_projects() {
     assert_eq!(**again.modifier("Mine").unwrap(), bent);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_fixture_type_is_saved_for_all_projects() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-types-{}", std::process::id()));
+    let mut library = Library::default();
+    let lamp = |model: &str, channel: &str| FixtureDef {
+        manufacturer: "Acme".into(),
+        model: model.into(),
+        kind: "Other".into(),
+        channels: vec![ChannelDef { name: channel.into(), ..ChannelDef::default() }],
+        modes: vec![FixtureMode {
+            name: "One".into(),
+            channels: vec![0],
+            ..FixtureMode::default()
+        }],
+        ..FixtureDef::default()
+    };
+    library.add(lamp("Built in", "Before"));
+    assert!(library.keep_own_in(folder.clone()).is_empty(), "nobody has it at first");
+    let socket = format!("qlcrs-test-types-{}", std::process::id());
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let key = |model: &str| DefKey::new("Acme", model);
+    let mut save = |def: FixtureDef, replaces: Option<&str>| {
+        let replaces = replaces.map(key);
+        anna.ask(Request::SaveDefinition { definition: def.into(), replaces })
+    };
+    let done = Ok(Answer::Done);
+    assert!(save(lamp("Built in", "Mine"), None).unwrap_err().contains("exists"));
+    let empty = FixtureDef { modes: Vec::new(), ..lamp("Spot", "Mine") };
+    assert_eq!(save(empty, None).unwrap_err(), "There is no mode.");
+    // QLC+ leaves out channels that the mode does not have.
+    let mut broken = lamp("Spot", "Mine");
+    broken.modes[0].heads = vec![vec![7]];
+    assert!(save(broken, None).unwrap_err().contains("differently"));
+    assert_eq!(save(lamp("Spot A/B", "Mine"), None), done);
+    assert_eq!(save(lamp("Spot", "Mine"), Some("Spot A/B")), done, "with another name");
+    assert_eq!(save(lamp("Built in", "Mine"), Some("Built in")), done, "covers the other one");
+    assert!(save(lamp("Built in", "Mine"), Some("Spot")).is_err(), "never two with one name");
+
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    assert_eq!(list.fixtures.iter().map(|it| &*it.model).collect::<Vec<_>>(), ["Built in", "Spot"]);
+    let mut again = Library::default();
+    again.add(lamp("Built in", "Before"));
+    assert_eq!(again.keep_own_in(folder.clone()), []);
+    assert_eq!(**again.get(&key("Built in")).unwrap(), lamp("Built in", "Mine"));
+    assert_eq!(**again.get(&key("Spot")).unwrap(), lamp("Spot", "Mine"));
+    assert!(again.qlc_has_definition(&lamp("Built in", "Before")));
+    assert_eq!(again.definitions().len(), 2);
+
+    // A file for QLC+, which never replaces another one.
+    let path = folder.join("for QLC+.qxf");
+    let definition = std::sync::Arc::new(lamp("Spot", "Mine"));
+    let write = Request::WriteDefinition { path: path.clone(), definition: definition.clone() };
+    assert_eq!(anna.ask(write.clone()), done);
+    assert!(anna.ask(write).unwrap_err().contains("exists already"));
+    let read = anna.ask(Request::ReadDefinition(path.clone()));
+    assert_eq!(read, Ok(Answer::LibraryItem(LibraryItem::Definition(definition))));
+    std::fs::write(&path, "no type").unwrap();
+    assert!(anna.ask(Request::ReadDefinition(path)).is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+}

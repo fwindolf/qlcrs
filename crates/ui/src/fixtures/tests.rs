@@ -37,10 +37,11 @@ fn operate(screen: &Screen, on: bool, cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.now().live.operating == on);
 }
 
-fn is_there(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> bool {
+fn is_there(screen: &Screen, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) -> bool {
+    let id = id.into();
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
-        window.try_find(SharedString::from(id)).is_some()
+        window.try_find(id).is_some()
     })
     .unwrap()
 }
@@ -362,4 +363,117 @@ fn a_full_universe_is_skipped(cx: &mut TestAppContext) {
     screen.wait(cx, |session| {
         session.now().show.fixtures.values().any(|it| it.name == "Dimmers" && it.universe == 1)
     });
+}
+
+#[gpui_kit::test]
+fn a_show_follows_a_changed_type_only_if_the_user_wants_that(cx: &mut TestAppContext) {
+    let (screen, socket) = open("fixtures-type-in-use", cx);
+    screen.click("Fixtures", cx);
+    let choose_spot = |cx: &mut TestAppContext| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.write("spot", cx);
+        click(&screen, "type Maker/Spot", cx);
+        screen.settle(cx);
+    };
+    let turn_to = |tab: usize, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.within("def-tabs").click(tab, cx);
+        })
+        .unwrap();
+    };
+    let edit = |cx: &mut TestAppContext| {
+        screen.click("edit-type", cx);
+        screen.settle(cx);
+        turn_to(2, cx);
+    };
+    let rename = |name: &str, cx: &mut TestAppContext| {
+        edit(cx);
+        screen.click("channel-name", cx);
+        screen.press(&["main-a"], cx);
+        screen.write(name, cx);
+        screen.click("save-definition", cx);
+        screen.settle(cx);
+    };
+    let first = |cx: &mut TestAppContext| {
+        screen.session.read_with(cx, |session, _| {
+            let mut all = session.now().show.definitions.values();
+            all.find(|def| def.model == "Spot").unwrap().channels[0].name.clone()
+        })
+    };
+    choose_spot(cx);
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.values().any(|it| it.name == "Spot"));
+
+    choose_spot(cx);
+    rename("Light", cx);
+    click(&screen, "Keep for this show", cx);
+    screen.settle(cx);
+    assert_eq!(first(cx), "Dimmer");
+
+    // The one of the library is newer than that of the show, and must not get lost.
+    screen.click("edit-type", cx);
+    screen.settle(cx);
+    assert!(!is_there(&screen, "save-definition", cx));
+    click(&screen, "Edit that of the library", cx);
+    screen.settle(cx);
+    turn_to(2, cx);
+    screen.click("channel-name", cx);
+    screen.press(&["end"], cx);
+    screen.write("er", cx);
+    screen.click("save-definition", cx);
+    screen.settle(cx);
+    click(&screen, "Use the new one", cx);
+    screen.settle(cx);
+    assert_eq!(first(cx), "Lighter");
+
+    // A fixture is in this mode.
+    edit(cx);
+    turn_to(3, cx);
+    screen.click("remove-mode", cx);
+    screen.click("save-definition", cx);
+    screen.settle(cx);
+    assert!(is_there(&screen, "told", cx));
+    std::fs::remove_dir_all(crate::testing::own_library(&socket)).unwrap();
+}
+
+#[gpui_kit::test]
+fn every_step_in_the_definition_editor_can_be_undone(cx: &mut TestAppContext) {
+    let (screen, socket) = open("definition-undo", cx);
+    screen.click("Fixtures", cx);
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.click("new-type", cx);
+    screen.settle(cx);
+    let turn_to = |tab: usize, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.within("def-tabs").click(tab, cx);
+        })
+        .unwrap();
+    };
+    let has = |at: usize, cx: &mut TestAppContext| is_there(&screen, ("def-channel", at), cx);
+    turn_to(2, cx);
+    screen.click("add-channel", cx);
+    screen.write("Glow", cx);
+    screen.click("add-channel", cx);
+    screen.click("remove-channel", cx);
+    assert!(has(0, cx) && !has(1, cx));
+    screen.press(&["main-z"], cx);
+    assert!(has(1, cx), "the button had the keyboard");
+    screen.press(&["main-z", "main-z"], cx);
+    assert!(has(0, cx) && !has(1, cx), "the name is one step");
+    screen.press(&["main-z"], cx);
+    assert!(!has(0, cx));
+    for _ in 0..3 {
+        screen.click("redo-definition", cx);
+    }
+    assert!(has(1, cx));
+    // It shows where something changed.
+    turn_to(0, cx);
+    screen.click("undo-definition", cx);
+    assert!(has(0, cx) && !has(1, cx));
+    assert!(screen.session.read_with(cx, |session, _| session.now().history.undo.is_none()));
+    std::fs::remove_dir_all(crate::testing::own_library(&socket)).ok();
 }
