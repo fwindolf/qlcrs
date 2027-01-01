@@ -554,7 +554,13 @@ fn a_client_does_only_what_it_may() {
     anna.ask(Request::Revisions).unwrap();
     assert_eq!(anna.mirror.now.show, show);
     let mut reader = Peer::join_with(&socket, "Reader", Rights::new());
-    for request in [Request::Revisions, Request::WatchFrames(true), Request::Preview(None)] {
+    let may = [
+        Request::Revisions,
+        Request::StageValues,
+        Request::WatchFrames(true),
+        Request::Preview(None),
+    ];
+    for request in may {
         reader.ask(request).unwrap();
     }
     for request in [Request::Check(check), Request::NewIds { kind: IdKind::Widget, count: 1 }] {

@@ -1082,6 +1082,16 @@ impl Playback {
         &self.output
     }
 
+    /// What all channels of all fixtures have in [`Self::output`], but without the grand master, the
+    /// blackout and the curves. A scene with these values gives the same picture.
+    pub fn stage_values(&self) -> Values {
+        let of = |fixture: &PlannedFixture| {
+            let values = self.values[fixture.first_slot..].iter().take(fixture.channels.len());
+            (0..).zip(values.copied()).collect()
+        };
+        self.plan.fixtures.iter().map(|(&id, fixture)| (id, of(fixture))).collect()
+    }
+
     /// Switches to an edited show. Running functions go on with their new values.
     pub fn set_plan(&mut self, plan: Arc<Plan>) {
         self.change_plan(plan, false);

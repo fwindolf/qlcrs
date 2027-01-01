@@ -62,6 +62,8 @@ pub enum Request {
     /// Shows these values on stage while the client edits them, and nothing that it showed before.
     /// They are no edit. It ends with `None`, with another show, and when the client leaves.
     Preview(Option<Values>),
+    /// What is on stage, for a scene that keeps it, see [`qlcrs_core::Dump`].
+    StageValues,
     /// The edits that can be undone, oldest first.
     Revisions,
     /// The commands of one of them.
@@ -155,6 +157,8 @@ pub enum Answer {
     Checked(BTreeSet<Part>),
     /// The first of the new numbers. The others follow it.
     NewIds(u32),
+    /// The values of all channels, without the grand master, the blackout and the curves.
+    StageValues(Values),
     Revisions(Vec<RevisionInfo>),
     Revision {
         /// What changes the show from before the edit to after it.

@@ -514,6 +514,7 @@ impl Clients {
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
             }
+            Request::StageValues => return Ok(Answer::StageValues(engine.stage_values())),
             Request::Revisions => return Ok(Answer::Revisions(engine.revisions())),
             Request::RestartAdapter(name) => engine.restart(&name),
             Request::WatchFrames(watch) => {

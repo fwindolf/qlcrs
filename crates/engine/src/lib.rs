@@ -550,6 +550,11 @@ impl Engine {
         self.playback.preview(editor, values);
     }
 
+    /// See [`Playback::stage_values`].
+    pub fn stage_values(&self) -> Values {
+        self.playback.stage_values()
+    }
+
     /// Uses the virtual console, like the mouse and controllers do.
     pub fn operate(&mut self, action: DeskAction) {
         self.operate_at(action, Instant::now());
