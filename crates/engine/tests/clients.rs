@@ -673,6 +673,7 @@ fn a_client_does_only_what_it_may() {
     let program = Function { kind: program, ..scene.clone() };
     let hidden = Script::java_script("let name = 'true'; Engine.systemCommand(name);");
     let hidden = Function { kind: FunctionKind::Script(hidden), ..scene.clone() };
+    let input = Request::Operate(DeskAction::Input { universe: 0, channel: 0, value: 255 });
     let cases = [
         (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
         (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
@@ -688,6 +689,8 @@ fn a_client_does_only_what_it_may() {
         (Right::EditDevices, edit(vec![Command::PutUniverse(0, Universe::default())])),
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
+        (Right::Operate, input.clone()),
+        (Right::SetChannels, input),
         (Right::SetChannels, Request::Preview(Some(Staged::default()))),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, hidden)])),

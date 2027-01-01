@@ -21,7 +21,7 @@ pub enum Right {
     EditDevices,
     /// Play functions, use the console and move the grand master.
     Operate,
-    /// Set channels directly.
+    /// Set channels directly, also as if a controller did it, which needs [`Self::Operate`] as well.
     SetChannels,
     /// Open and save projects, restart adapters, end the engine, ask and change fixtures over RDM, and
     /// change the rights of clients.

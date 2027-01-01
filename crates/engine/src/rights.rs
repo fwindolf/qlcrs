@@ -1,6 +1,6 @@
 use qlcrs_api::{Request, Right, Rights};
 use qlcrs_core::{
-    Command, Function, FunctionKind, Part, Program, Revision, Show, SimpleDeskAction,
+    Command, DeskAction, Function, FunctionKind, Part, Program, Revision, Show, SimpleDeskAction,
 };
 
 use crate::Engine;
@@ -34,6 +34,11 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
                 true => Ok(()),
                 false => allow(rights, Right::Propose),
             }
+        }
+        // It sets the channel itself where a universe passes its input on, and groups of Simple Desk.
+        Request::Operate(DeskAction::Input { .. }) => {
+            allow(rights, Right::Operate)?;
+            allow(rights, Right::SetChannels)
         }
         Request::Act(_) | Request::Operate(_) => allow(rights, Right::Operate),
         Request::SimpleDesk(action) => match action {
