@@ -472,29 +472,31 @@ class Widget {
     if (!this.face.caption) element.ariaLabel = say("Button {id}", this);
     if (icon) element.append(this.picture("icon"));
     element.append(make("span", { textContent: this.face.caption }));
-    let down = false;
-    const press = () => {
-      if (!down) this.send(255);
-      down = true;
+    // The fingers and keys that are on it.
+    const down = new Set();
+    const press = (by) => {
+      if (!down.size) this.send(255);
+      down.add(by);
       held.add(element);
     };
-    const release = () => {
-      if (down) this.send(0);
-      down = false;
+    const release = (by) => {
+      if (!down.delete(by) || down.size) return;
+      this.send(0);
       letGo(element);
     };
     element.onpointerdown = (event) => {
       if (event.button) return;
       element.setPointerCapture(event.pointerId);
-      press();
+      press(event.pointerId);
     };
-    element.onpointerup = element.onpointercancel = element.onblur = release;
+    element.onpointerup = element.onpointercancel = (event) => release(event.pointerId);
+    element.onblur = () => [...down].forEach(release);
     element.onkeydown = (event) => {
       if (event.key !== " " && event.key !== "Enter") return;
       event.preventDefault();
-      if (!event.repeat) press();
+      if (!event.repeat) press(event.code);
     };
-    element.onkeyup = release;
+    element.onkeyup = (event) => release(event.code);
     element.oncontextmenu = (event) => event.preventDefault();
     this.hear = (what, [state]) => {
       if (what !== "BUTTON") return;
