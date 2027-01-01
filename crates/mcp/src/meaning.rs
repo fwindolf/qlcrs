@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qlcrs_core::{Aspect, FixtureId, Likeness, Meaning, Meanings, Part, Show, Swap};
+use qlcrs_core::{Aspect, FixtureId, Join, Likeness, Meaning, Meanings, Part, Show, Swap};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::draft::Draft;
@@ -114,6 +115,89 @@ fn run(draft: &mut Draft, swap: &Swap) -> Result<Vec<String>, String> {
         format!("{} has no partner and stays as it is.", draft.label(&Part::Widget(*id)))
     });
     let notes = alone.collect();
+    draft.run(commands)?;
+    Ok(notes)
+}
+
+/// Lets a lamp do what its neighbours do.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinStep {
+    lamp: String,
+    /// Without any, all of the same type and mode.
+    #[serde(default)]
+    like: Vec<String>,
+    /// For each question, by its number in the notes, the lamp to follow.
+    #[serde(default)]
+    follow: BTreeMap<usize, String>,
+}
+
+fn fixture(draft: &Draft, name: &str) -> Result<FixtureId, String> {
+    match draft.find(name, &[Kind::Fixture])? {
+        Part::Fixture(id) => Ok(id),
+        _ => unreachable!("only fixtures were looked for"),
+    }
+}
+
+pub fn join(draft: &mut Draft, step: &JoinStep) -> Result<Vec<String>, String> {
+    let lamp = fixture(draft, &step.lamp)?;
+    let same = Join::neighbours(&draft.show, lamp);
+    let mut like = BTreeSet::new();
+    for name in &step.like {
+        let other = fixture(draft, name)?;
+        if !same.contains(&other) {
+            let [other, lamp] = [other, lamp].map(|id| draft.label(&Part::Fixture(id)));
+            return Err(format!("{other} is not another lamp with the type and mode of {lamp}."));
+        }
+        like.insert(other);
+    }
+    if like.is_empty() {
+        like = same;
+    }
+    if like.is_empty() {
+        return Err("No other lamp has the same type and mode.".into());
+    }
+    let join = Join::of(&draft.show, lamp, &like);
+    let mut follow = BTreeMap::new();
+    for (number, name) in &step.follow {
+        let other = fixture(draft, name)?;
+        let at = number.checked_sub(1).filter(|at| *at < join.questions.len());
+        let at = at.ok_or(format!("There is no question {number}."))?;
+        if !like.contains(&other) {
+            return Err(format!("{name} is none of the lamps that question {number} is about."));
+        }
+        follow.insert(at, other);
+    }
+    let names = |parts: &[Part]| {
+        const MOST: usize = 5;
+        let some: Vec<_> = parts.iter().take(MOST).map(|part| draft.label(part)).collect();
+        let more = match parts.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!("{}{more}", some.join(", "))
+    };
+    let mut notes = Vec::new();
+    for (at, question) in join.questions.iter().enumerate() {
+        if follow.contains_key(&at) {
+            continue;
+        }
+        let sides = question.sides.iter().map(|side| {
+            let lamps = side.iter().map(|id| draft.label(&Part::Fixture(*id)));
+            lamps.collect::<Vec<_>>().join(" and ")
+        });
+        notes.push(format!(
+            "Question {}: in {} these lamps do not do the same: {}. The new one does nothing there \
+             until `follow` names one of them.",
+            at + 1,
+            names(&question.parts),
+            sides.collect::<Vec<_>>().join("; or ")
+        ));
+    }
+    if !join.scripts.is_empty() {
+        notes.push(format!("Scripts stay as they are: {}.", names(&join.scripts)));
+    }
+    let commands = join.commands(&draft.show, &follow);
     draft.run(commands)?;
     Ok(notes)
 }

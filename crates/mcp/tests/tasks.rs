@@ -461,3 +461,47 @@ fn many_buttons_get_the_same_in_one_step() {
     };
     user.until(|now| now.show.console.values().filter(|widget| blue(widget)).count() == 2);
 }
+
+#[test]
+fn a_new_lamp_joins_its_neighbours_and_asks_where_they_differ() {
+    let (mut user, mut agent) = start("join");
+    let old = agent.call("get", json!({ "items": ["fixture:0"] }))["items"][0]["fields"].clone();
+    let lamp = |name: &str| {
+        json!({ "add": {
+            "kind": "fixture", "name": name, "type": old["type"], "mode": old["mode"],
+        }})
+    };
+    let scene = |name: &str, one: u8, two: u8| {
+        json!({ "add": {
+            "kind": "scene", "name": name,
+            "values": { "Lamp 1": { "1": one }, "Lamp 2": { "1": two } },
+        }})
+    };
+    let operations = [
+        lamp("Lamp 1"),
+        lamp("Lamp 2"),
+        scene("Alike", 9, 9),
+        scene("Apart", 1, 2),
+        lamp("Lamp 3"),
+    ];
+    let edit = json!({ "new_task": "A third lamp", "operations": operations });
+    let task = agent.call("edit", edit)["task"].clone();
+    let mut join =
+        |step: Value| agent.call("edit", json!({ "task": task, "operations": [{ "join": step }] }));
+    let answer = join(json!({ "lamp": "Lamp 3", "like": ["Lamp 1", "Lamp 2"] }));
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("Question 1") && notes.contains("Apart"), "{answer}");
+    assert!(!notes.contains("Alike"), "{answer}");
+    let follow = json!({ "1": "Lamp 2" });
+    let answer = join(json!({ "lamp": "Lamp 3", "like": ["Lamp 1", "Lamp 2"], "follow": follow }));
+    assert_eq!(answer["notes"], json!([]), "{answer}");
+    user.until(|now| {
+        let id = |name: &str| now.show.fixtures.iter().find(|(_, it)| it.name == name);
+        let Some((new, _)) = id("Lamp 3") else { return false };
+        let value = |name: &str| {
+            let scene = now.show.functions.values().find(|it| it.name == name)?.scene()?;
+            scene.values.get(new)?.values().next().copied()
+        };
+        (value("Alike"), value("Apart")) == (Some(9), Some(2))
+    });
+}

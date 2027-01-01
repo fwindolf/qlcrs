@@ -449,3 +449,75 @@ fn many_widgets_get_one_value() {
     assert!((2..=5).all(|id| show.console[&WidgetId(id)].style.background == Some(7)));
     assert!(Setting::set(show, &ids(&[2, 3, 4, 5]), &changed).is_empty());
 }
+
+#[test]
+fn a_new_lamp_does_what_its_neighbours_do() {
+    let lamp = |id: u32| FixtureId(id);
+    let both = |a: [u8; 2], b: [u8; 2]| {
+        scene(&[(LEFT, 0, a[0]), (LEFT, 4, a[1]), (RIGHT, 0, b[0]), (RIGHT, 4, b[1])])
+    };
+    let mut efx = Efx::default();
+    efx.fixtures = [(LEFT, false), (RIGHT, true)]
+        .map(|(fixture, backward)| EfxFixture {
+            fixture,
+            head: 0,
+            drives: Drives::Position,
+            backward,
+            start_offset: 0,
+        })
+        .into();
+    let mut history = show(vec![
+        both([255, 7], [255, 7]),
+        both([255, 10], [255, 200]),
+        mix(LEFT, [1, 2, 3, 4]),
+        function(FunctionKind::Efx(efx)),
+        mix(SPOT, [1, 2, 3, 4]),
+    ]);
+    let new = lamp(4);
+    let fixture = Fixture { address: 200, ..history.show().fixtures[&LEFT].clone() };
+    let head = |fixture, x| GroupHead { x, y: 0, fixture, head: 0 };
+    let group = FixtureGroup {
+        name: "Row".into(),
+        width: 3,
+        height: 1,
+        heads: vec![head(LEFT, 0), head(RIGHT, 2)],
+    };
+    let commands = vec![Command::PutFixture(new, fixture), Command::PutGroup(GroupId(1), group)];
+    history.apply("test", "New", commands).unwrap();
+
+    let show = history.show().clone();
+    let like = Join::neighbours(&show, new);
+    assert_eq!(like, [LEFT, RIGHT].into());
+    let join = Join::of(&show, new, &like);
+    let functions =
+        |ids: &[u32]| -> Vec<_> { ids.iter().map(|id| Part::Function(FunctionId(*id))).collect() };
+    assert_eq!(join.agreed, [vec![Part::Group(GroupId(1))], functions(&[1])].concat());
+    // All that divides them in the same way is one question.
+    let question =
+        Question { sides: vec![[LEFT].into(), [RIGHT].into()], parts: functions(&[2, 3, 4]) };
+    assert_eq!(join.questions, [question]);
+
+    // Without an answer, only what is clear comes.
+    history.apply("test", "Join", join.commands(&show, &BTreeMap::new())).unwrap();
+    let after = history.show();
+    let values = |show: &Show, id: u32, lamp| {
+        show.functions[&FunctionId(id)].scene().unwrap().values.get(&lamp).cloned()
+    };
+    assert_eq!(values(after, 1, new), values(after, 1, LEFT));
+    assert!([2, 3].iter().all(|id| values(after, *id, new).is_none()));
+    // It goes on in the row, with the same distance.
+    let row = &after.groups[&GroupId(1)];
+    assert_eq!((row.width, row.heads.last()), (5, Some(&head(new, 4))));
+
+    let show = history.show().clone();
+    let join = Join::of(&show, new, &like);
+    history.apply("test", "Answer", join.commands(&show, &[(0, RIGHT)].into())).unwrap();
+    let after = history.show();
+    assert_eq!(values(after, 2, new), values(after, 2, RIGHT));
+    // The one that it follows has nothing to do there.
+    assert!(values(after, 3, new).is_none());
+    let FunctionKind::Efx(efx) = &after.functions[&FunctionId(4)].kind else { unreachable!() };
+    assert!(efx.fixtures[2].fixture == new && efx.fixtures[2].backward);
+    let join = Join::of(after, new, &like);
+    assert!(join.commands(after, &[(0, RIGHT)].into()).is_empty());
+}

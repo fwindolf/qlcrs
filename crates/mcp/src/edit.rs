@@ -24,7 +24,7 @@ struct Arguments {
     dry_run: bool,
 }
 
-/// One of the four.
+/// One of the steps. Only `to` comes with another one.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Operation {
@@ -34,6 +34,7 @@ struct Operation {
     delete: Option<String>,
     swap_lamps: Option<[String; 2]>,
     swap_places: Option<[Vec<String>; 2]>,
+    join: Option<meaning::JoinStep>,
 }
 
 /// One item or several that get the same.
@@ -144,25 +145,12 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
     let (mut deletions, mut notes) = (Vec::new(), Vec::new());
     for (at, operation) in (1..).zip(operations) {
         let in_place = |error: String| format!("Operation {at}: {error} Nothing was changed.");
-        match operation {
-            Operation {
-                add: Some(fields),
-                change: None,
-                to: None,
-                delete: None,
-                swap_lamps: None,
-                swap_places: None,
-            } => {
+        let Operation { add, change, to, delete, swap_lamps, swap_places, join } = operation;
+        match (add, change, to, delete, swap_lamps, swap_places, join) {
+            (Some(fields), None, None, None, None, None, None) => {
                 items::add(draft, fields).map_err(in_place)?;
             }
-            Operation {
-                add: None,
-                change: Some(names),
-                to: Some(fields),
-                delete: None,
-                swap_lamps: None,
-                swap_places: None,
-            } => {
+            (None, Some(names), Some(fields), None, None, None, None) => {
                 let names = match names {
                     Names::One(name) => vec![name],
                     Names::Many(names) if names.is_empty() => {
@@ -178,44 +166,26 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                         .map_err(|error| in_place(format!("{label}: {error}")))?;
                 }
             }
-            Operation {
-                add: None,
-                change: None,
-                to: None,
-                delete: Some(text),
-                swap_lamps: None,
-                swap_places: None,
-            } => {
+            (None, None, None, Some(text), None, None, None) => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 if items::delete(draft, &part).is_err() {
                     deletions.push((at, part));
                 }
             }
-            Operation {
-                add: None,
-                change: None,
-                to: None,
-                delete: None,
-                swap_lamps: Some(both),
-                swap_places: None,
-            } => {
+            (None, None, None, None, Some(both), None, None) => {
                 notes.extend(meaning::swap_lamps(draft, &both).map_err(in_place)?);
             }
-            Operation {
-                add: None,
-                change: None,
-                to: None,
-                delete: None,
-                swap_lamps: None,
-                swap_places: Some(both),
-            } => {
+            (None, None, None, None, None, Some(both), None) => {
                 notes.extend(meaning::swap_places(draft, &both).map_err(in_place)?);
+            }
+            (None, None, None, None, None, None, Some(step)) => {
+                notes.extend(meaning::join(draft, &step).map_err(in_place)?);
             }
             _ => {
                 return Err(in_place(
                     "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}}, \
-                     {\"delete\": \"...\"}, {\"swap_lamps\": [\"...\", \"...\"]} or \
-                     {\"swap_places\": [[\"...\"], [\"...\"]]}."
+                     {\"delete\": \"...\"}, {\"swap_lamps\": [\"...\", \"...\"]}, \
+                     {\"swap_places\": [[\"...\"], [\"...\"]]} or {\"join\": {\"lamp\": \"...\"}}."
                         .into(),
                 ));
             }

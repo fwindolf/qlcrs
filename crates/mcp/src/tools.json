@@ -204,6 +204,25 @@
                 "minItems": 2,
                 "maxItems": 2,
                 "description": "Exchanges what two blocks of widgets have, such as two rows of buttons or two frames: functions, names, looks and pad lights. The places, controls and keys stay. Partners are at the same place, seen from the top left of their block. A frame comes with what is in it. `notes` lists the widgets without a partner."
+              },
+              "join": {
+                "type": "object",
+                "description": "Lets a new lamp do what its neighbours do, in scenes, sequences, effects, groups and widgets. What all of them do alike comes at once. Where they differ, `notes` has numbered questions: ask the user, and send the same step again with `follow`. A `dry_run` only asks.",
+                "properties": {
+                  "lamp": { "type": "string", "description": "The fixture that is new." },
+                  "like": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The neighbours, of the same type and mode. Without them, all lamps of that type and mode."
+                  },
+                  "follow": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" },
+                    "description": "The lamp to follow for each question, such as {\"1\": \"Head 3\"}."
+                  }
+                },
+                "required": ["lamp"],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
