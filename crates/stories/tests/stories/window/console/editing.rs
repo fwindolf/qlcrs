@@ -1,6 +1,7 @@
 //! Building the virtual console in design mode.
 
 pub mod frames;
+mod picking;
 pub mod properties;
 pub mod sliders;
 
@@ -29,6 +30,7 @@ pub fn tests() -> Vec<Test> {
         console_reset_looks,
         console_context_menu but "without border and without what belongs to one kind of widget",
     ];
+    all.extend(picking::tests());
     all.extend(properties::tests());
     all.extend(frames::tests());
     all.extend(sliders::tests());

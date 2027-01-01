@@ -50,6 +50,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `input-detect` | "Auto Detect" goes on after the first control, also in several fields at once | it takes one control and ends, and only one field waits | the next control that is touched must not replace the one just connected |
 | `dump-to-widget` | all ticked widgets get the name of the scene | only those that start a function | a blackout button must not be labelled as a scene |
 | `dial-turn-type` | hours, minutes, seconds and milliseconds have a field each, and plus, minus and the dial change the one used last, by 1 | one field for the whole time, such as `1m12s800ms`; plus, minus and the dial change the smallest unit that is shown, milliseconds by 100 and 10 | it fits into small dials, the fade times of functions are typed the same way, and 1 ms is too little to see |
+| `pick-no-function` | for the function that starts with the show, the list has "<No function>" | the button that chose it also switches it off; a widget has "Detach", as in QLC+ | it is where the function was chosen, without a list to open |
 | `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |
 
 ## Tests
