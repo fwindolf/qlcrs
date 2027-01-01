@@ -256,16 +256,19 @@ mod tests {
             network.take(&list(node), Ipv4Addr::new(10, 0, 0, node), &replies);
         }
         network.take(&list(12), Ipv4Addr::new(10, 0, 1, 12), &replies);
-        std::thread::sleep(Duration::from_secs(3));
-        network.questions.go_on();
+        let mut answers = Vec::new();
+        let until = Instant::now() + Duration::from_secs(30);
+        while answers.len() < 3 {
+            assert!(Instant::now() < until, "a search does not end: {answers:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            network.questions.go_on();
+            answers.extend(received.try_iter());
+        }
         let answer = |number, devices: &[u64]| {
             let devices = devices.iter().map(|&device| Uid(device)).collect();
             Reply::Rdm { number, result: Ok(RdmAnswer::Found(devices)) }
         };
-        assert_eq!(
-            received.try_iter().collect::<Vec<_>>(),
-            [answer(1, &[10]), answer(2, &[11]), answer(3, &[10, 11])]
-        );
+        assert_eq!(answers, [answer(1, &[10]), answer(2, &[11]), answer(3, &[10, 11])]);
     }
 
     #[test]
