@@ -6,7 +6,7 @@ mod channel_ticks;
 mod dial;
 mod dial_form;
 mod editing;
-mod edits;
+pub mod edits;
 mod frame;
 mod looks;
 mod master;

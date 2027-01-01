@@ -16,6 +16,7 @@ mod steps;
 mod tester;
 #[cfg(test)]
 mod tests;
+mod wizard;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ use crate::theme::colours;
 #[action(namespace = functions, no_json)]
 pub struct NewFunction(pub New);
 
-actions!(functions, [CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection]);
+actions!(functions, [CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection, OpenWizard]);
 
 /// Where the shortcuts for the selected functions work.
 const LIST: &str = "FunctionList";
@@ -68,6 +69,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     keys.push(KeyBinding::new(main_key!("5"), NewFunction(New::Collection), page));
     keys.push(KeyBinding::new(main_key!("6"), NewFunction(New::Matrix), page));
     keys.push(KeyBinding::new(main_key!("7"), NewFunction(New::Script), page));
+    keys.push(KeyBinding::new(main_key!("w"), OpenWizard, page));
     keys.extend(scene::bindings());
     keys.extend(steps::bindings());
     keys.extend(collection::bindings());
@@ -431,6 +433,19 @@ impl Functions {
                         this.switch_startup(id, cx);
                     }
                 })),
+            )
+            .child(
+                tool(
+                    "wizard",
+                    QlcIcon::Wizard,
+                    if operating {
+                        "Function wizard, in design mode only"
+                    } else {
+                        "Function wizard"
+                    },
+                    !operating,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_wizard(window, cx))),
             )
             .child(divider(cx))
             .child(

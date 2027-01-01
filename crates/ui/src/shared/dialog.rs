@@ -48,6 +48,24 @@ pub fn ask_and_keep(
     width: Pixels,
     window: &mut Window,
     cx: &mut App,
+    done: (
+        impl Fn(&mut Window, &mut App) -> bool + 'static,
+        impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ),
+) {
+    ask_in_steps(title, content, |_| None, (action, ready), width, window, cx, done);
+}
+
+/// The same with another button in front of the main one, such as for the next page.
+#[expect(clippy::too_many_arguments, reason = "the same as for the others, and one more")]
+pub fn ask_in_steps(
+    title: impl Into<SharedString>,
+    content: impl Into<AnyView>,
+    step: impl Fn(&App) -> Option<Button> + 'static,
+    (action, ready): (impl Into<SharedString>, impl Fn(&App) -> bool + 'static),
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
     (take, leave): (
         impl Fn(&mut Window, &mut App) -> bool + 'static,
         impl Fn(&mut Window, &mut App) -> bool + 'static,
@@ -60,6 +78,7 @@ pub fn ask_and_keep(
         let footer =
             DialogFooter::new()
                 .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))
+                .children(step(cx))
                 .child(div().child(DialogAction::new().child(
                     Button::new("take").primary().label(action.clone()).disabled(!ready(cx)),
                 )));

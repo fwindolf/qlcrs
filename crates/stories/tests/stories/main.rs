@@ -7,6 +7,7 @@ mod engine;
 mod scripts;
 mod web;
 mod window;
+mod wizard;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -112,6 +113,7 @@ fn main() -> ExitCode {
         editors::tests(),
         effects::tests(),
         scripts::tests(),
+        wizard::tests(),
         web::tests(),
     ]
     .into_iter()

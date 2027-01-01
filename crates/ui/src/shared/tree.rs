@@ -3,7 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tree::TreeEntry;
+use gpui_kit::component::tree::{TreeEntry, TreeItem, TreeState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::*;
 
@@ -30,6 +30,17 @@ pub fn folder_sign(entry: &TreeEntry, cx: &App) -> Icon {
         false => IconName::ChevronRight,
     };
     Icon::new(sign).small().text_color(colours(cx).ink_muted)
+}
+
+/// Shows other items. What was selected stays so if it is still there.
+pub fn replace_items(tree: &Entity<TreeState>, items: Vec<TreeItem>, cx: &mut App) {
+    tree.update(cx, |tree, cx| {
+        let selected = tree.selected_indices().into_iter().filter_map(|row| tree.entry(row));
+        let selected: Vec<_> = selected.map(|entry| entry.item().id.clone()).collect();
+        tree.set_items(items, cx);
+        let rows: Vec<_> = selected.iter().filter_map(|id| tree.index_of(id)).collect();
+        tree.set_selected_indices(rows, cx);
+    });
 }
 
 pub fn search_field(search: &Entity<InputState>) -> Input {

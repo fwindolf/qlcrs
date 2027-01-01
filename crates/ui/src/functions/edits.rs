@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Chaser, Command, Efx, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
-    Script, Sequence, Show, Speed, SpeedSource, Timing,
+    Chaser, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix, PatternRef,
+    RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing,
 };
 
 use crate::icons::QlcIcon;
@@ -164,21 +164,15 @@ pub fn new(
             FunctionKind::Efx(Efx::default())
         }
         New::Matrix => {
-            speed.duration = 500;
             let put = |script: &Arc<str>| Command::PutScript(FIRST_PATTERN.into(), script.clone());
             commands.extend(first.as_ref().map(put));
-            FunctionKind::Matrix(Matrix {
-                group: None,
-                pattern: match first.is_some() || show.scripts.contains_key(FIRST_PATTERN) {
-                    true => PatternRef::Script(FIRST_PATTERN.into()),
-                    false => PatternRef::Plain,
-                },
-                properties: Default::default(),
-                colours: vec![Some(0xff_0000)],
-                drives: Default::default(),
-                order: Default::default(),
-                backward: false,
-            })
+            let pattern = match first.is_some() || show.scripts.contains_key(FIRST_PATTERN) {
+                true => PatternRef::Script(FIRST_PATTERN.into()),
+                false => PatternRef::Plain,
+            };
+            let (own, kind) = matrix(None, pattern);
+            speed = own;
+            kind
         }
     };
     let name = format!("New {} {}", kind_of(&kind).name, id.0);
@@ -196,7 +190,21 @@ const TIMING: Timing = Timing {
     duration: SpeedSource::Common,
 };
 
-fn function(name: String, kind: FunctionKind) -> Function {
+/// A new matrix, with the speed that it has in QLC+.
+pub fn matrix(group: Option<GroupId>, pattern: PatternRef) -> (Speed, FunctionKind) {
+    let matrix = Matrix {
+        group,
+        pattern,
+        properties: Default::default(),
+        colours: vec![Some(0xff_0000)],
+        drives: Default::default(),
+        order: Default::default(),
+        backward: false,
+    };
+    (Speed { duration: 500, ..Speed::default() }, FunctionKind::Matrix(matrix))
+}
+
+pub fn function(name: String, kind: FunctionKind) -> Function {
     Function {
         name,
         folder: String::new(),

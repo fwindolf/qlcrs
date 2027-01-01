@@ -31,7 +31,7 @@ use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::fixtures::address_tool::show_address_tool;
-use crate::functions::{Functions, NewFunction};
+use crate::functions::{Functions, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
@@ -759,6 +759,13 @@ impl Render for App {
                         .update(cx, |functions, cx| functions.new_function(new, window, cx));
                 } else {
                     // The console may use the same key.
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenWizard, window, cx| {
+                if this.page == Page::Functions {
+                    this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+                } else {
                     cx.propagate();
                 }
             }))

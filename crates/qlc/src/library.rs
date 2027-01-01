@@ -312,6 +312,8 @@ impl Library {
             Some("qxm") => read_midi_template(&text()?)
                 .map(|(name, message)| self.add_midi_template(name, message)),
             Some("qxi") => read_profile(&text()?).map(|profile| self.add_profile(profile)),
+            // A template for new scripts. QLC+ does not install it.
+            Some("js") if path.file_stem().is_some_and(|name| name == "empty") => Ok(()),
             Some("js") => {
                 self.add_script(&text()?);
                 Ok(())
