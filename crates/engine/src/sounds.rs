@@ -33,6 +33,8 @@ struct Played {
     /// a sound again, so the ones of the playback are not enough.
     id: SoundId,
     sound: Sound,
+    /// It plays on another device than it should, or not at all.
+    has_problem: bool,
 }
 
 impl Sounds {
@@ -52,7 +54,6 @@ impl Sounds {
         playback: &Playback,
         adapter: Option<&Adapter>,
         folder: Option<&Path>,
-        devices: &mut Devices,
     ) {
         self.since_told += elapsed;
         let Some(adapter) = adapter else {
@@ -65,24 +66,23 @@ impl Sounds {
             let is_same = |old: &Sound| {
                 (&old.file, &old.device, old.loops) == (&sound.file, &sound.device, sound.loops)
             };
-            let id = match known {
-                Some(Played { id, sound: old }) if is_same(&old) => {
+            let (id, has_problem) = match known {
+                Some(Played { id, sound: old, has_problem }) if is_same(&old) => {
                     if (old.volume, old.is_paused) != (sound.volume, sound.is_paused) {
                         adapter.adjust(id, sound.volume, sound.is_paused);
                     }
-                    id
+                    (id, has_problem)
                 }
                 old => {
                     if let Some(old) = old {
                         adapter.end_sound(old.id, 0);
                     }
                     self.count += 1;
-                    devices.sound_problems.remove(&sound.function);
                     adapter.play(SoundId(self.count), settings(&sound, folder));
-                    SoundId(self.count)
+                    (SoundId(self.count), false)
                 }
             };
-            self.playing.insert(sound.id, Played { id, sound });
+            self.playing.insert(sound.id, Played { id, sound, has_problem });
         }
         for (id, played) in before {
             let ended = playback.ended_sounds().iter().find(|(ended, _)| *ended == id);
@@ -99,10 +99,17 @@ impl Sounds {
         at: Instant,
     ) {
         // It may have been replaced by now.
-        let Some(Played { sound, .. }) = self.playing.values().find(|played| played.id == id)
-        else {
-            return;
+        let played = self.playing.values_mut().find(|played| played.id == id);
+        let Some(Played { sound, has_problem, .. }) = played else { return };
+        *has_problem = match state {
+            SoundState::Failed(_) => true,
+            SoundState::Problem(ref problem) => problem.is_some(),
+            SoundState::At(_) | SoundState::Ended => *has_problem,
         };
+        // Only now it is solved. When a sound starts, nobody knows yet whether it fails again.
+        if !*has_problem && matches!(state, SoundState::At(_) | SoundState::Ended) {
+            devices.sound_problems.remove(&sound.function);
+        }
         match state {
             SoundState::At(position_ms) => {
                 let since = u32::try_from(at.elapsed().as_millis()).unwrap_or(u32::MAX);
@@ -112,7 +119,7 @@ impl Sounds {
             SoundState::Failed(problem) | SoundState::Problem(Some(problem)) => {
                 devices.sound_problems.insert(sound.function, problem);
             }
-            SoundState::Problem(None) => _ = devices.sound_problems.remove(&sound.function),
+            SoundState::Problem(None) => {}
         }
     }
 

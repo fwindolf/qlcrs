@@ -795,7 +795,6 @@ impl Engine {
             &self.playback,
             self.adapters.get(sounds::ADAPTER),
             self.original.1.as_deref(),
-            &mut self.devices,
         );
         for (script, program) in self.playback.take_programs() {
             self.programs.start(script, program);

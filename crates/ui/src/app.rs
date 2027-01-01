@@ -1,6 +1,7 @@
 //! The window, arranged as QLC+ 4: what affects the whole show on top, the areas as tabs at the
 //! bottom.
 
+mod notices;
 mod saving;
 #[cfg(test)]
 mod tests;
@@ -22,13 +23,14 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::LiveAction;
 
+use self::notices::{Listed, Silent};
 use self::saving::{ask_to_save, may_close, save};
 use crate::console::{self, Console};
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
-use crate::session::{Losses, Session, Status};
+use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
 use crate::shared::parts::{divider, empty, focus_ring, number, tool};
 use crate::theme::{colours, sizes};
@@ -116,7 +118,10 @@ pub struct App {
     console: Entity<Console>,
     devices: Entity<Devices>,
     grand_master: Entity<SliderState>,
-    details_open: bool,
+    /// The notice whose list is open.
+    open_list: Option<Listed>,
+    /// What does not play although it should, and whose notice the user has closed.
+    known_silent: Vec<Silent>,
     focus: FocusHandle,
 }
 
@@ -138,6 +143,7 @@ impl App {
                     slider.set_value(value, window, cx);
                 }
             });
+            this.follow_silent(cx);
             cx.notify();
         })
         .detach();
@@ -165,7 +171,8 @@ impl App {
             devices: cx.new(|cx| Devices::new(session.clone(), cx)),
             session,
             grand_master,
-            details_open: false,
+            open_list: None,
+            known_silent: Vec::new(),
             focus,
         }
     }
@@ -542,85 +549,6 @@ impl App {
         ]
     }
 
-    /// What the user should know. At the bottom, so that no control moves when it appears.
-    fn notices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let session = self.session.read(cx);
-        let colours = colours(cx);
-        let line = |back: Rgba, sign: Rgba| {
-            h_flex()
-                .border_t_1()
-                .border_color(colours.line)
-                .px_4()
-                .py_2()
-                .gap_3()
-                .text_sm()
-                .bg(back)
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(sign))
-        };
-        let lost = match &session.status {
-            Status::Lost(reason) => {
-                Some(line(colours.danger_soft, colours.danger_ink).child(reason.clone()))
-            }
-            _ => None,
-        };
-        let text = |text: String| div().flex_1().min_w_0().child(text);
-        let close =
-            |id: &'static str| Button::new(id).small().ghost().icon(IconName::X).tooltip("Close");
-        let notice = session.notice.clone().map(|notice| {
-            line(colours.raised, colours.ink).child(text(notice)).child(
-                close("dismiss-notice").on_click(cx.listener(|this, _, _, cx| {
-                    this.session.update(cx, |session, cx| session.dismiss_notice(cx));
-                })),
-            )
-        });
-        let losses = session.losses.clone().map(|losses| {
-            let open = self.details_open;
-            let count = losses.parts().len();
-            let what = match losses {
-                Losses::Opened(_) => {
-                    format!("QLCrs does not support {count} parts of this project yet.")
-                }
-                Losses::Saved(_) => {
-                    format!("QLC+ will read {count} parts of the saved project differently.")
-                }
-            };
-            let parts = losses.parts().to_vec();
-            let line = line(colours.raised, colours.ink)
-                .child(text(what))
-                .child(
-                    Button::new("details")
-                        .small()
-                        .ghost()
-                        .label(if open { "Hide" } else { "Show" })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.details_open = !this.details_open;
-                            cx.notify();
-                        })),
-                )
-                .child(close("dismiss-losses").on_click(cx.listener(|this, _, _, cx| {
-                    this.details_open = false;
-                    this.session.update(cx, |session, cx| session.dismiss_losses(cx));
-                })));
-            v_flex().child(line).when(open, |all| {
-                all.child(
-                    v_flex()
-                        .id("notice-details")
-                        .test_support()
-                        .max_h(px(180.0))
-                        .overflow_y_scroll()
-                        .px_4()
-                        .py_2()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .children(parts),
-                )
-            })
-        });
-        v_flex().flex_shrink_0().children(lost).children(notice).children(losses)
-    }
-
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
         let opening = session.is_opening();
@@ -724,7 +652,7 @@ impl Render for App {
             .text_color(theme.foreground)
             .child(self.bar(window, cx))
             .child(v_flex().flex_1().min_h_0().child(self.content(cx)))
-            .child(self.notices(cx))
+            .child(self.notices(window, cx))
             .child(self.tabs(cx))
     }
 }

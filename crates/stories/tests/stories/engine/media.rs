@@ -107,6 +107,26 @@ fn audio_in_chaser() {
     stage.play(0, 1);
     assert_eq!(stage.running(), [SHOW, TEN]);
     stage.hears("song.ogg");
+
+    // What is wrong with a sound stays known while it starts again.
+    let file = |file: &str| audio(Audio { file: file.into(), ..song() });
+    let mut stage = with_sound();
+    stage.put(file("missing.ogg"));
+    stage.start(IT);
+    stage.hears("It is missing.");
+    stage.engine.act(LiveAction::Stop(IT));
+    stage.play(0, 1);
+    stage.start(IT);
+    // Long enough for the adapter to answer.
+    for _ in 0..100 {
+        thread::sleep(Duration::from_millis(1));
+        stage.play(0, 1);
+        stage.engine.events();
+        assert!(stage.engine.snapshot().devices.sound_problems.contains_key(&IT));
+    }
+    stage.put(file("fine.ogg"));
+    let plays = |stage: &Stage| stage.engine.snapshot().devices.sound_problems.is_empty();
+    stage.until("it plays", plays);
 }
 
 fn matrix_audio_spectrum() {

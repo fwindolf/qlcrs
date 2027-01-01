@@ -213,3 +213,57 @@ fn a_click_beside_a_dialog_keeps_what_was_entered(cx: &mut TestAppContext) {
     assert!(has_dialog(&screen, cx));
     assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Fixtures);
 }
+
+#[gpui_kit::test]
+fn what_does_not_play_is_told_until_it_plays(cx: &mut TestAppContext) {
+    const LOOP: FunctionId = FunctionId(6);
+    let (screen, _) = open("silent", cx);
+    let report = |problem: Option<&str>, input: Option<&str>, cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| {
+            let devices = &mut session.mirror.now.devices;
+            devices.matrix_problems = problem.map(|it| (LOOP, it.to_owned())).into_iter().collect();
+            devices.input_problem = input.map(str::to_owned);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let is_there = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .unwrap()
+    };
+    assert!(!is_there("dismiss-silent", cx));
+    report(Some("No font."), None, cx);
+    assert!(is_there("dismiss-silent", cx) && !is_there("silent-details", cx));
+    // On every page.
+    screen.click("Fixtures", cx);
+    screen.click("dismiss-silent", cx);
+    assert!(!is_there("dismiss-silent", cx));
+    // Another one is news, and then there is a list.
+    report(Some("No font."), Some("No microphone."), cx);
+    screen.click("silent-details", cx);
+    assert!(is_there("silent-list", cx));
+    screen.click("dismiss-silent", cx);
+    assert!(!is_there("silent-list", cx));
+    // Solved, and there again.
+    report(None, None, cx);
+    report(Some("No font."), None, cx);
+    assert!(is_there("dismiss-silent", cx));
+    // The list does not stay open for the next ones.
+    report(Some("No font."), Some("No microphone."), cx);
+    screen.click("silent-details", cx);
+    report(None, None, cx);
+    assert!(!is_there("dismiss-silent", cx));
+    report(Some("No font."), Some("No cable."), cx);
+    assert!(is_there("silent-details", cx) && !is_there("silent-list", cx));
+    report(None, None, cx);
+    // An audio function counts, too.
+    screen.session.update(cx, |session, cx| {
+        session.mirror.now.devices.sound_problems.insert(LOOP, "No file.".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(is_there("dismiss-silent", cx));
+}

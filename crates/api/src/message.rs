@@ -327,7 +327,7 @@ pub struct Devices {
     /// What answers in the network, by the kind of device. They are looked for while the show has an
     /// output of that kind.
     pub nodes: BTreeMap<String, Vec<Node>>,
-    /// Why audio functions are silent or play on another device, until they start again.
+    /// Why audio functions are silent or play on another device, until they play as they should.
     pub sound_problems: BTreeMap<FunctionId, String>,
     /// Why matrices stay dark.
     pub matrix_problems: BTreeMap<FunctionId, String>,

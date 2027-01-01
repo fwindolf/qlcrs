@@ -1,6 +1,7 @@
 //! An adapter for tests: it plays nothing, but complains about every sound with what it was told. Who
 //! listens hears a sound that is as loud as their volume.
 
+use std::thread;
 use std::time::Duration;
 
 use qlcrs_core::Levels;
@@ -17,6 +18,18 @@ impl Driver for Sounds {
                 let is_over = settings.file.ends_with("short.ogg") && !settings.loops;
                 if is_over {
                     replies.send(Reply::Sound { sound, state: SoundState::Ended });
+                    return;
+                }
+                // As the real one, which finds the device first and then the file.
+                if settings.file.ends_with("missing.ogg") || settings.file.ends_with("fine.ogg") {
+                    replies.send(Reply::Sound { sound, state: SoundState::Problem(None) });
+                    // The engine gets to see the one without the other, as with a slow disk.
+                    thread::sleep(Duration::from_millis(10));
+                    let state = match settings.file.ends_with("fine.ogg") {
+                        true => SoundState::At(1),
+                        false => SoundState::Failed("It is missing.".into()),
+                    };
+                    replies.send(Reply::Sound { sound, state });
                     return;
                 }
                 (sound, format!("{settings:?}"))
