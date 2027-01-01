@@ -165,17 +165,19 @@ def main():
             time.sleep(6)
         time.sleep(1)
         picture(pictures / "start.png")
-        click(140, 652)
-        click(118, 186)
-        pull(48, 537, (0, -20), "ctrl")
-        pull(152, 537, (0, 14), "shift")
+        click(140, 662)
+        # The types are closed at first.
+        click(15, 150, shake=0)
+        click(100, 178)
+        pull(48, 531, (0, -20), "ctrl")
+        pull(152, 531, (0, 14), "shift")
         values = saved()
         both = [level(values, "S0", fixture, 0) for fixture in (0, 1, 2)]
         check("Ctrl and pull", both[0] == both[1] > 110 and both[2] == 100, both)
         fine = [level(values, "S0", fixture, 2) for fixture in (0, 1, 2)]
         check("Shift and pull", 80 < fine[0] < 100 and fine[1:] == [100, 100], fine)
 
-        click(100, 490, shake=0)
+        click(100, 482, shake=0)
         for digit in "42":
             press(digit)
         press("ctrl", "enter")
@@ -183,15 +185,15 @@ def main():
         typed = [level(values, "S0", fixture, 1) for fixture in (0, 1, 2)]
         check("Ctrl and Enter", typed == [42, 42, 100], typed)
 
-        click(100, 530, "ctrl", shake=5)
+        click(100, 524, "ctrl", shake=5)
         press("ctrl", "down")
         values = saved()
         stepped = [level(values, "S0", fixture, 1) for fixture in (0, 1, 2)]
         check("Ctrl and arrow", stepped == [41, 41, 100], stepped)
 
-        click(118, 186)
-        click(118, 242, "shift")
-        click(118, 214, "ctrl")
+        click(100, 178)
+        click(100, 234, "shift")
+        click(100, 206, "ctrl")
         picture(pictures / "Shift-and-Ctrl-click.png")
         press("delete")
         time.sleep(0.5)
@@ -200,7 +202,7 @@ def main():
         left = sorted(saved())
         check("Shift and Ctrl click deleted", left == ["S1", "S3", "S4", "S5", "S6", "S7"], left)
 
-        click(118, 186)
+        click(100, 178)
         press("shift", "down")
         press("shift", "down")
         press("delete")
