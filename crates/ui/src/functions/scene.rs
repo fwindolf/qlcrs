@@ -413,7 +413,7 @@ impl SceneEditor {
         }
     }
 
-    /// The button, and what comes with it while it is on.
+    /// What comes with the button while it is on, and the button.
     fn light_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let wanted = self.session.read(cx).head_light;
         let problem = self.no_light(cx);
@@ -424,19 +424,17 @@ impl SceneEditor {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.change_light(|light| light.is_on = !light.is_on, cx);
             }));
-        let mut tools = vec![button.into_any_element()];
         if !wanted.is_on {
-            return tools;
+            return vec![button.into_any_element()];
         }
         let colours = Checkbox::new("light-colours")
             .label(tr!("A colour for each"))
-            .ml_2()
             .checked(wanted.has_colours)
             .disabled(problem.is_some())
             .on_change(cx.listener(|this, on: &bool, _, cx| {
                 this.change_light(|light| light.has_colours = *on, cx);
             }));
-        tools.push(colours.into_any_element());
+        let mut tools = vec![colours.into_any_element()];
         let dark = self.lit.values().filter_map(|lit| lit.dark).collect::<Vec<_>>();
         if problem.is_none() && !dark.is_empty() {
             let why = if dark.contains(&Dark::Set) {
@@ -461,6 +459,8 @@ impl SceneEditor {
                     .into_any_element(),
             );
         }
+        // It is at the right edge, so a second click at the same place switches the light off again.
+        tools.push(div().ml_2().child(button).into_any_element());
         tools
     }
 
