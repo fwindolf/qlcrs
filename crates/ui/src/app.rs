@@ -37,6 +37,7 @@ use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::fixtures::address_tool::show_address_tool;
+use crate::functions::scene::{NextTab, PreviousTab};
 use crate::functions::{Functions, NewFolder, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
@@ -370,6 +371,17 @@ impl App {
         if let Some(window) = self.monitor.take() {
             // The user may have closed it.
             _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
+    fn turn_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let has_turned = match self.page {
+            Page::Functions => self.functions.update(cx, |page, cx| page.turn_tab(forward, cx)),
+            Page::Shows => self.shows.update(cx, |page, cx| page.turn_tab(forward, cx)),
+            _ => false,
+        };
+        if !has_turned {
+            cx.propagate();
         }
     }
 
@@ -980,6 +992,8 @@ impl Render for App {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.turn_tab(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.turn_tab(false, cx)))
             .on_action(cx.listener(|this, _: &OpenWizard, window, cx| {
                 if this.page == Page::Functions {
                     this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));

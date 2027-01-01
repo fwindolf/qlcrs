@@ -46,6 +46,10 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
 | `colours-of-interface` | a style sheet in the folder of QLC+ | a button for light and dark | nobody has to write a file, and every mark stays readable |
 | `audio-input` | sample rate and channels can be chosen | the input is used as the computer has set it | all channels are mixed anyway, and QLC+ takes the setting of the computer, too, if the chosen one does not work |
+| `scene-position-tool`, `scene-colour-tool` | they set the fixture of the open tab | they set all selected fixtures | several heads are set in one step |
+| `scene-one-tab-per-fixture` | a scene opens with a tab for each fixture | all fixtures are side by side until somebody turns the tabs on | what a scene does can be seen at once |
+| `scene-copy-selected-channels` | channels of several fixtures can be selected | only those of one, and not any more once another fixture is selected or its tab opens | copying takes nothing that nobody sees, and it is clear whose values they are |
+| `scene-to-chaser` | the chaser is chosen in a list that stays in the toolbar | a click on the button asks for the chaser | the toolbar has no room for the list |
 | `show-add-track` | the list of functions to add has an entry for a new track | a button above the tracks adds it | it is where the tracks are, without a list to open |
 | `show-no-overlap` | two items cannot touch | one can start where the other ends | the lights go on without a gap |
 | `show-snap` | an item goes to the line before it | it goes to the nearest line | it lands where the mouse let it go |

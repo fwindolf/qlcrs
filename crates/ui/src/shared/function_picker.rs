@@ -456,9 +456,24 @@ pub fn pick_functions(
     cx: &mut App,
     then: impl Fn(Vec<FunctionId>, &mut Window, &mut App) + 'static,
 ) {
+    pick_functions_from(None, pick, window, cx, then);
+}
+
+/// The same for what is mostly done with the same function again, which is already selected.
+pub fn pick_functions_from(
+    last: Option<FunctionId>,
+    pick: Pick,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl Fn(Vec<FunctionId>, &mut Window, &mut App) + 'static,
+) {
     let title = pick.title.clone();
     let width = rems(45.0).to_pixels(window.rem_size());
     let picker = cx.new(|cx| FunctionPicker::new(pick, Rc::new(then), window, cx));
+    picker.update(cx, |picker, cx| {
+        picker.chosen.extend(last);
+        picker.list(cx);
+    });
     let shown = picker.clone();
     ask(title, picker.clone(), "OK", width, window, cx, move |window, cx| take(&shown, window, cx));
     picker.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));

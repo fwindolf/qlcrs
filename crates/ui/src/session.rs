@@ -10,7 +10,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
-use qlcrs_core::{Command, Function, FunctionId, LiveAction, Show, Staged};
+use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
 
 use crate::launch::{Launch, LaunchError, WebPage};
 
@@ -81,6 +81,7 @@ pub struct Session {
     pub head_light: HeadLight,
     /// Whether the editors of scenes show the fades, so that one scene after the other can get them.
     pub shows_fades: bool,
+    pub scene_tools: SceneTools,
     /// Counts the projects that were opened.
     pub opened: u64,
     /// The project that can be written again, because it was written here.
@@ -114,6 +115,21 @@ impl Default for HeadLight {
     fn default() -> Self {
         Self { is_on: false, has_colours: true }
     }
+}
+
+/// Values of channels. Without one, the scene did not control the channel.
+pub type CopiedChannels = Vec<((FixtureId, u16), Option<u8>)>;
+
+/// What goes on from one scene to the next, such as what was copied.
+#[derive(Default)]
+pub struct SceneTools {
+    /// A tab for each fixture, and not all of them side by side.
+    pub has_tabs: bool,
+    /// The fixture whose tab was opened last.
+    pub open: Option<FixtureId>,
+    pub copied: Option<CopiedChannels>,
+    /// The chaser that got the last copy.
+    pub chaser: Option<FunctionId>,
 }
 
 /// What the command line says about operate mode.
@@ -150,9 +166,21 @@ pub struct SoundBands(pub qlcrs_core::Levels);
 
 impl EventEmitter<SoundBands> for Session {}
 
+/// An editor made this function and wants to go on with it.
+pub struct OpenFunction(pub FunctionId);
+
+impl EventEmitter<OpenFunction> for Session {}
+
 type Messages = UnboundedReceiver<FromEngine>;
 
 impl Session {
+    fn start_project(&mut self) {
+        self.opened += 1;
+        // The same numbers mean other fixtures and functions now.
+        self.scene_tools =
+            SceneTools { has_tabs: self.scene_tools.has_tabs, ..SceneTools::default() };
+    }
+
     pub fn new(launch: Launch, project: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         Self {
             status: Status::Connecting,
@@ -172,6 +200,7 @@ impl Session {
             preview: None,
             head_light: HeadLight::default(),
             shows_fades: false,
+            scene_tools: SceneTools::default(),
             opened: 0,
             own: None,
             open_next: project,
@@ -549,7 +578,9 @@ impl Session {
         self.mirror = Mirror::new(snapshot);
         let current = &self.now().project;
         // The next engine may have something else by now.
-        self.opened += u64::from(*current != before && current.is_some());
+        if *current != before && current.is_some() {
+            self.start_project();
+        }
         self.preview = None;
         self.head_light.is_on = false;
         self.tell_recovery();
@@ -658,7 +689,9 @@ impl Session {
                             self.preview = None;
                             self.list_losses = None;
                             // After a lost engine it is the same project.
-                            self.opened += u64::from(!self.opens_again);
+                            if !self.opens_again {
+                                self.start_project();
+                            }
                         }
                         _ => {}
                     }

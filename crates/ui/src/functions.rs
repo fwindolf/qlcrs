@@ -11,7 +11,7 @@ mod form;
 mod matrix;
 mod media;
 mod patterns;
-mod scene;
+pub(crate) mod scene;
 mod script;
 mod show;
 pub(crate) mod speeds;
@@ -43,7 +43,7 @@ use self::media::{Medium, duration_of, look, unplayable};
 use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
-use crate::session::Session;
+use crate::session::{OpenFunction, Session};
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of};
@@ -135,6 +135,12 @@ impl Functions {
         })
         .detach();
         let tree = cx.new(|cx| TreeState::new(cx).multiple(true));
+        cx.subscribe_in(&session, window, |this, _, &OpenFunction(id), window, cx| {
+            this.clear_search(window, cx);
+            // It is there as soon as the engine has answered.
+            this.awaited = BTreeSet::from([id]);
+        })
+        .detach();
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
             if this.search.read(cx).value().trim().is_empty() {
                 match event {
@@ -480,6 +486,11 @@ impl Functions {
                 }
             });
         });
+    }
+
+    /// Whether the editor has tabs, and shows the next one now.
+    pub fn turn_tab(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        self.editor.as_ref().is_some_and(|(_, editor)| editor.turn_tab(forward, cx))
     }
 
     /// Ends what the editor shows on stage without a function.

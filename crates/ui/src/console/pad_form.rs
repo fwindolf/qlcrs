@@ -22,7 +22,6 @@ use qlcrs_core::{
 use super::Console;
 use super::button::{PROPERTIES, name_line, tab_page};
 use super::editing::names;
-use super::pad::degrees;
 use super::pad_picture::{Part, Picture, Spot, spot};
 use crate::icons::QlcIcon;
 use crate::session::{HeadLight, Session};
@@ -36,6 +35,7 @@ use crate::shared::head_light::{Lit, light};
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{count, focus_ring, number, tool};
+use crate::shared::position_dialog::degrees;
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
@@ -58,7 +58,7 @@ impl Unit {
     /// What the whole way of pan and of tilt is.
     fn most(self, show: &Show, head: &PadHead) -> [u16; 2] {
         match self {
-            Self::Degrees => degrees(show, head).into(),
+            Self::Degrees => degrees(show, head.fixture).into(),
             Self::Percent => [100; 2],
             Self::Dmx => [255; 2],
         }

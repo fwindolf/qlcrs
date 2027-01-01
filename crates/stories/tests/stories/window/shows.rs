@@ -699,6 +699,20 @@ fn show_edit_item() {
         screen.wait(cx, |session| session.now().show.functions[&STEPS].name == "Slow steps");
         point_at(screen, 1, 60_000, cx);
         assert!(!is_there(screen, "name", cx), "a click beside the items closes it");
+        // The keys of the scene editor work here, too. Before the first fixture is a list of them all.
+        let scene = screen.session.read_with(cx, |session, _| {
+            let functions = &session.now().show.functions;
+            let kind = functions[&PALETTES].kind.clone();
+            Function { kind, ..functions[&STEPS].clone() }
+        });
+        apply(screen, vec![Command::PutFunction(STEPS, scene)], cx);
+        screen.wait(cx, |session| session.now().show.functions[&STEPS].scene().is_some());
+        screen.click(on(0, 0), cx);
+        screen.click("fixture-tabs", cx);
+        let first = ("fixture-tab", DIMMERS.0 as usize);
+        assert!(is_there(screen, first, cx));
+        screen.press(&["alt-left"], cx);
+        assert!(!is_there(screen, first, cx));
     });
 }
 

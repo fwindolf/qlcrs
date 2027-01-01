@@ -242,7 +242,7 @@ impl NumberField {
     /// Takes a number that was typed, for who cannot wait for [`Chosen`], such as before an undo.
     pub fn take_typed(&mut self, cx: &App) -> Option<u32> {
         let value = self.value(cx);
-        (value != self.shown).then(|| {
+        (value != self.shown || self.is_mixed && self.typed(cx).is_some()).then(|| {
             self.shown = value;
             value
         })

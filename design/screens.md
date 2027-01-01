@@ -15,14 +15,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 2 | 3 | 5 | 9 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
-| [Functions](#functions) | 19 | 10 | 8 | 1 | 17 |
+| [Functions](#functions) | 19 | 10 | 8 | 1 | 18 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 7 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 37 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 57 | 37 | 31 | 113 |
+| **All** | 125 | 57 | 37 | 31 | 114 |
 
 ## Main window
 
@@ -65,11 +65,11 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Function tree with toolbar and menu | tab | functionmanager<br>functionstreewidget | `functions-by-type`, `new-function`, `edit-function-from-list`, `rename-function`, `clone-functions`, `clone-sequence`, `delete-functions`, `delete-sequence-with-scene`, `select-several-functions`, `choose-startup-function`, `add-folder`, `rename-folder`, `move-to-folder`, `delete-folder`, `see-running-functions` | Functions: tree, partly: without `rename-function`, `clone-sequence`, `delete-sequence-with-scene`, `select-several-functions`, `rename-folder`, `delete-folder` | yes |
 | Select function | dialog | functionselection | `pick-function`, `pick-several-functions`, `pick-filter-types`, `pick-remembers-types`, `pick-running-only`, `pick-no-function`, `new-function-while-picking`, `pick-remembers` | Functions: select function, partly: without `new-function-while-picking` | no |
 | Function wizard: Introduction, Fixtures, Functions, Virtual Console | dialog | functionwizard | `wizard-functions`, `wizard-odd-even`, `wizard-widgets` | Functions: function wizard | yes |
-| Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | partly |
-| Scene editor, tab of a fixture, and tab All fixtures | editor | sceneeditor<br>fixtureconsole<br>consolechannel | `scene-one-tab-per-fixture`, `scene-all-channels-view`, `scene-tick-channel`, `scene-untick-channel`, `scene-fader`, `scene-type-value`, `scene-copy-selected-channels` | Functions: scene editor, partly: without `scene-copy-selected-channels` | partly |
+| Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | yes |
+| Scene editor, tab of a fixture, and tab All fixtures | editor | sceneeditor<br>fixtureconsole<br>consolechannel | `scene-one-tab-per-fixture`, `scene-all-channels-view`, `scene-tick-channel`, `scene-untick-channel`, `scene-fader`, `scene-type-value`, `scene-copy-selected-channels` | Functions: scene editor, partly: without `scene-copy-selected-channels` | yes |
 | Scene editor, tab Channels Groups | editor | groupsconsole | `scene-channel-group-fader` | no | yes |
 | Menu of a channel: ranges, colours and gobos | menu | consolechannel<br>clickandgowidget | `scene-pick-capability` | Functions: scene editor | yes |
-| Position tool | dialog | positiontool | `scene-position-tool` | Functions: scene editor | no |
+| Position tool | dialog | positiontool | `scene-position-tool` | Functions: scene editor | yes |
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | partly |
 | Chaser editor | editor | chasereditor | `chaser-add-steps`, `chaser-remove-steps`, `chaser-move-steps`, `chaser-cut-copy-paste`, `chaser-shuffle`, `chaser-step-note`, `chaser-common-times`, `chaser-times-per-step`, `chaser-times-of-functions`, `chaser-type-times`, `chaser-hold-duration`, `chaser-several-steps-times`, `chaser-endless-step`, `chaser-speed-dial`, `chaser-run-order`, `chaser-direction`, `chaser-test-from-step`, `chaser-test-step-through`, `test-function` | Functions: chaser, partly: without `chaser-type-times`, `chaser-several-steps-times`, `chaser-endless-step` | partly |
 | Sequence editor: steps, with the scene editor beside it | editor | chasereditor<br>sceneeditor | `sequence-create`, `sequence-step-values`, `sequence-new-step-copies`, `sequence-channels`, `sequence-play` | Functions: sequence, partly: without `sequence-create` | partly |

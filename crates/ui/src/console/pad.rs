@@ -17,6 +17,7 @@ use super::pad_picture::{Part, Picture, spot};
 use super::widgets::{Around, caption, rim};
 use super::{Console, FINE, Held, is_same_turn, keys};
 use crate::shared::parts::{focus_ring, number};
+use crate::shared::position_dialog::degrees;
 use crate::shared::scaled::unit;
 use crate::theme::{colours, sizes};
 
@@ -32,8 +33,6 @@ const BEYOND: f32 = HANDLE / 2.0;
 const LINE: u32 = 28;
 /// How low a pad can get before something else is cut off.
 const LOWEST: f32 = 32.0;
-/// What QLC+ assumes for fixtures that do not say how far they turn.
-const DEGREES: (u16, u16) = (360, 270);
 
 /// What of a pad the mouse holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,23 +107,12 @@ fn ends_at((from, to): (u16, u16), step: f64, reach: f64) -> Option<[bool; 2]> {
     (from..to).contains(&step).then_some([true, true])
 }
 
-/// How far a head turns, in degrees.
-pub(super) fn degrees(show: &Show, head: &PadHead) -> (u16, u16) {
-    let fixture = show.fixtures.get(&head.fixture);
-    let own = fixture.and_then(|fixture| {
-        let physical = show.definitions.get(&fixture.def)?.physical(&fixture.mode);
-        Some((physical.pan_degrees, physical.tilt_degrees))
-    });
-    let (pan, tilt) = own.unwrap_or_default();
-    let or = |own, else_| if own == 0 { else_ } else { own };
-    (or(pan, DEGREES.0), or(tilt, DEGREES.1))
-}
-
 /// The head that stands for all of them, if they all turn alike.
 fn alike<'a>(show: &Show, pad: &'a XyPad) -> Option<&'a PadHead> {
     let first = pad.heads.first()?;
     let is_like = |head: &PadHead| {
-        (head.x, head.y) == (first.x, first.y) && degrees(show, head) == degrees(show, first)
+        (head.x, head.y) == (first.x, first.y)
+            && degrees(show, head.fixture) == degrees(show, first.fixture)
     };
     pad.heads.iter().all(is_like).then_some(first)
 }
@@ -138,7 +126,7 @@ fn in_words(show: &Show, pad: &XyPad, at: PadPoint) -> (String, Option<String>) 
         let (x, y) = spot(at);
         return (format!("Pan {:.1} %, tilt {:.1} %", x * 100.0, y * 100.0), None);
     };
-    let (pan, tilt) = degrees(show, head);
+    let (pan, tilt) = degrees(show, head.fixture);
     let (x, y) = head.aim(at, pad.inverted);
     let angle = |value: u16, all: u16| f64::from(value) / 65535.0 * f64::from(all);
     let position = format!("Pan {:.1}°, tilt {:.1}°", angle(x, pan), angle(y, tilt));

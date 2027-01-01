@@ -332,6 +332,11 @@ impl Shows {
         window.focus(&self.focus, cx);
     }
 
+    /// Whether the editor has tabs, and shows the next one now.
+    pub fn turn_tab(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        self.editor.as_ref().is_some_and(|(_, editor)| editor.turn_tab(forward, cx))
+    }
+
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.bpm.update(cx, |field, cx| field.finish(cx));
         if let Some((_, editor)) = &self.editor {

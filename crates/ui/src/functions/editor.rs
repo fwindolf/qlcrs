@@ -132,6 +132,12 @@ impl Editor {
         }
     }
 
+    /// Shows the next tab, if it has some with faders.
+    pub fn turn_tab(&self, forward: bool, cx: &mut App) -> bool {
+        let faders = self.faders(cx);
+        faders.map(|it| it.update(cx, |it, cx| it.turn_tab(forward, cx))).is_some()
+    }
+
     /// Ends what it shows on stage without a function.
     pub fn go_blind(&self, cx: &mut App) {
         if let Some(faders) = self.faders(cx) {

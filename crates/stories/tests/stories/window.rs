@@ -7,6 +7,7 @@ mod fixtures;
 mod folders;
 mod monitor;
 mod project;
+mod scenes;
 mod shows;
 
 use std::collections::BTreeMap;
@@ -24,10 +25,11 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    Alias, Audio, Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour,
-    Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, Function,
-    FunctionId, FunctionKind, GenericMode, GroupHead, GroupId, GroupInput, LiveAction, Merge,
-    Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows, Timeline, Video, VideoView,
+    Alias, Audio, Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Chaser,
+    Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode,
+    Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId, GroupInput, LiveAction,
+    Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows, Timeline, Timing, Video,
+    VideoView,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -136,6 +138,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(console::tests());
     all.extend(desk::tests());
     all.extend(monitor::tests());
+    all.extend(scenes::tests());
     all.extend(shows::tests());
     all.extend(devices::tests());
     all.extend(project::tests());

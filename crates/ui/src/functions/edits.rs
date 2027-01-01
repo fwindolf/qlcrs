@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Audio, Chaser, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix, PatternRef,
-    RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing, Video, VideoView,
+    Audio, Chaser, ChaserStep, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix,
+    PatternRef, RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing, Video,
+    VideoView,
 };
 
 use super::media::{Medium, name_of_file};
@@ -86,6 +87,22 @@ pub fn clone(show: &Show, ids: &BTreeSet<FunctionId>) -> (Vec<Command>, Vec<Func
         copies.push(id);
     }
     (commands, copies)
+}
+
+/// Makes a copy of a scene the next step of a chaser, and names it as QLC+ does.
+pub fn add_copy(
+    show: &Show,
+    scene: FunctionId,
+    chaser: FunctionId,
+) -> Option<(Vec<Command>, FunctionId)> {
+    let id = show.next_function_id();
+    let mut copy = show.functions.get(&scene)?.clone();
+    let mut function = show.functions.get(&chaser)?.clone();
+    let name = name_of(chaser, &function);
+    let FunctionKind::Chaser(Chaser { steps, .. }) = &mut function.kind else { return None };
+    steps.push(ChaserStep { function: id, speed: Speed::default(), note: String::new() });
+    copy.name = format!("{name} - {}", steps.len());
+    Some((vec![Command::PutFunction(id, copy), Command::PutFunction(chaser, function)], id))
 }
 
 fn scene_of(kind: &FunctionKind) -> Option<FunctionId> {
@@ -271,8 +288,6 @@ pub fn leading_to(show: &Show, id: FunctionId) -> BTreeSet<FunctionId> {
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::ChaserStep;
-
     use super::*;
 
     fn show(kinds: impl IntoIterator<Item = FunctionKind>) -> Show {

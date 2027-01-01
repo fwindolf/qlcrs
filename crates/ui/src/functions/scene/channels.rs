@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Values, inks};
 
+use crate::session::CopiedChannels;
 use crate::shared::head_light::part;
 
 /// A channel of a fixture, as its position there.
@@ -221,20 +222,16 @@ pub fn changes(before: &Values, after: &Values) -> impl Iterator<Item = (Channel
     after.iter().flat_map(in_fixture)
 }
 
-/// Copies the values and ticks of one fixture to others, where they have the same channels.
-pub fn copy(show: &Show, values: &mut Values, from: FixtureId, copied: &Copied, to: FixtureId) {
-    let all = all_of(show, [from]);
-    for (channel, value) in all.into_iter().zip(copied) {
-        set(values, &on_each(show, channel, [to]), *value);
+/// Gives a fixture the copied values and ticks, where it has the same channels.
+pub fn copy(show: &Show, values: &mut Values, copied: &CopiedChannels, to: FixtureId) {
+    for (channel, value) in copied {
+        set(values, &on_each(show, *channel, [to]), *value);
     }
 }
 
-/// The value of each channel of a fixture, or `None` where the scene does not control it.
-pub type Copied = Vec<Option<u8>>;
-
-pub fn copied(show: &Show, values: &Values, from: FixtureId) -> Copied {
+pub fn copied(values: &Values, channels: Vec<Channel>) -> CopiedChannels {
     let value = |(fixture, channel): Channel| values.get(&fixture)?.get(&channel).copied();
-    all_of(show, [from]).into_iter().map(value).collect()
+    channels.into_iter().map(|channel| (channel, value(channel))).collect()
 }
 
 /// Whether the scene controls all, some or none of these channels.
@@ -328,8 +325,8 @@ mod tests {
         let show = show(&[&[DIMMER, RED], &[RED, GOBO, DIMMER]]);
         let (from, to) = (FixtureId(0), FixtureId(1));
         let mut values = Values::from([(from, [(1, 200)].into()), (to, [(1, 7), (2, 9)].into())]);
-        let source = copied(&show, &values, from);
-        copy(&show, &mut values, from, &source, to);
+        let source = copied(&values, all_of(&show, [from]));
+        copy(&show, &mut values, &source, to);
         assert_eq!(values[&to], [(0, 200), (1, 7)].into(), "the gobo has no counterpart");
     }
 
