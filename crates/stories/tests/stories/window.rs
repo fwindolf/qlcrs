@@ -1971,7 +1971,7 @@ fn delete_channel_group() {
 fn start_with_project() {
     started_with(&["--open"], "story-start-project", |screen, cx| {
         let open = screen.session.read_with(cx, |session, _| session.now().project.clone());
-        assert_eq!(open, Some(project()));
+        assert_eq!(open, std::path::absolute(project()).ok());
     });
 }
 
