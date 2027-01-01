@@ -548,7 +548,9 @@ impl Writer<'_> {
     fn matrix_widget(&self, element: &mut Element, widget: &Widget, matrix: &MatrixWidget) {
         let function = matrix.function.map_or(NONE, |id| self.ids.function(id));
         let function = Element::new("Function").with("ID", function);
-        element.children.push(function.with("InstantApply", "true"));
+        element
+            .children
+            .push(function.with("InstantApply", if matrix.waits { "false" } else { "true" }));
         let bits = MatrixPart::all().enumerate();
         let bits = bits.filter(|(_, part)| matrix.parts.contains(part)).map(|(bit, _)| 1 << bit);
         element.field("Visibility", bits.sum::<u32>());

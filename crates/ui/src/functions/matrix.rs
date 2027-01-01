@@ -9,31 +9,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
-    MatrixPicture, MatrixPreview, MatrixText, NoSteps, PatternRef, Show, matrix_steps,
+    MatrixPreview, NoSteps, PatternRef, Show, matrix_steps,
 };
 use qlcrs_patterns::Patterns;
-use qlcrs_script::{Description, Property, PropertyKind};
+use qlcrs_script::{Description, Property};
 
-use self::drawn::{Drawn, entry};
+use self::drawn::Drawn;
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
 use super::form::{group, label, problem as problem_line, run_order};
-use super::patterns;
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
-use crate::launch::script_program;
 use crate::session::{Session, SoundBands};
 use crate::shared::choice::{Choice, Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{switch, test_switch, tool, toolbar};
+use crate::shared::patterns::{self, entry};
+use crate::shared::script_field::ScriptField;
 use crate::theme::sizes;
 
 /// Dragging in the colour picker and typing are one edit, once the hand rests this long.
@@ -42,7 +41,6 @@ const REST: Duration = Duration::from_millis(250);
 const NARROW: Rems = rems(64.0);
 /// Cuts a row of the open list, which shows that there are more.
 const PATTERNS: Rems = rems(18.5);
-const PLAIN: &str = "Plain Color";
 
 const DRIVES: [(MatrixDrives, &str); 6] = [
     (MatrixDrives::Colour, "Default (RGB)"),
@@ -85,7 +83,7 @@ pub struct MatrixEditor {
     picked: BTreeSet<usize>,
     /// Of the script that the matrix uses. `None` until it is read, or if there is none.
     description: Option<Description>,
-    settings: Vec<Setting>,
+    settings: Vec<ScriptField>,
     /// Reads the script.
     reading: Option<Task<()>>,
     /// Reads the script of another pattern before the matrix takes it.
@@ -93,19 +91,6 @@ pub struct MatrixEditor {
     /// Makes an edit of what was changed by hand.
     resting: Option<Task<()>>,
     _fields: Vec<Subscription>,
-}
-
-/// The field of a property.
-struct Setting {
-    property: Property,
-    field: Field,
-    _changed: Subscription,
-}
-
-enum Field {
-    List(Entity<Choices<SharedString>>),
-    Number(Entity<InputState>),
-    Text(Entity<InputState>),
 }
 
 impl MatrixEditor {
@@ -174,10 +159,7 @@ impl MatrixEditor {
             shows_speeds: false,
             preview: cx.new(|_| Preview::default()),
             is_shown,
-            patterns: match script_program() {
-                Some(program) => Patterns::default().with_script_program(program),
-                None => Patterns::default(),
-            },
+            patterns: patterns::drawing(),
             library: None,
             asking: None,
             show: Arc::default(),
@@ -220,20 +202,7 @@ impl MatrixEditor {
     }
 
     fn list_patterns(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let own = [
-            (PatternRef::Plain, PLAIN),
-            (PatternRef::Text(MatrixText::new()), "Text"),
-            (PatternRef::Picture(MatrixPicture::default()), "Image"),
-            (PatternRef::Sound, "Audio Spectrum"),
-        ];
-        let own = own.map(|(value, title)| Choice { value, title: title.into() });
-        let names: BTreeSet<_> =
-            self.show.scripts.keys().chain(self.library.iter().flatten()).collect();
-        let script = |name: &String| Choice {
-            value: PatternRef::Script(name.clone()),
-            title: name.clone().into(),
-        };
-        let patterns = own.into_iter().chain(names.into_iter().map(script)).collect();
+        let patterns = patterns::all(&self.show, self.library.as_ref());
         self.pattern.update(cx, |field, cx| field.set_items(patterns, window, cx));
         if let Some(matrix) = self.matrix() {
             show(&self.pattern, &entry(&matrix.pattern), window, cx);
@@ -388,14 +357,17 @@ impl MatrixEditor {
             .eq(properties.iter().map(what));
         if is_same {
             for (setting, property) in self.settings.iter_mut().zip(properties) {
-                if setting.property.value != property.value {
-                    setting.property.value = property.value.clone();
-                    setting.field.show(&property.value, window, cx);
-                }
+                setting.show(&property.value, window, cx);
             }
         } else {
-            self.settings =
-                properties.iter().map(|property| Setting::new(property, window, cx)).collect();
+            self.settings = properties
+                .iter()
+                .map(|property| {
+                    ScriptField::new(property, window, cx, |this: &mut Self, is_done, cx| {
+                        if is_done { this.take_typed(cx) } else { this.rest(cx) }
+                    })
+                })
+                .collect();
         }
         self.description = description;
         cx.notify();
@@ -505,7 +477,7 @@ impl MatrixEditor {
             .filter(|&(index, picked)| picked.is_some() && picked != colour(matrix, index))
             .collect();
         let settings = self.settings.iter().filter_map(|setting| {
-            let value = setting.field.value(&setting.property.kind, cx)?;
+            let value = setting.value(cx)?;
             (value != setting.property.value).then(|| (setting.property.name.clone(), value))
         });
         let settings: Vec<_> = settings.collect();
@@ -674,7 +646,7 @@ impl MatrixEditor {
         let settings: Vec<_> = (self.settings.iter())
             .map(|setting| {
                 let name = SharedString::from(setting.property.label.clone());
-                line(name.clone(), setting.field.element(name), cx)
+                line(name.clone(), setting.element(), cx)
             })
             .collect();
         let colours = has_colours.then(|| self.colour_fields(cx));
@@ -736,86 +708,6 @@ fn line(name: SharedString, field: impl IntoElement, cx: &App) -> Div {
         .gap_2()
         .child(label(name.clone(), cx).w(relative(0.4)))
         .child(div().id(name).test_support().flex_1().min_w_0().child(field))
-}
-
-impl Setting {
-    fn new(property: &Property, window: &mut Window, cx: &mut Context<MatrixEditor>) -> Self {
-        let value = property.value.clone();
-        let (field, changed) = match &property.kind {
-            PropertyKind::List(values) => {
-                let choice = |value: &String| Choice {
-                    value: SharedString::from(value.clone()),
-                    title: value.clone().into(),
-                };
-                let all = values.iter().map(choice).collect();
-                let (field, changed) =
-                    choices(all, window, cx, |this: &mut MatrixEditor, _, _, cx| {
-                        this.take_typed(cx);
-                    });
-                (Field::List(field), changed)
-            }
-            kind => {
-                let (least, most) = match kind {
-                    PropertyKind::Range(least, most) => (f64::from(*least), f64::from(*most)),
-                    // The limits of QLC+.
-                    _ => (-1_000_000.0, 1_000_000.0),
-                };
-                let is_text = *kind == PropertyKind::Text;
-                let input = cx.new(|cx| {
-                    let input = InputState::new(window, cx);
-                    if is_text { input } else { input.min(least).max(most).step(1.0) }
-                });
-                let changed = cx.subscribe(&input, |this, _, event, cx| match event {
-                    InputEvent::Change => this.rest(cx),
-                    InputEvent::PressEnter { .. } | InputEvent::Blur => this.take_typed(cx),
-                    _ => {}
-                });
-                (if is_text { Field::Text(input) } else { Field::Number(input) }, changed)
-            }
-        };
-        field.show(&value, window, cx);
-        Self { property: property.clone(), field, _changed: changed }
-    }
-}
-
-impl Field {
-    fn show(&self, value: &str, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::List(field) => show(field, &value.to_owned().into(), window, cx),
-            Self::Number(input) | Self::Text(input) => {
-                if input.read(cx).value() != value {
-                    let value = value.to_owned();
-                    input.update(cx, |input, cx| input.set_value(value, window, cx));
-                }
-            }
-        }
-    }
-
-    /// As the project writes it. `None` if the text is no number.
-    fn value(&self, kind: &PropertyKind, cx: &App) -> Option<String> {
-        match (self, kind) {
-            (Self::List(field), _) => field.read(cx).selected_value().map(ToString::to_string),
-            (Self::Number(input), PropertyKind::Range(least, most)) => {
-                let number: i32 = input.read(cx).value().trim().parse().ok()?;
-                Some(number.clamp(*least, *most).to_string())
-            }
-            (Self::Number(input), _) => {
-                let number: f64 = input.read(cx).value().trim().parse().ok()?;
-                Some(((number * 1000.0).round() / 1000.0).to_string())
-            }
-            (Self::Text(input), _) => Some(input.read(cx).value().to_string()),
-        }
-    }
-
-    fn element(&self, name: SharedString) -> AnyElement {
-        match self {
-            Self::List(field) => Select::new(field).accessibility_label(name).into_any_element(),
-            Self::Number(input) => {
-                NumberInput::new(input).accessibility_label(name).into_any_element()
-            }
-            Self::Text(input) => Input::new(input).aria_label(name).into_any_element(),
-        }
-    }
 }
 
 impl Render for MatrixEditor {

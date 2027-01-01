@@ -563,8 +563,11 @@ impl<F: FnMut(String)> Reader<'_, F> {
     }
 
     fn read_matrix(&mut self, node: Node) -> MatrixWidget {
-        let function = child(node, "Function").and_then(|node| node.attribute("ID"));
+        let own = child(node, "Function");
+        let function = own.and_then(|node| node.attribute("ID"));
         let function = function.and_then(|id| self.function(node, id));
+        // QLC+ never reads that it was turned off, and writes nothing then. So only our own "false" counts.
+        let waits = own.and_then(|node| node.attribute("InstantApply")) == Some("false");
         let is_matrix = |id: &FunctionId| {
             matches!(self.import.show.functions[id].kind, FunctionKind::Matrix(_))
         };
@@ -575,6 +578,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
         let default = if self.is_qlc5 { 0b1_1111 } else { u32::MAX };
         let seen = child(node, "Visibility").map_or(default, |node| number(text(node)));
         MatrixWidget {
+            waits,
             function: function.filter(is_matrix),
             fader: read_trigger(node),
             parts: (0..)

@@ -971,6 +971,9 @@ fn matrix_widgets_survive_an_edit() {
 
     own.controls.swap(0, 3);
     own.parts.insert(MatrixPart::Patterns);
+    // QLC+ reads this as its own "true", because it only looks whether there is something.
+    assert!(!own.waits);
+    own.waits = true;
     import.show.console.get_mut(&WidgetId(1)).unwrap().kind = WidgetKind::Matrix(own.clone());
     let empty = Original::default();
     for original in [&import.original, &empty] {

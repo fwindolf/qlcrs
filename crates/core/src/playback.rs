@@ -789,6 +789,44 @@ struct LiveMatrix {
     live: Matrix,
 }
 
+/// Something new for the looks of a matrix.
+#[derive(Clone, Debug)]
+pub(crate) enum MatrixChange {
+    /// One of its colours, counted from 0.
+    Colour(u8, Option<u32>),
+    /// A pattern and some of its settings.
+    Pattern(PatternRef, BTreeMap<String, String>),
+}
+
+/// What changes in a matrix once its round is over.
+#[derive(Debug)]
+struct Waiting {
+    /// The round in which it was asked for.
+    round: u32,
+    changes: Vec<MatrixChange>,
+}
+
+impl Waiting {
+    /// Takes out what a newer change replaces. The new pattern gets the settings that waited, because
+    /// the settings of a matrix outlast its pattern.
+    fn replace(&mut self, change: &mut MatrixChange) {
+        let replaced = |before: &mut MatrixChange| match (&*before, &*change) {
+            (MatrixChange::Colour(old, _), MatrixChange::Colour(new, _)) => old == new,
+            (MatrixChange::Pattern(..), MatrixChange::Pattern(..)) => true,
+            _ => false,
+        };
+        let replaced: Vec<_> = self.changes.extract_if(.., replaced).collect();
+        for before in replaced {
+            if let (MatrixChange::Pattern(_, mut old), MatrixChange::Pattern(_, new)) =
+                (before, &mut *change)
+            {
+                old.append(new);
+                *new = old;
+            }
+        }
+    }
+}
+
 /// Everything that a restart must not lose, see [`Playback::saved`].
 #[derive(Debug, Serialize)]
 pub struct SavedPlayback<'a> {
@@ -911,6 +949,8 @@ pub struct Playback {
     speeds: BTreeMap<FunctionId, LiveSpeed>,
     /// The same for the looks of matrices.
     live_matrices: BTreeMap<FunctionId, LiveMatrix>,
+    /// A restart loses these. Each holds at most one pattern and one change of each colour.
+    waiting: BTreeMap<FunctionId, Waiting>,
     /// How long it plays already.
     now_ms: i64,
     /// Where between two ticks the current action is.
@@ -1067,6 +1107,7 @@ impl Default for Playback {
             time: None,
             speeds: BTreeMap::new(),
             live_matrices: BTreeMap::new(),
+            waiting: BTreeMap::new(),
             now_ms: 0,
             offset_ms: 0,
             values: Vec::new(),
@@ -1397,8 +1438,83 @@ impl Playback {
         }
     }
 
-    /// The colours of a matrix right now, also if it leaves them to its pattern.
+    /// Changes the looks of a matrix without an edit: from its next step on, or from its next round on.
+    pub(crate) fn change_matrix(&mut self, id: FunctionId, mut change: MatrixChange, waits: bool) {
+        if matches!(&change, MatrixChange::Pattern(pattern, _) if !self.plan.has_pattern(pattern)) {
+            return;
+        }
+        if let Some(waiting) = self.waiting.get_mut(&id) {
+            waiting.replace(&mut change);
+        }
+        if waits && let Some(round) = self.runner.matrix_round(id) {
+            let waiting = self.waiting.entry(id);
+            waiting.or_insert_with(|| Waiting { round, changes: Vec::new() }).changes.push(change);
+        } else {
+            self.change_matrix_now(id, &change);
+        }
+    }
+
+    fn change_matrix_now(&mut self, id: FunctionId, change: &MatrixChange) {
+        match change {
+            MatrixChange::Colour(index, colour) => self.set_matrix_colour(id, *index, *colour),
+            MatrixChange::Pattern(pattern, properties) => {
+                self.set_matrix_pattern(id, pattern, properties);
+            }
+        }
+    }
+
+    /// Gives the matrices that began another round, or stopped, what waited for that.
+    fn change_waiting_matrices(&mut self) {
+        let runner = &self.runner;
+        let is_due = |id: &FunctionId, waiting: &mut Waiting| {
+            runner.matrix_round(*id) != Some(waiting.round)
+        };
+        let due: Vec<_> = self.waiting.extract_if(.., is_due).collect();
+        if due.is_empty() {
+            return;
+        }
+        for (id, waiting) in &due {
+            for change in &waiting.changes {
+                self.change_matrix_now(*id, change);
+            }
+            if let Some(matrix) = self.matrix(*id).cloned() {
+                self.runner.begin_round(*id, &matrix);
+            }
+        }
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| {
+            let is_due = |id| due.iter().any(|(due, _)| *due == id);
+            desk.look_at_matrices(&layout.console, playback, |it| it.function.is_some_and(is_due));
+        });
+    }
+
+    /// What a matrix was asked for and waits with, the latest first.
+    fn waiting_changes(&self, id: FunctionId) -> impl DoubleEndedIterator<Item = &MatrixChange> {
+        self.waiting.get(&id).into_iter().flat_map(|waiting| &waiting.changes).rev()
+    }
+
+    /// The pattern of a matrix, also if it still waits for it.
+    pub(crate) fn matrix_pattern(&self, id: FunctionId) -> Option<PatternRef> {
+        let waiting = self.waiting_changes(id).find_map(|change| match change {
+            MatrixChange::Pattern(pattern, _) => Some(pattern),
+            MatrixChange::Colour(..) => None,
+        });
+        waiting.or_else(|| Some(&self.matrix(id)?.pattern)).cloned()
+    }
+
+    /// The colours of a matrix, also those that it still waits for.
     pub(crate) fn matrix_colours(&mut self, id: FunctionId) -> Vec<Option<u32>> {
+        let mut colours = self.matrix_colours_now(id);
+        for change in self.waiting_changes(id).rev() {
+            if let MatrixChange::Colour(index, colour) = change {
+                set_colour(&mut colours, (*index).into(), *colour);
+            }
+        }
+        colours
+    }
+
+    /// The colours of a matrix right now, also if it leaves them to its pattern.
+    fn matrix_colours_now(&mut self, id: FunctionId) -> Vec<Option<u32>> {
         let colours = self.matrix(id).map(|matrix| matrix.colours.clone()).unwrap_or_default();
         if !colours.is_empty() {
             return colours;
@@ -1407,17 +1523,25 @@ impl Playback {
         if own.is_empty() { vec![Some(0xff_0000)] } else { own.into_iter().map(Some).collect() }
     }
 
+    /// A setting of the pattern of a matrix, also if it still waits for it.
     pub(crate) fn matrix_property(&mut self, id: FunctionId, name: &str) -> Option<String> {
+        let waiting = self.waiting_changes(id).find_map(|change| match change {
+            MatrixChange::Pattern(_, properties) => properties.get(name).cloned(),
+            MatrixChange::Colour(..) => None,
+        });
+        if waiting.is_some() {
+            return waiting;
+        }
         let own = self.runner.matrix_property(id, name);
         own.or_else(|| self.matrix(id)?.properties.get(name).cloned())
     }
 
     /// Changes a colour of a matrix from its next step on, without an edit.
-    pub(crate) fn set_matrix_colour(&mut self, id: FunctionId, index: u8, colour: Option<u32>) {
+    fn set_matrix_colour(&mut self, id: FunctionId, index: u8, colour: Option<u32>) {
         if index >= MATRIX_COLOURS {
             return;
         }
-        let mut colours = self.matrix_colours(id);
+        let mut colours = self.matrix_colours_now(id);
         set_colour(&mut colours, index.into(), colour);
         let Some(matrix) = self.matrix(id) else { return };
         let live = Matrix { colours, ..matrix.clone() };
@@ -1427,7 +1551,7 @@ impl Playback {
 
     /// Changes the pattern of a matrix from its next step on, without an edit. Its other settings stay if
     /// the new pattern has them too.
-    pub(crate) fn set_matrix_pattern(
+    fn set_matrix_pattern(
         &mut self,
         id: FunctionId,
         pattern: &PatternRef,
@@ -2355,6 +2479,8 @@ impl Playback {
         self.now_ms += i64::from(elapsed_ms);
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.before_tick(&layout, playback, elapsed_ms));
+        // A tap may have begun a round, whose first step is drawn now.
+        self.change_waiting_matrices();
         let plan = self.plan.clone();
         self.patterns.begin_tick();
         let stage = Stage { plan: &plan, values: &self.values, sources: &mut *self.patterns };
@@ -2362,6 +2488,7 @@ impl Playback {
             self.change_fader(change);
         }
         self.patterns.end_tick();
+        self.change_waiting_matrices();
         self.with_desk(|desk, playback| desk.pads_follow(&layout, playback));
         let plan = self.plan.clone();
         let mut simple_desk = std::mem::take(&mut self.simple_desk);

@@ -13,8 +13,8 @@ use super::*;
 
 pub fn tests() -> Vec<Test> {
     let mut all = tests![
-        console_add_widget but "no animation",
-        console_add_by_key but "no animation",
+        console_add_widget,
+        console_add_by_key,
         console_add_button_matrix,
         console_add_slider_matrix,
         console_select_several,
@@ -150,13 +150,14 @@ pub fn fill(screen: &Screen, field: impl Into<ElementId>, text: &str, cx: &mut T
 
 fn console_add_widget() {
     designing("story-console-add", |screen, cx| {
-        let wanted: [(&str, IsKind); 11] = [
+        let wanted: [(&str, IsKind); 12] = [
             ("new-button", |kind| matches!(kind, WidgetKind::Button(_))),
             ("new-slider", |kind| matches!(kind, WidgetKind::Slider(slider) if !slider.knob)),
             ("new-knob", |kind| matches!(kind, WidgetKind::Slider(slider) if slider.knob)),
             ("new-dial", |kind| matches!(kind, WidgetKind::SpeedDial(_))),
             ("new-pad", |kind| matches!(kind, WidgetKind::XyPad(_))),
             ("new-cues", |kind| matches!(kind, WidgetKind::CueList(_))),
+            ("new-animation", |kind| matches!(kind, WidgetKind::Matrix(_))),
             ("new-clock", |kind| matches!(kind, WidgetKind::Clock(_))),
             ("new-triggers", |kind| matches!(kind, WidgetKind::AudioTriggers(_))),
             ("new-label", |kind| matches!(kind, WidgetKind::Label)),
@@ -185,7 +186,7 @@ fn console_add_widget() {
 
 fn console_add_by_key() {
     designing("story-console-key-add", |screen, cx| {
-        for key in ["b", "s", "k", "d", "x", "c", "f", "o", "l", "t", "a"] {
+        for key in ["b", "s", "k", "d", "x", "c", "f", "o", "l", "t", "a", "r"] {
             let free = in_frame(screen, 20.0, 110.0, cx);
             click_there(screen, free, cx);
             screen.press(&[&format!("main-shift-{key}")], cx);

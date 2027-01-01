@@ -12,7 +12,7 @@ use crate::engine::connections::{Device, find};
 
 pub fn tests() -> Vec<Test> {
     tests![
-        console_properties but "not for animations",
+        console_properties,
         console_cancel_properties,
         input_detect,
         input_choose,

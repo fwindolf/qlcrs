@@ -19,7 +19,7 @@ const LEAST_CONSOLE: u32 = 100;
 
 /// The widgets whose size can be chosen, with their names and those of both fields.
 type Row = (New, &'static str, [(&'static str, &'static str); 2]);
-const ROWS: [Row; 9] = [
+const ROWS: [Row; 10] = [
     (
         New::Button,
         "Button size",
@@ -52,6 +52,11 @@ const ROWS: [Row; 9] = [
         New::Triggers,
         "Audio triggers size",
         [("triggers-width", "Audio triggers width"), ("triggers-height", "Audio triggers height")],
+    ),
+    (
+        New::Animation,
+        "Animation size",
+        [("animation-width", "Animation width"), ("animation-height", "Animation height")],
     ),
 ];
 

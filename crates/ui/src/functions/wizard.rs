@@ -20,7 +20,7 @@ use qlcrs_core::{DefKey, FixtureId, Show};
 use self::plan::{COLOURS, Choice, FixtureType, Kind, Makes, Palette};
 use self::ticks::{Node, Ticked, Ticks};
 use self::widgets::Look;
-use super::{Functions, patterns};
+use super::Functions;
 use crate::console::edits::{MOST, suit_qlc5};
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -28,6 +28,7 @@ use crate::shared::dialog::{ask_in_steps, choose};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{count, empty};
+use crate::shared::patterns;
 use crate::shared::tree::{folder_sign, id_of, item_of, replace_items, tree_row};
 use crate::theme::{colours, sizes};
 

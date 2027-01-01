@@ -393,10 +393,14 @@ pub fn in_window(content: Div, window: &Window) -> impl IntoElement + use<> {
 
 /// The same height for every tab, so that the tabs and buttons stay where they are.
 pub fn tab_page(page: Div, window: &Window) -> impl IntoElement + use<> {
+    div().h(tab_height(window)).child(in_window(page, window))
+}
+
+pub fn tab_height(window: &Window) -> Pixels {
     let rem = window.rem_size();
     let height = rems(36.0).to_pixels(rem);
     let most = window.viewport_size().height - rems(17.0).to_pixels(rem);
-    div().h(height.min(most.max(rems(10.0).to_pixels(rem)))).child(in_window(page, window))
+    height.min(most.max(rems(10.0).to_pixels(rem)))
 }
 
 impl Console {

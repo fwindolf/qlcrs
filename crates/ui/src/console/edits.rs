@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Area, AudioTriggers, BandScale, Border, Button, ButtonAction, Clock, ClockKind, Command,
-    ConsoleSize, CueList, DialPart, Elsewhere, Frame, Show, Slider, SliderDrives, Solo, SpeedDial,
-    Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    ConsoleSize, CueList, DialPart, Elsewhere, Frame, MatrixPart, MatrixWidget, Show, Slider,
+    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::widgets::is_page;
@@ -46,6 +46,7 @@ pub enum New {
     SoloFrame,
     Label,
     Triggers,
+    Animation,
 }
 
 impl New {
@@ -63,6 +64,7 @@ impl New {
             Self::SoloFrame => "solo-frame",
             Self::Label => "label",
             Self::Triggers => "audio-triggers",
+            Self::Animation => "animation",
         }
     }
 
@@ -79,6 +81,7 @@ impl New {
             Self::Frame | Self::SoloFrame => (200, 200),
             Self::Label => (100, 30),
             Self::Triggers => (300, 200),
+            Self::Animation => (160, 120),
         }
     }
 }
@@ -154,6 +157,11 @@ pub fn free_place(show: &Show, place: Place) -> Place {
     Place { at: steps.find(|at| !is_taken(*at)).unwrap_or((x, y)), ..place }
 }
 
+/// The name of a new animation.
+pub fn animation_name(id: WidgetId) -> String {
+    format!("Animation {}", id.0)
+}
+
 /// A new widget, with the name it has in QLC+ 4.
 pub fn new(
     show: &Show,
@@ -201,6 +209,11 @@ pub fn new(
         New::Label => ("Label".into(), WidgetKind::Label),
         New::Triggers => {
             ("Audio Triggers".into(), WidgetKind::AudioTriggers(AudioTriggers::default()))
+        }
+        New::Animation => {
+            let parts = MatrixPart::all().collect();
+            let matrix = MatrixWidget { parts, ..MatrixWidget::default() };
+            (animation_name(id), WidgetKind::Matrix(matrix))
         }
     };
     let border = match kind {

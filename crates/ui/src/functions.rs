@@ -10,7 +10,6 @@ mod folders;
 mod form;
 mod matrix;
 mod media;
-mod patterns;
 pub(crate) mod scene;
 mod script;
 mod show;
@@ -49,6 +48,7 @@ use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of};
 use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
 use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
+use crate::shared::patterns;
 use crate::shared::tree::{item_of, search_field, tree_row};
 use crate::theme::colours;
 

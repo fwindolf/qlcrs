@@ -22,8 +22,30 @@ impl Render for NameForm {
 
 /// `then` gets a name that is not empty.
 pub fn ask_name(
+    names: (&'static str, &'static str, &'static str),
+    now: String,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    ask_line(names, now, |typed| typed.trim().to_owned(), window, cx, then);
+}
+
+/// The same for a text in which spaces count.
+pub fn ask_text(
+    names: (&'static str, &'static str, &'static str),
+    now: String,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
+    ask_line(names, now, str::to_owned, window, cx, then);
+}
+
+fn ask_line(
     (title, label, action): (&'static str, &'static str, &'static str),
     now: String,
+    read: fn(&str) -> String,
     window: &mut Window,
     cx: &mut App,
     then: impl Fn(String, &mut Window, &mut App) + 'static,
@@ -31,10 +53,10 @@ pub fn ask_name(
     let name = cx.new(|cx| InputState::new(window, cx).default_value(now));
     let form = cx.new(|_| NameForm { label, name: name.clone() });
     let (named, asked) = (name.clone(), name.clone());
-    let ready = move |cx: &App| !named.read(cx).value().trim().is_empty();
+    let ready = move |cx: &App| !read(&named.read(cx).value()).is_empty();
     let width = rems(28.0).to_pixels(window.rem_size());
     ask_when(title, form, (action, ready), width, window, cx, move |window, cx| {
-        let name = asked.read(cx).value().trim().to_owned();
+        let name = read(&asked.read(cx).value());
         let is_named = !name.is_empty();
         if is_named {
             then(name, window, cx);

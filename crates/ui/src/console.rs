@@ -1,6 +1,8 @@
 //! The virtual console: shows it as it was built, and operates it with the mouse and the keyboard.
 //! What a widget does is decided by the engine. In design mode, the same view builds it.
 
+mod animation;
+mod animation_form;
 mod button;
 mod clock;
 mod clock_form;
@@ -20,6 +22,7 @@ mod pad;
 mod pad_form;
 mod pad_picture;
 mod pads;
+mod preset;
 mod sizes;
 mod slider;
 #[cfg(test)]
@@ -47,6 +50,7 @@ use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, Widget
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
+use self::fade::Fader;
 use self::pad::{Nudged, Pulling};
 pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
@@ -77,8 +81,8 @@ pub struct Console {
     held: Option<Held>,
     wheel: Option<Wheel>,
     keys: BTreeMap<String, HeldKey>,
-    /// The slider under the pointer, unless something covers it.
-    under: Option<WidgetId>,
+    /// The slider or knob under the pointer, unless something covers it.
+    under: Option<Fader>,
     /// When the wheel last scrolled the console.
     scrolled: Option<Instant>,
     /// Which of [`Layers::pages`] is open.
@@ -128,9 +132,9 @@ enum Held {
         /// Finer than what is sent.
         value: f32,
     },
-    /// The small fader in a cue list or in audio triggers.
+    /// A small fader or knob in another widget.
     Fade {
-        id: WidgetId,
+        fader: Fader,
         at: Pixels,
         /// Finer than what is sent.
         value: f32,
@@ -148,7 +152,7 @@ enum Held {
 
 /// Where the wheel has moved a slider.
 struct Wheel {
-    id: WidgetId,
+    fader: Fader,
     /// Finer than what is sent.
     value: f32,
     at: Instant,
@@ -352,9 +356,9 @@ impl Console {
 
     /// Whether a turn of the wheel is for the slider, and not for the console that it scrolls. A
     /// turn that began by scrolling must not change the light when a slider gets under the pointer.
-    fn takes_wheel(&self, id: WidgetId, event: &ScrollEvent, cx: &App) -> bool {
+    fn takes_wheel(&self, fader: impl Into<Fader>, event: &ScrollEvent, cx: &App) -> bool {
         let scrolls = self.scrolled.is_some_and(|at| is_same_turn(at, cx));
-        self.under == Some(id) && !scrolls && !is_zoom(event, cx)
+        self.under == Some(fader.into()) && !scrolls && !is_zoom(event, cx)
     }
 
     /// Moves a slider in the same steps as QLC+ 4.
@@ -369,10 +373,11 @@ impl Console {
         let (step, step_with_ctrl) = if slider.knob { KNOB_STEPS } else { FADER_STEPS };
         let step = if event.modifiers.secondary(cx) { step_with_ctrl } else { step };
         let steps = notches(event) * if slider.inverted { -step } else { step };
-        let last = self.wheel.take().filter(|last| last.id == id && is_same_turn(last.at, cx));
+        let last =
+            self.wheel.take().filter(|last| last.fader == id.into() && is_same_turn(last.at, cx));
         let before = last.map_or(f32::from(shown), |last| last.value);
         let value = (before + steps).clamp(f32::from(low), f32::from(high));
-        self.wheel = Some(Wheel { id, value, at: cx.background_executor().now() });
+        self.wheel = Some(Wheel { fader: id.into(), value, at: cx.background_executor().now() });
         if value.round() != before.round() {
             self.operate(DeskAction::Move(id, value.round() as u8), cx);
         }

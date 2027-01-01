@@ -96,6 +96,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `wizard-functions` | also works in operate mode | only works in design mode | the console must not change in the middle of a show |
 | `wizard-widgets` | small buttons repeat the whole name, such as "Animation Random Row" | wider ones without what the frame already says | the end of the name, which tells them apart, would be cut off |
 | `wizard-widgets` | the widgets land on what is already on the console, and pages are named F0 and H0 | they land below it, and pages have the names of the fixtures | nothing is covered, and a page says what it moves |
+| `animation-at-once` | without the tick, colours still change at once, and the tick is back after loading | colours and patterns wait for the next round, also after loading | the setting does what it says |
+| `animation-presets` | "Image" is in the list, without a place for its file | it is not in the list | such a button could show nothing |
 | `pick-no-function` | for the function that starts with the show, the list has "<No function>" | the button that chose it also switches it off; a widget has "Detach", as in QLC+ | it is where the function was chosen, without a list to open |
 | `stack-edit-cue` | "Edit cue stack" opens fields for the name and dials for the times | both are typed in the list at any time, a time for all selected cues; "Edit cue stack" puts the selected cue on the faders, as before | the steps of a chaser work the same way |
 | `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |

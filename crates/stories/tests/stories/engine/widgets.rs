@@ -904,6 +904,7 @@ fn animation(controls: Vec<MatrixControl>) -> Stage {
         fader: control(9),
         parts: MatrixPart::all().collect(),
         controls,
+        waits: false,
     };
     stage.edit(vec![
         Command::PutWidget(FRAME, widget(None, WidgetKind::Frame(Frame::default()))),

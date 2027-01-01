@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::playback::Playback;
+use crate::playback::{MatrixChange, Playback};
 use crate::{FunctionId, PatternRef, Trigger};
 
 /// How many colours a matrix has.
@@ -18,6 +18,9 @@ pub struct MatrixWidget {
     /// What can be seen of the widget besides its own controls.
     pub parts: BTreeSet<MatrixPart>,
     pub controls: Vec<MatrixControl>,
+    /// Colours and patterns wait until the matrix begins its next round.
+    #[serde(default)]
+    pub waits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -115,8 +118,7 @@ impl MatrixState {
             on: BTreeSet::new(),
         };
         let Some(function) = widget.function else { return state };
-        let Some(matrix) = playback.matrix(function) else { return state };
-        state.pattern = matrix.pattern.clone();
+        state.pattern = playback.matrix_pattern(function).unwrap_or(PatternRef::Plain);
         let colours = playback.matrix_colours(function);
         for (own, colour) in state.colours.iter_mut().zip(colours) {
             *own = colour;
@@ -152,13 +154,20 @@ impl MatrixState {
 pub(crate) fn use_matrix(widget: &MatrixWidget, playback: &mut Playback, action: &MatrixAction) {
     let Some(function) = widget.function else { return };
     let setting = |number: u16| widget.controls.get(usize::from(number)).map(|it| &it.sets);
+    let colour_it = |playback: &mut Playback, index, colour| {
+        playback.change_matrix(function, MatrixChange::Colour(index, colour), widget.waits);
+    };
+    let give = |playback: &mut Playback, pattern: &PatternRef, properties| {
+        let change = MatrixChange::Pattern(pattern.clone(), properties);
+        playback.change_matrix(function, change, widget.waits);
+    };
     match action {
         MatrixAction::Press(number) => match setting(*number) {
             Some(MatrixSetting::Colour(index, colour)) => {
-                playback.set_matrix_colour(function, *index, *colour);
+                colour_it(playback, *index, *colour);
             }
             Some(MatrixSetting::Pattern(pattern, properties)) => {
-                playback.set_matrix_pattern(function, pattern, properties);
+                give(playback, pattern, properties.clone());
             }
             Some(MatrixSetting::Knob(..)) | None => {}
         },
@@ -167,14 +176,14 @@ pub(crate) fn use_matrix(widget: &MatrixWidget, playback: &mut Playback, action:
                 let colours = playback.matrix_colours(function);
                 let colour = colours.get(usize::from(index)).copied().flatten().unwrap_or(0);
                 let colour = part.replace(colour, *value);
-                playback.set_matrix_colour(function, index, Some(colour));
+                colour_it(playback, index, Some(colour));
             }
         }
         MatrixAction::Colour(index, colour) => {
-            playback.set_matrix_colour(function, *index, colour.map(|colour| colour & 0xff_ffff));
+            colour_it(playback, *index, colour.map(|colour| colour & 0xff_ffff));
         }
         MatrixAction::Pattern(pattern) => {
-            playback.set_matrix_pattern(function, pattern, &BTreeMap::new());
+            give(playback, pattern, BTreeMap::new());
         }
     }
 }

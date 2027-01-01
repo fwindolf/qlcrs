@@ -1837,6 +1837,28 @@ impl Runner {
         true
     }
 
+    /// Counts the rounds of a matrix. `None` if it does not go through its steps.
+    pub fn matrix_round(&self, id: FunctionId) -> Option<u32> {
+        let run = self.runs.get(&id)?;
+        match &run.state {
+            State::Matrix(progress) if !run.stop => {
+                self.matrices.get(&id).filter(|loaded| loaded.is_playable())?;
+                Some(progress.round())
+            }
+            _ => None,
+        }
+    }
+
+    /// Lets the first step of a round look as the matrix does now.
+    pub fn begin_round(&mut self, id: FunctionId, matrix: &Matrix) {
+        if let (Some(Run { state: State::Matrix(progress), .. }), Some(loaded)) =
+            (self.runs.get_mut(&id), self.matrices.get(&id))
+            && loaded.is_ready()
+        {
+            progress.begin_round(matrix, loaded);
+        }
+    }
+
     /// What the pattern of a matrix has for one of its settings.
     pub fn matrix_property(&mut self, id: FunctionId, name: &str) -> Option<String> {
         self.matrices.get_mut(&id)?.property(name)

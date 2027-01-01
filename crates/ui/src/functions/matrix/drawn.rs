@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{MatrixPicture, MatrixText, PatternRef, PictureMotion, TextMotion};
+use qlcrs_core::{PatternRef, PictureMotion, TextMotion};
 
 use super::{MatrixEditor, line};
 use crate::functions::form::group;
@@ -29,15 +29,6 @@ const PICTURE_MOTIONS: [(PictureMotion, &str); 4] = [
     (PictureMotion::Vertical, "Vertical"),
     (PictureMotion::Pages, "Animation"),
 ];
-
-/// The entry of the list of patterns that a pattern belongs to.
-pub fn entry(pattern: &PatternRef) -> PatternRef {
-    match pattern {
-        PatternRef::Text(_) => PatternRef::Text(MatrixText::new()),
-        PatternRef::Picture(_) => PatternRef::Picture(MatrixPicture::default()),
-        PatternRef::Plain | PatternRef::Script(_) | PatternRef::Sound => pattern.clone(),
-    }
-}
 
 pub struct Drawn {
     text: Entity<InputState>,

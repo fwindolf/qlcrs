@@ -1,5 +1,6 @@
 //! Using the virtual console with the mouse and the keyboard.
 
+mod animations;
 mod clocks;
 mod cues;
 mod dials;
@@ -13,7 +14,7 @@ use gpui_kit::{
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, Frame, Level, Page, Pages, Slider, SliderDrives, Solo,
-    Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+    Style, Timeline, TimelineItem, Track, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
 };
 
 use super::*;
@@ -47,7 +48,9 @@ pub fn tests() -> Vec<Test> {
         slider_override,
         slider_wheel,
         label_text,
+        show_from_console,
     ];
+    all.extend(animations::tests());
     all.extend(cues::tests());
     all.extend(clocks::tests());
     all.extend(dials::tests());
@@ -55,6 +58,47 @@ pub fn tests() -> Vec<Test> {
     all.extend(triggers::tests());
     all.extend(editing::tests());
     all
+}
+
+/// The show is chosen in the settings of a button.
+fn show_from_console() {
+    editing::designing("story-show-button", |screen, cx| {
+        const EVENING: FunctionId = FunctionId(740);
+        let item = |function, start| TimelineItem {
+            function,
+            start,
+            duration: Some(60_000),
+            colour: None,
+            is_locked: false,
+        };
+        let track = Track { items: vec![item(WARM, 0)], ..Track::default() };
+        let evening = Timeline { tracks: vec![track], ..Timeline::default() };
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let evening = Function {
+            name: "Evening".into(),
+            kind: FunctionKind::Timeline(evening),
+            ..show.functions[&PALETTES].clone()
+        };
+        let empty = button(10, ButtonAction::Toggle { function: None, level: None });
+        let commands = vec![Command::PutFunction(EVENING, evening), Command::PutWidget(A, empty)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&EVENING));
+        editing::properties::settle(cx);
+        editing::properties::open(screen, cx);
+        screen.click("attach", cx);
+        screen.click(row(EVENING), cx);
+        editing::properties::take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| editing::get(session, A).function() == Some(EVENING));
+        editing::properties::settle(cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        screen.click(on(A), cx);
+        screen.wait(cx, |session| {
+            let active = &session.now().live.active;
+            active.contains(&EVENING) && active.contains(&WARM)
+        });
+    });
 }
 
 const FRAME: WidgetId = WidgetId(100);

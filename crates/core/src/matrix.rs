@@ -426,6 +426,11 @@ impl LoadedMatrix {
         self.is_ready
     }
 
+    /// Whether it has steps to go through, or will have.
+    pub fn is_playable(&self) -> bool {
+        self.pattern.is_some()
+    }
+
     pub fn steps(&self) -> u32 {
         self.steps.max(0) as u32
     }
@@ -519,6 +524,7 @@ impl LoadedMatrix {
             beats: 0,
             repaint: true,
             age_ms: None,
+            round: 0,
         }
     }
 }
@@ -695,6 +701,9 @@ pub(crate) struct MatrixRun {
     repaint: bool,
     /// Since the step began, also if that was between beats. `None` before the first tick.
     age_ms: Option<u32>,
+    /// How often it began again.
+    #[serde(default)]
+    round: u32,
 }
 
 impl MatrixRun {
@@ -717,6 +726,22 @@ impl MatrixRun {
         if matrix.order == RunOrder::PingPong {
             self.step = self.step.min(loaded.steps.saturating_sub(1)).max(0);
         }
+    }
+
+    pub fn round(&self) -> u32 {
+        self.round
+    }
+
+    /// Takes over what changed just when a round began.
+    pub fn begin_round(&mut self, matrix: &Matrix, loaded: &LoadedMatrix) {
+        self.steps = loaded.steps;
+        let last = (self.steps - 1).max(0);
+        self.step = match matrix.order {
+            RunOrder::PingPong => self.step.clamp(0, last),
+            _ if self.backward => last,
+            _ => 0,
+        };
+        self.update_colour(matrix, loaded.fades_colour);
     }
 
     /// Goes on, or begins if it had to wait for its pattern from the start.
@@ -811,6 +836,10 @@ impl MatrixRun {
         let at_end = if self.backward { self.step <= 0 } else { self.step >= last };
         match matrix.order {
             RunOrder::PingPong => {
+                if self.steps <= 1 {
+                    // It never turns, so each step is a round.
+                    self.round = self.round.wrapping_add(1);
+                }
                 // QLC+ only turns exactly at the last step.
                 if !self.backward && self.step == last {
                     self.backward = true;
@@ -818,6 +847,7 @@ impl MatrixRun {
                 } else if self.backward && at_end {
                     self.backward = false;
                     self.step = 1;
+                    self.round = self.round.wrapping_add(1);
                 } else {
                     self.step += if self.backward { -1 } else { 1 };
                 }
@@ -825,6 +855,7 @@ impl MatrixRun {
             RunOrder::Once if at_end => return false,
             RunOrder::Loop | RunOrder::Random if at_end => {
                 self.step = if self.backward { last } else { 0 };
+                self.round = self.round.wrapping_add(1);
                 self.colour = if self.backward { end.unwrap_or(self.colour) } else { start };
                 return true;
             }

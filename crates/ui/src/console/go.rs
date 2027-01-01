@@ -162,15 +162,8 @@ impl RenderOnce for GoButton {
             }
             Choice::Colours(picked) => {
                 let trigger = button("Pick a colour", sign);
-                opens(key, trigger, window, cx, move |_, window, cx| {
-                    let act = act.clone();
-                    let choice = window.use_keyed_state("go-colours", cx, |window, cx| {
-                        ColourChoice::new(picked, window, cx, move |colour, cx| {
-                            act(DeskAction::Pick(id, colour), cx);
-                        })
-                    });
-                    div().p_1().child(choice.read(cx).clone()).into_any_element()
-                })
+                let pick = move |colour, cx: &mut App| act(DeskAction::Pick(id, colour), cx);
+                opens_colours(key, trigger, picked, window, cx, pick)
             }
             Choice::Shades { from, to, low, high, now } => {
                 let trigger = button("Pick a level", sign);
@@ -184,6 +177,25 @@ impl RenderOnce for GoButton {
             }
         }
     }
+}
+
+/// Opens a choice of colours beside the button. `pick` gets every colour that is tried.
+pub(super) fn opens_colours(
+    key: SharedString,
+    trigger: Button,
+    picked: Option<u32>,
+    window: &mut Window,
+    cx: &mut App,
+    pick: impl Fn(u32, &mut App) + 'static,
+) -> AnyElement {
+    let pick = Rc::new(pick);
+    opens(key, trigger, window, cx, move |_, window, cx| {
+        let pick = pick.clone();
+        let choice = window.use_keyed_state("go-colours", cx, |window, cx| {
+            ColourChoice::new(picked, window, cx, move |colour, cx| pick(colour, cx))
+        });
+        div().p_1().child(choice.read(cx).clone()).into_any_element()
+    })
 }
 
 /// A bar from one colour to the other. Gives the part of the way that is clicked or dragged to.

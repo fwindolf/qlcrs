@@ -446,7 +446,7 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | The crossfader and submasters do not dim cues that are collections. | They do. |
 | What a matrix widget changes is saved with the show. | It counts until the show is closed or somebody edits the matrix. |
 | A new pattern with fewer steps can leave a ping-pong matrix beyond its last step for good. | It turns around at the last step. |
-| Matrix widgets of old files can wait for the next loop with their changes. | Changes always count from the next step on. |
+| A matrix widget that does not apply changes immediately only fades its first two colours later, and the setting is lost when the file opens, whatever it says. | Its colours and patterns wait for the next round, and the setting stays. |
 | The kinds of light of a speed dial's presets are lost when the show opens. | They stay. |
 | An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |
 

@@ -335,6 +335,7 @@ fn the_steps_of_a_ping_pong_go_there_and_back_once() {
 
 const DESK: WidgetId = WidgetId(0);
 const BOARD: WidgetId = WidgetId(1);
+const OTHER: WidgetId = WidgetId(2);
 const RED: u32 = 0xff_0000;
 const GREEN: u32 = 0x00_ff00;
 
@@ -366,6 +367,7 @@ fn board() -> MatrixWidget {
         fader: control(0),
         parts: MatrixPart::all().collect(),
         controls,
+        waits: false,
     };
     board.controls[0].trigger.key = Some("G".into());
     board
@@ -799,4 +801,107 @@ fn a_broken_pattern_has_no_steps_and_is_not_shown_again() {
     let mut preview = MatrixPreview::new(history.show(), &function, &mut patterns).unwrap();
     assert!(preview.advance(20).is_some());
     assert!((0..5).all(|_| preview.advance(20).is_none()));
+}
+
+#[test]
+fn changes_can_wait_for_the_next_round() {
+    // Two steps of a tick each, so the second one ends a round.
+    let red = Matrix { colours: vec![Some(RED)], ..columns() };
+    let (mut history, mut playback) = console(matrix(red));
+    let waiting = MatrixWidget { waits: true, ..board() };
+    let waiting = widget(Some(DESK), WidgetKind::Matrix(waiting));
+    history.apply("test", "Wait", vec![Command::PutWidget(BOARD, waiting)]).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    // Red and green of both heads.
+    let next = |playback: &mut Playback| {
+        let sent = play(playback, 1).remove(0);
+        [sent[2], sent[3], sent[6], sent[7]]
+    };
+    playback.operate(DeskAction::Move(BOARD, 255));
+    assert_eq!(next(&mut playback), [255, 0, 0, 0]);
+    input(&mut playback, 1, 255);
+    assert!(board_state(&playback).on.contains(&0), "the button shows what was asked for");
+    input(&mut playback, 2, 51);
+    assert_eq!(board_state(&playback).colours[0], Some(0x33_ff00), "a knob goes on from there");
+    assert_eq!(next(&mut playback), [0, 0, 255, 0], "the round is not over");
+    assert_eq!(next(&mut playback), [51, 255, 0, 0]);
+    input(&mut playback, 4, 255);
+    assert_eq!(next(&mut playback), [0, 0, 51, 255]);
+    assert_eq!(next(&mut playback), [51, 255, 51, 255]);
+    assert_eq!(board_state(&playback).pattern, PatternRef::Plain);
+
+    playback.operate(DeskAction::Move(BOARD, 0));
+    play(&mut playback, 1);
+    input(&mut playback, 2, 0);
+    playback.operate(DeskAction::Move(BOARD, 255));
+    assert_eq!(next(&mut playback), [0, 255, 0, 255], "what does not run does not wait");
+}
+
+/// Two widgets for one matrix, of which only the first waits.
+fn waiting_console(matrix: Function) -> Playback {
+    let (mut history, mut playback) = console(matrix);
+    let waiting = MatrixWidget { waits: true, ..board() };
+    let waiting = widget(Some(DESK), WidgetKind::Matrix(waiting));
+    let other = MatrixWidget { controls: Vec::new(), fader: Trigger::default(), ..board() };
+    let other = widget(Some(DESK), WidgetKind::Matrix(other));
+    let commands = vec![Command::PutWidget(BOARD, waiting), Command::PutWidget(OTHER, other)];
+    history.apply("test", "Wait", commands).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    playback.operate(DeskAction::Move(BOARD, 255));
+    playback
+}
+
+#[test]
+fn a_matrix_with_one_step_has_rounds_in_ping_pong_too() {
+    let plain = Matrix { pattern: PatternRef::Plain, order: RunOrder::PingPong, ..columns() };
+    for ticks in [1, 2, 3, 4, 5] {
+        let mut playback = waiting_console(matrix(plain.clone()));
+        play(&mut playback, ticks);
+        let green = MatrixAction::Colour(0, Some(GREEN));
+        playback.operate(DeskAction::Matrix(BOARD, green));
+        let sent = play(&mut playback, 4).remove(3);
+        assert_eq!(sent[2..4], [0, 255], "after {ticks} ticks");
+    }
+}
+
+#[test]
+fn the_latest_change_wins_whether_it_waits_or_not() {
+    let red = Matrix { colours: vec![Some(RED)], ..columns() };
+    let mut playback = waiting_console(matrix(red));
+    play(&mut playback, 1);
+    let colour = |widget, colour| DeskAction::Matrix(widget, MatrixAction::Colour(0, Some(colour)));
+    playback.operate(colour(BOARD, GREEN));
+    playback.operate(colour(OTHER, RED));
+    for _ in 0..6 {
+        let sent = play(&mut playback, 1).remove(0);
+        assert_eq!([sent[3], sent[7]], [0, 0], "nothing is green any more");
+    }
+}
+
+#[test]
+fn a_tap_begins_the_round_with_what_waited() {
+    let speed = Speed { duration: 1000, ..Speed::default() };
+    let red = Matrix { colours: vec![Some(RED)], ..columns() };
+    let slow = Function { speed, ..matrix(red) };
+    let (mut history, mut playback) = console(slow);
+    let waiting = MatrixWidget { waits: true, ..board() };
+    let taps =
+        DialFunction { function: MATRIX, fade_in: None, fade_out: None, duration: Some(1000) };
+    let dial = SpeedDial { time: 1000, functions: vec![taps], ..SpeedDial::default() };
+    let commands = vec![
+        Command::PutWidget(BOARD, widget(Some(DESK), WidgetKind::Matrix(waiting))),
+        Command::PutWidget(OTHER, widget(Some(DESK), WidgetKind::SpeedDial(dial))),
+    ];
+    history.apply("test", "Tap", commands).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    playback.operate(DeskAction::Move(BOARD, 255));
+    play(&mut playback, 5);
+    // Only the second tap has a time.
+    playback.operate(DeskAction::Dial(OTHER, DialAction::Tap));
+    let sent = play(&mut playback, 10).remove(9);
+    assert_eq!([sent[2], sent[6]], [0, 255], "the last step");
+    input(&mut playback, 1, 255);
+    playback.operate(DeskAction::Dial(OTHER, DialAction::Tap));
+    let sent = play(&mut playback, 1).remove(0);
+    assert_eq!([sent[2], sent[3]], [0, 255]);
 }

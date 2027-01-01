@@ -223,7 +223,7 @@ impl Console {
             WidgetKind::AudioTriggers(triggers) => {
                 self.draw_triggers(id, widget, triggers, around, cx)
             }
-            WidgetKind::Matrix(_) => self.not_yet(id, widget, QlcIcon::Matrix, around, cx),
+            WidgetKind::Matrix(matrix) => self.draw_animation(id, widget, matrix, around, cx),
             WidgetKind::Clock(clock) => self.draw_clock(id, widget, clock, around, cx),
         }
     }
@@ -262,32 +262,6 @@ impl Console {
         let path = self.path_of(picture?, cx);
         let picture = img(path).max_w_full().max_h_full().object_fit(ObjectFit::Fill);
         Some(cover().flex().items_center().justify_center().child(picture))
-    }
-
-    fn not_yet(
-        &self,
-        id: WidgetId,
-        widget: &Widget,
-        icon: QlcIcon,
-        around: &Around,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let own = around.inside(&widget.style, true);
-        self.base(id, widget, &own, cx)
-            .test_support()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .child(icon.image())
-            .child(caption(widget))
-            .children(rim(widget, cx))
-            .tooltip(|window, cx| {
-                let text = "Works with keys and controllers, but not in this window yet";
-                Tooltip::new(text).build(window, cx)
-            })
-            .into_any_element()
     }
 
     fn draw_frame(
@@ -580,7 +554,7 @@ impl Console {
             false => value.to_string(),
         });
         let control = match slider.knob {
-            true => self.knob(part, slider.inverted, &own, cx).into_any_element(),
+            true => self.knob(part, slider.inverted, None, &own, cx).into_any_element(),
             false => self.fader(id, part, slider, &own, cx).into_any_element(),
         };
         let key = |name: &'static str| (name, id.0 as usize);
@@ -661,8 +635,8 @@ impl Console {
                     .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
                         if *hovered {
-                            this.under = Some(id);
-                        } else if this.under == Some(id) {
+                            this.under = Some(id.into());
+                        } else if this.under == Some(id.into()) {
                             this.under = None;
                         }
                     }))
@@ -763,8 +737,16 @@ impl Console {
             )
     }
 
-    fn knob(&self, part: f32, inverted: bool, own: &Around, cx: &App) -> impl IntoElement + use<> {
-        let [track, fill, _] = own.track(cx);
+    pub(super) fn knob(
+        &self,
+        part: f32,
+        inverted: bool,
+        fill: Option<Rgba>,
+        own: &Around,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let [track, usual, _] = own.track(cx);
+        let fill = fill.unwrap_or(usual);
         let part = if inverted { 1.0 - part } else { part };
         canvas(
             |_, _, _| {},
