@@ -1,12 +1,13 @@
 name: Release
-# Gives somebody without a GitHub account a link to a test version. Started by hand, for a commit on main whose CI is
-# green. A package for another system is one more job in package.yml, whose artifact is named `QLCrs-<system>`. An
-# artifact forgets which files are programs, so for Linux and macOS it has to hold a tar file.
+# Gives somebody without a GitHub account a link to a test version. Started by hand, for a commit whose CI is green:
+# on main, or on another branch where somebody started CI by hand. A package for another system is one more job in
+# package.yml, whose artifact is named `QLCrs-<system>`. An artifact forgets which files are programs, so for Linux and
+# macOS it has to hold a tar file.
 on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Commit on main
+        description: Commit whose CI is green
         default: main
 
 permissions:
@@ -18,7 +19,7 @@ env:
 
 jobs:
   commit:
-    # Another branch could build something else and name it after a commit of main.
+    # Another branch could build in another way.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -32,10 +33,9 @@ jobs:
           WANTED: ${{ inputs.commit }}
         run: |
           commit=$(gh api "repos/$GH_REPO/commits/$WANTED" --jq .sha)
-          main=$(gh api "repos/$GH_REPO/compare/$commit...main" --jq .status)
-          case $main in ahead | identical) ;; *) echo "::error::$commit is not on main"; exit 1 ;; esac
-          green=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&status=success" \
-            --jq .total_count)
+          # Not the run of a pull request: it tests the commit together with main.
+          green=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$commit&status=success" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
           [ "$green" -gt 0 ] || { echo "::error::CI is not green for $commit"; exit 1; }
           tag=package-${commit:0:7}
           releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
@@ -67,7 +67,7 @@ jobs:
           cd files
           for file in *.zip; do sha256sum "$file" > "$file.sha256"; done
           cat > ../notes.md <<END
-          Built from $GITHUB_SERVER_URL/$GH_REPO/commit/$COMMIT. The source code that GitHub adds below can be newer.
+          Built from $GITHUB_SERVER_URL/$GH_REPO/commit/$COMMIT. The source code that GitHub adds below is that of main.
 
           For trying QLCrs out, not for a real event yet. Unpack the whole ZIP file and read README.txt
           (LIESMICH.txt in German).

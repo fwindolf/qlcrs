@@ -23,10 +23,12 @@ of the folder you name:
 
 The workflow "Package" builds a folder for Windows that needs no installation, and tries it there. It stays with the
 run for some days.
-"Release" does the same for a commit on main whose CI is green, and publishes the result as a pre-release, which can be
+"Release" does the same for a commit whose CI is green, and publishes the result as a pre-release, which can be
 downloaded without an account:
 
     gh workflow run release.yml -f commit=<commit>
+
+On another branch than main, somebody has to start CI first: `gh workflow run ci.yml --ref <branch>`.
 
 It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen`; `--help` lists them. On Windows
 only a debug build can show that list.
