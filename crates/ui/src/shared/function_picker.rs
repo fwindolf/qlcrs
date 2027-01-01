@@ -361,7 +361,7 @@ impl Render for FunctionPicker {
                         });
                     }
                 });
-            tree_row(row).child(line)
+            tree_row(row, cx).child(line)
         });
         let this = cx.entity();
         let hidden = &settings(cx).hidden_types;

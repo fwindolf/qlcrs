@@ -7,7 +7,7 @@ QLCrs is used next to a stage, often in the dark, by someone who looks at the li
 ## Principles
 
 1. **Warm is live, cool is editing.** `live` (tungsten) means it plays right now. `edit` (daylight) means it is selected, focused or the next thing to do. The two never swap, and neither is decoration. The console and the function tree are the exception: they use the green and orange of QLC+ 4. An item can be both: selected and running are separate signs.
-2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, not by hue.
+2. **Colour belongs to the lights.** Every surface is a neutral grey, because a tinted interface changes how stage colours look. Kinds of functions, fixtures and devices are told apart by icon and word, never by hue alone.
 3. **Show the light, not its name.** A scene card shows the colours it sends. A fixture row shows its lamps. Text comes second.
 4. **The console looks as it was built.** Widgets keep the colours, fonts and pictures the user gave them. Only the border shows the state, as in QLC+.
 5. **Nothing surprises during a show.** Live controls keep their place and size. Nothing that appears pushes a live control away, and no dialog covers one unasked.
@@ -37,9 +37,20 @@ When an item is selected and running, it keeps the running look and gets the sel
 
 There is no warning colour. Yellow and orange would look live. Something the user should know but that does not break the show uses `ink`, the alert icon and a sentence on `raised`. If light or control is lost, it uses `danger-ink`.
 
+## Two looks
+
+The app has two looks, and the button beside the one for light and dark switches them. Classic is the default and stays close to QLC+ 4. Modern has other colours, shapes and icons. Places, names, order and steps are the same in both, so that nobody has to learn anything twice and the same stories test both. What differs in modern is in [modern](modern/README.md). Only these things go beyond values:
+
+- The page between the bars is a card with round corners.
+- The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon.
+- Panels and cards of the UI kit have a shadow.
+- Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
+
+A new screen takes its colours, sizes and icons from `theme.rs` and `icons.rs`, and then works in both. Look at it in both, in light and dark.
+
 ## Colours the user chose
 
-Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, in the modern look a thin one, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
 
 ## Type
 
@@ -146,7 +157,7 @@ Opening one window per widget is slow for eight buttons. With several widgets se
 
 ## Icons
 
-What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. They are in [icons](icons/README.md). A tree shows the kind of function with its icon. Beside it stand at most two colours if the function sets nothing but colour, or the XY pad in lines if it sets nothing but pan and tilt. The space stays empty for all others, so that the names stand in one line. One that does more shows neither, because a colour would hide the rest. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
+What QLC+ 4 has a button for uses the icon of QLC+ (Apache 2.0), so that its users find it. They are in [icons](icons/README.md). The modern look has its own picture for each of them. A tree shows the kind of function with its icon. Beside it stand at most two colours if the function sets nothing but colour, or the XY pad in lines if it sets nothing but pan and tilt. The space stays empty for all others, so that the names stand in one line. One that does more shows neither, because a colour would hide the rest. The rest is Lucide, from GPUI Kit ([licence](LICENSE-LUCIDE)), 16px in controls, trees and tabs, 20px where a thumbnail has no colour, with the default stroke, in the colour of the text beside them. An icon alone needs a tooltip and an accessible name. No emoji, no icon in a coloured tile.
 
 | Thing | Icon | Thing | Icon |
 | --- | --- | --- | --- |

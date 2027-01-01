@@ -16,7 +16,7 @@ use super::widgets::{has_no_pages, is_page, size_of};
 use crate::settings::settings;
 use crate::shared::parts::count;
 use crate::shared::scaled::unit;
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 /// How large the corner is that changes the size, as in QLC+.
 const CORNER: i32 = 10;
@@ -539,9 +539,11 @@ impl Console {
             let corner = has_corner(show.console.get(&id)?);
             // Both lines, so that one of them can be seen on any colour.
             let inner = div().size_full().border_1().border_color(colours.raised);
+            let inner = inner.rounded(sizes(cx).radius_sm);
             let element = around(area)
                 .id(("selected", id.0 as usize))
                 .test_support()
+                .rounded(sizes(cx).radius_pad)
                 .border_2()
                 .border_color(colours.edit_ink)
                 .child(inner)

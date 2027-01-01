@@ -143,7 +143,7 @@ impl ModeChannels {
         );
         let name = SharedString::from(channel_name(def, mode, place));
         row(("mode-channel", at), name, self.selected == Some(place), cx)
-            .h(crate::theme::sizes().row)
+            .h(crate::theme::sizes(cx).row)
             .child(number((place + 1).to_string()).w_8().text_color(colours(cx).ink_muted))
             .child(channel_mark(&channel, cx))
             .child(div().flex_1().min_w(rems(6.0)).truncate().child(channel.name))

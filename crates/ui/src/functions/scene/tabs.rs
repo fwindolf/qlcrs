@@ -193,7 +193,7 @@ impl SceneEditor {
             fixtures[range].iter().filter_map(tab).collect::<Vec<_>>()
         });
         let list = list.track_scroll(&self.tabs_scroll).size_full();
-        let list = div().h(sizes().control).child(list);
+        let list = div().h(sizes(cx).control).child(list);
         let across = self.tabs_scroll.clone();
         let has_more = across.max_offset().x > px(1.0);
         let all = div().id("fixture-tabs-across").relative().flex_shrink_0().px_2().pt_2();

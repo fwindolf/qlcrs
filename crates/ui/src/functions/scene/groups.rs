@@ -78,7 +78,7 @@ impl SceneEditor {
                     .on_change(cx.listener(move |this, on: &bool, _, cx| {
                         this.tick_groups(&[id], *on, cx);
                     }));
-                h_flex().flex_shrink_0().h(sizes().row_sm).px_3().child(tick)
+                h_flex().flex_shrink_0().h(sizes(cx).row_sm).px_3().child(tick)
             })
             .collect();
         let tick_all = |on: bool| {

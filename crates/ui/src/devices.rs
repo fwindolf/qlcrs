@@ -427,7 +427,7 @@ impl Render for Devices {
         let rows = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let id = id_of(&entry.item().id).unwrap_or(0) as u16;
-            tree_row(row).h(rems(4.75)).py_1().child(rows.read(cx).universe_row(id, cx))
+            tree_row(row, cx).h(rems(4.75)).py_1().child(rows.read(cx).universe_row(id, cx))
         });
         let list = div()
             // Shift and Tab would come back to the tree otherwise.

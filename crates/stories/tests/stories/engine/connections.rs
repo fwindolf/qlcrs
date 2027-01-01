@@ -40,7 +40,7 @@ pub fn tests() -> Vec<Test> {
 const SLIDER: WidgetId = WidgetId(1);
 const BUTTON: WidgetId = WidgetId(2);
 /// Nothing else in the tests of QLCrs has them. Adapters share their port, so two would take the packets
-/// of each other.
+/// of each other, also those of a second run at the same time.
 const SACN_PORT: &str = "21300";
 const OSC_PORT: &str = "21301";
 

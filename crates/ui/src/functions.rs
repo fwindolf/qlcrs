@@ -809,7 +809,7 @@ impl Functions {
                 })
             });
             let line = Self::draggable(&this, line, (item, entry.item().label.clone()), cx);
-            tree_row(row).child(line)
+            tree_row(row, cx).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let function = function_of(&entry.item().id);

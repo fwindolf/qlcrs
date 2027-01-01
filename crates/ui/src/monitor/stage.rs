@@ -383,7 +383,7 @@ impl Stage {
         let group = || h_flex().flex_shrink_0().gap_x_2().child(divider(cx));
         toolbar(cx)
             .h_auto()
-            .min_h(sizes().row)
+            .min_h(sizes(cx).row)
             .flex_wrap()
             .gap_x_2()
             .child(view_switch(
@@ -474,7 +474,7 @@ impl Stage {
             heads: self.seen.get(&id).cloned().unwrap_or_default(),
             turn: place.rotation[plan::turns(&self.show.stage)],
             is_dark: self.is_dark,
-            edge: if is_selected { on_dark().edit_ink } else { rgb(EDGE) },
+            edge: if is_selected { on_dark(cx).edit_ink } else { rgb(EDGE) },
             is_selected,
         };
         let cursor = match &self.held {
@@ -593,7 +593,7 @@ impl Stage {
             .child(canvas(|_, _, _| (), grid).absolute().size_full())
             .children(all.iter().filter_map(|id| self.fixture(*id, cx)).collect::<Vec<_>>())
             .children(names)
-            .children(self.frame())
+            .children(self.frame(cx))
     }
 
     /// Keeps the size of the room, and follows the mouse everywhere in the window.
@@ -684,7 +684,7 @@ impl Render for Stage {
             .child(self.plan(cx))
             .when(is_focused, |room| {
                 let ring = div().absolute().inset_0().border_2();
-                room.child(ring.border_color(on_dark().edit_ink))
+                room.child(ring.border_color(on_dark(cx).edit_ink))
             })
             .when(self.lamps.is_empty(), |room| {
                 let text = div().text_color(white()).child("No fixtures on the stage");

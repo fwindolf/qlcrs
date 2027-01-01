@@ -431,8 +431,15 @@ if not failed.is_set():
         for crate, name, _, path, folder in programs
         if f"test {crate}" in todo
     ]
+    # The names and steps are the same in both looks of the window, but not the places. Never both at once,
+    # because they use the same ports.
+    jobs += [
+        (step, group, f"{name} in the modern look", ["env", "QLCRS_LOOK=modern", *command], folder)
+        for step, group, name, command, folder in jobs
+        if group == "qlcrs-stories" and name.endswith(" stories")
+    ]
     # The stories take longest.
-    jobs.sort(key=lambda job: job[1] != "qlcrs-stories")
+    jobs.sort(key=lambda job: "stories" not in job[0])
     passed |= run_all(jobs, slow=False)
     if tested:
         # CI runs them, too.

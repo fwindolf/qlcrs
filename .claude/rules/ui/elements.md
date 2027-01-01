@@ -9,6 +9,8 @@ paths:
   there first. Only colours that are data, such as a light or a button's own colour, come from elsewhere.
 - Sizes are relative to the text size, so that enlarging the interface keeps its proportions. Pixels are for
   hairlines and for positions that the user or a project chose.
+- The window has two looks, see `design/README.md`. Only the theme and the icons ask which one is on. A view that
+  asks itself needs a line there.
 - A component of the UI kit is used before one of our own, also for menus, pickers, trees, tables and resizable
   panels, because it brings the keyboard, focus and dismissal with it. One of our own that a second view needs moves
   to the shared parts.

@@ -366,7 +366,7 @@ impl Console {
             _ => None,
         };
         let handles = handles.iter().map(|place| {
-            let handle = bar(HANDLE).rounded(sizes().radius_sm).border_1();
+            let handle = bar(HANDLE).rounded(sizes(cx).radius_sm).border_1();
             let handle = handle.border_color(look.edge).bg(look.raised);
             let (size, off) = (unit(HANDLE), unit(-HANDLE / 2.0));
             match is_wide {
@@ -516,8 +516,8 @@ impl Console {
             let is_on = state.active == Some(place) || state.heads == Some(place);
             dial_button(key, name.clone(), works, cx)
                 .test_support()
-                .min_h(sizes().control_sm)
-                .min_w(sizes().control_sm)
+                .min_h(sizes(cx).control_sm)
+                .min_w(sizes(cx).control_sm)
                 .max_w_full()
                 .flex_grow(1.0)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))

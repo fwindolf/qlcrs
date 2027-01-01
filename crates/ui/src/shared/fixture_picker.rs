@@ -246,7 +246,7 @@ impl Render for FixturePicker {
                 .children(
                     address.map(|address| number(address).text_sm().text_color(colours.ink_muted)),
                 );
-            tree_row(row).child(line)
+            tree_row(row, cx).child(line)
         });
         let selected =
             count(self.chosen(cx).len(), if self.has_heads { "head" } else { "fixture" });

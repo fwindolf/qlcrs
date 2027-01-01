@@ -41,7 +41,7 @@ use crate::functions::scene::{NextTab, PreviousTab};
 use crate::functions::{Functions, NewFolder, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
-use crate::settings::{remember, settings};
+use crate::settings::{Skin, remember, settings};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
 use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, switch, tool};
@@ -553,8 +553,8 @@ impl App {
                 })
                 .aria_selected(on)
                 .test_support()
-                .h(sizes().control)
-                .px_3()
+                .h(sizes(cx).control)
+                .map(|tab| if roomy { tab.px_3() } else { tab.px_2() })
                 .gap_2()
                 .rounded(theme.radius)
                 .text_sm()
@@ -586,12 +586,12 @@ impl App {
                 }))
         };
         h_flex()
-            .h(sizes().bar)
+            .h(sizes(cx).bar)
             .flex_shrink_0()
             .px_2()
             .gap_1()
             .border_t_1()
-            .border_color(theme.border)
+            .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
             .children(Page::ALL.into_iter().filter(|page| !self.is_detached(*page)).map(tab))
             .child(div().flex_1())
@@ -616,6 +616,7 @@ impl App {
                     .tooltip(if theme.is_dark() { "Light colours" } else { "Dark colours" })
                     .on_click(|_, _, cx| theme::toggle(cx)),
             )
+            .child(look_menu(cx))
     }
 
     /// What a small window has in a menu. See [`Self::folded`].
@@ -702,12 +703,12 @@ impl App {
         let redo =
             now.history.redo.as_ref().map_or("Nothing to redo".into(), |l| format!("Redo: {l}"));
         h_flex()
-            .h(sizes().bar)
+            .h(sizes(cx).bar)
             .flex_shrink_0()
             .px_2()
             .gap_1()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.title_bar_border)
             .bg(theme.title_bar)
             .child(
                 command(
@@ -785,7 +786,7 @@ impl App {
             .child(
                 Button::new("mode")
                     .ghost()
-                    .h(sizes().control_lg)
+                    .h(sizes(cx).control_lg)
                     // As wide as the longer word.
                     .w(rems(7.5))
                     .tooltip_with_action(mode, &SwitchMode, Some(context))
@@ -808,7 +809,7 @@ impl App {
         Button::new("open-recent")
             .ghost()
             .compact()
-            .w(sizes().control_sm)
+            .w(sizes(cx).control_sm)
             .icon(IconName::ChevronDown)
             .tooltip(match operating {
                 true => "Recent projects, in design mode only",
@@ -835,7 +836,7 @@ impl App {
         (master < u8::MAX).then(|| {
             Button::new("dimmed")
                 .ghost()
-                .h(sizes().control_lg)
+                .h(sizes(cx).control_lg)
                 .label(format!("{name} {}", percent(master)))
                 .tooltip("Grand master, in the virtual console")
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -861,7 +862,7 @@ impl App {
             command("stop-all", QlcIcon::StopAll, "Stop all functions", (&StopAll, context), !idle)
                 // Windows keeps this key for its Task Manager.
                 .when(cfg!(windows), |stop| stop.tooltip("Stop all functions"))
-                .h(sizes().control_lg)
+                .h(sizes(cx).control_lg)
                 // Room for two digits, so that nothing beside it moves.
                 .child(number(if idle { String::new() } else { running.to_string() }).w_6())
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -870,7 +871,7 @@ impl App {
         let fade = Button::new("stop-fading")
             .ghost()
             .compact()
-            .h(sizes().control_lg)
+            .h(sizes(cx).control_lg)
             .icon(IconName::ChevronDown)
             .tooltip("Fade and stop")
             .disabled(idle || is_behind)
@@ -883,7 +884,7 @@ impl App {
                 })
             });
         let blackout_button = Button::new("blackout")
-            .h(sizes().control_lg)
+            .h(sizes(cx).control_lg)
             // As wide as the longer label, so that nothing beside it moves.
             .w_40()
             .child(QlcIcon::Blackout.image())
@@ -1049,13 +1050,39 @@ impl Render for App {
                 .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
             })
             .size_full()
-            .bg(theme.background)
+            .bg(if is_whole { colours(cx).ground } else { colours(cx).page })
             .text_color(theme.foreground)
             .when(is_whole, |view| view.child(self.bar(window, cx)))
-            .child(v_flex().flex_1().min_h_0().child(self.content(cx)))
+            .child(match is_whole {
+                true => framed(self.content(cx), cx),
+                false => v_flex().flex_1().min_h_0().child(self.content(cx)),
+            })
             .child(self.notices(window, cx))
             .when(is_whole, |view| view.child(self.tabs(window, cx)))
     }
+}
+
+/// The looks of the window.
+fn look_menu(cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    let now = theme::skin(cx);
+    Button::new("look").ghost().icon(IconName::Palette).tooltip("Look").dropdown_menu(
+        move |menu, _, _| {
+            [("Classic", Skin::Classic), ("Modern", Skin::Modern)].into_iter().fold(
+                menu,
+                |menu, (name, skin)| {
+                    let item = PopupMenuItem::new(name).checked(now == skin);
+                    menu.item(item.on_click(move |_, _, cx| theme::change_skin(skin, cx)))
+                },
+            )
+        },
+    )
+}
+
+/// The page between the bars of the window.
+fn framed(content: AnyElement, cx: &gpui_kit::App) -> Div {
+    let (sizes, colours) = (sizes(cx), colours(cx));
+    let page = v_flex().size_full().p(sizes.page_pad).rounded(sizes.radius_page).bg(colours.page);
+    v_flex().flex_1().min_h_0().px(sizes.page_gap).child(page.child(content))
 }
 
 /// The versions of a show often differ only in the end of their names, so these are whole.

@@ -753,7 +753,7 @@ fn show_or_mixed<T: Clone + PartialEq + 'static>(
 
 fn titles(columns: impl IntoIterator<Item = Div>, cx: &App) -> Div {
     h_flex()
-        .h(sizes().row_sm)
+        .h(sizes(cx).row_sm)
         .flex_shrink_0()
         .px_2()
         .gap_2()
@@ -772,7 +772,7 @@ fn row(id: impl Into<ElementId>, name: String, on: bool, cx: &App) -> Stateful<D
         .aria_label(name)
         .aria_selected(on)
         .w_full()
-        .h(sizes().row_sm)
+        .h(sizes(cx).row_sm)
         .flex_shrink_0()
         .px_2()
         .gap_2()
@@ -794,7 +794,7 @@ fn frame(id: &'static str, name: &'static str, cx: &App) -> Stateful<Div> {
         .min_w_0()
         .border_1()
         .border_color(colours(cx).line)
-        .rounded(sizes().radius_sm)
+        .rounded(sizes(cx).radius_sm)
         .focus_visible(|list| list.border_color(colours(cx).edit_ink))
 }
 

@@ -46,7 +46,7 @@ lines list the commands. It needs Xvfb, xdotool, ImageMagick and a Vulkan driver
 - Open `crates/qlc/tests/show.qxw` or a public project from `tools/reference/fetch-shows.sh`. The program really sends
   to its devices: never open a project whose outputs could reach real lights, and never one that a user gave privately.
 - Capture the screens in scope with a small and a large show (hundreds of functions, folders, long names), in dark and
-  light, at 1280x820 and at the smallest window size that `crates/ui/src/main.rs` allows.
+  light and both looks, at 1280x820 and at the smallest window size that `crates/ui/src/main.rs` allows.
 - Reach the states that exist: empty, one, many; selected, running, started by something else; device missing, ambiguous
   or failed; engine gone; blackout on; grand master down; text being typed; a filter without results.
 - Pictures go into a folder outside the repository.

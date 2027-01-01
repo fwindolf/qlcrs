@@ -57,7 +57,7 @@ impl Console {
                 .min_w_0()
         });
         let field = |element: Div| {
-            element.h_full().p(unit(2.0)).rounded(sizes().radius_sm).border_1().border_color(edge)
+            element.h_full().p(unit(2.0)).rounded(sizes(cx).radius_sm).border_1().border_color(edge)
         };
         let spectrum = field(h_flex()).flex_1().min_w_0().gap(unit(1.0)).bg(well).children(bands);
         let total = field(div()).w(unit(16.0)).flex_shrink_0().bg(well).child(

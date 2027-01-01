@@ -214,7 +214,7 @@ impl ChannelGroups {
             Some(
                 h_flex()
                     .id(at)
-                    .h(sizes().row_sm)
+                    .h(sizes(cx).row_sm)
                     .gap_2()
                     .child(channel_mark(def, cx))
                     .child(cell().child(name))
@@ -224,7 +224,7 @@ impl ChannelGroups {
         };
         let rows = uniform_list("channels-of-group", group.channels.len(), move |range, _, cx| {
             // A row without its fixture keeps its place.
-            let rows = range.map(|at| div().h(sizes().row_sm).children(row(at, cx)));
+            let rows = range.map(|at| div().h(sizes(cx).row_sm).children(row(at, cx)));
             rows.collect::<Vec<_>>()
         });
         page.child(heading(group.name.clone()))
@@ -258,7 +258,7 @@ impl ChannelGroups {
             let mark = first.map(|def| channel_mark(def, cx));
             let channels = group.map_or(0, |group| group.channels.len());
             let (opens, whole) = (rows.clone(), item.label.clone());
-            tree_row(row).child(
+            tree_row(row, cx).child(
                 h_flex()
                     .id(SharedString::from(format!("channel-group {}", item.id)))
                     .test_support()
@@ -276,7 +276,7 @@ impl ChannelGroups {
             )
         });
         let titles = h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .border_b_1()

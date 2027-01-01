@@ -484,7 +484,7 @@ impl Shows {
         // Two rows in a narrow window.
         toolbar(cx)
             .h_auto()
-            .min_h(crate::theme::sizes().row)
+            .min_h(crate::theme::sizes(cx).row)
             .flex_wrap()
             .child(button("new-show", QlcIcon::Show, "New show", Do::NewShow))
             .child(div().id("show").test_support().w(rems(11.0)).child(

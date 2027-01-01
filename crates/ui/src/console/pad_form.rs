@@ -898,7 +898,7 @@ impl PadForm {
     fn fixtures(&self, cx: &mut Context<Self>) -> Div {
         let look = colours(cx);
         let show = self.show(cx);
-        let line = || h_flex().w_full().px_2().gap_2().h(sizes().row_sm).text_sm();
+        let line = || h_flex().w_full().px_2().gap_2().h(sizes(cx).row_sm).text_sm();
         let column = || div().w(rems(11.0)).flex_shrink_0().truncate();
         let titles = line()
             .text_color(look.ink_muted)
@@ -978,7 +978,7 @@ impl PadForm {
 
     fn presets(&self, cx: &mut Context<Self>) -> Div {
         let look = colours(cx);
-        let line = || h_flex().w_full().px_2().gap_2().h(sizes().row_sm).text_sm();
+        let line = || h_flex().w_full().px_2().gap_2().h(sizes(cx).row_sm).text_sm();
         let rows = self.presets.iter().enumerate().map(|(place, preset)| {
             let is_on = self.preset == Some(place);
             let icon = match preset.action {

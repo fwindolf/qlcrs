@@ -192,7 +192,7 @@ impl FrameForm {
         Checkbox::new(id)
             .label(name)
             .checked(now)
-            .min_h(sizes().control_sm)
+            .min_h(sizes(cx).control_sm)
             .items_center()
             .on_change(set)
     }

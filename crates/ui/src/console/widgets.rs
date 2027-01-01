@@ -9,7 +9,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{
@@ -21,11 +21,11 @@ use super::Console;
 use super::edits::size_now;
 use crate::app::may_close;
 use crate::icons::QlcIcon;
-use crate::settings::settings;
+use crate::settings::{Skin, settings};
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::parts::{number, play_sign};
 use crate::shared::scaled::unit;
-use crate::theme::{Colours, colours, contrast, readable_on, sizes};
+use crate::theme::{Colours, colours, contrast, readable_on, sizes, skin};
 
 /// QLC+ numbers the page of a widget also in a frame without pages, when the one around that has some.
 /// Then all of them show.
@@ -78,7 +78,7 @@ pub struct Around {
 
 impl Around {
     pub fn nothing(cx: &App) -> Self {
-        let background = Rgba::from(cx.theme().background);
+        let background = colours(cx).page;
         Self { background, is_coloured: false, font: None, enabled: true }
     }
 
@@ -309,7 +309,12 @@ impl Console {
         let inside = around.inside(&widget.style, enabled || !self.operating);
         // As in QLC+, a solo frame always shows that it is one.
         let border = match frame.solo {
-            Some(_) => Some(cover().border_1().border_color(colours(cx).console_override)),
+            Some(_) => Some(
+                cover()
+                    .border_1()
+                    .rounded(sizes(cx).radius_frame)
+                    .border_color(colours(cx).console_override),
+            ),
             None => rim(widget, cx),
         };
         if is_page(widget) {
@@ -329,6 +334,7 @@ impl Console {
             .test_support()
             .role(Role::Group)
             .aria_label(widget.caption.clone())
+            .rounded(sizes(cx).radius_frame)
             .children(header)
             .children(children)
             // Above the widgets, so that they do not move by its width.
@@ -360,7 +366,7 @@ impl Console {
             .px_1()
             .gap_1()
             .justify_center()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .bg(behind)
             .text_color(foreground)
             .font_weight(FontWeight::BOLD)
@@ -499,6 +505,8 @@ impl Console {
             _ => None,
         };
         let has_led = settings(cx).buttons_have_led;
+        let glow =
+            colour_of(button, state, colours(cx)).filter(|_| !has_led && skin(cx) == Skin::Modern);
         // The caption stays below the light. A picture has room beside it.
         let above = match has_led && picture.is_none() {
             true => LED_PLACE + led_side(widget),
@@ -517,7 +525,8 @@ impl Console {
             .role(Role::Button)
             .aria_label(widget.caption.clone())
             .aria_toggled((state != ButtonState::Off).into())
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_pad)
+            .when_some(glow, |element, colour| element.shadow(vec![glow_in(colour)]))
             .flex()
             .flex_col()
             .items_center()
@@ -532,8 +541,11 @@ impl Console {
             // Inside of the border that shows the state.
             .children(rim(widget, cx).map(|rim| cover().p(unit(BORDER)).child(rim.relative())))
             .map(|element| match has_led {
-                false => element.child(border_of(button, state, colours(cx))),
-                true => element.child(led(id, widget, button, state, colours(cx))),
+                false => {
+                    let has_room = widget.area.width >= 96 && widget.area.height >= 56;
+                    element.child(border_of(button, state, has_room && !is_flash, cx))
+                }
+                true => element.child(led(id, widget, button, state, cx)),
             })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.press(id, cx)))
             .when_some(name, |element, name| {
@@ -595,7 +607,7 @@ impl Console {
                 let button = small("flash")
                     .role(Role::Button)
                     .aria_label("Flash")
-                    .rounded(sizes().radius_sm)
+                    .rounded(sizes(cx).radius_sm)
                     .border_1()
                     .border_color(colours(cx).edge)
                     .bg(colours(cx).raised)
@@ -714,10 +726,14 @@ impl Console {
             .ml(unit(-16.0))
             .w(unit(32.0))
             .h(HANDLE)
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .border_1()
             .border_color(colours.edge)
-            .bg(colours.raised);
+            .bg(colours.cap)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(unit(14.0)).h(px(2.0)).bg(colours.cap_line));
         div()
             .relative()
             .w_full()
@@ -865,13 +881,8 @@ fn led_side(widget: &Widget) -> f32 {
 }
 
 /// The state of a button as a small light in its corner, where QLC+ has it.
-fn led(
-    id: WidgetId,
-    widget: &Widget,
-    button: &core::Button,
-    state: ButtonState,
-    look: &'static Colours,
-) -> Div {
+fn led(id: WidgetId, widget: &Widget, button: &core::Button, state: ButtonState, cx: &App) -> Div {
+    let look = colours(cx);
     let side = led_side(widget);
     let light =
         div().absolute().left(unit(LED_PLACE)).top(unit(LED_PLACE)).size(unit(side)).rounded_full();
@@ -881,16 +892,40 @@ fn led(
     };
     let light = light.id(("led", id.0 as usize)).test_support().role(Role::Status);
     let light = light.aria_toggled((state != ButtonState::Off).into());
-    cover().rounded(sizes().radius_sm).border_1().border_color(look.edge).child(light)
+    cover().rounded(sizes(cx).radius_pad).border_1().border_color(look.edge).child(light)
 }
 
-/// The state of a button. A dark line inside keeps it visible on any colour.
-fn border_of(button: &core::Button, state: ButtonState, colours: &'static Colours) -> Div {
+/// The state of a button. A dark line inside keeps it visible on any colour. The modern look adds a sign if
+/// there is room for it.
+fn border_of(button: &core::Button, state: ButtonState, has_room: bool, cx: &App) -> Div {
+    let colours = colours(cx);
     let Some(colour) = colour_of(button, state, colours) else {
-        return frame_line(colours.console_off);
+        return match skin(cx) {
+            Skin::Classic => frame_line(colours.console_off, cx),
+            Skin::Modern => {
+                cover().rounded(sizes(cx).radius_pad).border_1().border_color(colours.edge)
+            }
+        };
     };
     let inner = cover().border_1().border_color(colours.console_outline);
-    frame_line(colour).child(inner)
+    let line = frame_line(colour, cx).child(inner);
+    let sign = (has_room && skin(cx) == Skin::Modern).then(|| {
+        let place = div().absolute().top_1().right_1().p(px(2.0)).rounded_full();
+        let sign = Icon::new(IconName::Play).xsmall().text_color(colour);
+        place.bg(colours.console_outline).child(sign)
+    });
+    line.children(sign)
+}
+
+/// Around a button that is on. Its background covers the inside.
+fn glow_in(colour: Rgba) -> BoxShadow {
+    BoxShadow {
+        color: Hsla::from(colour).opacity(0.5),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(6.0),
+        spread_radius: px(1.0),
+        inset: false,
+    }
 }
 
 /// Nothing if the button is off.
@@ -907,8 +942,8 @@ fn colour_of(button: &core::Button, state: ButtonState, colours: &'static Colour
     }
 }
 
-fn frame_line(colour: Rgba) -> Div {
-    cover().rounded(sizes().radius_sm).border_color(colour).border_3()
+fn frame_line(colour: Rgba, cx: &App) -> Div {
+    cover().rounded(sizes(cx).radius_pad).border_color(colour).border_3()
 }
 
 #[cfg(test)]

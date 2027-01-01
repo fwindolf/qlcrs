@@ -11,11 +11,12 @@
 #   app.sh contrast <in.png> <x> <y> <w> <h>        between the darkest and the lightest pixel
 #   app.sh stop                ends the window, its engine and the screen
 #
+# QLCRS_REVIEW_LOOK=Modern starts in the modern look. QLCRS_REVIEW_NAME is any word that keeps a second window apart.
 # QLCRS_REVIEW_RESOURCES names a folder of QLC+ with fixtures; the default is resources/ of this repository.
 set -euo pipefail
 
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-state=${TMPDIR:-/tmp}/qlcrs-review-$(printf %s "$root" | cksum | cut -d' ' -f1)
+state=${TMPDIR:-/tmp}/qlcrs-review-$(printf %s "$root" | cksum | cut -d' ' -f1)${QLCRS_REVIEW_NAME:+-$QLCRS_REVIEW_NAME}
 usage() { sed -n '4,14s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 fail() { echo "$*" >&2; exit 1; }
 needs() { for tool; do command -v "$tool" >/dev/null || fail "$tool is missing"; done; }
@@ -25,7 +26,7 @@ drive() { running; DISPLAY=$(cat "$state/display") xdotool "$@"; sleep 0.4; }
 stop() {
     [ -d "$state" ] || return 0
     # The engine is a program of its own. Its socket has a name that only this script uses.
-    pkill -f -- "--socket $(basename "$state")" || true
+    pkill -f -- "--socket $(basename "$state")( |\$)" || true
     if [ -f "$state/pids" ]; then xargs -r kill < "$state/pids" 2>/dev/null || true; fi
     rm -rf "$state"
 }
@@ -51,6 +52,10 @@ start)
     echo "$DISPLAY" > "$state/display"
     # What a review saves is not for the library of the user.
     export XDG_STATE_HOME=$state
+    if [ -n "${QLCRS_REVIEW_LOOK:-}" ]; then
+        mkdir -p "$state/qlcrs"
+        echo "{\"skin\": \"$QLCRS_REVIEW_LOOK\"}" > "$state/qlcrs/window.json"
+    fi
     "$root/target/debug/qlcrs" --socket "$(basename "$state")" \
         --resources "${QLCRS_REVIEW_RESOURCES:-$root/resources}" "$project" > "$state/qlcrs.log" 2>&1 &
     echo $! >> "$state/pids"

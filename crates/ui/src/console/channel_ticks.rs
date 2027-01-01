@@ -308,14 +308,14 @@ impl Render for ChannelTicks {
         let look = colours(cx);
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            tree_row(row).child(this.read(cx).row(row, entry, &this, cx))
+            tree_row(row, cx).child(this.read(cx).row(row, entry, &this, cx))
         });
         let is_empty = self.tree.read(cx).entry(0).is_none();
         let range = self.selected_range(cx);
         let button = |id: &'static str, name: &'static str| Button::new(id).outline().label(name);
         let titles = h_flex()
             .px_2()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .border_b_1()
             .border_color(look.line)

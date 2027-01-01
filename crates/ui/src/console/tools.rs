@@ -242,7 +242,7 @@ impl Console {
         let line = || divider(cx).into_any_element();
         let add = |kind| Do::Add(kind);
         // In a small window, it needs a second line.
-        toolbar(cx).h_auto().min_h(sizes().row).flex_wrap().gap_0().children([
+        toolbar(cx).h_auto().min_h(sizes(cx).row).flex_wrap().gap_0().children([
             button("new-button", QlcIcon::Button, "New button", add(New::Button)),
             button("new-buttons", QlcIcon::ButtonMatrix, "New button matrix", Do::AddButtons),
             button("new-slider", QlcIcon::Slider, "New slider", add(New::Slider)),

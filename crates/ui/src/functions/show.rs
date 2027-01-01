@@ -105,7 +105,7 @@ impl Render for ShowEditor {
         let session = self.session.read(cx);
         let runs = session.is_active(self.id);
         let can_test = !session.now().live.operating;
-        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let test = test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
             this.tester.update(cx, |tester, cx| match runs {
                 true => tester.stop(cx),

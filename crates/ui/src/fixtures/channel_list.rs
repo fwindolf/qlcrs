@@ -272,7 +272,7 @@ impl Render for ChannelList {
         let colours = colours(cx);
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            tree_row(row).child(this.read(cx).row(row, entry, cx))
+            tree_row(row, cx).child(this.read(cx).row(row, entry, cx))
         });
         let is_empty = self.tree.read(cx).entry(0).is_none();
         // The channels that fit are always in sight then.
@@ -304,7 +304,7 @@ impl Render for ChannelList {
             .child(
                 h_flex()
                     .px_2()
-                    .h(sizes().row_sm)
+                    .h(sizes(cx).row_sm)
                     .flex_shrink_0()
                     .border_b_1()
                     .border_color(colours.line)

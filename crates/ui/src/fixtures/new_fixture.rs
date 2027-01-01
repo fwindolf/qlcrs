@@ -570,7 +570,7 @@ impl FixtureForm {
         let many = found.len();
         // A part of one more row shows that there are more.
         let most = if is_small { SMALL_ONLINE_ROWS } else { ONLINE_ROWS };
-        let height = sizes().row_sm * (many as f32).min(most as f32 + 0.5);
+        let height = sizes(cx).row_sm * (many as f32).min(most as f32 + 0.5);
         // The rows beside the focused one have to be there, or the keyboard would leave the list.
         if let Some((at, before)) = self.online_rows.follow(many, window, cx) {
             let next = match before {
@@ -822,7 +822,7 @@ impl Render for FixtureForm {
                 .truncate()
                 .child(name.clone())
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
-            tree_row(row).child(match entry.is_folder() {
+            tree_row(row, cx).child(match entry.is_folder() {
                 true => {
                     let models = number(entry.item().children.len().to_string());
                     line.child(folder_sign(entry, cx))
@@ -854,7 +854,7 @@ impl Render for FixtureForm {
             })
             .child(
                 h_flex()
-                    .min_h(sizes().row)
+                    .min_h(sizes(cx).row)
                     .justify_between()
                     .text_sm()
                     .text_color(look.ink_muted)

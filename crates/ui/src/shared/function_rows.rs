@@ -16,7 +16,7 @@ use crate::shared::function_tree::{Folder, kind_of, name_of};
 use crate::shared::look::{Hint, Light, Look, hint_of};
 use crate::shared::parts::{number, play_sign};
 use crate::shared::tree::{folder_sign, id_of, item_of};
-use crate::theme::{Colours, colours, sizes};
+use crate::theme::{colours, sizes};
 
 const INDENT: f32 = 1.25;
 
@@ -40,15 +40,15 @@ pub fn function_of(item: &str) -> Option<FunctionId> {
 }
 
 /// As wide without a hint, so that the names stand in one line.
-pub fn hint_sign(hint: &Hint, colours: &Colours) -> Div {
+pub fn hint_sign(hint: &Hint, cx: &App) -> Div {
     let sign = h_flex().w_6().h_4().flex_shrink_0().justify_center();
     match hint {
         Hint::Colours(shown) if !shown.is_empty() => {
             let part = |&[r, g, b]: &Light| div().h_full().flex_1().bg(Rgba { r, g, b, a: 1.0 });
             sign.overflow_hidden()
-                .rounded(sizes().radius_sm)
+                .rounded(sizes(cx).radius_sm)
                 .border_1()
-                .border_color(colours.edge)
+                .border_color(colours(cx).edge)
                 .children(shown.iter().map(part))
         }
         Hint::Position => sign.child(QlcIcon::Position.image().size_4()),
@@ -141,7 +141,7 @@ impl FunctionRows {
             // In line with the icons of the folders beside it.
             .child(div().size_3p5().flex_shrink_0())
             .children(icon.map(QlcIcon::image))
-            .child(hint_sign(hint, colours))
+            .child(hint_sign(hint, cx))
             .child(name)
             .when(self.show.startup == Some(id), |row| row.child(QlcIcon::Startup.image().size_4()))
             .when(active, |row| row.child(runs))

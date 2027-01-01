@@ -70,11 +70,11 @@ impl AddressTool {
             .flex()
             .flex_col()
             .when(!is_up, |slot| slot.justify_end())
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .bg(rgb(0x404040))
             .border_1()
             .border_color(black())
-            .child(div().w_full().h_6().rounded(sizes().radius_sm).bg(white()))
+            .child(div().w_full().h_6().rounded(sizes(cx).radius_sm).bg(white()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let address = flip(this.value(cx), switch);
                 this.address.update(cx, |field, cx| field.set(address, window, cx));
@@ -127,7 +127,7 @@ impl Render for AddressTool {
                 // The mark is around it, because no mark can be seen on every colour.
                 .size_8()
                 .p(px(2.0))
-                .rounded(sizes().radius_sm)
+                .rounded(sizes(cx).radius_sm)
                 .border_2()
                 .border_color(if is_chosen { colours(cx).edit_ink } else { Rgba::default() })
                 .child(

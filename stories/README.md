@@ -45,7 +45,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `remap-fixtures`, `remap-channel` | the window closes without a word, and a file of the same name is replaced | it asks before it closes, and wants another name | the connections are a lot of work, and nobody can undo a replaced file |
 | `remap-automatically` | each old fixture that stays is cloned by itself | one button clones all that are not connected yet | many clicks, and a forgotten fixture loses its values |
 | `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
-| `colours-of-interface` | a style sheet in the folder of QLC+ | a button for light and dark | nobody has to write a file, and every mark stays readable |
+| `colours-of-interface` | a style sheet in the folder of QLC+ | a button for light and dark, and a menu with two looks; the first one is that of QLC+ | nobody has to write a file, and every mark stays readable |
 | `audio-input` | sample rate and channels can be chosen | the input is used as the computer has set it | all channels are mixed anyway, and QLC+ takes the setting of the computer, too, if the chosen one does not work |
 | `scene-position-tool`, `scene-colour-tool` | they set the fixture of the open tab | they set all selected fixtures | several heads are set in one step |
 | `scene-one-tab-per-fixture` | a scene opens with a tab for each fixture | all fixtures are side by side until somebody turns the tabs on | what a scene does can be seen at once |

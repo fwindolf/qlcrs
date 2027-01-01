@@ -533,7 +533,15 @@ fn a_cable_that_is_silent_at_first_is_asked_again() {
 fn a_cable_that_another_program_has_is_used_afterwards() {
     let mut device = Device::new("0403|6001|DMX USB PRO|EN1");
     let path = device.line.split('|').next().unwrap();
-    let other_program = serialport::new(path, 250_000).open().unwrap();
+    // The system gives the names of closed ports to new ones, and another test may not be done with its own.
+    let until = Instant::now() + Duration::from_secs(10);
+    let other_program = loop {
+        match serialport::new(path, 250_000).open() {
+            Ok(port) => break port,
+            Err(error) => assert!(Instant::now() < until, "{error}"),
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
     let setup = Setup::new("busy", &[&device]);
     setup.open(0, Role::Output, "DMX USB PRO - DMX Output 1 - (S/N: 2087654)", &[]);
     setup.wait_for(

@@ -82,7 +82,7 @@ impl Console {
     ) -> Option<AnyElement> {
         let show = &self.session.read(cx).now().show;
         let square = |colour: u32| {
-            let square = div().size(unit(SIGN)).rounded(sizes().radius_sm).bg(rgb(colour));
+            let square = div().size(unit(SIGN)).rounded(sizes(cx).radius_sm).bg(rgb(colour));
             square.border_1().border_color(colours(cx).edge).into_any_element()
         };
         let (choice, sign) = match level.colour {
@@ -237,7 +237,7 @@ fn shades(
             .on_prepaint(move |bounds, _, _| place.set(bounds))
             .w(rems(16.0))
             .h(rems(2.5))
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .bg(linear_gradient(90.0, first, last))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| pick(event.position.x, cx))
             .on_mouse_move(move |event, _, cx| {

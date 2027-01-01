@@ -192,7 +192,7 @@ impl CollectionEditor {
 
 impl Render for CollectionEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let list = match self.members.is_empty() {
             true => empty("No functions", None, cx)
                 .size_full()
@@ -299,7 +299,7 @@ impl TableDelegate for Members {
             .w_full()
             .gap_2()
             .children(member.icon.map(QlcIcon::image))
-            .child(hint_sign(&member.hint, colours(cx)))
+            .child(hint_sign(&member.hint, cx))
             .child(div().min_w_0().truncate().child(member.name.clone()))
             .into_any_element()
     }

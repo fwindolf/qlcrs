@@ -155,9 +155,9 @@ impl Stage {
         Some(Bounds::from_corners(from.min(to) - corner, from.max(to) - corner))
     }
 
-    pub(super) fn frame(&self) -> Option<Div> {
+    pub(super) fn frame(&self, cx: &App) -> Option<Div> {
         let area = self.frame_area()?;
-        let edge = on_dark().edit_ink;
+        let edge = on_dark(cx).edit_ink;
         Some(
             div()
                 .absolute()

@@ -634,7 +634,7 @@ impl MatrixEditor {
                         match index == 0 && is_mask {
                             // A mask is always white.
                             true => div()
-                                .h(sizes().control)
+                                .h(sizes(cx).control)
                                 .rounded(cx.theme().radius)
                                 .bg(white())
                                 .into_any_element(),

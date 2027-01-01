@@ -198,7 +198,7 @@ impl TableDelegate for Rows {
                 .w_full()
                 .gap_2()
                 .children(line.icon.map(QlcIcon::image))
-                .child(hint_sign(&line.hint, colours(cx)))
+                .child(hint_sign(&line.hint, cx))
                 .child(div().min_w_0().truncate().child(line.name.clone()))
                 .when(!name.is_empty(), |cell| {
                     cell.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))

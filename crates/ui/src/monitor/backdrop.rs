@@ -118,7 +118,7 @@ impl Choice {
                 .id(("backdrop-row", id.0 as usize))
                 .test_support()
                 .px_2()
-                .h(sizes().row)
+                .h(sizes(cx).row)
                 .gap_2()
                 .when(self.selected == Some(id), |row| row.bg(look.edit_soft))
                 .child(div().w(rems(12.0)).flex_shrink_0().truncate().child(name.to_owned()))
@@ -139,7 +139,7 @@ impl Choice {
                     .h(LIST)
                     .border_1()
                     .border_color(look.line)
-                    .rounded(sizes().radius_sm)
+                    .rounded(sizes(cx).radius_sm)
                     .child(
                         h_flex()
                             .px_2()

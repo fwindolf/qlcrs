@@ -241,7 +241,7 @@ impl Render for PositionChoice {
             .track_focus(&self.focus.clone().tab_stop(true))
             .relative()
             .size(rems(size))
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .border_1()
             .border_color(look.edge)
             .bg(look.raised)

@@ -139,7 +139,7 @@ where
         .aria_label(name)
         .aria_selected(on)
         .w_full()
-        .h(sizes().row_sm)
+        .h(sizes(cx).row_sm)
         .flex_shrink_0()
         .px_2()
         .gap_2()

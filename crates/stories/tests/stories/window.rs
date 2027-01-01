@@ -2349,7 +2349,7 @@ fn channel_group_same_type() {
                 // The next window still has it.
                 screen.click("for-type", cx);
             }
-            screen.click("expand-all", cx);
+            screen.click("fixture 0", cx);
             match key {
                 None => click(screen, "tick-channel-0-1", cx),
                 Some(key) => {

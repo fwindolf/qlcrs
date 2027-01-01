@@ -529,14 +529,14 @@ impl RemapForm {
         let look = colours(cx);
         let (list, show) = self.list(side);
         let rows = tree(&list.tree, move |row, entry, _, _, cx| {
-            tree_row(row).child(this.read(cx).row(side, entry, cx))
+            tree_row(row, cx).child(this.read(cx).row(side, entry, cx))
         });
         let title = match side {
             Side::Source => "Source fixtures",
             Side::Target => "Remapped fixtures",
         };
         let head = h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .gap_2()
@@ -573,7 +573,7 @@ impl RemapForm {
         let lines = lines((&self.show, &self.remap), (&places.0, &places.1), selected);
         let scroll = |list: &List| list.tree.read(cx).scroll_handle().clone();
         let scrolls = (scroll(&self.source), scroll(&self.target));
-        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let (ink, strong) = (look.ink_muted, look.edit_ink);
         let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             let top = |scroll: &UniformListScrollHandle| {
@@ -604,7 +604,7 @@ impl RemapForm {
             .w(rems(BETWEEN))
             .flex_shrink_0()
             .h_full()
-            .child(div().h(sizes().row_sm).flex_shrink_0())
+            .child(div().h(sizes(cx).row_sm).flex_shrink_0())
             .child(
                 div()
                     .id("connections")

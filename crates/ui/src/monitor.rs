@@ -16,8 +16,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, VirtualListScrollHandle,
-    h_flex, v_flex, v_virtual_list,
+    Icon, IconName, Sizable as _, StyledExt as _, VirtualListScrollHandle, h_flex, v_flex,
+    v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -349,7 +349,7 @@ impl Monitor {
         let options = self.options(cx);
         toolbar(cx)
             .h_auto()
-            .min_h(sizes().row)
+            .min_h(sizes(cx).row)
             .flex_wrap()
             .gap_x_3()
             .child(view_switch(
@@ -489,7 +489,7 @@ impl Monitor {
             .w(px(width))
             .h(px(height))
             .p(px(gap))
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .bg(colours.raised)
             .child(
                 h_flex()
@@ -518,7 +518,7 @@ impl Render for Monitor {
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(Request::Redo, cx)))
             .relative()
             .size_full()
-            .bg(cx.theme().background)
+            .bg(colours.ground)
             .text_color(colours.ink)
             .children((!shows_stage).then(|| self.tools(cx)))
             .child(

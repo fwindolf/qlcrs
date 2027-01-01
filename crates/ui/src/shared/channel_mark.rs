@@ -14,7 +14,7 @@ pub fn channel_mark(channel: &ChannelDef, cx: &App) -> AnyElement {
                 return div()
                     .size_5()
                     .flex_shrink_0()
-                    .rounded(sizes().radius_sm)
+                    .rounded(sizes(cx).radius_sm)
                     .border_1()
                     .border_color(colours(cx).edge)
                     .bg(rgb(rgb_of(colour)))

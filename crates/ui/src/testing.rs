@@ -22,6 +22,8 @@ use crate::app::App;
 use crate::arguments::{self, Options};
 use crate::launch::Launch;
 use crate::session::Session;
+use crate::settings::Skin;
+use crate::theme::change_skin;
 
 pub struct Screen {
     pub window: AnyWindowHandle,
@@ -198,6 +200,10 @@ pub fn open_as(
     let socket = socket_of(test);
     start_engine(&socket, find);
     cx.update(crate::init);
+    // Names and steps are the same in both looks, so all tests can run with either.
+    if std::env::var_os("QLCRS_LOOK").is_some_and(|look| look == "modern") {
+        cx.update(|cx| change_skin(Skin::Modern, cx));
+    }
     // Dialogs slide in real time, so on a slow computer a click would miss what it is for. One that fades out
     // would still be there, depending on how long the test waited before.
     cx.update(|cx| cx.set_reduce_motion(true));

@@ -452,7 +452,7 @@ impl CurveEditor {
                 .role(Role::ListBoxOption)
                 .aria_label(name.clone())
                 .aria_selected(is_selected)
-                .h(sizes().row_sm)
+                .h(sizes(cx).row_sm)
                 .flex_shrink_0()
                 .px_2()
                 .cursor_pointer()

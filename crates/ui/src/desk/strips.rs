@@ -119,7 +119,7 @@ impl Desk {
             .gap_1()
             .border_1()
             .border_color(colours(cx).line)
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .child(
                 div()
                     .id(("desk-strip", id.0 as usize))
@@ -209,7 +209,7 @@ impl Desk {
             .py_1()
             .gap_1()
             .items_center()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .child(
                 v_flex()
                     .w_full()

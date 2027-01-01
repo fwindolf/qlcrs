@@ -795,7 +795,7 @@ impl StepsEditor {
 
 impl Render for StepsEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let list = match self.steps.list.is_empty() {
             true => empty("No steps", None, cx)
                 .size_full()

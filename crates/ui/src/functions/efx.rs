@@ -844,7 +844,7 @@ impl EfxEditor {
         let any = !selected.is_empty();
         let up = any && !selected.contains(&0);
         let down = any && !selected.contains(&entries.saturating_sub(1));
-        let row = sizes().row.to_pixels(window.rem_size());
+        let row = sizes(cx).row.to_pixels(window.rem_size());
         let list = match entries {
             0 => empty("No fixtures", None, cx)
                 .size_full()
@@ -1022,7 +1022,7 @@ impl EfxEditor {
 
     /// Where the heads point, or how to do that.
     fn aiming(&self, cx: &mut Context<Self>) -> Div {
-        let line = h_flex().h(sizes().control).gap_3().text_sm();
+        let line = h_flex().h(sizes(cx).control).gap_3().text_sm();
         let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         match self.preview.read(cx).aim {
             Some((x, y)) => {

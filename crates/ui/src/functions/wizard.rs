@@ -276,7 +276,7 @@ impl Wizard {
                 .child(div().min_w_0().truncate().child(item.label.clone()));
             let line = h_flex().id(SharedString::from(format!("row {}", item.id))).test_support();
             let kinds = div().flex_1().min_w_0().truncate().children(kinds);
-            tree_row(row).child(line.w_full().gap_3().child(name).child(kinds))
+            tree_row(row, cx).child(line.w_full().gap_3().child(name).child(kinds))
         });
         let list = match self.types.is_empty() {
             true => empty("Add the fixtures that need functions", None, cx).into_any_element(),
@@ -333,7 +333,7 @@ impl Wizard {
             }));
         let can_halve = of.fixtures.len() > 1 && kind != Kind::Animations;
         h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .px_2()
             .child(div().flex_1().child(tick))
             .child(div().w_20().children(can_halve.then_some(halves)))
@@ -360,7 +360,7 @@ impl Wizard {
                 .label(name)
                 .checked(self.choice.has_colour(def, at))
                 .on_change(cx.listener(move |this, _: &bool, _, cx| switch(this, cx)));
-            h_flex().w(relative(0.5)).h(sizes().row_sm).gap_2().child(swatch).child(tick)
+            h_flex().w(relative(0.5)).h(sizes(cx).row_sm).gap_2().child(swatch).child(tick)
         });
         h_flex().flex_wrap().pl_8().pb_1().children(ticks.collect::<Vec<_>>())
     }
@@ -470,7 +470,7 @@ fn panel(cx: &App) -> Div {
 
 fn title(cx: &App) -> Div {
     h_flex()
-        .h(sizes().row_sm)
+        .h(sizes(cx).row_sm)
         .flex_shrink_0()
         .px_2()
         .border_b_1()

@@ -62,7 +62,8 @@ pub fn fader(
     let part = f32::from(value) / 255.0;
     let place = if inverted { 1.0 - part } else { part };
     let travel = travel.clone();
-    let bar = || div().absolute().left(relative(0.5)).ml(px(-2.0)).w(px(4.0));
+    let track = sizes(cx).fader_track;
+    let bar = || div().absolute().left(relative(0.5)).ml(track * -0.5).w(track);
     let filled = bar().h(relative(part)).rounded_full().bg(colours.ink_muted);
     div()
         .id(id)
@@ -98,10 +99,14 @@ pub fn fader(
                         .left_2()
                         .right_2()
                         .h(CAP)
-                        .rounded(sizes().radius_sm)
+                        .rounded(sizes(cx).radius_sm)
                         .border_1()
                         .border_color(colours.edge)
-                        .bg(colours.raised),
+                        .bg(colours.cap)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().w_3p5().h(px(2.0)).bg(colours.cap_line)),
                 ),
         )
         .focus_visible(|style| style.shadow(focus_ring(cx)))
@@ -123,11 +128,11 @@ pub fn value_button(
         .tab_index(0)
         .w_full()
         .flex_shrink_0()
-        .h(sizes().control_sm)
+        .h(sizes(cx).control_sm)
         .flex()
         .items_center()
         .justify_center()
-        .rounded(sizes().radius_sm)
+        .rounded(sizes(cx).radius_sm)
         .border_1()
         .border_color(if on { colours.edge } else { colours.line })
         .text_sm()

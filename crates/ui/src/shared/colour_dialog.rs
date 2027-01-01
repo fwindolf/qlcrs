@@ -102,7 +102,7 @@ impl ColourChoice {
             .tab_index(0)
             .focus_visible(|style| style.shadow(focus_ring(cx)))
             .size_6()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .bg(colour)
             .border_1()
             .border_color(colours(cx).edge)
@@ -150,7 +150,7 @@ impl Render for ColourChoice {
                     .child(
                         div()
                             .size_8()
-                            .rounded(sizes().radius_sm)
+                            .rounded(sizes(cx).radius_sm)
                             .border_1()
                             .border_color(colours(cx).edge)
                             .children(shown.map(|colour| div().size_full().bg(colour))),

@@ -8,9 +8,19 @@ use gpui_kit::*;
 use qlcrs_api::write_whole;
 use serde::{Deserialize, Serialize};
 
+/// One of the looks of the window. Names, places and steps are the same in both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Skin {
+    /// Like QLC+ 4, with its icons.
+    #[default]
+    Classic,
+    Modern,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub skin: Skin,
     /// Nothing until the user chooses. The window looks like the system so far.
     pub is_dark: Option<bool>,
     /// The types of functions without a tick where functions are chosen.

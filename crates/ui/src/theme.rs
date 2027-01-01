@@ -9,9 +9,10 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::settings::{change, settings};
+use crate::settings::{Skin, change, settings};
 
-const TOKENS: &str = include_str!("../../../design/tokens.json");
+const CLASSIC_TOKENS: &str = include_str!("../../../design/tokens.json");
+const MODERN_TOKENS: &str = include_str!("../../../design/modern/tokens.json");
 
 macro_rules! font {
     ($name:literal) => {
@@ -39,6 +40,7 @@ macro_rules! tokens {
 }
 
 tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
+    ground = "ground",
     surface = "surface",
     raised = "raised",
     well = "well",
@@ -63,6 +65,9 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     console_elsewhere = "console-elsewhere",
     console_override = "console-override",
     console_outline = "console-outline",
+    page = "page",
+    cap = "cap",
+    cap_line = "cap-line",
 });
 
 // The sizes grow with the text when the interface is enlarged.
@@ -74,7 +79,15 @@ tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
     row = "row",
     row_lg = "row-lg",
     bar = "bar",
+    page_gap = "page-gap",
+    page_pad = "page-pad",
+    row_inset = "row-inset",
+    fader_track = "fader-track",
     radius_sm = "radius-sm",
+    radius_page = "radius-page",
+    radius_row = "radius-row",
+    radius_pad = "radius-pad",
+    radius_frame = "radius-frame",
 });
 
 struct Tokens {
@@ -83,24 +96,64 @@ struct Tokens {
     lengths: Map<String, Value>,
 }
 
-static ALL: LazyLock<Tokens> = LazyLock::new(|| {
-    let tokens: Value = serde_json::from_str(TOKENS).expect("valid tokens");
-    let of = |family: &str, value: &str| -> Map<String, Value> {
-        let family = tokens[family]["tokens"].as_array().expect("a family of tokens");
-        let entry = |token: &Value| {
-            let name = token["name"].as_str().expect("a name");
-            (name.to_owned(), token.pointer(value).expect("a value").clone())
+impl Tokens {
+    fn read(content: &str) -> Self {
+        let tokens: Value = serde_json::from_str(content).expect("valid tokens");
+        let of = |family: &str, value: &str| -> Map<String, Value> {
+            let family = tokens[family]["tokens"].as_array().expect("a family of tokens");
+            let entry = |token: &Value| {
+                let name = token["name"].as_str().expect("a name");
+                (name.to_owned(), token.pointer(value).expect("a value").clone())
+            };
+            family.iter().map(entry).collect()
         };
-        family.iter().map(entry).collect()
-    };
-    let mut lengths = of("size", "/value");
-    lengths.extend(of("radius", "/value"));
-    Tokens { dark: of("color", "/value/dark"), light: of("color", "/value/light"), lengths }
-});
+        let mut lengths = of("size", "/value");
+        lengths.extend(of("radius", "/value"));
+        Self { dark: of("color", "/value/dark"), light: of("color", "/value/light"), lengths }
+    }
 
-static DARK: LazyLock<Colours> = LazyLock::new(|| Colours::read(&ALL.dark));
-static LIGHT: LazyLock<Colours> = LazyLock::new(|| Colours::read(&ALL.light));
-static SIZES: LazyLock<Sizes> = LazyLock::new(|| Sizes::read(&ALL.lengths));
+    fn with(mut self, other: Self) -> Self {
+        self.dark.extend(other.dark);
+        self.light.extend(other.light);
+        self.lengths.extend(other.lengths);
+        self
+    }
+}
+
+/// All that a look changes, apart from its icons.
+struct Values {
+    tokens: Tokens,
+    dark: Colours,
+    light: Colours,
+    sizes: Sizes,
+}
+
+impl Values {
+    fn read(tokens: Tokens) -> Self {
+        Self {
+            dark: Colours::read(&tokens.dark),
+            light: Colours::read(&tokens.light),
+            sizes: Sizes::read(&tokens.lengths),
+            tokens,
+        }
+    }
+}
+
+static CLASSIC: LazyLock<Values> = LazyLock::new(|| Values::read(Tokens::read(CLASSIC_TOKENS)));
+/// Its file only has what differs.
+static MODERN: LazyLock<Values> =
+    LazyLock::new(|| Values::read(Tokens::read(CLASSIC_TOKENS).with(Tokens::read(MODERN_TOKENS))));
+
+fn values(skin: Skin) -> &'static Values {
+    match skin {
+        Skin::Classic => &CLASSIC,
+        Skin::Modern => &MODERN,
+    }
+}
+
+pub fn skin(cx: &App) -> Skin {
+    settings(cx).skin
+}
 
 fn text<'a>(values: &'a Map<String, Value>, token: &str) -> &'a str {
     values.get(token).and_then(Value::as_str).unwrap_or_else(|| panic!("no token {token}"))
@@ -112,16 +165,22 @@ fn pixels(value: &str) -> f32 {
 
 /// The colours of the design system that GPUI Kit has no name for.
 pub fn colours(cx: &App) -> &'static Colours {
-    if Theme::global(cx).is_dark() { &DARK } else { &LIGHT }
+    let values = values(skin(cx));
+    if Theme::global(cx).is_dark() { &values.dark } else { &values.light }
 }
 
 /// For what is dark in both themes.
-pub fn on_dark() -> &'static Colours {
-    &DARK
+pub fn on_dark(cx: &App) -> &'static Colours {
+    &values(skin(cx)).dark
 }
 
-pub fn sizes() -> &'static Sizes {
-    &SIZES
+pub fn sizes(cx: &App) -> &'static Sizes {
+    &values(skin(cx)).sizes
+}
+
+/// The colour of a token that only the icons of the modern look have, in the light theme and in the dark one.
+pub fn modern_colours(token: &str) -> [&'static str; 2] {
+    [text(&MODERN.tokens.light, token), text(&MODERN.tokens.dark, token)]
 }
 
 fn luminance(Rgba { r, g, b, .. }: Rgba) -> f32 {
@@ -141,9 +200,14 @@ pub fn readable_on(background: Rgba) -> Rgba {
 }
 
 /// What the names of GPUI Kit mean in the design system.
-fn config(name: &str, mode: &str, colours: &Map<String, Value>) -> ThemeConfig {
+fn config(skin: Skin, mode: ThemeMode) -> ThemeConfig {
+    let tokens = &values(skin).tokens;
+    let (name, colours) = match mode {
+        ThemeMode::Dark => ("dark", &tokens.dark),
+        ThemeMode::Light => ("light", &tokens.light),
+    };
     let pairs = [
-        ("background", "ground"),
+        ("background", "field"),
         ("foreground", "ink"),
         ("border", "line"),
         ("muted.background", "hover"),
@@ -182,13 +246,13 @@ fn config(name: &str, mode: &str, colours: &Map<String, Value>) -> ThemeConfig {
         ("drop_target.background", "edit-soft"),
         ("popover.background", "raised"),
         ("popover.foreground", "ink"),
-        ("sidebar.background", "surface"),
-        ("sidebar.border", "line"),
+        ("sidebar.background", "bar"),
+        ("sidebar.border", "bar-line"),
         ("sidebar.foreground", "ink-muted"),
         ("sidebar.accent.background", "edit-soft"),
         ("sidebar.accent.foreground", "edit-ink"),
-        ("title_bar.background", "surface"),
-        ("title_bar.border", "line"),
+        ("title_bar.background", "bar"),
+        ("title_bar.border", "bar-line"),
         ("status_bar.background", "surface"),
         ("status_bar.border", "line"),
         ("list.background", "surface"),
@@ -211,17 +275,17 @@ fn config(name: &str, mode: &str, colours: &Map<String, Value>) -> ThemeConfig {
         ("scrollbar.thumb.background", "edge"),
         ("scrollbar.thumb.hover.background", "ink-muted"),
     ];
-    let radius = |token| pixels(text(&ALL.lengths, token)) as usize;
+    let radius = |token| pixels(text(&tokens.lengths, token)) as usize;
     let colours: Map<_, _> =
         pairs.iter().map(|(kit, token)| ((*kit).into(), text(colours, token).into())).collect();
     let config = json!({
-        "name": name,
-        "mode": mode,
+        "name": format!("QLCrs {name}"),
+        "mode": name,
         "font.size": TEXT,
         "font.family": FONT,
         "radius": radius("radius-md"),
         "radius.lg": radius("radius-lg"),
-        "shadow": false,
+        "shadow": skin == Skin::Modern,
         "colors": colours,
     });
     serde_json::from_value(config).expect("a valid theme")
@@ -236,17 +300,17 @@ pub fn init(cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("The font could not be loaded: {error}");
     }
-    let light = Rc::new(config("QLCrs Light", "light", &ALL.light));
-    let dark = Rc::new(config("QLCrs Dark", "dark", &ALL.dark));
+    apply(cx);
+}
+
+/// In the look that the user chose. Light or dark as chosen, too, otherwise like the system.
+pub fn apply(cx: &mut App) {
+    let skin = skin(cx);
+    let [light, dark] = [ThemeMode::Light, ThemeMode::Dark].map(|mode| Rc::new(config(skin, mode)));
     Theme::update(cx, |theme| {
         theme.light_theme = light;
         theme.dark_theme = dark;
     });
-    apply(cx);
-}
-
-/// Light or dark as the user chose, otherwise like the system.
-pub fn apply(cx: &mut App) {
     let mode = match settings(cx).is_dark {
         Some(true) => ThemeMode::Dark,
         Some(false) => ThemeMode::Light,
@@ -268,6 +332,11 @@ pub fn toggle(cx: &mut App) {
     apply(cx);
 }
 
+pub fn change_skin(skin: Skin, cx: &mut App) {
+    change(cx, |settings| settings.skin = skin);
+    apply(cx);
+}
+
 /// Digits of one width, so a number that changes does not jitter.
 pub fn tabular() -> FontFeatures {
     FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
@@ -275,13 +344,12 @@ pub fn tabular() -> FontFeatures {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::LazyLock;
-
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::{Rgba, TestAppContext};
     use serde_json::{Map, Value};
 
-    use super::{ALL, DARK, LIGHT, SIZES, config, text};
+    use super::{Skin, text, values};
+    use crate::icons::INKS;
 
     fn luminance(colours: &Map<String, Value>, token: &str) -> f32 {
         let Rgba { r, g, b, .. } = Rgba::try_from(text(colours, token)).unwrap();
@@ -292,7 +360,7 @@ mod tests {
 
     #[test]
     fn everything_can_be_read_in_both_themes() {
-        const PLAIN: [&str; 3] = ["ground", "surface", "raised"];
+        const PLAIN: [&str; 6] = ["ground", "surface", "raised", "page", "field", "bar"];
         let pairs: &[(&str, &[&str], f32)] = &[
             ("ink", &PLAIN, 7.0),
             ("ink", &["hover", "well", "live-soft", "edit-soft", "danger-soft"], 7.0),
@@ -315,31 +383,32 @@ mod tests {
             ("console-elsewhere", &["console-outline"], 3.0),
             ("console-override", &["console-outline", "ground"], 3.0),
         ];
-        for (theme, colours) in [("dark", &ALL.dark), ("light", &ALL.light)] {
-            for (front, backs, least) in pairs {
+        let themes = [Skin::Classic, Skin::Modern].map(|skin| {
+            let tokens = &values(skin).tokens;
+            [(skin, "dark", &tokens.dark), (skin, "light", &tokens.light)]
+        });
+        let icons = INKS.map(|ink| (ink, &["bar", "page", "raised", "edit-soft"][..], 3.0));
+        for (skin, theme, colours) in themes.into_iter().flatten() {
+            let icons = icons.iter().filter(|_| skin == Skin::Modern);
+            for (front, backs, least) in pairs.iter().chain(icons) {
                 for back in *backs {
                     let (a, b) = (luminance(colours, front), luminance(colours, back));
                     let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                    assert!(contrast >= *least, "{theme}: {front} on {back} is {contrast:.2}");
+                    assert!(
+                        contrast >= *least,
+                        "{skin:?}, {theme}: {front} on {back} is {contrast:.2}"
+                    );
                 }
             }
         }
     }
 
-    #[test]
-    fn all_tokens_exist() {
-        config("Dark", "dark", &ALL.dark);
-        config("Light", "light", &ALL.light);
-        LazyLock::force(&DARK);
-        LazyLock::force(&LIGHT);
-        LazyLock::force(&SIZES);
-    }
-
     #[gpui_kit::test]
-    fn the_colours_follow_the_theme(cx: &mut TestAppContext) {
+    fn the_colours_follow_the_look_and_the_theme(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init(cx);
-            for _ in 0..2 {
+            for skin in [Skin::Classic, Skin::Classic, Skin::Modern, Skin::Modern] {
+                super::change_skin(skin, cx);
                 super::toggle(cx);
                 // Hues lose a little on their way through the kit.
                 let (ours, kits) = (super::colours(cx).ink, Rgba::from(cx.theme().foreground));

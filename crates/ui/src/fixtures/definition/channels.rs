@@ -273,7 +273,7 @@ impl Render for ChannelPage {
             .size_full()
             .items_start()
             .gap_2()
-            .min_h(sizes().row)
+            .min_h(sizes(cx).row)
             .child(self.list(cx))
             .child(self.tools(cx))
             .children(beside)

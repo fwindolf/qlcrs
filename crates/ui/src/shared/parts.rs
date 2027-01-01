@@ -87,7 +87,7 @@ pub fn test_switch(enabled: bool, runs: bool, cx: &App) -> Button {
 
 pub fn toolbar(cx: &App) -> Div {
     h_flex()
-        .h(sizes().row)
+        .h(sizes(cx).row)
         .flex_shrink_0()
         .px_2()
         .gap_1()

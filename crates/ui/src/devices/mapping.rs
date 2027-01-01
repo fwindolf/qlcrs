@@ -457,7 +457,7 @@ impl Render for Mapping {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = colours(cx);
         let titles = h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .gap_2()
@@ -469,7 +469,7 @@ impl Render for Mapping {
             .children(ROLES.map(|role| div().w(rems(TICK)).flex_shrink_0().child(role_name(role))));
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            tree_row(row).child(this.update(cx, |this, cx| this.row(entry, cx)))
+            tree_row(row, cx).child(this.update(cx, |this, cx| this.row(entry, cx)))
         });
         let mut all = self.kinds.iter().flat_map(|(_, devices)| devices);
         let chosen = all.find(|line| Some(device_row(line)) == self.chosen);

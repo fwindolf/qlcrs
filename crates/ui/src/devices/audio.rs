@@ -142,7 +142,7 @@ impl Audio {
                 .child("Not plugged in")
         });
         h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .gap_2()
@@ -175,7 +175,7 @@ impl Render for Audio {
         let rows: Vec<_> =
             sound_lines(devices).into_iter().map(|line| self.row(line, cx)).collect();
         let titles = h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .gap_2()

@@ -154,14 +154,14 @@ pub fn fixture_view(
             let channels = fixture.and_then(|fixture| channels_of.channels(fixture));
             let line = |at: usize| {
                 let Some(&channel) = channels.as_ref().and_then(|all| all.get(at)) else {
-                    return div().h(sizes().row_sm);
+                    return div().h(sizes(cx).row_sm);
                 };
                 let name = h_flex()
                     .gap_2()
                     .child(channel_mark(channel, cx))
                     .child(div().min_w_0().truncate().child(channel.name.clone()));
                 columns(
-                    h_flex().w_full().h(sizes().row_sm),
+                    h_flex().w_full().h(sizes(cx).row_sm),
                     [
                         number((at + 1).to_string()).into_any_element(),
                         number(format!("{:03}", first + at + 1)).into_any_element(),
@@ -201,14 +201,14 @@ pub fn fixture_view(
         .child(
             columns(h_flex(), titles)
                 .mt_3()
-                .h(sizes().row_sm)
+                .h(sizes(cx).row_sm)
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(colours.line)
                 .text_sm()
                 .text_color(colours.ink_muted),
         )
-        .child(list.flex_1().min_h(sizes().row_sm * many.min(FEW) as f32))
+        .child(list.flex_1().min_h(sizes(cx).row_sm * many.min(FEW) as f32))
 }
 
 #[cfg(test)]

@@ -644,7 +644,7 @@ impl Fixtures {
             let room = rems(ROOM_FOR_LAMPS).to_pixels(window.rem_size());
             let has_lamps = window.viewport_size().width >= room;
             let line = this.read(cx).row(entry, has_lamps, cx);
-            tree_row(row).child(line)
+            tree_row(row, cx).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let Some(row) = Row::of(&entry.item().id) else { return menu };
@@ -673,7 +673,7 @@ impl Fixtures {
             .chain(hidden)
             .map(|fact| div().flex_shrink_0().text_sm().text_color(colours.ink_muted).child(fact));
         let titles = h_flex()
-            .h(sizes().row_sm)
+            .h(sizes(cx).row_sm)
             .flex_shrink_0()
             .px_2()
             .border_b_1()

@@ -365,7 +365,7 @@ impl Render for Profiles {
         let chosen = self.chosen();
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            let Some(name) = this.read(cx).rows.get(row).cloned() else { return tree_row(row) };
+            let Some(name) = this.read(cx).rows.get(row).cloned() else { return tree_row(row, cx) };
             let label = entry.item().label.clone();
             let chooses = this.clone();
             let kind = name.as_ref().map_or("", |name| this.read(cx).kind(name));
@@ -382,7 +382,7 @@ impl Render for Profiles {
                     });
                 });
             let edits = this.clone();
-            tree_row(row).child(
+            tree_row(row, cx).child(
                 h_flex()
                     .id(SharedString::from(format!("profile-row {label}")))
                     .test_support()

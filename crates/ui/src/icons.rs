@@ -1,9 +1,13 @@
-//! The icons of QLC+, for everything that has one there. The others are from Lucide.
+//! The icons of everything that has one in QLC+. The classic look has the pictures of QLC+, the modern one its own.
+//! All others are from Lucide, through the kit.
 
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::Theme;
 use gpui_kit::*;
+
+use crate::settings::Skin;
+use crate::theme::{modern_colours, skin};
 
 macro_rules! icons {
     ($($name:ident = $file:literal,)*) => {
@@ -16,6 +20,9 @@ macro_rules! icons {
             let png = |bytes: &[u8]| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()));
             vec![$(png(include_bytes!(concat!("../../../design/icons/", $file, ".png"))),)*]
         });
+
+        const DRAWN: &[&str] =
+            &[$(include_str!(concat!("../../../design/modern/icons/", $file, ".svg")),)*];
     };
 }
 
@@ -139,6 +146,31 @@ static ON_DARK: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| {
     all
 });
 
+/// The tokens of the colours in the icons of the modern look.
+pub const INKS: [&str; 8] = [
+    "icon-plain",
+    "icon-go",
+    "icon-no",
+    "icon-blue",
+    "icon-sand",
+    "icon-violet",
+    "icon-teal",
+    "icon-pink",
+];
+
+/// The files have the colours of the light theme.
+static MODERN: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| drawn(|file| file.to_owned()));
+static MODERN_ON_DARK: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| {
+    let inks = INKS.map(modern_colours);
+    drawn(|file| inks.iter().fold(file.to_owned(), |file, [light, dark]| file.replace(light, dark)))
+});
+
+fn drawn(coloured: impl Fn(&str) -> String) -> Vec<Arc<Image>> {
+    let svg =
+        |file: &&str| Arc::new(Image::from_bytes(ImageFormat::Svg, coloured(file).into_bytes()));
+    DRAWN.iter().map(svg).collect()
+}
+
 impl QlcIcon {
     /// As large as the text of a button. Style it for another size.
     pub fn image(self) -> Sign {
@@ -146,7 +178,7 @@ impl QlcIcon {
     }
 }
 
-/// An icon in the picture that fits the theme.
+/// An icon in the picture that fits the look and the theme.
 #[derive(IntoElement)]
 pub struct Sign {
     icon: QlcIcon,
@@ -161,9 +193,36 @@ impl Styled for Sign {
 
 impl RenderOnce for Sign {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let images = if Theme::global(cx).is_dark() { &ON_DARK } else { &IMAGES };
+        let images = match (skin(cx), Theme::global(cx).is_dark()) {
+            (Skin::Classic, false) => &IMAGES,
+            (Skin::Classic, true) => &ON_DARK,
+            (Skin::Modern, false) => &MODERN,
+            (Skin::Modern, true) => &MODERN_ON_DARK,
+        };
         let mut image = img(images[self.icon as usize].clone()).size_5().flex_shrink_0();
         image.style().refine(&self.style);
         image
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{DRAWN, INKS, modern_colours};
+
+    /// In the icons with several colours, which are the same in both themes.
+    const KEPT: [&str; 8] =
+        ["#2bb8c4", "#3b82f6", "#3fb950", "#8a919d", "#b06cf0", "#e5484d", "#f5b52e", "#ffffff"];
+
+    #[test]
+    fn the_icons_only_have_colours_that_the_dark_theme_knows() {
+        let inks = INKS.map(|ink| modern_colours(ink)[0]);
+        let used: BTreeSet<&str> = (DRAWN.iter())
+            .flat_map(|file| file.match_indices('#').map(|(start, _)| &file[start..start + 7]))
+            .collect();
+        let known: BTreeSet<&str> = inks.into_iter().chain(KEPT).collect();
+        assert!(used.is_subset(&known), "{:?}", used.difference(&known));
+        assert!(inks.iter().all(|ink| used.contains(ink)), "a colour without an icon");
     }
 }

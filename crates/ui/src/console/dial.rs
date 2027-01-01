@@ -124,7 +124,7 @@ pub(super) fn dial_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(sizes().radius_sm)
+        .rounded(sizes(cx).radius_sm)
         .border_1()
         .border_color(colours.edge)
         .bg(colours.raised)
@@ -386,7 +386,7 @@ impl Console {
         let step = |name, label, up| {
             let key = ElementId::from((name, id.0 as usize));
             let button = dial_button(key, label, works && !is_endless, cx);
-            counts(button.w(sizes().control_sm).flex_shrink_0()).test_support().when(
+            counts(button.w(sizes(cx).control_sm).flex_shrink_0()).test_support().when(
                 works,
                 |button| {
                     button.on_mouse_down(
@@ -408,9 +408,9 @@ impl Console {
         let wide = |button: Stateful<Div>| button.flex_1().min_w_0();
         // All rows share the height that is left, and the dial takes most of it.
         let row = |lines: f32| {
-            let low = sizes().control_sm;
+            let low = sizes(cx).control_sm;
             let row = h_flex().w_full().items_stretch().gap_1().flex_shrink_0().flex_grow(1.0);
-            row.min_h(low * lines).max_h(sizes().control_lg * lines)
+            row.min_h(low * lines).max_h(sizes(cx).control_lg * lines)
         };
         let (minus, plus) = (
             has(DialPart::PlusMinus).then(|| step("dial-minus", "−".into(), false)),
@@ -419,7 +419,7 @@ impl Console {
         let parts = match round {
             Some(round) => {
                 let middle = h_flex().w_full().items_stretch().gap_1().flex_1().flex_grow(4.0);
-                let middle = middle.min_h(sizes().control_sm);
+                let middle = middle.min_h(sizes(cx).control_sm);
                 let middle = middle.children(minus).child(round).children(plus);
                 [Some(middle), time_field.map(|field| row(1.0).flex_grow(0.0).child(field))]
             }
@@ -453,8 +453,8 @@ impl Console {
             let is_on = preset.time == time;
             button
                 .test_support()
-                .min_h(sizes().control_sm)
-                .min_w(sizes().control_sm)
+                .min_h(sizes(cx).control_sm)
+                .min_w(sizes(cx).control_sm)
                 .max_w_full()
                 .flex_grow(1.0)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
@@ -530,7 +530,7 @@ impl Console {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .border_1()
             .border_color(colours.edge)
             .bg(colours.well)

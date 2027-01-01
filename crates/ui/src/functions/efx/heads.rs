@@ -186,7 +186,7 @@ impl TableDelegate for Rows {
                 .tab_index(0)
                 .focus_visible(|cell| cell.shadow(focus_ring(cx)))
                 .w_full()
-                .h(sizes().control)
+                .h(sizes(cx).control)
                 .px_2()
                 .rounded(cx.theme().radius)
                 .border_1()

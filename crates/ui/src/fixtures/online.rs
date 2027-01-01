@@ -67,7 +67,7 @@ pub fn type_list(
     after: impl Fn(usize, &OnlineType) -> Option<AnyElement> + 'static,
 ) -> UniformList {
     let types = Arc::new(types);
-    uniform_list(id, types.len(), move |range: Range<usize>, _, _| {
+    uniform_list(id, types.len(), move |range: Range<usize>, _, cx| {
         let row = |(at, it): (usize, &OnlineType)| {
             let name = SharedString::from(title_of(it));
             div()
@@ -76,7 +76,7 @@ pub fn type_list(
                 .flex()
                 .items_center()
                 .w_full()
-                .h(sizes().row_sm)
+                .h(sizes(cx).row_sm)
                 .px_2()
                 .gap_2()
                 .child(div().flex_1().min_w_0().truncate().child(name))

@@ -322,7 +322,7 @@ impl CapabilityList {
         let ink = if clashes { colours(cx).danger_ink } else { colours(cx).ink };
         let value = || div().w(VALUE).flex_shrink_0();
         let name = SharedString::from(format!("{} to {}: {}", it.min, it.max, it.name));
-        let line = row(("capability", at), name, on, cx).h(sizes().row).text_color(ink);
+        let line = row(("capability", at), name, on, cx).h(sizes(cx).row).text_color(ink);
         let line = match on {
             true => {
                 let field = |id: &'static str, label: &'static str, field: &Entity<InputState>| {
@@ -344,7 +344,7 @@ impl CapabilityList {
         let picture = match &it.shows {
             Some(Shows::Picture(path)) => {
                 let resources = self.session.read(cx).launch.resources.as_deref();
-                Some(gobo(path, sizes().row_sm - rems(0.25), resources, cx))
+                Some(gobo(path, sizes(cx).row_sm - rems(0.25), resources, cx))
             }
             _ => None,
         };

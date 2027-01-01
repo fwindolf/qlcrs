@@ -148,7 +148,7 @@ impl Stage {
         let gel = first.filter(|first| gels.all(|gel| gel == Some(*first)));
         let sample = div()
             .size_5()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .border_1()
             .border_color(colours(cx).edge)
             .when_some(gel, |sample, gel| sample.bg(rgb(gel)));

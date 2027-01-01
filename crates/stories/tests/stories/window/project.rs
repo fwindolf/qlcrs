@@ -9,6 +9,7 @@ use gpui_kit::{AnyWindowHandle, TestAppContext, WindowBounds};
 use qlcrs_api::Request;
 use qlcrs_core::{ChannelDef, DefKey, DeskAction, FixtureMode, GrandMaster};
 use qlcrs_ui::app::main_window;
+use qlcrs_ui::settings::Skin;
 use qlcrs_ui::{settings, theme};
 
 use super::*;
@@ -410,6 +411,18 @@ fn colours_of_interface() {
             screen.click("theme", cx);
             assert_eq!(is_dark(cx), now);
         }
+        let skin = |cx: &mut TestAppContext| cx.update(|cx| theme::skin(cx));
+        // Classic is the first one in the menu.
+        for (keys, now) in [
+            (&["down", "down", "enter"][..], Skin::Modern),
+            (&["down", "enter"], Skin::Classic),
+            (&["down", "down", "enter"], Skin::Modern),
+        ] {
+            screen.click("look", cx);
+            screen.press(keys, cx);
+            assert_eq!(skin(cx), now);
+            assert_eq!(is_dark(cx), !before, "the look does not change light and dark");
+        }
         let written = cx.update(settings::finish);
         let (done, is_done) = std::sync::mpsc::channel();
         cx.update(|cx| {
@@ -424,7 +437,7 @@ fn colours_of_interface() {
             thread::sleep(Duration::from_millis(5));
         }
         start(cx);
-        assert_eq!(is_dark(cx), !before);
+        assert_eq!((is_dark(cx), skin(cx)), (!before, Skin::Modern));
     });
     fs::remove_dir_all(folder).unwrap();
 }

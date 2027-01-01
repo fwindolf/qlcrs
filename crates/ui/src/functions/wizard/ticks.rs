@@ -152,12 +152,11 @@ impl Render for Ticks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let keys = cx.listener(Self::key_down);
-        div()
-            .size_full()
-            .text_sm()
-            .on_key_down(keys)
-            .child(tree(&self.tree, move |row, entry, _, _, cx| {
-                tree_row(row).child(this.read(cx).row(entry, &this, cx))
-            }))
+        div().size_full().text_sm().on_key_down(keys).child(tree(
+            &self.tree,
+            move |row, entry, _, _, cx| {
+                tree_row(row, cx).child(this.read(cx).row(entry, &this, cx))
+            },
+        ))
     }
 }

@@ -33,6 +33,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig1-dev libssl-dev libxkbcommon-x11-dev pkg-config
       - run: cargo test --locked
+      # Names and steps are the same in both looks of the window, but not the places.
+      - if: runner.os == 'Linux'
+        run: cargo test --locked -p qlcrs-stories --test stories
+        env:
+          QLCRS_LOOK: modern
 
   lint:
     runs-on: ubuntu-24.04

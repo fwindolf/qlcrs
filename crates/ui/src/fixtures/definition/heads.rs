@@ -69,7 +69,7 @@ impl HeadList {
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     this.change(|mode| mode.set_in_head(head, place as u16, *on), cx);
                 }));
-            h_flex().id(("head-line", mode.channels[place])).h(sizes().row_sm).px_2().child(tick)
+            h_flex().id(("head-line", mode.channels[place])).h(sizes(cx).row_sm).px_2().child(tick)
         });
         rows.collect()
     }

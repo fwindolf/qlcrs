@@ -38,7 +38,7 @@ fn holds(range: &Capability, value: u8) -> bool {
 }
 
 pub fn swatch(colour: u32, size: Rems, cx: &App) -> Div {
-    let square = div().size(size).flex_shrink_0().rounded(sizes().radius_sm);
+    let square = div().size(size).flex_shrink_0().rounded(sizes(cx).radius_sm);
     square.border_1().border_color(colours(cx).edge).bg(rgb(colour))
 }
 
@@ -49,7 +49,7 @@ pub fn gobo(path: &str, size: Rems, resources: Option<&Path>, cx: &App) -> Div {
     let other = resources.join("gobos").join(path);
     let picture = img(resources.join("Gobos").join(path)).size_full();
     let picture = picture.with_fallback(move || img(other.clone()).size_full().into_any_element());
-    let ground = div().size(size).flex_shrink_0().rounded(sizes().radius_sm);
+    let ground = div().size(size).flex_shrink_0().rounded(sizes(cx).radius_sm);
     ground.bg(colours(cx).gobo).child(picture)
 }
 
@@ -66,7 +66,7 @@ fn look(
             .size(size)
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(sizes().radius_sm)
+            .rounded(sizes(cx).radius_sm)
             .border_1()
             .border_color(colours(cx).edge)
             .child(div().flex_1().h_full().bg(rgb(*first)))
@@ -158,7 +158,7 @@ pub fn opens(
     // On the side with more room, and never over the button: a second click there would pick what
     // came under the pointer.
     // Blackout at the top stays free.
-    let above = place.get().top() - sizes().bar.to_pixels(window.rem_size());
+    let above = place.get().top() - sizes(cx).bar.to_pixels(window.rem_size());
     let below = window.viewport_size().height - place.get().bottom();
     let (anchor, room) =
         if above > below { (Anchor::BottomLeft, above) } else { (Anchor::TopLeft, below) };
@@ -257,7 +257,7 @@ fn tile(
         .px_2()
         .py_1()
         .gap_2()
-        .rounded(sizes().radius_sm)
+        .rounded(sizes(cx).radius_sm)
         .border_2()
         .border_color(if is_now { colours.edit_ink.into() } else { transparent_black() })
         .when(is_now, |tile| tile.bg(colours.edit_soft))

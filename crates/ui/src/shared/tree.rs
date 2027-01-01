@@ -19,8 +19,9 @@ pub fn id_of(item: &str) -> Option<u32> {
     item.strip_prefix('#')?.parse().ok()
 }
 
-pub fn tree_row(row: usize) -> ListItem {
-    ListItem::new(row).h(sizes().row_sm).px_2().py_0()
+pub fn tree_row(row: usize, cx: &App) -> ListItem {
+    let sizes = sizes(cx);
+    ListItem::new(row).h(sizes.row_sm).mx(sizes.row_inset).px_2().py_0().rounded(sizes.radius_row)
 }
 
 /// Whether a folder is open.

@@ -325,14 +325,14 @@ fn show_delete_track() {
 
 fn show_add_function() {
     on_timeline("story-show-add", |screen, cx| {
-        for start in [30_000, 60_000] {
+        for start in [30_000, 55_000] {
             point_at(screen, 1, start, cx);
             screen.click("add-function", cx);
             screen.click(row(STEPS), cx);
             screen.click("take", cx);
             screen.settle(cx);
         }
-        let all = [(CIRCLE, 0), (STEPS, 30_000), (STEPS, 60_000)];
+        let all = [(CIRCLE, 0), (STEPS, 30_000), (STEPS, 55_000)];
         screen.wait(cx, |session| starts(session, 1) == all);
         // A scene becomes a sequence with a track of its own.
         screen.click("add-function", cx);
@@ -697,7 +697,7 @@ fn show_edit_item() {
         type_into(screen, "name", "Slow steps", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| session.now().show.functions[&STEPS].name == "Slow steps");
-        point_at(screen, 1, 60_000, cx);
+        point_at(screen, 1, 55_000, cx);
         assert!(!is_there(screen, "name", cx), "a click beside the items closes it");
         // The keys of the scene editor work here, too. Before the first fixture is a list of them all.
         let scene = screen.session.read_with(cx, |session, _| {
