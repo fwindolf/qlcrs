@@ -140,7 +140,7 @@ fn file_for(project: Option<&Path>, name: &str) -> Option<PathBuf> {
     Some(folder.join(with_ending(name)))
 }
 
-/// Why no new file can be there.
+/// Why no new file can be there. A drive in the network can take long to say so.
 fn obstacle(path: &Path) -> Option<String> {
     if path.exists() {
         return Some(tr!("{file} exists already. Choose another name.", file = path.display()));
@@ -433,14 +433,35 @@ impl RemapForm {
     }
 
     fn change_show(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        // Meanwhile, somebody can have started the show.
-        if !self.is_ready(cx) {
-            return;
-        }
+        self.is_busy = true;
+        cx.notify();
         // The engine never replaces another file, and with this window the connections would be gone.
-        if let Some(problem) = obstacle(&path) {
-            return tell(tr!("The new project cannot be saved"), vec![problem], window, cx);
-        }
+        let problem = cx.background_spawn({
+            let path = path.clone();
+            async move { obstacle(&path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let problem = problem.await;
+            // The window may be closed by now.
+            _ = this.update_in(cx, |this, window, cx| {
+                this.is_busy = false;
+                cx.notify();
+                // Meanwhile, somebody can have started the show.
+                if !this.is_ready(cx) {
+                    return;
+                }
+                match problem {
+                    Some(problem) => {
+                        tell(tr!("The new project cannot be saved"), vec![problem], window, cx);
+                    }
+                    None => this.exchange(path, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn exchange(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.session.read(cx).ahead();
         let commands = self.remap.commands(&show);
         if let Err(error) = Show::clone(&show).apply(&commands) {
@@ -761,7 +782,10 @@ pub fn ask_to_remap(session: Entity<Session>, window: &mut Window, cx: &mut App)
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{file_for, name_for};
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{RemapForm, file_for, name_for};
+    use crate::testing::open;
 
     #[test]
     fn the_new_show_stands_beside_the_old_one() {
@@ -771,5 +795,29 @@ mod tests {
             assert_eq!(file_for(project, name), Some(PathBuf::from("/shows/New.qxw")));
         }
         assert_eq!(file_for(None, "New"), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_window_does_not_wait_for_the_drive_of_the_new_project(cx: &mut TestAppContext) {
+        let (screen, _) = open("remap-drive", cx);
+        let file = std::env::temp_dir().join(format!("qlcrs-remap-{}.qxw", std::process::id()));
+        let before = screen.session.read_with(cx, |session, _| session.now().number);
+        let (session, path) = (screen.session.clone(), file.clone());
+        let _form = cx
+            .update_window(screen.window, |_, window, cx| {
+                let form = cx.new(|cx| RemapForm::new(session, window, cx));
+                form.update(cx, |form, cx| {
+                    form.clone_others(window, cx);
+                    form.change_show(path, window, cx);
+                });
+                // The drive only answers after the window has gone on.
+                std::fs::write(&file, "other").unwrap();
+                form
+            })
+            .unwrap();
+        screen.settle(cx);
+        assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "other");
+        std::fs::remove_file(file).unwrap();
     }
 }

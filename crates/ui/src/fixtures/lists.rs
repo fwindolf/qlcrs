@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, AppContext, Context, Window};
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, LeftOut, LeftOutReason, Show, add_rig};
 use qlcrs_language::{heard, text, tr, translate};
@@ -129,7 +129,12 @@ impl Fixtures {
             };
             // The dialog has asked about a file with the name that it knows, and only about that.
             let whole = with_extension(path.clone());
-            if whole != path && whole.exists() {
+            let is_taken = whole != path && {
+                let whole = whole.clone();
+                // A drive in the network can take long.
+                cx.background_spawn(async move { whole.exists() }).await
+            };
+            if is_taken {
                 let question = tr!("Replace {file}?", file = whole.display());
                 const ANSWERS: &[&str] = &[text!("Replace"), text!("Cancel")];
                 let answer =
