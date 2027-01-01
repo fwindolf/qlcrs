@@ -68,7 +68,8 @@ impl Rig {
     }
 }
 
-/// Takes a port that nobody uses.
+/// Takes a port that nobody uses. To call before the adapter starts: on macOS, a program that starts meanwhile
+/// would get the port too, and keep it.
 fn take_port() -> TcpListener {
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap()
 }
@@ -79,9 +80,9 @@ fn connect(port: u16) -> TcpStream {
 
 #[test]
 fn programs_send_buttons_and_beats_again_and_again() {
-    let rig = Rig::new();
     let taken = take_port();
     let port = taken.local_addr().unwrap().port();
+    let rig = Rig::new();
     rig.open(0, Role::Input, "OS2L line", port);
     let until = Instant::now() + LONGEST;
     let used = loop {
@@ -114,8 +115,8 @@ fn programs_send_buttons_and_beats_again_and_again() {
 
 #[test]
 fn programs_that_are_gone_without_a_word_make_room() {
-    let rig = Rig::new();
     let port = take_port().local_addr().unwrap().port();
+    let rig = Rig::new();
     rig.open(0, Role::Input, "OS2L line", port);
     rig.connected(0);
     let beat = br#"{"evt":"beat"}"#;
