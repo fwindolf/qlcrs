@@ -81,10 +81,9 @@ impl Changes {
 #[derive(Debug, Default)]
 pub struct Ids {
     next: BTreeMap<IdKind, u32>,
-    /// To which client, until something has the number.
-    given: BTreeMap<(IdKind, u32), u64>,
-    /// Those that somebody else used, with the client that does not know it.
-    lost: BTreeSet<(u64, IdKind, u32)>,
+    /// The newest that each client got and that it did not use yet, and whether somebody else used
+    /// the number, which the client does not know.
+    given: BTreeMap<(u64, IdKind), BTreeMap<u32, bool>>,
 }
 
 impl Ids {
@@ -105,13 +104,20 @@ impl Ids {
         let next = self.next.entry(kind).or_insert(1);
         let first = (*next).max(free);
         *next = first.checked_add(count).ok_or("There are no numbers left.")?;
-        self.given.extend((first..*next).map(|id| ((kind, id), by)));
+        let given = self.given.entry((by, kind)).or_default();
+        given.extend((first..*next).map(|id| (id, false)));
+        while given.len() > MOST_IDS as usize {
+            given.pop_first();
+        }
         Ok(first)
     }
 
     /// Refuses to replace what somebody else has under a number that this client was given.
     pub fn check(&self, by: u64, commands: &[Command]) -> Result<(), String> {
-        match put_ids(commands).find(|&(kind, id)| self.lost.contains(&(by, kind, id))) {
+        let is_lost = |(kind, id): &(IdKind, u32)| {
+            self.given.get(&(by, *kind)).and_then(|given| given.get(id)) == Some(&true)
+        };
+        match put_ids(commands).find(is_lost) {
             Some((_, id)) => Err(format!("Somebody else has used the number {id} already.")),
             None => Ok(()),
         }
@@ -120,16 +126,30 @@ impl Ids {
     /// The client was told, and means what is there if it tries again.
     pub fn forget_lost(&mut self, by: u64, commands: &[Command]) {
         for (kind, id) in put_ids(commands) {
-            self.lost.remove(&(by, kind, id));
+            if let Some(given) = self.given.get_mut(&(by, kind)) {
+                if given.get(&id) == Some(&true) {
+                    given.remove(&id);
+                }
+            }
         }
     }
 
     pub fn used(&mut self, by: Option<u64>, commands: &[Command]) {
         for (kind, id) in put_ids(commands) {
-            if let Some(owner) = self.given.remove(&(kind, id)).filter(|owner| Some(*owner) != by) {
-                self.lost.insert((owner, kind, id));
+            for ((owner, _), given) in self.given.iter_mut().filter(|((_, of), _)| *of == kind) {
+                match given.get_mut(&id) {
+                    Some(is_lost) if Some(*owner) != by => *is_lost = true,
+                    Some(false) => {
+                        given.remove(&id);
+                    }
+                    _ => {}
+                }
             }
         }
+    }
+
+    pub fn forget_client(&mut self, id: u64) {
+        self.given.retain(|(client, _), _| *client != id);
     }
 }
 

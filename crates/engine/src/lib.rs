@@ -491,6 +491,10 @@ impl Engine {
         self.operate_at(by, action, Instant::now());
     }
 
+    pub(crate) fn forget_client(&mut self, by: u64) {
+        self.ids.forget_client(by);
+    }
+
     /// See [`Playback::let_go_of_client`].
     pub(crate) fn let_go_of_client(&mut self, by: u64) {
         self.playback.let_go_of_client(by);

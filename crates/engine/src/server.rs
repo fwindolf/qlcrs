@@ -450,6 +450,7 @@ impl Clients {
         client.outbox.close();
         engine.preview(id, None);
         engine.let_go_of_client(id);
+        engine.forget_client(id);
         self.update_watch(engine);
         self.tell(engine);
         self.tell_clients();
