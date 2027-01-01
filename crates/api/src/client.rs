@@ -10,6 +10,12 @@ use crate::{FromEngine, Request, Rights, Snapshot, ToEngine, VERSION};
 
 pub const DEFAULT_SOCKET: &str = "qlcrs";
 
+/// Why the engine leaves its clients when somebody ends it.
+pub const ENDED: &str = "The engine was ended.";
+
+/// The names of the clients that only serve browsers: one for the web page, and one for each browser.
+pub const WEB_CLIENTS: [&str; 2] = ["Web page", "Browser"];
+
 /// The name of a local socket, in the way of the operating system.
 pub fn socket_name(name: &str) -> io::Result<Name<'static>> {
     format!("{name}.sock").to_ns_name::<GenericNamespaced>().map(Name::into_owned)

@@ -12,8 +12,10 @@ mod cue;
 mod desk;
 mod dial;
 mod dump;
+pub mod duration;
 mod efx;
 mod fixture;
+mod font;
 mod generic;
 mod group;
 mod history;
@@ -61,6 +63,7 @@ pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
     Modifier, Physical, Shows,
 };
+pub use font::QtFont;
 pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};

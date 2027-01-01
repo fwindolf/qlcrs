@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf, absolute};
 
 use gpui_kit::{Bounds, Pixels, bounds, point, px, size};
 
-use crate::launch::{Launch, has_fixtures, installed_resources, open_log};
+use crate::launch::{Launch, WebPage, has_fixtures, installed_resources, open_log};
 use crate::session::Operate;
 
 pub const USAGE: &str = "\
@@ -16,6 +16,11 @@ usage: qlcrs [options] [<project.qxw>]
   -f, --fullscreen             fill the whole screen
   -k, --kiosk                  only show the virtual console, which cannot be edited
   -c, --closebutton <x,y,w,h>  with --kiosk: a button that closes the program
+  -n, --nogui                  play without a window, until Ctrl+C
+  -w, --web                    let browsers operate the show
+  -wp, --web-port <port>       the port for browsers instead of 9999
+  -wa, --web-auth              like --web, but browsers have to log in
+  -a, --web-auth-file <file>   where the users of the web page are kept
   -g, --log                    write messages of the engine to QLCrs.log in your home folder
   -v, --version                show the version
   -h, --help                   show this text
@@ -29,6 +34,8 @@ pub struct Options {
     pub operate: Operate,
     pub is_full_screen: bool,
     pub close_button: Option<Bounds<Pixels>>,
+    pub without_window: bool,
+    pub web: Option<WebPage>,
     /// What the user has to know about the options, in the window.
     pub notice: Option<String>,
 }
@@ -72,8 +79,11 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
         operate: Operate::AsItIs,
         is_full_screen: false,
         close_button: None,
+        without_window: false,
+        web: None,
         notice: None,
     };
+    let (mut is_web, mut page) = (false, WebPage::default());
     // The engine may run in another folder.
     let path = |path: &Path| absolute(path).map_err(|error| Ended::Failed(error.to_string()));
     while let Some(argument) = arguments.next() {
@@ -129,15 +139,37 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
                 options.launch.resources = Some(path(&folder)?);
                 continue;
             }
+            "-n" | "--nogui" => {
+                options.without_window = true;
+                continue;
+            }
+            "-w" | "--web" => {
+                is_web = true;
+                continue;
+            }
+            "-wa" | "--web-auth" => {
+                (is_web, page.has_users) = (true, true);
+                continue;
+            }
+            "-wp" | "--web-port" => {
+                let port = value()?.to_str().and_then(|port| port.parse().ok());
+                let port = port.filter(|port| *port > 0);
+                page.port =
+                    Some(port.ok_or_else(|| wrong("--web-port needs a port, such as 9999."))?);
+                continue;
+            }
+            "-a" | "--web-auth-file" => {
+                page.users = Some(path(Path::new(&value()?))?);
+                continue;
+            }
             // For screens that QLCrs fills anyway, and the 3D view, which it does not have.
             "-m" | "--nowm" | "-r" | "--overscan" | "-3" | "--no3d" => continue,
             // A shortcut of QLC+ still has to bring up the show.
-            "-n" | "--nogui" | "-w" | "--web" | "-wa" | "--web-auth" | "-9" | "--openlast"
-            | "-s" | "--server" | "-sa" | "--server-allow-all" => {
+            "-9" | "--openlast" | "-s" | "--server" | "-sa" | "--server-allow-all" => {
                 options.tell(format!("QLCrs has no {text} yet."));
                 continue;
             }
-            "-wp" | "--web-port" | "-a" | "--web-auth-file" | "-l" | "--locale" | "-platform" => {
+            "-l" | "--locale" | "-platform" => {
                 value()?;
                 options.tell(format!("QLCrs has no {text} yet."));
                 continue;
@@ -159,6 +191,17 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, E
     }
     if options.close_button.is_some() && options.operate != Operate::Always {
         return Err(wrong("--closebutton only works with --kiosk."));
+    }
+    if !is_web && (page.port.is_some() || page.users.is_some()) {
+        return Err(wrong("--web-port and --web-auth-file only work with --web or --web-auth."));
+    }
+    // A file of users that nobody is asked for would be a false sense of safety.
+    page.has_users |= page.users.is_some();
+    options.web = is_web.then_some(page);
+    if options.without_window && (options.operate == Operate::Always || options.is_full_screen) {
+        return Err(wrong(
+            "--kiosk and --fullscreen need a window, so they do not work with --nogui.",
+        ));
     }
     options.launch.resources = options.launch.resources.or_else(installed_resources);
     Ok(options)
@@ -209,10 +252,25 @@ mod tests {
     }
 
     #[test]
+    fn the_web_page_has_the_options_of_qlc() {
+        let options = read("-n -p -w -wp 8080 show.qxw").unwrap();
+        assert!(options.without_window);
+        let page = WebPage { port: Some(8080), ..WebPage::default() };
+        assert_eq!(options.web, Some(page));
+        assert!(read("--web-auth").unwrap().web.unwrap().has_users);
+        let page = read("--web --web-auth-file users").unwrap().web.unwrap();
+        assert_eq!((page.users, page.has_users), (Some(absolute("users").unwrap()), true));
+        assert_eq!(read("").unwrap().web, None);
+        assert!(fails("--web-port 8080").contains("only work with --web"));
+        assert!(fails("--web --web-port much").contains("needs a port"));
+        assert!(fails("--nogui --kiosk").contains("need a window"));
+    }
+
+    #[test]
     fn a_shortcut_of_qlc_starts_with_what_there_is() {
-        let options = read("--nowm --overscan --web --web-port 9999 -d 1 -o show.qxw").unwrap();
+        let options = read("--nowm --overscan --server -l de -d 1 -o show.qxw").unwrap();
         assert_eq!(options.project, Some(absolute("show.qxw").unwrap()));
-        let missing = ["--web", "--web-port", "-d"].map(|name| format!("QLCrs has no {name} yet."));
+        let missing = ["--server", "-l", "-d"].map(|name| format!("QLCrs has no {name} yet."));
         assert_eq!(options.notice, Some(missing.join(" ")));
         assert_eq!(read("--nowm --overscan").unwrap().notice, None);
     }

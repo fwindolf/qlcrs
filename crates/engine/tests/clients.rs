@@ -710,6 +710,26 @@ fn a_client_does_only_what_it_may() {
     assert_eq!(patcher.mirror.now.show, before);
 }
 
+/// Otherwise an own project would be a way around the right.
+#[test]
+fn a_project_with_a_program_is_not_opened_for_everybody() {
+    let (socket, _) = start("opens-programs");
+    let file = std::env::temp_dir().join(format!("{socket}.qxw"));
+    let text = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
+        <Function ID="1" Type="Script" Name="Film"><Command>systemcommand%3Aplay</Command></Function>
+        </Engine></Workspace>"#;
+    std::fs::write(&file, text).unwrap();
+    let mut guest = Peer::join_with(&socket, "Guest", [Right::Administer].into());
+    let error = guest.ask(Request::Open(file.clone())).unwrap_err();
+    assert!(error.contains("starts programs"), "{error}");
+    let all = Right::ALL.into_iter().filter(|right| *right != Right::StartPrograms).collect();
+    let mut admin = Peer::join_with(&socket, "Admin", all);
+    admin.ask(Request::Open(file.clone())).unwrap_err();
+    assert!(admin.mirror.now.show.functions.is_empty());
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.ask(Request::Open(file)).unwrap();
+}
+
 #[test]
 fn a_script_with_a_program_can_be_edited_around_it() {
     let (socket, _) = start("programs");

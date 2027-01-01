@@ -446,3 +446,24 @@ corrects this. These differences are left out of the comparison instead:
 | Flashing a playback that runs shows nothing, and then its light goes out. | The first cue shows as well, and the playback goes on. |
 | Resetting a channel that Simple Desk does not hold can make it dark for good. | Nothing happens. |
 | Choosing another cue in the list also holds the channels of the cue before. | It holds only those of the chosen cue. |
+
+## Web page
+
+`qlcrs-web` speaks the web socket commands of `webaccess/src/webaccess.cpp` in 4.14.3. This was read there and not
+compared automatically. It differs from QLC+ on purpose:
+
+- Pages of the internet are refused, also those that reach this computer under a name of their own. Otherwise any
+  page that somebody opens at home could play the show. An own page works from a file or from a computer with a
+  private address, but only operates: opening a project needs the page of QLCrs. A browser gives a page in a file the
+  same origin as a frame that hides its own, so with `--web` and no users, a page of the internet can still
+  operate the show that way. With `--web-auth` it has to know a password.
+- A browser cannot open a project whose scripts start programs on the computer.
+- Pictures are only sent if the show uses them and they are pictures. QLC+ sends any file whose path it is asked for.
+- Values above 255 count as 255, where QLC+ starts again at 0.
+- New passwords are stored as SHA-256 with a salt. Those of QLC+ are still read.
+- Notes of cues can only be changed by a user who may do everything, because they are an edit of the show.
+- A browser that answers no ping for 4 seconds is disconnected, so that a phone that leaves the network lets go of its
+  flash. Programs with an own web socket have to answer pings, as the standard says.
+- The grand master and the mode need a user with level 10. In QLC+ every user can change them.
+- Controls of an animation widget are counted from 30 in their order. QLC+ has gaps after one was deleted.
+- `CUE_PROGRESS`, `CUE_SHOWPANEL` and the `QLC+SYS` commands for the network of a Raspberry Pi do not exist.

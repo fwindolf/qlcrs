@@ -48,20 +48,27 @@ name = "story-sacn"
 path = "../sacn/src/main.rs"
 test = false
 
+[[bin]]
+name = "story-web"
+path = "../web/src/main.rs"
+test = false
+
 [lints]
 workspace = true
 
 [dependencies]
+qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 qlcrs-net.workspace = true
+qlcrs-web.workspace = true
 serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 gpui-kit = { version = "1.2", features = ["test-support"] }
 libtest-mimic = "0.8"
-qlcrs-api.workspace = true
 qlcrs-engine.workspace = true
 qlcrs-qlc.workspace = true
 qlcrs-ui = { workspace = true, features = ["test-support"] }
+qlcrs-web = { workspace = true, features = ["test-support"] }

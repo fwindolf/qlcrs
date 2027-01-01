@@ -1,0 +1,185 @@
+/* The colours and sizes are those of design/tokens.json. */
+@font-face { font-family: Atkinson; src: url(/regular.ttf); font-weight: 400; }
+@font-face { font-family: Atkinson; src: url(/semibold.ttf); font-weight: 600; }
+
+:root {
+  color-scheme: dark;
+  --ground: #181716; --surface: #21201f; --raised: #2c2b2a; --hover: #363534; --well: #0f0e0d;
+  --line: #3e3d3b; --edge: #7b7a78; --ink: #ecebe9; --muted: #b2b1ae;
+  --edit: #58b6e9; --edit-ink: #6fc2f1; --edit-soft: #1e384a;
+  --danger-ink: #fe8b83; --danger-soft: #4a2321; --live: #f8ac3d; --live-ink: #f9b64f; --live-soft: #44311a;
+  --off: #a0a0a0; --on: #00e600; --elsewhere: #ffaa00; --outline: #141414;
+  --override: #e60000; --on-live: #261704;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --ground: #e9e8e6; --surface: #f9f8f7; --raised: #ffffff; --hover: #e2e1df; --well: #dfdedc;
+    --line: #d2d1ce; --edge: #82807d; --ink: #1e1d1b; --muted: #575552;
+    --edit: #0268a5; --edit-ink: #02629c; --edit-soft: #d1e8fa;
+    --danger-ink: #b7191c; --danger-soft: #ffdfdc; --live: #faab35; --live-ink: #945406; --live-soft: #fae5c3;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0; height: 100dvh; display: flex; flex-direction: column;
+  background: var(--ground); color: var(--ink);
+  font: 400 14px/20px Atkinson, system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+
+header {
+  display: flex; align-items: center; gap: 12px; padding: 0 12px;
+  min-height: 48px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+nav { display: flex; align-self: stretch; }
+nav a {
+  display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+nav a[aria-current] { color: var(--ink); border-color: var(--edit-ink); }
+#project { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+button, select, input:not([type=range]) {
+  min-height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 6px;
+  background: var(--raised); color: inherit; font: inherit;
+}
+button { touch-action: manipulation; }
+button:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--edit-ink); outline-offset: 2px; }
+
+#move[aria-pressed=true] { background: var(--edit-soft); border-color: var(--edit-ink); }
+
+dialog { max-width: 400px; padding: 16px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: #0008; }
+dialog form { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+dialog p { flex: 0 0 100%; margin: 0 0 8px; overflow-wrap: anywhere; }
+
+/* At the bottom, so that no control moves under a finger. */
+#notice { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--danger-soft); color: var(--danger-ink); }
+
+#notice svg { display: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lost #notice svg { display: block; }
+
+main { flex: 1; min-height: 0; overflow: auto; }
+.lost main { opacity: 0.45; }
+
+/* The track listens to pointers, and sideways a finger scrolls. */
+input[type=range] { accent-color: var(--edit); margin: 0; pointer-events: none; }
+.track { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.fader .track { flex: 1; min-height: 0; width: 100%; display: flex; justify-content: center; }
+.row .track { display: flex; align-items: center; min-height: 32px; }
+.fader { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.fader input { height: 100%; width: 32px; writing-mode: vertical-lr; direction: rtl; }
+.fader.inverted input { direction: ltr; }
+.fader output { min-width: 4ch; text-align: center; }
+
+#console { display: flex; overflow: hidden; }
+#master { width: 56px; padding: 12px 0; background: var(--surface); border-right: 1px solid var(--line); }
+#board { position: relative; flex: 1; overflow: auto; }
+#board.moving { cursor: grab; }
+#board.moving .widget { pointer-events: none; }
+
+.widget {
+  position: absolute; overflow: hidden; user-select: none; -webkit-user-select: none;
+  /* Widgets take the colours of the frame around them if they have none. */
+  background: var(--behind, var(--raised)); color: var(--text, var(--ink));
+  font-size: 12px; line-height: 16px;
+}
+.widget > .behind { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; pointer-events: none; }
+.widget.off { opacity: 0.45; }
+.centre { display: flex; align-items: center; justify-content: center; text-align: center; overflow-wrap: anywhere; }
+
+.button {
+  border: 3px solid var(--off); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--outline);
+  touch-action: none; cursor: default;
+}
+.button[data-state="255"] { border-color: var(--on); }
+.button[data-state="127"] { border-color: var(--elsewhere); }
+.button span, .label span { position: relative; }
+
+/* Lies above the widgets, so that they do not move by its width. */
+.frame::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--line); pointer-events: none; }
+.frame.solo::after { border-color: var(--override); }
+.frame.page::after { display: none; }
+.frame.collapsed { width: 200px !important; height: 40px !important; }
+.frame > .head {
+  position: absolute; inset: 0 0 auto; height: 40px; display: flex; align-items: center;
+  gap: 4px; padding: 0 4px; background: var(--surface); color: var(--ink);
+}
+.frame.solo > .head { background: var(--danger-soft); }
+.head .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head button { min-height: 32px; min-width: 32px; padding: 0; }
+.head button[aria-pressed=true] { background: var(--edit-soft); border-color: var(--edit-ink); }
+.frame.collapsed .turn, .frame.collapsed > .widget { display: none; }
+/* A frame without a header has one while it is folded, as in the window. */
+.frame:not(.collapsed) > .head.folded { display: none; }
+
+.slider { padding: 4px; }
+.slider .name { max-width: 100%; max-height: 40px; overflow: hidden; text-align: center; overflow-wrap: anywhere; }
+.knob .dial {
+  flex: 1; min-height: 0; max-width: 100%; aspect-ratio: 1; border-radius: 50%; touch-action: pan-x;
+  background: conic-gradient(from 190deg, var(--edit) calc(var(--part) * 340deg), var(--well) 0 340deg, transparent 0);
+  display: flex; padding: 6px;
+}
+.knob .dial::after { content: ""; flex: 1; border-radius: 50%; background: var(--raised); }
+
+.missing { flex-direction: column; color: var(--muted); border: 1px dashed var(--line); }
+.clock { font-weight: 600; cursor: default; }
+
+.cues { display: flex; background: var(--surface); }
+.cues .rows { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.cues .scroll { flex: 1; overflow: auto; background: var(--well); color: var(--ink); }
+.cues table { width: 100%; border-collapse: collapse; }
+.cues th { position: sticky; top: 0; background: var(--raised); text-align: left; font-weight: 600; }
+.cues th, .cues td { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cues tr[aria-current] td { background: var(--edit-soft); box-shadow: inset 0 1px var(--edit-ink), inset 0 -1px var(--edit-ink); }
+.cues.plays tr[aria-current] td { background: var(--live-soft); box-shadow: inset 0 1px var(--live-ink), inset 0 -1px var(--live-ink); }
+.cues tr:focus-visible { outline-offset: -2px; }
+.cues .play { display: flex; gap: 4px; padding: 4px; }
+.cues .play button { flex: 1; }
+.cues .play .blinks { animation: pulse 1200ms ease-in-out infinite; }
+.cues .fader { width: 56px; padding: 4px; }
+.cues .fader .next { border: 1px solid var(--live-ink); }
+.cues .fader .current { background: var(--live); color: var(--on-live); }
+.cues .fader .end { min-width: 4ch; text-align: center; border-radius: 4px; }
+@keyframes pulse { 50% { border-color: var(--live-ink); background: var(--live-soft); } }
+@media (prefers-reduced-motion: reduce) {
+  .cues .play .blinks { animation: none; border-color: var(--live-ink); background: var(--live-soft); }
+}
+@media (pointer: coarse) { .cues th, .cues td { padding-block: 12px; } }
+
+.matrix { display: flex; gap: 4px; padding: 4px; background: var(--surface); color: var(--ink); }
+.matrix .rest { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.matrix .row { display: flex; flex-wrap: wrap; gap: 4px; }
+.matrix select { width: 100%; }
+.matrix input[type=color] { min-height: 32px; width: 40px; padding: 2px; }
+.matrix .row button { min-height: 32px; min-width: 40px; }
+
+#reset { margin-left: auto; }
+.tools button { min-width: 40px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
+#desk { display: flex; flex-direction: column; }
+#channels { flex: 1; min-height: 240px; display: flex; overflow-x: auto; padding: 0 12px 12px; gap: 4px; }
+#channels .fader { flex: 0 0 44px; padding: 8px 0; background: var(--surface); border-radius: 6px; }
+#channels .kind { width: 32px; height: 20px; border-radius: 4px; text-align: center; font-size: 12px; color: var(--muted); }
+#channels button { width: 40px; padding: 0; }
+
+#keypad { padding: 16px; }
+#command { display: flex; flex-direction: column; gap: 4px; max-width: 360px; margin-bottom: 12px; }
+#command input { min-height: 48px; font-size: 20px; }
+#keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 360px; }
+#keys button { min-height: 56px; font-size: 16px; font-weight: 600; padding: 0; }
+#keys .wide { grid-column: span 3; }
+#keys .half { grid-column: span 2; }
+#keys .apart { grid-column: span 4; margin-top: 24px; }
+
+@media (max-width: 640px) {
+  header { flex-wrap: wrap; gap: 0 8px; padding: 0 8px; }
+  nav a { padding: 12px 8px; }
+  #project { display: none; }
+  #load { margin-left: auto; }
+}

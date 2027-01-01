@@ -12,7 +12,7 @@ use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
 use qlcrs_core::{Command, Function, FunctionId, LiveAction, Show, Values};
 
-use crate::launch::{Launch, LaunchError};
+use crate::launch::{Launch, LaunchError, WebPage};
 
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -157,6 +157,22 @@ impl Session {
 
     pub fn set_operate(&mut self, operate: Operate) {
         self.operate = operate;
+    }
+
+    /// Says why if they cannot come in.
+    pub fn open_to_browsers(&mut self, launch: &Launch, page: &WebPage, cx: &mut Context<Self>) {
+        let (sender, failure) = futures::channel::oneshot::channel();
+        // The window may be closed by then.
+        let started = launch.open_to_browsers(page, |reason| _ = sender.send(reason));
+        if let Err(error) = started {
+            self.tell(format!("The web page could not be started: {error}"), cx);
+        }
+        cx.spawn(async move |this, cx| {
+            if let Ok(reason) = failure.await {
+                _ = this.update(cx, |this, cx| this.tell(reason, cx));
+            }
+        })
+        .detach();
     }
 
     /// Whether the window only shows the console, for somebody who must not change the show.

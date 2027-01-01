@@ -1,0 +1,177 @@
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use qlcrs_api::{Request, Snapshot};
+use qlcrs_core::LiveAction;
+
+use crate::server::{Found, found};
+use crate::testing::{Page, login, request, upload, users};
+
+#[test]
+fn a_browser_operates_the_show() {
+    let mut page = Page::open("operates", None);
+    let mut browser = page.browser(None);
+    browser.ask("getWidgetType|7", "7|Slider");
+    browser.ask("getFunctionType|3", "Scene");
+    browser.ask("getFunctionStatus|3", "Stopped");
+    // The page around all widgets does not count.
+    browser.send("QLC+API|getWidgetsList");
+    assert!(!browser.read_api("getWidgetsList").starts_with("0|"));
+    browser.send("2|FRAME_DISABLE|1");
+    browser.expect("2|FRAME_DISABLE|0");
+
+    browser.send("QLC+API|setFunctionStatus|3|1");
+    browser.expect("FUNCTION|3|Running");
+    browser.ask("getFunctionStatus|3", "Running");
+    page.until(|now| !now.live.active.is_empty());
+    browser.send("QLC+API|setFunctionStatus|3|0");
+    browser.expect("FUNCTION|3|Stopped");
+
+    browser.send("QLC+CMD|opMode");
+    page.until(|now| now.live.operating);
+    browser.send("8|200");
+    browser.expect("8|SLIDER|200|200");
+    browser.ask("getWidgetStatus|8", "8|200");
+}
+
+#[test]
+fn a_browser_follows_the_window() {
+    let mut page = Page::open("follows", None);
+    let mut browser = page.browser(None);
+    // An answer shows that the browser is connected to the engine.
+    browser.ask("getFunctionStatus|3", "Stopped");
+    page.window.ask(Request::Act(LiveAction::GrandMaster(51))).unwrap();
+    browser.expect("GM_VALUE|51|20%");
+}
+
+#[test]
+fn channels_are_held_and_given_back() {
+    let mut page = Page::open("channels", None);
+    let mut browser = page.browser(None);
+    let held = |now: &Snapshot| now.simple_desk.values.len();
+    browser.send("CH|1|77");
+    browser.ask("getChannelsValues|1|1|1", "1|77|0.#000000");
+    page.until(|now| held(now) == 1);
+    // There is no such universe.
+    browser.send("CH|999999|77");
+    browser.send("QLC+API|sdResetChannel|1");
+    page.until(|now| held(now) == 0);
+    browser.send("CH|2|9");
+    page.until(|now| held(now) == 1);
+    browser.send("QLC+API|sdResetUniverse|1");
+    page.until(|now| held(now) == 0);
+}
+
+#[test]
+fn users_only_do_what_their_level_allows() {
+    let levels = [("ann", 100), ("bob", 10), ("cleo", 1), ("dora", 20)];
+    let mut page = Page::open("levels", Some(users("levels", &levels)));
+    assert_eq!(page.try_browser(None, &[]).err(), Some(401));
+    assert_eq!(page.try_browser(Some(&BASE64_STANDARD.encode("ann:bob")), &[]).err(), Some(401));
+
+    let mut cleo = page.browser(Some(&login("cleo")));
+    cleo.send("QLC+API|getFunctionStatus|3");
+    cleo.send("QLC+API|setFunctionStatus|3|1");
+    cleo.expect("ALERT|This client may not play the show.");
+
+    let mut bob = page.browser(Some(&login("bob")));
+    bob.send("CH|1|77");
+    bob.expect("ALERT|This client may not set channels.");
+    bob.send("QLC+AUTH|ADD_USER|eve|eve|100");
+    bob.send("QLC+API|setFunctionStatus|3|1");
+    bob.expect("FUNCTION|3|Running");
+    assert_eq!(page.try_browser(Some(&login("eve")), &[]).err(), Some(401));
+
+    page.browser(Some(&login("dora"))).send("CH|1|77");
+    page.until(|now| !now.simple_desk.values.is_empty());
+}
+
+#[test]
+fn an_administrator_manages_the_users() {
+    let page = Page::open("users", Some(users("users", &[("ann", 100), ("bob", 10)])));
+    let mut ann = page.browser(Some(&login("ann")));
+    ann.send("QLC+AUTH|ADD_USER|eve|eve|1");
+    ann.send("QLC+AUTH|SET_USER_LEVEL|bob|0");
+    ann.expect("ALERT|User level has to be a positive integer.");
+    page.browser(Some(&login("eve")));
+    ann.send("QLC+AUTH|DEL_USER|eve");
+    ann.ask("getFunctionType|3", "Scene");
+    assert_eq!(page.try_browser(Some(&login("eve")), &[]).err(), Some(401));
+}
+
+#[test]
+fn a_page_of_the_internet_is_refused() {
+    let page = Page::open("origin", None);
+    for (header, value) in [("Origin", "https://example.org"), ("Host", "example.org:9999")] {
+        assert_eq!(page.try_browser(None, &[(header, value)]).err(), Some(403), "{header}");
+    }
+    page.try_browser(None, &[("Origin", "http://192.168.1.7")]).unwrap();
+}
+
+#[test]
+fn a_browser_opens_a_project() {
+    let mut page = Page::open("upload", Some(users("upload", &[("ann", 100), ("dora", 20)])));
+    let project = |content: &str| {
+        format!(
+            r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>{content}</Engine></Workspace>"#
+        )
+    };
+    let ann = format!("Authorization: Basic {}\r\n", login("ann"));
+    let dora = format!("Authorization: Basic {}\r\n", login("dora"));
+    let scene = project(r#"<Function ID="1" Type="Scene" Name="New"/>"#);
+    for (content, headers, status) in [
+        (scene.as_str(), "", "401"),
+        (&scene, &dora, "403"),
+        (&scene, &format!("{ann}Origin: null\r\n"), "403"),
+        ("nonsense", &ann, "422"),
+        (
+            &project(
+                r#"<Function ID="1" Type="Script" Name="New"><Command>systemcommand%3Aplay</Command></Function>"#,
+            ),
+            &ann,
+            "422",
+        ),
+        (&scene, &ann, "200"),
+    ] {
+        let answer = upload(&page, content, headers);
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{content}: {answer}");
+    }
+    page.until(|now| now.show.functions.len() == 1);
+}
+
+#[test]
+fn our_page_gets_the_whole_console_after_every_change() {
+    let mut page = Page::open("console", None);
+    assert!(request(&page, "GET / HTTP/1.1\r\n\r\n").contains("Virtual Console"));
+    // The show names this picture, but there is none.
+    assert!(request(&page, "GET /icon/4 HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404 "));
+    let mut browser = page.browser(None);
+    browser.send("QLCRS|SHOW");
+    let show = browser.read_show();
+    let widget = |id: u32| {
+        let all = show["widgets"].as_array().unwrap();
+        all.iter().find(|widget| widget["id"] == id).unwrap()
+    };
+    assert_eq!((&widget(3)["kind"], &widget(3)["page"]), (&"frame".into(), &1.into()));
+    assert_eq!(widget(7)["own"]["high"], 200);
+    page.window.ask(Request::New).unwrap();
+    assert_eq!(browser.read_show()["widgets"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_browser_that_left_the_network_holds_no_button() {
+    let mut page = Page::open("silent", None);
+    let _browser = page.browser(None);
+    page.until_browsers(1);
+    // It answers no ping, because it does not read. The engine releases what a client held who is gone.
+    page.until_browsers(0);
+}
+
+#[test]
+fn a_second_page_says_if_it_is_not_what_was_asked_for() {
+    let page = Page::open("second", None);
+    let (socket, port) = (page.socket(), page.port());
+    assert_eq!(found(socket, port, false), Found::Same);
+    assert_eq!(found(socket, port, true), Found::Other);
+    assert_eq!(found(socket, 1, false), Found::Other);
+    assert_eq!(found("no-engine", port, false), Found::Nothing);
+}

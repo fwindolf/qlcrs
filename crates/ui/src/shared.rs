@@ -4,7 +4,7 @@ pub mod channel_mark;
 pub mod choice;
 pub mod colour_dialog;
 pub mod dialog;
-pub mod duration;
+pub use qlcrs_core::duration;
 pub mod fader;
 pub mod feedback;
 pub mod file;

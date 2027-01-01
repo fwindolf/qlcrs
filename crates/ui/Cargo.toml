@@ -19,6 +19,7 @@ test-support = ["dep:qlcrs-engine", "dep:qlcrs-qlc", "gpui-kit/test-support"]
 workspace = true
 
 [dependencies]
+ctrlc = { version = "3", features = ["termination"] }
 fastrand = "2"
 futures = "0.3"
 gpui-kit = "1.2"

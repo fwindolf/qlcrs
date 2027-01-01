@@ -1,6 +1,6 @@
 //! Times of functions as QLC+ writes and reads them, such as `1m12s800ms`.
 
-use qlcrs_core::FOREVER;
+use crate::FOREVER;
 
 const ENDLESS: &str = "\u{221e}";
 /// The longest time first. QLC+ takes everything longer for endless.

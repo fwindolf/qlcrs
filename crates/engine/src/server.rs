@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{
-    Answer, ClientInfo, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION, socket_name,
+    Answer, ClientInfo, ENDED, Event, FromEngine, Request, Right, Rights, ToEngine, VERSION,
+    socket_name,
 };
 use qlcrs_core::{CueStackId, DeskAction, Show, SimpleDeskAction, WidgetId};
 use qlcrs_qlc::{Import, Library, Original};
@@ -408,15 +409,16 @@ impl Clients {
                 self.tell(engine);
                 self.tell_clients();
             }
-            // It may have lost the right while the file was read.
-            Incoming::Loaded { client, id, .. } if !self.may_open(client) => {
-                let refused = rights::allow(&Rights::new(), Right::Administer);
-                self.answer(client, id, refused.map(|()| Answer::Done));
-            }
             Incoming::Loaded { client, id, is_again: true, .. } if engine.is_in_use() => {
                 self.answer(client, id, Ok(Answer::Done));
             }
             Incoming::Loaded { client, id, path, import, unsaved, .. } => {
+                // Whoever may not start programs could do it with the scripts of an own project.
+                let Some(opening) = self.0.get(&client) else { return true };
+                if let Err(error) = rights::check_opening(&opening.info.rights, &import.show) {
+                    self.answer(client, id, Err(error));
+                    return true;
+                }
                 let skipped = import.skipped.iter().map(ToString::to_string).collect();
                 engine.open(Some(path), import.show, import.original, *unsaved);
                 self.tell(engine);
@@ -609,11 +611,6 @@ impl Clients {
         engine.watch_sound(self.0.values().any(|client| client.watches_sound));
     }
 
-    fn may_open(&self, client: ClientId) -> bool {
-        let client = self.0.get(&client);
-        client.is_some_and(|client| client.info.rights.contains(&Right::Administer))
-    }
-
     fn set_rights(
         &mut self,
         engine: &mut Engine,
@@ -689,7 +686,7 @@ pub fn serve(engine: &mut Engine, server: &Server) {
                     if !clients.take(engine, server, incoming) {
                         clients.wait_for_saving(engine, server);
                         for client in clients.0.values() {
-                            client.outbox.push(FromEngine::Refused("The engine was ended.".into()));
+                            client.outbox.push(FromEngine::Refused(ENDED.into()));
                             client.outbox.close();
                         }
                         engine.end();

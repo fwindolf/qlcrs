@@ -1,5 +1,6 @@
 //! Finds the engine, or starts it.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,6 +21,27 @@ pub struct Launch {
     pub resources: Option<PathBuf>,
     /// Where an engine that is started now writes what goes wrong, and its adapters, too.
     pub log: Option<PathBuf>,
+}
+
+/// How browsers reach the show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebPage {
+    /// `None` takes the one of QLC+.
+    pub port: Option<u16>,
+    /// Browsers have to log in.
+    pub has_users: bool,
+    /// `None` keeps them in the folder of QLCrs.
+    pub users: Option<PathBuf>,
+}
+
+impl WebPage {
+    /// For the program `qlcrs-web`.
+    fn arguments(&self) -> Vec<OsString> {
+        let port = self.port.map(|port| ["--port".into(), port.to_string().into()]);
+        let users = self.users.as_ref().map(|file| ["--users".into(), file.into()]);
+        let auth = self.has_users.then(|| "--auth".into());
+        port.into_iter().flatten().chain(users.into_iter().flatten()).chain(auth).collect()
+    }
 }
 
 #[derive(Debug)]
@@ -88,24 +110,52 @@ impl Launch {
     fn engine_command(&self, resources: &Path) -> io::Result<Command> {
         let mut command = Command::new(installed("qlcrs-engine")?);
         command.args(["--socket", &self.socket]).arg(resources);
-        command.stdin(Stdio::null()).stdout(Stdio::null());
         // The show matters more than its log.
         if let Some(Ok(log)) = self.log.as_deref().map(open_log) {
             command.stderr(log);
         }
-        // Closing the terminal or pressing Ctrl+C there must not end the show.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-            std::os::windows::process::CommandExt::creation_flags(
-                &mut command,
-                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-            );
-        }
+        detach(&mut command);
         Ok(command)
+    }
+
+    /// Lets browsers in, as long as the engine runs. Calls `failed` with the reason if they cannot come in.
+    pub fn open_to_browsers(
+        &self,
+        page: &WebPage,
+        failed: impl FnOnce(String) + Send + 'static,
+    ) -> io::Result<()> {
+        let mut command = Command::new(installed("qlcrs-web")?);
+        command.args(["--socket", &self.socket]).args(page.arguments());
+        detach(&mut command);
+        command.stderr(Stdio::piped());
+        let program = command.spawn()?;
+        thread::spawn(move || {
+            let Ok(output) = program.wait_with_output() else { return };
+            if !output.status.success() {
+                let text = String::from_utf8_lossy(&output.stderr);
+                failed(match text.trim().lines().last() {
+                    Some(reason) => reason.into(),
+                    None => format!("The web page ended ({}).", output.status),
+                });
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Closing the terminal or pressing Ctrl+C there must not end the show.
+fn detach(command: &mut Command) {
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+        );
     }
 }
 
@@ -127,4 +177,16 @@ pub fn installed_resources() -> Option<PathBuf> {
 
 pub fn has_fixtures(folder: &Path) -> bool {
     ["Fixtures", "fixtures"].iter().any(|name| folder.join(name).is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_web_page_gets_its_options() {
+        let page = WebPage { port: Some(80), has_users: true, users: Some("users".into()) };
+        assert_eq!(page.arguments(), ["--port", "80", "--users", "users", "--auth"]);
+        assert!(WebPage::default().arguments().is_empty());
+    }
 }

@@ -80,6 +80,17 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
     }
 }
 
+/// Opening a project that was read.
+pub fn check_opening(rights: &Rights, show: &Show) -> Result<(), String> {
+    // It may have lost the right while the file was read.
+    allow(rights, Right::Administer)?;
+    let starts = show.functions.values().any(|function| programs(Some(function)) != (vec![], None));
+    match starts && !rights.contains(&Right::StartPrograms) {
+        true => Err("This project starts programs. Open it at the computer itself.".into()),
+        false => Ok(()),
+    }
+}
+
 pub fn allow(rights: &Rights, right: Right) -> Result<(), String> {
     match rights.contains(&right) {
         true => Ok(()),

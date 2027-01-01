@@ -20,6 +20,7 @@ qlcrs-patterns = { path = "crates/patterns" }
 qlcrs-qlc = { path = "crates/qlc" }
 qlcrs-script = { path = "crates/script" }
 qlcrs-ui = { path = "crates/ui" }
+qlcrs-web = { path = "crates/web" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

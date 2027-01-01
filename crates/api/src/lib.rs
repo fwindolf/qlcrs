@@ -10,7 +10,7 @@ mod message;
 mod mirror;
 mod rights;
 
-pub use client::{Client, DEFAULT_SOCKET, socket_name};
+pub use client::{Client, DEFAULT_SOCKET, ENDED, WEB_CLIENTS, socket_name};
 pub use files::{own_folder, write_whole};
 pub use message::{
     AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,

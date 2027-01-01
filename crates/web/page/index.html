@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QLCrs</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/page.css">
+<script src="/page.js" defer></script>
+</head>
+<body>
+<header>
+  <nav>
+    <a href="/" data-tab="console">Virtual Console</a>
+    <a href="/simpleDesk" data-tab="desk">Simple Desk</a>
+    <a href="/keypad" data-tab="keypad">Keypad</a>
+  </nav>
+  <span id="project"></span>
+  <button id="move" aria-pressed="false" title="Move the console without touching a light" hidden>Move</button>
+  <button id="load" hidden>Load project…</button>
+  <input id="file" type="file" accept=".qxw" hidden>
+</header>
+<main id="console" hidden>
+  <div id="master" class="fader">
+    <output></output>
+    <input type="range" min="0" max="255" aria-label="Grand Master">
+    <span>GM</span>
+  </div>
+  <div id="board"></div>
+</main>
+
+<main id="desk" hidden>
+  <div class="tools">
+    <select id="universe" aria-label="Universe"></select>
+    <button id="previous" aria-label="Previous page">&lsaquo;</button>
+    <span>Page <output id="page">1</output></span>
+    <button id="next" aria-label="Next page">&rsaquo;</button>
+    <button id="reset">Reset universe</button>
+  </div>
+  <div id="channels"></div>
+</main>
+
+<main id="keypad" hidden>
+  <form id="command">
+    <label for="line">Command</label>
+    <input id="line" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  </form>
+  <div id="keys"></div>
+</main>
+<div id="notice" role="status" hidden>
+  <!-- Unplug, from Lucide. -->
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m19 5 3-3M2 22l3-3M7.5 13.5 10 11M10.5 16.5 13 14"/>
+    <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/>
+    <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/>
+  </svg>
+  <span id="words"></span>
+</div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <p id="question"></p>
+    <button value="">Cancel</button>
+    <button value="open">Open</button>
+  </form>
+</dialog>
+</body>
+</html>
