@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use port::artnet_port;
 use qlcrs_core::{Patch, Role};
-use qlcrs_device::{Event, LineId, LineState};
+use qlcrs_device::{Event, LineId};
 use qlcrs_net::bind_shared;
 use rig::{LONGEST, Rig, patch};
 use steps::{Value, bytes};
@@ -188,7 +188,7 @@ fn an_input_works_as_soon_as_another_program_gives_the_port_back() {
     let rig = start();
     open(&rig, 7, Role::Input, local_patch());
     rig.wait(
-        |event| matches!(event, Event::Line { state: LineState::Failed(reason), .. } if reason.contains("6454")),
+        |event| matches!(event, Event::Line { state: qlcrs_device::LineState::Failed(reason), .. } if reason.contains("6454")),
     );
     drop(other);
     rig.connected(7);
