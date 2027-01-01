@@ -64,7 +64,7 @@
   {
     "name": "get",
     "title": "Get items",
-    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, and of a universe the colours that its controller can show.",
+    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, of a universe the colours that its controller can show, and of a script what its numbers stand for and which lines do not work.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,7 +91,7 @@
   {
     "name": "check_show",
     "title": "Check the show",
-    "description": "Finds mistakes: widgets without a function, functions that nothing uses or that do nothing, effects and groups with heads that do not exist, and fixtures without a working output.",
+    "description": "Finds mistakes: widgets without a function, functions that nothing uses or that do nothing, lines of scripts that do not work, effects and groups with heads that do not exist, and fixtures without a working output.",
     "inputSchema": {
       "type": "object",
       "properties": {},

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::find::starts;
 use crate::items::Fields;
+use crate::items::script::mistakes_of;
 use crate::link::Link;
 use crate::names::Label;
 use crate::overview::{Direction, Nothing, connections};
@@ -34,6 +35,15 @@ pub fn check_show(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     let problems = problems.into_iter().flatten().map(|(id, problem)| {
         json!({ "item": Label(show, &Part::Function(*id)).to_string(), "problem": problem })
     });
+    let scripts = show.functions.iter().flat_map(|(id, function)| {
+        let mistakes = match &function.kind {
+            FunctionKind::Script(script) => mistakes_of(show, script),
+            _ => Vec::new(),
+        };
+        let item = Label(show, &Part::Function(*id)).to_string();
+        mistakes.into_iter().map(move |mistake| json!({ "item": item, "problem": mistake }))
+    });
+    let problems = problems.chain(scripts);
     let unused = unused_functions(show).into_iter().map(Part::Function).collect();
     Ok(json!({
         "dead_widgets": labels(dead_widgets(show)),

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::scene::SceneFields;
+use super::script::rewritten;
 use super::steps::StepsFields;
 use super::{Fields, fixture_label, label, needed};
 use crate::draft::Draft;
@@ -214,7 +215,7 @@ fn changed(
         }
         FunctionKind::Script(script) => {
             if let Some(text) = parse::<ScriptFields>(fields)?.text {
-                *script = Script::of(script.language(), &text);
+                *script = rewritten(draft, script, &text)?;
             }
         }
         FunctionKind::Timeline(_) if fields.is_empty() => {}

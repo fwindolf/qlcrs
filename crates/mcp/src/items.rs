@@ -6,12 +6,13 @@ mod function;
 mod group;
 mod palette;
 mod scene;
+pub mod script;
 mod steps;
 mod universe;
 pub mod widget;
 
 use qlcrs_api::IdKind;
-use qlcrs_core::{Command, FixtureId, Part, Show};
+use qlcrs_core::{Command, FixtureId, FunctionKind, Part, Show};
 use serde_json::{Map, Value};
 
 use crate::draft::Draft;
@@ -114,6 +115,10 @@ pub fn info(show: &Show, part: &Part) -> Option<Value> {
     match part {
         Part::Fixture(id) => Some(fixture::info(show, *id)),
         Part::Universe(id) => universe::info(show, *id),
+        Part::Function(id) => match &show.functions.get(id)?.kind {
+            FunctionKind::Script(script) => Some(script::info(show, script)),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -378,3 +378,55 @@ fn a_new_lamp_does_what_its_neighbour_does() {
         assert_eq!(scene.values.get(new), scene.values.get(&FixtureId(0)));
     }
 }
+
+#[test]
+fn a_script_names_what_it_starts_and_tells_each_mistake() {
+    let (_user, mut agent) = start("script");
+    let operations = json!([
+        { "add": { "kind": "scene", "name": "Intro" } },
+        { "add": {
+            "kind": "script", "name": "Evening",
+            "text": "startfunction:{new:Intro}\nwait:1s\nsetfixture:0 ch:0 val:255 // on",
+        } },
+    ]);
+    let answer = agent.call("edit", json!({ "new_task": "Script", "operations": operations }));
+    let script = answer["new"][1].clone();
+    let intro = answer["new"][0].as_str().unwrap().to_owned();
+    let number = intro.strip_prefix("function:").and_then(|it| it.split(' ').next()).unwrap();
+    let got = agent.call("get", json!({ "items": [script] }))["items"][0].clone();
+    let text = format!("startfunction:{number}\nwait:1s\nsetfixture:0 ch:0 val:255 // on");
+    assert_eq!(got["fields"]["text"], text);
+    assert!(texts(&got["info"]["names"]).contains(&&*intro), "{got}");
+    assert_eq!(got["info"]["mistakes"], json!([]));
+
+    let wrong = "wait:1s\nstartfuncton:5\nstartfunction:99999\nsetfixture:0 ch:900 val:3\njump:nowhere\n\
+                 startfunction:{Nobody}\nEngine.startFunction(3);";
+    let edit = json!({ "task": answer["task"], "operations": [{ "change": script, "to": { "text": wrong } }] });
+    let refused = agent.fail("edit", edit);
+    for (line, hint) in [
+        (2, "no command"),
+        (3, "There is no function 99999"),
+        (4, "has no channel 900"),
+        (5, "no such label"),
+        (6, "Nobody"),
+        (7, "not in JavaScript"),
+    ] {
+        let found = refused.lines().find(|it| it.contains(&format!("Line {line},")));
+        assert!(found.is_some_and(|it| it.contains(hint)), "{line}: {refused}");
+    }
+    assert!(!refused.contains("Line 1,"), "{refused}");
+}
+
+#[test]
+fn old_mistakes_in_a_script_do_not_stop_an_edit() {
+    let (mut user, mut agent) = start("old-script");
+    let warm = user.now().show.functions[&WARM].clone();
+    let old = FunctionKind::Script(Script::new("dance:1\nwait:1s"));
+    let id = FunctionId(900);
+    user.edit(vec![Command::PutFunction(id, Function { name: "Old".into(), kind: old, ..warm })]);
+    let problems = agent.call("check_show", json!({}))["functions_with_problems"].clone();
+    assert!(problems.to_string().contains("Line 1, `dance:1`"), "{problems}");
+    let operations = json!([{ "change": "function:900", "to": { "text": "dance:1\nwait:2s" } }]);
+    agent.call("edit", json!({ "new_task": "Longer", "operations": operations }));
+    assert_eq!(user.waiting().parts, [Part::Function(id)].into());
+}

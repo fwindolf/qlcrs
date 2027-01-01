@@ -481,14 +481,14 @@
       "duration": "A time.",
       "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
       "blend": "Normal, Mask, Add or Subtract.",
-      "text": "In the language of scripts of QLC+. It names functions and fixtures by the numbers of their references, such as startfunction:12."
+      "text": "One command in each line: startfunction:12, stopfunction:12, waitfunctionstart:12, waitfunctionstop:12, wait:1m2s500ms, wait:random(1s,3s), setfixture:3 ch:0 val:255, label:name, jump:name, blackout:on, blackout:off, and stoponexit:false, after which functions go on when the script ends. Channels count from 0. The numbers are those of references such as function:12. Names in braces work as well: startfunction:{Intro}. They are saved as numbers. Comments begin with // after a space. `get` tells in `info` what the numbers stand for, and which lines do not work. Scripts in JavaScript stay in JavaScript, and their mistakes only show when they run. Starting programs is not possible."
     },
     "example": [
       {
         "add": {
           "kind": "script",
           "name": "Welcome",
-          "text": "wait:5s"
+          "text": "blackout:off\nlabel:again\nwait:5s\njump:again"
         }
       }
     ]
