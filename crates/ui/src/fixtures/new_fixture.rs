@@ -20,7 +20,7 @@ use qlcrs_core::{
     Command, DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle,
     Show, UNIVERSE_SIZE, change_fixture,
 };
-use qlcrs_language::{count, text, tr};
+use qlcrs_language::{count, heard, text, tr};
 
 use super::address_tool::ask_for_address;
 use super::definition::{Start, edit_definition};
@@ -534,6 +534,7 @@ impl FixtureForm {
                     }
                 };
                 let Some(key) = loaded.into_iter().next() else {
+                    let failed = failed.iter().map(|it| heard(it)).collect();
                     return tell(tr!("The fixture could not be loaded"), failed, window, cx);
                 };
                 if let Online::Here(types) = &mut this.online {
@@ -641,7 +642,10 @@ impl FixtureForm {
         let command = Command::PutDefinition(def.clone());
         // A mode may be gone that a fixture is in, or a channel that a scene sets.
         if let Err(error) = (*self.show).clone().apply(std::slice::from_ref(&command)) {
-            let text = tr!("This show goes on with the type as it was. {error}", error);
+            let text = tr!(
+                "This show goes on with the type as it was. {error}",
+                error = heard(&error.to_string())
+            );
             tell(tr!("{title} is saved", title), vec![text], window, cx);
             return keep(self, window, cx);
         }

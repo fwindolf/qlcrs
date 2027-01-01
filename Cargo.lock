@@ -6661,6 +6661,7 @@ dependencies = [
  "qlcrs-api",
  "qlcrs-core",
  "qlcrs-engine",
+ "qlcrs-language",
  "qlcrs-qlc",
  "serde_json",
  "sha1",

@@ -137,7 +137,9 @@ class Crates:
         } - NOT_FOR_MACOS
 
     def closure(self, name):
-        found, todo = set(), [name]
+        # Their tests read the texts of the others.
+        reads = {"qlcrs-language": self.names, "qlcrs-ui": ["qlcrs-web"]}
+        found, todo = set(), [name, *reads.get(name, [])]
         while todo:
             name = todo.pop()
             if name not in found:

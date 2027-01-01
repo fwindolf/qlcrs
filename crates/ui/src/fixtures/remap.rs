@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, FixtureId, Remap, Show, add_rig};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{heard, text, tr, translate};
 
 use self::rows::{Line, Row, Side, items, lines, warning};
 use super::details::address_range;
@@ -346,7 +346,7 @@ impl RemapForm {
         let added = add_rig(&self.remap.rig, rig);
         let losses = added.left_out.iter().map(|it| sentence(&self.remap.rig, rig, it));
         let mut losses: Vec<_> = losses.collect();
-        losses.extend(skipped.iter().map(|it| format!("{it}.")));
+        losses.extend(skipped.iter().map(|it| format!("{}.", heard(it))));
         // Groups are those of the show.
         let (fixtures, mut commands): (Vec<_>, Vec<_>) = added
             .commands
@@ -360,7 +360,12 @@ impl RemapForm {
         let new: Vec<_> = new.collect();
         commands.extend(fixtures);
         if let Err(error) = self.remap.rig.apply(&commands) {
-            return tell(tr!("The list was not imported"), vec![format!("{error}.")], window, cx);
+            return tell(
+                tr!("The list was not imported"),
+                vec![format!("{}.", heard(&error.to_string()))],
+                window,
+                cx,
+            );
         }
         if let Some(&first) = new.first() {
             self.show_new(first, cx);
@@ -439,7 +444,7 @@ impl RemapForm {
         let show = self.session.read(cx).ahead();
         let commands = self.remap.commands(&show);
         if let Err(error) = Show::clone(&show).apply(&commands) {
-            let text = vec![format!("{error}.")];
+            let text = vec![format!("{}.", heard(&error.to_string()))];
             return tell(tr!("The fixtures cannot be exchanged"), text, window, cx);
         }
         self.is_busy = true;

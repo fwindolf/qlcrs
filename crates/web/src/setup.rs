@@ -119,8 +119,11 @@ pub fn connection(show: &Show, devices: &Devices, id: u16, role: Role, pick: &Pi
         Pick::Position { adapter, line } => {
             let known = devices.known.get(adapter).map_or(&[][..], |known| known);
             let Ok(known) = at_position(known, role, *line) else {
-                let why = "Some of these devices are equal, so their number is not certain.";
-                return Found::Refused(format!("{why} Choose the device on the page."));
+                return Found::Refused(
+                    "Some of these devices are equal, so their number is not certain. Choose the \
+                     device on the page."
+                        .into(),
+                );
             };
             known.and_then(|known| {
                 all.find(|line| line.adapter == *adapter && line.device == known.device)

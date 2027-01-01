@@ -2,6 +2,7 @@
 paths:
   - "crates/ui/**/*.rs"
   - "crates/language/**"
+  - "crates/web/**"
 ---
 # Texts
 
@@ -20,3 +21,8 @@ paths:
 - A word that needs two translations gets its meaning written in front of it. Look where a text of one word is used
   already before you use it again: "Next" on a button and beside a cue are two words in German.
 - A test that looks for a text runs in English. Elements are found by their id in every language.
+- The engine, the adapters and the server of the web page speak English, because their clients can have several
+  languages. What they say for the user is in `SAID` of `crates/language`, and a client shows it with `heard`. A new
+  message goes into that list, as one sentence made by one `format!`, and not too close to another one.
+- The web page is in the language of each browser. Its script translates with `say("…")`, and what stands in
+  `index.html` translates itself.

@@ -7,7 +7,7 @@ use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Devices;
 use qlcrs_core::{FunctionId, RunOrder};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{heard, text, tr, translate};
 
 use crate::shared::parts::form_line;
 use crate::theme::colours;
@@ -36,7 +36,7 @@ pub fn problem(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_sm()
         .bg(look.danger_soft)
         .child(Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink))
-        .child(div().flex_1().min_w_0().child(text.into()))
+        .child(div().flex_1().min_w_0().child(heard(&text.into())))
 }
 
 /// Why a sound, a script or a program that it starts does not play.

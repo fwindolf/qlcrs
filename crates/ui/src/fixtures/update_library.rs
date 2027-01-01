@@ -11,7 +11,7 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, OnlineState, OnlineType, Request};
 use qlcrs_core::{Command, DefKey, FixtureDef, Show};
-use qlcrs_language::{count, tr};
+use qlcrs_language::{count, heard, tr};
 
 use super::online::{FocusedRows, fits, problem_line, title_of, type_list};
 use crate::session::Session;
@@ -221,7 +221,7 @@ impl UpdateForm {
                 used.push(Used {
                     fixtures,
                     moves: what_moves(&show, old, &new),
-                    refusal: refusal.map(|it| it.to_string().into()),
+                    refusal: refusal.map(|it| heard(&it.to_string()).into()),
                     takes: false,
                     new,
                 });
@@ -276,7 +276,7 @@ impl UpdateForm {
                             return false;
                         }
                     };
-                    failures.extend(failed);
+                    failures.extend(failed.iter().map(|it| heard(it)));
                     this.types.retain(|it| !some.contains(&it.file));
                     if let Some((done, _)) = &mut this.loading {
                         *done += some.len();

@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Request};
 use qlcrs_core::{Node, Role, Show};
-use qlcrs_language::{tr, translate};
+use qlcrs_language::{device_name, heard, tr, translate};
 
 use super::lines::{
     DeviceLine, ROLES, Use, connect, full_name, lines, patches, sent_to, universe, used_by,
@@ -204,7 +204,7 @@ impl Mapping {
                 Use::OtherRole => Some(tr!("In use as the output").into()),
             };
             let line = line.clone();
-            let name = format!("{}, {}", translate(role_name(role)), line.name);
+            let name = format!("{}, {}", translate(role_name(role)), device_name(&line.name));
             let tick = Checkbox::new(id(role_name(role)))
                 .checked(matches!(used, Use::Here(_)))
                 .disabled(why.is_some())
@@ -221,8 +221,8 @@ impl Mapping {
         });
         let ticks: Vec<_> = ticks.collect();
         let whole = match &line.place {
-            Some(place) => format!("{}, {place}", line.name),
-            None => line.name.clone(),
+            Some(place) => format!("{}, {place}", device_name(&line.name)),
+            None => device_name(&line.name),
         };
         let place = line.place.clone().map(|place| {
             div().min_w_0().truncate().text_sm().text_color(look.ink_muted).child(place)
@@ -233,10 +233,11 @@ impl Mapping {
             .min_w_0()
             .pl_6()
             .gap_2()
-            .child(div().min_w_0().truncate().child(line.name.clone()))
+            .child(div().min_w_0().truncate().child(device_name(&line.name)))
             .children(place)
             .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-        let bad = line.problem.clone().map(|text| {
+        let bad = line.problem.as_ref().map(|text| {
+            let text = heard(text);
             div()
                 .id(id("problem"))
                 .max_w(relative(0.3))
@@ -261,7 +262,9 @@ impl Mapping {
         let look = colours(cx);
         let state = self.devices.adapters.get(kind);
         let bad = match state {
-            Some(AdapterState::Restarting { reason }) => Some(tr!("Restarts: {reason}", reason)),
+            Some(AdapterState::Restarting { reason }) => {
+                Some(tr!("Restarts: {reason}", reason = heard(reason)))
+            }
             Some(AdapterState::Unsupported) => Some(tr!("Not supported by QLCrs yet").into()),
             _ => None,
         };
@@ -435,7 +438,7 @@ impl Mapping {
         if used.is_empty() {
             used.push(tr!("Not used").into());
         }
-        let name = full_name(&line.adapter, &line.name);
+        let name = full_name(&line.adapter, &device_name(&line.name));
         v_flex()
             .id("device-details")
             .test_support()
@@ -450,7 +453,9 @@ impl Mapping {
             .text_sm()
             .child(div().min_w_0().truncate().text_base().font_semibold().child(name))
             .children(
-                line.problem.clone().map(|text| div().text_color(look.danger_ink).child(text)),
+                line.problem
+                    .as_deref()
+                    .map(|text| div().text_color(look.danger_ink).child(heard(text))),
             )
             .children(used)
             .into_any_element()

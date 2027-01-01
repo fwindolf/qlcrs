@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::FixtureDef;
-use qlcrs_language::{count, tr};
+use qlcrs_language::{count, heard, tr};
 
 use crate::fixtures::online::problem_line;
 use crate::session::Session;
@@ -87,7 +87,7 @@ impl Render for Offer {
 
 /// Opens the window. Nothing is sent from here.
 pub fn offer(session: Entity<Session>, def: FixtureDef, window: &mut Window, cx: &mut App) {
-    let missing = def.missing_for_qlc().into_iter().map(SharedString::from).collect();
+    let missing = def.missing_for_qlc().iter().map(|it| heard(it).into()).collect();
     let focus = cx.focus_handle();
     let offer = cx.new(|_| Offer {
         session,

@@ -5,12 +5,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::{fs, io};
 
-use crate::{Language, OTHERS};
+use crate::{Language, OTHERS, SAID};
 
 /// What is wrong with the texts in these folders and in their translations. Empty if nothing is.
 pub fn problems(folders: &[&Path]) -> io::Result<String> {
     let mut texts = BTreeMap::new();
     let mut problems = String::new();
+    for text in SAID {
+        texts.insert((*text).to_owned(), "crates/language/src/said.rs".to_owned());
+    }
     for folder in folders {
         read(folder, &mut texts, &mut problems)?;
     }
@@ -77,9 +80,15 @@ fn read(
 ) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
+        let is = |kind| path.extension().is_some_and(|it| it == kind);
         if path.is_dir() {
             read(&path, texts, problems)?;
-        } else if path.extension().is_some_and(|it| it == "rs") {
+        } else if is("js") || is("html") {
+            let code = fs::read_to_string(&path)?;
+            for text in if is("js") { said_by_script(&code) } else { written(&code) } {
+                texts.entry(text).or_insert_with(|| path.display().to_string());
+            }
+        } else if is("rs") {
             // Git gives Windows other ends of lines.
             let code = fs::read_to_string(&path)?.replace("\r\n", "\n");
             if !path.ends_with("tests.rs") {
@@ -123,6 +132,23 @@ fn marked(code: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The texts of the web page that its script translates.
+fn said_by_script(code: &str) -> Vec<String> {
+    let all = code.match_indices("say(").filter_map(|(at, name)| literal(&code[at + name.len()..]));
+    all.map(|(text, _)| text).collect()
+}
+
+/// The texts that stand in the web page itself. The script translates all of them.
+fn written(page: &str) -> Vec<String> {
+    let page = page.split_once("<body>").map_or(page, |(_, body)| body);
+    let between =
+        page.split('>').filter_map(|part| part.split_once('<')).map(|(text, _)| text.trim());
+    let names = ["title=\"", "aria-label=\"", "placeholder=\""];
+    let names = names.iter().flat_map(|name| page.split(name).skip(1));
+    let all = between.chain(names.filter_map(|rest| rest.split('"').next()));
+    all.filter(|text| !text.starts_with('&') && has_words(text)).map(str::to_owned).collect()
 }
 
 /// What takes a text for the user. Others do too, but these show nearly all.
@@ -173,10 +199,16 @@ fn literal(code: &str) -> Option<(String, &str)> {
             return Some((text, rest));
         }
         match rest.chars().next()? {
-            '\n' => rest = rest.trim_start(),
+            // Git gives Windows both.
+            '\n' | '\r' => rest = rest.trim_start(),
             'n' => {
                 text.push('\n');
                 rest = &rest[1..];
+            }
+            'u' => {
+                let (code, after) = rest.strip_prefix("u{")?.split_once('}')?;
+                text.extend(u32::from_str_radix(code, 16).ok().and_then(char::from_u32));
+                rest = after;
             }
             other => {
                 text.push(other);
@@ -188,7 +220,7 @@ fn literal(code: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{marked, shortcut, unmarked};
+    use super::*;
 
     #[test]
     fn texts_are_found_as_the_compiler_reads_them() {
@@ -211,6 +243,16 @@ mod tests {
     }
 
     #[test]
+    fn texts_of_the_web_page_are_found() {
+        let page = r#"<title>QLCrs</title><body><button title="Go on">Go</button> <b>&lsaquo;</b>"#;
+        assert_eq!(written(page), ["Go", "Go on"]);
+        assert_eq!(
+            said_by_script(r#"tell(say("{name} is gone.", { name }), say(name));"#),
+            ["{name} is gone."]
+        );
+    }
+
+    #[test]
     fn a_unit_is_no_shortcut_that_was_added() {
         assert_eq!(shortcut("Supprimer (D)"), Some("D"));
         assert_eq!(shortcut("Smazat (CTRL+D)…"), Some("CTRL+D"));
@@ -228,5 +270,44 @@ mod tests {
 mod tests { two.label("Only a test"); }
         "#;
         assert_eq!(unmarked(code), ["Delete", "{count} heads"]);
+    }
+
+    #[test]
+    fn somebody_says_every_text_that_is_heard() {
+        let mut said = BTreeSet::new();
+        for folder in fs::read_dir("..").unwrap() {
+            let folder = folder.unwrap().path().join("src");
+            // The window marks its own texts.
+            if folder.is_dir() && !folder.starts_with("../ui") && !folder.starts_with("../language")
+            {
+                said_in(&folder, &mut said).unwrap();
+            }
+        }
+        let gone: Vec<_> =
+            SAID.iter().filter(|text| !said.contains(&without_names(text))).collect();
+        assert!(gone.is_empty(), "Nobody says {gone:#?}");
+    }
+
+    fn said_in(folder: &Path, said: &mut BTreeSet<String>) -> io::Result<()> {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                said_in(&path, said)?;
+            } else if path.extension().is_some_and(|it| it == "rs") {
+                let code = fs::read_to_string(&path)?;
+                let texts = code.match_indices('"').filter_map(|(at, _)| literal(&code[at..]));
+                said.extend(texts.map(|(text, _)| without_names(&text)));
+            }
+        }
+        Ok(())
+    }
+
+    /// The code names its parts as it likes, or not at all.
+    fn without_names(text: &str) -> String {
+        let mut parts = text.split('{');
+        let start = parts.next().unwrap_or_default().to_owned();
+        parts.fold(start, |all, part| {
+            all + "{}" + part.split_once('}').map_or(part, |(_, after)| after)
+        })
     }
 }

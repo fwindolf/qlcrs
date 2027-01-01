@@ -265,7 +265,9 @@ impl Shared {
                 self.load(stream, request, level, upload::replace_fixture)
             }
             (Method::Get, path) => {
+                let texts = || page::texts(request.header("accept-language").unwrap_or_default());
                 let file = page::file(path).map(|(kind, content)| (kind, content.to_vec()));
+                let file = file.or_else(|| (path == "/texts.js").then(texts));
                 match file.or_else(|| self.picture(path)) {
                     Some((kind, body)) => {
                         Response { status: "200 OK", kind, headers: CONTENT_POLICY, body: &body }

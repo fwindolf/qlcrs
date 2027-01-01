@@ -31,7 +31,7 @@ use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
-use qlcrs_language::{count, tr};
+use qlcrs_language::{count, heard, tr};
 
 use self::dragging::Held;
 use self::editor::Editor;
@@ -600,7 +600,7 @@ impl Functions {
                         return;
                     };
                     match (found.await, medium) {
-                        (Err(error), Medium::Sound) => refused.push(error),
+                        (Err(error), Medium::Sound) => refused.push(heard(&error)),
                         // A video can be added before its player is installed. Its editor says so.
                         (found, _) => files.push((source, duration_of(&found))),
                     }

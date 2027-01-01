@@ -37,7 +37,7 @@ use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
 use crate::theme::colours;
 use qlcrs_api::lines::{self, full_name, name_of, patches, problem};
-use qlcrs_language::{count, text, tr, translate};
+use qlcrs_language::{count, device_name, heard, text, tr, translate};
 
 /// How long a signal stays in sight, as in QLC+.
 const SIGNAL: Duration = Duration::from_millis(300);
@@ -347,8 +347,8 @@ impl Devices {
             let all = patches(id, &universe).filter(|(_, other, _)| *other == role);
             let (names, problems): (Vec<_>, Vec<_>) = all
                 .map(|(connection, _, patch)| {
-                    let name = full_name(&patch.adapter, &name_of(patch));
-                    (name, problem(&now.devices, connection, patch))
+                    let name = full_name(&patch.adapter, &device_name(&name_of(patch)));
+                    (name, problem(&now.devices, connection, patch).map(|it| heard(&it)))
                 })
                 .unzip();
             let names = if names.is_empty() { tr!("None").into() } else { names.join(", ") };

@@ -11,7 +11,7 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Connection, Devices, LibraryItem, LibraryKey, Request};
 use qlcrs_core::{Command, DeviceOption, DeviceRef, OptionKind, Show};
-use qlcrs_language::{tr, translate};
+use qlcrs_language::{device_name, heard, tr, translate};
 
 use super::lines::{self, name_of, options_of, patch_mut, patches, problem};
 use super::role_name;
@@ -162,7 +162,7 @@ fn found(show: &Show, devices: &Devices, kind: &str) -> Vec<(Group, Vec<(DeviceO
             "{}, {}: {}",
             universe_name(show, id),
             translate(role_name(role)),
-            name_of(patch)
+            device_name(&name_of(patch))
         );
         let (device, problem) = (patch.device.clone(), problem(devices, connection, patch));
         let group = Group { connection, name, device, problem };
@@ -413,7 +413,11 @@ impl Render for Form {
                 .flex_shrink_0()
                 .gap_2()
                 .child(div().font_semibold().child(group.name))
-                .children(group.problem.map(|text| div().text_sm().text_color(danger).child(text)))
+                .children(
+                    group
+                        .problem
+                        .map(|text| div().text_sm().text_color(danger).child(heard(&text))),
+                )
                 .children(nothing)
                 .child(h_flex().flex_wrap().gap_y_2().items_start().children(fields))
         });

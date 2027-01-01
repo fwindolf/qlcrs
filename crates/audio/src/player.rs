@@ -292,9 +292,10 @@ impl Player {
             let problem = match (lines[0], line) {
                 (_, Line::Missing { error, .. }) => Some(error.clone()),
                 (Some(Line::Missing { error, .. }), _) => {
-                    let is_default = devices[at] == DeviceRef::default();
-                    let other = if is_default { "default" } else { "chosen" };
-                    Some(format!("{error} It plays on the {other} one."))
+                    Some(match devices[at] == DeviceRef::default() {
+                        true => format!("{error} It plays on the default one."),
+                        false => format!("{error} It plays on the chosen one."),
+                    })
                 }
                 _ => None,
             };

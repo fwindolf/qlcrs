@@ -16,7 +16,7 @@ use qlcrs_core::{
     Audio, Command, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo,
     is_address,
 };
-use qlcrs_language::{count, text, tr, translate};
+use qlcrs_language::{count, heard, text, tr, translate};
 
 use super::form::{form_of_field, group, label, problem, problems_of, text_field};
 use super::tester::Tester;
@@ -396,7 +396,7 @@ impl MediaEditor {
                     return;
                 }
                 if let (Medium::Sound, Err(error)) = (medium, &found) {
-                    return tell(unplayable(1), vec![error.clone()], window, cx);
+                    return tell(unplayable(1), vec![heard(error)], window, cx);
                 }
                 change(&session, id, tr!("Change the file"), cx, |function| {
                     // A name that the user gave it stays.

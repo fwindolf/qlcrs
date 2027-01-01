@@ -8,7 +8,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Snapshot;
 use qlcrs_core::{FunctionId, LiveAction};
-use qlcrs_language::{count, tr};
+use qlcrs_language::{count, heard, tr};
 
 use super::App;
 use crate::session::{ListLosses, Losses, Status};
@@ -50,7 +50,7 @@ fn described(Silent { function, problem }: &Silent, now: &Snapshot) -> String {
         Some(id) => now.show.functions.get(id).map_or("", |function| &function.name),
         None => tr!("Audio input"),
     };
-    format!("{name}: {problem}")
+    format!("{name}: {}", heard(problem))
 }
 
 /// For several problems at once.

@@ -11,7 +11,7 @@ use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
-use qlcrs_language::tr;
+use qlcrs_language::{heard, tr};
 
 use crate::launch::{Launch, LaunchError, WebPage};
 
@@ -232,7 +232,7 @@ impl Session {
         }
         cx.spawn(async move |this, cx| {
             if let Ok(reason) = failure.await {
-                _ = this.update(cx, |this, cx| this.tell(reason, cx));
+                _ = this.update(cx, |this, cx| this.tell(heard(&reason), cx));
             }
         })
         .detach();
@@ -626,7 +626,7 @@ impl Session {
                 false
             }
             LaunchError::Failed(reason) => {
-                self.status = Status::Lost(reason);
+                self.status = Status::Lost(heard(&reason));
                 true
             }
         }
@@ -637,7 +637,11 @@ impl Session {
     fn tell_recovery(&mut self) {
         let recovery = &self.now().recovery;
         let back = tr!("The engine ended before the show was saved. Your edits are back.");
-        let now = recovery.problem.clone().or_else(|| recovery.has_unsaved.then(|| back.into()));
+        let now = recovery
+            .problem
+            .as_deref()
+            .map(heard)
+            .or_else(|| recovery.has_unsaved.then(|| back.into()));
         let before = std::mem::replace(&mut self.told_recovery, now.clone());
         if now.is_some() || self.notice == before {
             self.notice = now;
@@ -707,7 +711,7 @@ impl Session {
                 }
                 FromEngine::Answer { id, result } => self.answered(id, result, cx),
                 FromEngine::Welcome { .. } => {}
-                FromEngine::Refused(reason) => return Err(reason),
+                FromEngine::Refused(reason) => return Err(heard(&reason)),
             }
         }
         self.start_operating(cx);
@@ -724,9 +728,9 @@ impl Session {
         }
         let opens_again = opened && std::mem::take(&mut self.opens_again);
         let saved = self.saving.take_if(|(saving, _)| *saving == id);
-        match result {
+        match result.map_err(|error| heard(&error)) {
             Ok(Answer::Saved { changed }) if question.is_none() => {
-                self.losses = (!changed.is_empty()).then_some(Losses::Saved(changed));
+                self.losses = (!changed.is_empty()).then_some(Losses::Saved(all_heard(&changed)));
                 if self.tells_not_saved() {
                     self.notice = None;
                 }
@@ -738,7 +742,8 @@ impl Session {
             Ok(Answer::Opened { skipped }) if opened => {
                 // After a lost engine, the user has seen them already.
                 if !opens_again {
-                    self.losses = (!skipped.is_empty()).then_some(Losses::Opened(skipped));
+                    self.losses =
+                        (!skipped.is_empty()).then_some(Losses::Opened(all_heard(&skipped)));
                 }
             }
             Ok(answer) => {
@@ -758,6 +763,10 @@ impl Session {
             },
         }
     }
+}
+
+fn all_heard(texts: &[String]) -> Vec<String> {
+    texts.iter().map(|text| heard(text)).collect()
 }
 
 /// Who waits for an answer.

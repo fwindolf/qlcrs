@@ -171,6 +171,11 @@ fn a_browser_loads_a_fixture() {
 fn our_page_gets_the_whole_console_after_every_change() {
     let mut page = Page::open("console", None);
     assert!(request(&page, "GET / HTTP/1.1\r\n\r\n").contains("Virtual Console"));
+    let texts =
+        request(&page, "GET /texts.js HTTP/1.1\r\nAccept-Language: xx, de-AT;q=0.8\r\n\r\n");
+    assert!(
+        texts.contains(r#"const LANGUAGE = "de";"#) && texts.contains(r#""Keypad":"Ziffernblock""#)
+    );
     // The show names this picture, but there is none.
     assert!(request(&page, "GET /icon/4 HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404 "));
     let mut browser = page.browser(None);

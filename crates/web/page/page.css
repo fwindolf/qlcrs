@@ -190,7 +190,7 @@ input[type=range] { accent-color: var(--edit); margin: 0; pointer-events: none; 
 #universes th:nth-child(n+2):nth-child(-n+5) { width: 21%; }
 #config select { width: 100%; min-width: 140px; }
 #sound label { flex: 1 1 200px; max-width: 480px; min-width: 0; }
-#config #add select, #people select { width: 280px; }
+#config #add select, #people select { width: 340px; max-width: 100%; }
 #universes td:last-child { text-align: center; }
 #config input[type=checkbox] { width: 20px; min-height: 20px; accent-color: var(--edit); }
 #config form { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -201,7 +201,7 @@ input[type=range] { accent-color: var(--edit); margin: 0; pointer-events: none; 
 .problem { color: var(--danger-ink); margin: 0 0 8px; }
 
 @media (max-width: 640px) {
-  header { flex-wrap: wrap; gap: 0 8px; padding: 0 8px; }
+  header { flex-wrap: wrap; gap: 4px 8px; padding: 0 8px; }
   nav a { padding: 12px 8px; }
   #project { display: none; }
   #load { margin-left: auto; }

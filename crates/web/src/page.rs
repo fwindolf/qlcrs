@@ -1,5 +1,6 @@
 //! The page that browsers show, and what it has to know about the show to draw the console.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::Path;
@@ -10,6 +11,7 @@ use qlcrs_core::{
     MatrixSetting, PatternRef, Primary, QtFont, Show, SideFader, Speed, SpeedSource, Style, Tempo,
     Timing, Widget, WidgetId, WidgetKind, WidgetState, duration,
 };
+use qlcrs_language::{ENGLISH, Language, SAID};
 use serde_json::{Value, json};
 
 use crate::told;
@@ -34,6 +36,23 @@ pub fn file(path: &str) -> Option<(&'static str, &'static [u8])> {
         ),
         _ => return None,
     })
+}
+
+/// What the page says, in the language of the browser, because everybody reads on a device of their own.
+pub fn texts(accepted: &str) -> (&'static str, Vec<u8>) {
+    let wanted = accepted.split([',', ';']).map(str::trim);
+    let language = wanted.filter_map(Language::of_locale).next().unwrap_or(ENGLISH);
+    let page = [include_str!("../page/index.html"), include_str!("../page/page.js")];
+    let is_needed = |text: &str| SAID.contains(&text) || page.iter().any(|it| it.contains(text));
+    let texts = language.texts().into_iter().flatten().filter(|(text, _)| is_needed(text));
+    let texts: BTreeMap<_, _> = texts.collect();
+    let code = format!(
+        "\"use strict\";\nconst LANGUAGE = {};\nconst SAID = {};\nconst TEXTS = {};\n",
+        json!(language.code),
+        json!(SAID),
+        json!(texts),
+    );
+    ("text/javascript; charset=utf-8", code.into())
 }
 
 /// What tells the kind of a picture.

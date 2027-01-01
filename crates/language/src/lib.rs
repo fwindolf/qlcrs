@@ -7,6 +7,10 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
 
+pub use said::SAID;
+
+mod said;
+
 #[cfg(feature = "test-support")]
 pub mod check;
 
@@ -103,7 +107,7 @@ pub const OTHERS: [Language; 13] = languages![
 /// These have all texts, and a test keeps them so. The others have what QLC+ has, and English for the rest.
 pub const COMPLETE: [&str; 1] = ["de"];
 
-type Texts = BTreeMap<String, String>;
+pub type Texts = BTreeMap<String, String>;
 
 impl Language {
     /// Finds one by the name of a locale, such as `de`, `de_AT` or `pt-BR`.
@@ -128,8 +132,8 @@ impl Language {
         self == ENGLISH || COMPLETE.contains(&self.code)
     }
 
-    /// Its file, which is read once and only if it is needed.
-    fn texts(self) -> Option<&'static Texts> {
+    /// Its file, which is read once and only if it is needed. English has none.
+    pub fn texts(self) -> Option<&'static Texts> {
         static READ: [OnceLock<Texts>; OTHERS.len()] = [const { OnceLock::new() }; OTHERS.len()];
         let at = OTHERS.iter().position(|language| *language == self)?;
         // A test reads all of them.
@@ -199,6 +203,61 @@ pub fn fill(english: &'static str, values: &[(&str, &dyn Display)]) -> String {
     filled + rest
 }
 
+/// Translates what the engine or an adapter says, if it is in [`SAID`]. Any other text stays as it is, such as an error
+/// of the system.
+pub fn heard(text: &str) -> String {
+    heard_as(text, SAID, DEEPEST)
+}
+
+/// The name of a device. One of its own stays as it is, also if it looks like a message.
+pub fn device_name(name: &str) -> String {
+    heard_as(name, &["Default device", "Device {number}"], 0)
+}
+
+/// What stands for these names is a message or a phrase itself. Anything else can be a name that the user gave.
+const PHRASES: [&str; 6] = ["error", "expected", "folder", "part", "right", "what"];
+/// A name can be long and look like messages inside each other without an end.
+const DEEPEST: usize = 4;
+
+fn heard_as(text: &str, templates: &[&'static str], deepest: usize) -> String {
+    if spoken() == ENGLISH {
+        return text.into();
+    }
+    let fitting = templates.iter().filter_map(|template| Some((*template, parts(text, template)?)));
+    // The one that explains most of the text.
+    let best =
+        fitting.min_by_key(|(_, parts)| parts.iter().map(|(_, part)| part.len()).sum::<usize>());
+    let Some((template, parts)) = best else { return text.into() };
+    let inside = |name, part: &str| match deepest > 0 && PHRASES.contains(&name) {
+        true => heard_as(part, templates, deepest - 1),
+        false => part.into(),
+    };
+    let parts: Vec<_> = parts.into_iter().map(|(name, part)| (name, inside(name, part))).collect();
+    let values: Vec<_> = parts.iter().map(|(name, part)| (*name, part as &dyn Display)).collect();
+    fill(template, &values)
+}
+
+/// What stands for each name of the template, if the text was made from it.
+fn parts<'a>(text: &'a str, template: &'static str) -> Option<Vec<(&'static str, &'a str)>> {
+    let (start, mut names) = template.split_once('{').unwrap_or((template, ""));
+    let mut rest = text.strip_prefix(start)?;
+    let mut parts = vec![];
+    while let Some((name, after)) = names.split_once('}') {
+        let (between, more) = after.split_once('{').unwrap_or((after, ""));
+        // The last one reaches to the end.
+        let (part, behind) = match more.is_empty() {
+            true => (rest.strip_suffix(between)?, ""),
+            false => rest.split_once(between)?,
+        };
+        if part.is_empty() {
+            return None;
+        }
+        parts.push((name, part));
+        (rest, names) = (behind, more);
+    }
+    rest.is_empty().then_some(parts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +288,25 @@ mod tests {
         assert_eq!(tr!("{count} of {name}", name, count), "2 of {count}");
         assert_eq!(tr!("{count} fixtures", count = count + 1), "3 fixtures");
         assert_eq!(tr!("a test" => "Level"), "Level");
+    }
+
+    #[test]
+    fn a_text_of_somebody_else_is_taken_apart() {
+        let all = &["Delete", "Delete {name}?", "{name}: {error}"];
+        assert_eq!(heard_as("Delete x?", all, 1), "Delete x?");
+        assert_eq!(parts("a: b: c", all[2]), Some(vec![("name", "a"), ("error", "b: c")]));
+        assert_eq!(parts("Delete", all[0]), Some(vec![]));
+        assert_eq!(parts("Delete it", all[0]), None);
+        assert_eq!(parts("Delete ?", all[1]), None);
+        speak(Language::of_locale("de").unwrap());
+        assert_eq!(heard_as("Delete: Delete", all, 1), format!("Delete: {}", tr!("Delete")));
+        assert_eq!(heard_as("nothing of it", all, 1), "nothing of it");
+        let said = "Somebody else has changed function 7 in the meantime.";
+        assert_eq!(heard(said), "Jemand anders hat inzwischen Funktion 7 geändert.");
+        assert_eq!(device_name("Device 3"), "Gerät 3");
+        assert_eq!(device_name("Line 1: Front"), "Line 1: Front");
+        // It ends, and soon.
+        let long = "a: ".repeat(100_000);
+        assert_eq!(heard(&long), long);
     }
 }

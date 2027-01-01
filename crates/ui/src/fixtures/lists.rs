@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, Context, Window};
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, LeftOut, LeftOutReason, Show, add_rig};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{heard, text, tr, translate};
 
 use super::Fixtures;
 use super::details::address_range;
@@ -90,7 +90,7 @@ impl Fixtures {
         let lost = added.lost_groups.iter();
         parts
             .extend(lost.map(|name| tr!("The group {name} was left out with its fixtures.", name)));
-        parts.extend(skipped.iter().map(|it| format!("{it}.")));
+        parts.extend(skipped.iter().map(|it| format!("{}.", heard(it))));
 
         let new = added.commands.iter().filter_map(|command| match command {
             Command::PutFixture(id, _) => Some(Row::Fixture(*id)),
@@ -158,7 +158,7 @@ impl Fixtures {
             };
             let parts: Vec<_> = changed
                 .iter()
-                .map(|it| tr!("The list only has the name of the {it}.", it))
+                .map(|it| tr!("The list only has the name of the {it}.", it = heard(it)))
                 .collect();
             let losses = (!parts.is_empty()).then_some(ListLosses::Exported(parts));
             session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
@@ -187,7 +187,7 @@ pub(super) fn sentence(show: &Show, rig: &Show, LeftOut { fixture, reason }: &Le
         },
         LeftOutReason::End => tr!("the universe ends before its last channel").into(),
         LeftOutReason::NoType => tr!("its type is missing").into(),
-        LeftOutReason::Refused(error) => error.clone(),
+        LeftOutReason::Refused(error) => heard(error),
     };
     tr!("{name} ({place}) was left out: {reason}.", name = fixture.name, place, reason)
 }

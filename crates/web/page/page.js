@@ -14,6 +14,46 @@ function make(name, { on = {}, set = {}, data = {}, ...own } = {}, ...inside) {
   return element;
 }
 
+// Texts
+
+// The code has every text in English. TEXTS has them in the language of the browser.
+const say = (text, values = {}) =>
+  (TEXTS[text] ?? text).replace(/\{(\w+)\}/g, (name, key) => values[key] ?? name);
+
+// What the engine and the server say comes in English. SAID has it with names in braces for what changes.
+// As in crates/language, only what stands for some names is a message itself, and not a name of the user.
+const PHRASES = ["error", "expected", "folder", "part", "right", "what"];
+const TEMPLATES = SAID.map((said) => {
+  const words = said.split(/\{\w+\}/).map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+  return { said, names: said.match(/(?<=\{)\w+/g) ?? [], pattern: new RegExp(`^${words.join("(.+?)")}$`, "s") };
+});
+
+function heard(text, deepest = 4) {
+  let best;
+  for (const template of LANGUAGE === "en" ? [] : TEMPLATES) {
+    const found = template.pattern.exec(text)?.slice(1);
+    const length = found?.join("").length;
+    // The one that explains most of the text.
+    if (found && !(length >= best?.length)) best = { ...template, found, length };
+  }
+  if (!best) return text;
+  const inside = (name, part) => (deepest && PHRASES.includes(name) ? heard(part, deepest - 1) : part);
+  return say(best.said, Object.fromEntries(best.names.map((name, at) => [name, inside(name, best.found[at])])));
+}
+
+// Other names of devices are their own, also if they look like a message.
+const deviceName = (name) => (/^(Default device|Device \d+)$/.test(name) ? heard(name) : name);
+
+document.documentElement.lang = LANGUAGE;
+for (const element of document.body.querySelectorAll("*")) {
+  for (const name of ["title", "aria-label", "placeholder"]) {
+    if (element.hasAttribute(name)) element.setAttribute(name, say(element.getAttribute(name)));
+  }
+  for (const part of element.childNodes) {
+    if (part.nodeType === Node.TEXT_NODE && part.data.trim()) part.data = part.data.replace(part.data.trim(), () => say(part.data.trim()));
+  }
+}
+
 // Connection
 
 let socket;
@@ -50,7 +90,7 @@ function setLost(isLost) {
 async function connectIfWelcome() {
   try {
     const answer = await fetch(location.pathname, { cache: "no-store" });
-    if (answer.status === 401) return tell("This login is not valid any more. Reload the page to log in.");
+    if (answer.status === 401) return tell(say("This login is not valid any more. Reload the page to log in."));
   } catch {
     // Nobody is there yet.
   }
@@ -68,7 +108,7 @@ function connect() {
     own.close();
     // The engine has let go of everything.
     held.clear();
-    tell("No connection to QLCrs. Trying again.");
+    tell(say("No connection to QLCrs. Trying again."));
     setLost(true);
     setTimeout(wasOpen ? connect : connectIfWelcome, 1000);
   };
@@ -96,7 +136,7 @@ function hear(text) {
   if (parts[0] === "ALERT") {
     // What was chosen is not so.
     if (settings) drawSettings(true);
-    return tell(text.slice(6), settings || tab !== "config" ? 6 : 0);
+    return tell(heard(text.slice(6)), settings || tab !== "config" ? 6 : 0);
   }
   if (parts[0] === "QLCRS") {
     if (parts[1] === "SHOW") drawWhenFree(JSON.parse(text.slice(11)));
@@ -170,7 +210,7 @@ $("file").onchange = () => {
   const [file] = $("file").files;
   if (!file) return;
   $("file").value = "";
-  confirmed(`Open ${file.name}? It replaces the show that is running, for everybody.`, "Open", () => upload("/loadProject", file));
+  confirmed(say("Open {name}? It replaces the show that is running, for everybody.", file), say("Open"), () => upload("/loadProject", file));
 };
 
 function confirmed(question, yes, act) {
@@ -194,24 +234,24 @@ $("fixture").onchange = async () => {
 
 async function load(file, path) {
   const answer = await upload(path, file);
-  if (answer?.ok) tell(`${file.name} loaded`, 6, true);
+  if (answer?.ok) tell(say("{name} loaded", file), 6, true);
   if (answer?.status !== 409) return;
   untell();
-  confirmed(`${answer.text} Replace it? Shows that use it keep the one they have.`, "Replace", () => load(file, "/replaceFixture"));
+  confirmed(say("{problem} Replace it? Shows that use it keep the one they have.", { problem: heard(answer.text) }), say("Replace"), () => load(file, "/replaceFixture"));
 }
 
 async function upload(path, file) {
   const form = new FormData();
   form.append("file", file);
-  tell(`Loading ${file.name}`, 0, true);
+  tell(say("Loading {name}", file), 0, true);
   try {
     const answer = await fetch(path, { method: "POST", body: form });
     const text = await answer.text();
     if (answer.ok) untell();
-    else tell(text, 10);
+    else tell(heard(text), 10);
     return { ok: answer.ok, status: answer.status, text };
   } catch {
-    tell(`${file.name} was not sent.`, 10);
+    tell(say("{name} was not sent.", file), 10);
   }
 }
 
@@ -417,7 +457,7 @@ class Widget {
   dial() {
     this.label();
     this.element.classList.add("missing");
-    this.element.append(make("span", { textContent: "Not in the browser" }));
+    this.element.append(make("span", { textContent: say("Not in the browser") }));
   }
 
   pad() {
@@ -429,7 +469,7 @@ class Widget {
     element.classList.add("centre");
     element.tabIndex = 0;
     element.setAttribute("role", "button");
-    if (!this.face.caption) element.ariaLabel = `Button ${this.id}`;
+    if (!this.face.caption) element.ariaLabel = say("Button {id}", this);
     if (icon) element.append(this.picture("icon"));
     element.append(make("span", { textContent: this.face.caption }));
     let down = false;
@@ -470,7 +510,7 @@ class Widget {
     const name = make("span", { className: "name", textContent: face.caption });
     element.classList.add("fader");
     element.classList.toggle("inverted", inverted);
-    const title = face.caption || `Slider ${this.id}`;
+    const title = face.caption || say("Slider {id}", this);
     const track = slider(low, low, high, title, (value) => this.send(value));
     const wheel = make("div", { className: "dial", tabIndex: 0 });
     let at = low;
@@ -506,8 +546,8 @@ class Widget {
       // As in the window: a click starts and pauses it, the right button resets it.
       element.tabIndex = 0;
       element.setAttribute("role", "button");
-      element.ariaLabel = this.face.caption || "Clock";
-      element.title = "Click to start or pause, right-click to reset";
+      element.ariaLabel = this.face.caption || say("Clock");
+      element.title = say("Click to start or pause, right-click to reset");
       element.onclick = () => this.send("S");
       element.onkeydown = (event) => {
         if (event.key !== " " && event.key !== "Enter") return;
@@ -529,7 +569,7 @@ class Widget {
   triggers() {
     const { element } = this;
     element.classList.add("centre");
-    const button = make("button", { textContent: this.face.caption || "Audio Triggers" });
+    const button = make("button", { textContent: this.face.caption || say("Audio Triggers") });
     button.onclick = () => this.send(button.ariaPressed === "true" ? 0 : 255);
     element.append(button);
     this.hear = (what, [value]) => {
@@ -544,12 +584,12 @@ class Widget {
     element.classList.toggle("solo", solo);
     this.page = 0;
     const title = make("span", { className: "name" });
-    const turn = make("button", { textContent: "Off", title: "Enable or disable this frame" });
+    const turn = make("button", { textContent: say("Off"), title: say("Enable or disable this frame") });
     const name = () => {
       const page = pages?.[this.page];
-      const parts = [face.caption, pages && (page || `Page ${this.page + 1}`)];
+      const parts = [face.caption, pages && (page || say("Page {number}", { number: this.page + 1 }))];
       title.textContent = parts.filter(Boolean).join(" - ");
-      turn.textContent = face.own.enabled ? "On" : "Off";
+      turn.textContent = face.own.enabled ? say("On") : say("Off");
       turn.ariaPressed = String(face.own.enabled);
     };
     if (!face.isPage) {
@@ -562,7 +602,7 @@ class Widget {
       const show_fold = (now) => {
         element.classList.toggle("collapsed", now);
         arrow.textContent = now ? "+" : "−";
-        arrow.ariaLabel = now ? "Expand" : "Collapse";
+        arrow.ariaLabel = now ? say("Expand") : say("Collapse");
       };
       show_fold(folded.get(id) ?? collapsed);
       turn.onclick = () => this.send("FRAME_DISABLE", face.own.enabled ? 0 : 1);
@@ -570,7 +610,7 @@ class Widget {
         make("button", { className: "turn", textContent: text, ariaLabel: label, onclick: () => this.send(command) });
       element.append(make("div", { className: header ? "head" : "head folded" },
         arrow, title, enableButton ? turn : null,
-        pages && page("‹", "Previous page", "PREV_PG"), pages && page("›", "Next page", "NEXT_PG")));
+        pages && page("‹", say("Previous page"), "PREV_PG"), pages && page("›", say("Next page"), "NEXT_PG")));
     }
     name();
     this.hear = (what, [value]) => {
@@ -597,7 +637,7 @@ class Widget {
     cues.forEach((cue, at) => {
       const note = make("td", { textContent: cue[4] });
       if (show.mayEdit) {
-        note.title = "Double-click to write a note";
+        note.title = say("Double-click to write a note");
         note.ondblclick = () => this.writeNote(note, at);
       }
       const cells = [at + 1, ...cue.slice(0, 4)].map((text) => make("td", { textContent: text }));
@@ -614,7 +654,7 @@ class Widget {
       };
       body.append(row);
     });
-    const titles = ["#", "Name", "Fade In", "Fade Out", "Duration", "Notes"];
+    const titles = ["#", say("Name"), say("Fade In"), say("Fade Out"), say("Duration"), say("Notes")];
     const head = make("thead", {}, make("tr", {}, ...titles.map((text) => make("th", { textContent: text }))));
     const scroll = make("div", { className: "scroll" }, make("table", {}, head, body));
     this.scroll = scroll;
@@ -629,12 +669,12 @@ class Widget {
     };
     const button = (label, command) =>
       make("button", { ariaLabel: label, title: label, onclick: () => this.send(command) });
-    const play = button("Play", "PLAY");
-    const stop = button("Stop", "STOP");
-    const back = button("Previous cue", "PREV");
-    const next = button("Next cue", "NEXT");
+    const play = button(say("Play"), "PLAY");
+    const stop = button(say("Stop"), "STOP");
+    const back = button(say("Previous cue"), "PREV");
+    const next = button(say("Next cue"), "NEXT");
     [back.textContent, next.textContent] = ["⏮︎", "⏭︎"];
-    const signs = { play: ["Play", "▶︎"], pause: ["Pause", "⏸︎"], stop: ["Stop", "⏹︎"] };
+    const signs = { play: [say("Play"), "▶︎"], pause: [say("Pause"), "⏸︎"], stop: [say("Stop"), "⏹︎"] };
     const paint = (button, picture, blinks) => {
       const [label, sign] = signs[picture.replace(/^player_|\.png$/g, "")] ?? signs.play;
       button.textContent = sign;
@@ -645,7 +685,7 @@ class Widget {
     paint(stop, "player_stop.png", "0");
     const ends = ["above", "below"].map((end) => make("span", { className: `end ${end}` }));
     const parts = ["", ""].map(() => make("span"));
-    const fader = top && slider(0, 0, top, "Side fader", (value) => this.send("CUE_SIDECHANGE", value));
+    const fader = top && slider(0, 0, top, say("Side fader"), (value) => this.send("CUE_SIDECHANGE", value));
     if (top) {
       element.append(make("div", { className: "fader" }, parts[0], ends[0], fader, ends[1], parts[1]));
     }
@@ -680,7 +720,7 @@ class Widget {
     if (cell.querySelector("input")) return;
     const old = cell.textContent;
     held.add(cell);
-    const input = make("input", { value: old, ariaLabel: "Note" });
+    const input = make("input", { value: old, ariaLabel: say("Notes") });
     const end = (text) => {
       input.onblur = null;
       cell.textContent = text;
@@ -703,7 +743,7 @@ class Widget {
     const rest = make("div", { className: "rest" });
     if (named) rest.append(make("span", { textContent: face.caption }));
     const pickers = new Map(colours.map((at) => {
-      const picker = make("input", { type: "color", ariaLabel: `Colour ${at + 1}` });
+      const picker = make("input", { type: "color", ariaLabel: say("Colour {number}", { number: at + 1 }) });
       picker.oninput = () =>
         this.send("MATRIX_COLOR_CHANGE", `COLOR_${at + 1}`, parseInt(picker.value.slice(1), 16));
       // It only follows others without the focus.
@@ -711,8 +751,8 @@ class Widget {
       return [at + 1, picker];
     }));
     if (pickers.size) rest.append(make("div", { className: "row" }, ...pickers.values()));
-    const choice = patterns && make("select", { ariaLabel: "Pattern" },
-      ...show.patterns.map((name) => make("option", { textContent: name })));
+    const choice = patterns && make("select", { ariaLabel: say("Pattern") },
+      ...show.patterns.map((name) => make("option", { value: name, textContent: patternName(name) })));
     if (choice) {
       choice.onchange = () => this.send("MATRIX_COMBO_CHANGE", choice.value);
       rest.append(choice);
@@ -724,7 +764,7 @@ class Widget {
         return make("label", {}, control.knob,
           slider(0, 0, 255, control.knob, (value) => this.send("MATRIX_KNOB", number, value)));
       }
-      const button = make("button", { textContent: control.text ?? "", onclick: () => this.send("MATRIX_PUSHBUTTON", number) });
+      const button = make("button", { textContent: control.text === "Reset" ? say("Reset") : control.text ?? "", onclick: () => this.send("MATRIX_PUSHBUTTON", number) });
       if (control.colour) {
         button.style.background = control.colour;
         button.ariaLabel = control.colour;
@@ -742,6 +782,10 @@ class Widget {
     };
   }
 }
+
+// The names of the patterns of QLC+ itself. Those of scripts are their own.
+const patternName = (name) =>
+  ({ "Plain Color": say("Plain Color"), Text: say("Text"), Image: say("Image"), "Audio Spectrum": say("Audio Spectrum") })[name] ?? name;
 
 function makeKnob(wheel, { low, high, name, inverted }, now, act) {
   const up = inverted ? -1 : 1;
@@ -821,7 +865,7 @@ function hearChannels(parts) {
 
 function channelFader({ number, kind }) {
   const output = make("output");
-  const track = slider(0, 0, 255, `Channel ${number}`, (value) => {
+  const track = slider(0, 0, 255, say("Channel {channel}", { channel: number }), (value) => {
     output.textContent = value;
     send("CH", channel(number), value);
   });
@@ -830,7 +874,7 @@ function channelFader({ number, kind }) {
   const mark = make("div", { className: "kind", textContent: kind && !colour?.replace("#000000", "") ? KINDS[group] ?? "" : "" });
   if (colour && colour !== "#000000") mark.style.background = colour;
   const reset = make("button", {
-    textContent: "×", ariaLabel: `Reset channel ${number}`,
+    textContent: "×", ariaLabel: say("Reset channel {number}", { number }),
     onclick: () => send("QLC+API", "sdResetChannel", channel(number)),
   });
   return make("div", { className: "fader" }, mark, output, track, make("span", { textContent: number }), reset);
@@ -849,9 +893,9 @@ const key = (text, act, size = "") => make("button", { type: "button", className
 $("keys").append(
   ...KEYS.map(([text, letters]) => key(text, () => (line.value += letters))),
   key("ENTER", enter, "wide"), key("BY", () => (line.value += " BY ")),
-  key("Clear", () => (line.value = ""), "half"),
-  key("Reset channels", resetChannels, "half"),
-  key("Reset universe 1", () => send("QLC+API", "sdResetUniverse", 1), "apart"),
+  key(say("Clear"), () => (line.value = ""), "half"),
+  key(say("Reset channels"), resetChannels, "half"),
+  key(say("Reset universe 1"), () => send("QLC+API", "sdResetUniverse", 1), "apart"),
 );
 $("command").onsubmit = (event) => {
   event.preventDefault();
@@ -879,7 +923,7 @@ function enter() {
   const change = /^([+-])(\d+)$/.exec(what ?? "");
   const values = /^(\d+)(?:T(\d+))?$/.exec(what ?? "");
   if (!channels.length || !(change || values)) {
-    return tell("Type for example 1 THRU 10 AT 255, or 5 AT +10.", 6);
+    return tell(say("Type for example 1 THRU 10 AT 255, or 5 AT +10."), 6);
   }
   line.value = "";
   untell();
@@ -906,7 +950,7 @@ function finishKeypad(parts) {
 
 function resetChannels() {
   const channels = range(typed().split("A")[0]);
-  if (!channels.length) return tell("Type the channel to reset, for example 1 THRU 10.", 6);
+  if (!channels.length) return tell(say("Type the channel to reset, for example 1 THRU 10."), 6);
   line.value = "";
   channels.forEach((number) => send("QLC+API", "sdResetChannel", number));
 }
@@ -914,7 +958,7 @@ function resetChannels() {
 // Configuration
 
 let settings;
-const LEVELS = [[10, "Virtual Console"], [20, "Virtual Console and Simple Desk"], [100, "Everything"]];
+const LEVELS = [[10, say("Virtual Console")], [20, say("Virtual Console and Simple Desk")], [100, say("Everything")]];
 
 // Without an answer of the browser, it may be open.
 const mayBeOpen = (list) => !CSS.supports("selector(:open)") || list.matches(":open");
@@ -990,7 +1034,7 @@ function opensOnly(list) {
 
 function choice(name, options, act) {
   const list = make("select", { ariaLabel: name }, ...options.map(({ text, value, isChosen, why }) =>
-    make("option", { textContent: why ? `${text} (${why})` : text, value, selected: isChosen, disabled: Boolean(why) && !isChosen })));
+    make("option", { textContent: why ? `${text} (${heard(why)})` : text, value, selected: isChosen, disabled: Boolean(why) && !isChosen })));
   // Long names of devices can differ at the end.
   list.title = list.selectedOptions[0]?.textContent ?? "";
   list.onchange = () => {
@@ -1003,49 +1047,53 @@ function choice(name, options, act) {
 
 const problem = (text) => make("div", { className: "problem", textContent: text });
 
+const ROLES = [say("Input"), say("Output"), say("Feedback")];
+
 const titled = (...titles) => make("thead", {}, make("tr", {}, ...titles.map((text) => make("th", { textContent: text }))));
 
 function universeRows({ universes, profiles }) {
   const rows = universes.map((universe, id) => {
     const lists = universe.lists.map((devices, at) => {
       const role = ["INPUT", "OUTPUT", "FB"][at];
-      const title = `${["Input", "Output", "Feedback"][at]} of ${universe.name}`;
+      const title = say("{role} of {universe}", { role: ROLES[at], universe: universe.name });
       if (at === 1 && universe.outputs > 1) {
-        return make("td", { data: { title: "Output" }, textContent: `${universe.outputs} outputs, change them in the window` });
+        return make("td", { data: { title: ROLES[at] }, textContent: say("{outputs} outputs, change them in the window", universe) });
       }
-      const options = devices.map(({ name, ...device }) => ({ text: name, ...device }));
-      const none = { text: "None", value: "", isChosen: !devices.some((device) => device.isChosen) };
-      return make("td", { data: { title: ["Input", "Output", "Feedback"][at] } }, choice(title, [none, ...options], (value) =>
+      const options = devices.map(({ name, ...device }) => ({ text: deviceName(name), ...device }));
+      const none = { text: say("None"), value: "", isChosen: !devices.some((device) => device.isChosen) };
+      return make("td", { data: { title: ROLES[at] } }, choice(title, [none, ...options], (value) =>
         value ? send("QLCRS", "CONNECT", id, role, value) : send("QLC+IO", role, id, "None", -1)));
     });
-    const names = [{ text: "None", value: "None", isChosen: !universe.profile }]
+    const names = [{ text: say("None"), value: "None", isChosen: !universe.profile }]
       .concat(profiles.map((name) => ({ text: name, value: name, isChosen: name === universe.profile })));
-    const profile = choice(`Profile of ${universe.name}`, names, (name) => send("QLC+IO", "PROFILE", id, name));
+    // The library may not have it, or not yet.
+    if (universe.profile && !profiles.includes(universe.profile)) names.push({ text: universe.profile, value: universe.profile, isChosen: true });
+    const profile = choice(say("Profile of {name}", universe), names, (name) => send("QLC+IO", "PROFILE", id, name));
     profile.disabled = !universe.hasInput;
     const passes = make("input", {
-      type: "checkbox", checked: universe.passes, ariaLabel: `Passthrough of ${universe.name}`,
+      type: "checkbox", checked: universe.passes, ariaLabel: say("Passthrough of {name}", universe),
       onchange: () => send("QLC+IO", "PASSTHROUGH", id, passes.checked),
     });
-    const name = make("td", { className: "name" }, universe.name, ...universe.problems.map(problem));
+    const name = make("td", { className: "name" }, universe.name, ...universe.problems.map((text) => problem(heard(text))));
     const [input, output, feedback] = lists;
-    return make("tr", {}, name, input, output, feedback, make("td", { data: { title: "Profile" } }, profile), make("td", { data: { title: "Passthrough" } }, passes));
+    return make("tr", {}, name, input, output, feedback, make("td", { data: { title: say("Profile") } }, profile), make("td", { data: { title: say("Passthrough") } }, passes));
   });
-  return [titled("Universe", "Input", "Output", "Feedback", "Profile", "Passthrough"), make("tbody", {}, ...rows)];
+  return [titled(say("Universe"), ...ROLES, say("Profile"), say("Passthrough")), make("tbody", {}, ...rows)];
 }
 
 function soundLists({ sound, soundProblem }) {
   const lists = sound.map((devices, at) => {
-    const title = ["Input", "Output"][at];
-    const options = devices.map(({ name, ...device }) => ({ text: name, ...device }));
+    const title = ROLES[at];
+    const options = devices.map(({ name, ...device }) => ({ text: deviceName(name), ...device }));
     const list = choice(title, options, (value) => send("QLC+IO", ["AUDIOIN", "AUDIOOUT"][at], value));
-    const missing = devices.filter(({ isChosen, why }) => isChosen && why).map(({ name }) => problem(`${name}: Not plugged in`));
+    const missing = devices.filter(({ isChosen, why }) => isChosen && why).map(({ name }) => problem(`${deviceName(name)}: ${heard("Not plugged in")}`));
     return make("label", {}, title, list, ...missing);
   });
-  return soundProblem ? [...lists, problem(soundProblem)] : lists;
+  return soundProblem ? [...lists, problem(heard(soundProblem))] : lists;
 }
 
 function levels(now) {
-  const own = now < LEVELS[0][0] ? [[now, now < 1 ? "Nothing" : "Only sees the page"]] : [];
+  const own = now < LEVELS[0][0] ? [[now, now < 1 ? say("Nothing") : say("Only sees the page")]] : [];
   return [...own, ...LEVELS].map(([level, text], at, all) =>
     ({ text, value: level, isChosen: now >= level && now < (all[at + 1]?.[0] ?? Infinity) }));
 }
@@ -1055,7 +1103,7 @@ const userNamed = (wanted) => settings.users.list.find(({ name }) => name === wa
 // Without somebody who may do everything, nobody has to log in.
 function confirmedForAll(name, question, yes, act, asksAlways) {
   const isLast = settings.users.list.every((user) => (user.level >= 100) === (user.name === name));
-  const warning = "Then everybody can change everything without logging in.";
+  const warning = say("Then everybody can change everything without logging in.");
   if (isLast) confirmed(`${question} ${warning}`, yes, act);
   else if (asksAlways) confirmed(question, yes, act);
   else act();
@@ -1064,32 +1112,32 @@ function confirmedForAll(name, question, yes, act, asksAlways) {
 function userRows(users) {
   if (!users.length) return [];
   const rows = users.map(({ name, level }) => {
-    const rights = choice(`What ${name} may use`, levels(level), (next) => {
+    const rights = choice(say("What {name} may use", { name }), levels(level), (next) => {
       const act = () => send("QLC+AUTH", "SET_USER_LEVEL", name, next);
       if (next >= 100) act();
-      else confirmedForAll(name, `Change what ${name} may use?`, "Change", act, false);
+      else confirmedForAll(name, say("Change what {name} may use?", { name }), say("Change"), act, false);
     });
     const password = make("input", {
-      type: "password", ariaLabel: `New password for ${name}`, placeholder: "New password", autocomplete: "new-password",
+      type: "password", ariaLabel: say("New password for {name}", { name }), placeholder: say("New password"), autocomplete: "new-password",
     });
     const change = (event) => {
       event.preventDefault();
       if (!password.value) return;
-      if (password.value.includes("|")) return tell("Passwords cannot contain |.", 6);
+      if (password.value.includes("|")) return tell(say("Passwords cannot contain |."), 6);
       // Somebody else may have changed the user since.
       const user = userNamed(name);
-      if (!user) return tell(`${name} does not exist any more.`, 6);
+      if (!user) return tell(say("{name} does not exist any more.", { name }), 6);
       send("QLC+AUTH", "ADD_USER", name, password.value, user.level);
       password.value = "";
     };
-    const form = make("form", { onsubmit: change }, password, make("button", { textContent: "Change" }));
+    const form = make("form", { onsubmit: change }, password, make("button", { textContent: say("Change") }));
     const remove = make("button", {
-      textContent: "Delete", ariaLabel: `Delete ${name}`,
-      onclick: () => confirmedForAll(name, `Delete the user ${name}?`, "Delete", () => send("QLC+AUTH", "DEL_USER", name), true),
+      textContent: say("Delete"), ariaLabel: say("Delete {name}", { name }),
+      onclick: () => confirmedForAll(name, say("Delete the user {name}?", { name }), say("Delete"), () => send("QLC+AUTH", "DEL_USER", name), true),
     });
-    return make("tr", { data: { key: name } }, make("td", { className: "name", textContent: name }), make("td", { data: { title: "May use" } }, rights), make("td", { data: { title: "Password" } }, form), make("td", {}, remove));
+    return make("tr", { data: { key: name } }, make("td", { className: "name", textContent: name }), make("td", { data: { title: say("May use") } }, rights), make("td", { data: { title: say("Password") } }, form), make("td", {}, remove));
   });
-  return [titled("Name", "May use", "Password", ""), make("tbody", {}, ...rows)];
+  return [titled(say("Name"), say("May use"), say("Password"), ""), make("tbody", {}, ...rows)];
 }
 
 let added;
@@ -1097,9 +1145,9 @@ $("new-level").append(...LEVELS.map(([level, text]) => make("option", { textCont
 $("add").onsubmit = (event) => {
   event.preventDefault();
   const [name, password] = [$("new-name").value.trim(), $("new-password").value];
-  if (`${name}${password}`.includes("|")) return tell("Names and passwords cannot contain |.", 6);
-  if (name.includes(":")) return tell("Names cannot contain a colon.", 6);
-  if (userNamed(name)) return tell(`${name} exists already.`, 6);
+  if (`${name}${password}`.includes("|")) return tell(say("Names and passwords cannot contain |."), 6);
+  if (name.includes(":")) return tell(say("Names cannot contain a colon."), 6);
+  if (userNamed(name)) return tell(say("{name} exists already.", { name }), 6);
   added = name;
   send("QLC+AUTH", "ADD_USER", name, password, $("new-level").value);
 };

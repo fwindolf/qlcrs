@@ -59,7 +59,8 @@ mod tests {
 
     #[test]
     fn every_text_can_be_translated() {
-        let problems = qlcrs_language::check::problems(&[Path::new("src")]).unwrap();
+        let problems =
+            qlcrs_language::check::problems(&[Path::new("src"), Path::new("../web/page")]).unwrap();
         assert!(problems.is_empty(), "{problems}");
     }
 }

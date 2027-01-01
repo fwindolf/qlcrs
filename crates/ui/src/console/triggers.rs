@@ -7,7 +7,7 @@ use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{AudioTriggers, DeskAction, Levels, Widget, WidgetId, WidgetState};
-use qlcrs_language::tr;
+use qlcrs_language::{heard, tr};
 
 use super::Console;
 use super::widgets::{Around, rim};
@@ -98,7 +98,8 @@ impl Console {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.use_widget(DeskAction::Enable(id, !enabled), cx);
             }));
-        let problem = now.devices.input_problem.clone().filter(|_| enabled).map(|problem| {
+        let problem = now.devices.input_problem.as_ref().filter(|_| enabled).map(|problem| {
+            let problem = heard(problem);
             div()
                 .id(("triggers-problem", id.0 as usize))
                 .flex_shrink_0()

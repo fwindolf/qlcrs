@@ -15,7 +15,7 @@ use crate::session::{Session, SoundLevel};
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
 use qlcrs_api::lines::{SOUND, key_of};
-use qlcrs_language::{tr, translate};
+use qlcrs_language::{device_name, heard, tr, translate};
 
 /// The widths of the columns behind the name of a device, in rems, as in the other list.
 const TICK: f32 = 5.5;
@@ -107,6 +107,7 @@ impl Audio {
     }
 
     fn row(&self, line: SoundLine, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let name = device_name(&line.name);
         let look = colours(cx);
         // Another device can have the ID of one that is gone.
         let key = match &line.device {
@@ -122,7 +123,7 @@ impl Audio {
             cell.child(
                 Checkbox::new(id)
                     .checked(is_chosen)
-                    .accessibility_label(format!("{}, {}", translate(role_name(role)), line.name))
+                    .accessibility_label(format!("{}, {}", translate(role_name(role)), name))
                     .on_change(cx.listener(move |this, &on: &bool, _, cx| {
                         this.choose(device.clone(), role, on, cx);
                     })),
@@ -130,8 +131,8 @@ impl Audio {
         });
         let muted = |text: String| div().min_w_0().truncate().text_sm().child(text);
         let whole = match &line.place {
-            Some(place) => format!("{}, {place}", line.name),
-            None => line.name.clone(),
+            Some(place) => format!("{name}, {place}"),
+            None => name.clone(),
         };
         let missing = line.is_missing.then(|| {
             h_flex()
@@ -154,7 +155,7 @@ impl Audio {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(line.name.clone()))
+                    .child(div().min_w_0().truncate().child(name.clone()))
                     .children(line.place.clone().map(|it| muted(it).text_color(look.ink_muted)))
                     .children(missing)
                     .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx)),
@@ -168,11 +169,14 @@ impl Render for Audio {
         let look = colours(cx);
         let devices = &self.session.read(cx).now().devices;
         let bad = match devices.adapters.get(SOUND) {
-            Some(AdapterState::Restarting { reason }) => Some(tr!("Restarts: {reason}", reason)),
+            Some(AdapterState::Restarting { reason }) => {
+                Some(tr!("Restarts: {reason}", reason = heard(reason)))
+            }
             Some(AdapterState::Unsupported) => Some(tr!("QLCrs cannot play sound here").into()),
             _ => None,
         };
-        let problems: Vec<_> = bad.into_iter().chain(devices.settings_problem.clone()).collect();
+        let problems: Vec<_> =
+            bad.into_iter().chain(devices.settings_problem.as_deref().map(heard)).collect();
         let rows: Vec<_> =
             sound_lines(devices).into_iter().map(|line| self.row(line, cx)).collect();
         let titles = h_flex()

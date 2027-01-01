@@ -7,6 +7,7 @@ use gpui_kit::*;
 use qlcrs_api::OnlineType;
 
 use crate::theme::{colours, sizes};
+use qlcrs_language::heard;
 
 /// What is known of the repository. Nothing asks it before the user does.
 #[derive(Default)]
@@ -29,9 +30,10 @@ pub fn fits(name: &str, search: &str) -> bool {
 
 /// Why something did not work, in the window that asked for it.
 pub fn problem_line(id: &'static str, problem: &SharedString, cx: &App) -> AnyElement {
+    let problem = heard(problem);
     let line = div().id(id).test_support().role(Role::Label);
     let line = line.aria_label(problem.clone()).text_sm().text_color(colours(cx).danger_ink);
-    line.child(problem.clone()).into_any_element()
+    line.child(problem).into_any_element()
 }
 
 /// The rows that the keyboard goes through. A row that gets the focus comes into sight.
