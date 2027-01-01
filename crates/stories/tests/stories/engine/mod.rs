@@ -9,6 +9,7 @@ mod media;
 mod patterns;
 mod project;
 mod scenes;
+mod scripts;
 mod shows;
 mod stage;
 mod widgets;
@@ -23,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         scenes::tests(),
         patterns::tests(),
         media::tests(),
+        scripts::tests(),
         shows::tests(),
         widgets::tests(),
         devices::tests(),

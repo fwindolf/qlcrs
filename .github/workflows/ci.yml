@@ -90,10 +90,15 @@ jobs:
           for saved in '' --saved --edited; do
             cargo run --locked --release -p qlcrs-compare -- --qlc4 --desk $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows
           done
+      - name: Run scripts
+        if: ${{ matrix.options }}
+        run: |
+          tools/reference/make-scripts.py ~/shows-scripts
+          cargo run --locked --release -p qlcrs-compare -- --qlc4 ~/qlcplus/reference ~/qlcplus/resources ~/shows-scripts
       - name: Play what QLCrs saves
         if: ${{ matrix.options }}
         run: |
           for saved in --saved --edited; do
-            cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures
+            cargo run --locked --release -p qlcrs-compare -- --qlc4 $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures ~/shows-scripts
             cargo run --locked --release -p qlcrs-compare -- --qlc4 --console $saved ~/qlcplus/reference-console ~/qlcplus/resources ~/shows ~/shows-pads ~/shows-controllers
           done

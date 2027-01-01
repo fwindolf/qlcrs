@@ -17,6 +17,11 @@ name = "sounds"
 path = "tests/adapter/sounds.rs"
 test = false
 
+[[bin]]
+name = "program"
+path = "tests/adapter/program.rs"
+test = false
+
 [lints]
 workspace = true
 

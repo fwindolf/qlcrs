@@ -6400,6 +6400,7 @@ dependencies = [
 name = "qlcrs-qlc"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "qlcrs-core",
  "roxmltree",
  "serde",

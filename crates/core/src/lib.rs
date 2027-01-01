@@ -26,6 +26,7 @@ mod playback;
 mod profile;
 mod rig;
 mod runner;
+mod script;
 mod show;
 mod simple_desk;
 mod sound;
@@ -74,6 +75,7 @@ pub use playback::{
 };
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, change_fixture};
+pub use script::{Program, Script};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,

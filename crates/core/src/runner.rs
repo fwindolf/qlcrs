@@ -6,15 +6,19 @@ use crate::beat::{BeatClock, Position};
 use crate::efx::EfxRun;
 use crate::matrix::{Canvas, LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent};
+use crate::script::{Awaited, Instruction, Number, ScriptRun};
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Chaser, FOREVER, Function, FunctionId, FunctionKind, Levels, Listener, ListenerId, Matrix,
-    PadRange, PatternSource, RunOrder, Sequence, Speed, SpeedSource, Tempo, Timeline, Timing,
-    Values, WidgetId,
+    Chaser, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels, Listener, ListenerId,
+    Matrix, PadRange, PatternSource, Program, RunOrder, Script, Sequence, Speed, SpeedSource,
+    Tempo, Timeline, Timing, Values, WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
+
+/// How often a script can start in one tick. After that, it waits for the next one.
+const MOST_STARTS: u32 = 10;
 
 /// Starts and stops functions, and the functions that these start in turn.
 ///
@@ -26,6 +30,9 @@ pub(crate) struct Runner {
     running: Vec<FunctionId>,
     /// To be started at the end of this tick.
     queue: Vec<FunctionId>,
+    /// Those that have ended in this tick and are still among the running ones.
+    #[serde(skip)]
+    ended: Vec<FunctionId>,
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
@@ -58,6 +65,9 @@ pub(crate) struct Runner {
     changes: Vec<FaderChange>,
     #[serde(skip)]
     events: Vec<RunEvent>,
+    /// What scripts have started, and which.
+    #[serde(skip)]
+    programs: Vec<(FunctionId, Program)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -145,6 +155,7 @@ enum State {
     Matrix(MatrixRun),
     Timeline(TimelineRun),
     Audio(AudioRun),
+    Script(ScriptRun),
 }
 
 /// The position in a chaser or sequence.
@@ -415,7 +426,8 @@ impl Runner {
                     self.adjust_level(functions, child, level);
                 }
             }
-            State::Audio(_) => {}
+            // Like in QLC+, a script gives its channels the level that it has when it sets the first.
+            State::Audio(_) | State::Script(_) => {}
             State::Steps(steps) => {
                 for step in steps.running.clone() {
                     self.dim_step(functions, step, level);
@@ -534,7 +546,8 @@ impl Runner {
         run.paused = on;
         let mut inside = Vec::new();
         match &mut run.state {
-            State::Idle | State::Efx(_) | State::Matrix(_) | State::Audio(_) => {}
+            State::Idle | State::Efx(_) | State::Matrix(_) | State::Audio(_) | State::Script(_) => {
+            }
             State::Timeline(run) => inside.extend(run.running()),
             State::Scene => self.changes.push(FaderChange::Pause { function: id, on }),
             State::Collection { active, .. } => inside.extend(active.iter().copied()),
@@ -699,24 +712,37 @@ impl Runner {
         self.finish_loading(functions);
         let mut first = true;
         loop {
-            let mut stopped = Vec::new();
             for id in self.running.clone() {
                 if self.runs[&id].stop {
                     self.finish(functions, id);
                     self.run(id).request = None;
-                    stopped.push(id);
+                    self.ended.push(id);
                 } else if first {
                     self.advance(functions, id, elapsed_ms);
                 }
             }
             first = false;
-            if stopped.is_empty() {
+            if self.ended.is_empty() {
                 break;
             }
-            self.running.retain(|id| !stopped.contains(id));
+            let ended = std::mem::take(&mut self.ended);
+            self.running.retain(|id| !ended.contains(id));
         }
+        // Scripts can start each other without end, and QLC+ then hangs.
+        let mut starts = BTreeMap::<_, u32>::new();
+        let mut later = Vec::new();
         while !self.queue.is_empty() {
             for id in std::mem::take(&mut self.queue) {
+                if matches!(functions[&id].kind, FunctionKind::Script(_)) {
+                    let count = starts.entry(id).or_default();
+                    *count += 1;
+                    if *count > MOST_STARTS {
+                        if !later.contains(&id) {
+                            later.push(id);
+                        }
+                        continue;
+                    }
+                }
                 if self.running.contains(&id) {
                     self.finish(functions, id);
                 } else {
@@ -726,6 +752,7 @@ impl Runner {
                 self.advance(functions, id, elapsed_ms);
             }
         }
+        self.queue = later;
         // Not earlier, because the next step of a chaser fades from them.
         self.held.retain(|id, _| self.running.contains(id));
         self.take_changes()
@@ -780,8 +807,10 @@ impl Runner {
                 let leads = self.led_by(id);
                 State::Audio(AudioRun::new(SoundId(self.sounds), start_ms, leads))
             }
+            FunctionKind::Script(_) => State::Script(ScriptRun::new()),
         };
         self.events.push(RunEvent::Started(id));
+        self.tell_scripts(Awaited::Start(id));
         let run = self.run(id);
         run.state = state;
         run.keep_levels = false;
@@ -902,6 +931,18 @@ impl Runner {
                     self.stop(id);
                 }
             }
+            State::Script(_) => {
+                let (State::Script(mut progress), FunctionKind::Script(script)) =
+                    (std::mem::take(&mut run.state), &functions[&id].kind)
+                else {
+                    unreachable!()
+                };
+                let goes_on = self.advance_script(functions, id, script, &mut progress, elapsed_ms);
+                self.run(id).state = State::Script(progress);
+                if !goes_on {
+                    self.stop(id);
+                }
+            }
             State::Steps(_) => {
                 let State::Steps(mut steps) = std::mem::take(&mut run.state) else {
                     unreachable!()
@@ -925,6 +966,7 @@ impl Runner {
             self.pause(functions, id, false);
         }
         self.events.push(RunEvent::Ended(id));
+        self.tell_scripts(Awaited::Stop(id));
         let run = self.run(id);
         let least_fade_out = std::mem::take(&mut run.least_fade_out);
         match std::mem::take(&mut run.state) {
@@ -933,6 +975,12 @@ impl Runner {
                 let own = run.overrides.fade_out.unwrap_or(functions[&id].speed.fade_out);
                 let fade_out = if own == 0 { least_fade_out } else { own };
                 self.ended_sounds.push((progress.id, fade_out));
+            }
+            State::Script(progress) => {
+                for function in progress.started {
+                    self.stop(function);
+                }
+                self.changes.push(FaderChange::LetGo { script: id });
             }
             State::Timeline(run) => {
                 for function in run.running() {
@@ -1194,16 +1242,130 @@ impl Runner {
         }
     }
 
+    fn tell_scripts(&mut self, event: Awaited) {
+        for run in self.runs.values_mut() {
+            if let State::Script(progress) = &mut run.state {
+                progress.notice(event);
+            }
+        }
+    }
+
+    /// Runs the lines up to the next wait. Returns whether the script goes on after that.
+    fn advance_script(
+        &mut self,
+        functions: &Functions,
+        id: FunctionId,
+        script: &Script,
+        progress: &mut ScriptRun,
+        elapsed_ms: u32,
+    ) -> bool {
+        if progress.waits(elapsed_ms) {
+            return true;
+        }
+        let exists = |id: &FunctionId| functions.contains_key(id);
+        while progress.next < script.len() && !self.is_stopped(id) {
+            let instruction = script.instruction(progress.next);
+            progress.next += 1;
+            // Like in QLC+, whatever could make the script run without end also ends the tick.
+            match instruction {
+                None => {}
+                Some(Instruction::StopOnExit(on)) => progress.stop_on_exit = *on,
+                Some(Instruction::Start(function)) => {
+                    if exists(function) {
+                        self.start(*function);
+                        if progress.stop_on_exit && !progress.started.contains(function) {
+                            progress.started.push(*function);
+                        }
+                    }
+                }
+                Some(Instruction::Stop(function)) => {
+                    self.stop(*function);
+                    progress.started.retain(|other| other != function);
+                }
+                Some(Instruction::Blackout(on)) => {
+                    self.changes.extend(on.map(FaderChange::Blackout));
+                    break;
+                }
+                Some(Instruction::Wait(time)) => {
+                    progress.wait_ms = Some(self.number(*time));
+                    break;
+                }
+                Some(Instruction::WaitForKey) => break,
+                Some(Instruction::WaitForStart(function)) => {
+                    if exists(function) {
+                        let is_running =
+                            self.running.contains(function) && !self.ended.contains(function);
+                        if !is_running {
+                            progress.waits_for = Some(Awaited::Start(*function));
+                        }
+                        break;
+                    }
+                }
+                Some(Instruction::WaitForStop(function)) => {
+                    if exists(function) {
+                        if !self.is_stopped(*function) {
+                            progress.waits_for = Some(Awaited::Stop(*function));
+                        }
+                        break;
+                    }
+                }
+                Some(Instruction::SetChannel { fixture, channel, value }) => {
+                    let [fixture, channel, value] =
+                        [fixture, channel, value].map(|number| self.number(*number));
+                    self.changes.push(FaderChange::Set {
+                        script: id,
+                        fixture: FixtureId(fixture),
+                        channel,
+                        value: value as u8,
+                        level: self.level(id),
+                    });
+                }
+                Some(Instruction::Run(program)) => self.programs.push((id, program.clone())),
+                Some(Instruction::Jump(label)) => {
+                    progress.next = label + 1;
+                    // What was stopped in the meantime belongs to whoever starts it next.
+                    progress.started.retain(|function| !self.is_stopped(*function));
+                    break;
+                }
+            }
+        }
+        let waits = progress.wait_ms.is_some_and(|left| left >= elapsed_ms);
+        progress.next < script.len() || waits || progress.waits_for.is_some()
+    }
+
+    /// Nobody wants it to run, though it may still do so until the next tick.
+    fn is_stopped(&self, id: FunctionId) -> bool {
+        self.runs.get(&id).is_none_or(|run| run.sources.is_empty())
+    }
+
+    fn number(&mut self, number: Number) -> u32 {
+        match number {
+            Number::Fixed(number) => number,
+            Number::Random(min, max) => {
+                let count = u64::from(max - min) + 1;
+                min + (self.next_random() % count) as u32
+            }
+        }
+    }
+
+    /// The programs that scripts have started since the last call.
+    pub fn take_programs(&mut self) -> Vec<(FunctionId, Program)> {
+        std::mem::take(&mut self.programs)
+    }
+
+    /// SplitMix64
+    fn next_random(&mut self) -> u64 {
+        self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut random = self.random;
+        random = (random ^ random >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        random = (random ^ random >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        random ^ random >> 31
+    }
+
     fn shuffled(&mut self, count: usize) -> Vec<usize> {
         let mut order: Vec<usize> = (0..count).collect();
         for last in (1..count).rev() {
-            // SplitMix64
-            self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut random = self.random;
-            random = (random ^ random >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            random = (random ^ random >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
-            random ^= random >> 31;
-            order.swap(last, (random % (last as u64 + 1)) as usize);
+            order.swap(last, (self.next_random() % (last as u64 + 1)) as usize);
         }
         order
     }
@@ -1344,6 +1506,7 @@ impl Runner {
         let own = function.speed.duration;
         match &function.kind {
             FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Audio(_) => own,
+            FunctionKind::Script(script) => script.length_ms(),
             FunctionKind::Matrix(_) => {
                 self.matrices.get(&id).map_or(0, |loaded| own.saturating_mul(loaded.steps()))
             }
@@ -1518,6 +1681,11 @@ impl Runner {
             run.blend_from = run.blend_from.filter(same_kind);
             match &mut run.state {
                 State::Idle | State::Scene | State::Matrix(_) | State::Audio(_) => {}
+                State::Script(progress) => {
+                    progress.started.retain(same_kind);
+                    progress.waits_for =
+                        progress.waits_for.filter(|awaited| same_kind(&awaited.function()));
+                }
                 State::Timeline(progress) => {
                     let gone = progress.set(timelines.remove(&id).expect("made above"));
                     orphans.extend(gone.into_iter().map(|function| (function, id)));

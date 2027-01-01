@@ -193,7 +193,10 @@ pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -
                 waiting.extend(function.children().into_iter().rev());
             }
             FunctionKind::Efx(efx) if only_moves(efx) => found.sets_position = true,
-            FunctionKind::Efx(_) | FunctionKind::Matrix(_) | FunctionKind::Audio(_) => {
+            FunctionKind::Efx(_)
+            | FunctionKind::Matrix(_)
+            | FunctionKind::Audio(_)
+            | FunctionKind::Script(_) => {
                 return Hint::Mixed;
             }
         }

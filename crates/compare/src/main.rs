@@ -31,9 +31,9 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
-    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
-    SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
-    WidgetKind, console_pages,
+    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Script, Show,
+    SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE,
+    Values, Widget, WidgetKind, console_pages,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -317,6 +317,9 @@ fn edit(show: &mut Show, with_all: bool) {
                 }
             }
             FunctionKind::Audio(_) => {}
+            FunctionKind::Script(script) => {
+                *script = Script::new(&format!("// edited: 100 %\n{}", script.text()));
+            }
         }
     }
     for (_, group) in &mut show.channels_groups {
@@ -483,12 +486,27 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
             continue;
         }
         let is_timeline = |function: &Function| matches!(function.kind, FunctionKind::Timeline(_));
-        let (level, later) =
-            if any(show, *id, &is_timeline) { (1.0, 1.0) } else { LEVELS[index % LEVELS.len()] };
+        // The reference program corrects levels after a tick, but a script can start a function within one.
+        let is_script = |function: &Function| matches!(function.kind, FunctionKind::Script(_));
+        let meets_scripts =
+            !is_script(&show.functions[id]) && show.functions.values().any(is_script);
+        let (level, later) = match any(show, *id, &is_timeline) || meets_scripts {
+            true => (1.0, 1.0),
+            false => LEVELS[index % LEVELS.len()],
+        };
         events.push((start, LiveAction::Level(*id, level)));
         events.push((start, LiveAction::Start(*id)));
         events.push((start + length / 2, LiveAction::Level(*id, later)));
         events.push((start + length, LiveAction::Stop(*id)));
+        if let FunctionKind::Script(script) = &show.functions[id].kind {
+            // What somebody stops and starts again no longer belongs to the script. Nothing else happens in
+            // these ticks, because QLC+ still takes the next step of a chaser that stops and starts in one.
+            for started in script.starts().filter(|other| functions.contains(other)) {
+                events.push((start + length / 3 + 1, LiveAction::Stop(started)));
+                events.push((start + length * 2 / 3 + 2, LiveAction::Start(started)));
+                events.push((start + length + STEP + 3, LiveAction::Stop(started)));
+            }
+        }
     }
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
     events.push((ticks / 3, LiveAction::GrandMaster(101)));
@@ -498,7 +516,7 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
 }
 
 fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
-    let mut by_type: [Vec<FunctionId>; 7] = Default::default();
+    let mut by_type: [Vec<FunctionId>; 8] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
             FunctionKind::Scene(_) => 0,
@@ -508,6 +526,7 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
             FunctionKind::Efx(_) => 4,
             FunctionKind::Matrix(_) => 5,
             FunctionKind::Timeline(_) => 6,
+            FunctionKind::Script(_) => 7,
             // It has no light.
             FunctionKind::Audio(_) => continue,
         };
@@ -530,15 +549,27 @@ fn is_comparable(show: &Show, id: FunctionId, qlc4: bool) -> bool {
 
 /// Whether it is true for the function, or for one that it starts.
 fn any(show: &Show, id: FunctionId, test: &impl Fn(&Function) -> bool) -> bool {
-    let function = &show.functions[&id];
-    test(function) || function.children().iter().any(|&child| any(show, child, test))
+    // Scripts can start each other.
+    let (mut open, mut seen) = (vec![id], BTreeSet::new());
+    while let Some(id) = open.pop() {
+        let Some(function) = show.functions.get(&id).filter(|_| seen.insert(id)) else { continue };
+        if test(function) {
+            return true;
+        }
+        open.extend(function.children());
+        if let FunctionKind::Script(script) = &function.kind {
+            open.extend(script.starts());
+        }
+    }
+    false
 }
 
-/// Whether the function picks its steps at random.
+/// Whether the function picks its steps or values at random.
 fn is_random(function: &Function) -> bool {
     let order = match &function.kind {
         FunctionKind::Chaser(chaser) => chaser.timing.order,
         FunctionKind::Sequence(sequence) => sequence.timing.order,
+        FunctionKind::Script(script) => return script.is_random(),
         _ => RunOrder::Loop,
     };
     order == RunOrder::Random
@@ -555,6 +586,8 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
         // The edges of letters are smoothed a little differently.
         FunctionKind::Matrix(Matrix { pattern: PatternRef::Text(_), .. }) => return true,
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
+        // The scripts of QLC+ 5 have a clock of their own. Comparing must not start programs.
+        FunctionKind::Script(script) => return !qlc4 || script.programs().next().is_some(),
         // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
         FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),
         // QLC+ 4 is a tick ahead with steps that do not start exactly on one.

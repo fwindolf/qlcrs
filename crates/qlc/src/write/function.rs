@@ -1,14 +1,19 @@
 use std::collections::BTreeMap;
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use qlcrs_core::{
-    Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, Function, FunctionId, FunctionKind,
-    GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, PictureMotion, RunOrder,
-    Scene, Shape, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline, Timing, Values,
+    Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, FixtureId, Function, FunctionId,
+    FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
+    PictureMotion, RunOrder, Scene, Shape, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline,
+    Timing, Values,
 };
 
 use super::Writer;
 use super::element::Element;
 use crate::function::PRESETS;
+
+/// What QLC+ writes as a number in the lines of a script.
+const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 const NONE: u32 = u32::MAX;
 
@@ -30,6 +35,7 @@ impl Writer<'_> {
             FunctionKind::Matrix(_) => "RGBMatrix",
             FunctionKind::Timeline(_) => "Show",
             FunctionKind::Audio(_) => "Audio",
+            FunctionKind::Script(_) => "Script",
         };
         let mut element = Element::new("Function")
             .with("ID", self.ids.function(id))
@@ -95,6 +101,18 @@ impl Writer<'_> {
                     source.set("Volume", f64::from(audio.volume) / 100.0);
                 }
                 element.children.push(source.containing(&audio.file));
+            }
+            FunctionKind::Script(script) => {
+                element.field("Direction", "Forward");
+                element.field("RunOrder", run_order(RunOrder::Loop));
+                let script = script.renumbered(
+                    |id| FunctionId(self.ids.function(id)),
+                    |id| FixtureId(self.ids.fixture(id)),
+                );
+                let lines = script.text().split('\n').filter(|_| !script.text().is_empty());
+                for line in lines {
+                    element.field("Command", utf8_percent_encode(line, ENCODED));
+                }
             }
         }
         element

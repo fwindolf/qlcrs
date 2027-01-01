@@ -20,6 +20,7 @@ pub fn kind_of(kind: &FunctionKind) -> Kind {
         FunctionKind::Collection(_) => ("Collection", QlcIcon::Collection),
         FunctionKind::Matrix(_) => ("RGB Matrix", QlcIcon::Matrix),
         FunctionKind::Timeline(_) => ("Show", QlcIcon::Show),
+        FunctionKind::Script(_) => ("Script", QlcIcon::Script),
         FunctionKind::Audio(_) => ("Audio", QlcIcon::Audio),
     };
     Kind { name, icon }
@@ -35,8 +36,8 @@ pub fn kinds_of(show: &Show) -> impl Iterator<Item = (Kind, &FunctionKind)> {
 }
 
 /// In the order of QLC+.
-const KINDS: [&str; 8] =
-    ["Scene", "Chaser", "Sequence", "EFX", "Collection", "RGB Matrix", "Show", "Audio"];
+const KINDS: [&str; 9] =
+    ["Scene", "Chaser", "Sequence", "EFX", "Collection", "RGB Matrix", "Show", "Script", "Audio"];
 
 /// Between a type, its folders and their subfolders.
 const SEPARATOR: char = '/';

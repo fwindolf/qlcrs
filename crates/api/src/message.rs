@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -329,6 +329,9 @@ pub struct Devices {
     pub sound_problems: BTreeMap<FunctionId, String>,
     /// Why matrices stay dark.
     pub matrix_problems: BTreeMap<FunctionId, String>,
+    /// By the names of the programs that scripts could not start: why not. They stay until the script can
+    /// start them or no longer names them.
+    pub script_problems: BTreeMap<FunctionId, BTreeMap<String, String>>,
     /// Why audio triggers that are on, and matrices that show the sound, hear nothing.
     pub input_problem: Option<String>,
 }

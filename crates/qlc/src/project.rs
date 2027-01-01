@@ -104,6 +104,9 @@ impl fmt::Display for Skipped {
             Self::Function { name, uses, .. } => {
                 write!(f, "{name}: left out, because {uses} is not supported yet")
             }
+            Self::Values { name, count: 1, .. } => {
+                write!(f, "{name}: 1 value for a channel that does not exist")
+            }
             Self::Values { name, count, .. } => {
                 write!(f, "{name}: {count} values for channels that do not exist")
             }

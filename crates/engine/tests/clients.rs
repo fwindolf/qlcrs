@@ -517,6 +517,8 @@ fn a_client_does_only_what_it_may() {
         Request::Apply(Proposal { label: "Edit".into(), commands, blind: false, number })
     };
     let check = Proposal { label: "Edit".into(), commands: vec![], blind: false, number };
+    let program = FunctionKind::Script(Script::new("systemcommand:true"));
+    let program = Function { kind: program, ..scene.clone() };
     let cases = [
         (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
         (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
@@ -532,6 +534,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
         (Right::SetChannels, Request::Preview(Some(Values::default()))),
+        (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
         (Right::SetChannels, edit(vec![Command::PutCueStack(STACK, CueStack::default())])),
         (Right::SetChannels, Request::SimpleDesk(SimpleDeskAction::ResetUniverse(0))),
         (Right::Operate, Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))),
@@ -590,6 +593,34 @@ fn a_client_does_only_what_it_may() {
     assert_ne!(patcher.mirror.now.show.functions[&SCENE], before.functions[&SCENE]);
     patcher.ask(Request::Undo).unwrap();
     assert_eq!(patcher.mirror.now.show, before);
+}
+
+#[test]
+fn a_script_with_a_program_can_be_edited_around_it() {
+    let (socket, _) = start("programs");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = FunctionId(900);
+    let script = |name: &str, text: &str| {
+        let kind = FunctionKind::Script(Script::new(text));
+        let scene = anna.mirror.now.show.functions[&SCENE].clone();
+        Command::PutFunction(id, Function { name: name.into(), kind, ..scene })
+    };
+    let [first, renamed, other, none] = [
+        script("Video", "systemcommand:play arg:a.mp4"),
+        script("Film", "wait:1s\nsystemcommand:play arg:a.mp4"),
+        script("Film", "systemcommand:play arg:b.mp4"),
+        script("Film", "wait:1s"),
+    ];
+    let mut guest = Peer::join_with(&socket, "Guest", [Right::EditFunctions].into());
+    guest.edit(vec![none.clone()]).unwrap();
+    anna.until(|now| now.show.functions.contains_key(&id));
+    anna.edit(vec![first]).unwrap();
+    guest.until(|now| now.show.functions[&id].name == "Video");
+    guest.edit(vec![renamed]).unwrap();
+    for command in [other, none, Command::RemoveFunction(id)] {
+        assert!(guest.edit(vec![command.clone()]).is_err(), "{command:?}");
+    }
 }
 
 #[test]

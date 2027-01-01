@@ -4,6 +4,7 @@ mod edits;
 mod journal;
 mod keeper;
 mod library;
+mod programs;
 mod project;
 mod rights;
 mod save;
@@ -39,6 +40,7 @@ use keeper::Keeper;
 
 pub use journal::Unsaved;
 pub use keeper::default_path as default_state_path;
+use programs::Programs;
 pub use project::open_project;
 use save::Files;
 pub use save::{Saved, Saving};
@@ -115,6 +117,7 @@ pub struct Engine {
     simple_desk: SimpleDeskState,
     told_devices: Devices,
     sounds: Sounds,
+    programs: Programs,
     /// What clients do not know yet.
     events: Vec<Event>,
 }
@@ -233,6 +236,7 @@ impl Engine {
             simple_desk: SimpleDeskState::default(),
             told_devices: Devices::default(),
             sounds: Sounds::default(),
+            programs: Programs::default(),
             events: Vec::new(),
         };
         engine.show_changed(false);
@@ -315,6 +319,9 @@ impl Engine {
         self.playback = playback;
         self.sounds.end_all(self.adapters.get(sounds::ADAPTER));
         self.devices.sound_problems.clear();
+        self.devices.script_problems.clear();
+        // What the scripts of the show before still start is not about this one.
+        self.programs.forget_starting();
         self.show_changed(false);
         // The snapshot is newer than all of them.
         self.events.clear();
@@ -770,6 +777,10 @@ impl Engine {
             self.original.1.as_deref(),
             &mut self.devices,
         );
+        for (script, program) in self.playback.take_programs() {
+            self.programs.start(script, program);
+        }
+        self.programs.report(self.history.show(), &mut self.devices);
         let listeners = self.playback.listeners();
         if listeners.is_empty() {
             self.devices.input_problem = None;
@@ -837,6 +848,7 @@ impl Engine {
             show.functions.values().any(|function| is_audio(function) || shows_sound(function))
                 || show.console.values().any(listens);
         self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_audio));
+        programs::forget_unused(&mut self.devices, show);
         self.devices.matrix_problems = self.playback.matrix_problems();
         if self.has_sounds {
             self.start_adapter(sounds::ADAPTER);

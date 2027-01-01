@@ -13,6 +13,8 @@ pub enum Right {
     /// All functions except shows, and what belongs to them: palettes, scripts, the tempo and the
     /// startup function.
     EditFunctions,
+    /// Change which other programs the scripts start. Whoever may play the show can then run them.
+    StartPrograms,
     EditShows,
     EditConsole,
     /// The devices of the universes, with their profiles and MIDI templates.
@@ -26,10 +28,11 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Propose,
         Self::EditFixtures,
         Self::EditFunctions,
+        Self::StartPrograms,
         Self::EditShows,
         Self::EditConsole,
         Self::EditDevices,
@@ -45,6 +48,7 @@ impl fmt::Display for Right {
             Self::Propose => "propose edits",
             Self::EditFixtures => "change fixtures",
             Self::EditFunctions => "change functions",
+            Self::StartPrograms => "let scripts start other programs",
             Self::EditShows => "change shows",
             Self::EditConsole => "change the console",
             Self::EditDevices => "change the devices",

@@ -4,8 +4,9 @@ use std::path::Path;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
-use qlcrs_core::{FunctionId, LiveAction};
+use qlcrs_core::{Command, FunctionId, FunctionKind, LiveAction, Script};
 
+use crate::functions::player::problems_of;
 use crate::testing::{Screen, open};
 
 const SCENE: FunctionId = FunctionId(23);
@@ -122,4 +123,25 @@ fn a_matrix_does_not_go_to_a_project_that_was_opened_meanwhile(cx: &mut TestAppC
     screen.session.read_with(cx, |session, _| {
         assert_eq!(session.now().show.functions.len(), functions);
     });
+}
+
+#[gpui_kit::test]
+fn a_script_shows_its_lines_and_what_could_not_start(cx: &mut TestAppContext) {
+    let (screen, _) = open("script-lines", cx);
+    let text = "wait:0\nsystemcommand:/no/such/program\ndance:1";
+    let id = screen.session.update(cx, |session, cx| {
+        let show = &session.now().show;
+        let (id, mut script) = (show.next_function_id(), show.functions[&LOOP].clone());
+        script.kind = FunctionKind::Script(Script::new(text));
+        session.edit("Script".into(), vec![Command::PutFunction(id, script)], cx);
+        id
+    });
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&id));
+    screen.click(("function", id.0 as usize), cx);
+    screen.click("test", cx);
+    screen.wait(cx, |session| !problems_of(&session.now().devices, id).is_empty());
+    let told = screen.session.read_with(cx, |session, _| problems_of(&session.now().devices, id));
+    assert_eq!(told, ["There is no program /no/such/program."]);
+    // The third line is there, with its mistake.
+    screen.click(("part", 2_usize), cx);
 }

@@ -795,13 +795,11 @@ int main(int argc, char** argv)
         {
             process(u, MasterTimer::tick());
             QByteArray v = *u->postGMValues();
-#ifdef CONSOLE
             // QLC+ leaves out the curves of latest-value channels in a blackout, so inverted ones jump.
             // QLCrs does not.
             if (doc.inputOutputMap()->blackout())
                 for (int i = 0; i < v.size(); i++)
                     if (u->m_channelsMask->at(i) & Universe::HTP) v[i] = 0;
-#endif
             int n = v.size(); while (n > 0 && v[n - 1] == 0) n--;
             if (n) printf("%d %d %s\n", tick, u->id(), v.left(n).toHex(' ').constData());
         }

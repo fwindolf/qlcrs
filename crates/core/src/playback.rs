@@ -14,7 +14,7 @@ use crate::{
     Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
     DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
     Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
-    PatternRef, PatternSource, Pixels, PresetAction, Scene, Show, SimpleDeskAction,
+    PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show, SimpleDeskAction,
     SimpleDeskState, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind,
     gradient,
 };
@@ -833,6 +833,9 @@ enum Owner {
     Function(FunctionId),
     /// The function is only shown as long as a button is held.
     Flash(FunctionId),
+    /// The channels of a script in one universe. Like in QLC+, the first one that it sets decides which
+    /// functions it wins over there.
+    Script(FunctionId, usize),
     /// A level slider of the console.
     Slider(WidgetId),
     /// An XY pad of the console.
@@ -852,7 +855,7 @@ enum Owner {
 impl Owner {
     fn function(self) -> Option<FunctionId> {
         match self {
-            Self::Function(id) | Self::Flash(id) => Some(id),
+            Self::Function(id) | Self::Flash(id) | Self::Script(id, _) => Some(id),
             Self::Slider(_)
             | Self::Pad(_)
             | Self::Shift(_)
@@ -951,6 +954,19 @@ pub(crate) enum FaderChange {
         function: FunctionId,
         on: bool,
     },
+    /// A script sets a channel, which keeps the value until the script ends.
+    Set {
+        script: FunctionId,
+        fixture: FixtureId,
+        channel: u32,
+        value: u8,
+        level: f64,
+    },
+    /// A script has ended.
+    LetGo {
+        script: FunctionId,
+    },
+    Blackout(bool),
     /// Only for what still fades out.
     PauseEnd {
         function: FunctionId,
@@ -1062,6 +1078,8 @@ impl Playback {
         for _ in 0..later.as_millis() / CATCH_UP_TICK.as_millis() {
             self.tick(CATCH_UP_TICK);
         }
+        // They may have started before the playback was interrupted.
+        self.runner.take_programs();
         true
     }
 
@@ -1606,6 +1624,12 @@ impl Playback {
         self.blackout
     }
 
+    /// The programs that scripts have started since the last call. Whoever plays the show has to run
+    /// them.
+    pub fn take_programs(&mut self) -> Vec<(FunctionId, Program)> {
+        self.runner.take_programs()
+    }
+
     pub(crate) fn take_run_events(&mut self) -> Vec<RunEvent> {
         self.runner.take_events()
     }
@@ -2028,6 +2052,31 @@ impl Playback {
                 let ends = |fader: &&mut Fader| fader.owner == owner && fader.stopping;
                 self.faders.iter_mut().filter(ends).for_each(|fader| fader.paused = on);
             }
+            FaderChange::Set { script, fixture, channel, value, level } => {
+                let channel = u16::try_from(channel).ok();
+                let planned = channel.and_then(|channel| self.plan.channel(fixture, channel));
+                let Some((index, PlannedChannel { can_fade, intensity, .. })) = planned else {
+                    return;
+                };
+                let owner = Owner::Script(script, index / UNIVERSE_SIZE);
+                let is_new = !self.faders.iter().any(|fader| fader.owner == owner);
+                let at = self.fader(owner, Priority::Normal);
+                let fader = &mut self.faders[at];
+                if is_new {
+                    fader.level = level;
+                }
+                let new = Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) };
+                match fader.fades.iter_mut().find(|fade| fade.index == index) {
+                    Some(fade) => *fade = new,
+                    None => fader.fades.push(new),
+                }
+            }
+            FaderChange::LetGo { script } => {
+                let holds =
+                    |fader: &Fader| matches!(fader.owner, Owner::Script(id, _) if id == script);
+                self.faders.retain(|fader| !holds(fader));
+            }
+            FaderChange::Blackout(on) => self.blackout = on,
             FaderChange::Unblend(function) => {
                 let owner = Owner::Function(function);
                 let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
@@ -2068,7 +2117,9 @@ impl Playback {
         let index = self.faders.iter().position(|fader| fader.priority > priority);
         let index = index.unwrap_or(self.faders.len());
         let blend = match owner {
-            Owner::Function(id) | Owner::Flash(id) => self.plan.functions[&id].blend,
+            Owner::Function(id) | Owner::Flash(id) | Owner::Script(id, _) => {
+                self.plan.functions[&id].blend
+            }
             _ => Blend::Normal,
         };
         self.faders.insert(

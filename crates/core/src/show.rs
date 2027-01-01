@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
     Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette,
-    PaletteId, Place, StagePlan, Timeline, Universe, WidgetId,
+    PaletteId, Place, Script, StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -123,6 +123,7 @@ pub enum FunctionKind {
     Timeline(Timeline),
     /// It has no sound yet.
     Audio(Audio),
+    Script(Script),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,13 +241,15 @@ impl Function {
         }
     }
 
-    /// The functions that this one starts.
+    /// The functions that this one starts, except for a script. See [`Script::starts`].
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {
             FunctionKind::Scene(_)
             | FunctionKind::Efx(_)
             | FunctionKind::Matrix(_)
-            | FunctionKind::Audio(_) => Vec::new(),
+            | FunctionKind::Audio(_)
+            // It may also start functions that are not there, and itself.
+            | FunctionKind::Script(_) => Vec::new(),
             FunctionKind::Timeline(timeline) => {
                 let items = timeline.tracks.iter().flat_map(|track| &track.items);
                 items.map(|item| item.function).collect()
@@ -348,9 +351,21 @@ pub struct Show {
     pub cue_stacks: BTreeMap<CueStackId, CueStack>,
 }
 
+/// Scripts can name any number. Those above are not kept free, so that numbers do not run out.
+const HIGHEST_NAMED: u32 = 1_000_000_000;
+
 impl Show {
+    /// Free from here on, also in scripts: they can name fixtures that are gone.
     pub fn next_fixture_id(&self) -> FixtureId {
-        FixtureId(self.fixtures.keys().last().map_or(1, |id| id.0 + 1))
+        let named = self.scripts().flat_map(Script::fixtures).filter(|id| id.0 < HIGHEST_NAMED);
+        FixtureId(self.fixtures.keys().copied().chain(named).max().map_or(1, |id| id.0 + 1))
+    }
+
+    fn scripts(&self) -> impl Iterator<Item = &Script> {
+        self.functions.values().filter_map(|function| match &function.kind {
+            FunctionKind::Script(script) => Some(script),
+            _ => None,
+        })
     }
 
     /// Everything in a frame, also in the frames inside it. Frames come before what is in them.
@@ -366,8 +381,10 @@ impl Show {
         found
     }
 
+    /// Free from here on, also in scripts: they can name functions that are gone.
     pub fn next_function_id(&self) -> FunctionId {
-        FunctionId(self.functions.keys().last().map_or(1, |id| id.0 + 1))
+        let named = self.scripts().flat_map(Script::functions).filter(|id| id.0 < HIGHEST_NAMED);
+        FunctionId(self.functions.keys().copied().chain(named).max().map_or(1, |id| id.0 + 1))
     }
 
     pub fn next_group_id(&self) -> GroupId {

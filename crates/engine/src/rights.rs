@@ -1,5 +1,7 @@
 use qlcrs_api::{Request, Right, Rights};
-use qlcrs_core::{Command, FunctionKind, Part, Revision, Show, SimpleDeskAction};
+use qlcrs_core::{
+    Command, Function, FunctionKind, Part, Program, Revision, Show, SimpleDeskAction,
+};
 
 use crate::Engine;
 
@@ -103,6 +105,9 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
             };
             // Turning a show into something else, or the other way round, needs both.
             let mut kinds = old.into_iter().chain(new).map(|function| &function.kind).peekable();
+            if programs(old) != programs(new) {
+                allow(rights, Right::StartPrograms)?;
+            }
             if kinds.peek().is_some() {
                 return kinds.try_for_each(|kind| allow(rights, right_for(kind)));
             }
@@ -121,6 +126,13 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };
     allow(rights, right)
+}
+
+fn programs(function: Option<&Function>) -> Vec<&Program> {
+    match function.map(|function| &function.kind) {
+        Some(FunctionKind::Script(script)) => script.programs().collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn right_for(kind: &FunctionKind) -> Right {

@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use percent_encoding::percent_decode_str;
 use qlcrs_core::{
     Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture,
     FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives,
     MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion, RunOrder, Scene,
-    Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline,
-    TimelineItem, Timing, Track, Values,
+    Script, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, TextMotion,
+    Timeline, TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
@@ -88,6 +89,16 @@ impl Functions {
             "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
             "Show" => FunctionKind::Timeline(read_timeline(node, skip)),
             "Audio" => FunctionKind::Audio(read_audio(node)),
+            // From version 2 on, which QLC+ 5 writes, they are in JavaScript.
+            "Script" if node.attribute("Version").map_or(0, number) < 2 => {
+                let script = read_script(node);
+                let exists = |(fixture, channel): &(FixtureId, u32)| {
+                    let fixture = show.fixtures.get(fixture);
+                    fixture.is_some_and(|fixture| (*channel as usize) < show.channel_count(fixture))
+                };
+                lost = script.channels().filter(|channel| !exists(channel)).count();
+                FunctionKind::Script(script)
+            }
             other => {
                 skip(format!("Function/{other}"));
                 self.unsupported.insert(id, other.to_owned());
@@ -196,6 +207,7 @@ impl Functions {
                 }
                 FunctionKind::Scene(_)
                 | FunctionKind::Audio(_)
+                | FunctionKind::Script(_)
                 | FunctionKind::Sequence(_)
                 | FunctionKind::Efx(_)
                 | FunctionKind::Matrix(_) => {}
@@ -203,11 +215,17 @@ impl Functions {
             self.read.insert(id, function);
         }
 
-        // Whatever starts something that was left out has to be left out as well.
+        // Whatever uses something that was left out has to be left out as well.
         loop {
-            let missing = |function: &Function| {
-                let children = function.children();
-                children.into_iter().find(|child| !self.read.contains_key(child))
+            let missing = |function: &Function| match &function.kind {
+                // In QLC+, it can also name functions that do not exist.
+                FunctionKind::Script(script) => {
+                    script.functions().find(|id| !self.read.contains_key(id) && self.exists(*id))
+                }
+                _ => {
+                    let children = function.children();
+                    children.into_iter().find(|child| !self.read.contains_key(child))
+                }
             };
             let found = self.read.iter().find_map(|(&id, function)| Some((id, missing(function)?)));
             let Some((id, child)) = found else { break };
@@ -291,6 +309,14 @@ impl Functions {
         }
         self.read.get_mut(&id).expect("exists").kind = FunctionKind::Sequence(sequence);
     }
+}
+
+fn read_script(node: Node) -> Script {
+    let commands = elements(node).filter(|node| node.tag_name().name() == "Command");
+    let lines = commands.map(|command| {
+        percent_decode_str(command.text().unwrap_or_default()).decode_utf8_lossy().into_owned()
+    });
+    Script::new(&Vec::from_iter(lines).join("\n"))
 }
 
 fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {

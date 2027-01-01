@@ -14,7 +14,7 @@ For QLC+ 4.14.3, add `--qlc4` before the paths. It leaves out effects that QLC+ 
 matrices that QLC+ 5 draws differently, functions that count in beats, which QLC+ 4 reads as
 milliseconds, and palettes, which only the UI of QLC+ 5 has.
 
-Scenes, collections, chasers, sequences, effects (EFX), RGB matrices and shows are compared so far.
+Scenes, collections, chasers, sequences, effects (EFX), RGB matrices, shows and the scripts of QLC+ 4 are compared so far.
 Functions that QLCrs cannot play yet are left out, for example the ones that have their times in
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
@@ -22,6 +22,7 @@ speeds, because real ones mostly count whole beats. `make-pads.py` makes project
 pad that has every kind of preset, because real pads hardly use them. `make-pictures.py` makes matrices with every kind
 of picture and movement, because hardly any public project has one. `make-controllers.py` makes projects whose
 controllers have input profiles with every kind of control, and puts these profiles into the resources of QLC+.
+`make-scripts.py` makes projects with scripts, because no public one has any.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
 dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
@@ -60,6 +61,16 @@ These differences between shows are left out:
 | A show inside a show stops after a tick if its next item follows at once. | It plays again. |
 | An item that never ends is over at once if it starts later than 0. | It never ends. |
 | A running show ignores that it should start from another position. | It goes there. |
+
+Scripts are only compared with 4.14.3, because 5.4.0 runs them on a clock of their own. Those that start programs are left
+out. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| Two scripts that start each other can keep a tick from ever ending, and the light stands still. | A script starts at most 10 times in a tick, and then goes on with the next one. |
+| The check of a script only finds lines that it cannot take apart. | It also finds unknown commands, labels and arguments. |
+| `random(2s,1s)` can wait for hours, because the smaller number has to come first. | The order does not matter. |
+| A program that does not start is not mentioned. | Clients are told. |
 
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
