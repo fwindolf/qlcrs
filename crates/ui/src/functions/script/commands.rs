@@ -45,7 +45,7 @@ pub fn with_functions(
 pub fn set_fixtures(language: ScriptLanguage, channels: &[Channel], show: &Show) -> String {
     let lines = channels.iter().filter_map(|&(id, channel)| {
         let fixture = show.fixtures.get(&id)?;
-        let name = &show.channels(fixture)?.get(usize::from(channel))?.name;
+        let name = &show.channel(id, channel)?.name;
         let names = comment(&format!("{}, {name}", fixture.name));
         Some(match language {
             Commands => format!("setfixture:{} ch:{channel} val:0 // {names}\n", id.0),

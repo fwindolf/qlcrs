@@ -240,8 +240,7 @@ impl ChannelTicks {
 
     fn range(&self, row: Row) -> Option<&Capability> {
         let Row::Capability(channel, at) = row else { return None };
-        let (_, def) = self.channels(channel.0).nth(channel.1.into())?;
-        def.capabilities.get(at)
+        self.show.channel(channel.0, channel.1)?.capabilities.get(at)
     }
 
     fn selected_range(&self, cx: &App) -> Option<(u8, u8)> {
@@ -319,7 +318,7 @@ impl ChannelTicks {
                 (Some(tick(channels)), Some(icon), nothing(), nothing())
             }
             Row::Channel(channel) => {
-                let def = self.channels(channel.0).nth(channel.1.into()).map(|(_, def)| def);
+                let def = self.show.channel(channel.0, channel.1);
                 let what = def.map_or("", channel_kind).into();
                 let icon = def.map(|def| channel_mark(def, cx));
                 (Some(tick(vec![channel])), icon, what, nothing())

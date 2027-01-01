@@ -1163,13 +1163,7 @@ fn moves_heads(show: &Show, id: FunctionId) -> bool {
 }
 
 fn name_of_head(show: &Show, head: &PadHead) -> String {
-    match show.fixtures.get(&head.fixture) {
-        Some(fixture) if show.head_count(fixture) > 1 => {
-            format!("{} [{}]", fixture.name, u32::from(head.head) + 1)
-        }
-        Some(fixture) => fixture.name.clone(),
-        None => String::new(),
-    }
+    show.head_name(head.fixture, head.head).unwrap_or_default()
 }
 
 impl Render for PadForm {

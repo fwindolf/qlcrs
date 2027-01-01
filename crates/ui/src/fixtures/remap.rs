@@ -523,8 +523,7 @@ impl RemapForm {
                 line.pl_4().child(folder_sign(entry, cx)).child(body)
             }
             Some(Row::Channel((id, at))) => {
-                let channels = show.fixtures.get(&id).and_then(|it| show.channels(it));
-                let channel = channels.and_then(|all| all.get(usize::from(at)).copied());
+                let channel = show.channel(id, at);
                 line.pl_12().children(channel.map(|it| channel_mark(it, cx))).child(text)
             }
             _ => line.child(folder_sign(entry, cx)).child(QlcIcon::InputOutput.image()).child(text),

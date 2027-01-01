@@ -191,8 +191,7 @@ impl SceneEditor {
         let faders = ids.iter().filter_map(|&id| {
             let group = find(&show, id)?;
             let &(fixture, channel) = group.channels.first()?;
-            let known = show.fixtures.get(&fixture).and_then(|fixture| show.channels(fixture));
-            let mark = match known.as_ref().and_then(|known| known.get(usize::from(channel))) {
+            let mark = match show.channel(fixture, channel) {
                 Some(def) => channel_mark(def, cx).into_any_element(),
                 None => Empty.into_any_element(),
             };

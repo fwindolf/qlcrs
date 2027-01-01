@@ -212,7 +212,7 @@ impl ChannelGroups {
         let row = move |at: usize, cx: &App| {
             let (id, channel) = channels[at];
             let fixture = show.fixtures.get(&id)?;
-            let def = *show.channels(fixture)?.get(usize::from(channel))?;
+            let def = show.channel(id, channel)?;
             let name = format!("{}: {}", channel + 1, def.name);
             let whole = SharedString::from(format!("{name}, {}", fixture.name));
             let cell = || div().flex_1().min_w_0().truncate();
@@ -257,8 +257,7 @@ impl ChannelGroups {
             let group = id_of(&item.id).and_then(|id| page.group(ChannelsGroupId(id)));
             let first = group.and_then(|group| {
                 let &(id, channel) = group.channels.first()?;
-                let channels = page.show.channels(page.show.fixtures.get(&id)?)?;
-                channels.get(usize::from(channel)).copied()
+                page.show.channel(id, channel)
             });
             let mark = first.map(|def| channel_mark(def, cx));
             let channels = group.map_or(0, |group| group.channels.len());

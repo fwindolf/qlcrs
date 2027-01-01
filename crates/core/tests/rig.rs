@@ -208,3 +208,20 @@ fn a_large_panel_goes_on_in_the_next_universe() {
     assert!(!large.fits(&show));
     assert_eq!(NewPanel { columns: 171, ..large }.places(), None);
 }
+
+#[test]
+fn a_channel_and_a_head_are_found_by_their_fixture() {
+    let mut show = Show::default();
+    for (channels, name) in [(1, "Lamp"), (4, "Bar")] {
+        let new = NewFixtures { name: name.into(), ..new(channels, 0, 10 * channels as u16) };
+        show.apply(&new.commands(&show, None).1).unwrap();
+    }
+    let (lamp, bar, nobody) = (FixtureId(1), FixtureId(2), FixtureId(9));
+    let channels = show.channels(&show.fixtures[&bar]).unwrap();
+    assert!(std::ptr::eq(show.channel(bar, 3).unwrap(), channels[3]));
+    assert!(show.channel(bar, 4).is_none() && show.channel(nobody, 0).is_none());
+
+    assert_eq!(show.head_name(bar, 1).as_deref(), Some("Bar [2]"));
+    assert_eq!(show.head_name(lamp, 0).as_deref(), Some("Lamp"));
+    assert_eq!(show.head_name(nobody, 0), None);
+}

@@ -226,10 +226,8 @@ impl ChannelList {
                 .child(div().min_w_0().truncate().child(item.label.clone()))
         };
         let line = h_flex().id(item.id.clone()).test_support().w_full();
-        let found = channel_of(&item.id).and_then(|channel| {
-            let fixture = self.show.fixtures.get(&channel.0)?;
-            Some((channel, *self.show.channels(fixture)?.get(usize::from(channel.1))?))
-        });
+        let found = channel_of(&item.id)
+            .and_then(|channel| Some((channel, self.show.channel(channel.0, channel.1)?)));
         let Some((channel, def)) = found else {
             let icon = match Row::of(&item.id) {
                 Some(Row::Universe(_)) => QlcIcon::InputOutput,

@@ -64,13 +64,8 @@ impl Rows {
 
     pub fn show(&mut self, show: &Show, entries: &[EfxFixture]) {
         let row = |entry: &EfxFixture| {
-            let name = match show.fixtures.get(&entry.fixture) {
-                None => tr!("Missing").into(),
-                Some(fixture) if show.head_count(fixture) > 1 => {
-                    format!("{} [{}]", fixture.name, u32::from(entry.head) + 1).into()
-                }
-                Some(fixture) => fixture.name.clone().into(),
-            };
+            let name = show.head_name(entry.fixture, entry.head);
+            let name = name.unwrap_or_else(|| tr!("Missing").into()).into();
             let modes = modes_of(show, entry.fixture, entry.head);
             Row { entry: entry.clone(), name, modes }
         };

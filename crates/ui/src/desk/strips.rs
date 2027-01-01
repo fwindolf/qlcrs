@@ -144,8 +144,7 @@ impl Desk {
         let show = self.show(cx).clone();
         let known = self.patched.channels.get(&channel).and_then(|&(id, own)| {
             let fixture = show.fixtures.get(&id)?;
-            let def = show.channels(fixture)?.get(usize::from(own)).copied()?;
-            Some((&fixture.name, def))
+            Some((&fixture.name, show.channel(id, own)?))
         });
         let about = match &known {
             Some((fixture, def)) => format!("{fixture}, {}", def.name),

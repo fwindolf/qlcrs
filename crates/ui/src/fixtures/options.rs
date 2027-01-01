@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use qlcrs_core::{ChannelDef, Command, FixtureId, Merge, Modifier, Show};
+use qlcrs_core::{Command, FixtureId, Merge, Modifier, Show};
 
 /// A channel of a fixture, as its position there.
 pub type Channel = (FixtureId, u16);
@@ -19,10 +19,6 @@ pub struct Changes {
     modifiers: BTreeMap<String, Arc<Modifier>>,
 }
 
-fn def_of(show: &Show, (id, channel): Channel) -> Option<&ChannelDef> {
-    show.channels(show.fixtures.get(&id)?)?.get(usize::from(channel)).copied()
-}
-
 impl Changes {
     pub fn can_fade(&self, show: &Show, channel: Channel) -> bool {
         let saved = || {
@@ -34,7 +30,7 @@ impl Changes {
 
     /// `None` if there is no such channel.
     pub fn merge(&self, show: &Show, channel: Channel) -> Option<Merge> {
-        let natural = def_of(show, channel)?.default_merge();
+        let natural = show.channel(channel.0, channel.1)?.default_merge();
         let saved = show.fixtures.get(&channel.0)?.merge.get(&channel.1);
         Some(self.merges.get(&channel).or(saved).copied().unwrap_or(natural))
     }
@@ -79,7 +75,7 @@ impl Changes {
             };
         }
         for (&(id, channel), &merge) in &self.merges {
-            let (Some(before), Some(def)) = (known(&id), def_of(show, (id, channel))) else {
+            let (Some(before), Some(def)) = (known(&id), show.channel(id, channel)) else {
                 continue;
             };
             let fixture = fixtures.entry(id).or_insert(before);
@@ -91,7 +87,7 @@ impl Changes {
         }
         let mut modifiers = BTreeMap::new();
         for (&(id, channel), curve) in &self.curves {
-            let Some(before) = known(&id).filter(|_| def_of(show, (id, channel)).is_some()) else {
+            let Some(before) = known(&id).filter(|_| show.channel(id, channel).is_some()) else {
                 continue;
             };
             let fixture = fixtures.entry(id).or_insert(before);
@@ -144,7 +140,7 @@ pub fn on_same_mode(show: &Show, channel: Channel) -> Vec<Channel> {
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{ChannelGroup, DefKey, Fixture, FixtureDef, FixtureMode};
+    use qlcrs_core::{ChannelDef, ChannelGroup, DefKey, Fixture, FixtureDef, FixtureMode};
 
     use super::*;
 

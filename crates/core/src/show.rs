@@ -683,9 +683,20 @@ impl Show {
 
     /// What a slider with "Click & Go" for one colour dims, by the first of its channels that has a colour.
     pub fn level_colour(&self, level: &Level) -> Option<Colour> {
-        level.channels.iter().find_map(|(fixture, channel)| {
-            let channels = self.channels(self.fixtures.get(fixture)?)?;
-            channels.get(usize::from(*channel))?.colour
+        level.channels.iter().find_map(|&(fixture, channel)| self.channel(fixture, channel)?.colour)
+    }
+
+    /// `None` if there is no such fixture or channel, or nobody knows what the fixture is.
+    pub fn channel(&self, fixture: FixtureId, channel: u16) -> Option<&ChannelDef> {
+        self.channels(self.fixtures.get(&fixture)?)?.get(usize::from(channel)).copied()
+    }
+
+    /// Such as "Bar [2]", or only the name if the fixture has a single head.
+    pub fn head_name(&self, fixture: FixtureId, head: u16) -> Option<String> {
+        let fixture = self.fixtures.get(&fixture)?;
+        Some(match self.head_count(fixture) > 1 {
+            true => format!("{} [{}]", fixture.name, u32::from(head) + 1),
+            false => fixture.name.clone(),
         })
     }
 
