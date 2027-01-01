@@ -1,5 +1,5 @@
 //! Reads and writes the files of QLC+: fixture definitions (`.qxf`), lists of fixtures (`.qxfl`)
-//! and projects (`.qxw`).
+//! and projects (`.qxw`). Also the layouts of controllers, which only QLCrs has.
 //!
 //! Nothing is skipped silently. Whatever QLCrs cannot take over yet ends up in [`Import::skipped`].
 
@@ -7,6 +7,7 @@ mod companion;
 mod console;
 mod fixture;
 mod function;
+mod layout;
 mod library;
 mod midi_template;
 mod modifier;
@@ -18,6 +19,7 @@ mod xml;
 
 pub use companion::{Companion, is_made_up};
 pub use fixture::read_fixture;
+pub use layout::{read_layout, write_layout};
 pub use library::{
     Library, curves_of_qlc, definition_files, file_names, fixtures_of_qlc, own_folder_of_qlc,
     profile_files, profiles_of_qlc,

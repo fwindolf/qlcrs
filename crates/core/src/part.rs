@@ -34,6 +34,8 @@ pub enum Part {
     Universe(u16),
     MidiTemplate(String),
     Profile(String),
+    /// Of a controller, by the name of its profile.
+    Layout(String),
 }
 
 impl fmt::Display for Part {
@@ -59,6 +61,7 @@ impl fmt::Display for Part {
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
+            Self::Layout(name) => write!(f, "the layout of {name}"),
         }
     }
 }
@@ -99,6 +102,8 @@ impl Command {
             }
             Self::PutProfile(profile) => Part::Profile(profile.name()),
             Self::RemoveProfile(name) => Part::Profile(name.clone()),
+            Self::PutLayout(layout) => Part::Layout(layout.profile.clone()),
+            Self::RemoveLayout(name) => Part::Layout(name.clone()),
         })
     }
 }

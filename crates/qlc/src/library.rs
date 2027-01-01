@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use qlcrs_core::{DefKey, FixtureDef, InputProfile, Modifier};
+use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, InputProfile, Modifier};
 
-use crate::{Error, read_fixture, read_midi_template, read_modifier, read_profile};
+use crate::layout::SHIPPED;
+use crate::{Error, read_fixture, read_layout, read_midi_template, read_modifier, read_profile};
 
 /// What the folder of the user has below it. Only Linux tells the letters apart.
 const OWN_FOLDERS: [&str; 5] = if cfg!(any(windows, target_os = "macos")) {
@@ -24,6 +25,9 @@ const OWN_MODIFIERS: &str = if cfg!(any(windows, target_os = "macos")) {
 
 const OWN_PROFILES: &str =
     if cfg!(any(windows, target_os = "macos")) { "InputProfiles" } else { "inputprofiles" };
+
+/// Behind the name of the `.qxi` file that the layout is for.
+const LAYOUT: &str = ".layout.json";
 
 /// Below the folder of QLCrs, for definitions from the repository of QLC+.
 const LOADED: &str = "loaded";
@@ -116,6 +120,10 @@ pub struct Library {
     profiles_of_qlc: BTreeMap<String, Arc<InputProfile>>,
     /// The files of the profiles that the user made here.
     own_profiles: BTreeMap<String, PathBuf>,
+    /// By the names of their profiles.
+    layouts: BTreeMap<String, Arc<ControllerLayout>>,
+    /// The files of those that the user has here.
+    own_layouts: BTreeMap<String, PathBuf>,
 }
 
 /// The files of what the user can change, by its name.
@@ -124,9 +132,17 @@ struct OwnFiles {
     curves: BTreeMap<String, PathBuf>,
     definitions: BTreeMap<DefKey, PathBuf>,
     profiles: BTreeMap<String, PathBuf>,
+    layouts: BTreeMap<String, PathBuf>,
 }
 
 impl Library {
+    /// Adds the layouts of controllers that come with QLCrs.
+    pub fn add_shipped_layouts(&mut self) {
+        for file in SHIPPED {
+            self.add_layout(read_layout(file).expect("a test reads them all"));
+        }
+    }
+
     /// Reads every `.qxf`, `.qxmt`, `.qxm`, `.qxi` and `.js` file below a folder. Also returns the
     /// files that could not be read.
     pub fn read_folder(folder: &Path) -> io::Result<(Self, Vec<(PathBuf, Error)>)> {
@@ -188,6 +204,7 @@ impl Library {
         }
         self.take(own);
         self.own_profiles = files.profiles;
+        self.own_layouts = files.layouts;
         self.own_definitions = files.definitions;
         self.own = Some(folder);
         failed
@@ -220,7 +237,9 @@ impl Library {
                 let profile = own.profiles.keys().find(|&name| !files.profiles.contains_key(name));
                 files.profiles.extend(profile.cloned().map(|name| (name, path.clone())));
                 let def = own.definitions.keys().find(|&key| !files.definitions.contains_key(key));
-                files.definitions.extend(def.cloned().map(|key| (key, path)));
+                files.definitions.extend(def.cloned().map(|key| (key, path.clone())));
+                let layout = own.layouts.keys().find(|&name| !files.layouts.contains_key(name));
+                files.layouts.extend(layout.cloned().map(|name| (name, path)));
             }
         }
         (own, files, failed)
@@ -232,6 +251,7 @@ impl Library {
         self.scripts.extend(own.scripts);
         self.midi_templates.extend(own.midi_templates);
         self.profiles.extend(own.profiles);
+        self.layouts.extend(own.layouts);
     }
 
     /// Whether this is a curve of the user, or a new one.
@@ -302,6 +322,9 @@ impl Library {
     /// Ignores files of any other kind.
     fn read_file(&mut self, path: &Path) -> io::Result<Result<(), Error>> {
         let text = || Ok::<_, io::Error>(String::from_utf8_lossy(&fs::read(path)?).into_owned());
+        if path.to_string_lossy().ends_with(LAYOUT) {
+            return Ok(read_layout(&text()?).map(|layout| self.add_layout(layout)));
+        }
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
             Some("qxf") => read_fixture(&text()?).map(|def| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -401,6 +424,40 @@ impl Library {
             Some(known) => self.profiles.insert(name.into(), known.clone()),
             None => self.profiles.remove(name),
         };
+    }
+
+    pub fn add_layout(&mut self, layout: ControllerLayout) {
+        self.layouts.entry(layout.profile.clone()).or_insert_with(|| Arc::new(layout));
+    }
+
+    /// Where the controls of a controller are, by the name of its profile.
+    pub fn layout(&self, profile: &str) -> Option<&Arc<ControllerLayout>> {
+        self.layouts.get(profile)
+    }
+
+    /// Sorted by the names of their profiles.
+    pub fn layouts(&self) -> impl Iterator<Item = &String> {
+        self.layouts.keys()
+    }
+
+    /// Where the layout for this profile belongs. Nothing without [`Self::keep_own_in`].
+    pub fn file_of_layout(&self, profile: &InputProfile) -> Option<PathBuf> {
+        if let Some(known) = self.own_layouts.get(&profile.name()) {
+            return Some(known.clone());
+        }
+        let folder = self.own.as_ref()?.join(OWN_PROFILES);
+        let files = profile_files(profile).map(|file| folder.join(file).with_extension(""));
+        let mut files = files.map(|mut file| {
+            file.as_mut_os_string().push(LAYOUT);
+            file
+        });
+        files.find(|path| !path.exists())
+    }
+
+    /// Replaces the layout for the same profile, or adds one, that is in this file now.
+    pub fn put_own_layout(&mut self, layout: Arc<ControllerLayout>, file: PathBuf) {
+        self.own_layouts.insert(layout.profile.clone(), file);
+        self.layouts.insert(layout.profile.clone(), layout);
     }
 
     pub fn profile(&self, name: &str) -> Option<&Arc<InputProfile>> {

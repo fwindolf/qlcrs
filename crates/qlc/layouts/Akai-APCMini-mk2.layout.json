@@ -1,0 +1,11 @@
+{
+  "profile": "Akai APC Mini mk2",
+  "size": [240, 210],
+  "controls": [
+    { "first": 184, "grid": [8, 8], "next": [1, -8], "at": [18.9, 29], "every": [25.3, 14.28], "shape": "rectangle", "size": [22.6, 11.6] },
+    { "first": 228, "grid": [8, 1], "at": [18.9, 143.2], "every": [25.3, 0], "shape": "rectangle", "size": [7.4, 7.4] },
+    { "first": 240, "grid": [1, 8], "next": [0, 1], "at": [221.3, 29], "every": [0, 14.28], "shape": "rectangle", "size": [7.4, 7.4] },
+    { "first": 250, "at": [221.3, 143.2], "shape": "rectangle", "size": [7.4, 7.4] },
+    { "first": 48, "grid": [9, 1], "at": [18.9, 179.3], "every": [25.3, 0], "shape": "fader", "size": [18, 50.7] }
+  ]
+}

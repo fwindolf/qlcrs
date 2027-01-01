@@ -721,6 +721,11 @@ impl Clients {
                     library.save_profile(profile).map(|()| Answer::Done)
                 })));
             }
+            Request::SaveLayout(layout) => {
+                return Ok(Reply::Later(Box::new(move || {
+                    library.save_layout(layout).map(|()| Answer::Done)
+                })));
+            }
             Request::DeleteProfile(name) => {
                 return Ok(Reply::Later(Box::new(move || {
                     library.delete_profile(&name).map(|()| Answer::Done)

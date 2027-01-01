@@ -13,6 +13,8 @@ pub enum Error {
     Missing(&'static str),
     /// Elements in elements in elements, more than any program writes.
     TooDeep,
+    /// What is wrong in the layout of a controller.
+    Layout(String),
     /// The file could not be opened.
     File(String),
 }
@@ -39,6 +41,7 @@ impl fmt::Display for Error {
                 }
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
+            Self::Layout(problems) => write!(f, "{problems}"),
             Self::File(error) => write!(f, "{error}"),
             Self::TooDeep => write!(f, "more than {MAX_DEPTH} elements are inside each other"),
         }

@@ -68,7 +68,9 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
             allow(rights, Right::EditDevices)
         }
-        Request::SaveProfile(_) | Request::DeleteProfile(_) => allow(rights, Right::EditDevices),
+        Request::SaveProfile(_) | Request::SaveLayout(_) | Request::DeleteProfile(_) => {
+            allow(rights, Right::EditDevices)
+        }
         Request::SaveModifier(_)
         | Request::SaveDefinition { .. }
         | Request::ReadDefinition(_)
@@ -159,7 +161,9 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::ChannelsGroup(_) => Right::EditFixtures,
         Part::CueStack(_) => Right::SetChannels,
         Part::Widget(_) | Part::ConsoleSize | Part::GrandMaster => Right::EditConsole,
-        Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
+        Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) | Part::Layout(_) => {
+            Right::EditDevices
+        }
     };
     allow(rights, right)
 }

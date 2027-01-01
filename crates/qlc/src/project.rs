@@ -243,6 +243,7 @@ pub fn read_project_with(
     companion.complete(&mut import.show, &import.original.places_from_qlc4());
     companion.complete_tempos(&mut import.show);
     companion.complete_notes(&mut import.show);
+    companion.complete_layouts(&mut import.show);
     Ok(import)
 }
 

@@ -21,6 +21,7 @@ mod generic;
 mod group;
 mod history;
 mod java_script;
+mod layout;
 mod matrix;
 mod matrix_widget;
 mod monitor;
@@ -73,6 +74,9 @@ pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
+pub use layout::{
+    ControlGrid, ControlShape, ControllerLayout, LayoutProblem, LayoutProblems, PlacedControl,
+};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
     PatternSource, PictureMotion, Pixels, TextMotion, inks, matrix_steps,

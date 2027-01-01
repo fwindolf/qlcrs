@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
@@ -1781,6 +1782,52 @@ fn an_own_profile_hides_that_of_qlc_until_it_is_deleted() {
     assert_eq!(anna.ask(pads()), Ok(Answer::Done));
     assert_eq!(list(&mut anna), [("Maker Keys".into(), true), ("Maker Pads".into(), false)]);
     assert_eq!(control(&mut anna), "Of QLC+");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_layout_is_only_kept_if_it_fits_the_profile() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-layouts-{}", std::process::id()));
+    let controls = [1, 2].map(|channel| (channel, ProfileControl::default())).into();
+    let mut library = Library::default();
+    library.add_profile(InputProfile {
+        manufacturer: "Maker".into(),
+        model: "Pads".into(),
+        controls,
+        ..InputProfile::default()
+    });
+    assert!(library.keep_own_in(folder.clone()).is_empty());
+    let socket = socket("own-layouts");
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let layout = |profile: &str, first| {
+        let pads = ControlGrid {
+            first,
+            grid: [2, 1],
+            next: [1, 0],
+            at: [10.0, 10.0],
+            every: [10.0, 0.0],
+            shape: ControlShape::Rectangle,
+            size: [8.0, 8.0],
+        };
+        let profile = profile.into();
+        Arc::new(ControllerLayout { profile, size: [40.0, 20.0], controls: vec![pads] })
+    };
+
+    let other = anna.ask(Request::SaveLayout(layout("Maker Keys", 1)));
+    assert_eq!(other, Err("\u{201c}Maker Keys\u{201d} is not in the library of QLC+.".into()));
+    let wrong = anna.ask(Request::SaveLayout(layout("Maker Pads", 2)));
+    let all = "Channel 3 is not in the input profile. Channel 1 has no place.";
+    assert_eq!(wrong, Err(all.into()));
+    assert!(!folder.exists());
+
+    let fitting = layout("Maker Pads", 1);
+    assert_eq!(anna.ask(Request::SaveLayout(fitting.clone())), Ok(Answer::Done));
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    assert!(list.layouts.iter().eq(["Maker Pads"]));
+    let kept = anna.ask(Request::LibraryItem(LibraryKey::Layout("Maker Pads".into())));
+    assert_eq!(kept, Ok(Answer::LibraryItem(LibraryItem::Layout(fitting))));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

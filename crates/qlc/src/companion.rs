@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, FunctionId, FunctionKind,
-    InputProfile, Modifier, Place, Show, TempoMap, Timeline,
+    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FunctionId,
+    FunctionKind, InputProfile, Modifier, Place, Show, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ use crate::{read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 /// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +26,8 @@ pub struct Companion {
     pub modifiers: Vec<Arc<Modifier>>,
     /// The input profiles, because another computer may not have them.
     pub profiles: Vec<Arc<InputProfile>>,
+    /// Where the controls of their controllers are.
+    layouts: Vec<Arc<ControllerLayout>>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -113,6 +115,8 @@ struct File {
     #[serde(default)]
     profiles: Vec<String>,
     #[serde(default)]
+    layouts: Vec<Arc<ControllerLayout>>,
+    #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
     tempos: Vec<TempoRest>,
@@ -166,9 +170,10 @@ impl Companion {
         let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
         let profiles: BTreeSet<_> =
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
+        let layouts = profiles.iter().filter_map(|name| show.layouts.get(*name).cloned()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
-        Self { definitions, modifiers, profiles, places, tempos, notes, beats }
+        Self { definitions, modifiers, profiles, layouts, places, tempos, notes, beats }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
@@ -221,6 +226,16 @@ impl Companion {
         }
     }
 
+    /// Gives controllers their layouts, unless these are damaged or their profile has changed too much.
+    pub(crate) fn complete_layouts(&self, show: &mut Show) {
+        for layout in &self.layouts {
+            let profile = show.profiles.get(&layout.profile);
+            if profile.is_some_and(|profile| layout.check(profile).is_ok()) {
+                show.layouts.insert(layout.profile.clone(), layout.clone());
+            }
+        }
+    }
+
     /// Where the companion of a project is.
     pub fn path(project: &Path) -> PathBuf {
         let mut path = OsString::from(project);
@@ -241,6 +256,7 @@ impl Companion {
         let file: File = serde_json::from_str(file).map_err(damaged)?;
         let mut companion = Self {
             modifiers: file.modifiers,
+            layouts: file.layouts,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
@@ -266,6 +282,7 @@ impl Companion {
             fixtures,
             modifiers: self.modifiers.clone(),
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
+            layouts: self.layouts.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
@@ -278,6 +295,7 @@ impl Companion {
         self.definitions.is_empty()
             && self.modifiers.is_empty()
             && self.profiles.is_empty()
+            && self.layouts.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()

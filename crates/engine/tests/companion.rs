@@ -6,8 +6,8 @@ use std::time::Duration;
 use std::{env, fs};
 
 use qlcrs_core::{
-    Command, DefKey, DeviceRef, Fixture, FixtureDef, FixtureId, InputProfile, InputProtocol,
-    Modifier, Patch, Place, ProfileControl, Show, Universe,
+    Command, ControlGrid, ControlShape, ControllerLayout, DefKey, DeviceRef, Fixture, FixtureDef,
+    FixtureId, InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
@@ -437,6 +437,24 @@ fn an_own_profile_goes_along_with_the_show() {
     let commands =
         vec![Command::PutProfile(profile.clone().into()), Command::PutUniverse(0, universe)];
     running.engine.apply("Test", "Choose", commands).unwrap();
+    let layout = |size| ControllerLayout {
+        profile: "Maker My Pads".into(),
+        size: [100.0, 50.0],
+        controls: vec![ControlGrid {
+            first: 3,
+            grid: [1, 1],
+            next: [1, 0],
+            at: [20.0, 20.0],
+            every: [0.0; 2],
+            shape: ControlShape::Round,
+            size,
+        }],
+    };
+    let wrong = Command::PutLayout(layout([90.0; 2]).into());
+    let error = running.engine.apply("Test", "Draw", vec![wrong]).unwrap_err();
+    assert!(error.to_string().contains("Channel 3 is outside the controller"), "{error}");
+    let layout = layout([10.0; 2]);
+    running.engine.apply("Test", "Draw", vec![Command::PutLayout(layout.clone().into())]).unwrap();
     // QLC+ finds it there, so nobody has to copy it.
     assert_eq!(running.save("new.qxw", &own).unwrap().changed, [""; 0]);
     assert_eq!(read_profile(&folder.read("Maker-MyPads.qxi")), Ok(profile.clone()));
@@ -445,6 +463,7 @@ fn an_own_profile_goes_along_with_the_show() {
     let import = folder.open("new.qxw", &own);
     assert_eq!(import.skipped, []);
     assert_eq!(*import.show.profiles["Maker My Pads"], profile);
+    assert_eq!(*import.show.layouts["Maker My Pads"], layout);
 
     // Nobody has to copy what QLC+ has.
     let mut known = library("Dimmer", &["Small"]);
