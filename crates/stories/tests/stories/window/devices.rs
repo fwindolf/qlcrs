@@ -5,7 +5,8 @@ use std::path::Path;
 
 use qlcrs_api::{AdapterState, ConnectionState, Devices};
 use qlcrs_core::{
-    DeviceOption, DeviceRef, KnownDevice, OptionKind, Passthrough, Patch, Role, Universe,
+    DeviceOption, DeviceRef, KnownDevice, OptionKind, Passthrough, Patch, Role, SoundDevices,
+    Universe,
 };
 
 use super::*;
@@ -20,6 +21,8 @@ pub fn tests() -> Vec<Test> {
         universe_feedback,
         universe_passthrough,
         universe_disconnect,
+        audio_input but "the level is not shown, and the device decides sample rate and channels",
+        audio_output,
         input_activity,
         device_list,
         device_missing,
@@ -53,7 +56,18 @@ fn known() -> BTreeMap<String, Vec<KnownDevice>> {
         name: "192.0.2.7".into(),
         roles: [(Role::Output, options)].into(),
     };
-    [("ArtNet".into(), vec![card]), ("MIDI".into(), vec![pad("usb-1"), pad("usb-2")])].into()
+    let sound = |name: &str, roles: &[Role]| {
+        let device = DeviceRef { id: Some(name.into()), name: Some(name.into()), line: None };
+        let roles = roles.iter().map(|role| (*role, Vec::new())).collect();
+        KnownDevice { device, name: name.into(), roles }
+    };
+    let sounds = vec![sound("Hall", &[Role::Output]), sound("Desk", &[Role::Input, Role::Output])];
+    [
+        ("Audio".into(), sounds),
+        ("ArtNet".into(), vec![card]),
+        ("MIDI".into(), vec![pad("usb-1"), pad("usb-2")]),
+    ]
+    .into()
 }
 
 /// The engine of a test has no programs for devices, so it forgets them with each connection.
@@ -81,6 +95,14 @@ fn universe(session: &Session, id: u16) -> Universe {
 
 fn select(screen: &Screen, id: u16, cx: &mut TestAppContext) {
     screen.click(("universe", usize::from(id)), cx);
+}
+
+fn open_tab(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("device-tabs").click(tab, cx);
+    })
+    .unwrap();
 }
 
 /// Ticks a device, by its kind and port.
@@ -233,6 +255,34 @@ fn universe_passthrough() {
         screen.wait(cx, passes(Some(Passthrough::Latest)));
         std::fs::remove_file(path).unwrap();
     });
+}
+
+/// Ticks a device for sound and takes the tick away again.
+fn choose_sound(name: &str, number: usize, device: &str, role: Role) {
+    in_devices(&format!("story-{name}"), |screen, cx| {
+        open_tab(screen, 2, cx);
+        let button = SharedString::from(format!("{name}-{number}"));
+        for wanted in [Some(device), None] {
+            screen.click(button.clone(), cx);
+            screen.wait(cx, |session| {
+                let SoundDevices { input, output } = &session.now().devices.sound_devices;
+                let (chosen, other) = match role {
+                    Role::Input => (input, output),
+                    _ => (output, input),
+                };
+                other.is_none() && chosen.as_ref().and_then(|it| it.name.as_deref()) == wanted
+            });
+            plug_in(screen, cx);
+        }
+    });
+}
+
+fn audio_input() {
+    choose_sound("audio-input", 2, "Desk", Role::Input);
+}
+
+fn audio_output() {
+    choose_sound("audio-output", 1, "Hall", Role::Output);
 }
 
 fn universe_disconnect() {
@@ -445,11 +495,7 @@ fn artnet_output() {
 
 fn profile_choose() {
     in_devices("story-profile-choose", |screen, cx| {
-        cx.update_window(screen.window, |_, window, cx| {
-            window.render_frame(cx);
-            window.within("device-tabs").click(1_usize, cx);
-        })
-        .unwrap();
+        open_tab(screen, 1, cx);
         // Without an input, there is nothing to name.
         select(screen, 0, cx);
         click(screen, "profile Maker Pads", cx);

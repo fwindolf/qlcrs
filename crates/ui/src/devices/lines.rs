@@ -8,7 +8,7 @@ use qlcrs_core::{Command, DeviceOption, DeviceRef, KnownDevice, Patch, Role, Sho
 /// Several universes can use the same device of these kinds, each with settings of its own.
 const SHARED: [&str; 4] = ["ArtNet", "E1.31", "OSC", "SPI"];
 /// The sound has no universe.
-const SOUND: &str = "Audio";
+pub const SOUND: &str = "Audio";
 
 pub const ROLES: [Role; 3] = [Role::Input, Role::Output, Role::Feedback];
 

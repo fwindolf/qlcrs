@@ -1,5 +1,6 @@
 //! The universes, and the devices that their values go to and come from.
 
+mod audio;
 mod lines;
 mod mapping;
 mod profiles;
@@ -22,6 +23,7 @@ use gpui_kit::*;
 use qlcrs_api::{AdapterState, ConnectionState, Snapshot};
 use qlcrs_core::{Command, Control, Feedback, Passthrough, Role, Show};
 
+use self::audio::Audio;
 use self::lines::{full_name, name_of, patches, problem};
 use self::mapping::Mapping;
 use self::profiles::Profiles;
@@ -47,6 +49,14 @@ struct Signal {
     _ends: Task<()>,
 }
 
+/// What is open beside the universes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Mapping,
+    Profile,
+    Audio,
+}
+
 pub struct Devices {
     session: Entity<Session>,
     /// What the list was made from.
@@ -62,7 +72,8 @@ pub struct Devices {
     /// The name of the selected universe.
     name: Entity<NameField>,
     signals: BTreeMap<u16, Signal>,
-    in_profiles: bool,
+    tab: Tab,
+    audio: Entity<Audio>,
     profiles: Entity<Profiles>,
     mapping: Entity<Mapping>,
     /// What was said about fixtures whose universe was deleted.
@@ -132,7 +143,8 @@ impl Devices {
             awaited: None,
             name: name_field(&session, 0, window, cx),
             signals: BTreeMap::new(),
-            in_profiles: false,
+            tab: Tab::Mapping,
+            audio: cx.new(|cx| Audio::new(session.clone(), cx)),
             profiles: cx.new(|cx| Profiles::new(session.clone(), window, cx)),
             mapping: cx.new(|cx| Mapping::new(session.clone(), window, cx)),
             told: None,
@@ -414,15 +426,16 @@ impl Render for Devices {
             .child(list);
         let tabs = TabBar::new("device-tabs")
             .segmented()
-            .selected_index(usize::from(self.in_profiles))
-            .children(["Mapping", "Profile"])
+            .selected_index(self.tab as usize)
+            .children(["Mapping", "Profile", "Audio"])
             .on_click(cx.listener(|this, &tab: &usize, _, cx| {
-                this.in_profiles = tab == 1;
+                this.tab = [Tab::Mapping, Tab::Profile, Tab::Audio][tab.min(2)];
                 cx.notify();
             }));
-        let beside = match self.in_profiles {
-            true => self.profiles.clone().into_any_element(),
-            false => self.mapping.clone().into_any_element(),
+        let beside = match self.tab {
+            Tab::Mapping => self.mapping.clone().into_any_element(),
+            Tab::Profile => self.profiles.clone().into_any_element(),
+            Tab::Audio => self.audio.clone().into_any_element(),
         };
         let beside = v_flex()
             .size_full()

@@ -19,10 +19,10 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 3 |
-| [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 11 |
+| [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 12 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 125 | 54 | 39 | 32 | 68 |
+| **All** | 125 | 54 | 39 | 32 | 69 |
 
 ## Main window
 
@@ -158,7 +158,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | Inputs/Outputs | yes |
 | Tab Mapping: devices with input, output and feedback | tab | inputoutputpatcheditor | `universe-output`, `universe-input`, `universe-feedback`, `universe-disconnect`, `device-list`, `device-replug`, `device-missing`, `device-same-model`, `loopback` | Inputs/Outputs, partly: without `device-replug` | partly |
 | Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own` | Inputs/Outputs | partly |
-| Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | Inputs/Outputs | no |
+| Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | Inputs/Outputs | partly |
 | Input profile editor: General, Input Mapping, Colors, MIDI Channels | dialog | inputprofileeditor | `profile-edit`, `profile-detect`, `profile-control-kind`, `profile-relative`, `profile-extra-press`, `profile-feedback-defaults`, `profile-colours` | Inputs/Outputs: input profile editor, partly: without `profile-edit`, `profile-detect`, `profile-control-kind` | no |
 | A channel of an input profile | dialog | inputchanneleditor | `profile-edit`, `profile-control-kind` | no | no |
 | Configure Art-Net: Universes, Nodes Tree | dialog | plugins/artnet/src/configureartnet | `artnet-output`, `artnet-input`, `artnet-nodes` | Inputs/Outputs: Art-Net and MIDI, partly: without `artnet-input` | partly |
