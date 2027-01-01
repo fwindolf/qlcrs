@@ -1,4 +1,7 @@
-//! Universes, and the devices that are connected with them. The devices are only simulated.
+//! Universes, and the devices that are connected with them. The devices are only simulated,
+//! except in `adapters`.
+
+mod adapters;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,9 +11,11 @@ use qlcrs_core::{
     ControlKind, DeviceOption, DeviceRef, InputProfile, KnownDevice, OptionKind, Passthrough,
     Patch, ProfileControl, Role, SoundDevices, Universe,
 };
-use qlcrs_qlc::read_profile;
+use qlcrs_qlc::{read_profile, write_profile};
 use qlcrs_ui::session::{ControlUsed, SoundLevel};
 use qlcrs_ui::testing::own_library;
+
+use adapters::{artnet_input, artnet_nodes, device_replug, loopback, midi_clock, os2l, osc, sacn};
 
 use super::*;
 
@@ -24,18 +29,27 @@ pub fn tests() -> Vec<Test> {
         universe_feedback,
         universe_passthrough,
         universe_disconnect,
-        audio_input but "the device decides sample rate and channels",
+        audio_input,
         audio_output,
         input_activity,
         device_list,
+        device_replug,
         device_missing,
         device_same_model,
-        midi_options but "that the device gets them is only tested with the adapter",
-        artnet_output but "that packets arrive is only tested with the adapter",
+        midi_options,
+        artnet_output,
+        artnet_nodes,
+        artnet_input,
+        sacn,
+        osc,
+        midi_clock,
+        os2l,
+        loopback,
         profile_choose,
+        profile_own,
         profile_edit,
         profile_detect,
-        profile_control_kind but "page controls do not turn the faders of the scene editor",
+        profile_control_kind,
         profile_relative,
         profile_extra_press,
         profile_feedback_defaults,
@@ -472,6 +486,7 @@ fn midi_options() {
         screen.wait(cx, |session| settings(session).contains_key("initmessage"));
         assert_eq!(screen.session.read_with(cx, |session, _| message(session)), Some(own));
     });
+    adapters::midi_options_arrive();
 }
 
 fn artnet_output() {
@@ -521,6 +536,7 @@ fn artnet_output() {
             assert!(session.notice.as_ref().unwrap().starts_with("Not changed"));
         });
     });
+    adapters::artnet_packets_arrive();
 }
 
 fn profile_choose() {
@@ -598,6 +614,48 @@ fn own_profiles(folder: &Path) -> Vec<InputProfile> {
 
 fn own_folder(story: &str) -> PathBuf {
     own_library(&format!("qlcrs-ui-{story}-{}", std::process::id()))
+}
+
+fn profile_own() {
+    let profile = |model: &str| {
+        let name = ProfileControl { name: "First".into(), ..ProfileControl::default() };
+        let (manufacturer, controls) = ("Own".into(), [(7, name)].into());
+        let model = model.into();
+        InputProfile { manufacturer, model, controls, ..InputProfile::default() }
+    };
+    let folder = own_folder("story-profile-own");
+    // Windows and macOS also find it like this.
+    let own = folder.join("inputprofiles");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("Any.qxi"), write_profile(&profile("Knobs"))).unwrap();
+    let shows = folder.join("shows");
+    std::fs::create_dir_all(&shows).unwrap();
+    std::fs::write(shows.join("Other.qxi"), write_profile(&profile("Faders"))).unwrap();
+    std::fs::write(shows.join("Broken.qxi"), "nothing").unwrap();
+    in_devices("story-profile-own", |screen, cx| {
+        open_tab(screen, 1, cx);
+        select(screen, 1, cx);
+        until_there(screen, SharedString::from("profile Own Knobs"), cx);
+        click(screen, "profile Own Knobs", cx);
+        let has = |session: &Session, name: &str| {
+            let profiles = &session.now().show.profiles;
+            universe(session, 1).profile.as_deref() == Some(name)
+                && profiles.get(name).is_some_and(|it| it.controls[&7].name == "First")
+        };
+        screen.wait(cx, |session| has(session, "Own Knobs"));
+
+        // The one beside a project can be chosen, too.
+        let project = std::fs::read_to_string(project()).unwrap();
+        let path = shows.join("Show.qxw");
+        std::fs::write(&path, project.replace("Profile=\"Test Pad\"", "")).unwrap();
+        // The first show has unsaved changes, which nobody asks about here.
+        screen.session.update(cx, |session, cx| session.open(path, cx));
+        until_there(screen, SharedString::from("profile Own Faders"), cx);
+        select(screen, 1, cx);
+        click(screen, "profile Own Faders", cx);
+        screen.wait(cx, |session| has(session, "Own Faders"));
+    });
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 fn profile_edit() {

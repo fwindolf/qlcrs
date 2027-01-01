@@ -373,6 +373,11 @@ impl Library {
         self.profiles_of_qlc.get(&profile.name()).is_some_and(|known| **known == *profile)
     }
 
+    /// Whether QLC+ has a profile with this name on this computer, maybe another one.
+    pub fn qlc_has_profile_named(&self, name: &str) -> bool {
+        self.profiles_of_qlc.contains_key(name)
+    }
+
     /// Where a profile of the user belongs. Nothing without [`Self::keep_own_in`].
     pub fn file_of_profile(&self, profile: &InputProfile) -> Option<PathBuf> {
         if let Some(known) = self.own_profiles.get(&profile.name()) {

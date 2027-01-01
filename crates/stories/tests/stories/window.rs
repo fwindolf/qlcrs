@@ -164,10 +164,28 @@ pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefU
     started_with(&[], name, story);
 }
 
+/// The same with an engine that finds its programs for devices like this.
+pub fn in_window_with(
+    find: fn(&str) -> Option<PathBuf>,
+    name: &str,
+    story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
+    run_window(&[], name, find, story);
+}
+
 /// The same after a start with this in front of the project on the command line.
 fn started_with(
     arguments: &[&str],
     name: &str,
+    story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
+    run_window(arguments, name, |_| None, story);
+}
+
+fn run_window(
+    arguments: &[&str],
+    name: &str,
+    find: fn(&str) -> Option<PathBuf>,
     story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
 ) {
     // What the macro for GPUI tests does, which only makes tests for the harness of Rust.
@@ -179,7 +197,7 @@ fn started_with(
             let mut cx = TestAppContext::build(dispatcher.clone(), None);
             let options =
                 parse(arguments.iter().map(Into::into).chain([project().into()])).unwrap();
-            let (screen, _) = open_as(name, |_| None, &options, &mut cx);
+            let (screen, _) = open_as(name, find, &options, &mut cx);
             story(&screen, &mut cx);
             drop(screen);
             cx.run_until_parked();

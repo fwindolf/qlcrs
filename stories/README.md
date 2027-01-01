@@ -43,6 +43,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
 | `remap-fixtures`, `remap-channel` | the window closes without a word, and a file of the same name is replaced | it asks before it closes, and wants another name | the connections are a lot of work, and nobody can undo a replaced file |
 | `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
+| `audio-input` | sample rate and channels can be chosen | the input is used as the computer has set it | all channels are mixed anyway, and QLC+ takes the setting of the computer, too, if the chosen one does not work |
 | `profile-detect` | a message explains the wizard, and OK waits until it is off | a line below the list says what to do, and OK ends it | one click less |
 | `stage-view-fixtures` | new fixtures all land in the corner | they stand beside each other | one would hide the others |
 | `stage-view-place` | a fixture can be dragged off the plan, and in feet the fields are wrong | it stops at the edge, and the fields fit the plan | nobody would find it again |

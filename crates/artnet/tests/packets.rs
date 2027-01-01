@@ -3,14 +3,16 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use port::artnet_port;
 use qlcrs_core::{DeviceRef, Patch, Role};
 use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState};
 use socket2::{Domain, Socket, Type};
 use steps::{Value, bytes};
 
+#[path = "../../device/tests/shared/port.rs"]
+mod port;
 #[cfg(target_os = "linux")]
 #[path = "../../device/tests/shared/rdm.rs"]
 mod rdm;
@@ -23,12 +25,6 @@ const LONGEST: Duration = Duration::from_secs(30);
 /// An unchanged universe is sent again after 2 seconds, which a busy computer can reach.
 const REFRESH: Duration = Duration::from_millis(1500);
 const DMX: [u8; 2] = [0, 0x50];
-
-/// All tests need the port of Art-Net.
-fn alone() -> MutexGuard<'static, ()> {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    ONE_AT_A_TIME.lock().unwrap_or_else(|error| error.into_inner())
-}
 
 fn start() -> (Adapter, Receiver<Event>) {
     let (sender, events) = mpsc::channel();
@@ -123,7 +119,7 @@ fn without_number(mut packet: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn frames_and_packets_have_the_effect_that_they_have_in_qlc() {
-    let _alone = alone();
+    let _alone = artnet_port();
     let mut socket = Some(receiver());
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let (adapter, events) = start();
@@ -178,7 +174,7 @@ fn frames_and_packets_have_the_effect_that_they_have_in_qlc() {
 /// Otherwise a restart would press every button again that is held.
 #[test]
 fn a_restart_reports_only_what_changed_meanwhile() {
-    let _alone = alone();
+    let _alone = artnet_port();
     let (adapter, events) = start();
     open(&adapter, 7, Role::Input, local_patch());
     wait_for(&events, |event| *event == connected(7));
@@ -199,7 +195,7 @@ fn a_restart_reports_only_what_changed_meanwhile() {
 /// A client can look for devices long before an input is opened.
 #[test]
 fn what_came_before_the_input_was_opened_does_not_count() {
-    let _alone = alone();
+    let _alone = artnet_port();
     let (adapter, events) = start();
     wait_for(&events, |event| matches!(event, Event::Devices(_)));
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -221,7 +217,7 @@ fn what_came_before_the_input_was_opened_does_not_count() {
 #[cfg(unix)]
 #[test]
 fn an_input_works_as_soon_as_another_program_gives_the_port_back() {
-    let _alone = alone();
+    let _alone = artnet_port();
     let other = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).unwrap();
     let (adapter, events) = start();
     open(&adapter, 7, Role::Input, local_patch());
@@ -240,7 +236,7 @@ fn both_sides_find_each_other() {
     /// The names, and the card, which QLC+ makes up here.
     const NOT_COMPARED: [std::ops::Range<usize>; 2] = [26..108, 201..207];
 
-    let _alone = alone();
+    let _alone = artnet_port();
     let other = receiver();
     let next = |kind: u8| {
         let until = Instant::now() + LONGEST;
@@ -293,7 +289,7 @@ fn a_node_passes_questions_to_the_devices_behind_it() {
 
     const UNIVERSE: [u8; 2] = [0, 3];
 
-    let _alone = alone();
+    let _alone = artnet_port();
     let node = receiver();
     let (adapter, events) = start();
     let options = [("outputIP", "127.0.0.1"), ("outputUni", "3")];

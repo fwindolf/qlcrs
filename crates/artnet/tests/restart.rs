@@ -1,19 +1,20 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use port::artnet_port;
 use qlcrs_core::*;
 use qlcrs_engine::{Engine, Unsaved};
 use qlcrs_qlc::Original;
 use socket2::{Domain, Socket, Type};
 
+#[path = "../../device/tests/shared/port.rs"]
+mod port;
+
 const TICK: Duration = Duration::from_millis(20);
 const FADE: FunctionId = FunctionId(1);
-
-/// Both tests listen on the same port.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Shares the port with the adapter. The more specific address gets the packets.
 fn receiver() -> UdpSocket {
@@ -133,7 +134,7 @@ fn restart_during_a_fade() -> Duration {
 
 #[test]
 fn a_restart_during_a_fade_is_a_short_gap() {
-    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|error| error.into_inner());
+    let _alone = artnet_port();
     // A busy computer can be slow for a while. What is too slow by itself is so every time.
     let mut gaps = Vec::new();
     while gaps.last().is_none_or(|gap| *gap >= Duration::from_secs(1)) {
@@ -144,7 +145,7 @@ fn a_restart_during_a_fade_is_a_short_gap() {
 
 #[test]
 fn nothing_dark_is_sent_when_the_engine_starts_again() {
-    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|error| error.into_inner());
+    let _alone = artnet_port();
     let socket = receiver();
     let folder = std::env::temp_dir().join(format!("qlcrs-artnet-{}", std::process::id()));
     let engine = || {

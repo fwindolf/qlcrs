@@ -27,7 +27,18 @@ name = "devices"
 path = "tests/adapter/devices.rs"
 test = false
 
+# The real adapter for MIDI, with controllers that are files.
+[[bin]]
+name = "story-pads"
+path = "tests/adapter/pads.rs"
+test = false
+
 # The real adapters. Cargo only builds programs of the package that is tested.
+[[bin]]
+name = "story-artnet"
+path = "../artnet/src/main.rs"
+test = false
+
 [[bin]]
 name = "story-loopback"
 path = "../loopback/src/main.rs"
@@ -60,6 +71,7 @@ workspace = true
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
+qlcrs-midi.workspace = true
 qlcrs-net.workspace = true
 qlcrs-web.workspace = true
 serde_json.workspace = true

@@ -255,6 +255,9 @@ def build():
         run("build", command[:-1])
         failed.set()
         return []
+    # The last one that is built replaces the other, so its tests would start the wrong program.
+    if "output filename collision" in (LOGS / "build-output.log").read_text(errors="replace"):
+        sys.exit(f"FAILED  build, two programs have the same name, see {LOGS / 'build-output.log'}")
     programs = []
     for line in path.read_text().splitlines():
         message = json.loads(line)

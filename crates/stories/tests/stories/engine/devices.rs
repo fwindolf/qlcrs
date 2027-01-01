@@ -8,7 +8,7 @@ use super::stage::*;
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![profile_control_kind but "page controls do not turn the faders of the scene editor", profile_relative, profile_extra_press, universe_passthrough,]
+    tests![profile_control_kind, profile_relative, profile_extra_press, universe_passthrough,]
 }
 
 const FRAME: WidgetId = WidgetId(1);

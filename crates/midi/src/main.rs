@@ -1,16 +1,8 @@
-//! Connects MIDI controllers. Started by the engine, see `qlcrs_device`.
-//!
-//! The settings and the numbering of faders and buttons are those of QLC+.
-
-mod driver;
-mod find;
-mod message;
-mod ports;
+//! Started by the engine, see `qlcrs_device`.
 
 use qlcrs_device::serve;
-
-use driver::Midi;
-use ports::SystemPorts;
+use qlcrs_midi::Midi;
+use qlcrs_midi::ports::SystemPorts;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -40,7 +32,7 @@ fn main() {
             Err(_) => sleep(RETRY),
         }
     };
-    ports::set_ready();
+    qlcrs_midi::ports::set_ready();
     loop {
         // Only returns if MIDI does not use this run loop any more.
         CFRunLoop::run_current();

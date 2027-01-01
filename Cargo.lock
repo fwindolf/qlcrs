@@ -6581,6 +6581,7 @@ dependencies = [
  "qlcrs-core",
  "qlcrs-device",
  "qlcrs-engine",
+ "qlcrs-midi",
  "qlcrs-net",
  "qlcrs-qlc",
  "qlcrs-ui",

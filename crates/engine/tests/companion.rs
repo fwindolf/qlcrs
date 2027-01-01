@@ -12,6 +12,7 @@ use qlcrs_core::{
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
     Companion, Import, Library, Original, read_fixture, read_modifier, read_profile, read_project,
+    write_profile,
 };
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
@@ -395,9 +396,8 @@ fn an_own_profile_goes_along_with_the_show() {
     let commands =
         vec![Command::PutProfile(profile.clone().into()), Command::PutUniverse(0, universe)];
     running.engine.apply("Test", "Choose", commands).unwrap();
-    let told = running.save("new.qxw", &own).unwrap().changed;
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("Maker-MyPads.qxi"), "{told:?}");
+    // QLC+ finds it there, so nobody has to copy it.
+    assert_eq!(running.save("new.qxw", &own).unwrap().changed, [""; 0]);
     assert_eq!(read_profile(&folder.read("Maker-MyPads.qxi")), Ok(profile.clone()));
 
     // Another computer has neither the file nor the profile.
@@ -417,6 +417,58 @@ fn an_own_profile_goes_along_with_the_show() {
     let told = running.save("new.qxw", &other).unwrap().changed;
     assert!(told.iter().any(|it| it.contains("another one in the library")), "{told:?}");
     assert_eq!(*folder.open("new.qxw", &other).show.profiles["Maker My Pads"], newer);
+}
+
+#[test]
+fn a_profile_beside_the_project_is_found() {
+    let folder = Folder::new("neighbour");
+    let own = library("Dimmer", &["Small"]);
+    let profile = |note_off| {
+        let (manufacturer, model) = ("Maker".into(), "Pads".into());
+        InputProfile { manufacturer, model, note_off, ..InputProfile::default() }
+    };
+    folder.write("Mine.qxi", &write_profile(&profile(true)));
+    folder.write("Broken.qxi", "nothing");
+    // It can be chosen, although the project does not use it yet.
+    let mut running = folder.engine("old.qxw", &own);
+    assert_eq!(*running.engine.show().profiles["Maker Pads"], profile(true));
+    let input = Some(Patch {
+        adapter: "OSC".into(),
+        device: DeviceRef { id: None, name: None, line: Some(0) },
+        options: BTreeMap::new(),
+    });
+    let universe = Universe { input, profile: Some("Maker Pads".into()), ..Universe::default() };
+    running.engine.apply("Test", "Choose", vec![Command::PutUniverse(0, universe)]).unwrap();
+
+    // QLC+ finds it, so there is no second file.
+    assert_eq!(running.save("new.qxw", &own).unwrap().changed, [""; 0]);
+    assert!(!folder.0.join("Maker-Pads.qxi").exists());
+
+    // What the project brings counts more than a neighbour, and the library more than both. QLC+ would take the
+    // neighbour, so the user hears about it.
+    folder.write("Mine.qxi", &write_profile(&profile(false)));
+    assert_eq!(*folder.open("new.qxw", &own).show.profiles["Maker Pads"], profile(true));
+    folder.write("A.qxi", &write_profile(&profile(false)));
+    let told = running.save("new.qxw", &own).unwrap().changed;
+    assert!(told.len() == 1 && told[0].contains("Maker-Pads.qxi"), "{told:?}");
+    let mut known = library("Dimmer", &["Small"]);
+    known.add_profile(profile(false));
+    assert_eq!(*folder.open("new.qxw", &known).show.profiles["Maker Pads"], profile(false));
+}
+
+#[test]
+fn unsaved_changes_come_back_beside_a_profile() {
+    let folder = Folder::new("neighbour-unsaved");
+    let own = library("Dimmer", &["Small"]);
+    let profile = InputProfile { model: "Pads".into(), ..InputProfile::default() };
+    folder.write("Mine.qxi", &write_profile(&profile));
+    let mut running = folder.engine("old.qxw", &own);
+    running.save("new.qxw", &own).unwrap();
+    running.add_type("Wash");
+    running.engine.tick(Duration::from_millis(20));
+    running.engine.end();
+    let again = folder.engine("new.qxw", &own);
+    assert!(again.engine.show().fixtures.contains_key(&FixtureId(7)));
 }
 
 #[test]

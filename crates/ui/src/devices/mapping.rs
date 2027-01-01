@@ -332,7 +332,15 @@ impl Mapping {
         }
         let nodes = self.devices.nodes.get(&line.adapter).into_iter().flatten();
         let nodes: Vec<_> = nodes
-            .map(|node| h_flex().gap_3().child(node.address.to_string()).child(node.name.clone()))
+            .map(|node| {
+                let address = node.address.to_string();
+                h_flex()
+                    .id(SharedString::from(format!("node-{}-{address}", line.adapter)))
+                    .test_support()
+                    .gap_3()
+                    .child(address)
+                    .child(node.name.clone())
+            })
             .collect();
         let many = nodes.len();
         let name = full_name(&line.adapter, &line.name);

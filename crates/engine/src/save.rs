@@ -16,6 +16,7 @@ use qlcrs_qlc::{
 
 use crate::journal::Fingerprint;
 use crate::library::file_of;
+use crate::project::{offer, profiles_beside};
 
 /// Everything that saving needs, so that the show can go on meanwhile.
 pub struct Saving {
@@ -70,7 +71,7 @@ impl Saving {
             format!("{name} was not saved, because QLC+ could not read it: {error}")
         })?;
 
-        let mut changed = read.changed;
+        let (mut changed, mut read_show) = (read.changed, read.show);
         let curves: Vec<_> =
             companion.modifiers.iter().filter(|curve| !library.qlc_has(curve)).cloned().collect();
         let profiles = companion.profiles.iter();
@@ -99,14 +100,26 @@ impl Saving {
             },
         )?;
         changed.extend(curves.iter().map(|curve| Beside::curve(&self.path, curve).save()));
-        let profiles = profiles.iter().map(|profile| Beside::profile(&self.path, profile).save());
-        changed.extend(profiles);
+        for profile in &profiles {
+            // QLC+ takes the first one in the folder of the project, unless it has one with that name itself.
+            let is_found = || {
+                let name = profile.name();
+                let mut beside = profiles_beside(&self.path).into_iter();
+                !library.qlc_has_profile_named(&name)
+                    && beside.find(|other| other.name() == name).is_some_and(|it| it == *profile)
+            };
+            if !is_found() {
+                let told = Beside::profile(&self.path, profile).save();
+                changed.extend((!is_found()).then_some(told));
+            }
+        }
         changed.extend(types.iter().map(|def| Beside::definition(&self.path, def).save()));
+        offer(&mut read_show, profiles_beside(&self.path), library);
         Ok(Saved {
             path: self.path,
             number: self.number,
             files: files.into(),
-            fingerprint: Fingerprint::new(&read.show),
+            fingerprint: Fingerprint::new(&read_show),
             is_renumbered: read.is_renumbered,
             changed,
         })
@@ -114,7 +127,7 @@ impl Saving {
 }
 
 /// What QLC+ only finds in its own folder, where QLCrs never writes. So the user gets the file for it
-/// beside the show, and is told.
+/// beside the show, and is told. QLC+ finds a profile there, too, unless another one has its name.
 struct Beside {
     /// What it is, with its name.
     what: String,
