@@ -152,7 +152,7 @@ fn animation_pattern() {
 }
 
 fn animation_presets() {
-    let text = MatrixText { text: "Hey".into(), ..MatrixText::new() };
+    let text = MatrixText { text: "Hey".into(), ..MatrixText::default() };
     let controls = vec![
         MatrixSetting::Colour(0, Some(GREEN)),
         MatrixSetting::Knob(0, Primary::Red),
@@ -214,7 +214,7 @@ fn animation_presets() {
                 MatrixSetting::Knob(1, Primary::Green),
                 MatrixSetting::Knob(1, Primary::Blue),
                 MatrixSetting::Colour(1, None),
-                MatrixSetting::Pattern(PatternRef::Text(MatrixText::new()), [].into()),
+                MatrixSetting::Pattern(PatternRef::Text(MatrixText::default()), [].into()),
             ];
             assert_eq!(sets[..6], colours.iter().collect::<Vec<_>>());
             let MatrixSetting::Pattern(PatternRef::Script(name), settings) = sets[6] else {

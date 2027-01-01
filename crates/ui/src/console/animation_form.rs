@@ -397,10 +397,10 @@ impl AnimationForm {
             button("add-text", tr!("Add text…")).on_click(cx.listener(|_, _, window, cx| {
                 let this = cx.weak_entity();
                 let names = (tr!("Enter a text"), tr!("Text"), tr!("OK"));
-                ask_text(names, MatrixText::new().text, window, cx, move |text, _, cx| {
+                ask_text(names, MatrixText::default().text, window, cx, move |text, _, cx| {
                     // The window behind may be closed by now.
                     _ = this.update(cx, |this, cx| {
-                        let text = PatternRef::Text(MatrixText { text, ..MatrixText::new() });
+                        let text = PatternRef::Text(MatrixText { text, ..MatrixText::default() });
                         this.add(MatrixSetting::Pattern(text, BTreeMap::new()), cx);
                     });
                 });

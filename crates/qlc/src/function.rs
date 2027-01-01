@@ -636,7 +636,7 @@ fn read_pattern(node: Node) -> PatternRef {
         Some("Plain") => PatternRef::Plain,
         Some("Audio") => PatternRef::Sound,
         Some("Text") => {
-            let new = MatrixText::new();
+            let new = MatrixText::default();
             // Spaces at the end keep a gap before the text comes again.
             let content = child(node, "Content").map(|node| node.text().unwrap_or("").into());
             PatternRef::Text(MatrixText {

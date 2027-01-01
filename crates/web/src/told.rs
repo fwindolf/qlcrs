@@ -4,16 +4,12 @@ use std::collections::BTreeSet;
 
 use qlcrs_api::Snapshot;
 use qlcrs_core::{
-    ButtonState, ChannelGroup, Colour, CueState, DeskState, DmxChannel, FixtureId, FunctionId,
-    FunctionKind, LiveState, MatrixSetting, PatternRef, PlayButtons, Playing, PresetAction, Show,
-    SideFader, Slider, Values, WidgetId, WidgetKind, WidgetState,
+    ButtonState, ChannelGroup, Colour, CueState, DeskState, DmxChannel, FIRST_MATRIX_CONTROL,
+    FIRST_PRESET, FixtureId, FunctionId, LiveState, MatrixSetting, PatternRef, PlayButtons,
+    Playing, PresetAction, Show, SideFader, Slider, Values, WidgetId, WidgetKind, WidgetState,
 };
 
 use crate::command::{ChannelRange, Question};
-
-/// QLC+ gives the first control of an animation widget and the first preset of an XY pad these numbers.
-pub const FIRST_MATRIX_CONTROL: u32 = 30;
-const FIRST_PRESET: u32 = 16;
 
 /// `None` for the values of channels, which the engine has to be asked for, and for what QLC+ does not
 /// answer either. `was_loaded` is whether a project was opened since somebody asked last.
@@ -27,18 +23,7 @@ pub fn answer(question: &Question, now: &Snapshot, was_loaded: bool) -> Option<S
             ("getFunctionsList", pairs(all.map(|(id, function)| (id.0, function.name.as_str()))))
         }
         Question::FunctionType(id) => {
-            let kind = show.functions.get(id).map_or("Undefined", |function| match function.kind {
-                FunctionKind::Scene(_) => "Scene",
-                FunctionKind::Collection(_) => "Collection",
-                FunctionKind::Chaser(_) => "Chaser",
-                FunctionKind::Sequence(_) => "Sequence",
-                FunctionKind::Efx(_) => "EFX",
-                FunctionKind::Matrix(_) => "RGBMatrix",
-                FunctionKind::Timeline(_) => "Show",
-                FunctionKind::Audio(_) => "Audio",
-                FunctionKind::Video(_) => "Video",
-                FunctionKind::Script(_) => "Script",
-            });
+            let kind = show.functions.get(id).map_or("Undefined", |it| it.kind.name());
             ("getFunctionType", kind.into())
         }
         Question::FunctionStatus(id) => {
@@ -351,7 +336,7 @@ pub fn widget(
                 }
             }
             if before.map(|before| &before.pattern) != Some(&state.pattern) {
-                messages.push(format!("{id}|MATRIX_COMBO|{}", pattern(&state.pattern)));
+                messages.push(format!("{id}|MATRIX_COMBO|{}", state.pattern.name()));
             }
         }
         // QLC+ does not show these two in a browser.
@@ -359,17 +344,6 @@ pub fn widget(
         | (WidgetKind::XyPad(_), WidgetState::XyPad(_)) => {}
         // The engine only sends states that fit.
         _ => {}
-    }
-}
-
-/// The name in the list of patterns in QLC+.
-pub fn pattern(pattern: &PatternRef) -> &str {
-    match pattern {
-        PatternRef::Plain => "Plain Color",
-        PatternRef::Script(name) => name,
-        PatternRef::Text(_) => "Text",
-        PatternRef::Picture(_) => "Image",
-        PatternRef::Sound => "Audio Spectrum",
     }
 }
 

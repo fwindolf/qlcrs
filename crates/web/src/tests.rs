@@ -1,7 +1,10 @@
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request, Snapshot};
-use qlcrs_core::{DefKey, LiveAction};
+use qlcrs_core::{
+    Command, DefKey, FunctionId, LiveAction, MatrixState, MatrixWidget, PatternRef, Widget,
+    WidgetId, WidgetKind, WidgetState,
+};
 
 use crate::server::{Found, found};
 use crate::testing::{Page, login, request, upload, upload_to, users};
@@ -31,6 +34,31 @@ fn a_browser_operates_the_show() {
     browser.send("8|200");
     browser.expect("8|SLIDER|200|200");
     browser.ask("getWidgetStatus|8", "8|200");
+}
+
+#[test]
+fn a_text_chosen_in_a_browser_is_that_of_qlc() {
+    let mut page = Page::open("patterns", None);
+    let mut browser = page.browser(None);
+    let kind = WidgetKind::Matrix(MatrixWidget {
+        function: Some(FunctionId(22)),
+        ..MatrixWidget::default()
+    });
+    page.edit(|show| {
+        Command::PutWidget(WidgetId(7), Widget { kind, ..show.console[&WidgetId(7)].clone() })
+    });
+    browser.ask_until("getWidgetType|7", "7|Animation");
+    browser.send("7|MATRIX_COMBO_CHANGE|Audio Spectrum");
+    page.until(|now| matches!(&now.desk[&WidgetId(7)], WidgetState::Matrix(it) if it.pattern == PatternRef::Sound));
+    browser.expect("7|MATRIX_COMBO|Audio Spectrum");
+    browser.send("7|MATRIX_COMBO_CHANGE|Text");
+    browser.expect("7|MATRIX_COMBO|Text");
+    page.until(|now| match &now.desk[&WidgetId(7)] {
+        WidgetState::Matrix(MatrixState { pattern: PatternRef::Text(it), .. }) => {
+            it.text == " Q LIGHT CONTROLLER + "
+        }
+        _ => false,
+    });
 }
 
 #[test]

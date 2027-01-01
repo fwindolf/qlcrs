@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crate::{Settings, Users, serve};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use qlcrs_api::{Answer, Client, FromEngine, Mirror, Request, Right, Snapshot};
-use qlcrs_core::{InputProfile, Show};
+use qlcrs_api::{Answer, Client, FromEngine, Mirror, Proposal, Request, Right, Snapshot};
+use qlcrs_core::{Command, InputProfile, Show};
 use qlcrs_engine::{Engine, Server, serve as serve_engine};
 use qlcrs_qlc::Library;
 use tungstenite::client::IntoClientRequest as _;
@@ -95,6 +95,14 @@ impl Page {
 
     pub fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
         self.follow(|mirror| is_so(&mirror.now));
+    }
+
+    /// From the window.
+    pub fn edit(&mut self, change: impl FnOnce(&Show) -> Command) {
+        let commands = vec![change(&self.mirror.now.show)];
+        let number = self.mirror.now.number;
+        let edit = Proposal { label: "Edit".into(), commands, blind: false, number };
+        self.window.ask(Request::Apply(edit)).unwrap();
     }
 
     /// Of the window.

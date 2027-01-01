@@ -35,7 +35,7 @@ pub fn name_of(pattern: &PatternRef) -> &str {
 /// The entry of [`all`] that a pattern belongs to.
 pub fn entry(pattern: &PatternRef) -> PatternRef {
     match pattern {
-        PatternRef::Text(_) => PatternRef::Text(MatrixText::new()),
+        PatternRef::Text(_) => PatternRef::Text(MatrixText::default()),
         PatternRef::Picture(_) => PatternRef::Picture(MatrixPicture::default()),
         PatternRef::Plain | PatternRef::Script(_) | PatternRef::Sound => pattern.clone(),
     }
@@ -45,7 +45,7 @@ pub fn entry(pattern: &PatternRef) -> PatternRef {
 pub fn all(show: &Show, library: Option<&Vec<String>>) -> Vec<Choice<PatternRef>> {
     let own = [
         PatternRef::Plain,
-        PatternRef::Text(MatrixText::new()),
+        PatternRef::Text(MatrixText::default()),
         PatternRef::Picture(MatrixPicture::default()),
         PatternRef::Sound,
     ];

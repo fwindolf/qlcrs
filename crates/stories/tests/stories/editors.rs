@@ -870,7 +870,7 @@ fn matrix_offset() {
         let edited = |session: &Session| session.now().show.functions[&EDITED].clone();
         let mut function = screen.session.read_with(cx, |session, _| edited(session));
         if let FunctionKind::Matrix(matrix) = &mut function.kind {
-            let text = MatrixText { text: "a\tb".into(), shift: (300, 0), ..MatrixText::new() };
+            let text = MatrixText { text: "a\tb".into(), shift: (300, 0), ..MatrixText::default() };
             matrix.pattern = PatternRef::Text(text);
         }
         apply(screen, vec![Command::PutFunction(EDITED, function)], cx);

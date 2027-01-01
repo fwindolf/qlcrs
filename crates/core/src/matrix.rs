@@ -50,9 +50,36 @@ impl PatternRef {
             Self::Picture(_) => Some(0),
         }
     }
+
+    /// All that are no scripts, in the order of QLC+ and as they are when somebody chooses them.
+    pub fn built_in() -> [Self; 4] {
+        [
+            Self::Plain,
+            Self::Text(MatrixText::default()),
+            Self::Picture(MatrixPicture::default()),
+            Self::Sound,
+        ]
+    }
+
+    /// What QLC+ calls it.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Plain => "Plain Color",
+            Self::Script(name) => name,
+            Self::Text(_) => "Text",
+            Self::Picture(_) => "Image",
+            Self::Sound => "Audio Spectrum",
+        }
+    }
+
+    /// Every other name is that of a script, which may not exist.
+    pub fn named(name: &str) -> Self {
+        let mut known = Self::built_in().into_iter();
+        known.find(|pattern| pattern.name() == name).unwrap_or_else(|| Self::Script(name.into()))
+    }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatrixText {
     pub text: String,
     /// As Qt writes it, such as `Arial,12,-1,5,50,0,0,0,0,0`. Empty for the font of the system.
@@ -62,21 +89,21 @@ pub struct MatrixText {
     pub shift: (i32, i32),
 }
 
-impl MatrixText {
-    /// What QLC+ begins with when somebody chooses a text.
-    pub fn new() -> Self {
+/// What QLC+ begins with when somebody chooses a text.
+impl Default for MatrixText {
+    fn default() -> Self {
         Self {
             text: " Q LIGHT CONTROLLER + ".into(),
+            font: String::new(),
             motion: TextMotion::Horizontal,
-            ..Self::default()
+            shift: (0, 0),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextMotion {
     /// One letter after the other.
-    #[default]
     Letters,
     Horizontal,
     Vertical,

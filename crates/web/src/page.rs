@@ -113,9 +113,9 @@ pub fn show(now: &Snapshot, level: Level) -> String {
     format!("QLCRS|SHOW|{value}")
 }
 
-fn patterns(show: &Show) -> Vec<&str> {
-    let fixed = ["Plain Color", "Text", "Image", "Audio Spectrum"];
-    fixed.into_iter().chain(show.scripts.keys().map(String::as_str)).collect()
+fn patterns(show: &Show) -> Vec<String> {
+    let fixed = PatternRef::built_in().map(|pattern| pattern.name().to_owned());
+    fixed.into_iter().chain(show.scripts.keys().cloned()).collect()
 }
 
 fn face(now: &Snapshot, id: WidgetId, widget: &Widget) -> Value {
@@ -209,7 +209,7 @@ fn own(show: &Show, kind: &WidgetKind, state: Option<&WidgetState>) -> Value {
                     Primary::Blue => "B",
                 }}),
                 MatrixSetting::Pattern(PatternRef::Text(text), _) => json!({ "text": text.text }),
-                MatrixSetting::Pattern(pattern, _) => json!({ "text": told::pattern(pattern) }),
+                MatrixSetting::Pattern(pattern, _) => json!({ "text": pattern.name() }),
             });
             json!({
                 "fader": widget.parts.contains(&MatrixPart::Fader),

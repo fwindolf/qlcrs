@@ -145,7 +145,11 @@ fn nobody_waits_for_what_is_loaded_in_the_background() {
     let mut missing = patterns.picture(&picture("missing.png"));
     wait(&mut *missing);
     assert!(missing.problem().unwrap().contains("missing.png"));
-    let mut text = patterns.text(&MatrixText { text: "M".into(), ..MatrixText::default() });
+    let mut text = patterns.text(&MatrixText {
+        text: "M".into(),
+        motion: TextMotion::Letters,
+        ..MatrixText::default()
+    });
     wait(&mut *text);
     assert!(!is_dark(&rows(&mut *text, [24, 24], 0)));
 }

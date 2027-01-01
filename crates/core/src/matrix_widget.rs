@@ -41,6 +41,9 @@ impl MatrixPart {
     }
 }
 
+/// QLC+ numbers these controls from here on. The other controls of the widget have the numbers below.
+pub const FIRST_MATRIX_CONTROL: u32 = 30;
+
 /// A button or knob that the user added to a matrix widget.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatrixControl {

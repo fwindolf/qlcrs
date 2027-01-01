@@ -607,16 +607,11 @@ impl<F: FnMut(String)> Reader<'_, F> {
             let properties = properties
                 .filter_map(|node| Some((node.attribute("Name")?.into(), text(node).into())))
                 .collect();
-            let pattern = match name {
-                "Plain Color" => PatternRef::Plain,
-                "Audio Spectrum" => PatternRef::Sound,
-                "Text" => PatternRef::Text(MatrixText::new()),
-                name if !is_known_matrix_control(&kind, name) => {
-                    (self.skip)(format!("VirtualConsole/Matrix/{name}"));
-                    return None;
-                }
-                name => PatternRef::Script(name.into()),
-            };
+            if !is_known_matrix_control(&kind, name) {
+                (self.skip)(format!("VirtualConsole/Matrix/{name}"));
+                return None;
+            }
+            let pattern = PatternRef::named(name);
             if let PatternRef::Script(name) = &pattern {
                 match self.library.script(name) {
                     Some(source) => {
@@ -630,7 +625,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
         if kind == "Text" {
             let text = child(node, "Resource").and_then(|node| node.text()).unwrap_or("").into();
-            let text = MatrixText { text, ..MatrixText::new() };
+            let text = MatrixText { text, ..MatrixText::default() };
             return Some(MatrixSetting::Pattern(PatternRef::Text(text), BTreeMap::new()));
         }
         if !is_known_matrix_control(&kind, "") {

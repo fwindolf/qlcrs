@@ -145,6 +145,24 @@ pub enum FunctionKind {
     Script(Script),
 }
 
+impl FunctionKind {
+    /// What QLC+ calls it in files and for browsers.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Scene(_) => "Scene",
+            Self::Collection(_) => "Collection",
+            Self::Chaser(_) => "Chaser",
+            Self::Sequence(_) => "Sequence",
+            Self::Efx(_) => "EFX",
+            Self::Matrix(_) => "RGBMatrix",
+            Self::Timeline(_) => "Show",
+            Self::Audio(_) => "Audio",
+            Self::Video(_) => "Video",
+            Self::Script(_) => "Script",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     pub values: Values,

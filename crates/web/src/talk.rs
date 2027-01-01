@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use qlcrs_api::{Answer, Client, Event, FromEngine, LibraryItem, Mirror, Proposal, Request};
 use qlcrs_core::{
-    ClockAction, CueAction, DeskAction, FunctionId, FunctionKind, LiveAction, MatrixAction,
-    PatternRef, SideFader, SimpleDeskAction, UNIVERSE_SIZE, WidgetId, WidgetKind, WidgetState,
+    ClockAction, CueAction, DeskAction, FIRST_MATRIX_CONTROL, FunctionId, FunctionKind, LiveAction,
+    MatrixAction, PatternRef, SideFader, SimpleDeskAction, UNIVERSE_SIZE, WidgetId, WidgetKind,
+    WidgetState,
 };
 use tungstenite::{Message, WebSocket};
 
@@ -390,7 +391,7 @@ impl<'a> Talk<'a> {
         let cue = |action| DeskAction::Cue(id, action);
         let matrix = |action| DeskAction::Matrix(id, action);
         let control = |number: u32| {
-            let at = number.checked_sub(told::FIRST_MATRIX_CONTROL)?;
+            let at = number.checked_sub(FIRST_MATRIX_CONTROL)?;
             u16::try_from(at).ok()
         };
         let action = match (&widget.kind, command) {
@@ -450,14 +451,12 @@ impl<'a> Talk<'a> {
                 DeskAction::Move(id, value)
             }
             (WidgetKind::Matrix(_), WidgetCommand::MatrixPattern(name)) => {
-                let pattern = match name.as_str() {
-                    "Plain Color" => PatternRef::Plain,
-                    "Text" => PatternRef::Text(Default::default()),
-                    "Image" => PatternRef::Picture(Default::default()),
-                    "Audio Spectrum" => PatternRef::Sound,
-                    name if now.show.scripts.contains_key(name) => PatternRef::Script(name.into()),
-                    _ => return Ok(()),
-                };
+                let pattern = PatternRef::named(&name);
+                if let PatternRef::Script(name) = &pattern
+                    && !now.show.scripts.contains_key(name)
+                {
+                    return Ok(());
+                }
                 matrix(MatrixAction::Pattern(pattern))
             }
             (WidgetKind::Matrix(_), WidgetCommand::MatrixColour(index, colour)) => {

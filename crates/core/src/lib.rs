@@ -50,10 +50,10 @@ pub use command::{Command, CommandError};
 pub use console::{
     Area, AudioBar, AudioTriggers, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
     ClockEntry, ClockKind, Console, ConsoleSize, Control, CueList, DialFunction, DialPart,
-    DialPreset, Elsewhere, Feedback, Frame, GrandMaster, Level, PadAxis, PadHead, PadLights,
-    PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader, Signal,
-    SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId,
-    WidgetKind, XyPad, console_pages,
+    DialPreset, Elsewhere, FIRST_PRESET, Feedback, Frame, GrandMaster, Level, PadAxis, PadHead,
+    PadLights, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader,
+    Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad, console_pages,
 };
 pub use cue::{CueAction, CueProgress, CueState, Playing};
 pub use definition::{
@@ -78,8 +78,8 @@ pub use matrix::{
     PatternSource, PictureMotion, Pixels, TextMotion, inks, matrix_steps,
 };
 pub use matrix_widget::{
-    MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,
-    MatrixWidget, Primary,
+    FIRST_MATRIX_CONTROL, MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting,
+    MatrixState, MatrixWidget, Primary,
 };
 pub use monitor::{Backdrop, Monitor};
 pub use pad::{Aimed, PadAction, PadState};

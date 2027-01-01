@@ -3,10 +3,10 @@ use std::path::Path;
 
 use qlcrs_core::{
     Area, AudioTriggers, BandScale, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
-    ClockKind, Colour, ConsoleSize, Control, CueList, Elsewhere, Frame, Level, MatrixPart,
-    MatrixSetting, MatrixWidget, PadAxis, PadRange, PatternRef, PlayButtons, PresetAction, Primary,
-    SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
-    WidgetId, WidgetKind, XyPad,
+    ClockKind, Colour, ConsoleSize, Control, CueList, Elsewhere, FIRST_MATRIX_CONTROL,
+    FIRST_PRESET, Frame, Level, MatrixPart, MatrixSetting, MatrixWidget, PadAxis, PadRange,
+    PatternRef, PlayButtons, PresetAction, Primary, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
@@ -16,10 +16,6 @@ use crate::console::is_known_matrix_control;
 use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS, VOLUME_BAR};
 
 const NONE: u32 = u32::MAX;
-/// QLC+ has the numbers below for the other controls of speed dials and XY pads.
-const FIRST_PRESET: u32 = 16;
-/// The same for the controls of matrix widgets.
-const FIRST_MATRIX_CONTROL: u32 = 30;
 
 /// What a frame of the original file contains, in its order.
 enum Inside {
@@ -577,13 +573,13 @@ impl Writer<'_> {
                 }
                 MatrixSetting::Pattern(pattern, properties) => {
                     let (kind, resource) = match pattern {
-                        PatternRef::Plain => ("Animation", "Plain Color"),
-                        PatternRef::Script(name) => ("Animation", name.as_str()),
-                        PatternRef::Sound => ("Animation", "Audio Spectrum"),
                         // Always runs from right to left in the font of the system.
                         PatternRef::Text(text) => ("Text", text.text.as_str()),
                         // QLC+ has no place for the file.
-                        PatternRef::Picture(_) => ("Animation", "Image"),
+                        PatternRef::Picture(_)
+                        | PatternRef::Plain
+                        | PatternRef::Script(_)
+                        | PatternRef::Sound => ("Animation", pattern.name()),
                     };
                     own.field("Type", kind);
                     own.field("Resource", resource);

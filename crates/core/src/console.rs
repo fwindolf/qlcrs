@@ -607,6 +607,9 @@ impl PadHead {
     }
 }
 
+/// QLC+ numbers the presets of speed dials and XY pads from here on. Their other controls have the numbers below.
+pub const FIRST_PRESET: u32 = 16;
+
 /// A button of an XY pad.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadPreset {

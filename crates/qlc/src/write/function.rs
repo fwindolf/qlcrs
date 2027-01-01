@@ -26,21 +26,9 @@ pub(crate) fn saved_tempo(timeline: &Timeline) -> (Option<u8>, u16) {
 
 impl Writer<'_> {
     pub(super) fn function(&self, id: FunctionId, function: &Function) -> Element {
-        let kind = match &function.kind {
-            FunctionKind::Scene(_) => "Scene",
-            FunctionKind::Collection(_) => "Collection",
-            FunctionKind::Chaser(_) => "Chaser",
-            FunctionKind::Sequence(_) => "Sequence",
-            FunctionKind::Efx(_) => "EFX",
-            FunctionKind::Matrix(_) => "RGBMatrix",
-            FunctionKind::Timeline(_) => "Show",
-            FunctionKind::Audio(_) => "Audio",
-            FunctionKind::Video(_) => "Video",
-            FunctionKind::Script(_) => "Script",
-        };
         let mut element = Element::new("Function")
             .with("ID", self.ids.function(id))
-            .with("Type", kind)
+            .with("Type", function.kind.name())
             .with("Name", &function.name);
         if function.hidden {
             element.set("Hidden", "True");
