@@ -251,3 +251,29 @@ fn a_running_function_that_becomes_another_kind_lets_go_of_its_channels() {
         assert_eq!(dimmer(&mut playback, 2), [0, 0], "{other:?}");
     }
 }
+
+#[test]
+fn functions_that_share_their_members_in_many_ways_are_dimmed_and_held_at_once() {
+    let layer = |number: u32| [FunctionId(100 + 2 * number), FunctionId(101 + 2 * number)];
+    let mut members = vec![A];
+    let mut commands = Vec::new();
+    for number in 0..30 {
+        for id in layer(number) {
+            let both = function(FunctionKind::Collection(members.clone()));
+            commands.push(Command::PutFunction(id, both));
+        }
+        members = layer(number).into();
+    }
+    let (mut history, mut playback) = rig_with(function(FunctionKind::Collection(vec![B])));
+    history.apply("test", "Nested", commands).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    let top = layer(29)[0];
+    playback.act(Start(top));
+    assert_eq!(dimmer(&mut playback, 40).last(), Some(&10));
+    playback.act(Level(top, 0.5));
+    assert_eq!(dimmer(&mut playback, 1), [5]);
+    playback.act(Pause(top, true));
+    playback.act(Pause(top, false));
+    playback.act(Stop(top));
+    assert_eq!(dimmer(&mut playback, 40).last(), Some(&0));
+}

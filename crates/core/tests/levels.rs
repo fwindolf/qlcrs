@@ -233,3 +233,16 @@ fn a_preview_does_not_survive_a_restart_of_the_engine() {
     assert!(restored.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
     assert_eq!(restored.tick(TICK)[0][12], 7);
 }
+
+#[test]
+fn a_scene_is_dimmed_by_its_chaser_and_by_its_collection() {
+    let mut playback = rig_with(vec![
+        (PARENT, chaser()),
+        (OUTER, function(FunctionKind::Collection(vec![PARENT, A]))),
+    ]);
+    playback.act(Start(OUTER));
+    tick(&mut playback);
+    playback.act(Level(OUTER, 0.5));
+    // QLC+ multiplies the intensity of a scene with that of its parent.
+    assert_eq!(dimmer(&mut playback, 1), [25]);
+}

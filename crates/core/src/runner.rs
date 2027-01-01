@@ -220,6 +220,23 @@ struct Step {
     start: i64,
 }
 
+/// A level on its way from a function to one inside it.
+struct PassedLevel {
+    to: FunctionId,
+    level: f64,
+    /// See [`Run::parent_level`].
+    is_parent_level: bool,
+}
+
+impl PassedLevel {
+    /// From a function with steps, which has this level itself.
+    fn to_step(functions: &Functions, step: &Step, level: f64) -> Self {
+        let is_parent_level = functions[&step.function].scene().is_some();
+        let level = if is_parent_level { level } else { level * step.level };
+        Self { to: step.function, level, is_parent_level }
+    }
+}
+
 /// What a step starts with.
 struct StepStart {
     index: usize,
@@ -433,47 +450,54 @@ impl Runner {
     }
 
     fn pass_level_on(&mut self, functions: &Functions, id: FunctionId) {
-        let level = self.level(id);
-        let run = &self.runs[&id];
-        match &run.state {
-            State::Idle | State::Scene | State::Efx(_) | State::Matrix(_) => {
-                let parent_level = run.parent_level.unwrap_or(1.0);
-                self.changes.push(FaderChange::Level { function: id, level, parent_level });
-            }
-            State::Collection { .. } => {
-                for child in functions[&id].children() {
-                    self.adjust_level(functions, child, level);
-                }
-            }
-            State::Timeline(run) => {
-                for child in Vec::from_iter(run.running()) {
-                    self.adjust_level(functions, child, level);
-                }
-            }
-            // Like in QLC+, a script gives its channels the level that it has when it sets the first.
-            State::Audio(_) | State::Script(_) | State::JavaScript(_) => {}
-            State::Steps(steps) => {
-                for step in steps.running.clone() {
-                    self.dim_step(functions, step, level);
-                }
-            }
-        }
+        let inside = self.levels_inside(functions, id);
+        self.pass_levels(functions, inside);
     }
 
     /// Gives a running step its part of the level of the chaser.
     fn dim_step(&mut self, functions: &Functions, step: Step, level: f64) {
-        if functions[&step.function].scene().is_none() {
-            self.adjust_level(functions, step.function, level * step.level);
-        } else if let Some(parent_level) = &mut self.run(step.function).parent_level {
-            *parent_level = level;
-            self.pass_level_on(functions, step.function);
+        self.pass_levels(functions, vec![PassedLevel::to_step(functions, &step, level)]);
+    }
+
+    /// The last level that reaches a function counts. It is found first by going backwards, and each function passes
+    /// on only that one: there can be endless ways to a function that many others share.
+    fn pass_levels(&mut self, functions: &Functions, mut waiting: Vec<PassedLevel>) {
+        let mut seen = BTreeSet::new();
+        while let Some(PassedLevel { to, level, is_parent_level }) = waiting.pop() {
+            let Some(run) = self.runs.get_mut(&to).filter(|_| seen.insert((to, is_parent_level)))
+            else {
+                continue;
+            };
+            let known = if is_parent_level { &mut run.parent_level } else { &mut run.level };
+            // It has ended since its parent set its level.
+            let Some(known) = known else { continue };
+            *known = level;
+            if !is_parent_level {
+                run.new_level = run.stop;
+            }
+            waiting.extend(self.levels_inside(functions, to));
         }
     }
 
-    /// Does nothing if the child has ended since its parent set its level.
-    fn adjust_level(&mut self, functions: &Functions, child: FunctionId, level: f64) {
-        if self.run(child).level.is_some() {
-            self.set_level(functions, child, level);
+    /// What a function passes on of its level. One without others inside dims its own channels.
+    fn levels_inside(&mut self, functions: &Functions, id: FunctionId) -> Vec<PassedLevel> {
+        let level = self.level(id);
+        let run = &self.runs[&id];
+        let same = |to| PassedLevel { to, level, is_parent_level: false };
+        match &run.state {
+            State::Idle | State::Scene | State::Efx(_) | State::Matrix(_) => {
+                let parent_level = run.parent_level.unwrap_or(1.0);
+                self.changes.push(FaderChange::Level { function: id, level, parent_level });
+                Vec::new()
+            }
+            State::Collection { .. } => functions[&id].children().into_iter().map(same).collect(),
+            State::Timeline(run) => run.running().map(same).collect(),
+            // Like in QLC+, a script gives its channels the level that it has when it sets the first.
+            State::Audio(_) | State::Script(_) | State::JavaScript(_) => Vec::new(),
+            State::Steps(steps) => {
+                let running = steps.running.iter();
+                running.map(|step| PassedLevel::to_step(functions, step, level)).collect()
+            }
         }
     }
 
@@ -564,35 +588,34 @@ impl Runner {
 
     /// Holds a running function, and everything that it runs, or lets it go on.
     pub fn pause(&mut self, functions: &Functions, id: FunctionId, on: bool) {
-        let Some(run) = self.runs.get_mut(&id).filter(|_| self.running.contains(&id)) else {
-            return;
-        };
-        run.paused = on;
-        let mut inside = Vec::new();
-        match &mut run.state {
-            State::Idle
-            | State::Efx(_)
-            | State::Matrix(_)
-            | State::Audio(_)
-            | State::Script(_)
-            | State::JavaScript(_) => {}
-            State::Timeline(run) => inside.extend(run.running()),
-            State::Scene => self.changes.push(FaderChange::Pause { function: id, on }),
-            State::Collection { active, .. } => inside.extend(active.iter().copied()),
-            State::Steps(steps) => {
-                steps.pausing = true;
-                inside.extend(steps.running.iter().map(|step| step.function));
-                let list = StepList::of(&functions[&id]).expect("has steps");
-                for function in (0..list.len()).map(|index| list.function(index)) {
-                    self.changes.push(FaderChange::PauseEnd { function, on });
-                }
-                if let Some(function) = steps.last_scene {
-                    self.changes.push(FaderChange::Pause { function, on });
+        let mut waiting = vec![id];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = waiting.pop() {
+            let is_new = self.running.contains(&id) && seen.insert(id);
+            let Some(run) = self.runs.get_mut(&id).filter(|_| is_new) else { continue };
+            run.paused = on;
+            match &mut run.state {
+                State::Idle
+                | State::Efx(_)
+                | State::Matrix(_)
+                | State::Audio(_)
+                | State::Script(_)
+                | State::JavaScript(_) => {}
+                State::Timeline(run) => waiting.extend(run.running()),
+                State::Scene => self.changes.push(FaderChange::Pause { function: id, on }),
+                State::Collection { active, .. } => waiting.extend(active.iter().copied()),
+                State::Steps(steps) => {
+                    steps.pausing = true;
+                    waiting.extend(steps.running.iter().map(|step| step.function));
+                    let list = StepList::of(&functions[&id]).expect("has steps");
+                    for function in (0..list.len()).map(|index| list.function(index)) {
+                        self.changes.push(FaderChange::PauseEnd { function, on });
+                    }
+                    if let Some(function) = steps.last_scene {
+                        self.changes.push(FaderChange::Pause { function, on });
+                    }
                 }
             }
-        }
-        for function in inside {
-            self.pause(functions, function, on);
         }
     }
 
