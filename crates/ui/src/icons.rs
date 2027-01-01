@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui_kit::component::Theme;
+use gpui_kit::component::{Icon, Theme};
 use gpui_kit::*;
 
 use crate::settings::Skin;
@@ -176,6 +176,18 @@ impl QlcIcon {
     /// As large as the text of a button. Style it for another size.
     pub fn image(self) -> Sign {
         Sign { icon: self, style: StyleRefinement::default() }
+    }
+}
+
+/// The lock beside text in `ink`, on a colour that does not come from the theme.
+pub fn lock_beside(ink: Rgba, cx: &App) -> AnyElement {
+    match skin(cx) {
+        Skin::Classic => QlcIcon::Lock.image().size_3().into_any_element(),
+        Skin::Modern => {
+            let lock =
+                Icon::empty().path("icons/lock.svg").size_3().flex_shrink_0().text_color(ink);
+            lock.into_any_element()
+        }
     }
 }
 

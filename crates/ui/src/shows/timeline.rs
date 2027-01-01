@@ -17,7 +17,7 @@ use super::scale::{Line, clock};
 use super::tools::{Do, TIMELINE};
 use super::{Shows, Sides, Wave};
 use crate::console::notches;
-use crate::icons::QlcIcon;
+use crate::icons::{QlcIcon, lock_beside};
 use crate::shared::duration;
 use crate::shared::parts::{focus_ring, tool};
 use crate::shared::scaled::unit;
@@ -770,10 +770,7 @@ impl Shows {
                     .px_1()
                     .gap_1()
                     .children(is_taken.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
-                    .children(
-                        item.filter(|item| item.is_locked)
-                            .map(|_| QlcIcon::Lock.image().size_3().flex_shrink_0()),
-                    )
+                    .children(item.filter(|item| item.is_locked).map(|_| lock_beside(ink, cx)))
                     .child(div().truncate().child(text)),
             )
     }
