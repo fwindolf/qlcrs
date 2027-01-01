@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::ElementId;
 use qlcrs_core::{Control, Feedback, InputProfile, PadLights, ProfileControl, Signal, Universe};
 use qlcrs_ui::session::ControlUsed;
+use qlcrs_ui::settings;
 
 use super::*;
 use crate::engine::connections::{Device, find};
@@ -23,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         feedback_colour_table,
         feedback_midi_channel,
         feedback_defaults,
+        feedback_defaults_next_show,
         button_label_from_function,
         button_label_choice,
         button_flash_options,
@@ -401,6 +403,33 @@ fn feedback_defaults() {
         operate(screen, cx);
         screen.click(on(B), cx);
         screen.wait(cx, |_| device.got("light", "8 21 0"));
+    });
+}
+
+fn feedback_defaults_next_show() {
+    with_controller("story-feedback-next-show", |_, screen, cx| {
+        let blinks = PadLights { on: Some(6), ..PadLights::default() };
+        cx.update(|cx| settings::change(cx, |settings| settings.pad_lights = Some(blinks)));
+        // This show has no pad yet.
+        let without_pads = screen.session.read_with(cx, |session, _| {
+            let console = session.now().show.console.clone();
+            let strip = |(id, mut widget): (WidgetId, Widget)| {
+                let WidgetKind::Button(button) = &mut widget.kind else { return None };
+                button.trigger.control.take().map(|_| Command::PutWidget(id, widget))
+            };
+            console.into_iter().filter_map(strip).collect()
+        });
+        apply(screen, without_pads, cx);
+        screen.wait(cx, |session| PadLights::usual(&session.now().show.console).is_none());
+        screen.click(on(A), cx);
+        screen.press(&["main-e"], cx);
+        screen.click("input-detect", cx);
+        use_control(screen, 11, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let control = trigger(session, A).control;
+            control.is_some_and(|control| control.feedback.lights() == blinks)
+        });
     });
 }
 

@@ -127,12 +127,37 @@ impl Board {
                     end,
                     fade_in: time(Part::FadeIn),
                     fade_out: time(Part::FadeOut),
-                    note: step.note.clone(),
+                    label: match step.note.is_empty() {
+                        true => self.step_name(function, index),
+                        false => step.note.clone(),
+                    },
+                    is_note: !step.note.is_empty(),
                 });
                 at = end;
             }
         }
         look
+    }
+
+    /// A step of a sequence plays nothing that has a name.
+    fn step_name(&self, function: &Function, step: usize) -> String {
+        let FunctionKind::Chaser(chaser) = &function.kind else { return (step + 1).to_string() };
+        let played = chaser.steps.get(step).map(|step| step.function);
+        let played = played.and_then(|id| Some((id, self.show.functions.get(&id)?)));
+        played.map(|(id, function)| name_of(id, function)).unwrap_or_default()
+    }
+
+    /// Where something that is dragged can snap to: the edges of the other items on all tracks,
+    /// and the texts.
+    pub fn edges(&self, except: Option<Spot>) -> Vec<u32> {
+        let Some(timeline) = self.timeline() else { return Vec::new() };
+        let tracks = timeline.tracks.iter().enumerate();
+        let items = tracks.flat_map(|(track, it)| {
+            it.items.iter().enumerate().map(move |(item, it)| (Spot { track, item }, it))
+        });
+        let others = items.filter(|(spot, _)| Some(*spot) != except);
+        let edges = others.map(|(_, item)| self.span(item)).flat_map(|(start, end)| [start, end]);
+        edges.chain(timeline.notes.keys().copied()).collect()
     }
 
     fn name(&self) -> String {
@@ -202,7 +227,11 @@ impl Board {
         others.map(|(_, item)| long(self.span(item))).any(|other| start < other.1 && other.0 < end)
     }
 
-    fn edit(&self, label: impl Into<String>, change: impl FnOnce(&mut Timeline)) -> Option<Edit> {
+    pub fn edit(
+        &self,
+        label: impl Into<String>,
+        change: impl FnOnce(&mut Timeline),
+    ) -> Option<Edit> {
         let mut function = self.function()?.clone();
         let FunctionKind::Timeline(timeline) = &mut function.kind else { return None };
         change(timeline);
@@ -643,7 +672,10 @@ pub struct StepLook {
     pub fade_in: u32,
     /// Lies over the next step.
     pub fade_out: u32,
-    pub note: String,
+    /// Its note, or what it plays.
+    pub label: String,
+    /// Somebody wrote it.
+    pub is_note: bool,
 }
 
 impl Look {

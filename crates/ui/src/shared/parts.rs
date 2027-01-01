@@ -65,6 +65,21 @@ pub fn switch(
     if on { stays_on(button, edit_soft, edit_ink, cx) } else { button }
 }
 
+/// The same for what QLC+ has no icon for.
+pub fn line_switch(
+    id: &'static str,
+    icon: gpui_kit::assets::IconName,
+    name: &'static str,
+    enabled: bool,
+    on: bool,
+    cx: &App,
+) -> Button {
+    let button = Button::new(id).ghost().icon(Icon::new(icon)).tooltip(name);
+    let button = button.accessibility_label(name).disabled(!enabled).toggled(on);
+    let Colours { edit_soft, edit_ink, .. } = *colours(cx);
+    if on { stays_on(button, edit_soft, edit_ink, cx) } else { button }
+}
+
 /// Also under the pointer, where a ghost button would look like one that is off.
 fn stays_on(button: Button, soft: Rgba, ink: Rgba, cx: &App) -> Button {
     let look = ButtonCustomVariant::new(cx)

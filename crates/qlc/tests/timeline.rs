@@ -78,7 +78,7 @@ fn reads_a_timeline() {
     let tempo = TempoMap { first: beat, later: Vec::new() };
     assert_eq!(
         *timeline(&import.show),
-        Timeline { tracks: vec![first, second], is_in_bars: true, tempo }
+        Timeline { tracks: vec![first, second], is_in_bars: true, tempo, ..Timeline::default() }
     );
     let FunctionKind::Audio(audio) = &import.show.functions[&FunctionId(2)].kind else {
         panic!("not audio");
@@ -118,6 +118,24 @@ fn an_edited_timeline_is_the_same_in_the_file() {
     assert_eq!(back.show, show);
     let bars = edit(&show, |timeline| timeline.is_in_bars = true);
     assert_eq!(read(&import.original.write(&bars)).show, bars);
+}
+
+#[test]
+fn notes_stay_beside_the_file_of_qlc4() {
+    let import = read(&project(TRACKS));
+    assert!(import.original.companion(&import.show).is_empty());
+    let show = edit(&import.show, |timeline| {
+        timeline.notes = [(0, "Verse 1".into()), (30_000, "Chorus".into())].into();
+    });
+    let file = import.original.write(&show);
+    assert_eq!(read(&file).show, import.show, "QLC+ sees what it saw before");
+    let companion = Companion::read(&import.original.companion(&show).write()).unwrap();
+    let back = read_project_with(&file, &Library::default(), &companion).unwrap();
+    assert_eq!(back.show, show);
+    // Another function has the number by now.
+    let other = file.replace("Name=\"Evening\"", "Name=\"Other\"");
+    let back = read_project_with(&other, &Library::default(), &companion).unwrap();
+    assert!(timeline(&back.show).notes.is_empty());
 }
 
 fn tempo() -> TempoMap {

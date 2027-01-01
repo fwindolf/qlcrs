@@ -75,12 +75,14 @@ pub struct Around {
     pub font: Option<String>,
     /// Whether all frames around it are on.
     pub enabled: bool,
+    /// No tooltip may cover an open menu.
+    pub has_tooltips: bool,
 }
 
 impl Around {
     pub fn nothing(cx: &App) -> Self {
         let background = colours(cx).page;
-        Self { background, is_coloured: false, font: None, enabled: true }
+        Self { background, is_coloured: false, font: None, enabled: true, has_tooltips: true }
     }
 
     pub fn inside(&self, style: &Style, enabled: bool) -> Self {
@@ -94,6 +96,7 @@ impl Around {
             is_coloured: self.is_coloured || chosen.is_some(),
             font: style.font.clone().or_else(|| self.font.clone()),
             enabled: self.enabled && enabled,
+            has_tooltips: self.has_tooltips,
         }
     }
 
@@ -529,7 +532,7 @@ impl Console {
                 true => element.child(led(id, widget, button, state, cx)),
             })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.press(id, cx)))
-            .when_some(name, |element, name| {
+            .when_some(name.filter(|_| around.has_tooltips), |element, name| {
                 element.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             })
             .into_any_element()
@@ -947,8 +950,13 @@ mod tests {
 
     #[test]
     fn text_is_never_dark_on_dark() {
-        let ground =
-            Around { background: rgb(0x1a_1a1a), is_coloured: false, font: None, enabled: true };
+        let ground = Around {
+            background: rgb(0x1a_1a1a),
+            is_coloured: false,
+            font: None,
+            enabled: true,
+            has_tooltips: true,
+        };
         for background in [0x00_0000, 0x33_3333, 0x80_8080, 0x00_00ff, 0xff_0000, 0xff_ffff] {
             let own =
                 ground.inside(&Style { background: Some(background), ..Style::default() }, true);

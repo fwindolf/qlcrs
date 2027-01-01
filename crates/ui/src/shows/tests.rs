@@ -76,6 +76,19 @@ impl Board {
 }
 
 #[test]
+fn a_step_without_a_note_shows_what_it_plays() {
+    let mut board = board(&[&[item(STEPS, 0, None)]]);
+    let mut show = Show::clone(&board.show);
+    let steps = show.functions.get_mut(&STEPS).unwrap();
+    let FunctionKind::Chaser(chaser) = &mut steps.kind else { unreachable!() };
+    chaser.steps[1].note = "chorus".into();
+    board.show = Arc::new(show);
+    let look = board.look(&item(STEPS, 0, None));
+    let labels: Vec<_> = look.steps.iter().map(|step| step.label.as_str()).collect();
+    assert_eq!(labels, ["Warm", "chorus"]);
+}
+
+#[test]
 fn items_touch_but_never_overlap() {
     let board = board(&[&[item(STEPS, 1000, None), item(CIRCLE, 10_000, Some(2000))]]);
     assert_eq!(board.places(), [[(1000, 5000), (10_000, 12_000)]]);
@@ -305,4 +318,22 @@ fn an_edit_has_a_command_for_everything_new() {
     let ids: Vec<_> = edit.commands.iter().map(put).collect();
     assert_eq!(ids.len(), 3, "the scene, the sequence and the show");
     assert_eq!(ids.last(), Some(&IT));
+}
+
+#[test]
+fn texts_are_moved_but_never_lost() {
+    let board = board(&[&[item(STEPS, 1000, None)]]);
+    let write = |board: &Board, start, text: &str| {
+        board.after(&board.write_note(start, text.into()).unwrap())
+    };
+    let board = write(&write(&board, 0, "Verse"), 9000, "Chorus");
+    assert!(board.write_note(0, "Verse".into()).is_none(), "nothing changes");
+    assert!(board.move_note(0, 9000).is_err(), "another one is there");
+    let moved = board.after(&board.move_note(0, 4000).unwrap().unwrap());
+    let notes = |board: &Board| board.timeline().unwrap().notes.clone();
+    assert_eq!(notes(&moved), [(4000, "Verse".into()), (9000, "Chorus".into())].into());
+    assert_eq!(moved.edges(None), [1000, 5000, 4000, 9000]);
+    let left = moved.after(&moved.delete_note(4000).unwrap());
+    assert_eq!(notes(&left), [(9000, "Chorus".into())].into());
+    assert_eq!(left.timeline().unwrap().tracks, board.timeline().unwrap().tracks);
 }

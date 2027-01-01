@@ -14,6 +14,10 @@ pub struct Timeline {
     /// The timeline shows bars and beats instead of seconds.
     pub is_in_bars: bool,
     pub tempo: TempoMap,
+    /// What somebody wrote above the tracks, by the time where it starts, in milliseconds. It plays nothing,
+    /// and QLC+ does not have it.
+    #[serde(default)]
+    pub notes: BTreeMap<u32, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

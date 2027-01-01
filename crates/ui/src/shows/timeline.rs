@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as RowIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -15,18 +16,21 @@ use qlcrs_language::tr;
 
 use super::edits::{Look, Spot};
 use super::scale::{Line, clock};
-use super::tools::{Do, TIMELINE};
+use super::tools::{Change, Do, PAGE, TIMELINE};
 use super::{Shows, Sides, Wave};
 use crate::console::notches;
 use crate::icons::QlcIcon;
+use crate::settings::settings;
 use crate::shared::duration;
 use crate::shared::follow::follow_mouse;
-use crate::shared::parts::{focus_ring, tool};
+use crate::shared::parts::{focus_ring, line_switch, tool};
 use crate::shared::scaled::unit;
 use crate::theme::{colours, readable_on, sizes};
 
 const HEADERS: Rems = rems(12.0);
 const TRACK: Rems = rems(4.0);
+/// With everything in one line.
+pub(super) const LOW_TRACK: Rems = rems(1.75);
 /// Between an item and the lines of its track.
 const GAP: Rems = rems(0.2);
 /// How far the mouse may slip during a click.
@@ -63,6 +67,17 @@ pub(super) enum Held {
         /// Where the item is now, once it was moved.
         start: Option<u32>,
     },
+    /// A text above the tracks.
+    Note {
+        /// Where it starts.
+        from: u32,
+        /// Where the button went down.
+        at: Point<Pixels>,
+        /// The time there, from the start of the text.
+        grip: u32,
+        /// Where it starts now, once it was moved.
+        to: Option<u32>,
+    },
 }
 
 /// What all items need to know of the window.
@@ -79,20 +94,25 @@ fn factor(window: &Window) -> f32 {
     f32::from(window.rem_size()) / 16.0
 }
 
+/// How high the tracks are.
+fn track_height(cx: &App) -> Rems {
+    if settings(cx).has_low_tracks { LOW_TRACK } else { TRACK }
+}
+
 fn shown_end(look: &Look) -> u32 {
     if look.end >= FOREVER { look.start.saturating_add(ENDLESS) } else { look.end }
 }
 
 impl Shows {
     /// The time at a place in the window.
-    fn time_at(&self, x: Pixels, window: &Window) -> u32 {
+    pub(super) fn time_at(&self, x: Pixels, window: &Window) -> u32 {
         let on_lanes = x - self.scroll.bounds().origin.x - self.scroll.offset().x;
         self.scale.ms(f32::from(on_lanes) / factor(window))
     }
 
-    fn track_at(&self, y: Pixels, window: &Window) -> Option<usize> {
+    fn track_at(&self, y: Pixels, window: &Window, cx: &App) -> Option<usize> {
         let on_lanes = y - self.scroll.bounds().origin.y - self.scroll.offset().y;
-        let track = f32::from(on_lanes) / f32::from(TRACK.to_pixels(window.rem_size()));
+        let track = f32::from(on_lanes) / f32::from(track_height(cx).to_pixels(window.rem_size()));
         Some(track as usize).filter(|&it| track >= 0.0 && it < self.looks.len())
     }
 
@@ -124,7 +144,7 @@ impl Shows {
             cx.on_next_frame(window, |this, window, cx| {
                 let Some(track) = this.track else { return };
                 let (height, offset) = (this.scroll.bounds().size.height, this.scroll.offset());
-                let row = TRACK.to_pixels(window.rem_size());
+                let row = track_height(cx).to_pixels(window.rem_size());
                 let top = row * track as f32;
                 // The scroll bar lies over the last pixels.
                 let bar = rems(1.0).to_pixels(window.rem_size());
@@ -161,7 +181,12 @@ impl Shows {
     }
 
     /// Ctrl and the wheel, as in QLC+.
-    fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn wheel(
+        &mut self,
+        event: &ScrollEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !event.modifiers.secondary(cx) {
             return false;
         }
@@ -177,7 +202,7 @@ impl Shows {
         self.has_menu = event.button == MouseButton::Right;
         window.focus(&self.focus, cx);
         let ms = self.time_at(event.position.x, window);
-        let track = self.track_at(event.position.y, window);
+        let track = self.track_at(event.position.y, window, cx);
         self.view_before = self.scroll.offset().x;
         let spot = track.and_then(|track| self.item_at(track, ms));
         self.select(spot, window, cx);
@@ -238,7 +263,7 @@ impl Shows {
         let at = match self.held.as_ref()? {
             Held::Cursor { at, .. } => at,
             // One that is locked, or not moved yet, has no start.
-            Held::Item { at, start, .. } => start.map(|_| at)?,
+            Held::Item { at, start, .. } | Held::Note { at, to: start, .. } => start.map(|_| at)?,
         };
         let bounds = self.scroll.bounds();
         let edge = EDGE.to_pixels(window.rem_size());
@@ -282,31 +307,59 @@ impl Shows {
         })
     }
 
+    /// Where something of this length starts if its start would be here. What is near comes first, because
+    /// there is always a line of the grid.
+    pub(super) fn snapped(&self, start: u32, length: u32, edges: &[u32]) -> u32 {
+        let timeline = self.board.as_ref().and_then(|board| board.timeline());
+        let on_grid = || match timeline.filter(|_| self.snaps) {
+            Some(timeline) => self.scale.snap(timeline, start),
+            None => start,
+        };
+        self.scale.snap_to_edges(edges, start, length).unwrap_or_else(on_grid)
+    }
+
     fn drag(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let ms = self.time_at(to.x, window);
-        let (scale, snaps) = (self.scale, self.snaps);
-        let timeline = self.board.as_ref().and_then(|board| board.timeline());
-        match &mut self.held {
-            None => {}
-            Some(Held::Cursor { .. }) => self.move_cursor(ms, cx),
-            Some(Held::Item { item, at, grip, start, .. }) => {
-                let is_still = start.is_none() && (to.x - at.x).abs() < px(SLIP);
-                if item.is_locked || is_still {
-                    return;
-                }
-                let place = ms.saturating_sub(*grip);
-                *start = Some(match timeline.filter(|_| snaps) {
-                    Some(timeline) => scale.snap(timeline, place),
-                    None => place,
-                });
-                cx.notify();
+        let (at, grip, before, length, item) = match &self.held {
+            None => return,
+            Some(Held::Cursor { .. }) => return self.move_cursor(ms, cx),
+            Some(Held::Item { item, .. }) if item.is_locked => return,
+            Some(Held::Item { spot, at, grip, start, .. }) => {
+                let Some(look) = self.look(*spot) else { return };
+                (*at, *grip, *start, shown_end(look) - look.start, Some(*spot))
             }
+            Some(Held::Note { at, grip, to, .. }) => (*at, *grip, *to, 0, None),
+        };
+        if before.is_none() && (to.x - at.x).abs() < px(SLIP) {
+            return;
         }
+        let board = self.board.as_ref().filter(|_| settings(cx).snaps_to_items);
+        let edges = board.map(|board| {
+            let mut edges = board.edges(item);
+            if let Some(Held::Note { .. }) = &self.held {
+                // Two texts cannot start at the same time.
+                edges.retain(|edge| board.note(*edge).is_none());
+            }
+            edges.push(self.cursor);
+            edges
+        });
+        let place = ms.saturating_sub(grip);
+        let now = self.snapped(place, length, &edges.unwrap_or_default());
+        if let Some(Held::Item { start, .. } | Held::Note { to: start, .. }) = &mut self.held {
+            *start = Some(now);
+        }
+        cx.notify();
     }
 
     fn drop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edge = None;
-        let Some(Held::Item { spot, grip, start, .. }) = self.held.take() else { return };
+        let held = self.held.take();
+        if let Some(Held::Note { from, to: Some(to), .. }) = held {
+            cx.notify();
+            let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_note(from, to));
+            return self.take_note(edit, Some(to), window, cx);
+        }
+        let Some(Held::Item { spot, grip, start, .. }) = held else { return };
         cx.notify();
         if let Some(start) = start {
             let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_item(spot, start));
@@ -358,9 +411,10 @@ impl Shows {
             }
             _ => None,
         };
-        let end = ends.max().unwrap_or(0).max(self.cursor).max(dragged.unwrap_or(0));
+        let last_note = timeline.and_then(|it| it.notes.keys().next_back().copied()).unwrap_or(0);
+        let end = ends.max().unwrap_or(0).max(last_note).max(self.cursor).max(dragged.unwrap_or(0));
         let width = self.scale.x(end) + ROOM;
-        let height = TRACK * self.looks.len() as f32;
+        let height = track_height(cx) * self.looks.len() as f32;
         let plays = self.position(cx).is_some_and(|position| !position.is_paused);
         let has_tooltips =
             self.held.is_none() && (!self.has_menu || self.focus.contains_focused(window, cx));
@@ -434,7 +488,14 @@ impl Shows {
             .size_full()
             .items_stretch()
             .child(self.draw_headers(has_tooltips, cx))
-            .child(v_flex().flex_1().min_w_0().child(self.draw_ruler(lines, plays, cx)).child(area))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.draw_ruler(lines, plays, cx))
+                    .child(self.draw_notes(has_tooltips, plays, cx))
+                    .child(area),
+            )
     }
 
     fn draw_lane(&self, track: usize, cx: &App) -> Div {
@@ -442,11 +503,13 @@ impl Shows {
             .absolute()
             .left_0()
             .w_full()
-            .top(TRACK * track as f32)
-            .h(TRACK)
+            .top(track_height(cx) * track as f32)
+            .h(track_height(cx))
             .border_b_1()
             .border_color(colours(cx).line)
-            .when(self.track == Some(track), |lane| lane.bg(colours(cx).edit_soft.opacity(0.4)))
+            .when(self.track == Some(track) && self.note.is_none(), |lane| {
+                lane.bg(colours(cx).edit_soft.opacity(0.4))
+            })
     }
 
     fn draw_lines(&self, lines: Arc<[Line]>, cx: &App) -> impl IntoElement + use<> {
@@ -467,7 +530,7 @@ impl Shows {
         .size_full()
     }
 
-    fn draw_cursor(&self, plays: bool, cx: &App) -> Div {
+    pub(super) fn draw_cursor(&self, plays: bool, cx: &App) -> Div {
         div()
             .absolute()
             .top_0()
@@ -551,6 +614,7 @@ impl Shows {
                 cx.listener(move |this, _, window, cx| this.act_on(Do::Zoom(closer), window, cx)),
             )
         };
+        let (low, is_low) = (tr!("Low tracks"), settings(cx).has_low_tracks);
         let corner = h_flex()
             .h(sizes(cx).row_sm)
             .flex_shrink_0()
@@ -558,8 +622,19 @@ impl Shows {
             .gap_1()
             .border_b_1()
             .border_color(colours(cx).line)
-            .child(button("add-track", QlcIcon::Add, tr!("Add track"), Do::AddTrack))
+            .child(
+                button("add-track", QlcIcon::Add, tr!("Add track"), Do::AddTrack)
+                    .tooltip(self.about(tr!("Add track"), Do::AddTrack)),
+            )
             .child(div().flex_1())
+            .child(
+                line_switch("low-tracks", RowIcon::Rows4, low, self.can(Do::LowTracks), is_low, cx)
+                    .small()
+                    .tooltip_with_action(low, &Change(Do::LowTracks), Some(PAGE))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act_on(Do::LowTracks, window, cx);
+                    })),
+            )
             .child(zoom("zoom-out", "−", tr!("Zoom out (Ctrl+wheel)"), false))
             .child(zoom("zoom-in", "+", tr!("Zoom in (Ctrl+wheel)"), true));
         let headers: Vec<_> = (0..self.looks.len())
@@ -573,6 +648,7 @@ impl Shows {
             .border_color(colours(cx).line)
             .bg(colours(cx).surface)
             .child(corner)
+            .child(self.draw_note_header(cx))
             .child(
                 div()
                     .id("show-headers")
@@ -604,7 +680,7 @@ impl Shows {
         let board = self.board.as_ref()?;
         let known = board.timeline()?.tracks.get(track)?;
         let is_solo = board.is_solo(track);
-        let is_chosen = self.track == Some(track);
+        let is_chosen = self.track == Some(track) && self.note.is_none();
         let name = SharedString::from(known.name.clone());
         let letter = |id: String, letter: &'static str, label: String, is_on: bool| {
             Button::new(SharedString::from(id))
@@ -631,18 +707,25 @@ impl Shows {
             this.track = Some(track);
             this.is_track_chosen = true;
             if event.click_count == 2 && event.button == MouseButton::Left {
+                // The focus belongs to the window that opens.
+                window.prevent_default();
                 this.act_on(Do::RenameTrack, window, cx);
             }
         };
-        let header = v_flex()
+        let is_low = settings(cx).has_low_tracks;
+        let header = div()
+            .flex()
+            .map(|header| match is_low {
+                true => header.items_center(),
+                false => header.flex_col().justify_center(),
+            })
             .id(SharedString::from(format!("track-{track}")))
             .test_support()
             .role(Role::ListBoxOption)
             .aria_label(name.clone())
             .aria_selected(is_chosen)
-            .h(TRACK)
+            .h(track_height(cx))
             .flex_shrink_0()
-            .justify_center()
             .gap_1()
             .px_2()
             .border_b_1()
@@ -661,9 +744,10 @@ impl Shows {
             .when(has_tooltips, |header| {
                 header.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
             })
-            .child(div().text_sm().truncate().child(name))
+            .child(div().min_w_0().when(is_low, |it| it.flex_1()).text_sm().truncate().child(name))
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1()
                     .child(solo.on_click(cx.listener(move |this, _, window, cx| {
                         let edit = this.board.as_ref().and_then(|board| board.solo_track(track));
@@ -731,9 +815,9 @@ impl Shows {
             .aria_selected(is_selected)
             .absolute()
             .left(unit(self.scale.x(start)))
-            .top(TRACK * spot.track as f32 + GAP)
+            .top(track_height(cx) * spot.track as f32 + GAP)
             .w(unit(width))
-            .h(TRACK - GAP * 2.0)
+            .h(track_height(cx) - GAP * 2.0)
             .overflow_hidden()
             .rounded(sizes(cx).radius_sm)
             .bg(fill)
@@ -753,7 +837,7 @@ impl Shows {
                 let id = format!("wave-{}-{}", spot.track, spot.item);
                 div().id(SharedString::from(id)).test_support().absolute().size_full()
             }))
-            .child(self.draw_inside(look.clone(), sound, step, ink).absolute().size_full())
+            .child(self.draw_inside(look.clone(), sound, step, ink, cx).absolute().size_full())
             .child(
                 h_flex()
                     .ml(unit(self.scale.x(hidden)))
@@ -764,7 +848,13 @@ impl Shows {
                         item.filter(|item| item.is_locked)
                             .map(|_| QlcIcon::Lock.image_in(ink).size_3()),
                     )
-                    .child(div().truncate().child(text)),
+                    // The lines of the steps would run through it.
+                    .child(
+                        div()
+                            .truncate()
+                            .when(settings(cx).has_low_tracks && !is_muted, |it| it.bg(fill))
+                            .child(text),
+                    ),
             )
     }
 
@@ -788,8 +878,11 @@ impl Shows {
         sound: Option<(Arc<Waveform>, Sides)>,
         selected: Option<usize>,
         ink: Rgba,
+        cx: &App,
     ) -> Canvas<()> {
         let scale = self.scale;
+        // The name of the item needs the only line there is.
+        let has_labels = !settings(cx).has_low_tracks;
         canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
@@ -846,16 +939,31 @@ impl Shows {
                     if selected == Some(index) {
                         window.paint_quad(gpui_kit::outline(area, ink, BorderStyle::Solid));
                     }
-                    if !step.note.is_empty() && to - from > text_size {
+                    // A note is worth reading in part, the name of a function is not.
+                    let is_readable = || {
+                        step.is_note
+                            || width_of(&step.label, text_size, window) < to - from - px(6.0)
+                    };
+                    if has_labels
+                        && !step.label.is_empty()
+                        && to - from > text_size
+                        && is_readable()
+                    {
                         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
                             let at = point(from + px(3.0), bounds.bottom() - text_size * 1.4);
-                            write(step.note.clone().into(), at, text_size, ink, window, cx);
+                            write(step.label.clone().into(), at, text_size, ink, window, cx);
                         });
                     }
                 }
             },
         )
     }
+}
+
+fn width_of(text: &str, height: Pixels, window: &Window) -> Pixels {
+    let text = SharedString::from(text.replace(['\n', '\r'], " "));
+    let run = window.text_style().to_run(text.len());
+    window.text_system().shape_line(text, height, &[run], None).width
 }
 
 /// Writes one line.

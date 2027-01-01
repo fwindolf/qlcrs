@@ -27,10 +27,13 @@ Functions on a timeline. In QLC+ 4: `showmanager/`, `showeditor.ui`. In QLC+ 5: 
 | show-lock-item | 4 5 | locks an item | it cannot be dragged until unlocked |
 | show-item-colour | 4 5 | gives an item a colour | it is kept in the project |
 | show-snap | 4 5 | turns on snapping | items jump to the lines of the grid |
+| show-snap-items | own | turns on snapping to items and drags one near another, on any track, or near the cursor | its start or its end is exactly there |
+| show-low-tracks | own | turns on low tracks | more than twice as many fit, with their names and both buttons, also after a restart |
+| show-text-track | own | writes texts above the tracks, such as the parts of a song, and changes, moves and deletes them | they stay with the project, and play nothing |
 | show-grid-division | 4 5 | shows time, or bars in 4/4, 3/4 or 2/2 at a tempo | the lines are at the right times |
 | show-zoom | 4 5 | zooms with a control or Ctrl and the wheel | the timeline grows or shrinks around the pointer |
 | show-waveform | 4 5 | shows the waveform of an audio item, left, right or both | it fits the sound |
-| show-steps-on-item | 4 5 | sees steps, fades and notes on items | they are at the right times |
+| show-steps-on-item | 4 5 | sees steps, fades and notes on items | they are at the right times, and a step without a note shows what it plays |
 | show-edit-item | 4 5 | selects an item and edits its function | the editor opens beside it, and the item changes with it |
 | show-insert-cut-time | 5 | inserts or removes time at the cursor | everything after it moves |
 

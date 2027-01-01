@@ -19,6 +19,7 @@ Moving heads along a shape. In QLC+ 4: `efxeditor.cpp`, `efxpreviewarea.cpp`. In
 | effect-run-order | 4 5 | chooses loop, single shot, ping-pong and the direction | it plays that way |
 | effect-speed | 4 5 | sets fade in, fade out and the time of a round | a round takes that time |
 | effect-preview | 4 5 | watches the shape while changing it | a dot for each head moves at the real speed |
+| effect-aim-light | own | turns on the light while pointing the heads with Ctrl and a click | dimmer and shutter open, if wanted each head in another colour, and nothing of it is saved |
 | effect-colour-background | 4 | shows colours behind the shape | it shows which colour RGB heads get |
 | effect-dimmer-control | 5 | lets the effect control the dimmer too | heads are lit while it runs |
 | effect-test | 4 5 | plays it from the editor | the heads move |

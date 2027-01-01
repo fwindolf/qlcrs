@@ -35,6 +35,8 @@ pub struct Editing {
     drag: Option<Drag>,
     /// Where the dragged widgets are, until the engine has moved them.
     pub areas: BTreeMap<WidgetId, Area>,
+    /// The menu opened with the last click.
+    pub has_menu: bool,
     pub copied: Copied,
     is_cut: bool,
 }
@@ -205,6 +207,7 @@ impl Console {
         let selected = &mut self.editing.selected;
         let adds = event.modifiers.shift || event.modifiers.secondary(cx);
         let is_right = event.button == MouseButton::Right;
+        self.editing.has_menu = is_right;
         let what = match spot.widget {
             None => {
                 if !adds {

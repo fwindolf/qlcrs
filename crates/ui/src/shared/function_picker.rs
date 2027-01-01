@@ -139,8 +139,32 @@ impl FunctionPicker {
         this.load(show, cx);
         this.running = this.running(cx);
         this.list(cx);
+        if cx.global::<Memory>().last.is_none() && this.remember_from_before(cx) {
+            this.list(cx);
+        }
         this.start_at_last(cx);
         this
+    }
+
+    /// What was chosen before the program was started again. Gives whether it is still there.
+    fn remember_from_before(&self, cx: &mut App) -> bool {
+        let project = &self.pick.session.read(cx).now().project;
+        let Some((path, last)) = settings(cx).last_choice.clone() else { return false };
+        if project.as_ref() != Some(&path) || !self.rows.show.functions.contains_key(&last) {
+            return false;
+        }
+        self.remember(last, cx);
+        true
+    }
+
+    /// Opens the folders around it from now on.
+    fn remember(&self, last: FunctionId, cx: &mut App) {
+        let folders = self.rows.folders.iter();
+        let around = folders.filter(|(_, folder)| folder.all.contains(&last));
+        let around: Vec<_> = around.map(|(path, _)| path.clone()).collect();
+        let memory = cx.global_mut::<Memory>();
+        memory.open.extend(around);
+        memory.last = Some(last);
     }
 
     fn running(&self, cx: &App) -> BTreeSet<FunctionId> {
@@ -328,12 +352,10 @@ fn take(picker: &Entity<FunctionPicker>, window: &mut Window, cx: &mut App) -> b
     };
     let Some(&last) = chosen.last() else { return false };
     // A search shows folders that are closed without it.
-    let folders = &picker.read(cx).rows.folders;
-    let around = folders.iter().filter(|(_, folder)| folder.all.contains(&last));
-    let around: Vec<_> = around.map(|(path, _)| path.clone()).collect();
-    let memory = cx.global_mut::<Memory>();
-    memory.open.extend(around);
-    memory.last = Some(last);
+    picker.update(cx, |picker, cx| picker.remember(last, cx));
+    if let Some(project) = picker.read(cx).pick.session.read(cx).now().project.clone() {
+        change(cx, |settings| settings.last_choice = Some((project, last)));
+    }
     then(chosen, window, cx);
     true
 }

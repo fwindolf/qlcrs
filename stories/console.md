@@ -61,6 +61,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | input-pages | 4 5 | uses the same control on different pages of a frame | only the page that is shown reacts |
 | feedback-custom | 4 5 | sets the values the controller gets for off, on and "started elsewhere" | it gets them in these states |
 | feedback-defaults | own | sets the kind of light for off, on and "started elsewhere" once for the whole project | every button without a light of its own sends them in its own colour, also after a change, and in QLC+ 4 after saving |
+| feedback-defaults-next-show | own | uses the first pad in another show | it has the kinds of light that the user set last for all pads, if its controller has them |
 | feedback-colour-table | 4 5 | picks these values by colour from the table of the profile | the value of the colour is sent |
 | feedback-midi-channel | 4 | picks a MIDI channel for each state, such as steady or blinking | the message goes out on it |
 | feedback-on-open | 4 5 | opens a project with a controller connected | its lights show the state of the console |

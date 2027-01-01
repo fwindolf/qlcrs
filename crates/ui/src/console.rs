@@ -571,7 +571,8 @@ fn is_same_turn(last: Instant, cx: &App) -> bool {
 
 impl Render for Console {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let around = Around::nothing(cx);
+        let has_tooltips = !self.editing.has_menu || self.focus.contains_focused(window, cx);
+        let around = Around { has_tooltips, ..Around::nothing(cx) };
         let (width, height) = self.extent(cx);
         let zoom = Self::zoom(cx);
         let is_connected = self.session.read(cx).status == Status::Connected;

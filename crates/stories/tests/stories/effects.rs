@@ -36,6 +36,7 @@ pub fn tests() -> Vec<Test> {
         effect_run_order,
         effect_speed,
         effect_preview,
+        effect_aim_light,
         effect_colour_background but "a test cannot see the picture",
         effect_test,
     ]
@@ -583,6 +584,19 @@ fn is_wide(function: &Function, width: u8) -> bool {
     matches!(&function.kind, FunctionKind::Efx(efx) if efx.width == width)
 }
 
+/// Ctrl and a click in the preview.
+fn point_to(screen: &Screen, place: (f32, f32), cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let at = on_screen(place, window);
+        let origin = window.find("shape").bounds().origin;
+        let options = ClickOptions::new().with_offset(at - origin);
+        let options = options.with_modifiers(Modifiers::secondary_key(cx));
+        window.click_with_options("shape", options, cx);
+    })
+    .unwrap();
+}
+
 fn effect_preview() {
     in_effect("story-effect-preview", |screen, cx| {
         show_movement(screen, cx);
@@ -617,17 +631,7 @@ fn effect_preview() {
     in_effect("story-effect-aim", |screen, cx| {
         screen.session.update(cx, |session, cx| session.watch(true, cx));
         show_movement(screen, cx);
-        let point_to = |place, cx: &mut TestAppContext| {
-            cx.update_window(screen.window, |_, window, cx| {
-                window.render_frame(cx);
-                let at = on_screen(place, window);
-                let origin = window.find("shape").bounds().origin;
-                let options = ClickOptions::new().with_offset(at - origin);
-                let options = options.with_modifiers(Modifiers::secondary_key(cx));
-                window.click_with_options("shape", options, cx);
-            })
-            .unwrap();
-        };
+        let point_to = |place, cx: &mut TestAppContext| point_to(screen, place, cx);
         let heads = |pan: u8, tilt: u8, fine: [u8; 2]| {
             move |session: &Session| {
                 session.mirror.frames.get(3).is_some_and(|frame| {
@@ -678,6 +682,36 @@ fn effect_preview() {
         screen.wait(cx, |session| session.now().live.operating && !session.is_previewing());
         point_to((20.0, 20.0), cx);
         assert!(!screen.session.read_with(cx, |session, _| session.is_previewing()));
+    });
+}
+
+fn effect_aim_light() {
+    in_effect("story-effect-aim-light", |screen, cx| {
+        screen.session.update(cx, |session, cx| session.watch(true, cx));
+        show_movement(screen, cx);
+        let before = screen.session.read_with(cx, |session, _| session.now().number);
+        let dimmers = |value: u8| {
+            move |session: &Session| {
+                let frame = session.mirror.frames.get(3);
+                frame.is_some_and(|frame| [0, 10].iter().all(|&at| frame[at + 2] == value))
+            }
+        };
+        point_to(screen, (200.0, 50.0), cx);
+        screen.wait(cx, |session| session.is_previewing());
+        screen.click("aim-light", cx);
+        screen.wait(cx, dimmers(255));
+        // It stays on for the next place.
+        point_to(screen, (20.0, 220.0), cx);
+        screen.wait(cx, |session| session.mirror.frames.get(3).is_some_and(|it| it[0] < 30));
+        screen.wait(cx, dimmers(255));
+        screen.click("aim-light", cx);
+        screen.wait(cx, dimmers(0));
+        screen.click("aim-light", cx);
+        screen.wait(cx, dimmers(255));
+        screen.click("end-aim", cx);
+        screen.wait(cx, |session| !session.is_previewing());
+        screen.wait(cx, dimmers(0));
+        screen.session.read_with(cx, |session, _| assert_eq!(session.now().number, before));
     });
 }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, ElementId, Modifiers, TestAppContext};
-use qlcrs_core::{FunctionId, FunctionKind, LiveAction};
+use qlcrs_core::{Command, FunctionId, FunctionKind, LiveAction};
 
 use super::{Pick, pick_functions};
 use crate::testing::{Screen, open};
@@ -218,6 +218,28 @@ fn the_keyboard_goes_from_the_search_into_the_list(cx: &mut TestAppContext) {
     screen.write("loop", cx);
     screen.press(&["down", "enter"], cx);
     assert_eq!(*picked.borrow(), [LOOP]);
+}
+
+#[gpui_kit::test]
+fn the_folder_from_last_time_is_open_after_a_restart(cx: &mut TestAppContext) {
+    let (screen, _) = open("pick-restart", cx);
+    let warm = FunctionId(3);
+    screen.session.update(cx, |session, cx| {
+        let mut function = session.now().show.functions[&warm].clone();
+        function.hidden = false;
+        session.edit("Show it".into(), vec![Command::PutFunction(warm, function)], cx);
+    });
+    screen.wait(cx, |session| !session.now().show.functions[&warm].hidden);
+    pick(&screen, false, cx);
+    assert!(!is_there(&screen, row(warm), cx), "its folder is closed");
+    screen.write("warm", cx);
+    screen.settle(cx);
+    screen.click(row(warm), cx);
+    screen.click("take", cx);
+    // What only this run remembers is gone.
+    cx.update(|cx| cx.set_global(super::Memory::default()));
+    pick(&screen, false, cx);
+    assert!(is_there(&screen, row(warm), cx));
 }
 
 #[gpui_kit::test]

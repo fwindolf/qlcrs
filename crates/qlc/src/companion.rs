@@ -14,7 +14,7 @@ use crate::{read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,6 +30,8 @@ pub struct Companion {
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
     tempos: Vec<TempoRest>,
+    /// The notes above timelines.
+    notes: Vec<NotesRest>,
     /// The beat of the show, if QLC+ would save another one.
     beats: Option<Beats>,
 }
@@ -41,6 +43,16 @@ struct TempoRest {
     /// The number can belong to another function later.
     name: String,
     tempo: TempoMap,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct NotesRest {
+    /// The number in the project file.
+    function: FunctionId,
+    /// The number can belong to another function later.
+    name: String,
+    /// By the time where they start, in milliseconds.
+    notes: BTreeMap<u32, String>,
 }
 
 /// What QLC+ makes of it when it saves.
@@ -105,6 +117,8 @@ struct File {
     #[serde(default)]
     tempos: Vec<TempoRest>,
     #[serde(default)]
+    notes: Vec<NotesRest>,
+    #[serde(default)]
     beats: Option<Beats>,
 }
 
@@ -138,6 +152,14 @@ impl Companion {
             (tempo != saved.tempo).then_some(TempoRest { function, name, tempo })
         });
         let tempos = tempos.collect();
+        let notes = show.functions.iter().filter_map(|(id, function)| {
+            let FunctionKind::Timeline(Timeline { notes, .. }) = &function.kind else {
+                return None;
+            };
+            let (function, name) = (function_in_file(*id), function.name.clone());
+            (!notes.is_empty()).then(|| NotesRest { function, name, notes: notes.clone() })
+        });
+        let notes = notes.collect();
         let beats = Some(show.beats).filter(|beats| *beats != saved_beats(*beats));
         let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
         let modifiers: BTreeSet<_> = modifiers.collect();
@@ -146,7 +168,7 @@ impl Companion {
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
-        Self { definitions, modifiers, profiles, places, tempos, beats }
+        Self { definitions, modifiers, profiles, places, tempos, notes, beats }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
@@ -177,13 +199,25 @@ impl Companion {
             };
             let FunctionKind::Timeline(timeline) = &mut function.kind else { continue };
             let is_in_bars = timeline.is_in_bars;
-            let known = Timeline { tracks: Vec::new(), is_in_bars, tempo: rest.tempo.clone() };
+            let tempo = rest.tempo.clone();
+            let known = Timeline { is_in_bars, tempo, ..Timeline::default() };
             if known.tempo.is_valid() && saved_tempo(&known) == saved_tempo(timeline) {
                 timeline.tempo = known.tempo;
             }
         }
         if let Some(beats) = self.beats.filter(|beats| saved_beats(*beats) == show.beats) {
             show.beats = beats;
+        }
+    }
+
+    /// Gives timelines their notes back.
+    pub(crate) fn complete_notes(&self, show: &mut Show) {
+        for rest in &self.notes {
+            let function = show.functions.get_mut(&rest.function);
+            let function = function.filter(|function| function.name == rest.name);
+            if let Some(FunctionKind::Timeline(timeline)) = function.map(|it| &mut it.kind) {
+                timeline.notes.clone_from(&rest.notes);
+            }
         }
     }
 
@@ -209,6 +243,7 @@ impl Companion {
             modifiers: file.modifiers,
             places: file.places,
             tempos: file.tempos,
+            notes: file.notes,
             beats: file.beats,
             ..Self::default()
         };
@@ -233,6 +268,7 @@ impl Companion {
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
+            notes: self.notes.clone(),
             beats: self.beats,
         };
         serde_json::to_string_pretty(&file).expect("text and numbers can always be written")
@@ -244,6 +280,7 @@ impl Companion {
             && self.profiles.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
+            && self.notes.is_empty()
             && self.beats.is_none()
     }
 }

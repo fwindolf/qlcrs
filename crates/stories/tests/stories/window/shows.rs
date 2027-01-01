@@ -32,6 +32,9 @@ pub fn tests() -> Vec<Test> {
         show_lock_item,
         show_item_colour,
         show_snap,
+        show_snap_items,
+        show_low_tracks,
+        show_text_track,
         show_grid_division,
         show_zoom,
         show_waveform,
@@ -295,6 +298,10 @@ fn show_rename_track() {
         type_into(screen, "asked-name", "Beams", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| names(session) == ["Wash", "Beams"]);
+        // After a double click, the keys go to the window that opened.
+        double_click(screen, "track-1", cx);
+        screen.press(&["a", "space", "b", "enter"], cx);
+        screen.wait(cx, |session| names(session) == ["Wash", "a b"]);
     });
 }
 
@@ -607,6 +614,88 @@ fn show_snap() {
     });
 }
 
+fn show_snap_items() {
+    on_timeline("story-show-snap-items", |screen, cx| {
+        screen.click("snap-items", cx);
+        // Near the end of an item on the other track, and then too far from everything.
+        drag(screen, (0, 9000), (0, 15_300), cx);
+        screen.wait(cx, |session| starts(session, 0) == [(STEPS, 12_000)]);
+        drag(screen, (0, 15_000), (0, 63_000), cx);
+        screen.wait(cx, |session| starts(session, 0) == [(STEPS, 60_000)]);
+    });
+}
+
+fn show_low_tracks() {
+    on_timeline("story-show-low-tracks", |screen, cx| {
+        let height = |cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(header(0)).bounds().size.height / window.rem_size()
+            })
+            .unwrap()
+        };
+        let before = height(cx);
+        screen.click("low-tracks", cx);
+        assert!(height(cx) * 2.0 < before);
+        // The mouse finds the second track where it is now.
+        screen.click(on(1, 0), cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| starts(session, 1).is_empty());
+        screen.click("mute-0", cx);
+        screen.wait(cx, |session| tracks(session)[0].is_muted);
+    });
+}
+
+fn show_text_track() {
+    on_timeline("story-show-text-track", |screen, cx| {
+        let texts = |session: &Session| -> Vec<_> {
+            let notes = &timeline(session, EVENING).notes;
+            notes.iter().map(|(start, text)| (*start, text.clone())).collect()
+        };
+        let write = |text: &str, cx: &mut TestAppContext| {
+            type_into(screen, "asked-name", text, cx);
+            screen.press(&["enter"], cx);
+        };
+        screen.click("add-text", cx);
+        write("Verse", cx);
+        screen.wait(cx, |session| texts(session) == [(0, "Verse".into())]);
+        // After a double click, the keys go to the window that opened.
+        double_click(screen, "show-text-0", cx);
+        screen.press(&["a", "space", "b", "enter"], cx);
+        screen.wait(cx, |session| texts(session) == [(0, "a b".into())]);
+        assert!(!screen.session.read_with(cx, |session, _| session.is_active(EVENING)));
+        screen.press(&["f2"], cx);
+        write("Intro", cx);
+        screen.wait(cx, |session| texts(session) == [(0, "Intro".into())]);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| texts(session).is_empty());
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| texts(session) == [(0, "Intro".into())]);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(starts(session, 0), [(STEPS, 6000)], "the tracks stay as they are");
+        });
+        // The mouse takes it where an item starts.
+        screen.click("snap-items", cx);
+        let way = at(screen, 0, 7100, cx).x - at(screen, 0, 1000, cx).x;
+        cx.update_window(screen.window, |_, window, cx| {
+            let text = window.find("show-text-0").bounds();
+            let from = gpui_kit::point(text.left() + px(5.0), text.center().y);
+            window.drag(from, from + gpui_kit::point(way, px(0.0)), cx);
+        })
+        .unwrap();
+        screen.wait(cx, |session| texts(session) == [(6000, "Intro".into())]);
+        // What is new is selected instead.
+        screen.click("add-track", cx);
+        screen.wait(cx, |session| names(session).len() == 3);
+        screen.press(&["f2"], cx);
+        write("Beams", cx);
+        screen.wait(cx, |session| names(session)[2] == "Beams");
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(texts(session), [(6000, "Intro".into())]);
+        });
+    });
+}
+
 fn show_grid_division() {
     on_timeline("story-show-grid", |screen, cx| {
         screen.click("show-grid", cx);
@@ -773,8 +862,12 @@ fn show_stop_rewind() {
 
 fn show_move_cursor() {
     on_timeline("story-show-cursor", |screen, cx| {
-        let ruler = at(screen, 0, 15_000, cx) - gpui_kit::point(px(0.0), px(45.0));
-        cx.update_window(screen.window, |_, window, cx| window.drag(ruler, ruler, cx)).unwrap();
+        let x = at(screen, 0, 15_000, cx).x;
+        cx.update_window(screen.window, |_, window, cx| {
+            let ruler = gpui_kit::point(x, window.find("show-ruler").bounds().center().y);
+            window.drag(ruler, ruler, cx);
+        })
+        .unwrap();
         assert_eq!(says(screen, "show-time", cx), "00:00:15.00");
         // At the edge, the timeline scrolls with it, and Escape takes both back.
         let (_, right, _) = edges(screen, cx);

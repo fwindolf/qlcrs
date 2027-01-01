@@ -10,6 +10,8 @@ pub struct Scale(u8);
 const CELL: f32 = 50.0;
 /// Lines that are nearer than this are only a grey area.
 const NEAREST: f32 = 6.0;
+/// An edge that is not farther away than this takes what is dragged.
+const NEAR: f32 = 8.0;
 /// The room that a label needs.
 const LABEL: f32 = 46.0;
 
@@ -96,6 +98,18 @@ impl Scale {
         let near = lines.iter().map(|line| line.at_ms).min_by_key(|at| at.abs_diff(ms));
         near.unwrap_or(ms)
     }
+
+    /// Where an item starts if its start or its end goes to one of these edges. `None` if none is near.
+    pub fn snap_to_edges(self, edges: &[u32], start: u32, length: u32) -> Option<u32> {
+        let end = start.saturating_add(length);
+        let starts = edges.iter().filter_map(|&edge| {
+            let by_start = (edge.abs_diff(start), edge);
+            let by_end = edge.checked_sub(length).map(|start| (edge.abs_diff(end), start));
+            by_end.into_iter().chain([by_start]).min()
+        });
+        let (way, start) = starts.min()?;
+        (self.x(way) <= NEAR).then_some(start)
+    }
 }
 
 /// As on the ruler of QLC+.
@@ -157,6 +171,18 @@ mod tests {
         let far = Scale(15).lines(&bars(120, 4), 0, 20_000);
         assert!(far.windows(2).all(|pair| pair[1].at_ms - pair[0].at_ms >= 1500), "{far:?}");
         assert_eq!(far.iter().filter(|line| line.label.is_some()).count(), 2);
+    }
+
+    #[test]
+    fn what_snaps_to_items_touches_the_nearest_edge_with_either_end() {
+        // 8 pixels are 480 ms.
+        let snap = |edges: &[u32], start| Scale::default().snap_to_edges(edges, start, 2000);
+        assert_eq!(snap(&[5000], 5400), Some(5000));
+        assert_eq!(snap(&[5000], 3300), Some(3000), "the end is at the edge");
+        assert_eq!(snap(&[5000, 5300], 5200), Some(5300));
+        assert_eq!(snap(&[5000], 5500), None);
+        assert_eq!(snap(&[1000], 0), None, "nothing starts before the show");
+        assert_eq!(snap(&[], 0), None);
     }
 
     #[test]

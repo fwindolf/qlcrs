@@ -22,7 +22,7 @@ use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light
 use crate::shared::form::{Form, group, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::number_field::NumberField;
-use crate::shared::trigger::{TriggerChanged, TriggerField, profile_of};
+use crate::shared::trigger::{TriggerChanged, TriggerField, profile_of, usual_lights};
 use crate::theme::colours;
 
 /// What a press does, without what belongs to it.
@@ -138,6 +138,7 @@ impl ButtonForm {
         self.lit = universe;
         self.lights = control.and_then(|control| {
             let show = self.session.read(cx).now().show.clone();
+            self.usual = usual_lights(&show, control.universe, cx).unwrap_or_default();
             let kinds = kinds_of_light(profile_of(&show, control.universe));
             let now = control.feedback.lights();
             (!kinds.is_empty())

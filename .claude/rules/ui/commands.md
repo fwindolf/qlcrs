@@ -14,7 +14,8 @@ paths:
   while "Edit cue stack" is on. The properties of an XY pad send its heads to the position preset that is selected
   and to the limits of a range that is being set, with their light only if "Light on" is ticked, unless "Move the heads
   on stage while trying out" is off. Ctrl and a click in the preview of an effect is a command for the stage, not a
-  selection: it points the heads there in design mode only, until Escape, "End", a test or leaving the tab.
+  selection: it points the heads there in design mode only, with their light only if "Light on" is ticked, until
+  Escape, "End", a test or leaving the tab.
 - A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
   drops what no longer exists.
 - Dragging is a second way to do something that a menu or key does too, and both send the same command. The place

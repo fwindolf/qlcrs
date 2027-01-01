@@ -1,5 +1,6 @@
 //! What can be done with a show, whether with a button, a menu or a key.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::Select;
@@ -17,12 +18,13 @@ use super::{Shows, Sides};
 use crate::functions::edits::leading_to;
 use crate::icons::QlcIcon;
 use crate::main_key;
+use crate::settings::{change, settings};
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
-use crate::shared::parts::{divider, number, switch, tool, toolbar};
+use crate::shared::parts::{divider, line_switch, number, switch, tool, toolbar};
 use crate::theme::colours;
 
 /// Changes the show on the page.
@@ -48,10 +50,15 @@ pub enum Do {
     Times,
     Align,
     Snap,
+    SnapToItems,
+    LowTracks,
+    AddText,
     Play,
     Stop,
     Zoom(bool),
     RenameTrack,
+    /// The selected text, or the track.
+    Rename,
     MoveTrack(Towards),
     NextTrack(Towards),
     NextItem(Towards),
@@ -59,7 +66,7 @@ pub enum Do {
 }
 
 /// The whole page, and the part with the tracks.
-const PAGE: &str = "Shows";
+pub(super) const PAGE: &str = "Shows";
 pub(super) const TIMELINE: &str = "ShowTimeline";
 
 /// As in QLC+. Those that need what is selected only work in the timeline.
@@ -75,6 +82,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         (main_key!("k"), Do::Lock),
         (main_key!("t"), Do::Times),
         (main_key!("g"), Do::Snap),
+        (main_key!("shift-g"), Do::SnapToItems),
+        (main_key!("shift-t"), Do::LowTracks),
+        (main_key!("shift-n"), Do::AddText),
         ("ctrl-space", Do::Stop),
     ];
     // A button or a field there uses the space bar itself.
@@ -84,7 +94,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         (main_key!("c"), Do::Copy),
         (main_key!("v"), Do::Paste),
         ("delete", Do::Delete),
-        ("f2", Do::RenameTrack),
+        ("f2", Do::Rename),
         ("up", Do::NextTrack(Towards::Start)),
         ("down", Do::NextTrack(Towards::End)),
         ("left", Do::NextItem(Towards::Start)),
@@ -166,6 +176,8 @@ impl Shows {
             what,
             Do::Copy
                 | Do::Snap
+                | Do::SnapToItems
+                | Do::LowTracks
                 | Do::Play
                 | Do::Stop
                 | Do::Zoom(_)
@@ -183,14 +195,27 @@ impl Shows {
             Do::NewSequence | Do::NewAudio | Do::NewVideo => self.track.is_some(),
             Do::DeleteTrack | Do::RenameTrack | Do::NextTrack(_) => self.track.is_some(),
             Do::Copy | Do::Colour | Do::Lock | Do::Times => item.is_some(),
-            Do::Deselect => item.is_some() || self.held.is_some(),
-            Do::Align => item.is_some_and(|item| !item.is_locked),
+            Do::Rename => self.note.is_some() || self.track.is_some(),
+            Do::Deselect => item.is_some() || self.note.is_some() || self.held.is_some(),
+            Do::Align => self.note.is_some() || item.is_some_and(|item| !item.is_locked),
             Do::Paste => self.copied.is_some(),
-            Do::Delete => item.is_some() || self.is_track_chosen && self.track.is_some(),
+            Do::Delete => {
+                item.is_some()
+                    || self.note.is_some()
+                    || self.is_track_chosen && self.track.is_some()
+            }
             Do::MoveTrack(Towards::Start) => self.track.is_some_and(|track| track > 0),
             Do::MoveTrack(Towards::End) => self.track.is_some_and(|track| track + 1 < tracks),
             Do::Zoom(closer) => self.scale.can_zoom(closer),
             _ => true,
+        }
+    }
+
+    /// What a button says about itself.
+    pub(super) fn about(&self, name: &'static str, what: Do) -> SharedString {
+        match self.is_operating && !matches!(what, Do::Play | Do::Stop | Do::Copy) {
+            true => tr!("{name}, in design mode only", name).into(),
+            false => name.into(),
         }
     }
 
@@ -209,7 +234,35 @@ impl Shows {
         }
         let Some(board) = &self.board else { return };
         let (spot, track, cursor) = (self.spot(), self.track, self.cursor);
+        if let Some(start) = self.note {
+            match what {
+                Do::Delete => {
+                    let edit = Ok(board.delete_note(start));
+                    return self.take_note(edit, None, window, cx);
+                }
+                Do::Align => {
+                    let edit = board.move_note(start, cursor);
+                    return self.take_note(edit, Some(cursor), window, cx);
+                }
+                Do::Rename => return self.ask_for_note(start, window, cx),
+                Do::NextItem(towards) => return self.select_next_note(towards, window, cx),
+                Do::NextTrack(Towards::Start) => return,
+                Do::NextTrack(Towards::End) => {
+                    self.track = Some(0);
+                    self.select(None, window, cx);
+                    self.is_track_chosen = true;
+                    return self.reveal_track(window, cx);
+                }
+                _ => {}
+            }
+        }
         let edit = match (what, spot, track) {
+            (Do::AddText, ..) => return self.ask_for_note(cursor, window, cx),
+            (Do::NextTrack(Towards::Start), _, Some(0)) => {
+                let Some(start) = self.nearest_note() else { return };
+                self.select_note(Some(start), window, cx);
+                return self.reveal(start, window);
+            }
             (Do::AddTrack, ..) => Ok(board.add_track()),
             (Do::AddFunction, ..) => return self.ask_for_functions(window, cx),
             (Do::NewSequence, _, Some(track)) => board.new_sequence(track, cursor),
@@ -241,10 +294,21 @@ impl Shows {
                 self.snaps = !self.snaps;
                 return cx.notify();
             }
+            (Do::SnapToItems, ..) => {
+                change(cx, |settings| settings.snaps_to_items = !settings.snaps_to_items);
+                return cx.notify();
+            }
+            (Do::LowTracks, ..) => {
+                change(cx, |settings| settings.has_low_tracks = !settings.has_low_tracks);
+                self.reveal_track(window, cx);
+                return cx.notify();
+            }
             (Do::Play, ..) => return self.play(cx),
             (Do::Stop, ..) => return self.stop(window, cx),
             (Do::Zoom(closer), ..) => return self.zoom(closer, None, window, cx),
-            (Do::RenameTrack, _, Some(track)) => return self.ask_for_track(track, window, cx),
+            (Do::RenameTrack | Do::Rename, _, Some(track)) => {
+                return self.ask_for_track(track, window, cx);
+            }
             (Do::MoveTrack(towards), _, Some(track)) => Ok(board.move_track(track, towards)),
             (Do::NextTrack(towards), _, Some(track)) => {
                 let last = self.looks.len().saturating_sub(1);
@@ -484,12 +548,8 @@ impl Shows {
                 Do::Play | Do::Copy | Do::Paste | Do::Delete => TIMELINE,
                 _ => PAGE,
             };
-            let about = match self.is_operating && !matches!(what, Do::Play | Do::Stop | Do::Copy) {
-                true => SharedString::from(tr!("{name}, in design mode only", name)),
-                false => name.into(),
-            };
             tool(id, icon, name, self.can(what))
-                .tooltip_with_action(about, &Change(what), Some(place))
+                .tooltip_with_action(self.about(name, what), &Change(what), Some(place))
                 .on_click(cx.listener(move |this, _, window, cx| this.act_on(what, window, cx)))
         };
         let is_locked = self.selected.as_ref().is_some_and(|(_, item)| item.is_locked);
@@ -505,6 +565,7 @@ impl Shows {
             if plays { (tr!("Pause"), QlcIcon::Pause) } else { (tr!("Play"), QlcIcon::Play) };
         let has_show = self.board.is_some();
         let time = clock(self.cursor, runs);
+        let (to_items, snaps_to_items) = (tr!("Snap to items"), settings(cx).snaps_to_items);
         // Two rows in a narrow window.
         toolbar(cx)
             .h_auto()
@@ -512,7 +573,7 @@ impl Shows {
             .flex_wrap()
             .child(button("new-show", QlcIcon::Show, tr!("New show"), Do::NewShow))
             .child(
-                div().id("show").test_support().w(rems(11.0)).child(
+                div().id("show").test_support().w(rems(8.5)).child(
                     Select::new(&self.shows)
                         .small()
                         .placeholder("")
@@ -535,7 +596,15 @@ impl Shows {
             .child(button("item-times", QlcIcon::Speed, tr!("Item times…"), Do::Times))
             .child(
                 switch("snap", QlcIcon::Grid, tr!("Snap to grid"), has_show, self.snaps, cx)
+                    .tooltip_with_action(tr!("Snap to grid"), &Change(Do::Snap), Some(PAGE))
                     .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::Snap, window, cx))),
+            )
+            .child(
+                line_switch("snap-items", IconName::Magnet, to_items, has_show, snaps_to_items, cx)
+                    .tooltip_with_action(to_items, &Change(Do::SnapToItems), Some(PAGE))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act_on(Do::SnapToItems, window, cx);
+                    })),
             )
             .child(divider(cx))
             .child(

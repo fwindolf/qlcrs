@@ -13,9 +13,10 @@ use qlcrs_core::{Control, Feedback, InputProfile, PadLights, Show, Trigger};
 use qlcrs_language::{text, tr};
 
 use crate::session::{ControlUsed, Session};
+use crate::settings::settings;
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
-use crate::shared::feedback::{States, ask_for_feedback};
+use crate::shared::feedback::{States, ask_for_feedback, kinds_of_light};
 use crate::shared::form::{Form, LABEL, group, number};
 use crate::shared::keys;
 use crate::shared::number_field::NumberField;
@@ -67,10 +68,21 @@ pub fn names_of(show: &Show, control: Option<Control>) -> (String, String) {
     )
 }
 
+/// The lights of most pads in the show. Before it has pads, those that the user gave all pads last,
+/// if this controller has them.
+pub fn usual_lights(show: &Show, universe: u16, cx: &App) -> Option<PadLights> {
+    PadLights::usual(&show.console).or_else(|| {
+        let kinds = kinds_of_light(profile_of(show, universe));
+        let is_known = |kind: Option<u8>| kinds.iter().any(|known| known.value == kind);
+        let lights = settings(cx).pad_lights?;
+        [lights.off, lights.on, lights.elsewhere].into_iter().all(is_known).then_some(lights)
+    })
+}
+
 /// A control that was not in use here before. Its light is as usual in the show.
-fn new_control(show: &Show, universe: u16, channel: u32) -> Control {
+fn new_control(show: &Show, universe: u16, channel: u32, cx: &App) -> Control {
     let mut feedback = Feedback::default();
-    if let Some(usual) = PadLights::usual(&show.console) {
+    if let Some(usual) = usual_lights(show, universe, cx) {
         feedback.set_lights(usual);
     }
     Control { universe, channel, feedback }
@@ -161,7 +173,7 @@ impl TriggerField {
         if now.is_none_or(|now| (now.universe, now.channel) != (universe, channel)) {
             let show = &self.session.read(cx).now().show;
             self.trigger.control = Some(match self.states {
-                States::Button => new_control(show, universe, channel),
+                States::Button => new_control(show, universe, channel, cx),
                 States::Other | States::Slider => {
                     Control { universe, channel, feedback: Feedback::default() }
                 }

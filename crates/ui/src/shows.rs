@@ -3,6 +3,7 @@
 
 pub(crate) mod edits;
 pub(crate) mod lengths;
+mod notes;
 mod scale;
 #[cfg(test)]
 mod tests;
@@ -90,6 +91,8 @@ pub struct Shows {
     has_menu: bool,
     /// Items have no number of their own, so the item itself tells where it is later.
     selected: Option<(Spot, TimelineItem)>,
+    /// Where the selected text starts.
+    note: Option<u32>,
     snaps: bool,
     held: Option<Held>,
     /// Where the pointer is while the timeline scrolls for a drag, and what scrolls it.
@@ -152,6 +155,7 @@ impl Shows {
             is_operating: false,
             has_menu: false,
             selected: None,
+            note: None,
             snaps: false,
             held: None,
             edge: None,
@@ -175,7 +179,7 @@ impl Shows {
         let is_operating = session.now().live.operating;
         let was_operating = std::mem::replace(&mut self.is_operating, is_operating);
         if is_operating {
-            self.held.take_if(|held| matches!(held, Held::Item { .. }));
+            self.held.take_if(|held| matches!(held, Held::Item { .. } | Held::Note { .. }));
         }
         if session.opened != self.opened {
             // The same numbers mean other functions now.
@@ -227,6 +231,7 @@ impl Shows {
         self.track = Some(0);
         self.is_track_chosen = false;
         self.selected = None;
+        self.note = None;
         self.held = None;
         self.scroll.set_offset(Point::default());
     }
@@ -254,6 +259,9 @@ impl Shows {
                 None => self.held = None,
             }
         }
+        let has_note = |start: &u32| timeline.notes.contains_key(start);
+        self.note = self.note.filter(has_note);
+        self.held.take_if(|held| matches!(held, Held::Note { from, .. } if !has_note(from)));
         let (id, grid) = (board.id, grid_of(timeline));
         let bpm = u32::from(timeline.tempo.first.bpm.rounded());
         show_choice(&self.shows, &id, window, cx);
@@ -373,6 +381,9 @@ impl Shows {
                     self.session.update(cx, |session, cx| session.dismiss_notice(cx));
                 }
                 let Edit { label, commands, item, track } = edit;
+                if item.is_some() || track.is_some() {
+                    self.note = None;
+                }
                 self.session.update(cx, |session, cx| session.edit(label, commands, cx));
                 // Otherwise the next step would start from the show before.
                 self.load(window, cx);
@@ -401,6 +412,7 @@ impl Shows {
     fn select(&mut self, spot: Option<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         let item = spot.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
         self.is_track_chosen = false;
+        self.note = None;
         if let Some((spot, _)) = &item {
             self.track = Some(spot.track);
         }

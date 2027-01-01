@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::*;
 use qlcrs_api::write_whole;
+use qlcrs_core::{FunctionId, PadLights};
 use serde::{Deserialize, Serialize};
 
 /// One of the looks of the window. Names, places and steps are the same in both.
@@ -42,6 +43,14 @@ pub struct Settings {
     pub new_dial_time: u32,
     /// Whether buttons show what they do with a small light instead of their border.
     pub buttons_have_led: bool,
+    /// Whether the tracks of a show are low, so that more of them fit.
+    pub has_low_tracks: bool,
+    /// Whether what is dragged in a show goes to the edges of other items and to the cursor.
+    pub snaps_to_items: bool,
+    /// The function that was chosen last, and its project, so that the next choice starts near it.
+    pub last_choice: Option<(PathBuf, FunctionId)>,
+    /// The lights of all pads as they were set last, for the first pad of another project.
+    pub pad_lights: Option<PadLights>,
     /// The projects that were open last, the newest first.
     pub recent: Vec<PathBuf>,
 }

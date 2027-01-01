@@ -15,6 +15,7 @@ use super::editing::names;
 use super::edits::{resize, size_now};
 use super::master::MasterFields;
 use super::sizes::{SizeFields, WidgetFields};
+use crate::settings::change;
 use crate::shared::choice::Choice;
 use crate::shared::dialog::ask;
 use crate::shared::feedback::{LightFields, States, kinds_of_light};
@@ -194,6 +195,10 @@ impl Console {
                 let pads = form.pads.read(cx);
                 let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
                 let common = pads.common.clone();
+                if let Some(lights) = new.filter(|new| *new != usual) {
+                    change(cx, |settings| settings.pad_lights = Some(lights));
+                }
+                let form = shown.read(cx);
                 let master = form.master.read(cx).now(cx);
                 let size = form.size.read(cx).changed(cx);
                 let widgets = form.widgets.clone();

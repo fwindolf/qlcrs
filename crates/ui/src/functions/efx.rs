@@ -22,9 +22,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Drives, Efx, EfxFixture, Function, FunctionId, FunctionKind, Shape, Show, Spread, Tempo, Values,
+    Drives, Efx, EfxFixture, FixtureId, Function, FunctionId, FunctionKind, Shape, Show, Spread,
+    Staged, Tempo, Values,
 };
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{count, text, tr, translate};
 
 use self::heads::{Rows, modes_of};
 use self::pace::{Pace, set_pace, write_steps};
@@ -34,10 +35,11 @@ use super::form::{group, label, run_order};
 use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
-use crate::session::Session;
+use crate::session::{HeadLight, Session};
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::duration;
 use crate::shared::fixture_picker::{Head, pick_heads};
+use crate::shared::head_light::{Lit, light};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{empty, switch, test_switch, tool, toolbar};
@@ -218,6 +220,8 @@ pub struct EfxEditor {
     heads: Entity<TableState<Rows>>,
     /// The field for the offset of a single head.
     offset: Entity<InputState>,
+    /// The light of the heads while somebody aims them.
+    lit: BTreeMap<FixtureId, Lit>,
     typing: Option<Typing>,
     /// Makes an edit of what was typed.
     resting: Option<Task<()>>,
@@ -333,6 +337,7 @@ impl EfxEditor {
             pace: None,
             heads,
             offset,
+            lit: BTreeMap::new(),
             typing: None,
             resting: None,
             _fields: fields,
@@ -537,8 +542,17 @@ impl EfxEditor {
         if values.is_empty() || self.session.read(cx).now().live.operating {
             return;
         }
+        let wanted = self.session.read(cx).head_light;
+        let mut staged = Staged::from(values);
+        if wanted.is_on {
+            let fixtures: BTreeSet<_> = staged.values.keys().copied().collect();
+            self.lit = light(&show, fixtures, &staged.values, wanted.has_colours);
+            staged.light = self.lit.iter().map(|(id, lit)| (*id, lit.values.clone())).collect();
+        } else {
+            self.lit.clear();
+        }
         let me = cx.entity_id();
-        self.session.update(cx, |session, cx| session.preview(me, Some(&values.into()), cx));
+        self.session.update(cx, |session, cx| session.preview(me, Some(&staged), cx));
         if !self.session.read(cx).is_previewing_for(me) {
             return;
         }
@@ -1015,8 +1029,51 @@ impl EfxEditor {
             )
     }
 
-    /// Where the heads point, or how to do that.
+    fn change_light(&mut self, change: impl FnOnce(&mut HeadLight), cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| change(&mut session.head_light));
+        if let Some(place) = self.preview.read(cx).aim {
+            self.aim(place, cx);
+        }
+        cx.notify();
+    }
+
+    /// Where the heads point, or how to do that, and whether they have light there.
     fn aiming(&self, cx: &mut Context<Self>) -> Div {
+        let wanted = self.session.read(cx).head_light;
+        let lights = Checkbox::new("aim-light")
+            .label(tr!("Light on"))
+            .checked(wanted.is_on)
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_light(|light| light.is_on = on, cx);
+            }));
+        let colours_each = Checkbox::new("aim-light-colours")
+            .label(tr!("A colour for each"))
+            .checked(wanted.has_colours)
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_light(|light| light.has_colours = on, cx);
+            }));
+        let can_aim = self.can_aim(cx);
+        let line = h_flex().w_full().flex_wrap().gap_3().text_sm();
+        let line = line.child(self.aim_state(can_aim, cx)).when(can_aim, |line| {
+            line.child(lights).when(wanted.is_on, |line| line.child(colours_each))
+        });
+        let dark = self.lit.values().filter(|lit| lit.dark.is_some()).count();
+        let is_aimed = self.preview.read(cx).aim.is_some();
+        let dark = (wanted.is_on && is_aimed && dark > 0).then(|| {
+            let text = count!(
+                self.lit.len(),
+                "{dark} of {count} fixture may stay dark, because nothing says what opens the dimmer or shutter.",
+                "{dark} of {count} fixtures may stay dark, because nothing says what opens the dimmer or shutter.",
+                dark
+            );
+            div().id("aim-light-dark").test_support().text_sm().child(text)
+        });
+        v_flex().gap_1().child(line).children(dark)
+    }
+
+    fn aim_state(&self, can_aim: bool, cx: &mut Context<Self>) -> Div {
         let line = h_flex().h(sizes(cx).control).gap_3().text_sm();
         let key = if cfg!(target_os = "macos") { tr!("Cmd") } else { tr!("Ctrl") };
         match self.preview.read(cx).aim {
@@ -1029,7 +1086,7 @@ impl EfxEditor {
                         .on_click(cx.listener(|this, _, _, cx| this.end_aim(cx))),
                 )
             }
-            None if !self.can_aim(cx) => line,
+            None if !can_aim => line,
             None => line
                 .text_color(colours(cx).ink_muted)
                 .child(tr!("{key} and click points all fixtures there", key)),
