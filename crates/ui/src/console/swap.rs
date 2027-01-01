@@ -1,4 +1,4 @@
-//! The window that lets two sets of lamps change places on the whole console.
+//! The window that lets two sets of lamps change places on the whole console, or two blocks of widgets.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::*;
-use qlcrs_core::{FixtureGroup, FixtureId, Meanings, Show, Swap, WidgetId};
+use qlcrs_core::{FixtureGroup, FixtureId, Halves, Meanings, Show, Swap, WidgetId};
 use qlcrs_language::{count, tr};
 
 use super::Console;
@@ -20,21 +20,27 @@ use crate::theme::colours;
 const CHOICES: f32 = 18.0;
 const GAP: f32 = 1.0;
 
-/// Other lamps that these could change places with.
-struct Partner {
+/// What changes places.
+enum Subject {
+    /// With others that the user chooses.
+    Lamps(BTreeSet<FixtureId>),
+    /// The two halves of these.
+    Widgets(BTreeSet<WidgetId>),
+}
+
+/// One way to swap.
+struct Way {
     name: SharedString,
+    about: Option<SharedString>,
     swap: Swap,
-    count: usize,
 }
 
 struct SwapForm {
     session: Entity<Session>,
     /// [`Session::opened`] of the project that it is about.
     opened: u64,
-    lamps: BTreeSet<FixtureId>,
-    /// Widgets that are for these lamps.
-    amount: usize,
-    partners: Vec<Partner>,
+    subject: Subject,
+    ways: Vec<Way>,
     chosen: usize,
     before: Arc<Show>,
     comparison: Entity<Comparison>,
@@ -54,20 +60,45 @@ fn lamps_name(show: &Show, lamps: &BTreeSet<FixtureId>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
+fn partners(show: &Show, lamps: &BTreeSet<FixtureId>) -> Vec<Way> {
+    let meanings = Meanings::of(show);
+    let is_ours = |id: &&WidgetId| meanings.widget(**id).is_some_and(|it| it.lamps == *lamps);
+    let all = show.console.keys().filter(is_ours).count();
+    let partner = |(lamps, swap): (_, Swap)| {
+        let some = swap.count(&meanings);
+        let about = match some == all {
+            true => count!(all, "It has a partner", "All {count} have a partner"),
+            false => tr!("{some} of {all} have a partner", some, all),
+        };
+        Way { name: lamps_name(show, &lamps).into(), about: Some(about.into()), swap }
+    };
+    Swap::partners(show, &meanings, lamps).into_iter().map(partner).collect()
+}
+
+fn halves(show: &Show, ids: &BTreeSet<WidgetId>) -> Vec<Way> {
+    let way = |(halves, swap)| {
+        let name = match halves {
+            Halves::LeftAndRight => tr!("Left and right"),
+            Halves::TopAndBottom => tr!("Top and bottom"),
+        };
+        Way { name: name.into(), about: None, swap }
+    };
+    Swap::halves(show, ids).into_iter().map(way).collect()
+}
+
 impl SwapForm {
-    fn new(session: Entity<Session>, lamps: BTreeSet<FixtureId>, cx: &mut Context<Self>) -> Self {
+    fn new(session: Entity<Session>, subject: Subject, cx: &mut Context<Self>) -> Self {
         let followed = cx.observe(&session, |this, _, cx| this.follow(cx));
         let now = session.read(cx);
         let (opened, before) = (now.opened, now.now().show.clone());
         let mut this = Self {
             session,
             opened,
-            lamps,
-            amount: 0,
-            partners: Vec::new(),
+            subject,
+            ways: Vec::new(),
             chosen: 0,
             before,
-            comparison: cx.new(|_| Comparison::new(CHOICES + GAP)),
+            comparison: cx.new(|_| Comparison::new(0.0)),
             _followed: followed,
         };
         this.look(cx);
@@ -83,29 +114,28 @@ impl SwapForm {
         cx.notify();
     }
 
-    /// Finds the partners, and keeps the one that is chosen.
+    /// Finds the ways, and keeps the one that is chosen.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let show = &self.before;
-        let meanings = Meanings::of(show);
-        let is_ours =
-            |id: &&WidgetId| meanings.widget(**id).is_some_and(|it| it.lamps == self.lamps);
-        self.amount = show.console.keys().filter(is_ours).count();
-        let chosen = self.partners.get(self.chosen).map(|partner| partner.name.clone());
-        let partners = Swap::partners(show, &meanings, &self.lamps).into_iter();
-        let partner = |(lamps, swap): (_, Swap)| Partner {
-            name: lamps_name(show, &lamps).into(),
-            count: swap.count(&meanings),
-            swap,
+        let chosen = self.ways.get(self.chosen).map(|way| way.name.clone());
+        self.ways = match &self.subject {
+            Subject::Lamps(lamps) => partners(&self.before, lamps),
+            Subject::Widgets(ids) => halves(&self.before, ids),
         };
-        self.partners = partners.map(partner).collect();
-        let same = self.partners.iter().position(|partner| Some(&partner.name) == chosen.as_ref());
+        let same = self.ways.iter().position(|way| Some(&way.name) == chosen.as_ref());
+        let beside = if self.has_choice() { CHOICES + GAP } else { 0.0 };
+        self.comparison.update(cx, |comparison, _| comparison.beside = beside);
         self.choose(same.unwrap_or(0), cx);
     }
 
-    fn choose(&mut self, partner: usize, cx: &mut Context<Self>) {
-        self.chosen = partner;
+    /// The other lamps are worth telling also if there are only one.
+    fn has_choice(&self) -> bool {
+        matches!(self.subject, Subject::Lamps(_)) || self.ways.len() > 1
+    }
+
+    fn choose(&mut self, way: usize, cx: &mut Context<Self>) {
+        self.chosen = way;
         let mut after = self.before.clone();
-        if let Some(Partner { swap, .. }) = self.partners.get(partner) {
+        if let Some(Way { swap, .. }) = self.ways.get(way) {
             // It only replaces widgets that are there.
             _ = Arc::make_mut(&mut after).apply(&swap.commands(&self.before));
         }
@@ -119,13 +149,13 @@ impl SwapForm {
 
     fn can_swap(&self, cx: &App) -> bool {
         let session = self.session.read(cx);
-        session.opened == self.opened && !self.partners.is_empty()
+        session.opened == self.opened && !self.ways.is_empty()
     }
 
     /// Before the change, or after it.
     fn marks(&self, is_after: bool) -> Marks {
         let mut marks = Marks::new();
-        let Some(Partner { swap, .. }) = self.partners.get(self.chosen) else { return marks };
+        let Some(Way { swap, .. }) = self.ways.get(self.chosen) else { return marks };
         let (one, other) = match is_after {
             false => (Mark::One, Mark::Other),
             true => (Mark::Other, Mark::One),
@@ -137,16 +167,11 @@ impl SwapForm {
 
     fn choices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = colours(cx).ink_muted;
-        let choices = self.partners.iter().enumerate().map(|(at, partner)| {
-            let about = match partner.count == self.amount {
-                true => count!(self.amount, "It has a partner", "All {count} have a partner"),
-                false => {
-                    tr!("{some} of {all} have a partner", some = partner.count, all = self.amount)
-                }
-            };
+        let choices = self.ways.iter().enumerate().map(|(at, way)| {
+            let about = way.about.clone();
             Radio::new(at)
-                .label(partner.name.clone())
-                .child(div().text_sm().text_color(muted).child(about))
+                .label(way.name.clone())
+                .children(about.map(|about| div().text_sm().text_color(muted).child(about)))
         });
         let choices = RadioGroup::vertical("swap-with")
             .children(choices)
@@ -155,23 +180,23 @@ impl SwapForm {
                 this.choose(*index, cx);
                 cx.notify();
             }));
-        group(tr!("Swap with")).child(
+        let title = match self.subject {
+            Subject::Lamps(_) => tr!("Swap with"),
+            Subject::Widgets(_) => tr!("Swap"),
+        };
+        group(title).child(
             // The kit lets a long name run over the edge by the width of the radio button.
-            div()
-                .id("partners")
-                .test_support()
-                .pr_6()
-                .max_h_full()
-                .overflow_y_scroll()
-                .child(choices),
+            div().id("ways").test_support().pr_6().max_h_full().overflow_y_scroll().child(choices),
         )
     }
 }
 
 impl Render for SwapForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let choices = div().w(rems(CHOICES)).h_full().flex_shrink_0().child(self.choices(cx));
-        h_flex().items_stretch().gap(rems(GAP)).child(choices).child(self.comparison.clone())
+        let choices = self
+            .has_choice()
+            .then(|| div().w(rems(CHOICES)).h_full().flex_shrink_0().child(self.choices(cx)));
+        h_flex().items_stretch().gap(rems(GAP)).children(choices).child(self.comparison.clone())
     }
 }
 
@@ -194,35 +219,51 @@ impl Console {
 
     pub(super) fn swap_lamps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let lamps = self.lamps_to_swap(cx);
-        let show = self.session.read(cx).now().show.clone();
-        let name = lamps_name(&show, &lamps);
-        let form = cx.new(|cx| SwapForm::new(self.session.clone(), lamps, cx));
-        if form.read(cx).partners.is_empty() {
+        let name = lamps_name(&self.session.read(cx).now().show, &lamps);
+        let form = cx.new(|cx| SwapForm::new(self.session.clone(), Subject::Lamps(lamps), cx));
+        if form.read(cx).ways.is_empty() {
             let text = tr!(
                 "No other fixtures have widgets that are arranged like those of the fixtures of this one."
             );
             return tell(tr!("Nothing to swap with"), vec![text.into()], window, cx);
         }
+        let title = tr!("Swap fixtures: {name}", name);
+        let label = move |other: &str| tr!("Swap {one} and {other}", one = name, other);
+        self.ask_about_swap(title, form, label, window, cx);
+    }
+
+    pub(super) fn can_swap_places(&self, cx: &App) -> bool {
+        let ids = self.editing.selected.iter().copied().collect();
+        !Swap::halves(&self.session.read(cx).now().show, &ids).is_empty()
+    }
+
+    pub(super) fn swap_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.editing.selected.iter().copied().collect();
+        let form = cx.new(|cx| SwapForm::new(self.session.clone(), Subject::Widgets(ids), cx));
+        let title = tr!("Swap places").to_owned();
+        self.ask_about_swap(title, form, |_| tr!("Swap places").to_owned(), window, cx);
+    }
+
+    /// `label` names the edit, from the name of the way that was chosen.
+    fn ask_about_swap(
+        &self,
+        title: String,
+        form: Entity<SwapForm>,
+        label: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (ready, take, this) = (form.clone(), form.clone(), cx.entity());
+        let ready = move |cx: &App| ready.read(cx).can_swap(cx);
         let width = dialog_width(window);
-        ask_when(
-            tr!("Swap fixtures: {name}", name),
-            form,
-            (tr!("Swap"), move |cx: &App| ready.read(cx).can_swap(cx)),
-            width,
-            window,
-            cx,
-            move |_, cx| {
-                let form = take.read(cx);
-                let Some(partner) = form.partners.get(form.chosen).filter(|_| form.can_swap(cx))
-                else {
-                    return false;
-                };
-                let label = tr!("Swap {one} and {other}", one = name, other = partner.name);
-                let commands = partner.swap.commands(&form.before);
-                this.update(cx, |this, cx| this.edit(label, commands, cx));
-                true
-            },
-        );
+        ask_when(title, form, (tr!("Swap"), ready), width, window, cx, move |_, cx| {
+            let form = take.read(cx);
+            let Some(way) = form.ways.get(form.chosen).filter(|_| form.can_swap(cx)) else {
+                return false;
+            };
+            let (label, commands) = (label(&way.name), way.swap.commands(&form.before));
+            this.update(cx, |this, cx| this.edit(label, commands, cx));
+            true
+        });
     }
 }

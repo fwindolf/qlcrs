@@ -52,6 +52,8 @@ pub enum Do {
     Unlock,
     /// Lets the lamps of the selected widget change places with others on the whole console.
     SwapLamps,
+    /// Lets the two halves of what is selected change places.
+    SwapPlaces,
     SelectAll,
     Cancel,
 }
@@ -204,6 +206,7 @@ impl Console {
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
                 Do::SwapLamps => self.can_swap_lamps(cx),
+                Do::SwapPlaces => self.can_swap_places(cx),
                 Do::NoBackground => {
                     self.has_look(cx, |style| style.background.is_some() || style.picture.is_some())
                 }
@@ -277,6 +280,7 @@ impl Console {
             Do::Delete => self.delete_selected(cx),
             Do::Lock | Do::Unlock => switch_lock(&self.session, &self.selected_frames(cx), cx),
             Do::SwapLamps => self.swap_lamps(window, cx),
+            Do::SwapPlaces => self.swap_places(window, cx),
             Do::Rename => self.rename(window, cx),
             Do::Properties => {
                 if let Some(&id) = self.editing.selected.last() {
@@ -399,7 +403,10 @@ impl Console {
         ];
         const OWN: &[(&str, Do)] =
             &[(text!("Widget properties"), Do::Properties), (text!("Rename widget"), Do::Rename)];
-        const SWAP: &[(&str, Do)] = &[(text!("Swap fixtures…"), Do::SwapLamps)];
+        const SWAP: [&[(&str, Do)]; 2] = [
+            &[(text!("Swap places…"), Do::SwapPlaces)],
+            &[(text!("Swap fixtures…"), Do::SwapLamps)],
+        ];
         const BACKGROUND: &[(&str, Do)] = &[
             (text!("Background colour"), Do::Background),
             (text!("Background image"), Do::Picture),
@@ -432,10 +439,11 @@ impl Console {
             true => with(UNLOCK, cx)(menu, window, cx),
             false => with(LOCK, cx)(menu, window, cx),
         };
-        let menu = match this.read(cx).can(Do::SwapLamps, cx) {
-            true => with(SWAP, cx)(menu, window, cx),
-            false => menu,
-        };
+        let menu =
+            SWAP.into_iter().fold(menu, |menu, entry| match this.read(cx).can(entry[0].1, cx) {
+                true => with(entry, cx)(menu, window, cx),
+                false => menu,
+            });
         let menu = menu.separator();
         let below = [
             (tr!("Background"), BACKGROUND),

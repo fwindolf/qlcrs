@@ -7,8 +7,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
@@ -972,14 +972,14 @@ fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
     };
     let before = captions(cx);
     screen.click(on(WidgetId(900)), cx);
-    let swap = |cx: &mut TestAppContext| {
+    let act = |action: Do, cx: &mut TestAppContext| {
         cx.update_window(screen.window, |_, window, cx| {
-            window.dispatch_action(Box::new(Edit(Do::SwapLamps)), cx);
+            window.dispatch_action(Box::new(Edit(action)), cx);
         })
         .unwrap();
         screen.settle(cx);
     };
-    swap(cx);
+    act(Do::SwapLamps, cx);
     // Both pictures are there, and nothing has changed yet.
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
@@ -992,4 +992,24 @@ fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
     assert_eq!(captions(cx), ["Inner 0", "Inner 1", "Outer 0", "Outer 1"]);
     screen.press(&["main-z"], cx);
     assert_eq!(captions(cx), before);
+
+    // The same four buttons as two rows, the top one and the bottom one.
+    for id in [901, 910, 911] {
+        let position = cx
+            .update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(on(WidgetId(id))).bounds().center()
+            })
+            .unwrap();
+        let (modifiers, button) = (Modifiers::shift(), MouseButton::Left);
+        let click_count = 1;
+        let down =
+            MouseDownEvent { position, modifiers, button, click_count, ..Default::default() };
+        send(&screen, down, cx);
+        let up = MouseUpEvent { position, modifiers, button, click_count };
+        send(&screen, up, cx);
+    }
+    act(Do::SwapPlaces, cx);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Outer 1", "Outer 0", "Inner 1", "Inner 0"]);
 }

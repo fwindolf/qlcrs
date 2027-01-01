@@ -1,17 +1,27 @@
-//! Exchanges what two sets of lamps have on the console.
+//! Exchanges what two sets of lamps, or two blocks of widgets, have on the console.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Aspect, Command, Console, FixtureId, Meanings, Show, Widget, WidgetId, WidgetKind};
 
-/// Each place of one set of lamps and the place of the other set that it changes with.
+/// Each place of one side and the place of the other side that it changes with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Swap {
     /// Also frames and labels, if most of what is around them belongs to the same lamps.
     pub pairs: Vec<(WidgetId, WidgetId)>,
-    /// They are for one of the two sets, and there is no place like theirs for the other one.
+    /// They belong to one of the two sides, and the other one has no place like theirs.
     pub alone: BTreeSet<WidgetId>,
 }
+
+/// How a selection falls into two blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Halves {
+    LeftAndRight,
+    TopAndBottom,
+}
+
+/// Where a widget is, and on which page of its frame.
+type Place = (i32, i32, u16);
 
 /// Widgets for the same lamps that are together: a frame with what is in it, or some of the widgets in a frame.
 struct Block {
@@ -108,6 +118,85 @@ impl Swap {
         partners.retain(|(count, ..)| count * 4 >= best * 3);
         partners.sort_by_key(|(count, _, swap)| (std::cmp::Reverse(*count), swap.alone.len()));
         partners.into_iter().map(|(_, other, swap)| (other, swap)).collect()
+    }
+
+    /// Two blocks of widgets, such as two rows or two frames, place for place. `None` if a widget is in both.
+    pub fn blocks(
+        show: &Show,
+        one: &BTreeSet<WidgetId>,
+        other: &BTreeSet<WidgetId>,
+    ) -> Option<Self> {
+        let console = &show.console;
+        let inside = |ids: &BTreeSet<WidgetId>| -> BTreeSet<_> {
+            ids.iter().flat_map(|id| show.widgets_inside(*id).into_iter().chain([*id])).collect()
+        };
+        let all = [inside(one), inside(other)];
+        if !all[0].is_disjoint(&all[1]) {
+            return None;
+        }
+        let mut swap = Self::default();
+        let [one, other] = [one, other].map(|ids| outermost(console, ids));
+        for (a, b) in same_places(console, &one, &other) {
+            let block = |id| Block {
+                frame: console[&id].frame().map(|_| id),
+                widgets: inside(&[id].into()),
+                aspects: BTreeSet::new(),
+            };
+            match console[&a].frame() {
+                Some(_) => swap.pairs.extend(block(a).pairs(&block(b), console)),
+                None => swap.pairs.push((a, b)),
+            }
+        }
+        let paired: BTreeSet<_> = swap.pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+        swap.alone = all.into_iter().flatten().filter(|id| !paired.contains(id)).collect();
+        Some(swap)
+    }
+
+    /// The ways in which these widgets are two blocks that can change places: both have as many, arranged alike. The
+    /// first is the one that people see first: two frames, or two long rows rather than four short ones.
+    pub fn halves(show: &Show, ids: &BTreeSet<WidgetId>) -> Vec<(Halves, Self)> {
+        let console = &show.console;
+        let ids = outermost(console, ids);
+        let mut found: Vec<(_, _, Self)> = Vec::new();
+        if ids.is_empty() || !ids.len().is_multiple_of(2) {
+            return Vec::new();
+        }
+        let place = places(console, &ids);
+        for halves in [Halves::LeftAndRight, Halves::TopAndBottom] {
+            // Where it starts and where it ends.
+            let range = |id: &WidgetId| {
+                let (area, (x, y, _)) = (console[id].area, place(*id));
+                match halves {
+                    Halves::LeftAndRight => (x, x.saturating_add_unsigned(area.width)),
+                    Halves::TopAndBottom => (y, y.saturating_add_unsigned(area.height)),
+                }
+            };
+            let mut sorted: Vec<_> = ids.iter().copied().collect();
+            sorted.sort_by_key(|id| (range(id), *id));
+            let (one, other) = sorted.split_at(sorted.len() / 2);
+            let end = one.iter().map(|id| range(id).1).max();
+            let start = other.iter().map(|id| range(id).0).min();
+            let [one, other] = [one, other].map(|half| half.iter().copied().collect());
+            if end > start || same_places(console, &one, &other).len() != one.len() {
+                continue;
+            }
+            let frames = |ids: &BTreeSet<WidgetId>| -> BTreeSet<_> {
+                ids.iter().map(|id| console[id].parent).collect()
+            };
+            let is_by_frame = frames(&one).is_disjoint(&frames(&other));
+            let length = sorted
+                .iter()
+                .map(|id| range(id).1)
+                .max()
+                .unwrap_or(0)
+                .saturating_sub(range(&sorted[0]).0);
+            let swap = Self::blocks(show, &one, &other);
+            if let Some(swap) = swap.filter(|it| found.iter().all(|(_, _, known)| known != it)) {
+                found.push(((!is_by_frame, length), halves, swap));
+            }
+        }
+        found.sort_by_key(|(order, halves, _)| (*order, *halves));
+        found.into_iter().map(|(_, halves, swap)| (halves, swap)).collect()
     }
 
     /// How many widgets of the first set have a partner.
@@ -235,38 +324,74 @@ impl Block {
     }
 }
 
+/// Without those that are in a frame that is there as well, and without those that do not exist.
+fn outermost(console: &Console, ids: &BTreeSet<WidgetId>) -> BTreeSet<WidgetId> {
+    let is_inside = |id: &WidgetId| {
+        let above = |id: &WidgetId| console.get(id).and_then(|widget| widget.parent);
+        std::iter::successors(above(id), above).any(|frame| ids.contains(&frame))
+    };
+    ids.iter().copied().filter(|id| console.contains_key(id) && !is_inside(id)).collect()
+}
+
+/// Where these widgets are, all seen from the same corner: that of their frame, or that of the console if they are in
+/// several frames.
+fn places<'a>(
+    console: &'a Console,
+    ids: &BTreeSet<WidgetId>,
+) -> impl Fn(WidgetId) -> Place + use<'a> {
+    let parents: BTreeSet<_> = ids.iter().map(|id| console[id].parent).collect();
+    let is_together = parents.len() == 1;
+    move |id| {
+        let widget = &console[&id];
+        let (mut x, mut y) = (widget.area.x, widget.area.y);
+        if is_together {
+            return (x, y, widget.page);
+        }
+        let mut above = widget.parent;
+        while let Some(frame) = above.and_then(|id| console.get(&id)) {
+            (x, y) = (x.saturating_add(frame.area.x), y.saturating_add(frame.area.y));
+            above = frame.parent;
+        }
+        (x, y, 0)
+    }
+}
+
 /// Those that are at the same place, seen from the corner of what is there on each side.
 fn same_places(
     console: &Console,
     one: &BTreeSet<WidgetId>,
     two: &BTreeSet<WidgetId>,
 ) -> Vec<(WidgetId, WidgetId)> {
-    let corner = |ids: &BTreeSet<WidgetId>| {
-        let areas = ids.iter().map(|id| console[id].area);
-        let (x, y) = (areas.clone().map(|area| area.x).min(), areas.map(|area| area.y).min());
-        let page = ids.iter().map(|id| console[id].page).min();
-        (x.unwrap_or(0), y.unwrap_or(0), page.unwrap_or(0))
-    };
-    let (from, to) = (corner(one), corner(two));
+    /// From the corner.
+    fn seen(console: &Console, ids: &BTreeSet<WidgetId>) -> BTreeMap<WidgetId, (i64, i64, u16)> {
+        let place = places(console, ids);
+        let all = || ids.iter().map(|id| place(*id));
+        let left = all().map(|at| at.0).min().unwrap_or(0);
+        let top = all().map(|at| at.1).min().unwrap_or(0);
+        let page = all().map(|at| at.2).min().unwrap_or(0);
+        let from = |(x, y, on): Place| {
+            (i64::from(x) - i64::from(left), i64::from(y) - i64::from(top), on - page)
+        };
+        ids.iter().map(|id| (*id, from(place(*id)))).collect()
+    }
+    let (ours, theirs) = (seen(console, one), seen(console, two));
     let mut free = two.clone();
     let mut pairs = Vec::new();
-    for id in by_place(console, one.iter().copied()) {
-        let widget = &console[&id];
-        let distance = |other: &Widget| {
-            let x = i64::from(widget.area.x) - i64::from(from.0) - i64::from(other.area.x)
-                + i64::from(to.0);
-            let y = i64::from(widget.area.y) - i64::from(from.1) - i64::from(other.area.y)
-                + i64::from(to.1);
+    for widget_id in by_place(console, one.iter().copied()) {
+        let widget = &console[&widget_id];
+        let distance = |id: &WidgetId| {
+            let (other, here, there) = (&console[id], ours[&widget_id], theirs[id]);
+            let (x, y) = (here.0 - there.0, here.1 - there.1);
             // Nobody places widgets to the pixel.
             let is_near = x.abs() * 2 < i64::from(widget.area.width.min(other.area.width).max(1))
                 && y.abs() * 2 < i64::from(widget.area.height.min(other.area.height).max(1));
-            (is_near && widget.page - from.2 == other.page - to.2 && is_same_kind(widget, other))
+            (is_near && here.2 == there.2 && is_same_kind(widget, other))
                 .then_some(x.abs() + y.abs())
         };
-        let near = free.iter().filter_map(|other| Some((distance(&console[other])?, *other)));
+        let near = free.iter().filter_map(|other| Some((distance(other)?, *other)));
         if let Some((_, other)) = near.min() {
             free.remove(&other);
-            pairs.push((id, other));
+            pairs.push((widget_id, other));
         }
     }
     pairs

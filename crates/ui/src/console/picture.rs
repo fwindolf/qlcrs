@@ -315,7 +315,7 @@ pub fn dialog_width(window: &Window) -> Pixels {
 /// The console before a change and after it, as large as a dialog has room for.
 pub struct Comparison {
     /// What stands beside it in the dialog, in rems.
-    beside: f32,
+    pub beside: f32,
     shows: [Arc<Show>; 2],
     marks: [Marks; 2],
     /// As few as show everything that is marked.

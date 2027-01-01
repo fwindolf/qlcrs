@@ -327,3 +327,77 @@ fn functions_that_start_each_other_have_a_meaning() {
     assert_eq!(meanings.function(FunctionId(1)), Some(&Meaning::default()));
     assert_eq!(meanings.function(FunctionId(4)).unwrap().lamps, [LEFT].into());
 }
+
+#[test]
+fn rows_and_frames_change_places() {
+    let mut history = show(vec![mix(LEFT, [255, 0, 0, 0])]);
+    let (one, other) = (WidgetId(20), WidgetId(30));
+    let mut widgets = vec![
+        (20, at(0, 200, "One", frame(Some(PAGE)))),
+        (30, at(300, 200, "Other", frame(Some(PAGE)))),
+    ];
+    // Two rows of two, and two frames with a column of two. The second frame has one more.
+    for (id, parent, x, y) in [
+        (2, PAGE, 0, 0),
+        (3, PAGE, 60, 0),
+        (4, PAGE, 0, 60),
+        (5, PAGE, 60, 60),
+        (6, PAGE, 120, 0),
+        (7, PAGE, 180, 0),
+        (8, PAGE, 120, 60),
+        (9, PAGE, 180, 60),
+        (21, one, 0, 0),
+        (22, one, 0, 60),
+        (31, other, 5, 0),
+        (32, other, 5, 60),
+        (33, other, 5, 120),
+    ] {
+        widgets.push((id, at(x, y, &format!("No. {id}"), pad(parent, 1, id, id as u8))));
+    }
+    put(&mut history, widgets);
+    let halves = |ids: &[u32]| {
+        let ids = ids.iter().copied().map(WidgetId).collect();
+        let found = Swap::halves(history.show(), &ids).into_iter();
+        let plain = |(id, other): (WidgetId, WidgetId)| (id.0, other.0);
+        found
+            .map(|(how, swap)| (how, Vec::from_iter(swap.pairs.into_iter().map(plain)), swap.alone))
+            .collect::<Vec<_>>()
+    };
+    use Halves::{LeftAndRight, TopAndBottom};
+    let none = BTreeSet::new();
+    assert_eq!(halves(&[2, 3]), [(LeftAndRight, vec![(2, 3)], none.clone())]);
+    assert_eq!(
+        halves(&[2, 3, 4, 5]),
+        [
+            (LeftAndRight, vec![(2, 3), (4, 5)], none.clone()),
+            (TopAndBottom, vec![(2, 4), (3, 5)], none.clone())
+        ]
+    );
+    // Two rows of four are rather that than four of two.
+    let ways = halves(&[2, 3, 4, 5, 6, 7, 8, 9]).into_iter().map(|(how, ..)| how);
+    assert_eq!(Vec::from_iter(ways), [TopAndBottom, LeftAndRight]);
+    // One of them has no partner, or there is none at all.
+    assert!(halves(&[2, 3, 4]).is_empty());
+    assert!(halves(&[]).is_empty());
+    // A frame comes with what is in it, also if that is selected as well.
+    let frames = vec![(20, 30), (21, 31), (22, 32)];
+    assert_eq!(halves(&[20, 21, 30]), [(LeftAndRight, frames, [WidgetId(33)].into())]);
+    // Columns in two frames: between the frames first, though what is selected is wider than high.
+    let [first, second] = &halves(&[21, 22, 31, 32])[..] else { panic!("two ways") };
+    assert_eq!(*first, (LeftAndRight, vec![(21, 31), (22, 32)], none));
+    assert_eq!(second.0, TopAndBottom);
+
+    let ids = |ids: &[u32]| ids.iter().copied().map(WidgetId).collect::<BTreeSet<_>>();
+    assert_eq!(Swap::blocks(history.show(), &ids(&[20]), &ids(&[21])), None);
+    // The pad stays at its place, and gets the name and the light of the other one.
+    let swap = Swap::blocks(history.show(), &ids(&[2, 3]), &ids(&[4, 5])).unwrap();
+    let commands = swap.commands(history.show());
+    history.apply("test", "Swap", commands).unwrap();
+    let widget = &history.show().console[&WidgetId(2)];
+    let control = widget.triggers()[0].control.clone().unwrap();
+    assert_eq!(
+        (widget.caption.as_str(), control.channel, control.feedback.on.value),
+        ("No. 4", 2, 4)
+    );
+    assert_eq!((widget.area.x, widget.area.y), (0, 0));
+}

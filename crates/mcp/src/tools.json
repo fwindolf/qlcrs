@@ -195,6 +195,13 @@
                 "minItems": 2,
                 "maxItems": 2,
                 "description": "Exchanges what two sets of lamps have on the whole console: functions, names, looks and pad lights. The places, controls and keys stay. Name a fixture or a group for each set, or a function or widget that is for exactly these lamps. `notes` lists the widgets without a partner."
+              },
+              "swap_places": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Exchanges what two blocks of widgets have, such as two rows of buttons or two frames: functions, names, looks and pad lights. The places, controls and keys stay. Partners are at the same place, seen from the top left of their block. A frame comes with what is in it. `notes` lists the widgets without a partner."
               }
             },
             "additionalProperties": false

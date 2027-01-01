@@ -329,6 +329,21 @@ fn lamps_are_swapped_by_what_they_mean() {
         let refused = agent.fail("edit", edit);
         assert!(refused.contains(hint), "{refused}");
     }
+
+    // By their places, whatever they are for.
+    let rows = json!([["widget:900", "widget:901"], ["widget:910", "widget:911", "widget:912"]]);
+    let edit = json!({ "new_task": "Rows", "operations": [{ "swap_places": rows }] });
+    let answer = agent.call("edit", edit);
+    assert_eq!(
+        texts(&answer["notes"]),
+        ["widget:912 (Inner 2) has no partner and stays as it is."]
+    );
+    assert_eq!(user.waiting().parts.len(), 4);
+    // The second one is the frame around the first one.
+    let both = json!([["widget:900"], ["widget:0"]]);
+    let edit = json!({ "new_task": "Rows", "operations": [{ "swap_places": both }] });
+    let refused = agent.fail("edit", edit);
+    assert!(refused.contains("in both blocks"), "{refused}");
 }
 
 #[test]

@@ -68,7 +68,7 @@ fn lamps(draft: &Draft, meanings: &Meanings, text: &str) -> Result<BTreeSet<Fixt
     }
 }
 
-/// Exchanges what two sets of lamps have on the console. Tells which widgets have no partner.
+/// Exchanges what two sets of lamps have on the console.
 pub fn swap_lamps(draft: &mut Draft, [one, other]: &[String; 2]) -> Result<Vec<String>, String> {
     let meanings = Meanings::of(&draft.show);
     let [one, other] = [lamps(draft, &meanings, one)?, lamps(draft, &meanings, other)?];
@@ -81,6 +81,34 @@ pub fn swap_lamps(draft: &mut Draft, [one, other]: &[String; 2]) -> Result<Vec<S
                     `does` which lamps a widget is for."
             .into());
     }
+    run(draft, &swap)
+}
+
+/// Exchanges what two blocks of widgets have, place for place.
+pub fn swap_places(draft: &mut Draft, both: &[Vec<String>; 2]) -> Result<Vec<String>, String> {
+    let mut blocks = [BTreeSet::new(), BTreeSet::new()];
+    for (block, names) in blocks.iter_mut().zip(both) {
+        for name in names {
+            let part = draft.find(name, &[Kind::Widget])?;
+            let Part::Widget(id) = part else { unreachable!("only widgets were looked for") };
+            block.insert(id);
+        }
+    }
+    let [one, other] = &blocks;
+    let swap = Swap::blocks(&draft.show, one, other)
+        .ok_or("A widget cannot change places with itself: it is in both blocks.")?;
+    if swap.pairs.is_empty() {
+        return Err(
+            "No widgets of the two blocks are of the same kind and at the same place, seen \
+                    from the top left of each block."
+                .into(),
+        );
+    }
+    run(draft, &swap)
+}
+
+/// Tells which widgets have no partner.
+fn run(draft: &mut Draft, swap: &Swap) -> Result<Vec<String>, String> {
     let commands = swap.commands(&draft.show);
     let alone = swap.alone.iter().map(|id| {
         format!("{} has no partner and stays as it is.", draft.label(&Part::Widget(*id)))

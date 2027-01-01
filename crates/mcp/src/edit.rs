@@ -33,6 +33,7 @@ struct Operation {
     to: Option<Fields>,
     delete: Option<String>,
     swap_lamps: Option<[String; 2]>,
+    swap_places: Option<[Vec<String>; 2]>,
 }
 
 pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
@@ -142,6 +143,7 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                 to: None,
                 delete: None,
                 swap_lamps: None,
+                swap_places: None,
             } => {
                 items::add(draft, fields).map_err(in_place)?;
             }
@@ -151,6 +153,7 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                 to: Some(fields),
                 delete: None,
                 swap_lamps: None,
+                swap_places: None,
             } => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 let label = draft.label(&part);
@@ -163,6 +166,7 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                 to: None,
                 delete: Some(text),
                 swap_lamps: None,
+                swap_places: None,
             } => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 if items::delete(draft, &part).is_err() {
@@ -175,13 +179,25 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                 to: None,
                 delete: None,
                 swap_lamps: Some(both),
+                swap_places: None,
             } => {
                 notes.extend(meaning::swap_lamps(draft, &both).map_err(in_place)?);
+            }
+            Operation {
+                add: None,
+                change: None,
+                to: None,
+                delete: None,
+                swap_lamps: None,
+                swap_places: Some(both),
+            } => {
+                notes.extend(meaning::swap_places(draft, &both).map_err(in_place)?);
             }
             _ => {
                 return Err(in_place(
                     "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}}, \
-                     {\"delete\": \"...\"} or {\"swap_lamps\": [\"...\", \"...\"]}."
+                     {\"delete\": \"...\"}, {\"swap_lamps\": [\"...\", \"...\"]} or \
+                     {\"swap_places\": [[\"...\"], [\"...\"]]}."
                         .into(),
                 ));
             }
