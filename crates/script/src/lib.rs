@@ -2,6 +2,7 @@
 //!
 //! The program `qlcrs-script` does that, so that none can end the one that plays the show.
 
+mod late;
 mod machine;
 mod patterns;
 mod process;

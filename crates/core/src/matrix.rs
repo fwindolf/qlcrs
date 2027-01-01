@@ -131,11 +131,15 @@ pub trait Pattern: fmt::Debug + Send {
     /// The colours that it uses right now, as 0xRRGGBB. Empty if it cannot tell.
     fn colours(&mut self) -> Vec<u32>;
     fn step_count(&mut self, width: u32, height: u32) -> i32;
-    /// `None` if it failed.
+    /// `None` if it failed, or if it takes too long to wait for it, see [`Self::late`].
     fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels>;
     /// Begins with the picture that [`Self::draw`] is asked for later in the same tick. Scripts can take long, and
     /// many matrices often go on together.
     fn begin(&mut self, _width: u32, _height: u32, _colour: u32, _step: i32) {}
+    /// A picture that [`Self::draw`] did not wait for. Asked in every tick.
+    fn late(&mut self) -> Option<Pixels> {
+        None
+    }
     /// The matrix starts.
     fn rewind(&mut self) {}
     /// How loud the sound input is. Only [`PatternRef::Sound`] is told.
@@ -165,6 +169,8 @@ pub trait PatternSource: fmt::Debug + Send {
     ) -> Option<Box<dyn RunningScript>>;
     /// A tick begins, in which these scripts may take a little time.
     fn begin_tick(&mut self);
+    /// What is asked until the next tick may take longer.
+    fn end_tick(&mut self) {}
 }
 
 /// Leaves the matrices dark that need more than this crate has.
@@ -473,6 +479,16 @@ impl LoadedMatrix {
         &self.pixels
     }
 
+    /// Returns whether there is something to show: a picture that took longer, or why it does not come.
+    fn take_late(&mut self) -> bool {
+        let Some(pattern) = &mut self.pattern else { return false };
+        if let Some(new) = pattern.late() {
+            self.pixels = new;
+            return true;
+        }
+        !self.has_told_problem && self.problem().is_some()
+    }
+
     /// Returns true once when there is a problem.
     pub fn has_new_problem(&mut self) -> bool {
         let is_new = !self.has_told_problem && self.problem().is_some();
@@ -591,7 +607,10 @@ impl MatrixPreview {
         let (draws, goes_on) =
             self.run.advance(&self.function, matrix, &mut self.loaded, &self.clock, tick_ms);
         self.is_over = !goes_on;
-        draws.then(|| self.loaded.finish().clone())
+        let picture = draws.then(|| self.loaded.finish().clone());
+        // Otherwise it would count as something new to show in every tick.
+        self.loaded.has_new_problem();
+        picture
     }
 }
 
@@ -603,6 +622,8 @@ const MOST_STEPS: usize = 10_000;
 pub enum NoSteps {
     DrawsNothing,
     TooMany,
+    /// The pattern failed on the way.
+    Fails,
 }
 
 /// What a matrix sends in each step of a round, there and back if it runs in ping pong.
@@ -645,7 +666,11 @@ pub fn matrix_steps(
         }
         values
     };
-    if round == 0 { Err(NoSteps::DrawsNothing) } else { Ok((0..round).map(step).collect()) }
+    if round == 0 {
+        return Err(NoSteps::DrawsNothing);
+    }
+    let values = (0..round).map(step).collect();
+    if loaded.problem().is_some() { Err(NoSteps::Fails) } else { Ok(values) }
 }
 
 /// The progress of a running matrix.
@@ -707,7 +732,7 @@ impl MatrixRun {
         0xff00_0000 | red << 16 | green << 8 | blue
     }
 
-    /// Returns whether it begins to draw, and whether the matrix goes on.
+    /// Returns whether it begins to draw or has a late picture, and whether the matrix goes on.
     pub fn advance(
         &mut self,
         function: &Function,
@@ -724,7 +749,7 @@ impl MatrixRun {
         if function.tempo == Tempo::Time || self.elapsed_ms < tick_ms {
             self.step_ms = clock.to_ms(duration, function.tempo);
         }
-        let mut draws = false;
+        let mut draws = loaded.take_late();
         if self.elapsed_ms < tick_ms || self.repaint {
             self.repaint = false;
             loaded.begin(self.rgb(), self.step);

@@ -19,7 +19,7 @@ pub(crate) struct Question {
     pub ask: Ask,
 }
 
-/// All are answered in their order, but `Forget` and `SetColours` have no answer.
+/// All but `Forget` are answered, in their order.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Ask {
     /// Whether this is a valid script, which the other questions are about then.
@@ -76,7 +76,7 @@ impl Machine {
             }
             Ask::SetColours(colours) => {
                 self.set_colours(id, &colours);
-                return None;
+                json(&())
             }
             Ask::ColourCount => json(&self.colour_count(id)),
             Ask::SetProperty(name, value) => json(&self.set_property(id, &name, &value)),

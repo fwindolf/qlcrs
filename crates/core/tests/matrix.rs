@@ -652,6 +652,8 @@ enum Seen {
 #[derive(Clone, Debug, Default)]
 struct Recorder {
     seen: Arc<Mutex<Vec<Seen>>>,
+    late: Arc<Mutex<Option<Pixels>>>,
+    problem: Arc<Mutex<Option<String>>>,
 }
 
 impl Pattern for Recorder {
@@ -681,10 +683,11 @@ impl Pattern for Recorder {
     fn rewind(&mut self) {
         self.seen.lock().unwrap().push(Seen::Rewound);
     }
+    fn late(&mut self) -> Option<Pixels> {
+        self.late.lock().unwrap().take()
+    }
     fn problem(&self) -> Option<String> {
-        let seen = self.seen.lock().unwrap();
-        let drawn = seen.iter().filter(|seen| matches!(seen, Seen::Drawn(_)));
-        (drawn.count() == 3).then(|| "broken".into())
+        self.problem.lock().unwrap().clone()
     }
 }
 
@@ -749,14 +752,51 @@ fn a_picture_is_drawn_before_the_matrix_starts_again() {
 }
 
 #[test]
-fn tells_when_a_pattern_breaks_while_it_runs() {
+fn a_late_picture_is_shown_and_a_late_problem_is_told() {
+    // It only has to draw once.
+    let speed = Speed { duration: 60_000, ..Speed::default() };
+    let history = stage(Function { speed, ..matrix(columns()) });
+    let patterns = Recorder::default();
+    let mut playback = Playback::default().with_patterns(Box::new(patterns.clone()));
+    playback.set_plan(Plan::new(history.show()).into());
+    playback.act(Start(MATRIX));
+    let before = play(&mut playback, 3)[2];
+    *patterns.late.lock().unwrap() = Some(vec![vec![0xff_0000, 0]]);
+    let after = play(&mut playback, 3);
+    assert_ne!(after[0], before);
+    assert_eq!(after[2], after[0]);
+    assert!(!playback.take_new_problems());
+    *patterns.problem.lock().unwrap() = Some("broken".into());
+    play(&mut playback, 1);
+    assert!(playback.take_new_problems() && !playback.take_new_problems());
+    assert_eq!(playback.matrix_problems(), [(MATRIX, "broken".into())].into());
+    play(&mut playback, 3);
+    assert!(!playback.take_new_problems());
+}
+
+#[test]
+fn tells_when_a_pattern_breaks_while_it_draws() {
     let history = stage(matrix(columns()));
-    let mut playback = Playback::default().with_patterns(Box::new(Recorder::default()));
+    let patterns = Recorder::default();
+    let mut playback = Playback::default().with_patterns(Box::new(patterns.clone()));
     playback.set_plan(Plan::new(history.show()).into());
     playback.act(Start(MATRIX));
     play(&mut playback, 2);
     assert!(!playback.take_new_problems());
+    *patterns.problem.lock().unwrap() = Some("broken".into());
     play(&mut playback, 1);
     assert!(playback.take_new_problems() && !playback.take_new_problems());
-    assert_eq!(playback.matrix_problems(), [(MATRIX, "broken".into())].into());
+}
+
+#[test]
+fn a_broken_pattern_has_no_steps_and_is_not_shown_again() {
+    let speed = Speed { duration: 60_000, ..Speed::default() };
+    let function = Function { speed, ..matrix(columns()) };
+    let history = stage(function.clone());
+    let mut patterns = Recorder::default();
+    *patterns.problem.lock().unwrap() = Some("broken".into());
+    assert_eq!(matrix_steps(history.show(), &columns(), &mut patterns), Err(NoSteps::Fails));
+    let mut preview = MatrixPreview::new(history.show(), &function, &mut patterns).unwrap();
+    assert!(preview.advance(20).is_some());
+    assert!((0..5).all(|_| preview.advance(20).is_none()));
 }

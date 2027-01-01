@@ -39,15 +39,18 @@ struct Background {
 }
 
 impl Patterns {
-    /// Loads texts and pictures on other threads, so that nobody waits for them.
+    /// For a playback that cannot wait: loads texts and pictures on other threads, and shows pictures of scripts
+    /// later if they take too long.
     pub fn in_background() -> Self {
         let background = Background { texts: Loader::new(), pictures: Loader::new() };
-        Self { background: Some(background), ..Self::default() }
+        let patterns = JavaScript::new().for_playback();
+        Self { background: Some(background), patterns, ..Self::default() }
     }
 
     /// Runs scripts in this program, `qlcrs-script`, so that none can end the one that plays the show.
     pub fn with_script_program(self, program: PathBuf) -> Self {
         let patterns = JavaScript::in_program(program.clone());
+        let patterns = if self.background.is_some() { patterns.for_playback() } else { patterns };
         Self { patterns, scripts: Scripts::in_program(program), ..self }
     }
 
@@ -119,5 +122,10 @@ impl PatternSource for Patterns {
 
     fn begin_tick(&mut self) {
         self.scripts.begin_tick();
+        self.patterns.begin_tick();
+    }
+
+    fn end_tick(&mut self) {
+        self.patterns.end_tick();
     }
 }

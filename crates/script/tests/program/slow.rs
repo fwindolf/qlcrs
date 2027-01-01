@@ -4,6 +4,6 @@ use std::thread::sleep;
 use std::time::Duration;
 
 fn main() -> std::io::Result<()> {
-    sleep(Duration::from_millis(2500));
+    sleep(Duration::from_secs(1));
     qlcrs_script::main()
 }

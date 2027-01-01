@@ -545,6 +545,9 @@ impl MatrixEditor {
                     Err(NoSteps::TooMany) => {
                         session.tell("The pattern has too many steps for a sequence.", cx);
                     }
+                    Err(NoSteps::Fails) => {
+                        session.tell("The pattern failed, so there is no sequence.", cx);
+                    }
                 }
             });
         })

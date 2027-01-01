@@ -2320,6 +2320,7 @@ impl Playback {
         for change in self.runner.tick(stage, elapsed_ms) {
             self.change_fader(change);
         }
+        self.patterns.end_tick();
         self.with_desk(|desk, playback| desk.pads_follow(&layout, playback));
         let plan = self.plan.clone();
         let mut simple_desk = std::mem::take(&mut self.simple_desk);

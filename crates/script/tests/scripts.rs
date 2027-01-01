@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use qlcrs_core::Pattern;
+use qlcrs_core::{Pattern, Pixels};
 use qlcrs_script::{Description, JavaScript, Property, PropertyKind};
 
 /// Draws a column of the second colour. It counts its steps itself.
@@ -127,7 +128,8 @@ fn a_script_that_uses_all_memory_only_ends_itself() {
     }
     let problem = Some("The script needs more than 256 MB of memory.".to_owned());
     for ahead in [false, true] {
-        let mut hog = engine.load(HOG).unwrap();
+        // Each text is only tried twice.
+        let mut hog = engine.load(&format!("{HOG}// {ahead}")).unwrap();
         assert_eq!(hog.draw(1, 1, 5, 0), Some(vec![vec![5]]));
         if ahead {
             hog.begin(1, 1, 5, 1);
@@ -209,37 +211,315 @@ fn a_script_keeps_its_own_colours() {
     }
 }
 
-#[test]
-fn a_script_that_is_stuck_is_given_up() {
-    // Each loop on its own is short enough.
-    const LONG: &str = "function inner() { for (var j = 0; j < 900000; j++) {} } \
-        for (var i = 0; i < 900000; i++) { inner(); }";
-    let stuck = HOG.replace("var text = \"a\"; while (true) { text += text; }", LONG);
-    assert!(stuck.contains(LONG));
-    let [_, engine] = places();
-    let mut all: Vec<_> = (0..4).map(|_| engine.load(COLUMN).unwrap()).collect();
-    let mut scripts: Vec<_> = (0..4).map(|_| engine.load(&stuck).unwrap()).collect();
+/// Takes long to draw step 1, and remembers how often it drew. Each loop on its own is short enough.
+fn slow_script(rounds: u32) -> String {
+    let long = format!(
+        "function inner() {{ for (var j = 0; j < 900000; j++) {{}} }}
+        for (var i = 0; i < {rounds}; i++) {{ inner(); }}"
+    );
+    let source = HOG.replace("var text = \"a\"; while (true) { text += text; }", &long);
+    assert!(source.contains(&long));
+    source
+}
+
+/// What comes of a picture that nobody waited for.
+fn wait_for(script: &mut Box<dyn Pattern>) -> Option<Pixels> {
     let start = Instant::now();
-    scripts.iter_mut().for_each(|script| script.begin(1, 1, 5, 1));
-    all.iter_mut().for_each(|good| good.begin(3, 2, 0, 2));
-    let problem = Some("The script calculates for too long.".to_owned());
-    for script in &mut scripts {
-        assert_eq!(script.draw(1, 1, 5, 1), None);
-        assert_eq!(script.problem(), problem);
+    while script.problem().is_none() && start.elapsed() < Duration::from_secs(60) {
+        if let Some(pixels) = script.late() {
+            return Some(pixels);
+        }
+        sleep(Duration::from_millis(5));
     }
-    assert!(all.iter_mut().all(|good| good.draw(3, 2, 0, 2).is_some()));
-    // Nobody waits for it in another matrix.
-    assert_eq!(engine.load(&stuck).unwrap().problem(), problem);
-    assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+    None
+}
+
+/// For the playback, in the program.
+fn playback() -> JavaScript {
+    let [_, engine] = places();
+    engine.for_playback()
+}
+
+fn load(engine: &JavaScript, count: usize, source: &str) -> Vec<Box<dyn Pattern>> {
+    (0..count).map(|_| engine.load(source).unwrap()).collect()
+}
+
+/// Draws like the playback in a tick. Returns how many pictures came at once, and how long it took.
+fn tick(
+    engine: &JavaScript,
+    scripts: &mut [&mut Vec<Box<dyn Pattern>>],
+    step: i32,
+) -> (usize, Duration) {
+    let start = Instant::now();
+    engine.begin_tick();
+    for script in scripts.iter_mut().flat_map(|scripts| scripts.iter_mut()) {
+        script.begin(3, 2, 5, step);
+    }
+    let scripts = scripts.iter_mut().flat_map(|scripts| scripts.iter_mut());
+    let drawn = scripts.filter_map(|script| script.draw(3, 2, 5, step)).count();
+    engine.end_tick();
+    (drawn, start.elapsed())
+}
+
+const LONGEST: Duration = Duration::from_secs(1);
+
+#[test]
+fn a_script_that_is_stuck_only_holds_itself() {
+    let engine = playback();
+    let mut all = load(&engine, 4, COLUMN);
+    // In every program.
+    let mut stuck = load(&engine, 4, &slow_script(900_000));
+    let (_, time) = tick(&engine, &mut [&mut stuck, &mut all], 1);
+    assert!(time < LONGEST, "{time:?}");
+    // Nobody waits for it again, also not in another matrix.
+    let mut another = load(&engine, 1, &slow_script(900_000));
+    let (_, time) = tick(&engine, &mut [&mut another, &mut stuck, &mut all], 1);
+    assert!(time < Duration::from_millis(350), "{time:?}");
+    for script in &mut all {
+        assert_eq!(script.problem(), None);
+    }
+    for script in &mut stuck {
+        assert_eq!(wait_for(script), None);
+        assert_eq!(script.problem().unwrap(), "The script calculates for too long.");
+    }
+}
+
+#[test]
+fn a_script_that_uses_all_memory_holds_nobody_up() {
+    let engine = playback();
+    let mut all = load(&engine, 4, COLUMN);
+    let mut hogs = load(&engine, 8, HOG);
+    let (_, time) = tick(&engine, &mut [&mut hogs, &mut all], 1);
+    assert!(time < LONGEST, "{time:?}");
+    for hog in &mut hogs {
+        assert_eq!(wait_for(hog), None);
+        assert_eq!(hog.problem().unwrap(), "The script needs more than 256 MB of memory.");
+    }
+    assert!(all.iter().all(|script| script.problem().is_none()));
+}
+
+/// A script that takes about this long for step 1.
+fn script_of(time: Duration) -> String {
+    let [_, engine] = places();
+    let start = Instant::now();
+    assert!(engine.load(&slow_script(1)).unwrap().draw(1, 1, 5, 1).is_some());
+    let rounds = time.div_duration_f64(start.elapsed()) as u32;
+    slow_script(rounds.max(1)).replace("return [[rgb]]", "return [[rgb + step]]")
+}
+
+#[test]
+fn many_slow_scripts_share_the_time_of_a_tick() {
+    let engine = playback();
+    let mut scripts = load(&engine, 16, &script_of(Duration::from_millis(250)));
+    // Without that, each program would be busy for more than a second.
+    let (drawn, time) = tick(&engine, &mut [&mut scripts], 1);
+    assert!(time < LONGEST, "{time:?}");
+    assert!(drawn < 16);
+    // The last one in the queue comes, too.
+    assert!(wait_for(scripts.last_mut().unwrap()).is_some());
+    assert!(scripts.iter().all(|script| script.problem().is_none()));
+}
+
+#[test]
+fn a_slow_script_draws_late() {
+    let engine = playback();
+    let mut script = engine.load(&script_of(Duration::from_millis(900))).unwrap();
+    assert_eq!(script.draw(1, 1, 5, 1), None);
+    assert_eq!(wait_for(&mut script), Some(vec![vec![6]]));
+    // Only the newest picture counts.
+    for step in [1, 0, 2] {
+        assert_eq!(script.draw(1, 1, 5, step), None);
+    }
+    assert_eq!(wait_for(&mut script), Some(vec![vec![6]]));
+    assert_eq!(wait_for(&mut script), Some(vec![vec![7]]));
+    // A picture from before the matrix starts again is not shown.
+    script.draw(1, 1, 5, 1);
+    script.rewind();
+    script.draw(1, 1, 5, 2);
+    assert_eq!(wait_for(&mut script), Some(vec![vec![7]]));
+}
+
+#[test]
+fn who_needs_all_pictures_waits_for_them() {
+    let [_, engine] = places();
+    let mut script = engine.load(&script_of(Duration::from_millis(900))).unwrap();
+    for step in [0, 1, 2, 1] {
+        assert_eq!(script.draw(1, 1, 5, step), Some(vec![vec![5 + step as u32]]));
+    }
+}
+
+/// Ticks for a while. Returns the longest time that one of these had no new picture, and the longest tick.
+fn watch(
+    engine: &JavaScript,
+    good: &mut [Box<dyn Pattern>],
+    bad: &mut [Box<dyn Pattern>],
+) -> [Duration; 2] {
+    let start = Instant::now();
+    let mut seen = vec![start; good.len()];
+    let mut longest = [Duration::ZERO; 2];
+    let mut step = 0;
+    while start.elapsed() < Duration::from_secs(5) {
+        let tick = Instant::now();
+        step = (step + 1) % 3;
+        engine.begin_tick();
+        let come = Vec::from_iter(good.iter_mut().map(|script| script.late().is_some()));
+        bad.iter_mut().for_each(|script| _ = script.late());
+        good.iter_mut().for_each(|script| script.begin(3, 2, 5, step));
+        bad.iter_mut().for_each(|script| script.begin(1, 1, 5, 1));
+        bad.iter_mut().for_each(|script| _ = script.draw(1, 1, 5, 1));
+        for ((script, seen), has_come) in good.iter_mut().zip(&mut seen).zip(come) {
+            if script.draw(3, 2, 5, step).is_some() || has_come {
+                longest[0] = longest[0].max(seen.elapsed());
+                *seen = Instant::now();
+            }
+        }
+        engine.end_tick();
+        longest[1] = longest[1].max(tick.elapsed());
+        sleep(Duration::from_millis(20).saturating_sub(tick.elapsed()));
+    }
+    let end = seen.iter().map(Instant::elapsed).max().unwrap();
+    [longest[0].max(end), longest[1]]
+}
+
+#[test]
+fn stuck_scripts_do_not_stop_the_others() {
+    for count in [1, 4] {
+        for differ in [false, true] {
+            let engine = playback();
+            engine.start_early();
+            let mut good = load(&engine, 8, COLUMN);
+            let source = |number| {
+                let number = if differ { number } else { 0 };
+                format!("{}// {number}", slow_script(900_000))
+            };
+            let bad = (0..count).map(|number| engine.load(&source(number)).unwrap());
+            let mut bad = Vec::from_iter(bad);
+            let [dark, tick] = watch(&engine, &mut good, &mut bad);
+            assert!(tick < LONGEST, "{count} {differ}: {tick:?}");
+            // Different ones are found out one after the other.
+            let most = if differ { count } else { 1 };
+            assert!(dark < LONGEST * most, "{count} {differ}: {dark:?}");
+            assert!(good.iter().all(|script| script.problem().is_none()));
+        }
+    }
+}
+
+#[test]
+fn pictures_are_the_right_ones_after_a_stall() {
+    // Only one picture takes long, and only the first time.
+    let source = script_of(Duration::from_millis(550))
+        .replace("return [[rgb + step]]", "return [[step]]")
+        .replace("if (step === 1) {", "if (step === 1 && !algo.was) { algo.was = true;");
+    let engine = playback();
+    let mut scripts = load(&engine, 6, &source);
+    let start = Instant::now();
+    let mut right = 0;
+    // They are all drawn in time again at some point, and then stay right.
+    for step in 0.. {
+        engine.begin_tick();
+        scripts.iter_mut().for_each(|script| _ = script.late());
+        scripts.iter_mut().for_each(|script| script.begin(1, 1, 5, step));
+        let drawn = Vec::from_iter(scripts.iter_mut().map(|script| script.draw(1, 1, 5, step)));
+        engine.end_tick();
+        let is_right = |drawn: &Option<Pixels>| *drawn == Some(vec![vec![step as u32]]);
+        right = if drawn.iter().all(is_right) { right + 1 } else { 0 };
+        if step > 1 && right == 50 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(40), "{step}: {drawn:?}");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_setting_that_takes_long_does_not_hold_up_the_tick() {
+    let long = "function inner() { for (var j = 0; j < 900000; j++) {} } \
+        for (var i = 0; i < 900000; i++) { inner(); }";
+    let engine = playback();
+    let mut all = load(&engine, 4, COLUMN);
+    let mut stuck = Vec::from_iter((0..3).map(|number| {
+        let source = COLUMN.replace("algo.size = parseInt(size);", long);
+        engine.load(&format!("{source}// {number}")).unwrap()
+    }));
+    let start = Instant::now();
+    engine.begin_tick();
+    for script in &mut stuck {
+        script.set_property("size", "2");
+    }
+    engine.end_tick();
+    assert!(start.elapsed() < LONGEST, "{:?}", start.elapsed());
+    // A setting that had no time is not lost.
+    assert!(all[0].set_property("size", "3"));
+    assert_eq!(all[0].step_count(3, 2), 9);
+    drop(stuck);
+    let [dark, tick] = watch(&engine, &mut all, &mut []);
+    assert!(dark < LONGEST && tick < LONGEST, "{dark:?} {tick:?}");
+}
+
+#[test]
+fn a_stuck_setting_does_not_put_the_blame_on_pictures() {
+    let long = "function inner() { for (var j = 0; j < 900000; j++) {} } \
+        for (var i = 0; i < 900000; i++) { inner(); }";
+    let source = COLUMN.replace("algo.size = parseInt(size);", long);
+    let engine = playback();
+    engine.start_early();
+    let mut all = load(&engine, 6, COLUMN);
+    for number in 0..3 {
+        let mut stuck = engine.load(&format!("{source}// {number}")).unwrap();
+        engine.begin_tick();
+        all.iter_mut().for_each(|script| script.begin(3, 2, 5, 1));
+        all.iter_mut().for_each(|script| _ = script.draw(3, 2, 5, 1));
+        stuck.set_property("size", "2");
+        stuck.set_property("size", "3");
+        engine.end_tick();
+    }
+    // None of them is drawn apart from the playback, where the next stuck one would hold them up.
+    let mut stuck = [engine.load(&slow_script(900_000)).unwrap()];
+    let [dark, _] = watch(&engine, &mut all, &mut stuck);
+    assert!(dark < LONGEST, "{dark:?}");
 }
 
 #[test]
 fn a_slow_start_is_no_mistake_of_a_script() {
     let engine = JavaScript::in_program(env!("CARGO_BIN_EXE_slow").into());
-    engine.start_early();
     let mut script = engine.load(COLUMN).unwrap();
     assert_eq!(script.problem(), None);
     assert!(script.draw(3, 2, 0, 0).is_some());
+}
+
+#[test]
+fn nobody_waits_until_a_program_starts_again() {
+    let engine = JavaScript::in_program(env!("CARGO_BIN_EXE_slow").into()).for_playback();
+    engine.start_early();
+    let mut all = load(&engine, 4, COLUMN);
+    let mut stuck = load(&engine, 4, &slow_script(900_000));
+    let (_, time) = tick(&engine, &mut [&mut stuck, &mut all], 1);
+    assert!(time < LONGEST, "{time:?}");
+    drop(stuck);
+    // All draw on, late at first, and then in time again.
+    let start = Instant::now();
+    while tick(&engine, &mut [&mut all], 2).0 < 4 {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        sleep(Duration::from_millis(20));
+        all.iter_mut().for_each(|script| _ = script.late());
+    }
+    assert!(tick(&engine, &mut [&mut all], 2).1 < LONGEST);
+}
+
+#[test]
+fn a_script_that_is_stuck_with_its_colours_gets_the_blame() {
+    let long = "function inner() { for (var j = 0; j < 900000; j++) {} } \
+        for (var i = 0; i < 900000; i++) { inner(); }";
+    let source = COLUMN.replace("algo.colours = colours;", long);
+    let engine = playback();
+    let waiting = load(&engine, 4, COLUMN);
+    let mut stuck = engine.load(&source).unwrap();
+    stuck.set_colours(&[1, 2, 3]);
+    assert_eq!(stuck.problem().unwrap(), "The script calculates for too long.");
+    assert!(waiting.iter().all(|script| script.problem().is_none()));
+    // The playback still waits for the others.
+    let mut all = load(&engine, 4, COLUMN);
+    assert_eq!(tick(&engine, &mut [&mut all], 1).0, 4);
 }
 
 #[test]
