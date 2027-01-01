@@ -109,7 +109,10 @@ impl<P: Ports> Midi<P> {
             let state = match found {
                 Found::Device(device) => match self.open(id, &device, replies) {
                     Ok(()) => LineState::Connected,
-                    Err(error) => LineState::Failed(error),
+                    Err(error) => {
+                        self.fail(id, &error, replies);
+                        continue;
+                    }
                 },
                 Found::Missing => LineState::Missing,
                 Found::Ambiguous(names) => LineState::Ambiguous(names),
@@ -158,19 +161,29 @@ impl<P: Ports> Midi<P> {
         let line = self.lines.get_mut(&id).filter(|line| line.role != Role::Input);
         let Some(line) = line else { return Ok(()) };
         let Some(device) = &line.device else { return Ok(()) };
-        let Some(output) = self.outputs.get_mut(device) else { return Ok(()) };
-        let result = messages.iter().try_for_each(|message| P::send(output, message));
-        if result.is_err() {
-            // The next look around opens it again if it is still there.
-            self.outputs.remove(device);
-            line.device = None;
-        }
-        result
+        let output = self.outputs.get_mut(device).expect("it is open while a line has it");
+        messages.iter().try_for_each(|message| P::send(output, message))
     }
 
-    fn send_and_report(&mut self, id: LineId, messages: &[Vec<u8>], replies: &Replies) {
+    fn send_or_fail(&mut self, id: LineId, messages: &[Vec<u8>], replies: &Replies) {
         if let Err(error) = self.send(id, messages) {
-            self.report(id, LineState::Failed(error), replies);
+            self.fail(id, &error, replies);
+        }
+    }
+
+    /// Closes the device of a line for all lines that share it. The next look around opens it again if
+    /// it is still there, and then each of them gets everything again.
+    fn fail(&mut self, id: LineId, error: &str, replies: &Replies) {
+        let device = self.lines.get(&id).and_then(|line| line.device.clone());
+        if let Some(device) = &device {
+            self.outputs.remove(device);
+        }
+        for (&other, line) in &mut self.lines {
+            let shares = line.role != Role::Input && device.is_some() && line.device == device;
+            if other == id || shares {
+                line.device = None;
+                line.told.tell(other, LineState::Failed(error.to_owned()), replies);
+            }
         }
     }
 
@@ -299,14 +312,14 @@ impl<P: Ports> Driver for Midi<P> {
                 line.values = Some(frame.values);
                 if line.device.is_some() {
                     let messages = line.changed_values();
-                    self.send_and_report(id, &messages, replies);
+                    self.send_or_fail(id, &messages, replies);
                 }
             }
             Request::Light { line: id, channel, light } => {
                 let Some(line) = self.lines.get_mut(&id) else { return };
                 line.lights.insert(channel, light);
                 let message = line.settings.light(channel, light);
-                self.send_and_report(id, message.as_slice(), replies);
+                self.send_or_fail(id, message.as_slice(), replies);
             }
             // The engine sends no sounds here.
             Request::Play { .. }

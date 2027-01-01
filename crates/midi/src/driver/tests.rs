@@ -18,7 +18,8 @@ struct World {
     /// By the ID of the device.
     received: BTreeMap<String, Vec<Vec<u8>>>,
     listeners: BTreeMap<String, Listener>,
-    broken: bool,
+    /// Refuses this many messages.
+    refusals: usize,
 }
 
 struct FakeOutput(Desk, String);
@@ -46,7 +47,8 @@ impl Ports for Desk {
 
     fn send(FakeOutput(desk, id): &mut FakeOutput, message: &[u8]) -> Result<(), String> {
         let mut world = desk.0.lock().unwrap();
-        if world.broken {
+        if let Some(left) = world.refusals.checked_sub(1) {
+            world.refusals = left;
             return Err("broken".into());
         }
         world.received.entry(id.clone()).or_default().push(message.to_vec());
@@ -95,7 +97,19 @@ impl Rig {
     }
 
     fn open_again(&mut self, line: u32, role: Role, device: DeviceRef, was_found: bool) {
-        let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
+        self.open_patch(line, role, device, &[], was_found);
+    }
+
+    fn open_patch(
+        &mut self,
+        line: u32,
+        role: Role,
+        device: DeviceRef,
+        options: &[(&str, &str)],
+        was_found: bool,
+    ) {
+        let options = options.iter().map(|&(name, value)| (name.into(), value.into())).collect();
+        let patch = Patch { adapter: "MIDI".into(), device, options };
         let init = (role == Role::Feedback).then(|| SETUP.to_vec());
         let request = Request::Open {
             line: LineId(line),
@@ -114,6 +128,15 @@ impl Rig {
         let light = Light { value, variant: 0 };
         let request = Request::Light { line: LineId(line), channel, light };
         self.midi.handle(request, &self.replies);
+    }
+
+    /// Sends a universe that is dark after the first channels, and returns what the device gets.
+    fn frame(&mut self, line: u32, first: &[u8], id: &str) -> Vec<Vec<u8>> {
+        let mut values = first.to_vec();
+        values.resize(512, 0);
+        let frame = Frame { values, used: 512, patched: 512 };
+        self.midi.handle(Request::Frame { line: LineId(line), frame }, &self.replies);
+        self.desk.received(id)
     }
 
     /// Looks around once and returns everything the engine hears.
@@ -441,13 +464,30 @@ fn a_device_that_refuses_a_message_is_opened_again() {
     rig.desk.plug_in("a", "Pad");
     rig.open(0, Role::Feedback, named("Pad", 0));
     rig.look();
-    rig.desk.0.lock().unwrap().broken = true;
-    rig.light(0, 128, 255);
-    assert_eq!(rig.states(), [(0, LineState::Failed("broken".into()))]);
     rig.desk.received("a");
-    rig.desk.0.lock().unwrap().broken = false;
-    assert_eq!(rig.states(), [(0, Connected)]);
+    rig.desk.0.lock().unwrap().refusals = 1;
+    rig.light(0, 128, 255);
+    assert_eq!(rig.states(), [(0, LineState::Failed("broken".into())), (0, Connected)]);
     assert_eq!(rig.desk.received("a"), [SETUP.to_vec(), vec![0x90, 0, 127]]);
+}
+
+#[test]
+fn all_lines_of_a_device_that_refuses_a_message_get_everything_again() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Synth");
+    let note = [("mode", "Note Velocity")];
+    rig.open(0, Role::Output, named("Synth", 0));
+    rig.open_patch(1, Role::Output, named("Synth", 0), &note, false);
+    rig.look();
+    rig.frame(0, &[9], "a");
+    rig.frame(1, &[9], "a");
+    rig.desk.0.lock().unwrap().refusals = 1;
+    rig.frame(0, &[255], "a");
+    let broken = LineState::Failed("broken".into());
+    assert_eq!(rig.states(), [(0, broken.clone()), (1, broken), (0, Connected), (1, Connected)]);
+    let received = rig.desk.received("a");
+    assert!(received.contains(&vec![0xb0, 0, 127]), "{received:?}");
+    assert!(received.contains(&vec![0x90, 0, 4]), "{received:?}");
 }
 
 #[test]
