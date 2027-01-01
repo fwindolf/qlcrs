@@ -1,0 +1,175 @@
+//! Importing and exporting fixtures as `.qxfl` files, as QLC+ 4 does.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{Context, Window};
+use qlcrs_api::{Answer, Request};
+use qlcrs_core::{Command, LeftOut, LeftOutReason, Show, add_rig};
+
+use super::Fixtures;
+use super::details::address_range;
+use super::rows::Row;
+use crate::session::ListLosses;
+use crate::shared::dialog::{choose, tell};
+use crate::shared::file::pick_file;
+use crate::shared::parts::universe_name;
+
+const EXTENSION: &str = "qxfl";
+
+impl Fixtures {
+    pub(super) fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_last(cx);
+        pick_file("Import fixtures", window, cx, |this, path, window, cx| {
+            this.import_from(path, window, cx);
+        });
+    }
+
+    /// What an earlier list could not bring is no news any more.
+    fn forget_last(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            session.tell_list_losses(None, cx);
+            session.dismiss_notice(cx);
+        });
+    }
+
+    fn import_from(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = self.session.read(cx).opened;
+        let request = Request::ReadFixtureList(path);
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            // A failure is told by the session.
+            let Ok(Answer::FixtureList { rig, skipped }) = answer.await else { return };
+            // The window may be closed by now, or another project open.
+            _ = this.update_in(cx, |this, window, cx| {
+                if this.session.read(cx).opened == opened {
+                    this.add_list(&rig, skipped, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn add_list(
+        &mut self,
+        rig: &Show,
+        skipped: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let problem = match self.can_edit(cx) {
+            false => Some("Nothing was imported, because the show is operated now."),
+            true if rig.fixtures.is_empty() && rig.groups.is_empty() => {
+                Some("There are no fixtures in this list.")
+            }
+            true => None,
+        };
+        if let Some(problem) = problem {
+            return self.session.update(cx, |session, cx| session.tell(problem, cx));
+        }
+        let show = self.session.read(cx).ahead();
+        let added = add_rig(&show, rig);
+        let mut parts: Vec<_> =
+            added.left_out.iter().map(|left_out| sentence(&show, rig, left_out)).collect();
+        let smaller = added.smaller_groups.iter();
+        parts.extend(smaller.map(|name| format!("The group {name} has fewer fixtures.")));
+        let lost = added.lost_groups.iter();
+        parts.extend(lost.map(|name| format!("The group {name} was left out with its fixtures.")));
+        parts.extend(skipped.iter().map(|it| format!("{it}.")));
+
+        let new = added.commands.iter().filter_map(|command| match command {
+            Command::PutFixture(id, _) => Some(Row::Fixture(*id)),
+            _ => None,
+        });
+        self.awaited = new.collect();
+        // It could hide what is new.
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        self.edit("Import fixtures".into(), added.commands, cx);
+        let losses = (!parts.is_empty()).then_some(ListLosses::Imported(parts));
+        self.session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
+    }
+
+    pub(super) fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        self.forget_last(cx);
+        let project = self.session.read(cx).now().project.clone();
+        let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
+        let name = project.as_deref().and_then(Path::file_stem);
+        let name = name.map_or("Fixtures".into(), |name| name.to_string_lossy());
+        let chosen = cx.prompt_for_new_path(folder, Some(&format!("{name}.{EXTENSION}")));
+        let session = self.session.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let path = match chosen.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Err(error)) => {
+                    let text = vec![error.to_string()];
+                    _ = cx.update(|window, cx| tell("The files cannot be shown", text, window, cx));
+                    return;
+                }
+                _ => return,
+            };
+            // The dialog has asked about a file with the name that it knows, and only about that.
+            let whole = with_extension(path.clone());
+            if whole != path && whole.exists() {
+                let question = format!("Replace {}?", whole.display());
+                const ANSWERS: &[&str] = &["Replace", "Cancel"];
+                let answer =
+                    cx.update(|window, cx| choose(question, None, (ANSWERS, 1), window, cx));
+                let Ok(answer) = answer else { return };
+                if answer.await != Ok(0) {
+                    return;
+                }
+            }
+            let request = Request::WriteFixtureList { path: whole, replace: true };
+            let answer = session.update(cx, |session, cx| session.question(request, cx));
+            let Ok(Answer::Saved { changed }) = answer.await else { return };
+            let parts: Vec<_> = changed
+                .iter()
+                .map(|it| format!("The list only has the name of the {it}."))
+                .collect();
+            let losses = (!parts.is_empty()).then_some(ListLosses::Exported(parts));
+            session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
+        })
+        .detach();
+    }
+}
+
+/// The dialog of QLC+ only shows files with this ending.
+fn with_extension(path: PathBuf) -> PathBuf {
+    if path.extension().is_some_and(|it| it.eq_ignore_ascii_case(EXTENSION)) {
+        return path;
+    }
+    let mut path = path.into_os_string();
+    path.push(format!(".{EXTENSION}"));
+    path.into()
+}
+
+fn sentence(show: &Show, rig: &Show, LeftOut { fixture, reason }: &LeftOut) -> String {
+    let place =
+        format!("{}, {}", universe_name(show, fixture.universe), address_range(rig, fixture));
+    let reason = match reason {
+        LeftOutReason::Taken(by) => match show.fixtures.get(by) {
+            Some(by) => format!("{} has these addresses", by.name),
+            None => "these addresses are in use".into(),
+        },
+        LeftOutReason::End => "the universe ends before its last channel".into(),
+        LeftOutReason::NoType => "its type is missing".into(),
+        LeftOutReason::Refused(error) => error.clone(),
+    };
+    format!("{} ({place}) was left out: {reason}.", fixture.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_extension;
+
+    #[test]
+    fn a_list_always_has_its_ending() {
+        for (chosen, saved) in [
+            ("/a/Rig", "/a/Rig.qxfl"),
+            ("/a/Rig 1.2", "/a/Rig 1.2.qxfl"),
+            ("/a/R.QXFL", "/a/R.QXFL"),
+        ] {
+            assert_eq!(with_extension(chosen.into()), std::path::PathBuf::from(saved));
+        }
+    }
+}

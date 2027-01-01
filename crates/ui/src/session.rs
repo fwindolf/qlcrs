@@ -35,6 +35,13 @@ pub enum Losses {
     Saved(Vec<String>),
 }
 
+/// What a list of fixtures, which is not the project, could not bring or keep. One sentence for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListLosses {
+    Imported(Vec<String>),
+    Exported(Vec<String>),
+}
+
 impl Losses {
     pub fn parts(&self) -> &[String] {
         match self {
@@ -52,6 +59,8 @@ pub struct Session {
     told_recovery: Option<String>,
     /// What got lost while a project was opened or saved, until it is dismissed.
     pub losses: Option<Losses>,
+    /// The same for a list of fixtures.
+    pub list_losses: Option<ListLosses>,
     pub launch: Launch,
     client: Option<Client>,
     /// The ID of the request to open a project, while it is being read.
@@ -99,6 +108,7 @@ impl Session {
             notice: None,
             told_recovery: None,
             losses: None,
+            list_losses: None,
             launch,
             client: None,
             opening: None,
@@ -287,6 +297,11 @@ impl Session {
         cx.notify();
     }
 
+    pub fn tell_list_losses(&mut self, losses: Option<ListLosses>, cx: &mut Context<Self>) {
+        self.list_losses = losses;
+        cx.notify();
+    }
+
     pub fn tell(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
         cx.notify();
@@ -436,6 +451,7 @@ impl Session {
                         Event::Saved { project, .. } => self.own = Some(project.clone()),
                         Event::Opened(_) => {
                             self.preview = None;
+                            self.list_losses = None;
                             // After a lost engine it is the same project.
                             self.opened += u64::from(!self.opens_again);
                         }
@@ -465,7 +481,7 @@ impl Session {
         let opens_again = opened && std::mem::take(&mut self.opens_again);
         let saved = self.saving.take_if(|(saving, _)| *saving == id);
         match result {
-            Ok(Answer::Saved { changed }) => {
+            Ok(Answer::Saved { changed }) if question.is_none() => {
                 self.losses = (!changed.is_empty()).then_some(Losses::Saved(changed));
                 if let Some((_, saved)) = saved {
                     // Nobody has to wait for it.

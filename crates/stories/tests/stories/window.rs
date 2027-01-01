@@ -5,6 +5,7 @@ mod desk;
 mod devices;
 
 use std::panic::RefUnwindSafe;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,10 +17,11 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureId, Function,
-    FunctionId, FunctionKind, GroupId, GroupInput, LiveAction, Merge, Modifier, PatternRef, Scene,
+    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureDef, FixtureId,
+    Function, FunctionId, FunctionKind, GenericMode, GroupId, GroupInput, LiveAction, Merge,
+    Modifier, NewFixtures, PatternRef, Scene, Show,
 };
-use qlcrs_ui::session::{ControlUsed, Session};
+use qlcrs_ui::session::{ControlUsed, ListLosses, Session};
 use qlcrs_ui::testing::{Screen, open, own_library};
 
 use crate::{Test, tests};
@@ -82,6 +84,8 @@ pub fn tests() -> Vec<Test> {
         find_fixture_type,
         add_several_fixtures,
         add_generic_dimmer,
+        export_fixtures,
+        import_fixtures,
         add_generic_rgb,
         first_free_address,
         address_in_use,
@@ -1184,6 +1188,94 @@ fn add_several_fixtures() {
         let new = add(screen, 3, cx);
         let places: Vec<_> = new.iter().map(|it| (it.name.as_str(), it.address)).collect();
         assert_eq!(places, [("Spot #1", 200), ("Spot #2", 205), ("Spot #3", 210)]);
+    });
+}
+
+/// Exports the fixtures and returns the file.
+fn export(name: &str, screen: &Screen, cx: &mut TestAppContext) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("qlcrs-{name}-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    export_to(folder.join("Rig"), screen, cx);
+    folder.join("Rig.qxfl")
+}
+
+fn export_to(chosen: PathBuf, screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("export-fixtures", cx);
+    cx.run_until_parked();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    screen.wait(cx, |session| !session.has_questions());
+}
+
+fn export_fixtures() {
+    in_fixtures("story-export", |screen, cx| {
+        let path = export("export", screen, cx);
+        let list = std::fs::read_to_string(&path).unwrap();
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let count = |tag: &str| list.matches(tag).count();
+            assert_eq!(count("<Fixture>"), show.fixtures.len());
+            assert_eq!(count("<FixtureGroup "), show.groups.len());
+        });
+        // The dialog has asked already whether to replace it.
+        std::fs::write(&path, "old").unwrap();
+        export_to(path.clone(), screen, cx);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    });
+}
+
+fn import_fixtures() {
+    const OWN: &str = "Own";
+    in_fixtures("story-import", |screen, cx| {
+        let list = export("import", screen, cx);
+        let rig = |session: &Session| {
+            let show = &session.now().show;
+            let name = |id: &FixtureId| show.fixtures[id].name.clone();
+            let fixtures = show.fixtures.values().filter(|it| it.name != OWN);
+            let mut fixtures: Vec<_> =
+                fixtures.map(|it| (it.universe, it.address, it.name.clone())).collect();
+            fixtures.sort();
+            let groups = show.groups.values().map(|group| {
+                let heads = group.heads.iter().map(|it| (it.x, it.y, name(&it.fixture), it.head));
+                (group.name.clone(), heads.collect::<Vec<_>>())
+            });
+            (fixtures, groups.collect::<Vec<_>>())
+        };
+        let before = screen.session.read_with(cx, |session, _| rig(session));
+        screen.session.update(cx, |session, cx| session.ask(Request::New, cx));
+        screen.wait(cx, |session| session.now().show.fixtures.is_empty());
+        // The start page is there until the show has something.
+        let mut def = Arc::new(FixtureDef::generic("Generic", "Generic"));
+        GenericMode::dimmers(1).add_to(&mut def);
+        let (mode, name) = (def.modes[0].name.clone(), OWN.into());
+        let own = NewFixtures { def, mode, name, universe: 9, address: 0, amount: 1, gap: 0 };
+        apply(screen, own.commands(&Show::default(), None).1, cx);
+        screen.wait(cx, |session| !session.now().show.fixtures.is_empty());
+        screen.click("Fixtures", cx);
+
+        let import = |cx: &mut TestAppContext| {
+            let list = list.clone();
+            screen.click("import-fixtures", cx);
+            cx.run_until_parked();
+            cx.simulate_path_prompt_response(move |_| Some(vec![list]));
+        };
+        import(cx);
+        screen.wait(cx, |session| session.now().show.fixtures.len() > 1);
+        assert_eq!(screen.session.read_with(cx, |session, _| rig(session)), before);
+
+        // Their addresses are in use now, and the user is told which ones.
+        let first = before.0[0].2.clone();
+        import(cx);
+        screen.wait(cx, |session| {
+            let Some(ListLosses::Imported(parts)) = &session.list_losses else { return false };
+            parts.iter().any(|part| part.contains(&format!("{first} has these addresses")))
+        });
+        assert_eq!(screen.session.read_with(cx, |session, _| rig(session)), before);
+        screen.click("dismiss-list", cx);
+        assert!(!is_there(screen, "dismiss-list", cx));
+        std::fs::remove_dir_all(list.parent().unwrap()).unwrap();
     });
 }
 

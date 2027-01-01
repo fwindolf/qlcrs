@@ -14,7 +14,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 10 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 11 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 13 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 11 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 125 | 54 | 39 | 32 | 67 |
+| **All** | 125 | 54 | 39 | 32 | 68 |
 
 ## Main window
 
@@ -55,7 +55,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Create a fixture group | dialog | createfixturegroup | `add-fixture-group` | Fixtures: group grid | yes |
 | Fixture group editor (grid) | panel | fixturegroupeditor | `rename-fixture-group`, `fixture-group-size`, `arrange-heads`, `fill-row-or-column`, `add-to-fixture-group`, `remove-from-fixture-group` | Fixtures: group grid | yes |
 | Fixture remapping | dialog | fixtureremap | `remap-fixtures`, `remap-channel`, `remap-automatically` | no | no |
-| File dialogs for fixture lists | dialog | fixturemanager | `export-fixtures`, `import-fixtures` | no | no |
+| File dialogs for fixture lists | dialog | fixturemanager | `export-fixtures`, `import-fixtures` | no | yes |
 | Select fixtures or heads (used by scenes, effects, pads and others) | dialog | fixtureselection | `scene-add-fixtures`, `effect-add-heads`, `pad-fixtures`, `add-to-fixture-group` | no | partly |
 
 ## Functions

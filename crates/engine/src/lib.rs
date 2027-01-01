@@ -661,9 +661,10 @@ impl Engine {
     pub(crate) fn write_fixture_list(
         &self,
         path: PathBuf,
+        replace: bool,
     ) -> impl FnOnce(&qlcrs_qlc::Library) -> Result<Vec<String>, String> + use<> {
         let (original, show) = (self.original.0.clone(), self.show().clone());
-        move |library| save::write_fixture_list(&path, &original, &show, library)
+        move |library| save::write_fixture_list((&path, replace), &original, &show, library)
     }
 
     pub fn is_saving(&self) -> bool {

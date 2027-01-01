@@ -25,7 +25,18 @@ impl fmt::Display for Error {
         match self {
             Self::Xml(message) => write!(f, "not a readable XML file: {message}"),
             Self::WrongRoot { expected, found } => {
-                write!(f, "expected a <{expected}> file, found <{found}>")
+                let kind = |root: &str| match root {
+                    "Workspace" => Some("a project"),
+                    "FixtureList" => Some("a list of fixtures"),
+                    "FixtureDefinition" => Some("the definition of a fixture"),
+                    "InputProfile" => Some("an input profile"),
+                    _ => None,
+                };
+                let expected = kind(expected).unwrap_or(expected);
+                match kind(found) {
+                    Some(found) => write!(f, "it is {found}, not {expected}"),
+                    None => write!(f, "it is not {expected}"),
+                }
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::File(error) => write!(f, "{error}"),

@@ -65,7 +65,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         | Request::Open(_)
         | Request::OpenAgain(_)
         | Request::Save(_)
-        | Request::WriteFixtureList(_)
+        | Request::WriteFixtureList { .. }
         | Request::RestartAdapter(_)
         | Request::Rdm { .. }
         | Request::SetRights { .. }

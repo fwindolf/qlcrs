@@ -10,13 +10,17 @@ use qlcrs_api::Snapshot;
 use qlcrs_core::FunctionId;
 
 use super::App;
-use crate::session::{Losses, Status};
+use crate::session::{ListLosses, Losses, Status};
 use crate::theme::colours;
+
+/// So many sentences about a list of fixtures are told without opening it.
+const FEW: usize = 3;
 
 /// A notice whose list can be opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Listed {
     Losses,
+    Fixtures,
     Silent,
 }
 
@@ -62,7 +66,7 @@ fn summary(silent: &[Silent]) -> String {
     }
 }
 
-fn line(is_failure: bool, text: String, cx: &gpui_kit::App) -> Div {
+fn line(is_failure: bool, text: impl IntoElement, cx: &gpui_kit::App) -> Div {
     let colours = colours(cx);
     let (back, sign) = match is_failure {
         true => (colours.danger_soft, colours.danger_ink),
@@ -152,7 +156,30 @@ impl App {
             }));
             self.with_list((Listed::Losses, losses.parts(), highest), (false, text), close, cx)
         });
-        v_flex().flex_shrink_0().children(lost).children(silent).children(notice).children(losses)
+        let list = self.session.read(cx).list_losses.clone().map(|losses| {
+            let close = close("dismiss-list").on_click(cx.listener(|this, _, _, cx| {
+                this.session.update(cx, |session, cx| session.tell_list_losses(None, cx));
+                this.close_list(Listed::Fixtures, cx);
+            }));
+            let (ListLosses::Imported(parts) | ListLosses::Exported(parts)) = &losses;
+            if parts.len() <= FEW {
+                let sentences = v_flex().children(parts.clone());
+                return line(false, sentences, cx).child(close).into_any_element();
+            }
+            let count = parts.len();
+            let text = match losses {
+                ListLosses::Imported(_) => {
+                    format!("Left out or different after the import: {count} parts.")
+                }
+                ListLosses::Exported(_) => {
+                    format!("QLC+ will read {count} parts of the exported list differently.")
+                }
+            };
+            let list = (Listed::Fixtures, parts.as_slice(), highest);
+            self.with_list(list, (false, text), close, cx).into_any_element()
+        });
+        let all = v_flex().flex_shrink_0().children(lost).children(silent);
+        all.children(notice).children(losses).children(list)
     }
 
     fn close_list(&mut self, list: Listed, cx: &mut Context<Self>) {
@@ -171,6 +198,7 @@ impl App {
     ) -> impl IntoElement + use<> {
         let (button, details) = match list {
             Listed::Losses => ("details", "notice-details"),
+            Listed::Fixtures => ("list-details", "fixture-list-details"),
             Listed::Silent => ("silent-details", "silent-list"),
         };
         let is_open = self.open_list == Some(list);

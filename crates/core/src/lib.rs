@@ -87,7 +87,10 @@ pub use playback::{
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use rdm::{RdmAnswer, RdmQuestion, Uid};
 pub use remap::{ChannelRef, Remap};
-pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, add_rig, change_fixture};
+pub use rig::{
+    Addition, Corner, LeftOut, LeftOutReason, NewFixtures, NewPanel, Obstacle, add_rig,
+    change_fixture,
+};
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,

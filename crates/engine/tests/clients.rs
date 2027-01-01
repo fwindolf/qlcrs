@@ -650,7 +650,10 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::OpenAgain(show_file())),
         (Right::Administer, Request::Save("/none/show.qxw".into())),
         (Right::EditFixtures, Request::ReadFixtureList("/none/rig.qxfl".into())),
-        (Right::Administer, Request::WriteFixtureList("/none/rig.qxfl".into())),
+        (
+            Right::Administer,
+            Request::WriteFixtureList { path: "/none/rig.qxfl".into(), replace: false },
+        ),
         (Right::Administer, Request::RestartAdapter("Pads".into())),
         (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
@@ -1372,10 +1375,14 @@ fn fixture_lists_are_written_and_read() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
     let path = std::env::temp_dir().join(format!("{socket}.qxfl"));
-    let write = Request::WriteFixtureList(path.clone());
+    let write = Request::WriteFixtureList { path: path.clone(), replace: false };
     assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![] }));
     let list = std::fs::read_to_string(&path).unwrap();
     assert!(anna.ask(write).unwrap_err().contains("exists already"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
+    std::fs::write(&path, "old").unwrap();
+    let again = Request::WriteFixtureList { path: path.clone(), replace: true };
+    assert_eq!(anna.ask(again), Ok(Answer::Saved { changed: vec![] }));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
 
     let before = anna.mirror.now.show.clone();
@@ -1409,7 +1416,7 @@ fn fixture_lists_are_written_and_read() {
     anna.edit(commands.into()).unwrap();
     std::fs::remove_file(&path).unwrap();
     let changed = ["curve Bent", "fixture type Own/Lamp"].map(String::from).into();
-    let write = Request::WriteFixtureList(path.clone());
+    let write = Request::WriteFixtureList { path: path.clone(), replace: false };
     assert_eq!(anna.ask(write), Ok(Answer::Saved { changed }));
 
     std::fs::write(&path, "no list").unwrap();

@@ -459,9 +459,9 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
-            Incoming::Ask { client, id, request: Request::WriteFixtureList(file) } => {
+            Incoming::Ask { client, id, request: Request::WriteFixtureList { path, replace } } => {
                 let (sender, library) = (server.sender.clone(), server.library.library());
-                let write = engine.write_fixture_list(file);
+                let write = engine.write_fixture_list(path, replace);
                 thread::spawn(move || {
                     let result = write(&library).map(|changed| Answer::Saved { changed });
                     let _ = sender.send(Incoming::Done { client, id, result });
@@ -575,7 +575,7 @@ impl Clients {
             | Request::SaveModifier(_)
             | Request::Rdm { .. }
             | Request::ReadFixtureList(_)
-            | Request::WriteFixtureList(_)
+            | Request::WriteFixtureList { .. }
             | Request::SetRights { .. }
             | Request::Library
             | Request::LibraryItem(_)

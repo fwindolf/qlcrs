@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::{
-    ChannelsGroup, Command, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, GenericMode,
-    GroupHead, GroupId, Show, UNIVERSE_SIZE,
+    ChannelsGroup, Command, CommandError, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
+    GenericMode, GroupHead, GroupId, Show, UNIVERSE_SIZE,
 };
 
 impl Show {
@@ -206,19 +206,55 @@ pub fn change_fixture(
     commands
 }
 
+/// A fixture that [`add_rig`] cannot add.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftOut {
+    pub fixture: Fixture,
+    pub reason: LeftOutReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeftOutReason {
+    /// This fixture of the show has some of its channels.
+    Taken(FixtureId),
+    /// The universe ends before its last channel.
+    End,
+    /// The other show does not have its type.
+    NoType,
+    Refused(String),
+}
+
+/// What [`add_rig`] does.
+#[derive(Clone, Debug, Default)]
+pub struct Addition {
+    pub commands: Vec<Command>,
+    pub left_out: Vec<LeftOut>,
+    /// The names of the groups that lose fixtures because of that.
+    pub smaller_groups: Vec<String>,
+    /// The names of those that lose all.
+    pub lost_groups: Vec<String>,
+}
+
 /// Adds the fixtures and fixture groups of another show, under new numbers. The groups refer to the new
-/// fixtures. A fixture whose channels are in use here is left out; the names of these come second.
-pub fn add_rig(show: &Show, other: &Show) -> (Vec<Command>, Vec<String>) {
+/// fixtures. A fixture whose channels are in use here is left out.
+pub fn add_rig(show: &Show, other: &Show) -> Addition {
     let mut after = show.clone();
-    let mut commands = Vec::new();
-    let mut left_out = Vec::new();
+    let Addition { mut commands, mut left_out, mut smaller_groups, mut lost_groups } =
+        Addition::default();
     let mut numbers = BTreeMap::new();
     for (&old, fixture) in &other.fixtures {
         let channels = other.channel_count(fixture);
-        let def = other.definitions.get(&fixture.def);
-        let is_free = show.is_free(fixture.universe, fixture.address, channels, None);
-        let (Some(def), true) = (def, is_free) else {
-            left_out.push(fixture.name.clone());
+        let mut leave = |reason| left_out.push(LeftOut { fixture: fixture.clone(), reason });
+        if usize::from(fixture.address) + channels > UNIVERSE_SIZE {
+            leave(LeftOutReason::End);
+            continue;
+        }
+        if let Some(by) = show.taken_by(fixture.universe, fixture.address, channels, None) {
+            leave(LeftOutReason::Taken(by));
+            continue;
+        }
+        let Some(def) = other.definitions.get(&fixture.def) else {
+            leave(LeftOutReason::NoType);
             continue;
         };
         let id = after.next_fixture_id();
@@ -233,16 +269,16 @@ pub fn add_rig(show: &Show, other: &Show) -> (Vec<Command>, Vec<String>) {
                 numbers.insert(old, id);
                 commands.extend(new);
             }
-            Err(_) => left_out.push(fixture.name.clone()),
+            Err(CommandError::AddressTaken { by, .. }) => leave(LeftOutReason::Taken(by)),
+            Err(CommandError::AddressOutOfRange(_)) => leave(LeftOutReason::End),
+            Err(error) => leave(LeftOutReason::Refused(error.to_string())),
         }
     }
     let first = show.next_group_id().0;
-    let is_left = |group: &&FixtureGroup| {
-        let heads = &group.heads;
-        heads.is_empty() || heads.iter().any(|head| numbers.contains_key(&head.fixture))
-    };
-    for (id, group) in (first..).zip(other.groups.values().filter(is_left)) {
+    let mut ids = first..;
+    for group in other.groups.values() {
         let mut group = group.clone();
+        let heads = group.heads.len();
         group.heads.retain_mut(|head| {
             let new = numbers.get(&head.fixture);
             new.is_some_and(|new| {
@@ -250,9 +286,17 @@ pub fn add_rig(show: &Show, other: &Show) -> (Vec<Command>, Vec<String>) {
                 true
             })
         });
-        commands.push(Command::PutGroup(GroupId(id), group));
+        match group.heads.len() {
+            0 if heads > 0 => {
+                lost_groups.push(group.name);
+                continue;
+            }
+            left if left < heads => smaller_groups.push(group.name.clone()),
+            _ => {}
+        }
+        commands.extend(ids.next().map(|id| Command::PutGroup(GroupId(id), group)));
     }
-    (commands, left_out)
+    Addition { commands, left_out, smaller_groups, lost_groups }
 }
 
 /// Where the first pixel of a panel is.

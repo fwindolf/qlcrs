@@ -150,10 +150,10 @@ fn replace(path: &Path, content: Option<&[u8]>, own: Option<&[u8]>) -> Result<()
     })
 }
 
-/// Writes the fixtures and fixture groups of `show` into a file that nobody has yet. Returns what QLC+ will
-/// not have from it.
+/// Writes the fixtures and fixture groups of `show`. Another file with this name is only replaced if
+/// the user agreed. Returns what QLC+ will not have from it.
 pub(crate) fn write_fixture_list(
-    path: &Path,
+    (path, may_replace): (&Path, bool),
     original: &Original,
     show: &Show,
     library: &Library,
@@ -164,7 +164,8 @@ pub(crate) fn write_fixture_list(
     let list = original.write_fixture_list(show);
     let read = read_fixture_list(&list, library)
         .map_err(|error| format!("{} was not saved: {error}", path.display()))?;
-    replace(path, Some(list.as_bytes()), None)?;
+    let other = may_replace.then(|| fs::read(path).ok()).flatten();
+    replace(path, Some(list.as_bytes()), other.as_deref())?;
     Ok(only_here(show, &read.show, library))
 }
 

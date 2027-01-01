@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 40;
+pub const VERSION: u32 = 41;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -73,8 +73,12 @@ pub enum Request {
     /// The fixtures and fixture groups in a `.qxfl` file of QLC+ 4, for [`qlcrs_core::add_rig`] or
     /// [`qlcrs_core::Remap`]. The open show stays as it is.
     ReadFixtureList(PathBuf),
-    /// Writes those of the open show into a new file of that kind. The answer is [`Answer::Saved`].
-    WriteFixtureList(PathBuf),
+    /// Writes those of the open show into a file of that kind. The answer is [`Answer::Saved`].
+    WriteFixtureList {
+        path: PathBuf,
+        /// The user agreed to replace a file with this name.
+        replace: bool,
+    },
     /// What can be taken into a show from the files of QLC+.
     Library,
     /// One item of it.

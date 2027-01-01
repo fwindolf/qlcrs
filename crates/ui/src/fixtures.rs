@@ -11,6 +11,7 @@ mod curve_editor;
 mod details;
 mod edits;
 mod group;
+mod lists;
 mod new_fixture;
 mod new_group;
 mod new_panel;
@@ -88,7 +89,7 @@ pub struct Fixtures {
     open: BTreeSet<SharedString>,
     selected: BTreeSet<Row>,
     /// Selected as soon as the engine has made it.
-    awaited: Option<Row>,
+    awaited: BTreeSet<Row>,
     /// For the next form for a new fixture.
     remembered: Remembered,
     last_panel: Option<NewPanel>,
@@ -159,7 +160,7 @@ impl Fixtures {
             way_in,
             open: BTreeSet::new(),
             selected: BTreeSet::new(),
-            awaited: None,
+            awaited: BTreeSet::new(),
             remembered: Remembered::default(),
             last_panel: None,
             reveal: false,
@@ -177,7 +178,7 @@ impl Fixtures {
             // The same numbers mean other fixtures now.
             self.opened = session.opened;
             self.selected.clear();
-            self.awaited = None;
+            self.awaited.clear();
             self.open.clear();
             self.show = Arc::default();
             self.beside = Beside::Totals(String::new(), Totals::default());
@@ -193,13 +194,13 @@ impl Fixtures {
         let new = &universes(&show) - &universes(&before);
         self.open.extend(new.into_iter().map(|universe| Row::Universe(universe).item()));
         self.selected.retain(|row| row.is_in(&show));
-        if let Some(row) = self.awaited.filter(|row| row.is_in(&show)) {
-            self.awaited = None;
+        if self.awaited.iter().any(|row| row.is_in(&show)) {
             self.reveal = true;
-            if let Some(fixture) = row.fixture().and_then(|id| show.fixtures.get(&id)) {
-                self.open.insert(Row::Universe(fixture.universe).item());
+            self.selected = std::mem::take(&mut self.awaited);
+            self.selected.retain(|row| row.is_in(&show));
+            for id in self.selected.iter().filter_map(|row| row.fixture()) {
+                self.open.insert(Row::Universe(show.fixtures[&id].universe).item());
             }
-            self.selected = BTreeSet::from([row]);
         }
         self.list(cx);
         self.show_beside(window, cx);
@@ -394,7 +395,7 @@ impl Fixtures {
                 }
                 let label = format!("Add {name}");
                 let (id, command) = edits::new_group(&this.show, name, size, &fixtures);
-                this.awaited = Some(Row::Group(id));
+                this.awaited = BTreeSet::from([Row::Group(id)]);
                 this.edit(label, vec![command], cx);
             });
         });
@@ -415,7 +416,7 @@ impl Fixtures {
         ask_for_panel(self.session.clone(), last, window, cx, move |group, panel, cx| {
             // The window may be closed by now.
             _ = this.update(cx, |this, _| {
-                this.awaited = Some(Row::Group(group));
+                this.awaited = BTreeSet::from([Row::Group(group)]);
                 this.last_panel = Some(panel);
             });
         });
@@ -440,7 +441,7 @@ impl Fixtures {
             if matches!(purpose, Purpose::Add(_)) {
                 // The window may be closed by now.
                 _ = this.update(cx, |this, _| {
-                    this.awaited = Some(Row::Fixture(id));
+                    this.awaited = BTreeSet::from([Row::Fixture(id)]);
                     this.remembered = remembered;
                 });
             }
@@ -537,6 +538,15 @@ impl Fixtures {
             .child(divider(cx))
             .child(shift("up", QlcIcon::Up, "Move channel group up", can_rise, false, cx))
             .child(shift("down", QlcIcon::Down, "Move channel group down", can_sink, true, cx))
+            .child(divider(cx))
+            .child(
+                tool("import-fixtures", QlcIcon::Import, name("Import fixtures…"), here)
+                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+            )
+            .child(
+                tool("export-fixtures", QlcIcon::Export, name("Export fixtures…"), here && any)
+                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+            )
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {

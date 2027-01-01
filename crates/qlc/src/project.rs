@@ -52,6 +52,8 @@ pub enum Skipped {
     UnknownScript { id: FunctionId, name: String, script: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
     Overlapping { fixture: String },
+    /// The fixture does not fit at its address, which is counted from 1. QLC+ moves it, too.
+    Moved { fixture: String, address: u32 },
     /// The function uses something that is not supported yet, so it is left out.
     Function { id: FunctionId, name: String, uses: String },
     /// The function has values for fixtures or channels that do not exist. QLC+ 4.14 may send
@@ -99,6 +101,9 @@ impl fmt::Display for Skipped {
             }
             Self::Overlapping { fixture } => {
                 write!(f, "{fixture}: left out, because its addresses are taken")
+            }
+            Self::Moved { fixture, address } => {
+                write!(f, "{fixture}: starts at address 1, because it does not fit at {address}")
             }
             Self::Startup { id } => {
                 write!(f, "function {} does not start with the show, because it is missing", id.0)
@@ -474,6 +479,7 @@ impl Import {
         let count = number(field("Channels")).max(1) as usize;
         let mut address = number(field("Address"));
         if address as usize + count > UNIVERSE_SIZE {
+            self.skipped.push(Skipped::Moved { fixture: name.clone(), address: address + 1 });
             address = 0;
         }
         if child(node, "CrossUniverse").is_some() {
