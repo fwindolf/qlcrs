@@ -19,7 +19,7 @@ use qlcrs_language::{text, tr, translate};
 use self::commands::Change;
 
 use super::edits::change_function;
-use super::form::{form_of_field, label, problem, problems_of, text_field};
+use super::form::{form_of_field, label, problems_of, text_field};
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
 use crate::icons::QlcIcon;
@@ -27,6 +27,7 @@ use crate::session::Session;
 use crate::shared::dialog::{ask, tell};
 use crate::shared::duration;
 use crate::shared::file::pick_file;
+use crate::shared::form::problem;
 use crate::shared::form::{Form, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_field::{NameField, Named};

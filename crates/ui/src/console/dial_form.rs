@@ -636,11 +636,10 @@ impl Console {
         let form = cx.new(|cx| DialForm::new(session, widget, dial, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Speed dial properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
             let form = form.read(cx);
             let (caption, kind) = (form.caption.clone(), WidgetKind::SpeedDial(form.dial(cx)));
-            this.take_properties(id, &caption, kind, since, cx);
-            true
+            Some(this.set_properties(id, &caption, kind, cx))
         });
     }
 }

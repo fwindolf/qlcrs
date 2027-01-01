@@ -241,11 +241,10 @@ impl Console {
         let form = cx.new(|cx| CueForm::new(session, widget, list, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Cue list properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
             let form = form.read(cx);
             let (caption, kind) = (form.caption.clone(), WidgetKind::CueList(form.cues(cx)));
-            this.take_properties(id, &caption, kind, since, cx);
-            true
+            Some(this.set_properties(id, &caption, kind, cx))
         });
     }
 }

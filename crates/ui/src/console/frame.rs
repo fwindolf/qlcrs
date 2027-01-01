@@ -382,19 +382,18 @@ impl Console {
         let form = cx.new(|cx| FrameForm::new(session, id, widget, frame, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Frame properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
             let form = form.read(cx);
             let clones = form.clones(cx);
             if clones > MOST as usize {
-                return false;
+                return None;
             }
             let caption = form.caption.read(cx).value().to_string();
             let frame = form.frame(cx);
             let show = &this.session.read(cx).ahead();
             let commands = change_frame(show, id, &caption, &frame, clones > 0);
             let label = tr!("Properties: {names}", names = names(show, &[id]));
-            this.edit_since(since, label, commands, cx);
-            true
+            Some((label, commands))
         });
     }
 }

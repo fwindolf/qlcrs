@@ -390,18 +390,16 @@ impl Console {
         let form = cx.new(|cx| ClockForm::new(session, widget, clock, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Clock properties: {names}", names = names(&show, &[id]));
-        let form = (form, ClockForm::is_ready);
         self.open_properties_when(
             title,
-            form,
+            (form, ClockForm::is_ready, |_, _| {}),
             &caption,
             window,
             cx,
-            move |this, form, since, cx| {
+            move |this, form, cx| {
                 let form = form.read(cx);
                 let (caption, kind) = (form.caption.clone(), WidgetKind::Clock(form.clock(cx)));
-                this.take_properties(id, &caption, kind, since, cx);
-                true
+                Some(this.set_properties(id, &caption, kind, cx))
             },
         );
     }

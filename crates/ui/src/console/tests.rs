@@ -7,8 +7,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point,
-    px, size,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
@@ -471,8 +471,47 @@ fn properties_do_not_take_back_what_somebody_else_changed(cx: &mut TestAppContex
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| {
         assert_eq!(session.now().show.console.get(&A), Some(&widget));
-        assert!(session.notice.is_some());
     });
+
+    // What was entered is still there, and counts once the user knows about the others.
+    assert!(has_window(&screen, cx));
+    // Everything has room in the smallest window.
+    VisualTestContext::from_window(screen.window, cx).simulate_resize(size(px(860.0), px(520.0)));
+    let (reason, ok) = (screen.center("refused", cx), screen.center("take", cx));
+    assert!(reason.y < ok.y && ok.y < px(500.0), "{reason:?} {ok:?}");
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert!(!has_window(&screen, cx));
+    screen.session.read_with(cx, |session, _| {
+        let changed = &session.now().show.console[&A];
+        assert_eq!((changed.caption.as_str(), &changed.kind), ("New name", &button(WARM, "J")));
+    });
+}
+
+#[gpui_kit::test]
+fn properties_wait_until_the_operate_mode_ends(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-properties-late", cx);
+    let before = caption(&screen, B, cx);
+    screen.click("properties", cx);
+    screen.write("Late", cx);
+    let operate = |on, cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(on), cx));
+        screen.wait(cx, |session| session.now().live.operating == on);
+    };
+    operate(true, cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), before);
+    assert!(has_window(&screen, cx));
+    operate(false, cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), "Late");
+    assert!(!has_window(&screen, cx));
+}
+
+fn has_window(screen: &Screen, cx: &mut TestAppContext) -> bool {
+    cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap()
 }
 
 #[gpui_kit::test]
@@ -487,9 +526,7 @@ fn nothing_of_the_last_project_reaches_the_next(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.opened != opened);
     cx.simulate_path_prompt_response(|_| Some(vec!["/pictures/stage.png".into()]));
     screen.settle(cx);
-    let is_open =
-        cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
-    assert!(!is_open);
+    assert!(!has_window(&screen, cx));
     let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();

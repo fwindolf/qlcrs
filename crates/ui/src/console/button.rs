@@ -354,9 +354,9 @@ impl Console {
         let form = cx.new(|cx| ButtonForm::new(session, id, widget, button, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Button properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
             let form = form.read(cx);
-            let Some(action) = form.action(cx) else { return false };
+            let action = form.action(cx)?;
             let caption = form.caption.read(cx).value().to_string();
             let trigger = form.trigger.read(cx).trigger().clone();
             let set = |widget: &mut Widget| {
@@ -366,8 +366,7 @@ impl Console {
                     widget.caption.clone_from(&caption);
                 }
             };
-            this.change_properties(id, set, since, cx);
-            true
+            Some(this.change_properties(id, set, cx))
         });
     }
 }

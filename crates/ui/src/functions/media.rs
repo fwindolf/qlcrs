@@ -18,7 +18,7 @@ use qlcrs_core::{
 use qlcrs_language::{count, heard, text, tr, translate};
 
 use super::edits::change_function;
-use super::form::{form_of_field, group, label, problem, problems_of, text_field};
+use super::form::{form_of_field, group, label, problems_of, text_field};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -27,6 +27,7 @@ use crate::shared::dialog::{ask_when, tell};
 use crate::shared::duration;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::form::Form;
+use crate::shared::form::problem;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
