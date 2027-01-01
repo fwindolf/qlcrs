@@ -35,6 +35,7 @@ use crate::arguments::Options;
 use crate::console::{self, Console};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
+use crate::dump::ask_about_dump;
 use crate::fixtures::Fixtures;
 use crate::fixtures::address_tool::show_address_tool;
 use crate::functions::scene::{NextTab, PreviousTab};
@@ -55,6 +56,7 @@ actions!(
         NewProject,
         OpenProject,
         OpenMonitor,
+        DumpValues,
         SaveProject,
         SaveProjectAs,
         Undo,
@@ -91,6 +93,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("shift-s"), SaveProjectAs, everywhere),
         KeyBinding::new(main_key!("z"), Undo, everywhere),
         KeyBinding::new(main_key!("shift-z"), Redo, everywhere),
+        KeyBinding::new(main_key!("d"), DumpValues, everywhere),
         KeyBinding::new(main_key!("f12"), SwitchMode, everywhere),
         KeyBinding::new(main_key!("f11"), SwitchFullScreen, everywhere),
         KeyBinding::new("shift-f1", OpenManual, everywhere),
@@ -111,6 +114,7 @@ const ROOMY: Pixels = px(1040.0);
 const SAVE_AS: &str = "Save as…";
 const MONITOR: &str = "Monitor";
 const ADDRESS_TOOL: &str = "Address tool";
+const DUMP: &str = "Dump DMX values to a function";
 const FULL_SCREEN: &str = "Full screen";
 const LIVE_EDIT: &str = "Edit the virtual console during the show";
 
@@ -637,6 +641,13 @@ impl App {
         ]
     }
 
+    fn dump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).status == Status::Connected {
+            self.finish_typing(cx);
+            ask_about_dump(self.session.clone(), window, cx);
+        }
+    }
+
     fn can_edit_live(&self, cx: &gpui_kit::App) -> bool {
         let session = self.session.read(cx);
         let connected = session.status == Status::Connected;
@@ -672,6 +683,7 @@ impl App {
                     .item(item(ADDRESS_TOOL, |_, window, cx| show_address_tool(window, cx)))
                     .item(item(FULL_SCREEN, |_, window, _| window.toggle_fullscreen()))
                     .separator()
+                    .item(item(DUMP, Self::dump).disabled(!connected))
                     .item(item(LIVE_EDIT, Self::switch_live_edit).checked(edits).disabled(!can))
             },
         )
@@ -681,6 +693,12 @@ impl App {
         let roomy = window.viewport_size().width >= ROOMY;
         let tools = roomy.then(|| self.tools(cx));
         let live_edit = roomy.then(|| self.live_edit(cx));
+        let dump = roomy.then(|| {
+            let connected = self.session.read(cx).status == Status::Connected;
+            let action = (&DumpValues as &dyn Action, self.context(cx));
+            command("dump", QlcIcon::Dump, DUMP, (action.0, &action.1), connected)
+                .on_click(cx.listener(|this, _, window, cx| this.dump(window, cx)))
+        });
         let more = (!roomy).then(|| self.folded(cx));
         let now = self.session.read(cx);
         let can_open = now.status == Status::Connected && !now.now().live.operating;
@@ -779,6 +797,7 @@ impl App {
                         line.child(text.text_color(theme.muted_foreground).child("Not saved"))
                     }),
             )
+            .children(dump)
             .children(live_edit)
             .children(self.master(window, cx))
             .children(self.emergency(window, cx))
@@ -1032,6 +1051,7 @@ impl Render for App {
                     this.choose_project(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
+                .on_action(cx.listener(|this, _: &DumpValues, window, cx| this.dump(window, cx)))
                 .on_action(
                     cx.listener(|this, _: &SwitchMode, window, cx| this.switch_mode(window, cx)),
                 )

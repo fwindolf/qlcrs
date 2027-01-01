@@ -24,6 +24,11 @@ pub struct Dump {
 }
 
 impl Dump {
+    /// Whether it can give the widget a scene.
+    pub fn fits(widget: &Widget) -> bool {
+        started(&mut widget.clone()).is_some()
+    }
+
     /// The edit that does it. `stage` is [`crate::Playback::stage_values`]. What is no longer in
     /// the show is left out. `None` if the scene is not there.
     pub fn commands(&self, show: &Show, stage: &Values) -> Option<Vec<Command>> {

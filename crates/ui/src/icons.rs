@@ -35,6 +35,7 @@ icons! {
     Import = "fileimport",
     Export = "fileexport",
     Monitor = "monitor",
+    Dump = "add_dump",
     FullScreen = "fullscreen",
     Help = "help",
     StopAll = "panic",

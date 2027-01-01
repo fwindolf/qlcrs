@@ -1,6 +1,6 @@
-//! The tree where the channels of a slider are ticked.
+//! The tree where channels are ticked.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui_kit::component::button::Button;
@@ -16,9 +16,12 @@ use crate::icons::QlcIcon;
 use crate::shared::channel_mark::{channel_kind, channel_mark};
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
-use crate::shared::parts::empty;
+use crate::shared::parts::{empty, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
+
+/// How high the tree is, in rems.
+const TREE: f32 = 14.0;
 
 pub type Channel = (FixtureId, u16);
 type Defs<'a> = Vec<(Channel, &'a ChannelDef)>;
@@ -26,6 +29,7 @@ type Defs<'a> = Vec<(Channel, &'a ChannelDef)>;
 /// A row of the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
+    Universe(u16),
     Fixture(FixtureId),
     Channel(Channel),
     /// The position of a capability in its channel.
@@ -35,6 +39,7 @@ enum Row {
 impl Row {
     fn item(self) -> SharedString {
         match self {
+            Self::Universe(universe) => format!("universe {universe}"),
             Self::Fixture(id) => format!("{}", id.0),
             Self::Channel((id, channel)) => format!("{} {channel}", id.0),
             Self::Capability((id, channel), at) => format!("{} {channel} {at}", id.0),
@@ -43,6 +48,9 @@ impl Row {
     }
 
     fn of(item: &str) -> Option<Self> {
+        if let Some(universe) = item.strip_prefix("universe ") {
+            return universe.parse().ok().map(Self::Universe);
+        }
         let mut words = item.split(' ').map(|word| word.parse::<u32>().ok());
         let id = FixtureId(words.next()??);
         let Some(channel) = words.next() else { return Some(Self::Fixture(id)) };
@@ -61,8 +69,12 @@ pub struct ChannelTicks {
     show: Arc<Show>,
     chosen: BTreeSet<Channel>,
     search: Entity<InputState>,
+    /// What the search leaves.
+    found: BTreeSet<Channel>,
     tree: Entity<TreeState>,
     open: BTreeSet<SharedString>,
+    /// Below their universes, and without the ranges of the channels.
+    by_universe: bool,
 }
 
 impl EventEmitter<RangeChosen> for ChannelTicks {}
@@ -83,7 +95,11 @@ impl ChannelTicks {
         })
         .detach();
         let tree = cx.new(|cx| TreeState::new(cx));
-        cx.subscribe(&tree, |this, _, event: &TreeEvent, _| {
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+            // The search opens what it found, and only until it ends.
+            if this.is_searching(cx) {
+                return;
+            }
             match event {
                 TreeEvent::Expanded(row) => this.open.insert(row.clone()),
                 TreeEvent::Collapsed(row) => this.open.remove(row),
@@ -92,9 +108,31 @@ impl ChannelTicks {
         .detach();
         cx.observe(&tree, |_, _, cx| cx.notify()).detach();
         let chosen = chosen.into_iter().collect();
-        let mut this = Self { show, chosen, search, tree, open: BTreeSet::new() };
+        let open = BTreeSet::new();
+        let mut this =
+            Self { show, chosen, search, found: BTreeSet::new(), tree, open, by_universe: false };
         this.list(cx);
         this
+    }
+
+    /// The same for who only needs the channels.
+    pub fn by_universe(
+        show: Arc<Show>,
+        chosen: impl IntoIterator<Item = Channel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(show, chosen, window, cx);
+        let universes = this.show.fixtures.values().map(|fixture| fixture.universe);
+        this.open = universes.map(|universe| Row::Universe(universe).item()).collect();
+        this.by_universe = true;
+        this.list(cx);
+        this
+    }
+
+    pub fn choose(&mut self, chosen: BTreeSet<Channel>, cx: &mut Context<Self>) {
+        self.chosen = chosen;
+        cx.notify();
     }
 
     pub fn chosen(&self) -> &BTreeSet<Channel> {
@@ -106,6 +144,10 @@ impl ChannelTicks {
         let channels = fixture.and_then(|fixture| self.show.channels(fixture));
         let channels = channels.into_iter().flatten().enumerate();
         channels.map(move |(at, channel)| ((id, at as u16), channel))
+    }
+
+    fn is_searching(&self, cx: &App) -> bool {
+        !self.search.read(cx).value().trim().is_empty()
     }
 
     /// The channels that fit the search. All channels of a fixture fit with its name.
@@ -124,13 +166,17 @@ impl ChannelTicks {
     }
 
     fn list(&mut self, cx: &mut Context<Self>) {
+        let is_searching = self.is_searching(cx);
         let item = |row: Row, name: String| {
             let id = row.item();
-            let is_open = self.open.contains(&id);
+            let is_open = match row {
+                Row::Universe(_) | Row::Fixture(_) if is_searching => true,
+                _ => self.open.contains(&id),
+            };
             TreeItem::new(id, name).expanded(is_open)
         };
         let of_channel = |(channel, def): &(Channel, &ChannelDef)| {
-            let ranges = def.capabilities.iter().enumerate();
+            let ranges = def.capabilities.iter().enumerate().filter(|_| !self.by_universe);
             let ranges = ranges.map(|(at, range)| {
                 TreeItem::new(Row::Capability(*channel, at).item(), range.name.clone())
             });
@@ -138,13 +184,28 @@ impl ChannelTicks {
             item(Row::Channel(*channel), name).children(ranges)
         };
         let found = self.found(cx);
-        let items: Vec<_> = found
-            .iter()
-            .map(|(id, fixture, channels)| {
-                let channels = channels.iter().map(of_channel);
-                item(Row::Fixture(*id), fixture.name.clone()).children(channels)
-            })
-            .collect();
+        let of_fixture = |(id, fixture, channels): &(FixtureId, &Fixture, Defs<'_>)| {
+            let channels = channels.iter().map(of_channel);
+            item(Row::Fixture(*id), fixture.name.clone()).children(channels)
+        };
+        let items: Vec<_> = match self.by_universe {
+            false => found.iter().map(of_fixture).collect(),
+            true => {
+                let mut universes: BTreeMap<u16, Vec<_>> = BTreeMap::new();
+                for it in &found {
+                    universes.entry(it.1.universe).or_default().push(it);
+                }
+                let universes = universes.into_iter().map(|(universe, mut fixtures)| {
+                    fixtures.sort_by_key(|(id, fixture, _)| (fixture.address, *id));
+                    let name = universe_name(&self.show, universe);
+                    item(Row::Universe(universe), name)
+                        .children(fixtures.into_iter().map(of_fixture))
+                });
+                universes.collect()
+            }
+        };
+        self.found =
+            found.iter().flat_map(|(.., channels)| channels.iter().map(|(id, _)| *id)).collect();
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         cx.notify();
     }
@@ -164,15 +225,14 @@ impl ChannelTicks {
         cx.notify();
     }
 
-    /// What the search hides stays as it is.
-    fn all_found(&self, cx: &App) -> Vec<Channel> {
-        let found = self.found(cx);
-        found.iter().flat_map(|(.., channels)| channels.iter().map(|(id, _)| *id)).collect()
+    /// The channels of a fixture. What the search hides stays as it is.
+    fn found_in(&self, id: FixtureId) -> impl Iterator<Item = Channel> {
+        self.found.range((id, 0)..=(id, u16::MAX)).copied()
     }
 
     fn invert(&mut self, cx: &mut Context<Self>) {
         let (on, off): (Vec<_>, Vec<_>) =
-            self.all_found(cx).into_iter().partition(|channel| self.chosen.contains(channel));
+            self.found.iter().copied().partition(|channel| self.chosen.contains(channel));
         self.tick(on, false, cx);
         self.tick(off, true, cx);
     }
@@ -238,8 +298,14 @@ impl ChannelTicks {
         };
         let nothing = || SharedString::default();
         let (ticks, icon, what, range) = match kind {
+            Row::Universe(universe) => {
+                let fixtures = self.show.fixtures.iter().filter(|(_, it)| it.universe == universe);
+                let channels = fixtures.flat_map(|(&id, _)| self.found_in(id)).collect();
+                let icon = QlcIcon::InputOutput.image().into_any_element();
+                (Some(tick(channels)), Some(icon), nothing(), nothing())
+            }
             Row::Fixture(id) => {
-                let channels = self.channels(id).map(|(channel, _)| channel).collect();
+                let channels = self.found_in(id).collect();
                 let icon = QlcIcon::Fixture.image().into_any_element();
                 (Some(tick(channels)), Some(icon), nothing(), nothing())
             }
@@ -270,7 +336,7 @@ impl ChannelTicks {
             .id(SharedString::from(format!("row {}", item.id)))
             .test_support()
             .w_full()
-            .child(columns(row, name, what, range))
+            .child(columns(row, name, what, (!self.by_universe).then_some(range)))
             .into_any_element()
     }
 }
@@ -279,7 +345,7 @@ fn columns(
     id: impl Into<ElementId>,
     name: impl IntoElement,
     kind: SharedString,
-    range: SharedString,
+    range: Option<SharedString>,
 ) -> impl IntoElement {
     h_flex()
         .id(id)
@@ -287,7 +353,7 @@ fn columns(
         .gap_3()
         .child(div().flex_1().min_w_0().child(name))
         .child(div().w_24().flex_shrink_0().child(kind))
-        .child(div().w_24().flex_shrink_0().child(range))
+        .children(range.map(|range| div().w_24().flex_shrink_0().child(range)))
 }
 
 /// Chooses a kind of channel.
@@ -321,15 +387,20 @@ impl Render for ChannelTicks {
             .border_color(look.line)
             .text_sm()
             .text_color(look.ink_muted)
-            .child(columns("titles", "Name", "Type".into(), "Range".into()));
+            .child(columns(
+                "titles",
+                "Name",
+                "Type".into(),
+                (!self.by_universe).then(|| "Range".into()),
+            ));
         let tools = h_flex()
             .gap_2()
             .flex_wrap()
             .child(button("tick-all", "All").on_click(cx.listener(|this, _, _, cx| {
-                this.tick(this.all_found(cx), true, cx);
+                this.tick(this.found.clone(), true, cx);
             })))
             .child(button("tick-none", "None").on_click(cx.listener(|this, _, _, cx| {
-                this.tick(this.all_found(cx), false, cx);
+                this.tick(this.found.clone(), false, cx);
             })))
             .child(
                 button("tick-invert", "Invert")
@@ -341,7 +412,7 @@ impl Render for ChannelTicks {
                     .on_click(cx.listener(|this, _, window, cx| this.ask_for_group(window, cx))),
             )
             .child(div().flex_1())
-            .child(
+            .children((!self.by_universe).then(|| {
                 button("from-capability", "From capability")
                     .disabled(range.is_none())
                     .tooltip("Set the value range to the range that is selected in the list")
@@ -349,15 +420,21 @@ impl Render for ChannelTicks {
                         if let Some((low, high)) = this.selected_range(cx) {
                             cx.emit(RangeChosen(low, high));
                         }
-                    })),
-            );
+                    }))
+            }));
         v_flex()
             .gap_2()
             .child(search_field(&self.search))
             .child(titles)
             .child(match is_empty {
-                true => empty("No channel fits", None, cx).into_any_element(),
-                false => div().h(rems(14.0)).text_sm().child(list).into_any_element(),
+                true => {
+                    let text = match self.show.fixtures.is_empty() {
+                        true => "No fixtures",
+                        false => "No channel fits",
+                    };
+                    v_flex().h(rems(TREE)).child(empty(text, None, cx)).into_any_element()
+                }
+                false => div().h(rems(TREE)).text_sm().child(list).into_any_element(),
             })
             .child(tools)
     }

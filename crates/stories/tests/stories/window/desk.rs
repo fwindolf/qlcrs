@@ -1,11 +1,15 @@
 //! Simple Desk, with its cue stacks.
 
-use qlcrs_core::{CuePlayback, CueStack, CueStackId, DmxChannel, Speed};
+use qlcrs_core::{
+    ButtonAction, CuePlayback, CueStack, CueStackId, DmxChannel, SliderDrives, Speed, Values,
+    Widget, WidgetId, WidgetKind,
+};
 
 use super::console::editing::fill;
 use super::console::editing::properties::choose;
-use super::console::{center, down, up};
+use super::console::{button, center, down, place, slider, toggle, up, widget};
 use super::*;
+use crate::editors::pick;
 
 pub fn tests() -> Vec<Test> {
     tests![
@@ -23,6 +27,10 @@ pub fn tests() -> Vec<Test> {
         stack_playback_fader,
         stack_flash,
         stack_clone,
+        dump_to_new_scene,
+        dump_to_existing_scene,
+        dump_some_channels,
+        dump_to_widget,
     ]
 }
 
@@ -337,5 +345,181 @@ fn stack_clone() {
         screen.wait(cx, |session| {
             cues_of(session, 2).cues.len() == 2 && cues_of(session, 2) == cues_of(session, 0)
         });
+    });
+}
+
+/// Plays a scene that sets two of the first three dimmers, and opens the window for it.
+fn on_lit_stage(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    in_window(name, |screen, cx| {
+        let values = Values::from([(DIMMERS, [(0, 200), (1, 0), (2, 50)].into())]);
+        let scene = screen.session.read_with(cx, |session, _| {
+            let kind = FunctionKind::Scene(Scene { values, ..Scene::default() });
+            let palettes = &session.now().show.functions[&PALETTES];
+            Function { name: "Lit".into(), kind, ..palettes.clone() }
+        });
+        apply(screen, vec![Command::PutFunction(BLANK, scene)], cx);
+        watch(screen, cx);
+        act(screen, LiveAction::Start(BLANK), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(200));
+        story(screen, cx);
+    });
+}
+
+fn open_dump(screen: &Screen, cx: &mut TestAppContext) {
+    screen.press(&["main-d"], cx);
+    until_there(screen, "dump-name", cx);
+}
+
+/// The dimmers in the scene with this name.
+fn kept(session: &Session, name: &str) -> Option<BTreeMap<u16, u8>> {
+    let mut all = session.now().show.functions.values();
+    let scene = all.find(|function| function.name == name)?.scene()?;
+    Some(scene.values.get(&DIMMERS).cloned().unwrap_or_default())
+}
+
+fn dump_to_new_scene() {
+    on_lit_stage("story-dump-new", |screen, cx| {
+        // In a show, too.
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        act(screen, LiveAction::Start(BLANK), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(200));
+        open_dump(screen, cx);
+        screen.write("Kept", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| kept(session, "Kept").is_some());
+        screen.session.read_with(cx, |session, _| {
+            let dimmers = kept(session, "Kept").unwrap();
+            assert_eq!([0, 1, 2, 3].map(|at| dimmers.get(&at).copied()), [200, 0, 50, 0].map(Some));
+            let show = &session.now().show;
+            let scene = show.functions.values().find(|it| it.name == "Kept").unwrap();
+            let fixtures: Vec<_> = scene.scene().unwrap().values.keys().collect();
+            assert_eq!(fixtures, show.fixtures.keys().collect::<Vec<_>>());
+        });
+        screen.click("undo", cx);
+        screen.wait(cx, |session| kept(session, "Kept").is_none());
+    });
+}
+
+fn dump_to_existing_scene() {
+    on_lit_stage("story-dump-over", |screen, cx| {
+        let old = Values::from([(DIMMERS, [(0, 1), (2, 1)].into())]);
+        let scene = screen.session.read_with(cx, |session, _| {
+            let kind = FunctionKind::Scene(Scene { values: old, ..Scene::default() });
+            Function { name: "Older".into(), kind, ..session.now().show.functions[&BLANK].clone() }
+        });
+        let older = FunctionId(61);
+        apply(screen, vec![Command::PutFunction(older, scene)], cx);
+        screen.wait(cx, |session| kept(session, "Older").is_some());
+        open_dump(screen, cx);
+        screen.click("dump-over", cx);
+        pick(screen, "Older", cx);
+        // Its channels are ticked.
+        screen.click("take", cx);
+        let wanted = BTreeMap::from([(0, 200), (2, 50)]);
+        screen.wait(cx, |session| kept(session, "Older").as_ref() == Some(&wanted));
+        // Or a new one after all.
+        act(screen, LiveAction::Stop(BLANK), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(0));
+        // The dialogs fade out.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        open_dump(screen, cx);
+        screen.click("dump-over", cx);
+        pick(screen, "Older", cx);
+        screen.click("dump-new", cx);
+        let count = screen.session.read_with(cx, |session, _| session.now().show.functions.len());
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.functions.len() == count + 1);
+        screen.session.read_with(cx, |session, _| assert_eq!(kept(session, "Older"), Some(wanted)));
+    });
+}
+
+fn dump_some_channels() {
+    on_lit_stage("story-dump-some", |screen, cx| {
+        open_dump(screen, cx);
+        screen.write("Chosen", cx);
+        screen.click("dump-some", cx);
+        // Nothing is ticked yet.
+        screen.press(&["enter"], cx);
+        assert!(is_there(screen, "dump-name", cx));
+        screen.click(SharedString::from(format!("tick {}", DIMMERS.0)), cx);
+        screen.click("take", cx);
+        let all = BTreeMap::from([(0, 200), (1, 0), (2, 50), (3, 0)]);
+        screen.wait(cx, |session| kept(session, "Chosen").as_ref() == Some(&all));
+        // The choice stays for the next time.
+        open_dump(screen, cx);
+        screen.write("Lit only", cx);
+        screen.click("only-lit", cx);
+        screen.click("take", cx);
+        let lit = BTreeMap::from([(0, 200), (2, 50)]);
+        screen.wait(cx, |session| kept(session, "Lit only").as_ref() == Some(&lit));
+    });
+}
+
+fn dump_to_widget() {
+    const BUTTON: WidgetId = WidgetId(102);
+    const SLIDER: WidgetId = WidgetId(103);
+    const DARK: WidgetId = WidgetId(104);
+    on_lit_stage("story-dump-to", |screen, cx| {
+        let drives = SliderDrives::Function { function: None, flash: None };
+        let fader = widget(place(200, 50, 60, 200), WidgetKind::Slider(slider(drives)));
+        let widgets = [
+            (BUTTON, toggle(10, LOOP)),
+            (SLIDER, fader),
+            (DARK, button(80, ButtonAction::Blackout)),
+        ];
+        let widgets = widgets.map(|(id, it)| Command::PutWidget(id, Widget { parent: None, ..it }));
+        apply(screen, widgets.to_vec(), cx);
+        screen.wait(cx, |session| session.now().show.console.contains_key(&DARK));
+        let started = |session: &Session, id| {
+            let show = &session.now().show;
+            let widget = &show.console[&id];
+            let function = widget.function().and_then(|id| show.functions.get(&id));
+            function.map(|function| (function.name.clone(), widget.caption.clone()))
+        };
+        for (kind, name, id) in
+            [("add-to-button", "To button", BUTTON), ("add-to-slider", "To slider", SLIDER)]
+        {
+            open_dump(screen, cx);
+            screen.write(name, cx);
+            // What was ticked in another list is forgotten.
+            let (other, hidden) = match id == BUTTON {
+                true => ("add-to-slider", SLIDER),
+                false => ("add-to-button", BUTTON),
+            };
+            screen.click(other, cx);
+            screen.click(("dump-target", hidden.0 as usize), cx);
+            let before = screen.session.read_with(cx, |session, _| started(session, hidden));
+            screen.click(kind, cx);
+            // It starts no function.
+            assert!(!is_there(screen, ("dump-target", DARK.0 as usize), cx));
+            screen.click(("dump-target", id.0 as usize), cx);
+            screen.click("take", cx);
+            let wanted = Some((name.to_owned(), name.to_owned()));
+            screen.wait(cx, |session| started(session, id) == wanted);
+            let after = screen.session.read_with(cx, |session, _| started(session, hidden));
+            assert_eq!(after, before);
+        }
+        open_dump(screen, cx);
+        screen.write("To chaser", cx);
+        screen.click("add-to-chaser", cx);
+        screen.click(("dump-target", LOOP.0 as usize), cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let show = &session.now().show;
+            let last = show.functions[&LOOP].children().last().map(|id| &show.functions[id]);
+            last.is_some_and(|scene| scene.name == "To chaser")
+        });
+        // The chaser stays ticked for the next time, but not in another project.
+        open_dump(screen, cx);
+        assert!(is_there(screen, "dump-ticked", cx));
+        screen.press(&["escape"], cx);
+        let copy = std::env::temp_dir().join(format!("qlcrs-dump-{}.qxw", std::process::id()));
+        std::fs::copy(project(), &copy).unwrap();
+        screen.session.update(cx, |session, cx| session.open(copy.clone(), cx));
+        screen.wait(cx, |session| session.now().project.as_ref() == Some(&copy));
+        open_dump(screen, cx);
+        assert!(!is_there(screen, "dump-ticked", cx));
+        std::fs::remove_file(copy).unwrap();
     });
 }

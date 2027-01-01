@@ -374,7 +374,7 @@ impl Render for WidgetChoice {
 }
 
 /// The frame around a widget and its page there, to tell widgets with the same name apart.
-fn place_of(show: &Show, widget: &Widget) -> String {
+pub fn place_of(show: &Show, widget: &Widget) -> String {
     let frame = widget.parent.and_then(|id| Some((id, show.console.get(&id)?)));
     let Some((id, frame)) = frame.filter(|(_, frame)| !frame.is_page()) else {
         return String::new();
@@ -398,8 +398,8 @@ fn pick_widget(
     };
     let widgets = all.console.iter().filter(|(_, widget)| fits(&widget.kind));
     let widgets = widgets.map(|(&id, widget)| {
-        let place = place_of(all, widget);
-        let title = format!("{} ({}{place})", names(all, &[id]), kind_name(&widget.kind));
+        let title =
+            format!("{} ({}{})", names(all, &[id]), kind_name(&widget.kind), place_of(all, widget));
         Choice { value: id, title: title.into() }
     });
     let mut widgets: Vec<_> = widgets.collect();

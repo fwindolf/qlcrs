@@ -62,11 +62,11 @@ const INNER: WidgetId = WidgetId(101);
 const A: WidgetId = WidgetId(102);
 const B: WidgetId = WidgetId(103);
 
-fn place(x: i32, y: i32, width: u32, height: u32) -> Area {
+pub fn place(x: i32, y: i32, width: u32, height: u32) -> Area {
     Area { x, y, width, height }
 }
 
-fn widget(area: Area, kind: WidgetKind) -> Widget {
+pub fn widget(area: Area, kind: WidgetKind) -> Widget {
     Widget {
         parent: Some(FRAME),
         page: 0,
@@ -82,16 +82,16 @@ fn plain() -> Frame {
     Frame::default()
 }
 
-fn button(x: i32, action: ButtonAction) -> Widget {
+pub fn button(x: i32, action: ButtonAction) -> Widget {
     let trigger = Trigger { key: Some("Ctrl+J".into()), control: None };
     widget(place(x, 50, 50, 50), WidgetKind::Button(Button { action, trigger, icon: None }))
 }
 
-fn toggle(x: i32, function: FunctionId) -> Widget {
+pub fn toggle(x: i32, function: FunctionId) -> Widget {
     button(x, ButtonAction::Toggle { function: Some(function), level: None })
 }
 
-fn slider(drives: SliderDrives) -> Slider {
+pub fn slider(drives: SliderDrives) -> Slider {
     Slider {
         drives,
         trigger: Trigger::default(),

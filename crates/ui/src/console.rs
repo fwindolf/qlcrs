@@ -2,7 +2,6 @@
 //! What a widget does is decided by the engine. In design mode, the same view builds it.
 
 mod button;
-mod channel_ticks;
 mod clock;
 mod clock_form;
 mod cue;
@@ -629,4 +628,10 @@ impl Render for Console {
                 ),
             )
     }
+}
+
+/// The name of a widget and where it is, to tell those with the same name apart.
+pub fn widget_title(show: &Show, id: WidgetId) -> String {
+    let place = show.console.get(&id).map(|widget| triggers_form::place_of(show, widget));
+    format!("{}{}", editing::names(show, &[id]), place.unwrap_or_default())
 }

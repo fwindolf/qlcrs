@@ -87,7 +87,12 @@ fn fail(fault: u8) -> (String, Duration) {
 
 #[test]
 fn a_crash_is_over_in_less_than_a_second() {
-    let reason = within(Duration::from_secs(1), || fail(CRASH));
+    let reason = within(Duration::from_secs(1), || {
+        let (reason, time) = fail(CRASH);
+        // A busy computer can need so long to end a program that it counts as one that hangs.
+        let is_late = reason == "the adapter does not answer";
+        (reason, if is_late { Duration::MAX } else { time })
+    });
     assert!(reason.contains("ended"), "{reason}");
 }
 

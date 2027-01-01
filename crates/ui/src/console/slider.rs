@@ -16,9 +16,9 @@ use qlcrs_core::{
 
 use super::Console;
 use super::button::{PROPERTIES, function_line, name_line, tab_page};
-use super::channel_ticks::{ChannelTicks, RangeChosen};
 use super::editing::names;
 use crate::session::Session;
+use crate::shared::channel_ticks::{ChannelTicks, RangeChosen};
 use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group, number};

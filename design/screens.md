@@ -13,7 +13,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
-| [Main window](#main-window) | 10 | 2 | 3 | 5 | 9 |
+| [Main window](#main-window) | 10 | 2 | 3 | 5 | 10 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 10 | 8 | 1 | 18 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 7 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 57 | 37 | 31 | 114 |
+| **All** | 125 | 57 | 37 | 31 | 115 |
 
 ## Main window
 
@@ -34,7 +34,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | yes |
 | Errors after opening | window | app | `open-reports-problems` | no | yes |
 | Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | Functions, in the editor itself | yes |
-| Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | no |
+| Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | yes |
 | Address tool (DIP switches) | dialog | addresstool | `dip-switches` | no | yes |
 | About | dialog | aboutbox | `about` | no | yes |
 | Debug log | window | debugbox | `write-log` | no | partly |

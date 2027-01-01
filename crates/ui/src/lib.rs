@@ -5,6 +5,7 @@ pub mod arguments;
 mod console;
 mod desk;
 mod devices;
+mod dump;
 mod fixtures;
 mod functions;
 mod icons;
