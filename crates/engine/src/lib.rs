@@ -52,6 +52,18 @@ pub use server::{Clients, Server, serve};
 use settings::Settings;
 use sounds::Sounds;
 
+/// Why a project that was read late is not opened.
+const OTHER_OPENED: &str =
+    "The project was not opened, because another one was opened in the meantime.";
+
+/// The show that somebody wants to replace, as they know it.
+pub(crate) struct Replaced {
+    opened: u64,
+    number: u64,
+    is_operated: bool,
+    is_running: bool,
+}
+
 pub struct Engine {
     history: History,
     playback: Playback,
@@ -273,6 +285,30 @@ impl Engine {
         }
         self.open(None, Show::default(), Original::default(), unsaved);
         self.is_in_use = false;
+    }
+
+    /// For [`Self::check_replacing`], when somebody decides to open another project.
+    pub(crate) fn replaced(&self) -> Replaced {
+        let live = self.playback.state();
+        let (is_operated, is_running) = (live.operating, !live.active.is_empty());
+        Replaced { opened: self.opened, number: self.number, is_operated, is_running }
+    }
+
+    /// Refuses to replace a show that is another one by now than the one that was to go.
+    pub(crate) fn check_replacing(&self, before: Replaced) -> Result<(), String> {
+        let now = self.replaced();
+        if now.opened != before.opened {
+            return Err(OTHER_OPENED.into());
+        }
+        if now.number != before.number && self.number != self.saved {
+            return Err(
+                "The project was not opened, because the show was changed in the meantime.".into(),
+            );
+        }
+        if now.is_operated && !before.is_operated || now.is_running && !before.is_running {
+            return Err("The project was not opened, because the show is running now.".into());
+        }
+        Ok(())
     }
 
     /// Whether somebody opened, edited, saved or played a show.

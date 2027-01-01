@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{Listener, ListenerOptions, Stream};
 use qlcrs_api::{
-    Answer, ClientInfo, ENDED, Event, FromEngine, LibraryItem, Request, Right, Rights, ToEngine,
-    VERSION, read_message, socket_name,
+    Answer, ClientInfo, Connection, ENDED, Event, FromEngine, LibraryItem, Request, Right, Rights,
+    ToEngine, VERSION, read_message, socket_name,
 };
-use qlcrs_core::{FixtureDef, MOST_BANDS, Show};
+use qlcrs_core::{FixtureDef, MOST_BANDS, RdmQuestion, Show};
 use qlcrs_online::Repository;
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
@@ -22,11 +22,17 @@ use crate::library::{self, Shelf};
 use crate::online::Online;
 use crate::project::{open_definition, open_fixture_list, open_project};
 use crate::save::write_definition;
-use crate::{Engine, Saved, Unsaved, rights};
+use crate::{Engine, OTHER_OPENED, Replaced, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
 const LONGEST_QUEUE: usize = 10_000;
+/// How many requests of a client can be without an answer, and how many bytes they can have together.
+/// The engine reads the next one when there is room again.
+const MOST_ASKED: usize = 1000;
+const MOST_ASKED_BYTES: usize = 1 << 26;
+/// How much of the slow work of a client is done at once. The rest waits.
+const MOST_WORKERS: usize = 4;
 
 /// How many questions to fixtures a client can have open.
 const MOST_QUESTIONS: usize = 8;
@@ -48,32 +54,124 @@ enum Incoming {
     },
     Left(ClientId),
     Ask {
-        client: ClientId,
-        id: u64,
+        asked: Asked,
         request: Request,
     },
-    /// A project was read, on the thread of the client so that the show goes on meanwhile.
+    /// A project was read.
     Loaded {
-        client: ClientId,
-        id: u64,
-        path: PathBuf,
-        /// See [`Request::OpenAgain`].
-        is_again: bool,
-        import: Box<Import>,
-        unsaved: Box<Unsaved>,
+        asked: Asked,
+        load: Load,
+        result: Result<Project, String>,
     },
-    /// The answer to a request that took a while, from a thread of its own.
+    /// The answer to a request that took a while.
     Done {
-        client: ClientId,
-        id: u64,
+        asked: Asked,
         result: Result<Answer, String>,
     },
-    /// The show was written, on a thread of its own.
+    /// The show was written.
     Saved {
-        client: ClientId,
-        id: u64,
+        asked: Asked,
         result: Result<Saved, String>,
     },
+}
+
+/// A request that has no answer yet.
+struct Asked {
+    client: ClientId,
+    id: u64,
+    bytes: usize,
+    outbox: Arc<Outbox>,
+}
+
+impl Asked {
+    fn answer(self, result: Result<Answer, String>) {
+        self.outbox.push(FromEngine::Answer { id: self.id, result });
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let mut state = self.outbox.lock();
+        state.asked -= 1;
+        state.asked_bytes -= self.bytes;
+        self.outbox.has_room.notify_all();
+    }
+}
+
+struct Load {
+    path: PathBuf,
+    /// See [`Request::OpenAgain`].
+    is_again: bool,
+    /// What the client saw when it asked.
+    replaces: Replaced,
+}
+
+struct Project {
+    import: Box<Import>,
+    unsaved: Box<Unsaved>,
+}
+
+type Work<T> = Box<dyn FnOnce() -> Result<T, String> + Send>;
+/// It is told whether it can run.
+type Job = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+/// Does slow work on a few threads, so that the show goes on meanwhile.
+#[derive(Clone, Default)]
+struct Workers(Arc<Mutex<WorkersState>>);
+
+#[derive(Default)]
+struct WorkersState {
+    waiting: VecDeque<Job>,
+    running: usize,
+}
+
+impl Workers {
+    fn lock(&self) -> MutexGuard<'_, WorkersState> {
+        self.0.lock().expect("no thread panics while it holds the lock")
+    }
+
+    /// Never waits. The engine always gets what came out.
+    fn start<T: 'static>(
+        &self,
+        sender: &Sender<Incoming>,
+        work: Work<T>,
+        done: impl FnOnce(Result<T, String>) -> Incoming + Send + 'static,
+    ) {
+        let sender = sender.clone();
+        let job: Job = Box::new(move |may_run| {
+            // Fails when the engine has ended, and then nobody waits for it.
+            let _ = sender.send(done(may_run.and_then(|()| attempt(work))));
+        });
+        let mut state = self.lock();
+        state.waiting.push_back(job);
+        if state.running == MOST_WORKERS {
+            return;
+        }
+        state.running += 1;
+        let own = self.clone();
+        let started = thread::Builder::new().spawn(move || {
+            while let Some(job) = own.next() {
+                job(Ok(()));
+            }
+        });
+        if started.is_err() {
+            state.running -= 1;
+            if state.running == 0 {
+                let reason = "This computer is too busy for that. Try it again in a moment.";
+                state.waiting.drain(..).for_each(|job| job(Err(reason.into())));
+            }
+        }
+    }
+
+    /// The thread has to end when there is none.
+    fn next(&self) -> Option<Job> {
+        let mut state = self.lock();
+        let job = state.waiting.pop_front();
+        if job.is_none() {
+            state.running -= 1;
+        }
+        job
+    }
 }
 
 /// Accepts clients.
@@ -83,6 +181,9 @@ pub struct Server {
     sender: Sender<Incoming>,
     library: Arc<Shelf>,
     online: Arc<Online>,
+    state: Option<PathBuf>,
+    /// Apart from all other work, so that nothing holds up saving.
+    saving: Workers,
 }
 
 impl Server {
@@ -114,8 +215,9 @@ impl Server {
         let (sender, incoming) = mpsc::channel();
         let library = Arc::new(Shelf::new(library));
         let (clients, definitions) = (sender.clone(), library.clone());
-        thread::spawn(move || accept(&listener, &clients, &definitions, state.as_deref()));
-        Ok(Self { incoming, sender, library, online: Arc::default() })
+        thread::spawn(move || accept(&listener, &clients, &definitions));
+        let (online, saving) = Default::default();
+        Ok(Self { incoming, sender, library, online, state, saving })
     }
 
     /// Ends the engine from inside its program, as [`Request::Shutdown`] does for a client.
@@ -125,39 +227,31 @@ impl Server {
         move || _ = sender.send(Incoming::End)
     }
 
-    /// Does work on a thread of its own, so that the show goes on meanwhile. The engine always gets
-    /// what came out.
-    fn start<T: 'static>(
-        &self,
-        work: impl FnOnce() -> Result<T, String> + Send + 'static,
-        done: impl FnOnce(Result<T, String>) -> Incoming + Send + 'static,
-    ) {
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            // Fails when the engine has ended, and then nobody waits for it.
-            let _ = sender.send(done(attempt(work)));
-        });
+    fn read_project(&self, path: PathBuf) -> Work<Project> {
+        let (library, state) = (self.library.clone(), self.state.clone());
+        Box::new(move || {
+            let import = Box::new(open_project(&path, &library.library())?);
+            let unsaved = state.map(|state| Unsaved::read(&state, Some(&path)));
+            Ok(Project { import, unsaved: Box::new(unsaved.unwrap_or_default()) })
+        })
     }
 }
 
-fn accept(
-    listener: &Listener,
-    sender: &Sender<Incoming>,
-    library: &Arc<Shelf>,
-    state: Option<&Path>,
-) {
+fn accept(listener: &Listener, sender: &Sender<Incoming>, library: &Arc<Shelf>) {
     for (client, stream) in (0..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
                 let (sender, library) = (sender.clone(), library.clone());
-                let state = state.map(Path::to_path_buf);
-                thread::spawn(move || {
+                let started = thread::Builder::new().spawn(move || {
                     // An error or a panic ends the connection, just like a client that leaves.
                     let _ = catch_unwind(AssertUnwindSafe(|| {
-                        listen_to(client, &Arc::new(stream), &sender, &library, state.as_deref())
+                        listen_to(client, &Arc::new(stream), &sender, &library)
                     }));
                     let _ = sender.send(Incoming::Left(client));
                 });
+                if let Err(error) = started {
+                    eprintln!("a client could not connect: {error}");
+                }
             }
             Err(error) => eprintln!("a client could not connect: {error}"),
         }
@@ -186,7 +280,6 @@ fn listen_to(
     stream: &Arc<Stream>,
     sender: &Sender<Incoming>,
     library: &Shelf,
-    state: Option<&Path>,
 ) -> io::Result<()> {
     let mut input = BufReader::new(&**stream);
     let Some(first) = read_message(&mut input)? else { return Ok(()) };
@@ -204,40 +297,15 @@ fn listen_to(
 
     let outbox = Arc::<Outbox>::default();
     let (sending, output) = (outbox.clone(), stream.clone());
-    thread::spawn(move || {
+    thread::Builder::new().spawn(move || {
         let _ = send_all(&sending, BufWriter::new(&*output));
         sending.close();
-    });
+    })?;
     let send = |message| sender.send(message).map_err(|_| io::ErrorKind::BrokenPipe);
-    outbox.lock().may_open = info.rights.contains(&Right::Administer);
     send(Incoming::Joined { client, info, outbox: outbox.clone() })?;
-    // The show goes on while the files are read.
-    let read = |path: &Path| {
-        // The engine must not wait for this lock while a file is read.
-        let may_open = outbox.lock().may_open;
-        if !may_open {
-            rights::allow(&Rights::new(), Right::Administer)?;
-        }
-        open_project(path, &library.library())
-    };
-    let open = |id, path: PathBuf, is_again| match attempt(|| read(&path)) {
-        Ok(import) => {
-            let unsaved = state.map(|state| Unsaved::read(state, Some(&path))).unwrap_or_default();
-            let (import, unsaved) = (Box::new(import), Box::new(unsaved));
-            send(Incoming::Loaded { client, id, path, is_again, import, unsaved })
-        }
-        Err(error) => {
-            outbox.push(FromEngine::Answer { id, result: Err(error) });
-            Ok(())
-        }
-    };
 
-    while !outbox.lock().closed
-        && let Some(message) = read_message(&mut input)?
-    {
+    while let Some(message) = read_message(&mut input)? {
         match serde_json::from_str(&message) {
-            Ok(ToEngine::Ask { id, request: Request::Open(path) }) => open(id, path, false)?,
-            Ok(ToEngine::Ask { id, request: Request::OpenAgain(path) }) => open(id, path, true)?,
             // Neither of them concerns the show, so they do not take any of its time.
             Ok(ToEngine::Ask { id, request: Request::Library }) => {
                 outbox.push(FromEngine::Answer { id, result: Ok(Answer::Library(library.list())) });
@@ -247,7 +315,10 @@ fn listen_to(
                 let result = result.map(Answer::LibraryItem);
                 outbox.push(FromEngine::Answer { id, result });
             }
-            Ok(ToEngine::Ask { id, request }) => send(Incoming::Ask { client, id, request })?,
+            Ok(ToEngine::Ask { id, request }) => {
+                let Some(asked) = outbox.wait_for_room(client, id, message.len()) else { break };
+                send(Incoming::Ask { asked, request })?;
+            }
             Ok(ToEngine::Hello { .. }) => {}
             Ok(ToEngine::Bye) => break,
             Err(error) => {
@@ -264,6 +335,8 @@ fn listen_to(
 struct Outbox {
     state: Mutex<OutboxState>,
     changed: Condvar,
+    /// For the next request.
+    has_room: Condvar,
 }
 
 #[derive(Default)]
@@ -274,8 +347,9 @@ struct OutboxState {
     /// The latest ones that were waiting. The same again would only make the client draw again.
     latest_frames: Option<Vec<Vec<u8>>>,
     closed: bool,
-    /// Projects are read before the engine sees the request.
-    may_open: bool,
+    /// How many requests have no answer yet.
+    asked: usize,
+    asked_bytes: usize,
 }
 
 impl Outbox {
@@ -300,8 +374,28 @@ impl Outbox {
                 "The program was too slow to follow the show.".into(),
             ));
             state.closed = true;
+            self.has_room.notify_all();
         }
         self.changed.notify_all();
+    }
+
+    /// Waits until the engine can take another request of the client. Returns `None` if it gave up
+    /// on the client.
+    fn wait_for_room(self: &Arc<Self>, client: ClientId, id: u64, bytes: usize) -> Option<Asked> {
+        let is_full = |state: &mut OutboxState| {
+            let has_room =
+                state.asked < MOST_ASKED && state.asked_bytes + bytes <= MOST_ASKED_BYTES;
+            !state.closed && state.asked > 0 && !has_room
+        };
+        let state = self.has_room.wait_while(self.lock(), is_full);
+        let mut state = state.expect("no thread panics while it holds the lock");
+        if state.closed {
+            return None;
+        }
+        state.asked += 1;
+        state.asked_bytes += bytes;
+        drop(state);
+        Some(Asked { client, id, bytes, outbox: self.clone() })
     }
 
     fn set_frames(&self, frames: Vec<Vec<u8>>) {
@@ -321,6 +415,7 @@ impl Outbox {
     fn close(&self) {
         self.lock().closed = true;
         self.changed.notify_all();
+        self.has_room.notify_all();
     }
 
     /// Waits for the next message. Returns `None` at the end.
@@ -364,13 +459,20 @@ struct Client {
     bands: u8,
     /// Each of its open questions to fixtures looks at this, and ends when it is gone.
     asker: Arc<()>,
+    workers: Workers,
+    /// For projects, so that they do not wait for everything else.
+    loaders: Workers,
+    /// The project that it chose last, until it is there.
+    loading: Option<u64>,
 }
 
 /// What a request leads to, if it does not fail at once.
 enum Reply {
     Now(Answer),
-    /// It comes as [`Incoming::Done`] or [`Incoming::Saved`].
-    Later,
+    Later(Work<Answer>),
+    Save(Work<Saved>),
+    Load(Load),
+    Rdm(Connection, RdmQuestion),
     /// The engine ends after the answer.
     End,
 }
@@ -397,50 +499,94 @@ impl Clients {
                         watches_sound: false,
                         bands: 0,
                         asker: Arc::default(),
+                        workers: Workers::default(),
+                        loaders: Workers::default(),
+                        loading: None,
                     },
                 );
                 self.tell_clients();
             }
             Incoming::Left(client) => self.leave(engine, client),
-            Incoming::Loaded { client, id, is_again: true, .. } if engine.is_in_use() => {
-                self.answer(client, id, Ok(Answer::Done));
-            }
-            Incoming::Loaded { client, id, path, import, unsaved, .. } => {
-                // Whoever may not start programs could do it with the scripts of an own project.
-                let Some(opening) = self.0.get(&client) else { return true };
-                if let Err(error) = rights::check_opening(&opening.info.rights, &import.show) {
-                    self.answer(client, id, Err(error));
-                    return true;
-                }
-                let skipped = import.skipped.iter().map(ToString::to_string).collect();
-                engine.open(Some(path), import.show, import.original, *unsaved);
+            Incoming::Loaded { asked, load, result } => {
+                let result = self.open(engine, &asked, load, result);
                 self.tell(engine);
-                self.answer(client, id, Ok(Answer::Opened { skipped }));
+                asked.answer(result);
             }
-            Incoming::Done { client, id, result } => self.answer(client, id, result),
-            Incoming::Saved { client, id, result } => {
+            Incoming::Done { asked, result } => asked.answer(result),
+            Incoming::Saved { asked, result } => {
                 engine.end_saving(result.as_ref().ok());
                 self.tell(engine);
-                let answer = result.map(|saved| Answer::Saved { changed: saved.changed });
-                self.answer(client, id, answer);
+                asked.answer(result.map(|saved| Answer::Saved { changed: saved.changed }));
             }
             Incoming::End => return false,
-            Incoming::Ask { client, .. } if self.is_cut_off(client) => self.leave(engine, client),
-            Incoming::Ask { client, id, request } => {
-                let result = self.handle(engine, server, (client, id), request);
-                let ends = matches!(result, Ok(Reply::End));
+            Incoming::Ask { asked, .. } if self.is_cut_off(asked.client) => {
+                self.leave(engine, asked.client);
+            }
+            Incoming::Ask { asked, request } => {
+                let result = self.handle(engine, server, &asked, request);
                 // Whoever gets the answer knows the result already.
                 self.tell(engine);
+                let Some(client) = self.0.get(&asked.client) else { return true };
                 match result {
-                    Ok(Reply::Now(answer)) => self.answer(client, id, Ok(answer)),
-                    Ok(Reply::End) => self.answer(client, id, Ok(Answer::Done)),
-                    Ok(Reply::Later) => {}
-                    Err(error) => self.answer(client, id, Err(error)),
+                    Ok(Reply::Now(answer)) => asked.answer(Ok(answer)),
+                    Ok(Reply::Later(work)) => {
+                        let done = |result| Incoming::Done { asked, result };
+                        client.workers.start(&server.sender, work, done);
+                    }
+                    Ok(Reply::Save(write)) => {
+                        let saved = |result| Incoming::Saved { asked, result };
+                        server.saving.start(&server.sender, write, saved);
+                    }
+                    Ok(Reply::Load(load)) => {
+                        let read = server.read_project(load.path.clone());
+                        let loaded = |result| Incoming::Loaded { asked, load, result };
+                        client.loaders.start(&server.sender, read, loaded);
+                    }
+                    Ok(Reply::Rdm(connection, question)) => {
+                        let sender = server.sender.clone();
+                        engine.ask_devices(connection, question, &client.asker, move |result| {
+                            let result = result.map(Answer::Rdm);
+                            // Fails when the engine has ended, and then nobody waits for it.
+                            let _ = sender.send(Incoming::Done { asked, result });
+                        });
+                    }
+                    Ok(Reply::End) => {
+                        asked.answer(Ok(Answer::Done));
+                        return false;
+                    }
+                    Err(error) => asked.answer(Err(error)),
                 }
-                return !ends;
             }
         }
         true
+    }
+
+    /// Opens a project that was read for a client.
+    fn open(
+        &mut self,
+        engine: &mut Engine,
+        asked: &Asked,
+        load: Load,
+        result: Result<Project, String>,
+    ) -> Result<Answer, String> {
+        let client = self.0.get_mut(&asked.client).ok_or("the client is gone")?;
+        let is_latest = client.loading == Some(asked.id);
+        if is_latest {
+            client.loading = None;
+        }
+        let Project { import, unsaved } = result?;
+        if load.is_again && engine.is_in_use() {
+            return Ok(Answer::Done);
+        }
+        // Whoever may not start programs could do it with the scripts of an own project.
+        rights::check_opening(&client.info.rights, &import.show)?;
+        if !is_latest {
+            return Err(OTHER_OPENED.into());
+        }
+        engine.check_replacing(load.replaces)?;
+        let skipped = import.skipped.iter().map(ToString::to_string).collect();
+        engine.open(Some(load.path), import.show, import.original, *unsaved);
+        Ok(Answer::Opened { skipped })
     }
 
     /// Nobody else would end what it holds.
@@ -485,12 +631,12 @@ impl Clients {
         &mut self,
         engine: &mut Engine,
         server: &Server,
-        (id, question): (ClientId, u64),
+        asked: &Asked,
         request: Request,
     ) -> Result<Reply, String> {
+        let id = asked.client;
         let client = self.0.get_mut(&id).ok_or("the client is gone")?;
         rights::check(engine, &client.info.rights, &request)?;
-        let done = move |result| Incoming::Done { client: id, id: question, result };
         let (library, online) = (server.library.clone(), server.online.clone());
         match request {
             Request::Apply(edit) => engine.propose(id, &client.info.name, edit)?,
@@ -545,75 +691,65 @@ impl Clients {
             Request::Shutdown => return Ok(Reply::End),
             Request::SoundInfo(file) => {
                 let look = engine.sound_info(file);
-                server.start(|| look().map(Answer::SoundInfo), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(|| look().map(Answer::SoundInfo))));
             }
             Request::Waveform(file) => {
                 let look = engine.waveform(file);
-                server.start(|| look().map(Answer::Waveform), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(|| look().map(Answer::Waveform))));
             }
             Request::VideoInfo(source) => {
                 let look = engine.video_info(source);
-                server.start(|| look().map(Answer::VideoInfo), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(|| look().map(Answer::VideoInfo))));
             }
             Request::Rdm { connection, question } => {
                 if Arc::weak_count(&client.asker) >= MOST_QUESTIONS {
                     return Err("This client has too many open questions to fixtures.".into());
                 }
-                let sender = server.sender.clone();
-                engine.ask_devices(connection, question, &client.asker, move |result| {
-                    // Fails when the engine has ended, and then nobody waits for it.
-                    let _ = sender.send(done(result.map(Answer::Rdm)));
-                });
-                return Ok(Reply::Later);
+                return Ok(Reply::Rdm(connection, question));
             }
             Request::SaveModifier(modifier) => {
-                server.start(move || library.save_modifier(modifier).map(|()| Answer::Done), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || {
+                    library.save_modifier(modifier).map(|()| Answer::Done)
+                })));
             }
             Request::SaveProfile(profile) => {
-                server.start(move || library.save_profile(profile).map(|()| Answer::Done), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || {
+                    library.save_profile(profile).map(|()| Answer::Done)
+                })));
             }
             Request::DeleteProfile(name) => {
-                server.start(move || library.delete_profile(&name).map(|()| Answer::Done), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || {
+                    library.delete_profile(&name).map(|()| Answer::Done)
+                })));
             }
             Request::SaveDefinition { definition, replaces } => {
                 let save = move || library.save_definition(definition, replaces.as_ref());
-                server.start(|| save().map(|()| Answer::Done), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(|| save().map(|()| Answer::Done))));
             }
             Request::OfferType(definition) => {
-                server.start(move || online.offer(&definition), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || online.offer(&definition))));
             }
             Request::OnlineTypes => {
                 let types = move || online.types(&library.library());
-                server.start(move || types().map(Answer::OnlineTypes), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || types().map(Answer::OnlineTypes))));
             }
             Request::ReadOnlineType(file) => {
                 let item = |def| Answer::LibraryItem(LibraryItem::Definition(def));
-                server.start(move || online.read(&file).map(item), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || online.read(&file).map(item))));
             }
             Request::LoadOnlineTypes(files) => {
-                server.start(move || online.load(&files, &library), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || online.load(&files, &library))));
             }
             Request::ReadDefinition(file) => {
                 let item = |def: FixtureDef| LibraryItem::Definition(def.into());
                 let read = move || open_definition(&file);
-                server.start(move || read().map(|def| Answer::LibraryItem(item(def))), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || {
+                    read().map(|def| Answer::LibraryItem(item(def)))
+                })));
             }
             Request::WriteDefinition { path, definition } => {
                 let write = move || write_definition(&path, &definition);
-                server.start(move || write().map(|()| Answer::Done), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(move || write().map(|()| Answer::Done))));
             }
             Request::ReadFixtureList(file) => {
                 let read = move || {
@@ -621,25 +757,30 @@ impl Clients {
                     let skipped = list.skipped.iter().map(ToString::to_string).collect();
                     Ok(Answer::FixtureList { rig: Box::new(list.show), skipped })
                 };
-                server.start(read, done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(read)));
             }
             Request::WriteFixtureList { path, replace } => {
                 let write = engine.write_fixture_list(path, replace);
                 let write = move || write(&library.library());
-                server.start(|| write().map(|changed| Answer::Saved { changed }), done);
-                return Ok(Reply::Later);
+                return Ok(Reply::Later(Box::new(|| {
+                    write().map(|changed| Answer::Saved { changed })
+                })));
             }
             Request::Save(path) => {
                 let saving = engine.start_saving(path)?;
-                let saved = move |result| Incoming::Saved { client: id, id: question, result };
-                server.start(move || saving.write(&library.library()), saved);
-                return Ok(Reply::Later);
+                return Ok(Reply::Save(Box::new(move || saving.write(&library.library()))));
             }
-            Request::Open(_)
-            | Request::OpenAgain(_)
-            | Request::Library
-            | Request::LibraryItem(_) => {
+            Request::Open(path) => {
+                client.loading = Some(asked.id);
+                let replaces = engine.replaced();
+                return Ok(Reply::Load(Load { path, is_again: false, replaces }));
+            }
+            Request::OpenAgain(path) => {
+                client.loading = Some(asked.id);
+                let replaces = engine.replaced();
+                return Ok(Reply::Load(Load { path, is_again: true, replaces }));
+            }
+            Request::Library | Request::LibraryItem(_) => {
                 unreachable!("the thread of the client answers these")
             }
         }
@@ -668,7 +809,6 @@ impl Clients {
         if !rights.contains(&Right::SetChannels) {
             engine.preview(of, None);
         }
-        client.outbox.lock().may_open = rights.contains(&Right::Administer);
         client.watches_devices &= rights.contains(&Right::EditDevices);
         client.watches_sound &= rights.contains(&Right::EditDevices);
         if !rights.contains(&Right::EditFunctions) {
@@ -685,12 +825,6 @@ impl Clients {
             self.0.iter().map(|(&id, client)| (id, client.info.clone())).collect();
         for client in self.0.values() {
             client.outbox.push(FromEngine::Event(Event::Clients(infos.clone())));
-        }
-    }
-
-    fn answer(&self, client: ClientId, id: u64, result: Result<Answer, String>) {
-        if let Some(client) = self.0.get(&client) {
-            client.outbox.push(FromEngine::Answer { id, result });
         }
     }
 
@@ -796,9 +930,64 @@ mod tests {
     fn work_that_panics_is_answered() {
         let socket = format!("qlcrs-panic-{}", std::process::id());
         let server = Server::listen(&socket, Library::default(), None).unwrap();
-        server.start(|| panic!("a mistake"), |result| Incoming::Done { client: 1, id: 2, result });
+        let asked = Arc::<Outbox>::default().wait_for_room(1, 2, 3).unwrap();
+        let done = |result| Incoming::Done { asked, result };
+        Workers::default().start(&server.sender, Box::new(|| panic!("a mistake")), done);
         let answer = server.incoming.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(matches!(answer, Incoming::Done { client: 1, id: 2, result: Err(_) }));
+        assert!(matches!(answer, Incoming::Done { result: Err(_), .. }));
+    }
+
+    #[test]
+    fn slow_work_waits_for_its_turn() {
+        let (outbox, workers) = (Arc::<Outbox>::default(), Workers::default());
+        let (sender, incoming) = mpsc::channel();
+        let (tell, started) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(()));
+        let closed = gate.lock().unwrap();
+        let count = 3 * MOST_WORKERS;
+        for id in 0..count as u64 {
+            let asked = outbox.wait_for_room(1, id, 0).unwrap();
+            let (tell, gate) = (tell.clone(), gate.clone());
+            let work = move || {
+                tell.send(()).unwrap();
+                drop(gate.lock().unwrap());
+                Ok(Answer::Done)
+            };
+            workers.start(&sender, Box::new(work), |result| Incoming::Done { asked, result });
+        }
+        for _ in 0..MOST_WORKERS {
+            started.recv_timeout(Duration::from_secs(30)).unwrap();
+        }
+        assert_eq!(workers.lock().waiting.len(), count - MOST_WORKERS);
+        drop(closed);
+        for _ in 0..count {
+            let done = incoming.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert!(matches!(done, Incoming::Done { result: Ok(Answer::Done), .. }));
+        }
+    }
+
+    #[test]
+    fn a_client_waits_when_too_many_of_its_requests_have_no_answer() {
+        for (most, bytes) in [(MOST_ASKED, 0), (4, MOST_ASKED_BYTES / 4)] {
+            let outbox = Arc::<Outbox>::default();
+            let mut open: Vec<_> =
+                (0..most as u64).map(|id| outbox.wait_for_room(1, id, bytes)).collect();
+            let (tell, told) = mpsc::channel();
+            let own = outbox.clone();
+            thread::spawn(move || {
+                while let Some(asked) = own.wait_for_room(1, 0, bytes.max(1)) {
+                    tell.send(asked).unwrap();
+                }
+            });
+            open.pop();
+            let asked = told.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert!(told.try_recv().is_err(), "{most} requests");
+            outbox.close();
+            // The thread ends, although nothing was answered.
+            let end = told.recv_timeout(Duration::from_secs(30)).err();
+            assert_eq!(end, Some(RecvTimeoutError::Disconnected));
+            drop((asked, open));
+        }
     }
 
     #[cfg(unix)]

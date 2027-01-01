@@ -1239,27 +1239,107 @@ fn a_flash_of_simple_desk_ends_with_its_client() {
     anna.wait(|_, mirror| mirror.now.simple_desk.playbacks.is_empty().then_some(()));
 }
 
+/// A project on a disk that answers late.
+#[cfg(unix)]
+struct SlowProject {
+    pipe: PathBuf,
+    writer: std::fs::File,
+    asked: u64,
+}
+
+#[cfg(unix)]
+impl SlowProject {
+    /// The peer asks for it, and the engine has begun to read it.
+    fn open(peer: &mut Peer) -> Self {
+        let pipe = std::env::temp_dir().join(format!("{}.qxw", socket("slow-project")));
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let asked = peer.client.ask(Request::Open(pipe.clone())).unwrap();
+        // It can only be opened for writing once somebody reads.
+        let writer = std::fs::File::options().write(true).open(&pipe).unwrap();
+        Self { pipe, writer, asked }
+    }
+
+    /// Returns what the peer that asked for it is told.
+    fn arrive(mut self, peer: &mut Peer) -> Result<Answer, String> {
+        std::io::copy(&mut std::fs::File::open(show_file()).unwrap(), &mut self.writer).unwrap();
+        drop(self.writer);
+        std::fs::remove_file(self.pipe).unwrap();
+        peer.wait(|message, _| match message {
+            FromEngine::Answer { id, result } if *id == self.asked => Some(result.clone()),
+            _ => None,
+        })
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_project_is_not_opened_after_the_right_was_taken() {
     let (socket, _) = start("late");
     let mut anna = Peer::join(&socket, "Anna");
     let mut guest = Peer::join(&socket, "Guest");
-    // Reading it waits until somebody writes.
-    let pipe = std::env::temp_dir().join(format!("{socket}.qxw"));
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let asked = guest.client.ask(Request::Open(pipe.clone())).unwrap();
-    // It can only be opened for writing once somebody reads.
-    let mut writer = std::fs::File::options().write(true).open(&pipe).unwrap();
+    let slow = SlowProject::open(&mut guest);
     anna.ask(Request::SetRights { client: guest.client.id(), rights: Rights::new() }).unwrap();
-    std::io::copy(&mut std::fs::File::open(show_file()).unwrap(), &mut writer).unwrap();
-    drop(writer);
-    let result = guest.wait(|message, _| match message {
-        FromEngine::Answer { id, result } if *id == asked => Some(result.clone()),
-        _ => None,
-    });
+    let result = slow.arrive(&mut guest);
     assert_eq!(result, Err("This client may not manage projects and the engine.".into()));
-    std::fs::remove_file(pipe).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_that_is_read_holds_up_nothing_else() {
+    let (socket, _) = start("reading");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    edit_flash(&mut anna, id);
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::Operate(DeskAction::Press(id))).unwrap();
+    let slow = SlowProject::open(&mut ben);
+    ben.client.ask(Request::Act(LiveAction::Blackout(true))).unwrap();
+    anna.until(|now| now.live.blackout);
+    assert_eq!(anna.mirror.now.desk[&id], WidgetState::Button(ButtonState::On));
+    drop(ben);
+    anna.until(|now| now.desk[&id] == WidgetState::Button(ButtonState::Off));
+    std::fs::remove_file(slow.pipe).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_does_not_replace_what_came_while_it_was_read() {
+    let changed = "The project was not opened, because the show was changed in the meantime.";
+    let running = "The project was not opened, because the show is running now.";
+    let other = "The project was not opened, because another one was opened in the meantime.";
+    let edit = |anna: &mut Peer| {
+        anna.edit(rename_scene(&anna.mirror.now.show, "New")).unwrap();
+    };
+    let operate = |anna: &mut Peer| _ = anna.ask(Request::Act(LiveAction::Operate(true))).unwrap();
+    let start_scene = |anna: &mut Peer| _ = anna.ask(Request::Act(LiveAction::Start(SCENE)));
+    let open = |anna: &mut Peer| _ = anna.open_show();
+    let cases: [(&dyn Fn(&mut Peer), _); 4] =
+        [(&edit, changed), (&operate, running), (&start_scene, running), (&open, other)];
+    for (number, (change, reason)) in cases.into_iter().enumerate() {
+        let (socket, _) = start("meantime");
+        let mut anna = Peer::join(&socket, "Anna");
+        anna.open_show();
+        let mut ben = Peer::join(&socket, "Ben");
+        let slow = SlowProject::open(&mut ben);
+        change(&mut anna);
+        assert_eq!(slow.arrive(&mut ben), Err(reason.into()), "case {number}");
+        // To ask again is on purpose.
+        ben.open_show();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_project_that_was_chosen_last_is_opened() {
+    let (socket, _) = start("last-project");
+    let mut anna = Peer::join(&socket, "Anna");
+    let slow = SlowProject::open(&mut anna);
+    anna.open_show();
+    let opened = anna.mirror.now.number;
+    let other = "The project was not opened, because another one was opened in the meantime.";
+    assert_eq!(slow.arrive(&mut anna), Err(other.into()));
+    assert_eq!(anna.mirror.now.number, opened);
 }
 
 #[test]
