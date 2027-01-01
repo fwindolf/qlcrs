@@ -578,9 +578,9 @@ impl Console {
                     );
                 [Some(button.into_any_element()), None]
             }
-            SliderDrives::Function { flash: None, .. } | SliderDrives::Submaster { .. } => {
-                [None, None]
-            }
+            SliderDrives::Function { flash: None, .. }
+            | SliderDrives::Submaster { .. }
+            | SliderDrives::GrandMaster => [None, None],
         };
         self.base(id, widget, &own, cx)
             .test_support()

@@ -196,3 +196,23 @@ fn a_scene_whose_fixtures_have_no_values_ends_at_once() {
     playback.tick(TICK);
     assert_eq!(playback.state().active, []);
 }
+
+#[test]
+fn the_grand_master_can_limit_and_act_on_all_channels() {
+    let (mut history, mut playback) =
+        playback(&[(A, scene(&[(PAR, 0, 200), (PAR, 1, 60), (PAR, 2, 150)]))]);
+    playback.act(Start(A));
+    playback.act(GrandMaster(102));
+    for (all_channels, limits, expected) in [
+        (false, false, [80, 24, 150]),
+        (false, true, [102, 60, 150]),
+        (true, false, [80, 24, 60]),
+        (true, true, [102, 60, 102]),
+    ] {
+        let master = qlcrs_core::GrandMaster { all_channels, limits, ..Default::default() };
+        history.apply("test", "Master", vec![Command::SetGrandMaster(master)]).unwrap();
+        playback.set_plan(Arc::new(Plan::new(history.show())));
+        let frame = playback.tick(TICK)[0];
+        assert_eq!([frame[DIMMER], frame[RED], frame[WHEEL]], expected);
+    }
+}

@@ -31,8 +31,8 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
-    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Script, Show,
-    SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE,
+    GrandMaster, LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Script,
+    Show, SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE,
     Values, Widget, WidgetKind, console_pages,
 };
 use qlcrs_patterns::Patterns;
@@ -202,10 +202,13 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     let mut import = read_project(&file, &setup.library)?;
     let partly = |skipped: &Skipped| {
         matches!(skipped, Skipped::Unsupported { what, .. } if what.starts_with("Fixture/")
-        // QLC+ 4 takes the sliders that only QLC+ 5 has for submasters.
-        || setup.console && ["VirtualConsole/Slider/Adjust", "VirtualConsole/Slider/GrandMaster"].contains(&what.as_str()))
+        )
     };
-    if import.skipped.iter().any(partly) {
+    // QLC+ 4 takes the sliders that only QLC+ 5 has for submasters.
+    let has_new_sliders = ["Adjust", "GrandMaster"]
+        .iter()
+        .any(|mode| file.contains(&format!(">{mode}</SliderMode>")));
+    if import.skipped.iter().any(partly) || setup.console && has_new_sliders {
         return Ok(Outcome::Nothing);
     }
     let mut original = Original::default();
@@ -258,6 +261,12 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
             }
         }
     }
+    // The reference does not read how the grand master works, so the projects take turns with all of it.
+    import.show.grand_master = GrandMaster {
+        all_channels: index % 2 == 1,
+        limits: index % 4 > 1,
+        ..GrandMaster::default()
+    };
     let (count, events) = if setup.console {
         console::choose_steps(&import.show, &file, setup.qlc4)
     } else if setup.desk {
@@ -673,6 +682,9 @@ fn play_reference(
 ) -> Result<Recording, Error> {
     let mut command = Command::new(&setup.reference);
     command.arg(path).arg(&setup.resources).arg(ticks.to_string());
+    let GrandMaster { all_channels, limits, .. } = show.grand_master;
+    let channels = if all_channels { "All" } else { "Intensity" };
+    command.arg(format!("gm-modes:{channels}:{}@0", if limits { "Limit" } else { "Reduce" }));
     if setup.desk {
         // Leaves out the console, also if no step uses the desk.
         command.arg("simpledesk:none:0@0");

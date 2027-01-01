@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
-    Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette,
-    PaletteId, Place, Script, StagePlan, Timeline, Universe, WidgetId,
+    Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Matrix, Merge, Modifier,
+    Palette, PaletteId, Place, Script, StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -341,6 +341,8 @@ pub struct Show {
     pub console: Console,
     #[serde(default)]
     pub console_size: ConsoleSize,
+    #[serde(default)]
+    pub grand_master: GrandMaster,
     #[serde(default)]
     pub stage: StagePlan,
     /// In the order of heads and copies. Fixtures without a place are not on the stage.

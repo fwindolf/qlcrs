@@ -1039,3 +1039,84 @@ fn texts_pictures_and_sound_of_matrices_survive_an_edit() {
         }
     }
 }
+
+#[test]
+fn the_grand_master_is_saved() {
+    let file = project(DIMMERS, "").replace(
+        "</VirtualConsole>",
+        "<Properties><Size Width=\"800\" Height=\"600\"/><GrandMaster Visible=\"0\" ChannelMode=\"All\" \
+         ValueMode=\"Limit\" SliderMode=\"Inverted\"><Input Universe=\"4\" Channel=\"56\"/></GrandMaster>\
+         </Properties></VirtualConsole>",
+    );
+    let mut import = open(&file);
+    let (all_channels, limits, inverted, hidden) = (true, true, true, true);
+    let master = GrandMaster { all_channels, limits, inverted, hidden, control: Some((4, 56)) };
+    assert_eq!(import.show.grand_master, master);
+    for master in [
+        GrandMaster::default(),
+        GrandMaster { control: Some((1, 2)), ..master },
+        GrandMaster { control: None, ..master },
+    ] {
+        import.show.grand_master = master;
+        for original in [&import.original, &Original::default()] {
+            let file = original.write(&import.show);
+            assert_eq!(open(&file).show.grand_master, master, "{file}");
+        }
+    }
+}
+
+#[test]
+fn sliders_of_qlc_5_stay_what_they_are() {
+    let element = |id, inside| {
+        format!(
+            "<Slider Caption=\"\" ID=\"{id}\" InvertedAppearance=\"false\">{PLACE}{inside}</Slider>"
+        )
+    };
+    let functions = "<Function ID=\"1\" Type=\"Collection\" Name=\"\"/>\
+        <Function ID=\"2\" Type=\"Collection\" Name=\"\"/>";
+    let function = "<SliderMode ValueDisplayStyle=\"Exact\">Adjust</SliderMode><Level LowLimit=\"0\" \
+        HighLimit=\"255\" Value=\"0\"/><Adjust Attribute=\"0\" Function=\"1\"/><Flash>\
+        <Input Universe=\"0\" Channel=\"3\"/></Flash>";
+    let master = "<SliderMode ValueDisplayStyle=\"Exact\">GrandMaster</SliderMode>";
+    let console = element(1, function) + &element(2, master);
+    let file = project(functions, &console).replace("4.14.3", "5.4.0");
+    let mut import = open(&file);
+    let drives = |show: &Show, id| match &show.console[&WidgetId(id)].kind {
+        WidgetKind::Slider(slider) => slider.drives.clone(),
+        other => panic!("{other:?}"),
+    };
+    let SliderDrives::Function { function, flash } = drives(&import.show, 1) else {
+        panic!("another kind")
+    };
+    assert_eq!(function, Some(FunctionId(1)));
+    assert_eq!(flash.unwrap().control.unwrap().channel, 3);
+    assert_eq!(drives(&import.show, 2), SliderDrives::GrandMaster);
+
+    let WidgetKind::Slider(slider) = &mut import.show.console.get_mut(&WidgetId(1)).unwrap().kind
+    else {
+        panic!("not a slider")
+    };
+    slider.drives = SliderDrives::Function { function: Some(FunctionId(2)), flash: None };
+    import.show.console.get_mut(&WidgetId(2)).unwrap().caption = "Master".into();
+    let file = import.original.write(&import.show);
+    assert_eq!(open(&file).show.console, import.show.console, "{file}");
+    assert!(file.contains("Adjust Attribute=\"0\" Function=\"2\""), "{file}");
+
+    // Older files of version 5 still have what version 4 writes, and other attributes are not read.
+    let old = "<SliderMode>Playback</SliderMode><Playback><Function>1</Function></Playback>";
+    let other = "<SliderMode>Adjust</SliderMode><Adjust Attribute=\"3\" Function=\"1\"/><Flash>\
+        <Input Universe=\"0\" Channel=\"3\"/></Flash>";
+    for (inside, kept) in [(old, "<Function>1</Function>"), (other, "Attribute=\"3\"")] {
+        let file = project(functions, &element(1, inside)).replace("4.14.3", "5.4.0");
+        let mut import = open(&file);
+        let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+        widget.caption = "Name".into();
+        let named = import.original.write(&import.show);
+        assert!(named.contains(kept), "{named}");
+        let widget = import.show.console.get_mut(&WidgetId(1)).unwrap();
+        let WidgetKind::Slider(slider) = &mut widget.kind else { panic!("not a slider") };
+        slider.drives = SliderDrives::Function { function: Some(FunctionId(2)), flash: None };
+        let file = import.original.write(&import.show);
+        assert_eq!(open(&file).show.console, import.show.console, "{file}");
+    }
+}

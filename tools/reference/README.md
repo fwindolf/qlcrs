@@ -154,6 +154,7 @@ Their tests expect what is in the sources and unit tests of QLC+ 4.14.3. QLCrs d
 | Half a message of one OS2L program mixes with those of others. | Each program has its own messages. |
 | A wing that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
 | Wings are in the list of outputs, too, and do nothing there. | They are not, and a project that uses one is told so. |
+| With the grand master turned round, its fader on the controller is sent to the opposite place. | The fader stays where it is. |
 | After a page change, only the button that was used shows the number of the page. | Both buttons for pages show it. |
 | A button that is down when a wing is first heard counts once it is pressed again. | It counts at once. |
 | Only the last universe that opened a loop as input gets it. | All of them. |
@@ -331,6 +332,7 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A key or pad that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
 | A pad of several pages of the console can show any of them. | It shows the open page. A pad that only other pages use keeps its light, like in QLC+. |
 | The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
+| A slider that was saved above 0 starts its function when the show is opened. | Opening a show starts nothing but the startup function, like in QLC+ 4. |
 | A bar of audio triggers can move a slider beyond its limits. | The limits count, like in QLC+ 4. |
 | A control that turns audio triggers on only does so while it is held. | Every press changes it. |
 | Bars of audio triggers that were set up in version 4 react differently, because the bars show decibels. | Audio triggers of version 4 files measure like version 4. |

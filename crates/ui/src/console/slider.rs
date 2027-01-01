@@ -100,6 +100,8 @@ impl SliderForm {
             SliderDrives::Level(_) => Tab::Level,
             SliderDrives::Function { .. } => Tab::Playback,
             SliderDrives::Submaster { .. } => Tab::Submaster,
+            // Only QLC+ 5 has it, and the tabs are those of QLC+ 4. It stays what it is.
+            SliderDrives::GrandMaster => Tab::General,
         };
         let level = match &slider.drives {
             SliderDrives::Level(level) => level.clone(),
@@ -231,6 +233,9 @@ impl SliderForm {
                 SliderDrives::Submaster { value } => SliderDrives::Submaster { value },
                 _ => SliderDrives::Submaster { value: 255 },
             },
+            Tab::General if self.before.drives == SliderDrives::GrandMaster => {
+                SliderDrives::GrandMaster
+            }
             Tab::General | Tab::Playback => SliderDrives::Function {
                 function: self.function,
                 flash: self.flashes.then(|| self.flash.read(cx).trigger().clone()),

@@ -343,6 +343,8 @@ fn can_compare(show: &Show, id: WidgetId, widget: &Widget, qlc4: bool) -> bool {
                 };
                 function.is_some_and(|id| is_comparable(show, id, qlc4) && !has_dial(id))
             }
+            // The reference is QLC+ 4, which has no such slider.
+            SliderDrives::GrandMaster => false,
             SliderDrives::Level(_) => true,
             SliderDrives::Submaster { .. } => {
                 !is_nested(show, id)
@@ -703,7 +705,7 @@ fn triggers(widget: &Widget) -> Vec<&Trigger> {
         WidgetKind::Slider(slider) => match &slider.drives {
             SliderDrives::Level(level) => triggers.extend(&level.follows),
             SliderDrives::Function { flash, .. } => triggers.extend(flash),
-            SliderDrives::Submaster { .. } => {}
+            SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => {}
         },
         WidgetKind::SpeedDial(dial) => {
             triggers.extend([&dial.fader, &dial.tap, &dial.double, &dial.halve]);

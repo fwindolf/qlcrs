@@ -36,6 +36,7 @@ pub fn tests() -> Vec<Test> {
         slider_playback,
         slider_playback_flash,
         slider_submaster,
+        slider_grand_master,
         slider_catch_up,
         slider_click_and_go but "only colours are tested",
         slider_monitor,
@@ -193,6 +194,16 @@ fn input_pages() {
     stage.operate(Turn(FRAME, 1));
     stage.operate(input(1, 127));
     assert_eq!(reds(&mut stage), [0, 100]);
+}
+
+fn slider_grand_master() {
+    let master = slider(Some(FRAME), SliderDrives::GrandMaster);
+    let mut stage = console(plain(), vec![(A, master), (B, toggle(LEFT))]);
+    stage.operate(Press(B));
+    stage.operate(Move(A, 51));
+    assert_eq!(reds(&mut stage), [40, 0]);
+    stage.engine.events();
+    assert_eq!(stage.engine.snapshot().live.grand_master, 51);
 }
 
 fn console_page_open() {

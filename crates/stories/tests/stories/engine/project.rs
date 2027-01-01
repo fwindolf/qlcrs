@@ -21,6 +21,9 @@ pub fn tests() -> Vec<Test> {
         stop_all_fading,
         blackout,
         grand_master,
+        grand_master_limit,
+        grand_master_all_channels,
+        grand_master_by_controller,
         live_edit_function,
         feedback_defaults,
     ]
@@ -200,6 +203,32 @@ fn grand_master() {
     let mut stage = red_with_wheel();
     // A fifth of 255.
     stage.engine.act(LiveAction::GrandMaster(51));
+    assert_eq!(stage.look(0), [0, 40, 0, 0, 70]);
+}
+
+fn with_master(master: GrandMaster) -> Stage {
+    let mut stage = red_with_wheel();
+    stage.edit(vec![Command::SetGrandMaster(master)]);
+    stage
+}
+
+fn grand_master_limit() {
+    let mut stage = with_master(GrandMaster { limits: true, ..GrandMaster::default() });
+    for (value, expected) in [(51, 51), (210, 200)] {
+        stage.engine.act(LiveAction::GrandMaster(value));
+        assert_eq!(stage.look(0), [0, expected, 0, 0, 70]);
+    }
+}
+
+fn grand_master_all_channels() {
+    let mut stage = with_master(GrandMaster { all_channels: true, ..GrandMaster::default() });
+    stage.engine.act(LiveAction::GrandMaster(51));
+    assert_eq!(stage.look(0), [0, 40, 0, 0, 14]);
+}
+
+fn grand_master_by_controller() {
+    let mut stage = with_master(GrandMaster { control: Some((0, 7)), ..GrandMaster::default() });
+    stage.operate(DeskAction::Input { universe: 0, channel: 7, value: 51 });
     assert_eq!(stage.look(0), [0, 40, 0, 0, 70]);
 }
 

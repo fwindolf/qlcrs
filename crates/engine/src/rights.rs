@@ -122,7 +122,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,
         Part::CueStack(_) => Right::SetChannels,
-        Part::Widget(_) | Part::ConsoleSize => Right::EditConsole,
+        Part::Widget(_) | Part::ConsoleSize | Part::GrandMaster => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };
     allow(rights, right)

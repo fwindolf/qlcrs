@@ -8,9 +8,9 @@ use crate::channels_group;
 use crate::console::{PadLights, check_widget};
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
-    FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GroupId, InputProfile,
-    Matrix, Modifier, Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView,
-    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GrandMaster, GroupId,
+    InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan,
+    StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -62,6 +62,7 @@ pub enum Command {
     /// Chooses the function that starts with the show.
     SetStartup(Option<FunctionId>),
     SetConsoleSize(ConsoleSize),
+    SetGrandMaster(GrandMaster),
     SetBeats(Beats),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
@@ -527,6 +528,9 @@ impl Command {
             }
             Self::SetConsoleSize(size) => {
                 Ok(vec![Self::SetConsoleSize(std::mem::replace(&mut show.console_size, *size))])
+            }
+            Self::SetGrandMaster(master) => {
+                Ok(vec![Self::SetGrandMaster(std::mem::replace(&mut show.grand_master, *master))])
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])

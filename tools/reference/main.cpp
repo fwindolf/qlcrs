@@ -1,5 +1,5 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
-// reference show.qxw resources/ TICKS [start:ID@TICK | from:ID:MS@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK]...
+// reference show.qxw resources/ TICKS [start:ID@TICK | from:ID:MS@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK | gm-modes:All|Intensity:Limit|Reduce@TICK]...
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
 //  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
@@ -645,6 +645,12 @@ int main(int argc, char** argv)
             const QStringList p = s.split('@');
             if (p[1].toInt() != tick) continue;
             const QStringList c = p[0].split(':');
+            if (c[0] == "gm-modes")
+            {
+                doc.inputOutputMap()->setGrandMasterChannelMode(GrandMaster::stringToChannelMode(c[1]));
+                doc.inputOutputMap()->setGrandMasterValueMode(GrandMaster::stringToValueMode(c[2]));
+                continue;
+            }
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
 #ifdef CONSOLE
             if (c[0] == "simpledesk") { useDesk(desk, c); continue; }

@@ -5,7 +5,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::ClockRun;
-use crate::console::console_pages;
+use crate::console::{GrandMaster, console_pages};
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
 use crate::matrix_widget::use_matrix;
@@ -180,6 +180,9 @@ pub(crate) struct Layout {
     pads: Vec<WidgetId>,
     clocks: Vec<WidgetId>,
     triggers: Vec<WidgetId>,
+    /// Sliders that are the grand master.
+    masters: Vec<WidgetId>,
+    pub grand_master: GrandMaster,
 }
 
 impl Layout {
@@ -188,7 +191,11 @@ impl Layout {
     }
 
     pub fn new(show: &Show) -> Self {
-        let mut layout = Self { console: show.console.clone(), ..Self::default() };
+        let mut layout = Self {
+            console: show.console.clone(),
+            grand_master: show.grand_master,
+            ..Self::default()
+        };
         let profiles = show.universes.iter().filter_map(|(&id, universe)| {
             Some((id, show.profiles.get(universe.profile.as_ref()?)?))
         });
@@ -216,6 +223,11 @@ impl Layout {
             }
             if let WidgetKind::Button(Button { action: ButtonAction::Blackout, .. }) = widget.kind {
                 layout.blackouts.push(id);
+            }
+            if let WidgetKind::Slider(Slider { drives: SliderDrives::GrandMaster, .. }) =
+                widget.kind
+            {
+                layout.masters.push(id);
             }
             if let WidgetKind::CueList(_) = widget.kind {
                 layout.all_cue_lists.push(id);
@@ -314,6 +326,9 @@ pub(crate) struct Desk {
     /// The faders of controllers that were moved by hand since the last [`Self::take_moved`].
     #[serde(skip)]
     by_hand: BTreeMap<(u16, u32), Signal>,
+    /// What the fader of the grand master shows, see [`GrandMaster::control`].
+    #[serde(skip)]
+    master_light: Option<DeskLight>,
     /// The widgets whose lights may have to change.
     #[serde(skip)]
     stale: BTreeSet<WidgetId>,
@@ -421,6 +436,7 @@ impl Desk {
 
     pub fn after_tick(&mut self, layout: &Layout, playback: &mut Playback) {
         let console = &layout.console;
+        self.follow_master(layout, playback);
         for event in playback.take_run_events() {
             let playing = match event {
                 RunEvent::Started(function) => Some((function, Playing::Running)),
@@ -590,8 +606,14 @@ impl Desk {
                         SliderDrives::Level(level) => (level.low, level.high, level.value),
                         SliderDrives::Function { .. } => (0, 255, 0),
                         SliderDrives::Submaster { value } => (0, 255, *value),
+                        SliderDrives::GrandMaster => (0, 255, playback.grand_master()),
                     };
-                    match self.state.get(&id) {
+                    let drove = old.get(&id).and_then(|old| match &old.kind {
+                        WidgetKind::Slider(old) => Some(std::mem::discriminant(&old.drives)),
+                        _ => None,
+                    });
+                    let does_same = drove == Some(std::mem::discriminant(&slider.drives));
+                    match self.state.get(&id).filter(|_| does_same) {
                         Some(&WidgetState::Slider { value, holds, colour }) => {
                             WidgetState::Slider { value: value.clamp(low, high), holds, colour }
                         }
@@ -826,7 +848,8 @@ impl Desk {
             let moves = match &slider.drives {
                 SliderDrives::Level(level) => level.follows.is_none() || holds,
                 SliderDrives::Submaster { .. } => true,
-                SliderDrives::Function { .. } => false,
+                // The playback knows where it was.
+                SliderDrives::Function { .. } | SliderDrives::GrandMaster => false,
             };
             if !moves {
                 continue;
@@ -846,8 +869,17 @@ impl Desk {
     }
 
     /// The lights that have changed since the last call.
-    pub fn take_lights(&mut self, console: &Console) -> Vec<DeskLight> {
+    pub fn take_lights(&mut self, layout: &Layout, master: u8) -> Vec<DeskLight> {
+        let console = &layout.console;
         let mut changed = Vec::new();
+        let light = layout.grand_master.control.map(|(universe, channel)| {
+            let signal = Signal { value: master, variant: None };
+            DeskLight { universe, channel, signal }
+        });
+        if light != self.master_light {
+            changed.extend(light);
+            self.master_light = light;
+        }
         for id in std::mem::take(&mut self.stale) {
             let lights = self.lights_of(console, id);
             self.lights.retain(|(other, part), _| {
@@ -872,6 +904,7 @@ impl Desk {
     pub fn forget_lights(&mut self, universe: u16) {
         let forgotten = self.lights.extract_if(.., |_, light| light.universe == universe);
         self.stale.extend(forgotten.map(|((id, _), _)| id));
+        self.master_light.take_if(|light| light.universe == universe);
     }
 
     /// The lights that belong to a widget, which are none as long as it cannot be used.
@@ -1188,12 +1221,19 @@ impl Desk {
             SliderDrives::Function { .. } => {
                 self.moved.insert(id);
             }
+            SliderDrives::GrandMaster => playback.act(LiveAction::GrandMaster(new)),
             SliderDrives::Submaster { .. } => {
                 if let Some(frame) = widget.parent {
                     self.submasters.entry(frame).or_default().insert(id, new);
                     self.dim(console, playback, frame);
                 }
             }
+        }
+    }
+
+    fn follow_master(&mut self, layout: &Layout, playback: &Playback) {
+        for &id in &layout.masters {
+            self.set_value(id, playback.grand_master());
         }
     }
 
@@ -1970,7 +2010,7 @@ impl Desk {
                 let extra = match &slider.drives {
                     SliderDrives::Level(level) => level.follows.as_ref(),
                     SliderDrives::Function { flash, .. } => flash.as_ref(),
-                    SliderDrives::Submaster { .. } => None,
+                    SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => None,
                 };
                 (is_used(&slider.trigger) || extra.is_some_and(is_used))
                     && self.is_usable(console, id)
@@ -1980,6 +2020,15 @@ impl Desk {
 
     fn input(&mut self, layout: &Layout, playback: &mut Playback, source: (u16, u32), value: u8) {
         let console = &layout.console;
+        if layout.grand_master.control == Some(source) {
+            playback.act(LiveAction::GrandMaster(value));
+            self.follow_master(layout, playback);
+            // The fader is there already.
+            let (universe, channel) = source;
+            let light = DeskLight { universe, channel, signal: Signal { value, variant: None } };
+            self.master_light = Some(light);
+            self.by_hand.insert(source, light.signal);
+        }
         let is_used = |trigger: &Trigger| is_control(trigger, source);
         if let Some(page) = page_opened_by(console, &is_used) {
             if value > 0 {

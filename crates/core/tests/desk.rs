@@ -1015,3 +1015,39 @@ fn a_frame_that_becomes_a_page_does_not_open() {
     rig.edit(Command::PutWidget(id, frame(None)));
     assert!(is_open(&rig, B) && !is_open(&rig, id));
 }
+
+#[test]
+fn a_controller_and_a_slider_move_the_grand_master() {
+    let slider = slider_for(DESK, SliderDrives::GrandMaster, control(1));
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, slider)]);
+    let master = GrandMaster { control: Some((0, 7)), ..GrandMaster::default() };
+    rig.edit(Command::SetGrandMaster(master));
+    rig.playback.act(LiveAction::Start(LOOK));
+    assert_eq!(rig.output()[DIMMER], 200);
+    assert_eq!(rig.slider(A), 255);
+    assert!(rig.lights().contains(&(7, 255)), "the fader gets its place at the start");
+
+    assert_eq!(rig.input(7, 51)[DIMMER], 40);
+    assert_eq!(rig.slider(A), 51);
+    assert!(rig.lights().iter().all(|(channel, _)| *channel != 7), "that fader is there already");
+    assert_eq!(rig.after(DeskAction::Move(A, 102))[DIMMER], 80);
+    assert_eq!(rig.playback.state().grand_master, 102);
+    assert!(rig.lights().contains(&(7, 102)));
+    rig.playback.act(LiveAction::GrandMaster(255));
+    rig.output();
+    assert_eq!(rig.slider(A), 255);
+    rig.lights();
+    rig.playback.forget_lights(0);
+    assert!(rig.lights().contains(&(7, 255)));
+
+    rig.after(DeskAction::Move(A, 51));
+    rig.edit(Command::PutWidget(
+        A,
+        slider_for(DESK, SliderDrives::Submaster { value: 255 }, control(1)),
+    ));
+    assert_eq!(
+        rig.output()[DIMMER],
+        40,
+        "its place as the grand master is not that of a submaster"
+    );
+}

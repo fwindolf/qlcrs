@@ -107,6 +107,20 @@ pub(super) fn write(mut console: Element, before: &Writer, after: &Writer) -> El
     // QLC+ writes the widgets first and the properties last.
     let place = assembly.originals.places.get(&None).copied().unwrap_or(0);
     console.children.splice(place..place, widgets.into_iter().map(|(_, element)| element));
+    let master = after.show.grand_master;
+    if !after.is_qlc5() && master != before.show.grand_master {
+        let element = console
+            .child_or_new("Properties", &["Frame", "SoloFrame", "Properties"])
+            .child_or_new("GrandMaster", &["Size", "GrandMaster"]);
+        element.set("Visible", u8::from(!master.hidden));
+        element.set("ChannelMode", if master.all_channels { "All" } else { "Intensity" });
+        element.set("ValueMode", if master.limits { "Limit" } else { "Reduce" });
+        element.set("SliderMode", if master.inverted { "Inverted" } else { "Normal" });
+        element.children.retain(|child| child.name != "Input");
+        element.children.extend(master.control.map(|(universe, channel)| {
+            Element::new("Input").with("Universe", universe).with("Channel", channel)
+        }));
+    }
     let mut size = after.show.console_size;
     if has_pages {
         // Only files from before QLC+ 5 have one, which counts for the first page.
@@ -119,7 +133,7 @@ pub(super) fn write(mut console: Element, before: &Writer, after: &Writer) -> El
     }
     let element = console
         .child_or_new("Properties", &["Frame", "SoloFrame", "Properties"])
-        .child_or_new("Size", &[]);
+        .child_or_new("Size", &["Size", "GrandMaster"]);
     element.set("Width", size.width);
     element.set("Height", size.height);
     console
@@ -153,6 +167,9 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
     }
     if !wanted.is_qlc5() && wanted.show.console_size != found.show.console_size {
         names.push("size of the console".into());
+    }
+    if wanted.show.grand_master != found.show.grand_master {
+        names.push("grand master".into());
     }
     for (&id, widget) in &found.show.console {
         // QLC+ 4 needs a frame around everything.
@@ -259,7 +276,14 @@ fn replaced(before: &WidgetKind, after: &WidgetKind) -> &'static [&'static str] 
         (WidgetKind::Slider(before), WidgetKind::Slider(after))
             if std::mem::discriminant(&before.drives) != std::mem::discriminant(&after.drives) =>
         {
-            &["SliderMode", "Level", "Playback", "Reset"]
+            &["SliderMode", "Level", "Playback", "Reset", "Adjust", "Flash"]
+        }
+        // Old files of QLC+ 5 have "Playback" like QLC+ 4, and newer ones "Adjust" and "Flash".
+        (WidgetKind::Slider(before), WidgetKind::Slider(after))
+            if before.drives != after.drives
+                && matches!(after.drives, SliderDrives::Function { .. }) =>
+        {
+            &["SliderMode", "Playback", "Adjust", "Flash"]
         }
         (WidgetKind::Button(before), WidgetKind::Button(after))
             if std::mem::discriminant(&before.action) != std::mem::discriminant(&after.action) =>
@@ -421,6 +445,22 @@ impl Writer<'_> {
                 }
                 element.children.push(level);
                 playback.field("Function", NONE);
+            }
+            SliderDrives::Function { function, flash } if self.is_qlc5() => {
+                let mode = mode.with("ClickAndGoType", "None").containing("Adjust");
+                element.children.extend([mode, level(0, 255, 0)]);
+                element.children.extend(function.map(|id| {
+                    let adjust = Element::new("Adjust").with("Attribute", 0);
+                    adjust.with("Function", self.ids.function(id))
+                }));
+                let flash = flash.as_ref().map(|flash| trigger("Flash", widget, flash));
+                element.children.extend(flash);
+                return;
+            }
+            SliderDrives::GrandMaster => {
+                let mode = mode.with("ClickAndGoType", "None").containing("GrandMaster");
+                element.children.extend([mode, level(0, 255, 255)]);
+                return;
             }
             SliderDrives::Function { function, flash } => {
                 let mode = mode.with("ClickAndGoType", "None").containing("Playback");

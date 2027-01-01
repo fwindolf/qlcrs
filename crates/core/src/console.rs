@@ -58,6 +58,21 @@ impl Default for ConsoleSize {
     }
 }
 
+/// What the grand master does. Its value is a part of the playback and not of the show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrandMaster {
+    /// Changes all channels, and not only those for intensity.
+    pub all_channels: bool,
+    /// Cuts what is above its value, instead of dimming everything in proportion.
+    pub limits: bool,
+    /// Up is less.
+    pub inverted: bool,
+    /// Not shown at the console.
+    pub hidden: bool,
+    /// The fader of a controller that moves it, by universe and channel.
+    pub control: Option<(u16, u32)>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Border {
     #[default]
@@ -313,6 +328,8 @@ pub enum SliderDrives {
     },
     /// The level of all other widgets in the frame.
     Submaster { value: u8 },
+    /// The level of everything, like the grand master beside the console. QLC+ 4 does not have it.
+    GrandMaster,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -686,7 +703,7 @@ impl Widget {
                 let other = match &mut slider.drives {
                     SliderDrives::Level(level) => level.follows.as_mut(),
                     SliderDrives::Function { flash, .. } => flash.as_mut(),
-                    SliderDrives::Submaster { .. } => None,
+                    SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => None,
                 };
                 [&mut slider.trigger].into_iter().chain(other).collect()
             }

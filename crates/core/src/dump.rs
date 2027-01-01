@@ -84,7 +84,9 @@ fn started(widget: &mut Widget) -> Option<&mut Option<FunctionId>> {
         },
         WidgetKind::Slider(slider) => match &mut slider.drives {
             SliderDrives::Function { function, .. } => Some(function),
-            SliderDrives::Level(_) | SliderDrives::Submaster { .. } => None,
+            SliderDrives::Level(_) | SliderDrives::Submaster { .. } | SliderDrives::GrandMaster => {
+                None
+            }
         },
         _ => None,
     }

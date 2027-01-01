@@ -1602,7 +1602,7 @@ impl Playback {
 
     /// The lights of controllers that have changed since the last call.
     pub fn take_lights(&mut self) -> Vec<DeskLight> {
-        self.desk.take_lights(&self.plan.layout.console)
+        self.desk.take_lights(&self.plan.layout, self.grand_master)
     }
 
     /// Where faders of controllers stand that were moved by hand since the last call. They do not
@@ -1618,6 +1618,10 @@ impl Playback {
 
     pub(crate) fn active(&self) -> Vec<FunctionId> {
         self.runner.active()
+    }
+
+    pub(crate) fn grand_master(&self) -> u8 {
+        self.grand_master
     }
 
     pub(crate) fn is_blackout(&self) -> bool {
@@ -2193,14 +2197,16 @@ impl Playback {
         }
         self.faders.retain(|fader| !fader.stopping || !fader.fades.is_empty());
 
+        let master = layout.grand_master;
         for (index, &value) in values.iter().enumerate() {
             let slot = slots.get(index).copied().flatten();
             self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE] = match slot {
-                Some(slot) if slot.mastered => {
+                _ if !master.all_channels && !slot.is_some_and(|slot| slot.mastered) => value,
+                _ if master.limits => value.min(self.grand_master),
+                _ => {
                     let level = f64::from(self.grand_master) / 255.0;
                     (f64::from(value) * level + 0.5).floor() as u8
                 }
-                _ => value,
             };
         }
         for (index, curve) in &self.plan.curves {

@@ -4,11 +4,11 @@ use qlcrs_core::{
     Area, AudioBar, AudioTriggers, BandScale, BarDrives, Blend, Border, Button, ButtonAction,
     Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
     DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
-    FunctionKind, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart, MatrixSetting,
-    MatrixText, MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages,
-    PatternRef, PlayButtons, PresetAction, Primary, Show, SideFader, Signal, SkipWhenStopped,
-    Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger,
-    Widget, WidgetId, WidgetKind, XyPad,
+    FunctionKind, GrandMaster, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart,
+    MatrixSetting, MatrixText, MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page,
+    Pages, PatternRef, PlayButtons, PresetAction, Primary, Show, SideFader, Signal,
+    SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo,
+    Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
@@ -45,9 +45,8 @@ pub(crate) fn read_console(
                         }
                     }
                 }
-                let master = child(node, "GrandMaster").and_then(|node| child(node, "Input"));
-                if master.is_some() {
-                    (reader.skip)("VirtualConsole/GrandMaster/Input".into());
+                if let Some(master) = child(node, "GrandMaster") {
+                    reader.import.show.grand_master = read_grand_master(master);
                 }
             }
             _ => reader.read_widget(node, None),
@@ -716,6 +715,21 @@ impl<F: FnMut(String)> Reader<'_, F> {
                 }
             }
             Some("Submaster") => SliderDrives::Submaster { value: limit("Value", 0) },
+            Some("GrandMaster") if self.is_qlc5 => SliderDrives::GrandMaster,
+            // The first attribute is the level. QLC+ 5 writes sliders for functions like that.
+            Some("Adjust")
+                if self.is_qlc5
+                    && child(node, "Adjust").is_none_or(|node| attribute_is_level(node)) =>
+            {
+                if (limit("LowLimit", 0), limit("HighLimit", 255)) != (0, 255) {
+                    (self.skip)("VirtualConsole/Slider/Adjust/Level".into());
+                }
+                let function = child(node, "Adjust").and_then(|node| node.attribute("Function"));
+                SliderDrives::Function {
+                    function: function.and_then(|id| self.function(node, id)),
+                    flash: child(node, "Flash").map(read_trigger),
+                }
+            }
             Some(name) => {
                 (self.skip)(format!("VirtualConsole/Slider/{name}"));
                 SliderDrives::Function { function: None, flash: None }
@@ -873,6 +887,22 @@ fn read_trigger(node: Node) -> Trigger {
         control: input.and_then(read_control),
         key: key.filter(|key| !key.is_empty()).map(Into::into),
     }
+}
+
+fn read_grand_master(node: Node) -> GrandMaster {
+    let is = |name, value| node.attribute(name) == Some(value);
+    let input = child(node, "Input").and_then(read_control);
+    GrandMaster {
+        all_channels: is("ChannelMode", "All"),
+        limits: is("ValueMode", "Limit"),
+        inverted: is("SliderMode", "Inverted"),
+        hidden: node.attribute("Visible").is_some_and(|visible| visible != "1"),
+        control: input.map(|Control { universe, channel, .. }| (universe, channel)),
+    }
+}
+
+fn attribute_is_level(node: Node) -> bool {
+    node.attribute("Attribute").map_or(0, number) == 0
 }
 
 /// Such as `#ff8000`.

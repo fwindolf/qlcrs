@@ -42,10 +42,10 @@ pub use command::{Command, CommandError};
 pub use console::{
     Area, AudioBar, AudioTriggers, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
     ClockEntry, ClockKind, Console, ConsoleSize, Control, CueList, DialFunction, DialPart,
-    DialPreset, Feedback, Frame, Level, PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange,
-    Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
-    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
-    console_pages,
+    DialPreset, Feedback, Frame, GrandMaster, Level, PadAxis, PadHead, PadLights, PadPoint,
+    PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader, Signal,
+    SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId,
+    WidgetKind, XyPad, console_pages,
 };
 pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};

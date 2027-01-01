@@ -202,7 +202,6 @@ fn reports_everything_it_leaves_out() {
         Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
         unsupported("Function/Video", 1),
         unsupported("Palette/Gobo", 1),
-        unsupported("VirtualConsole/GrandMaster/Input", 1),
         unsupported("VirtualConsole/Hologram", 1),
     ];
     assert_eq!(import.skipped, expected);
