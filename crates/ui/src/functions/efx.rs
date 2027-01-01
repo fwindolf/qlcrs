@@ -41,6 +41,7 @@ use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{empty, switch, test_switch, tool, toolbar};
+use crate::shared::typed_field::TypedField;
 use crate::theme::{colours, sizes};
 
 actions!(efx_editor, [RemoveHeads, NextOffset, PreviousOffset, CancelOffset]);
@@ -193,35 +194,6 @@ struct Typing {
     now: Vec<EfxFixture>,
 }
 
-/// The time of a round or the pace. What it shows can be rounded, so only typing counts.
-struct PaceField {
-    input: Entity<InputState>,
-    /// What stands in it unless somebody types.
-    shown: String,
-}
-
-impl PaceField {
-    fn show(&mut self, text: String, window: &mut Window, cx: &mut App) {
-        let now = self.input.read(cx).value();
-        let typing = self.input.focus_handle(cx).is_focused(window) && now != self.shown;
-        if !typing {
-            if now != text {
-                self.input.update(cx, |input, cx| input.set_value(text.clone(), window, cx));
-            }
-            self.shown = text;
-        }
-    }
-
-    /// What somebody typed since the last time.
-    fn take(&mut self, cx: &App) -> Option<String> {
-        let now = self.input.read(cx).value();
-        (now != self.shown).then(|| {
-            self.shown = now.to_string();
-            self.shown.clone()
-        })
-    }
-}
-
 pub struct EfxEditor {
     session: Entity<Session>,
     id: FunctionId,
@@ -238,9 +210,9 @@ pub struct EfxEditor {
     shape: Entity<Choices<Shape>>,
     /// In the order of [`PARAMETERS`].
     parameters: Vec<Entity<InputState>>,
-    hold: PaceField,
+    hold: TypedField,
     /// In DMX steps per second.
-    steps: PaceField,
+    steps: TypedField,
     /// `None` if the effect has none. See [`Pace::of`].
     pace: Option<Pace>,
     heads: Entity<TableState<Rows>>,
@@ -356,8 +328,8 @@ impl EfxEditor {
             function: None,
             shape,
             parameters,
-            hold: PaceField { input: hold, shown: String::new() },
-            steps: PaceField { input: steps, shown: String::new() },
+            hold: TypedField::new(hold),
+            steps: TypedField::new(steps),
             pace: None,
             heads,
             offset,

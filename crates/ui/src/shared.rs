@@ -32,3 +32,4 @@ pub mod scaled;
 pub mod script_field;
 pub mod tree;
 pub mod trigger;
+pub mod typed_field;

@@ -30,6 +30,7 @@ use crate::shared::form::Form;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
+use crate::shared::typed_field::TypedField;
 use crate::theme::colours;
 
 const LABEL: Rems = rems(8.0);
@@ -115,8 +116,8 @@ pub struct MediaEditor {
     next: Option<String>,
     /// Grows with every file that is chosen. Only the last one counts, whichever is read first.
     choices: Rc<Cell<u32>>,
-    /// Of a sound: fade in and fade out, with what stands in them unless somebody types.
-    fades: [(Entity<InputState>, String); 2],
+    /// Of a sound: fade in and fade out.
+    fades: [TypedField; 2],
     volume: Entity<NumberField>,
     devices: Entity<Choices<String>>,
     screens: Entity<Choices<u32>>,
@@ -141,7 +142,7 @@ impl MediaEditor {
         let name =
             cx.new(|cx| NameField::new(session.clone(), Named::Function(id), title, window, cx));
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
-        let fades = [(); 2].map(|()| (cx.new(|cx| InputState::new(window, cx)), String::new()));
+        let fades = [(); 2].map(|()| TypedField::new(cx.new(|cx| InputState::new(window, cx))));
         let volume = cx.new(|cx| {
             NumberField::new("volume", tr!("Volume (%)"), 100, 0..=100, window, cx)
                 .aligned_to(LABEL)
@@ -170,8 +171,8 @@ impl MediaEditor {
                 }
             }),
         ];
-        subscriptions.extend(fades.iter().enumerate().map(|(at, (field, _))| {
-            cx.subscribe_in(field, window, move |this, _, event, window, cx| {
+        subscriptions.extend(fades.iter().enumerate().map(|(at, field)| {
+            cx.subscribe_in(&field.input, window, move |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.take_fade(at, cx);
                     this.follow(window, cx);
@@ -221,16 +222,10 @@ impl MediaEditor {
             }
             _ => return,
         };
-        for ((field, shown), time) in
+        for (field, time) in
             self.fades.iter_mut().zip([function.speed.fade_in, function.speed.fade_out])
         {
-            let text = duration::write(time);
-            let is_typing =
-                field.focus_handle(cx).is_focused(window) && field.read(cx).value() != *shown;
-            if text != *shown && !is_typing {
-                shown.clone_from(&text);
-                field.update(cx, |field, cx| field.set_value(text, window, cx));
-            }
+            field.show(duration::write(time), window, cx);
         }
         if *source != self.source {
             self.source.clone_from(source);
@@ -327,12 +322,7 @@ impl MediaEditor {
 
     /// What is no time goes away again.
     fn take_fade(&mut self, at: usize, cx: &mut Context<Self>) {
-        let (field, shown) = &mut self.fades[at];
-        let typed = field.read(cx).value().to_string();
-        if typed == *shown {
-            return;
-        }
-        *shown = typed.clone();
+        let Some(typed) = self.fades[at].take(cx) else { return };
         let Some(time) = duration::read(&typed) else { return };
         let what = if at == 0 { tr!("Change the fade in") } else { tr!("Change the fade out") };
         self.change(what, cx, |function| match at {
@@ -519,9 +509,9 @@ impl MediaEditor {
     fn of_sound(&self, cx: &App) -> Div {
         let fades =
             self.fades.iter().zip([("fade-in", tr!("Fade in")), ("fade-out", tr!("Fade out"))]);
-        let fades = fades.map(|((field, _), (id, name))| {
+        let fades = fades.map(|(field, (id, name))| {
             let field =
-                div().id(id).test_support().w_24().child(Input::new(field).aria_label(name));
+                div().id(id).test_support().w_24().child(Input::new(&field.input).aria_label(name));
             line(name, field, cx)
         });
         let devices = Select::new(&self.devices).accessibility_label(tr!("Audio device"));
