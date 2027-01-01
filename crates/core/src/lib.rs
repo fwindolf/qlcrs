@@ -37,6 +37,7 @@ mod rig;
 mod runner;
 mod scope;
 mod script;
+mod settings;
 mod show;
 mod simple_desk;
 mod sound;
@@ -108,6 +109,7 @@ pub use rig::{
 };
 pub use scope::Scope;
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
+pub use settings::{Press, Setting};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Staged,

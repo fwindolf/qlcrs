@@ -430,3 +430,34 @@ fn old_mistakes_in_a_script_do_not_stop_an_edit() {
     agent.call("edit", json!({ "new_task": "Longer", "operations": operations }));
     assert_eq!(user.waiting().parts, [Part::Function(id)].into());
 }
+
+#[test]
+fn many_buttons_get_the_same_in_one_step() {
+    let (mut user, mut agent) = start("same");
+    let button = |caption: &str| {
+        json!({ "add": {
+            "kind": "button", "caption": caption, "frame": "Songs", "x": 10, "y": 150,
+            "function": "Warm",
+        }})
+    };
+    agent.call(
+        "edit",
+        json!({ "new_task": "Buttons", "operations": [button("Left"), button("Right")] }),
+    );
+    let same = |names: Value| {
+        json!({
+            "new_task": "Blue",
+            "operations": [{ "change": names, "to": { "background": "#0000ff" } }],
+        })
+    };
+    // One that does not exist stops all.
+    let refused = agent.fail("edit", same(json!(["Left", "Nowhere"])));
+    assert!(refused.contains("Nowhere"), "{refused}");
+    let answer = agent.call("edit", same(json!(["Left", "Right"])));
+    assert_eq!(answer["applied"], 1, "{answer}");
+    let blue = |widget: &Widget| {
+        ["Left", "Right"].contains(&widget.caption.as_str())
+            && widget.style.background.is_some_and(|colour| colour & 0xff_ffff == 0xff)
+    };
+    user.until(|now| now.show.console.values().filter(|widget| blue(widget)).count() == 2);
+}

@@ -394,10 +394,58 @@ fn rows_and_frames_change_places() {
     let commands = swap.commands(history.show());
     history.apply("test", "Swap", commands).unwrap();
     let widget = &history.show().console[&WidgetId(2)];
-    let control = widget.triggers()[0].control.clone().unwrap();
+    let control = widget.triggers()[0].control.unwrap();
     assert_eq!(
         (widget.caption.as_str(), control.channel, control.feedback.on.value),
         ("No. 4", 2, 4)
     );
     assert_eq!((widget.area.x, widget.area.y), (0, 0));
+}
+
+#[test]
+fn many_widgets_get_one_value() {
+    let with_fade = |time| Function {
+        speed: Speed { fade_in: time, duration: time, ..Speed::default() },
+        ..mix(LEFT, [255, 0, 0, 0])
+    };
+    let mut history = show(vec![with_fade(0), with_fade(2000)]);
+    let mut flash = pad(PAGE, 2, 7, 9);
+    let WidgetKind::Button(button) = &mut flash.kind else { unreachable!() };
+    button.action = ButtonAction::Flash {
+        function: Some(FunctionId(2)),
+        level: None,
+        force: true,
+        on_top: false,
+    };
+    let text = Widget { kind: WidgetKind::Label, ..frame(Some(PAGE)) };
+    // The second and the third button are for the same function.
+    put(&mut history, [(2, pad(PAGE, 1, 5, 9)), (3, pad(PAGE, 2, 6, 9)), (4, flash), (5, text)]);
+    let ids = |ids: &[u32]| ids.iter().copied().map(WidgetId).collect::<BTreeSet<_>>();
+    let shared = Setting::shared(history.show(), &ids(&[2, 3, 4]));
+    assert!(shared.contains(&vec![Setting::FadeIn(0), Setting::FadeIn(2000)]), "{shared:?}");
+    let presses = vec![Setting::Press(Press::Toggle), Setting::Press(Press::Flash)];
+    assert!(shared.contains(&presses), "{shared:?}");
+    // A label only has a look.
+    let looks = Setting::shared(history.show(), &ids(&[2, 5]));
+    assert_eq!(looks.len(), 3, "{looks:?}");
+
+    // What changed at one of them is repeated.
+    let before = history.show().clone();
+    let settings =
+        [Setting::FadeIn(1000), Setting::Press(Press::Toggle), Setting::Background(Some(7))];
+    history.apply("test", "One", Setting::set(&before, &ids(&[4]), &settings)).unwrap();
+    let id = WidgetId(4);
+    let after = history.show().clone();
+    let changed = Setting::changed((&before, &before.console[&id]), (&after, &after.console[&id]));
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    let commands = Setting::set(&after, &ids(&[2, 3, 5]), &changed);
+    history.apply("test", "All", commands).unwrap();
+    let show = history.show();
+    for id in [1, 2] {
+        assert_eq!(show.functions[&FunctionId(id)].speed.fade_in, 1000);
+    }
+    // The hold stays.
+    assert_eq!(show.functions[&FunctionId(1)].speed.duration, 1000);
+    assert!((2..=5).all(|id| show.console[&WidgetId(id)].style.background == Some(7)));
+    assert!(Setting::set(show, &ids(&[2, 3, 4, 5]), &changed).is_empty());
 }

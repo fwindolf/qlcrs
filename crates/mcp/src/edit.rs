@@ -29,11 +29,19 @@ struct Arguments {
 #[serde(deny_unknown_fields)]
 struct Operation {
     add: Option<Fields>,
-    change: Option<String>,
+    change: Option<Names>,
     to: Option<Fields>,
     delete: Option<String>,
     swap_lamps: Option<[String; 2]>,
     swap_places: Option<[Vec<String>; 2]>,
+}
+
+/// One item or several that get the same.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Names {
+    One(String),
+    Many(Vec<String>),
 }
 
 pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
@@ -149,16 +157,26 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
             }
             Operation {
                 add: None,
-                change: Some(text),
+                change: Some(names),
                 to: Some(fields),
                 delete: None,
                 swap_lamps: None,
                 swap_places: None,
             } => {
-                let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
-                let label = draft.label(&part);
-                items::change(draft, &part, fields)
-                    .map_err(|error| in_place(format!("{label}: {error}")))?;
+                let names = match names {
+                    Names::One(name) => vec![name],
+                    Names::Many(names) if names.is_empty() => {
+                        return Err(in_place("`change` names nothing.".into()));
+                    }
+                    Names::Many(names) => names,
+                };
+                // All are looked up first, because a new name could make another one unclear.
+                let parts = names.iter().map(|name| draft.find(name, &Kind::ALL));
+                for part in parts.collect::<Result<Vec<_>, _>>().map_err(in_place)? {
+                    let label = draft.label(&part);
+                    items::change(draft, &part, fields.clone())
+                        .map_err(|error| in_place(format!("{label}: {error}")))?;
+                }
             }
             Operation {
                 add: None,

@@ -178,8 +178,10 @@
                 "description": "The fields of a new item with its `kind`. See `describe`."
               },
               "change": {
-                "type": "string",
-                "description": "The item to change, by name, or by a reference such as function:12."
+                "type": ["string", "array"],
+                "items": { "type": "string" },
+                "minItems": 1,
+                "description": "The item to change, by name, or by a reference such as function:12. A list, such as the matches from `find`, gives all of them the same."
               },
               "to": {
                 "type": "object",
