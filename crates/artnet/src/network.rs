@@ -7,7 +7,7 @@ use qlcrs_device::{Heard, LineId, Replies, Reply};
 use qlcrs_net::Interface;
 
 use crate::packet::{self, Packet};
-use crate::rdm::Questions;
+use crate::rdm::{Questions, Target};
 
 /// How long a node can take to answer. It is asked every 3 seconds.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -107,8 +107,17 @@ impl Network {
                 }
             }
             Some(Packet::Devices { universe, devices }) => {
-                let is_near = |line| self.ports.get(&line).is_some_and(is_near);
-                self.questions.found(universe, devices, sender, is_near);
+                let interfaces = &self.interfaces;
+                let is_broadcast = |address: Ipv4Addr| {
+                    address.octets()[3] == 255
+                        || interfaces.iter().any(|it| it.broadcast == address)
+                };
+                // Somebody else may have asked the others, which answer to everybody.
+                let is_asked = |target: &Target| match is_broadcast(target.address) {
+                    true => self.ports.get(&target.line).is_some_and(is_near),
+                    false => target.address == sender,
+                };
+                self.questions.found(universe, devices, sender, is_asked);
             }
             Some(Packet::Rdm { universe, bytes }) => return self.questions.hear(universe, &bytes),
             None => {}
@@ -222,6 +231,41 @@ mod tests {
         let answer = |at: usize, is_input| packet::poll_reply(INTERFACES[at], 200, is_input);
         assert_eq!(answers([10, 0, 0, 9]), [answer(0, true), answer(0, false), answer(0, true)]);
         assert_eq!(answers([10, 0, 1, 9]), [answer(1, true)]);
+    }
+
+    #[test]
+    fn a_search_at_one_node_finds_only_its_devices() {
+        use qlcrs_core::{RdmAnswer, RdmQuestion, Uid};
+        use qlcrs_device::rdm::Asked;
+
+        // The list of devices that a node has, for universe 200.
+        let list = |device: u8| {
+            let mut packet = b"Art-Net\0\x00\x81\x00\x0e".to_vec();
+            packet.extend([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 0, 1, 0, 1]);
+            packet.extend([0, 0, 0, 0, 0, device]);
+            packet
+        };
+        let mut network = network();
+        let (replies, received) = Replies::channel();
+        for (number, last) in [(1, 10), (2, 11), (3, 255)] {
+            let address = Ipv4Addr::new(10, 0, 0, last);
+            let target = Target { line: LineId(2), universe: 200, address };
+            network.questions.ask(Asked::new(number, &replies), RdmQuestion::Find, target);
+        }
+        for node in [10, 11] {
+            network.take(&list(node), Ipv4Addr::new(10, 0, 0, node), &replies);
+        }
+        network.take(&list(12), Ipv4Addr::new(10, 0, 1, 12), &replies);
+        std::thread::sleep(Duration::from_secs(3));
+        network.questions.go_on();
+        let answer = |number, devices: &[u64]| {
+            let devices = devices.iter().map(|&device| Uid(device)).collect();
+            Reply::Rdm { number, result: Ok(RdmAnswer::Found(devices)) }
+        };
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            [answer(1, &[10]), answer(2, &[11]), answer(3, &[10, 11])]
+        );
     }
 
     #[test]

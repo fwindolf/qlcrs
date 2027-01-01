@@ -100,17 +100,17 @@ impl Questions {
         self.exchanges.retain(|exchange| exchange.target.line != line);
     }
 
-    /// `is_near` tells whether the network of a line is the one of the sender.
+    /// `is_asked` tells whether the sender is one that a search goes to.
     pub fn found(
         &mut self,
         universe: u16,
         devices: Vec<Uid>,
         sender: Ipv4Addr,
-        is_near: impl Fn(LineId) -> bool,
+        is_asked: impl Fn(&Target) -> bool,
     ) {
         let mut is_wanted = false;
         for search in &mut self.searches {
-            if search.target.universe == universe && is_near(search.target.line) {
+            if search.target.universe == universe && is_asked(&search.target) {
                 (search.is_answered, is_wanted) = (true, true);
                 let room = MOST_DEVICES.saturating_sub(search.found.len());
                 search.found.extend(devices.iter().take(room));
