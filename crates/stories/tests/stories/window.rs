@@ -1068,7 +1068,8 @@ fn scene_value_for_same_type() {
         apply(screen, vec![Command::PutFunction(LOOP, renamed)], cx);
         screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Other");
         screen.settle(cx);
-        screen.session.read_with(cx, |session, _| assert_eq!(twin(session), Some(99)));
+        // That went dark for a moment. Nothing else changes this light.
+        screen.wait(cx, move |session| twin(session) == Some(99));
         let position = fader + point(px(0.0), px(8.0));
         let pressed_button = Some(button);
         console::mouse(screen, MouseMoveEvent { position, pressed_button, modifiers }, cx);
