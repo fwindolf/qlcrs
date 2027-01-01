@@ -9,8 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::Role;
+use qlcrs_device::Job;
 use qlcrs_device::plugged::{self, Orders, Plugged};
-use qlcrs_device::{Job, Worker};
 
 /// Where the server listens, unless somebody changed its settings.
 pub const SERVER: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9010));
@@ -26,10 +26,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(1);
 /// The adapter "OLA".
 pub fn ola(server: SocketAddr) -> Plugged<Universe> {
     let find = || Some((1..=UNIVERSES).map(Universe::new).collect());
-    Plugged::new(find, move |universe, orders, _| {
-        let number = universe.number;
-        Worker::start(orders, move |job| send(job, number, server))
-    })
+    Plugged::new(find, move |job, universe, _| send(job, universe.number, server))
 }
 
 /// One of the server.
@@ -75,9 +72,7 @@ fn send(job: &Job<Orders>, universe: u32, server: SocketAddr) -> io::Result<()> 
     job.connected();
     let mut sent: Option<(Vec<u8>, Instant)> = None;
     let mut number = 0;
-    while let Some((frame, false)) =
-        job.orders(|orders| (orders.outputs.values().flatten().next().cloned(), orders.is_over))
-    {
+    while let Some((frame, false)) = job.orders(|orders| (orders.frame(), orders.is_over)) {
         if let Some(frame) = frame
             && sent
                 .as_ref()

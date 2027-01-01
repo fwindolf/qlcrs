@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceOption, OptionKind, Role};
 use qlcrs_device::plugged::{self, Orders, Plugged};
-use qlcrs_device::{Job, Replies, Worker};
+use qlcrs_device::{Job, Replies};
 
 /// What a pin is for, as in `pinUsage-17`. The numbers count from 0, like the channels.
 const USAGE: &str = "pinUsage-";
@@ -33,10 +33,7 @@ pub fn gpio(
     find: impl FnMut() -> Option<Vec<Chip>> + Send + 'static,
     open: fn(&Chip) -> io::Result<Box<dyn Pins>>,
 ) -> Plugged<Chip> {
-    Plugged::new(find, move |chip, orders, replies| {
-        let (chip, replies) = (chip.clone(), replies.clone());
-        Worker::start(orders, move |job| exchange(job, &chip, &mut *open(&chip)?, &replies))
-    })
+    Plugged::new(find, move |job, chip, replies| exchange(job, chip, &mut *open(chip)?, replies))
 }
 
 #[derive(Clone, Debug)]
@@ -94,10 +91,9 @@ fn exchange(
     job.connected();
     let mut known: BTreeMap<(u32, Role), Pin> = BTreeMap::new();
     let mut look = Instant::now();
-    while let Some((usages, frame, false)) = job.orders(|orders| {
-        let frame = orders.outputs.values().flatten().next();
-        (usages(orders, chip), frame.cloned(), orders.is_over)
-    }) {
+    while let Some((usages, frame, false)) =
+        job.orders(|orders| (usages(orders, chip), orders.frame(), orders.is_over))
+    {
         known.retain(|&(pin, role), _| {
             let stays = usages.get(&pin) == Some(&role);
             if !stays {

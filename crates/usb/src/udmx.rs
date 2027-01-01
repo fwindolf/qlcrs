@@ -20,11 +20,10 @@ pub const CHANNELS: (u32, u32) = (1, 512);
 pub fn talk(job: &Job<Orders>, _: &Device, port: &mut dyn Port, _: &Replies) -> io::Result<()> {
     let mut misses = Misses::default();
     while let Some((frame, settings, false)) = job.orders(|orders| {
-        let frame = orders.outputs.values().flatten().next().cloned();
         let settings = orders
             .number("frequency", FREQUENCIES, USUAL_FREQUENCY)
             .and_then(|frequency| Ok((frequency, orders.number("channels", CHANNELS, 512)?)));
-        (frame, settings, orders.is_over)
+        (orders.frame(), settings, orders.is_over)
     }) {
         let (frequency, channels) = settings?;
         job.connected();

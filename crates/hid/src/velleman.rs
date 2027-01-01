@@ -28,9 +28,7 @@ pub fn send(job: &Job<Orders>, port: &mut dyn Port) -> io::Result<()> {
     job.connected();
     // A channel that is not used any more still has to go dark.
     let mut used = FEWEST;
-    while let Some((frame, false)) =
-        job.orders(|orders| (orders.outputs.values().flatten().next().cloned(), orders.is_over))
-    {
+    while let Some((frame, false)) = job.orders(|orders| (orders.frame(), orders.is_over)) {
         let next = Instant::now() + PERIOD;
         if let Some(frame) = frame {
             used = used.max(frame.used.into());

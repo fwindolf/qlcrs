@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::Role;
+use qlcrs_device::Job;
 use qlcrs_device::plugged::{self, Orders, Plugged};
-use qlcrs_device::{Job, Worker};
 
 use crate::cable::Cable;
 use crate::worker::send_plain;
@@ -20,18 +20,13 @@ const PERIOD: Duration = Duration::from_millis(33);
 
 /// The adapter "UART". `find` returns the ports, or `None` if it cannot tell.
 pub fn uart(find: impl FnMut() -> Option<Vec<Cable>> + Send + 'static) -> Plugged<Cable> {
-    Plugged::new(find, |cable, orders, _| {
-        let cable = cable.clone();
-        Worker::start(orders, move |job| send(job, &cable))
-    })
+    Plugged::new(find, |job, cable, _| send(job, cable))
 }
 
 fn send(job: &Job<Orders>, cable: &Cable) -> io::Result<()> {
     let mut port = cable.open()?;
     job.connected();
-    while let Some((frame, false)) =
-        job.orders(|orders| (orders.outputs.values().flatten().next().cloned(), orders.is_over))
-    {
+    while let Some((frame, false)) = job.orders(|orders| (orders.frame(), orders.is_over)) {
         let next = Instant::now() + PERIOD;
         if let Some(frame) = frame {
             send_plain(&mut *port, &frame.values)?;

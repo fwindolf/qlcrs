@@ -17,7 +17,7 @@ pub use device::{Device, Kind, Port};
 pub use linux::{devices, open};
 #[cfg(any(windows, target_os = "macos"))]
 pub use native::{devices, open};
-use worker::{Open, start};
+use worker::{Open, talk};
 
 /// The adapter "HID". `find` returns the devices that are plugged in, or `None` if it cannot tell.
 pub fn hid(
@@ -45,7 +45,5 @@ fn adapter(
         devices.retain(|device| is_own(device.kind));
         Some(devices)
     };
-    Plugged::new(find, move |device, orders, replies| {
-        start(device.clone(), open, orders, replies.clone())
-    })
+    Plugged::new(find, move |job, device, replies| talk(job, device, open, replies))
 }

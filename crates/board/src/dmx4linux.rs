@@ -5,8 +5,8 @@ use std::thread;
 use std::time::Duration;
 
 use qlcrs_core::Role;
+use qlcrs_device::Job;
 use qlcrs_device::plugged::{self, Orders, Plugged};
-use qlcrs_device::{Job, Worker};
 
 /// The drivers make one file for the first universe.
 pub const DMX4LINUX: &str = "/dev/dmx";
@@ -17,10 +17,7 @@ pub fn dmx4linux(path: &str) -> Plugged<Driver> {
     let driver = Driver(path.to_owned());
     let find =
         move || Some(Path::new(&driver.0).exists().then(|| driver.clone()).into_iter().collect());
-    Plugged::new(find, |driver, orders, _| {
-        let path = driver.0.clone();
-        Worker::start(orders, move |job| send(job, &path))
-    })
+    Plugged::new(find, |job, driver, _| send(job, &driver.0))
 }
 
 /// The path of its file.
@@ -57,9 +54,7 @@ fn send(job: &Job<Orders>, path: &str) -> io::Result<()> {
         _ => error,
     })?;
     job.connected();
-    while let Some((frame, false)) =
-        job.orders(|orders| (orders.outputs.values().flatten().next().cloned(), orders.is_over))
-    {
+    while let Some((frame, false)) = job.orders(|orders| (orders.frame(), orders.is_over)) {
         if let Some(frame) = frame {
             // A driver may not know that. QLC+ writes anyway, too.
             let _ = file.rewind();

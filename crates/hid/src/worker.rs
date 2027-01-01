@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::UNIVERSE_SIZE;
 use qlcrs_device::plugged::Orders;
-use qlcrs_device::{Job, Replies, Worker};
+use qlcrs_device::{Job, Replies};
 
 use crate::device::{Device, Kind, Port};
 use crate::reports::Decoder;
@@ -30,17 +30,13 @@ const RECEIVES: u8 = 4;
 /// Opens a device. A function, because tests have devices of their own.
 pub type Open = fn(&Device) -> io::Result<Box<dyn Port>>;
 
-pub fn start(device: Device, open: Open, orders: Orders, replies: Replies) -> Worker<Orders> {
-    Worker::start(orders, move |job| {
-        let result = open(&device).and_then(|mut port| match device.kind {
-            Kind::Dmx => exchange(job, &mut *port, &replies),
-            Kind::Velleman => velleman::send(job, &mut *port),
-            kind => listen(job, &mut *port, kind, &replies),
-        });
-        // Nobody has to know that a device failed that is not needed any more.
-        let is_over = job.orders(|orders| orders.is_over) != Some(false);
-        if is_over { Ok(()) } else { result }
-    })
+pub fn talk(job: &Job<Orders>, device: &Device, open: Open, replies: &Replies) -> io::Result<()> {
+    let mut port = open(device)?;
+    match device.kind {
+        Kind::Dmx => exchange(job, &mut *port, replies),
+        Kind::Velleman => velleman::send(job, &mut *port),
+        kind => listen(job, &mut *port, kind, replies),
+    }
 }
 
 fn listen(job: &Job<Orders>, port: &mut dyn Port, kind: Kind, replies: &Replies) -> io::Result<()> {
@@ -65,10 +61,9 @@ fn exchange(job: &Job<Orders>, port: &mut dyn Port, replies: &Replies) -> io::Re
     let mut mode = None;
     let opened = Instant::now();
     job.connected();
-    while let Some((wanted, frame, is_over)) = job.orders(|orders| {
-        let frame = orders.outputs.values().flatten().next();
-        (wanted_mode(orders), frame.cloned(), orders.is_over)
-    }) {
+    while let Some((wanted, frame, is_over)) =
+        job.orders(|orders| (wanted_mode(orders), orders.frame(), orders.is_over))
+    {
         let blocks =
             frame.as_ref().map(|frame| frame.values.as_chunks::<BLOCK>().0).unwrap_or_default();
         for ((number, block), sent) in (0..).zip(blocks).zip(&mut sent) {

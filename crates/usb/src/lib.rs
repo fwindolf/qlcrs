@@ -11,7 +11,7 @@ use std::io;
 pub use device::{Device, Model, Port};
 pub use native::{devices, open};
 use qlcrs_device::plugged::{Orders, Plugged};
-use qlcrs_device::{Job, Replies, Worker};
+use qlcrs_device::{Job, Replies};
 
 /// Opens a device. A function, because tests have devices of their own.
 pub type Open = fn(&Device) -> io::Result<Box<dyn Port>>;
@@ -45,16 +45,7 @@ fn adapter(
         devices.retain(|device| is_own(device.model));
         Some(devices)
     };
-    Plugged::new(find, move |device, orders, replies| {
-        let (device, replies) = (device.clone(), replies.clone());
-        Worker::start(orders, move |job| {
-            let result =
-                open(&device).and_then(|mut port| talk(job, &device, &mut *port, &replies));
-            // Nobody has to know that a device failed that is not needed any more.
-            let is_over = job.orders(|orders| orders.is_over) != Some(false);
-            if is_over { Ok(()) } else { result }
-        })
-    })
+    Plugged::new(find, move |job, device, replies| talk(job, device, &mut *open(device)?, replies))
 }
 
 /// Simple devices miss a transfer from time to time, which is not worth to begin anew. Each output

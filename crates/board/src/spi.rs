@@ -4,8 +4,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceOption, OptionKind, Role};
+use qlcrs_device::Job;
 use qlcrs_device::plugged::{self, Orders, Plugged};
-use qlcrs_device::{Job, Worker};
 
 /// The first chip of the first bus, the only one that QLC+ uses.
 pub const SPI: &str = "/dev/spidev0.0";
@@ -25,10 +25,7 @@ pub trait Row: Send {
 pub fn spi(path: &str, open: fn(&str) -> io::Result<Box<dyn Row>>) -> Plugged<Bus> {
     let bus = Bus(path.to_owned());
     let find = move || Some(Path::new(&bus.0).exists().then(|| bus.clone()).into_iter().collect());
-    Plugged::new(find, move |bus, orders, _| {
-        let path = bus.0.clone();
-        Worker::start(orders, move |job| send(job, &mut *open(&path)?))
-    })
+    Plugged::new(find, move |job, bus, _| send(job, &mut *open(&bus.0)?))
 }
 
 /// The path of its file.

@@ -9,7 +9,7 @@ use std::time::Duration;
 use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
 
 use crate::plugged::find::{Found, find};
-use crate::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told, Worker};
+use crate::{Driver, Frame, Heard, Job, LineId, LineState, Replies, Reply, Request, Told, Worker};
 
 mod find;
 
@@ -78,6 +78,11 @@ impl Orders {
         }
     }
 
+    /// What a device with a single output shows. `None` until its first frame.
+    pub fn frame(&self) -> Option<Frame> {
+        self.outputs.values().flatten().next().cloned()
+    }
+
     /// What the patches say, without those that say nothing.
     pub fn option<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
         let texts = self.options.iter().filter_map(move |(_, options)| options.get(name));
@@ -93,11 +98,11 @@ impl Orders {
     }
 }
 
-type Start<D> = Box<dyn Fn(&D, Orders, &Replies) -> Worker<Orders>>;
+type Talk<D> = Arc<dyn Fn(&Job<Orders>, &D, &Replies) -> io::Result<()> + Send + Sync>;
 
 /// An adapter for such devices.
 pub struct Plugged<D> {
-    start: Start<D>,
+    talk: Talk<D>,
     /// `None` until the system has told them once.
     devices: Arc<Mutex<Option<Vec<D>>>>,
     lines: BTreeMap<LineId, Line>,
@@ -168,13 +173,13 @@ impl<D: Device> Driver for Plugged<D> {
 }
 
 impl<D: Device> Plugged<D> {
-    /// `find` returns the devices that are plugged in, or `None` if it cannot tell. `start` begins
-    /// to talk to one of them. It ends when the orders say that it is over.
+    /// `find` returns the devices that are plugged in, or `None` if it cannot tell. `talk` opens one
+    /// of them, on a thread of its own, and returns when the orders say that it is over. If it fails
+    /// before, it is called again.
     pub fn new(
         mut find: impl FnMut() -> Option<Vec<D>> + Send + 'static,
-        start: impl Fn(&D, Orders, &Replies) -> Worker<Orders> + 'static,
+        talk: impl Fn(&Job<Orders>, &D, &Replies) -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
-        let start = Box::new(start);
         let devices = Arc::new(Mutex::new(None));
         let shared = devices.clone();
         // The system can take a while to tell.
@@ -186,7 +191,13 @@ impl<D: Device> Plugged<D> {
                 thread::sleep(LOOK_AROUND);
             }
         });
-        Self { start, devices, lines: BTreeMap::new(), workers: BTreeMap::new(), told: None }
+        Self {
+            talk: Arc::new(talk),
+            devices,
+            lines: BTreeMap::new(),
+            workers: BTreeMap::new(),
+            told: None,
+        }
     }
 
     /// Gives each line its device.
@@ -242,7 +253,10 @@ impl<D: Device> Plugged<D> {
             let Some(worker) = self.workers.get(&path) else {
                 // With its orders from the start, or what the device says at once would be lost.
                 let orders = orders(&path, &self.lines, BTreeMap::new());
-                self.workers.insert(path, (self.start)(device, orders, replies));
+                self.workers.insert(
+                    path,
+                    start(self.talk.clone(), device.clone(), orders, replies.clone()),
+                );
                 continue;
             };
             let mut now = worker.orders();
@@ -253,6 +267,15 @@ impl<D: Device> Plugged<D> {
             }
         }
     }
+}
+
+fn start<D: Device>(talk: Talk<D>, device: D, orders: Orders, replies: Replies) -> Worker<Orders> {
+    Worker::start(orders, move |job| {
+        let result = talk(job, &device, &replies);
+        // Nobody has to know that a device failed that is not needed any more.
+        let is_over = job.orders(|orders| orders.is_over) != Some(false);
+        if is_over { Ok(()) } else { result }
+    })
 }
 
 /// `before` is what the outputs of the device show now.
@@ -312,6 +335,7 @@ fn known_devices(devices: &[impl Device]) -> Vec<KnownDevice> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::time::Instant;
 
     use super::*;
 
@@ -336,28 +360,57 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_worker_knows_its_listeners_from_the_start() {
-        let (sender, started) = mpsc::channel();
-        let start = move |_: &Pad, orders: Orders, _: &Replies| {
-            sender.send(orders.listeners.len()).unwrap();
-            Worker::start(orders, |_| Ok(()))
-        };
-        let mut plugged = Plugged::new(|| Some(vec![Pad]), start);
+    const LONGEST: Duration = Duration::from_secs(20);
+
+    /// A pad that is plugged in, with an input for it.
+    fn with_input(
+        talk: impl Fn(&Job<Orders>, &Pad, &Replies) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Plugged<Pad> {
+        let mut plugged = Plugged::new(|| Some(vec![Pad]), talk);
+        *plugged.devices.lock().unwrap() = Some(vec![Pad]);
         let device = DeviceRef { id: Some("Pad".into()), ..DeviceRef::default() };
         let patch = Patch { adapter: "Pad".into(), device, options: BTreeMap::new() };
-        let line = Line {
+        let open = Request::Open {
+            line: LineId(1),
             universe: 0,
             role: Role::Input,
             patch,
-            place: None,
-            told: Told::default(),
-            frame: None,
-            heard: Arc::new(Mutex::new(Heard::new(&BTreeMap::new()))),
+            init: None,
+            heard: BTreeMap::new(),
+            names: BTreeMap::new(),
+            was_found: false,
         };
-        plugged.lines.insert(LineId(1), line);
-        *plugged.devices.lock().unwrap() = Some(vec![Pad]);
-        plugged.connect(&Replies::channel().0);
-        assert_eq!(started.recv().unwrap(), 1);
+        plugged.handle(open, &Replies::channel().0);
+        plugged
+    }
+
+    #[test]
+    fn a_worker_knows_its_listeners_from_the_start() {
+        let (sender, started) = mpsc::channel();
+        let _plugged = with_input(move |job, _, _| {
+            sender.send(job.orders(|orders| orders.listeners.len())).unwrap();
+            Ok(())
+        });
+        assert_eq!(started.recv_timeout(LONGEST).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn a_device_that_cannot_be_opened_is_left_alone_once_nobody_needs_it() {
+        let (sender, opened) = mpsc::channel();
+        let mut plugged = with_input(move |_, _, _| {
+            sender.send(()).unwrap();
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        for _ in 0..2 {
+            opened.recv_timeout(LONGEST).expect("it is tried again while a line needs it");
+        }
+        let replies = Replies::channel().0;
+        plugged.handle(Request::Close { line: LineId(1) }, &replies);
+        let until = Instant::now() + LONGEST;
+        while !plugged.workers.is_empty() {
+            assert!(Instant::now() < until, "it is still tried again");
+            plugged.idle(&replies);
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 }
