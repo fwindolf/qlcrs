@@ -555,6 +555,8 @@ fn a_client_does_only_what_it_may() {
     let check = Proposal { label: "Edit".into(), commands: vec![], blind: false, number };
     let program = FunctionKind::Script(Script::new("systemcommand:true"));
     let program = Function { kind: program, ..scene.clone() };
+    let hidden = Script::java_script("let name = 'true'; Engine.systemCommand(name);");
+    let hidden = Function { kind: FunctionKind::Script(hidden), ..scene.clone() };
     let cases = [
         (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
         (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
@@ -571,6 +573,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
         (Right::SetChannels, Request::Preview(Some(Values::default()))),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
+        (Right::StartPrograms, edit(vec![Command::PutFunction(new, hidden)])),
         (Right::SetChannels, edit(vec![Command::PutCueStack(STACK, CueStack::default())])),
         (Right::SetChannels, Request::SimpleDesk(SimpleDeskAction::ResetUniverse(0))),
         (Right::Operate, Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))),

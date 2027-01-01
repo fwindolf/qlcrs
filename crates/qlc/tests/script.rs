@@ -1,4 +1,4 @@
-//! Scripts of QLC+ 4: read, edited and written.
+//! Scripts: read, edited and written.
 
 use qlcrs_core::*;
 use qlcrs_qlc::{Import, Library, Skipped, read_project};
@@ -57,6 +57,39 @@ fn a_script_follows_a_function_that_gets_another_number() {
 }
 
 #[test]
+fn a_script_of_qlc5_stays_in_javascript() {
+    let lines = "<Command>Engine.startFunction%282%29%3B%20%2F%2F%20Gr%C3%BCn</Command>\
+        <Command>Engine.setFixture(7, 0, 9)</Command><Command>Engine.isFunctionRunning(20)</Command>";
+    let import = read(" Version=\"2\"", lines);
+    // It starts the video, which cannot play yet.
+    assert!(!import.show.functions.contains_key(&IT));
+    let import = read(" Version=\"2\"", &lines.replace("282%29", "283%29"));
+    let text = "Engine.startFunction(3); // Grün\nEngine.setFixture(7, 0, 9)\nEngine.isFunctionRunning(20)";
+    let script = Script::java_script(text);
+    let is_it = |show: &Show| show.functions[&IT].kind == FunctionKind::Script(script.clone());
+    assert!(is_it(&import.show));
+    assert_eq!(Vec::from_iter(script.functions()), [FunctionId(3), FunctionId(20)]);
+    assert_eq!(Vec::from_iter(script.fixtures()), [FixtureId(7)]);
+
+    // One that is new in the file, and starts one that gets another number there.
+    let show = with(&import.show, FunctionId(2), "wait:1");
+    let new = Script::java_script("Engine.startFunction( 2 );\nlet id = 2;");
+    let function = Function { kind: FunctionKind::Script(new), ..show.functions[&IT].clone() };
+    let mut history = History::new(show);
+    let put = vec![Command::PutFunction(FunctionId(30), function)];
+    history.apply("Test", "Add", put).unwrap();
+    let file = import.original.write(history.show());
+    let again = read_project(&file, &Library::default()).unwrap().show;
+    assert!(is_it(&again), "{file}");
+    let moved = again.functions.iter().find(
+        |(_, it)| matches!(&it.kind, FunctionKind::Script(script) if script.text() == "wait:1"),
+    );
+    let expected = format!("Engine.startFunction( {} );\nlet id = 2;", moved.unwrap().0.0);
+    let expected = FunctionKind::Script(Script::java_script(&expected));
+    assert!(again.functions.values().any(|function| function.kind == expected), "{file}");
+}
+
+#[test]
 fn what_a_script_cannot_do_is_listed() {
     // A video cannot play yet.
     let import = read("", "<Command>waitfunctionstop%3A2</Command>");
@@ -69,12 +102,4 @@ fn what_a_script_cannot_do_is_listed() {
     assert!(import.show.functions.contains_key(&IT));
     let values = Skipped::Values { id: IT, name: "Steps".into(), count: 1 };
     assert!(import.skipped.contains(&values), "{:?}", import.skipped);
-}
-
-#[test]
-fn a_script_of_qlc_5_is_skipped() {
-    let import = read(" Version=\"2\"", "<Command>Engine.waitTime(1)%3B</Command>");
-    assert!(import.show.functions.is_empty());
-    let what = |skipped: &Skipped| matches!(skipped, Skipped::Unsupported { what, .. } if what == "Function/Script");
-    assert!(import.skipped.iter().any(what), "{:?}", import.skipped);
 }

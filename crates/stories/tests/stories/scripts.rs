@@ -1,6 +1,7 @@
 //! Stories in the editor of a script.
 
-use std::{env, fs, process};
+use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
 
 use gpui_kit::{App, TestAppContext};
 use qlcrs_core::{Command, Function, FunctionKind, LiveAction, Script};
@@ -23,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         script_system_command,
         script_stop_on_exit,
         script_test,
+        script_javascript,
     ]
 }
 
@@ -307,4 +309,42 @@ fn script_test() {
         screen.click(row(LOOP), cx);
         screen.wait(cx, |session| !session.is_active(EDITED));
     });
+}
+
+fn script_javascript() {
+    let text = "for (let value = 1; value < 3; value++) {\n  Engine.setFixture(1, 0, value);\n  \
+                Engine.waitTime(40);\n}";
+    in_window("story-script-javascript", move |screen, cx| {
+        open_editor(screen, Vec::new(), FunctionKind::Script(Script::java_script(text)), cx);
+        write(screen, "\n", cx);
+        add(screen, 1, cx);
+        let name = name_of(screen, LOOP, cx);
+        pick(screen, &name, cx);
+        add(screen, 6, cx);
+        screen.click("take", cx);
+        let wanted =
+            format!("{text}\nEngine.startFunction(6); // {name}\nEngine.waitTime(\"1s\");");
+        wait_for_text(screen, &wanted, cx);
+        screen.click("check-script", cx);
+        wait_until_told(screen, "No syntax errors found in the script", cx);
+        plays(screen, |session| session.is_active(LOOP), cx);
+        // It has set a channel, so it goes on until somebody stops it.
+        screen.click("test", cx);
+        screen.wait(cx, |session| !session.is_active(EDITED) && !session.is_active(LOOP));
+        write(screen, "\nEngine.start()", cx);
+        plays(screen, |session| session.now().devices.script_mistakes.contains_key(&EDITED), cx);
+        screen.click("check-script", cx);
+        wait_until_told(screen, "Line 8: TypeError: not a callable function", cx);
+    });
+}
+
+/// The check takes a moment.
+fn wait_until_told(screen: &Screen, text: &'static str, cx: &mut TestAppContext) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !is_there(screen, text, cx) {
+        assert!(Instant::now() < end, "nobody says: {text}");
+        cx.run_until_parked();
+        thread::sleep(Duration::from_millis(5));
+    }
+    screen.click("take", cx);
 }

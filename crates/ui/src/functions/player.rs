@@ -84,10 +84,11 @@ fn parts_of(show: &Show, function: &Function) -> Vec<Line> {
     items.collect()
 }
 
-/// Why a sound, or a program that a script starts, does not play.
+/// Why a sound, a script or a program that it starts does not play.
 pub fn problems_of(devices: &Devices, id: FunctionId) -> Vec<String> {
     let programs = devices.script_problems.get(&id).into_iter().flat_map(|all| all.values());
-    devices.sound_problems.get(&id).into_iter().chain(programs).cloned().collect()
+    let sound = devices.sound_problems.get(&id).into_iter();
+    sound.chain(devices.script_mistakes.get(&id)).chain(programs).cloned().collect()
 }
 
 impl Render for Player {

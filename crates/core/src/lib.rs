@@ -17,6 +17,7 @@ mod fixture;
 mod generic;
 mod group;
 mod history;
+mod java_script;
 mod matrix;
 mod matrix_widget;
 mod pad;
@@ -62,6 +63,7 @@ pub use fixture::{
 pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
+pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
     PatternSource, PictureMotion, Pixels, TextMotion, matrix_steps,
@@ -83,7 +85,7 @@ pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 pub use rdm::{RdmAnswer, RdmQuestion, Uid};
 pub use remap::{ChannelRef, Remap};
 pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, add_rig, change_fixture};
-pub use script::{Program, Script};
+pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,

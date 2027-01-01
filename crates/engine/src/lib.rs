@@ -840,6 +840,9 @@ impl Engine {
             self.programs.start(script, program);
         }
         self.programs.report(self.history.show(), &mut self.devices);
+        if self.devices.script_mistakes != *self.playback.script_mistakes() {
+            self.devices.script_mistakes = self.playback.script_mistakes().clone();
+        }
         let listeners = self.playback.listeners();
         if listeners.is_empty() {
             self.devices.input_problem = None;

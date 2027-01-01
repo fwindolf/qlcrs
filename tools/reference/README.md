@@ -72,6 +72,18 @@ out. QLCrs differs on purpose here:
 | `random(2s,1s)` can wait for hours, because the smaller number has to come first. | The order does not matter. |
 | A program that does not start is not mentioned. | Clients are told. |
 
+Scripts of QLC+ 5 are in JavaScript, and follow the code of 5.4.0 (`scriptrunner.cpp`). Scripts of QLC+ 4 keep their
+language and their timing, where 5.4.0 translates them. Different on purpose:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| What a script does happens a tick or more after it starts or has waited, depending on the computer. | It happens in the same tick, unless all scripts together calculate for longer than 5 ms in it. |
+| Once the text of a script is over, the channels that it has set keep their values until the project is closed. | The script goes on until somebody stops it, and then lets go of them. |
+| A script that never waits takes a processor for itself. A wait of less than a tick is no wait. | It goes on with the next tick after 1000 calls. A wait of less than a tick takes one. |
+| `getFunctionAttribute` and `setFunctionAttribute` know all attributes of a function. | They only know the first one, the intensity. Others are 0 and do not change. |
+| A mistake ends the script, and only the log says so. | Clients are told. |
+| In a show, an item without a duration lasts as long as all waits of its script, which hangs if it never ends. | The same, but waits in a loop count once, and only times that are written as such. |
+
 A palette that is spread over more than 16 fixtures, some of which stand in the same place, gives these another order in
 QLC+: its sorting does not keep equal ones as they were, and is not the same on every system. In QLCrs, they stay in the
 order of the scene.

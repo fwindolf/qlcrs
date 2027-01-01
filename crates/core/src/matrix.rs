@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::beat::BeatClock;
 use crate::playback::pixel_parts;
 use crate::{
-    BandScale, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder, Show,
-    Tempo, Values,
+    BandScale, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
+    RunningScript, Show, Tempo, Values,
 };
 
 /// Draws a pattern on a fixture group. A step lasts as long as the duration of the function.
@@ -147,13 +147,17 @@ pub trait Pattern: fmt::Debug + Send {
     }
 }
 
-/// Loads the patterns that need more than this crate has: a script engine, fonts and files. What takes
-/// long is loaded later, see [`Pattern::is_ready`].
+/// Loads the patterns that need more than this crate has: a script engine, fonts and files. What takes long is
+/// loaded later, see [`Pattern::is_ready`]. It also runs scripts in JavaScript.
 pub trait PatternSource: fmt::Debug + Send {
     /// `None` if the source is not a valid script.
     fn script(&mut self, source: &str) -> Option<Box<dyn Pattern>>;
     fn text(&mut self, text: &MatrixText) -> Box<dyn Pattern>;
     fn picture(&mut self, picture: &MatrixPicture) -> Box<dyn Pattern>;
+    /// Starts a script in JavaScript. `None` if there is nothing that could run it.
+    fn run(&mut self, source: &str) -> Option<Box<dyn RunningScript>>;
+    /// A tick begins, in which these scripts may take a little time.
+    fn begin_tick(&mut self);
 }
 
 /// Leaves the matrices dark that need more than this crate has.
@@ -170,6 +174,10 @@ impl PatternSource for NoPatterns {
     fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
         Box::new(Dark)
     }
+    fn run(&mut self, _source: &str) -> Option<Box<dyn RunningScript>> {
+        None
+    }
+    fn begin_tick(&mut self) {}
 }
 
 #[derive(Debug)]

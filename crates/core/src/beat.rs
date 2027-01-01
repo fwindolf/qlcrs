@@ -63,6 +63,9 @@ pub enum BeatSource {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct BeatClock {
     beats: Beats,
+    /// A script has set another tempo, which holds until somebody changes the one of the show.
+    #[serde(default)]
+    script_bpm: Option<Bpm>,
     length_ms: u32,
     since_ms: u32,
     /// By how much the last beat came late, because ticks do not fall exactly on beats.
@@ -77,6 +80,7 @@ impl Default for BeatClock {
     fn default() -> Self {
         let mut clock = Self {
             beats: Beats::default(),
+            script_bpm: None,
             length_ms: 0,
             since_ms: 0,
             late_ms: 0,
@@ -92,8 +96,21 @@ impl BeatClock {
     pub fn set(&mut self, beats: Beats) {
         if self.beats != beats {
             self.beats = beats;
+            self.script_bpm = None;
             self.restart();
         }
+    }
+
+    /// As in QLC+, this does nothing while the beats come from elsewhere.
+    pub fn set_bpm(&mut self, bpm: Bpm) {
+        if self.runs() && self.bpm() != bpm {
+            self.script_bpm = Some(bpm);
+            self.restart();
+        }
+    }
+
+    fn bpm(&self) -> Bpm {
+        self.script_bpm.unwrap_or(self.beats.bpm)
     }
 
     fn restart(&mut self) {
@@ -106,7 +123,7 @@ impl BeatClock {
     /// make up for them.
     fn next_length(&mut self) {
         const MINUTE: u32 = 60_000_000;
-        let bpm = self.beats.bpm.thousandths();
+        let bpm = self.bpm().thousandths();
         self.length_ms = MINUTE / bpm;
         if !bpm.is_multiple_of(1000) {
             self.rest += MINUTE % bpm;

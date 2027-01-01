@@ -71,7 +71,7 @@ impl Programs {
     }
 }
 
-/// Drops the problems with programs that scripts no longer name.
+/// Drops the problems with programs that scripts no longer name, as far as that can be known.
 pub fn forget_unused(devices: &mut Devices, show: &Show) {
     devices.script_problems.retain(|id, problems| {
         let Some(FunctionKind::Script(script)) =
@@ -79,7 +79,8 @@ pub fn forget_unused(devices: &mut Devices, show: &Show) {
         else {
             return false;
         };
-        problems.retain(|name, _| script.programs().any(|program| program.name == *name));
+        let names = |name: &str| script.programs().any(|program| program.name == name);
+        problems.retain(|name, _| script.hides_programs() || names(name));
         !problems.is_empty()
     });
 }

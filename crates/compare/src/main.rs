@@ -32,9 +32,9 @@ use std::{env, fs, thread};
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Elsewhere, Frame, Function,
     FunctionId, FunctionKind, GrandMaster, LiveAction, Matrix, MatrixDrives, Passthrough,
-    PatternRef, Plan, Playback, RunOrder, Script, Show, SideFader, SimpleDeskAction,
-    SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind,
-    console_pages,
+    PatternRef, Plan, Playback, RunOrder, Script, ScriptLanguage, Show, SideFader,
+    SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
+    WidgetKind, console_pages,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -357,7 +357,8 @@ fn edit(show: &mut Show, with_all: bool) {
             }
             FunctionKind::Audio(_) => {}
             FunctionKind::Script(script) => {
-                *script = Script::new(&format!("// edited: 100 %\n{}", script.text()));
+                let text = format!("// edited: 100 %\n{}", script.text());
+                *script = Script::of(script.language(), &text);
             }
         }
     }
@@ -632,7 +633,10 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
         FunctionKind::Matrix(Matrix { pattern: PatternRef::Text(_), .. }) => return true,
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
         // The scripts of QLC+ 5 have a clock of their own. Comparing must not start programs.
-        FunctionKind::Script(script) => return !qlc4 || script.programs().next().is_some(),
+        FunctionKind::Script(script) => {
+            let is_java_script = script.language() == ScriptLanguage::JavaScript;
+            return !qlc4 || is_java_script || script.programs().next().is_some();
+        }
         // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
         FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),
         // QLC+ 4 is a tick ahead with steps that do not start exactly on one.

@@ -14,9 +14,11 @@ use gpui_kit::component::input::{
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use qlcrs_core::{Command, FunctionId, FunctionKind, Script};
+use qlcrs_core::{Command, FunctionId, FunctionKind, Script, ScriptLanguage};
 
-use super::form::problem;
+use self::commands::Change;
+
+use super::form::{label, problem};
 use super::player::problems_of;
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
@@ -141,6 +143,10 @@ impl ScriptEditor {
         });
     }
 
+    fn language(&self) -> ScriptLanguage {
+        self.script.language()
+    }
+
     fn rest(&mut self, cx: &mut Context<Self>) {
         self.resting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
@@ -155,7 +161,7 @@ impl ScriptEditor {
         if typed == self.shown {
             return;
         }
-        let script = Script::new(&typed);
+        let script = Script::of(self.language(), &typed);
         (self.script, self.shown) = (script.clone(), typed);
         let Some(old) = self.session.read(cx).draft(self.id) else { return };
         if script_of(old).is_none_or(|old| *old == script) {
@@ -192,8 +198,8 @@ impl ScriptEditor {
 
     fn add(&mut self, add: Add, window: &mut Window, cx: &mut Context<Self>) {
         match add {
-            Add::Start => self.ask_for_functions("startfunction", "Start function", window, cx),
-            Add::Stop => self.ask_for_functions("stopfunction", "Stop function", window, cx),
+            Add::Start => self.ask_for_functions(Change::Start, "Start function", window, cx),
+            Add::Stop => self.ask_for_functions(Change::Stop, "Stop function", window, cx),
             Add::Blackout => self.ask_for_blackout(window, cx),
             Add::Fixture => self.ask_for_channels(window, cx),
             Add::System => self.ask_for_program(window, cx),
@@ -202,7 +208,11 @@ impl ScriptEditor {
             Add::Random => self.ask_for_random(window, cx),
             Add::Path => {
                 pick_file("Select file", window, cx, |this: &mut Self, path, window, cx| {
-                    this.insert(commands::path(&path.to_string_lossy()), window, cx);
+                    this.insert(
+                        commands::path(this.language(), &path.to_string_lossy()),
+                        window,
+                        cx,
+                    );
                 })
             }
         }
@@ -210,7 +220,7 @@ impl ScriptEditor {
 
     fn ask_for_functions(
         &self,
-        command: &'static str,
+        change: Change,
         title: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -227,7 +237,7 @@ impl ScriptEditor {
         pick_functions(pick, window, cx, move |functions, window, cx| {
             _ = this.update(cx, |this, cx| {
                 let show = this.session.read(cx).now().show.clone();
-                let lines = commands::with_functions(command, &functions, &show);
+                let lines = commands::with_functions(this.language(), change, &functions, &show);
                 this.insert_lines(lines, window, cx);
             });
         });
@@ -243,7 +253,11 @@ impl ScriptEditor {
             move |channels, window, cx| {
                 _ = this.update(cx, |this, cx| {
                     let show = this.session.read(cx).now().show.clone();
-                    this.insert_lines(commands::set_fixtures(&channels, &show), window, cx);
+                    this.insert_lines(
+                        commands::set_fixtures(this.language(), &channels, &show),
+                        window,
+                        cx,
+                    );
                 });
             },
         );
@@ -285,7 +299,7 @@ impl ScriptEditor {
             div().track_focus(&focus).child(tick).into_any_element()
         };
         self.ask("Blackout", form, window, cx, move |this, window, cx| {
-            this.insert_lines(commands::blackout(chosen.get()), window, cx);
+            this.insert_lines(commands::blackout(this.language(), chosen.get()), window, cx);
             true
         });
         window.defer(cx, move |window, cx| first.focus(window, cx));
@@ -311,7 +325,7 @@ impl ScriptEditor {
                 window.refresh();
                 return false;
             };
-            this.insert_lines(commands::wait(time), window, cx);
+            this.insert_lines(commands::wait(this.language(), time), window, cx);
             true
         });
     }
@@ -337,7 +351,7 @@ impl ScriptEditor {
         let first = from.clone();
         self.ask("Random number", form, window, cx, move |this, window, cx| {
             let (from, to) = (from.read(cx).value(cx), to.read(cx).value(cx));
-            this.insert(format!("random({from},{to})"), window, cx);
+            this.insert(commands::random(this.language(), from, to), window, cx);
             true
         });
         first.update(cx, |field, cx| field.focus(window, cx));
@@ -354,7 +368,7 @@ impl ScriptEditor {
             let form = form_of_field("Arguments", field);
             this.ask("System command", form, window, cx, move |this, window, cx| {
                 let arguments = typed.read(cx).value();
-                let line = commands::system(&path.to_string_lossy(), &arguments);
+                let line = commands::system(this.language(), &path.to_string_lossy(), &arguments);
                 this.insert_lines(line, window, cx);
                 true
             });
@@ -363,8 +377,21 @@ impl ScriptEditor {
 
     fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.take(cx);
-        let results = commands::check(&self.text.read(cx).value());
-        tell("Script check results", results, window, cx);
+        let text = self.text.read(cx).value().to_string();
+        const TITLE: &str = "Script check results";
+        match self.language() {
+            ScriptLanguage::Commands => tell(TITLE, commands::check(&text), window, cx),
+            ScriptLanguage::JavaScript => {
+                let results =
+                    cx.background_spawn(async move { commands::check_java_script(&text) });
+                let told = cx.spawn_in(window, async move |_, cx| {
+                    let results = results.await;
+                    // The window may be closed by now.
+                    _ = cx.update(|window, cx| tell(TITLE, results, window, cx));
+                });
+                told.detach();
+            }
+        }
     }
 
     fn test(&mut self, runs: bool, cx: &mut Context<Self>) {
@@ -487,10 +514,11 @@ impl Render for ScriptEditor {
         let runs = self.tester.read(cx).is_running(cx);
         let session = self.session.read(cx).now();
         let can_test = !session.live.operating;
+        let is_java_script = self.language() == ScriptLanguage::JavaScript;
         let problems = problems_of(&session.devices, self.id);
         let problems: Vec<_> = problems.into_iter().map(|text| problem(text, cx)).collect();
         let text = Editor::new(&self.text).aria_label("Script").bordered(false).size_full();
-        let text = div().id("script-text").test_support().flex_1().min_w_0().h_full().child(text);
+        let text = div().id("script-text").test_support().flex_1().min_h_0().w_full().child(text);
         // The text passes them on once it has nothing to undo, and then they would be for all functions.
         let text = text.on_action(|_: &Undo, _, _| {}).on_action(|_: &Redo, _, _| {});
         v_flex()
@@ -502,15 +530,16 @@ impl Render for ScriptEditor {
                             .on_click(cx.listener(move |this, _, _, cx| this.test(runs, cx))),
                     )
                     .child(divider(cx))
-                    .child(self.name.clone()),
+                    .child(self.name.clone())
+                    .children(is_java_script.then(|| label("JavaScript", cx))),
             )
-            .children(problems)
             .child(
                 component::h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(text)
+                    // Beside the buttons, which stay where they are when a mistake shows.
+                    .child(v_flex().flex_1().min_w_0().h_full().children(problems).child(text))
                     .child(self.tools(cx)),
             )
     }

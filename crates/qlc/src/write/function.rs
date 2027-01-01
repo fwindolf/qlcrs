@@ -4,8 +4,8 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use qlcrs_core::{
     Axis, Blend, Drives, Efx, EfxFixture, Fan, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
-    PictureMotion, RunOrder, Scene, Shape, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline,
-    Timing, Values,
+    PictureMotion, RunOrder, Scene, ScriptLanguage, Shape, Speed, SpeedSource, Spread, Tempo,
+    TextMotion, Timeline, Timing, Values,
 };
 
 use super::Writer;
@@ -103,6 +103,9 @@ impl Writer<'_> {
                 element.children.push(source.containing(&audio.file));
             }
             FunctionKind::Script(script) => {
+                if script.language() == ScriptLanguage::JavaScript {
+                    element.set("Version", 2);
+                }
                 element.field("Direction", "Forward");
                 element.field("RunOrder", run_order(RunOrder::Loop));
                 let script = script.renumbered(

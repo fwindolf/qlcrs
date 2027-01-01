@@ -474,6 +474,11 @@ impl Plan {
         }
     }
 
+    pub(crate) fn has_channel(&self, fixture: FixtureId, channel: u32) -> bool {
+        let channel = u16::try_from(channel).ok();
+        channel.is_some_and(|channel| self.channel(fixture, channel).is_some())
+    }
+
     fn channel(&self, fixture: FixtureId, channel: u16) -> Option<(usize, PlannedChannel)> {
         let fixture = self.fixtures.get(&fixture)?;
         let channel = usize::from(channel);
@@ -974,6 +979,14 @@ impl Received {
     }
 }
 
+/// What scripts in JavaScript need of the playback around them.
+pub(crate) struct Stage<'a> {
+    pub plan: &'a Plan,
+    /// Those of the tick before, before grand master and blackout.
+    pub values: &'a [u8],
+    pub sources: &'a mut dyn PatternSource,
+}
+
 /// What happened to functions in a tick.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RunEvent {
@@ -1023,6 +1036,7 @@ pub(crate) enum FaderChange {
         fixture: FixtureId,
         channel: u32,
         value: u8,
+        fade_ms: u32,
         level: f64,
     },
     /// A script has ended.
@@ -1765,6 +1779,11 @@ impl Playback {
         self.runner.take_programs()
     }
 
+    /// Why scripts ended early, until they start again.
+    pub fn script_mistakes(&self) -> &BTreeMap<FunctionId, String> {
+        self.runner.script_mistakes()
+    }
+
     pub(crate) fn take_run_events(&mut self) -> Vec<RunEvent> {
         self.runner.take_events()
     }
@@ -2191,7 +2210,7 @@ impl Playback {
                 let ends = |fader: &&mut Fader| fader.owner == owner && fader.stopping;
                 self.faders.iter_mut().filter(ends).for_each(|fader| fader.paused = on);
             }
-            FaderChange::Set { script, fixture, channel, value, level } => {
+            FaderChange::Set { script, fixture, channel, value, fade_ms, level } => {
                 let channel = u16::try_from(channel).ok();
                 let planned = channel.and_then(|channel| self.plan.channel(fixture, channel));
                 let Some((index, PlannedChannel { can_fade, intensity, .. })) = planned else {
@@ -2204,11 +2223,16 @@ impl Playback {
                 if is_new {
                     fader.level = level;
                 }
-                let new = Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) };
-                match fader.fades.iter_mut().find(|fade| fade.index == index) {
-                    Some(fade) => *fade = new,
-                    None => fader.fades.push(new),
-                }
+                let fade = match fader.fades.iter().position(|fade| fade.index == index) {
+                    Some(at) => &mut fader.fades[at],
+                    None => {
+                        let current = self.values[index].into();
+                        let fade = Fade { can_fade, intensity, ..Fade::fixed(index, 1, current) };
+                        fader.fades.push(fade);
+                        fader.fades.last_mut().expect("just added")
+                    }
+                };
+                fade.retarget(value.into(), fade_ms);
             }
             FaderChange::LetGo { script } => {
                 let holds =
@@ -2283,7 +2307,10 @@ impl Playback {
         self.now_ms += i64::from(elapsed_ms);
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.before_tick(&layout, playback, elapsed_ms));
-        for change in self.runner.tick(&self.plan.functions, elapsed_ms) {
+        let plan = self.plan.clone();
+        self.patterns.begin_tick();
+        let stage = Stage { plan: &plan, values: &self.values, sources: &mut *self.patterns };
+        for change in self.runner.tick(stage, elapsed_ms) {
             self.change_fader(change);
         }
         self.with_desk(|desk, playback| desk.pads_follow(&layout, playback));

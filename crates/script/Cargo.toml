@@ -1,6 +1,6 @@
 [package]
 name = "qlcrs-script"
-description = "Runs the JavaScript patterns of RGB matrices."
+description = "Runs the JavaScript of QLC+: patterns of RGB matrices, and scripts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

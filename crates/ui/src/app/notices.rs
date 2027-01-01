@@ -32,7 +32,8 @@ pub(super) fn silent(now: &Snapshot) -> Vec<Silent> {
     let devices = &now.devices;
     let programs =
         devices.script_problems.iter().flat_map(|(id, all)| all.values().map(move |it| (id, it)));
-    let functions = devices.sound_problems.iter().chain(&devices.matrix_problems).chain(programs);
+    let functions = devices.sound_problems.iter().chain(&devices.matrix_problems);
+    let functions = functions.chain(&devices.script_mistakes).chain(programs);
     let functions = functions.map(|(id, problem)| (Some(*id), problem));
     let input = devices.input_problem.iter().map(|problem| (None, problem));
     let all = functions.chain(input);

@@ -126,6 +126,10 @@ impl PatternSource for Scripts {
     fn picture(&mut self, picture: &MatrixPicture) -> Box<dyn Pattern> {
         Box::new(Missing { asks: if picture.file == "slow.png" { 4 } else { 2 } })
     }
+    fn run(&mut self, _source: &str) -> Option<Box<dyn RunningScript>> {
+        None
+    }
+    fn begin_tick(&mut self) {}
 }
 
 fn plain(colour: u32) -> Matrix {

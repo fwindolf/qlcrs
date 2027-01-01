@@ -1,4 +1,6 @@
-//! Runs the JavaScript patterns of RGB matrices, with the interface that QLC+ gives them.
+//! Runs the JavaScript of QLC+ with the interface that it gives them: the patterns of RGB matrices, and scripts.
+
+mod running;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Sender, channel};
@@ -7,6 +9,8 @@ use std::thread;
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsObject, JsString, JsValue, Source};
 use qlcrs_core::{Pattern, Pixels};
+
+pub use crate::running::{Patience, Running, check};
 
 /// A script that loops for longer than this is stuck. It also holds up the playback until then.
 const MAX_ITERATIONS: u64 = 1_000_000;

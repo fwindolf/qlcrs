@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 35;
+pub const VERSION: u32 = 36;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -353,6 +353,8 @@ pub struct Devices {
     /// By the names of the programs that scripts could not start: why not. They stay until the script can
     /// start them or no longer names them.
     pub script_problems: BTreeMap<FunctionId, BTreeMap<String, String>>,
+    /// Why scripts in JavaScript ended early, until they start again or somebody edits them.
+    pub script_mistakes: BTreeMap<FunctionId, String>,
     /// Why audio triggers that are on, and matrices that show the sound, hear nothing.
     pub input_problem: Option<String>,
 }

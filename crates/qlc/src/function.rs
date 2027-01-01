@@ -6,8 +6,8 @@ use qlcrs_core::{
     Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture, Fan,
     FanAxis, FanOrder, FanShape, FixtureId, Function, FunctionId, FunctionKind, GroupId, Look,
     Matrix, MatrixDrives, MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion,
-    RunOrder, Scene, Script, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread,
-    Tempo, TextMotion, Timeline, TimelineItem, Timing, Track, Values,
+    RunOrder, Scene, Script, ScriptLanguage, Sequence, SequenceStep, Shape, Show, Speed,
+    SpeedSource, Spread, Tempo, TextMotion, Timeline, TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
@@ -80,8 +80,7 @@ impl Functions {
             "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
             "Show" => FunctionKind::Timeline(read_timeline(node, skip)),
             "Audio" => FunctionKind::Audio(read_audio(node)),
-            // From version 2 on, which QLC+ 5 writes, they are in JavaScript.
-            "Script" if node.attribute("Version").map_or(0, number) < 2 => {
+            "Script" => {
                 let script = read_script(node);
                 let exists = |(fixture, channel): &(FixtureId, u32)| {
                     let fixture = show.fixtures.get(fixture);
@@ -301,7 +300,11 @@ fn read_script(node: Node) -> Script {
     let lines = commands.map(|command| {
         percent_decode_str(command.text().unwrap_or_default()).decode_utf8_lossy().into_owned()
     });
-    Script::new(&Vec::from_iter(lines).join("\n"))
+    let language = match node.attribute("Version").map_or(1, number) {
+        ..2 => ScriptLanguage::Commands,
+        2.. => ScriptLanguage::JavaScript,
+    };
+    Script::of(language, &Vec::from_iter(lines).join("\n"))
 }
 
 fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {

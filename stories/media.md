@@ -40,3 +40,4 @@ In QLC+ 5: `AudioEditor.qml`, `VideoEditor.qml`, `ScriptEditor.qml`.
 | script-system-command | 4 5 | starts another program | it starts with its arguments |
 | script-stop-on-exit | 4 5 | sets `stoponexit:false` | functions go on when the script ends |
 | script-test | 4 5 | plays it from the editor | it runs |
+| script-javascript | 5 | opens, edits, checks and plays a script of QLC+ 5, which is in JavaScript | its calls of `Engine` do what the commands do, and a mistake is named |

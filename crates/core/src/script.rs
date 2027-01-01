@@ -4,16 +4,34 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::java_script::calls;
 use crate::{FOREVER, FixtureId, FunctionId};
 
-/// Commands that run one after the other, in the language of the scripts of QLC+ 4.
+/// Commands that run one after the other.
 ///
-/// Like in QLC+, a line that cannot run does nothing, and the script goes on with the next one.
+/// Like in QLC+ 4, a line that cannot run does nothing, and the script goes on with the next one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
+#[serde(from = "Written", into = "Written")]
 pub struct Script {
+    language: ScriptLanguage,
     text: String,
+    /// In JavaScript, one for each call that [`calls`] finds.
     lines: Arc<[Line]>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScriptLanguage {
+    /// The one of QLC+ 4.
+    #[default]
+    Commands,
+    /// The one of QLC+ 5, whose object `Engine` has the commands.
+    JavaScript,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Written {
+    language: ScriptLanguage,
+    text: String,
 }
 
 /// A program that a script starts.
@@ -24,16 +42,37 @@ pub struct Program {
     pub arguments: Vec<String>,
 }
 
+impl Program {
+    /// Takes the words of a command apart. Single quotes keep words together.
+    pub fn from_command(command: &str) -> Option<Self> {
+        let mut words = Vec::new();
+        let mut word = None::<String>;
+        let mut is_quoted = false;
+        for letter in command.chars() {
+            if letter == '\'' {
+                is_quoted = !is_quoted;
+                word.get_or_insert_default();
+            } else if letter.is_whitespace() && !is_quoted {
+                words.extend(word.take());
+            } else {
+                word.get_or_insert_default().push(letter);
+            }
+        }
+        let mut words = words.into_iter().chain(word);
+        Some(Self { name: words.next()?, arguments: words.collect() })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Line {
+pub(crate) struct Line {
     /// Where a line names a function or a fixture, in the text.
-    refers_to: Option<(Target, Range<usize>)>,
-    instruction: Option<Instruction>,
-    is_wrong: bool,
+    pub refers_to: Option<(Target, Range<usize>)>,
+    pub instruction: Option<Instruction>,
+    pub is_wrong: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+pub(crate) enum Target {
     Function(FunctionId),
     Fixture(FixtureId),
 }
@@ -51,6 +90,8 @@ pub(crate) enum Instruction {
     WaitForKey,
     WaitForStart(FunctionId),
     WaitForStop(FunctionId),
+    /// Reads or changes something of the function. Only in JavaScript.
+    Look(FunctionId),
     SetChannel {
         fixture: Number,
         channel: Number,
@@ -86,7 +127,30 @@ impl Script {
             }
         }
         let lines = tokens.iter().map(|tokens| tokens.line(&labels)).collect();
-        Self { text, lines }
+        Self { language: ScriptLanguage::Commands, text, lines }
+    }
+
+    /// A script of QLC+ 5.
+    pub fn java_script(text: &str) -> Self {
+        let text = text.replace("\r\n", "\n").replace("\n\r", "\n").replace('\r', "\n");
+        let text = text.trim_end_matches('\n').to_owned();
+        Self { language: ScriptLanguage::JavaScript, lines: calls(&text).into(), text }
+    }
+
+    pub fn of(language: ScriptLanguage, text: &str) -> Self {
+        match language {
+            ScriptLanguage::Commands => Self::new(text),
+            ScriptLanguage::JavaScript => Self::java_script(text),
+        }
+    }
+
+    pub fn language(&self) -> ScriptLanguage {
+        self.language
+    }
+
+    /// Whether it can start programs that [`Self::programs`] does not know.
+    pub fn hides_programs(&self) -> bool {
+        self.language == ScriptLanguage::JavaScript && self.text.contains("systemCommand")
     }
 
     pub fn text(&self) -> &str {
@@ -142,13 +206,15 @@ impl Script {
 
     pub fn is_random(&self) -> bool {
         let is_random = |number: &Number| matches!(number, Number::Random(..));
-        self.instructions().any(|instruction| match instruction {
-            Instruction::Wait(time) => is_random(time),
-            Instruction::SetChannel { fixture, channel, value } => {
-                [fixture, channel, value].into_iter().any(is_random)
-            }
-            _ => false,
-        })
+        let draws = self.language == ScriptLanguage::JavaScript && self.text.contains("random");
+        draws
+            || self.instructions().any(|instruction| match instruction {
+                Instruction::Wait(time) => is_random(time),
+                Instruction::SetChannel { fixture, channel, value } => {
+                    [fixture, channel, value].into_iter().any(is_random)
+                }
+                _ => false,
+            })
     }
 
     /// The same script for a show that has other numbers for its functions and fixtures.
@@ -167,10 +233,10 @@ impl Script {
                 text.replace_range(range, &new.to_string());
             }
         }
-        Self::new(&text)
+        Self::of(self.language, &text)
     }
 
-    /// How long all waits take together, at most.
+    /// How long all waits take together, at most. What repeats in JavaScript counts once.
     pub(crate) fn length_ms(&self) -> u32 {
         let waits = self.instructions().map(|instruction| match instruction {
             Instruction::Wait(Number::Fixed(time) | Number::Random(_, time)) => *time,
@@ -192,15 +258,37 @@ impl Script {
     }
 }
 
-impl From<String> for Script {
-    fn from(text: String) -> Self {
-        Self::new(&text)
+impl From<Written> for Script {
+    fn from(Written { language, text }: Written) -> Self {
+        Self::of(language, &text)
     }
 }
 
-impl From<Script> for String {
-    fn from(script: Script) -> Self {
-        script.text
+impl From<Script> for Written {
+    fn from(Script { language, text, .. }: Script) -> Self {
+        Self { language, text }
+    }
+}
+
+impl Instruction {
+    /// What it names.
+    pub fn target(&self) -> Option<Target> {
+        match self {
+            Self::Start(id)
+            | Self::Stop(id)
+            | Self::WaitForStart(id)
+            | Self::WaitForStop(id)
+            | Self::Look(id) => Some(Target::Function(*id)),
+            Self::SetChannel { fixture, .. } => {
+                fixture.fixed().map(|id| Target::Fixture(FixtureId(id)))
+            }
+            Self::StopOnExit(_)
+            | Self::Blackout(_)
+            | Self::Wait(_)
+            | Self::WaitForKey
+            | Self::Run(_)
+            | Self::Jump(_) => None,
+        }
     }
 }
 
@@ -225,7 +313,7 @@ impl Number {
 
 /// Reads "1m30s", "1s500ms", "1.5" seconds or a number, the way QLC+ does. It is 0 if it is none of
 /// them.
-fn milliseconds(text: &str) -> u32 {
+pub fn milliseconds(text: &str) -> u32 {
     if text == "∞" {
         return FOREVER;
     }
@@ -345,18 +433,7 @@ impl<'a> Tokens<'a> {
             "jump" => labels.get(value).copied().map(Instruction::Jump),
             _ => None,
         };
-        let refers_to = match &instruction {
-            Some(
-                Instruction::Start(id)
-                | Instruction::Stop(id)
-                | Instruction::WaitForStart(id)
-                | Instruction::WaitForStop(id),
-            ) => Some(Target::Function(*id)),
-            Some(Instruction::SetChannel { fixture, .. }) => {
-                fixture.fixed().map(|id| Target::Fixture(FixtureId(id)))
-            }
-            _ => None,
-        };
+        let refers_to = instruction.as_ref().and_then(Instruction::target);
         let is_wrong = self.has_mistake
             || matches!(instruction, None | Some(Instruction::Blackout(None)))
             || *keyword == "wait" && Number::of(value).is_none();

@@ -9,20 +9,23 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use image::ImageError;
-use qlcrs_core::{MatrixPicture, MatrixText, Pattern, PatternSource};
-use qlcrs_script::{Description, JavaScript};
+use qlcrs_core::{MatrixPicture, MatrixText, Pattern, PatternSource, RunningScript};
+use qlcrs_script::{Description, JavaScript, Patience, Running};
+
+pub use qlcrs_script::check as check_script;
 
 use crate::later::{Later, Loader};
 use crate::picture::Pictures;
 use crate::text::{Fonts, Text};
 
-/// Copies share the script engine, the fonts and the pictures. [`Self::default`] waits until a text or
+/// Copies share everything. [`Self::default`] waits until a text or
 /// picture is loaded, which can take long.
 #[derive(Clone, Debug, Default)]
 pub struct Patterns {
     scripts: JavaScript,
     fonts: Fonts,
     pictures: Pictures,
+    patience: Patience,
     background: Option<Background>,
     /// Where the project is, which is where its pictures are.
     folder: Option<PathBuf>,
@@ -93,5 +96,13 @@ impl PatternSource for Patterns {
             Some(background) => background.pictures.load(load),
             None => Later::now(load()),
         })
+    }
+
+    fn run(&mut self, source: &str) -> Option<Box<dyn RunningScript>> {
+        Some(Box::new(Running::start(source, self.patience.clone())))
+    }
+
+    fn begin_tick(&mut self) {
+        self.patience.renew();
     }
 }
