@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, Role};
 
 use crate::{LineId, LineState, Reply, Request};
 
@@ -73,6 +76,29 @@ impl Told {
     }
 }
 
+/// Tells the engine which devices there are when that changes, and at first also that there are none.
+#[derive(Clone, Debug, Default)]
+pub struct ToldDevices(Option<Vec<KnownDevice>>);
+
+impl ToldDevices {
+    pub fn tell(&mut self, devices: Vec<KnownDevice>, replies: &Replies) {
+        if self.0.as_ref() != Some(&devices) {
+            replies.send(Reply::Devices(devices.clone()));
+            self.0 = Some(devices);
+        }
+    }
+}
+
+/// A device that is recognised by its name. `line` is its position in the list of QLC+.
+pub fn known_device(
+    name: String,
+    line: Option<u32>,
+    roles: BTreeMap<Role, Vec<DeviceOption>>,
+) -> KnownDevice {
+    let device = DeviceRef { id: Some(name.clone()), name: None, line };
+    KnownDevice { device, name, roles, output_line: None }
+}
+
 /// Runs an adapter until the engine closes the connection.
 ///
 /// Pings are answered between calls to the driver, so a driver that hangs is noticed.
@@ -134,6 +160,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn the_list_of_devices_is_told_when_it_changes_and_at_first_also_when_it_is_empty() {
+        let (replies, received) = Replies::channel();
+        let pad = || known_device("Pad".into(), None, BTreeMap::new());
+        let mut told = ToldDevices::default();
+        for devices in [vec![], vec![], vec![pad()], vec![pad()], vec![]] {
+            told.tell(devices, &replies);
+        }
+        drop(replies);
+        let lists = [vec![], vec![pad()], vec![]].map(Reply::Devices);
+        assert_eq!(received.iter().collect::<Vec<_>>(), lists);
+    }
 
     #[test]
     fn a_flood_waits_for_the_engine() {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use qlcrs_core::{DeviceRef, KnownDevice, Role};
 use qlcrs_device::midi::{self, Clock};
-use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request, Told};
+use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request, Told, ToldDevices};
 
 use crate::find::{Found, find};
 use crate::message::{self, OUTPUTS, Settings};
@@ -19,8 +19,7 @@ pub struct Midi<P: Ports> {
     /// Inputs and outputs that had different devices at the same time. So when the device of one is
     /// gone, that of the other cannot be the same one at another USB port.
     apart: BTreeSet<(LineId, LineId)>,
-    /// What the engine was told last.
-    known: Option<Vec<KnownDevice>>,
+    known: ToldDevices,
 }
 
 /// The lines that listen to a device.
@@ -46,18 +45,21 @@ struct Line {
 impl<P: Ports> Midi<P> {
     pub fn new(ports: P) -> Self {
         let (inputs, outputs) = Default::default();
-        Self { ports, lines: BTreeMap::new(), inputs, outputs, apart: BTreeSet::new(), known: None }
+        Self {
+            ports,
+            lines: BTreeMap::new(),
+            inputs,
+            outputs,
+            apart: BTreeSet::new(),
+            known: ToldDevices::default(),
+        }
     }
 
     /// Notices devices that came or went.
     fn look_around(&mut self, replies: &Replies) {
         let inputs = self.ports.inputs();
         let outputs = self.ports.outputs();
-        let known = known_devices(&inputs, &outputs);
-        if self.known.as_ref() != Some(&known) {
-            replies.send(Reply::Devices(known.clone()));
-            self.known = Some(known);
-        }
+        self.known.tell(known_devices(&inputs, &outputs), replies);
         let gone = |devices: &[Device], id: &String| !devices.iter().any(|device| device.id == *id);
         self.inputs.retain(|id, _| !gone(&inputs, id));
         self.outputs.retain(|id, _| !gone(&outputs, id));

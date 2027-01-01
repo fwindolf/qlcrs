@@ -15,6 +15,6 @@ mod worker;
 
 pub use heard::Heard;
 pub use protocol::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
-pub use serve::{Driver, Replies, Told, serve};
+pub use serve::{Driver, Replies, Told, ToldDevices, known_device, serve};
 pub use supervisor::{Adapter, Event, LineSettings};
 pub use worker::{Job, Worker};

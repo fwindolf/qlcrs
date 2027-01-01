@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceRef, KnownDevice, Role};
-use qlcrs_device::{Replies, Reply};
+use qlcrs_device::{Replies, ToldDevices};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::cpal::{self, Device};
 
@@ -18,12 +18,12 @@ pub struct List {
     looked: Option<Instant>,
     /// Another thread looks, because that can take long.
     found: Option<Receiver<Vec<KnownDevice>>>,
-    told: Option<Vec<KnownDevice>>,
+    told: ToldDevices,
 }
 
 impl List {
     pub fn new(look: fn() -> Vec<KnownDevice>) -> Self {
-        Self { look, is_watched: false, looked: None, found: None, told: None }
+        Self { look, is_watched: false, looked: None, found: None, told: ToldDevices::default() }
     }
 
     pub fn watch(&mut self, is_watched: bool) {
@@ -34,12 +34,7 @@ impl List {
     pub fn idle(&mut self, replies: &Replies) {
         if let Some(found) = &self.found {
             match found.try_recv() {
-                Ok(devices) => {
-                    if self.told.as_ref() != Some(&devices) {
-                        replies.send(Reply::Devices(devices.clone()));
-                        self.told = Some(devices);
-                    }
-                }
+                Ok(devices) => self.told.tell(devices, replies),
                 Err(TryRecvError::Empty) => return,
                 // Looking has failed. The next time may be better.
                 Err(TryRecvError::Disconnected) => {}
@@ -108,6 +103,8 @@ pub fn find(
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    use qlcrs_device::Reply;
 
     use super::*;
 

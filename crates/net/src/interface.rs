@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
 use if_addrs::{IfAddr, get_if_addrs};
-use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, Patch, Role};
+use qlcrs_core::{DeviceOption, KnownDevice, Patch, Role};
+use qlcrs_device::known_device;
 
 /// An address that this computer has in a network. Projects call it the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,9 +67,7 @@ pub fn known_devices(
     roles: &BTreeMap<Role, Vec<DeviceOption>>,
 ) -> Vec<KnownDevice> {
     let device = |(line, interface): (u32, &Interface)| {
-        let name = interface.id();
-        let device = DeviceRef { id: Some(name.clone()), name: None, line: Some(line) };
-        KnownDevice { device, name, roles: roles.clone(), output_line: None }
+        known_device(interface.id(), Some(line), roles.clone())
     };
     (0..).zip(interfaces).map(device).collect()
 }

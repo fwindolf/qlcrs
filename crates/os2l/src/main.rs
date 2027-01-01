@@ -7,8 +7,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Role};
-use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, Told};
+use qlcrs_core::{DeviceOption, OptionKind, Role};
+use qlcrs_device::{
+    Driver, LineId, LineState, Replies, Reply, Request, Told, ToldDevices, known_device,
+};
 use qlcrs_net::Options;
 use server::{Listeners, Server};
 
@@ -26,7 +28,7 @@ struct Os2l {
     lines: BTreeMap<LineId, Line>,
     /// By port. Lines can share one.
     servers: BTreeMap<u16, (Server, Listeners)>,
-    has_told: bool,
+    told: ToldDevices,
 }
 
 struct Line {
@@ -81,17 +83,9 @@ impl Driver for Os2l {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if !std::mem::replace(&mut self.has_told, true) {
-            let device = DeviceRef { id: Some(NAME.into()), name: None, line: Some(0) };
-            let port = OptionKind::Number { min: 1, max: u16::MAX.into() };
-            let roles = [(Role::Input, vec![DeviceOption::new(PORT_OPTION, port)])].into();
-            replies.send(Reply::Devices(vec![KnownDevice {
-                device,
-                name: NAME.into(),
-                roles,
-                output_line: None,
-            }]));
-        }
+        let port = OptionKind::Number { min: 1, max: u16::MAX.into() };
+        let roles = [(Role::Input, vec![DeviceOption::new(PORT_OPTION, port)])].into();
+        self.told.tell(vec![known_device(NAME.into(), Some(0), roles)], replies);
         self.settle(replies);
     }
 }

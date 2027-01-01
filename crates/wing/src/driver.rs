@@ -3,8 +3,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceRef, KnownDevice, Patch, Role};
-use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, Told};
+use qlcrs_core::{DeviceRef, Patch, Role};
+use qlcrs_device::{
+    Driver, LineId, LineState, Replies, Reply, Request, Told, ToldDevices, known_device,
+};
 use qlcrs_net::{Listener, bind_shared};
 
 use crate::wing::{Kind, Wing};
@@ -29,8 +31,7 @@ pub struct Wings {
 struct State {
     wings: BTreeMap<Id, Seen>,
     lines: BTreeMap<LineId, Line>,
-    /// What the engine was told last.
-    told: Option<Vec<KnownDevice>>,
+    told: ToldDevices,
 }
 
 struct Seen {
@@ -222,16 +223,10 @@ impl State {
 
     fn tell(&mut self, problem: Option<String>, replies: &Replies) {
         let device = |(line, id): (u32, &Id)| {
-            let name = name(id);
-            let device = DeviceRef { id: Some(name.clone()), name: None, line: Some(line) };
             let roles = [(Role::Input, Vec::new()), (Role::Feedback, Vec::new())].into();
-            KnownDevice { device, name, roles, output_line: None }
+            known_device(name(id), Some(line), roles)
         };
-        let devices: Vec<_> = (0..).zip(self.wings.keys()).map(device).collect();
-        if self.told.as_ref() != Some(&devices) {
-            replies.send(Reply::Devices(devices.clone()));
-            self.told = Some(devices);
-        }
+        self.told.tell((0..).zip(self.wings.keys()).map(device).collect(), replies);
         for (&id, line) in &mut self.lines {
             line.told.uses(id, line.wing.as_ref().map(name), replies);
             let state = match (&problem, &line.wing) {

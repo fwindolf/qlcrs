@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, RdmQuestion, Role};
 use qlcrs_device::rdm::{Asked, Inquiry};
-use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, Told, Worker};
+use qlcrs_device::{
+    Driver, Heard, LineId, LineState, Replies, Reply, Request, Told, ToldDevices, Worker,
+    known_device,
+};
 
 use crate::ask::{ANSWER_WITHIN, Answers, ask};
 use crate::cable::Cable;
@@ -27,8 +30,7 @@ pub struct UsbDmx {
     lines: BTreeMap<LineId, Line>,
     /// By the path of the cable.
     workers: BTreeMap<String, (Widget, Worker<Orders>)>,
-    /// What the engine was told last.
-    told: Option<Vec<KnownDevice>>,
+    told: ToldDevices,
     looked: Option<Instant>,
 }
 
@@ -137,7 +139,7 @@ impl UsbDmx {
             cables: Vec::new(),
             lines: BTreeMap::new(),
             workers: BTreeMap::new(),
-            told: None,
+            told: ToldDevices::default(),
             looked: None,
         }
     }
@@ -209,10 +211,7 @@ impl UsbDmx {
         }
         if known.len() == self.cables.len() && self.looked.is_some() {
             let devices = known_devices(&known, |path| self.chosen_mode(path));
-            if self.told.as_ref() != Some(&devices) {
-                replies.send(Reply::Devices(devices.clone()));
-                self.told = Some(devices);
-            }
+            self.told.tell(devices, replies);
         }
     }
 
@@ -414,13 +413,7 @@ fn known_devices(known: &[Known], chosen: impl Fn(&str) -> Option<Mode>) -> Vec<
             device.roles.insert(role, options);
             return;
         }
-        let device = DeviceRef { id: Some(id.clone()), name: None, line };
-        devices.push(KnownDevice {
-            device,
-            name: id,
-            roles: [(role, options)].into(),
-            output_line: None,
-        });
+        devices.push(known_device(id, line, [(role, options)].into()));
     };
     let (mut first_input, mut first_output) = (0, 0);
     for known in known {

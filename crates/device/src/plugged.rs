@@ -6,10 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
+use qlcrs_core::{DeviceOption, KnownDevice, OptionKind, Patch, Role};
 
 use crate::plugged::find::{Found, find};
-use crate::{Driver, Frame, Heard, Job, LineId, LineState, Replies, Reply, Request, Told, Worker};
+use crate::{
+    Driver, Frame, Heard, Job, LineId, LineState, Replies, Reply, Request, Told, ToldDevices,
+    Worker, known_device,
+};
 
 mod find;
 
@@ -108,8 +111,7 @@ pub struct Plugged<D> {
     lines: BTreeMap<LineId, Line>,
     /// By the path of the device. Those that nobody needs any more stay until they have stopped.
     workers: BTreeMap<String, Worker<Orders>>,
-    /// What the engine was told last.
-    told: Option<Vec<KnownDevice>>,
+    told: ToldDevices,
 }
 
 struct Line {
@@ -196,7 +198,7 @@ impl<D: Device> Plugged<D> {
             devices,
             lines: BTreeMap::new(),
             workers: BTreeMap::new(),
-            told: None,
+            told: ToldDevices::default(),
         }
     }
 
@@ -207,10 +209,7 @@ impl<D: Device> Plugged<D> {
             return;
         };
         let known = known_devices(&devices);
-        if self.told.as_ref() != Some(&known) {
-            replies.send(Reply::Devices(known.clone()));
-            self.told = Some(known.clone());
-        }
+        self.told.tell(known.clone(), replies);
         let mut wanted = BTreeMap::new();
         for (&id, line) in &mut self.lines {
             line.place = None;
@@ -325,9 +324,7 @@ fn known_devices(devices: &[impl Device]) -> Vec<KnownDevice> {
         }
         let roles = [Role::Input, Role::Output].into_iter().filter(|&role| device.can(role));
         let roles = roles.map(|role| (role, options.clone())).collect();
-        let name = device.name().to_owned();
-        let device = DeviceRef { id: Some(name.clone()), ..DeviceRef::default() };
-        known.push(KnownDevice { device, name, roles, output_line: None });
+        known.push(known_device(device.name().to_owned(), None, roles));
     }
     known
 }
@@ -336,6 +333,8 @@ fn known_devices(devices: &[impl Device]) -> Vec<KnownDevice> {
 mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
+
+    use qlcrs_core::DeviceRef;
 
     use super::*;
 

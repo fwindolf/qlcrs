@@ -4,8 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Patch, Role};
-use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request};
+use qlcrs_core::{Patch, Role};
+use qlcrs_device::{
+    Driver, Heard, LineId, LineState, Replies, Reply, Request, ToldDevices, known_device,
+};
 
 /// The same as in QLC+.
 const LOOPS: u32 = 4;
@@ -17,7 +19,7 @@ fn main() {
 #[derive(Default)]
 struct Loopback {
     lines: BTreeMap<LineId, Line>,
-    has_told: bool,
+    told: ToldDevices,
 }
 
 struct Line {
@@ -120,15 +122,11 @@ impl Driver for Loopback {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if !std::mem::replace(&mut self.has_told, true) {
-            let device = |line| {
-                let device = DeviceRef { id: Some(name(line)), name: None, line: Some(line) };
-                let roles = [Role::Input, Role::Output, Role::Feedback];
-                let roles = roles.map(|role| (role, Vec::new())).into();
-                KnownDevice { device, name: name(line), roles, output_line: None }
-            };
-            replies.send(Reply::Devices((0..LOOPS).map(device).collect()));
-        }
+        let device = |line| {
+            let roles = [Role::Input, Role::Output, Role::Feedback];
+            known_device(name(line), Some(line), roles.map(|role| (role, Vec::new())).into())
+        };
+        self.told.tell((0..LOOPS).map(device).collect(), replies);
     }
 }
 
