@@ -632,6 +632,7 @@ impl Console {
                 .test_support()
                 .h_full()
                 .when(has_tooltip && !text.is_empty(), |cell| {
+                    let cell = cell.role(Role::Label).aria_label(text.clone());
                     cell.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
                 })
                 .when(works && !is_typed, |cell| {

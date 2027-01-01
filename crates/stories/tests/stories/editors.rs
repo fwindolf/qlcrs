@@ -36,7 +36,6 @@ pub fn tests() -> Vec<Test> {
         chaser_move_steps,
         chaser_cut_copy_paste,
         chaser_shuffle,
-        chaser_step_note but "there is no cue list yet",
         chaser_common_times,
         chaser_times_per_step,
         chaser_times_of_functions,
@@ -199,7 +198,7 @@ fn collection_test() {
 }
 
 /// Opens a chaser where each step has its own times, which are a second without fades.
-fn in_chaser(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+pub fn in_chaser(name: &str, story: fn(&Screen, &mut TestAppContext)) {
     in_window(name, move |screen, cx| {
         let step = |function| ChaserStep { function, speed: SECOND, note: String::new() };
         let steps = [PALETTES, LOOP, EFFECT].map(step).to_vec();
@@ -210,7 +209,7 @@ fn in_chaser(name: &str, story: fn(&Screen, &mut TestAppContext)) {
     });
 }
 
-fn chaser_of(function: &Function) -> &Chaser {
+pub fn chaser_of(function: &Function) -> &Chaser {
     match &function.kind {
         FunctionKind::Chaser(chaser) => chaser,
         other => panic!("{other:?}"),
@@ -235,7 +234,7 @@ fn step(place: usize) -> (&'static str, usize) {
 }
 
 /// Double-clicks a cell of the list and types into it.
-fn type_cell(screen: &Screen, column: &str, row: usize, text: &str, cx: &mut TestAppContext) {
+pub fn type_cell(screen: &Screen, column: &str, row: usize, text: &str, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
         window.double_click(key(format!("{column}-{row}")), cx);
@@ -320,13 +319,6 @@ fn chaser_shuffle() {
             }
         }
         panic!("the order stays");
-    });
-}
-
-fn chaser_step_note() {
-    in_chaser("story-chaser-note", |screen, cx| {
-        type_cell(screen, "Notes", 1, "curtain", cx);
-        wait_for(screen, |function| chaser_of(function).steps[1].note == "curtain", cx);
     });
 }
 

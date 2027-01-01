@@ -9,6 +9,7 @@ use qlcrs_core::{
 use super::editing::properties::{choose, connect, open, settle, take, use_control};
 use super::editing::{designing, fill, get};
 use super::*;
+use crate::editors::{EDITED, chaser_of, in_chaser, type_cell, wait_for};
 
 pub fn tests() -> Vec<Test> {
     tests![
@@ -23,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         cue_crossfade,
         cue_steps_fader,
         cue_edit_note,
+        chaser_step_note,
         cue_columns,
     ]
 }
@@ -340,6 +342,30 @@ fn note(session: &Session, row: usize) -> String {
         }
         other => panic!("{other:?}"),
     }
+}
+
+fn chaser_step_note() {
+    in_chaser("story-chaser-note", |screen, cx| {
+        type_cell(screen, "Notes", 1, "Curtain", cx);
+        wait_for(screen, |function| chaser_of(function).steps[1].note == "Curtain", cx);
+        let list = CueList { function: Some(EDITED), ..CueList::default() };
+        let list = widget(place(10, 50, 380, 240), WidgetKind::CueList(list));
+        let list = Widget { parent: None, ..list };
+        apply(screen, vec![Command::PutWidget(A, list)], cx);
+        screen.click("Virtual Console", cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        let shown = cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(cell(1, "Notes")).label().map(|label| label.to_string())
+        });
+        assert_eq!(shown.unwrap().as_deref(), Some("Curtain"));
+        double_click(screen, cell(1, "Notes"), cx);
+        screen.press(&["end"], cx);
+        screen.write(" up", cx);
+        screen.press(&["enter"], cx);
+        wait_for(screen, |function| chaser_of(function).steps[1].note == "Curtain up", cx);
+    });
 }
 
 fn cue_edit_note() {

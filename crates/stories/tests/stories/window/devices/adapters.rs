@@ -140,11 +140,24 @@ fn put_slider(screen: &Screen, universe: u16, channel: u32, cx: &mut TestAppCont
     }
 }
 
+fn is_at(session: &Session, wanted: u8) -> bool {
+    let slider = session.now().desk.get(&SLIDER);
+    matches!(slider, Some(WidgetState::Slider { value, .. }) if *value == wanted)
+}
+
 fn until_slider(screen: &Screen, wanted: u8, cx: &mut TestAppContext) {
-    screen.wait(cx, |session| {
-        let slider = session.now().desk.get(&SLIDER);
-        matches!(slider, Some(WidgetState::Slider { value, .. }) if *value == wanted)
-    });
+    screen.wait(cx, |session| is_at(session, wanted));
+}
+
+/// Sends again and again, as real ones do. A single packet can come while the input still opens again
+/// with its new settings.
+fn send_until_slider(screen: &Screen, wanted: u8, cx: &mut TestAppContext, send: impl Fn()) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !screen.session.read_with(cx, |session, _| is_at(session, wanted)) {
+        assert!(Instant::now() < until, "{wanted} does not arrive");
+        send();
+        screen.settle(cx);
+    }
 }
 
 /// The program of `tests/adapter/pads.rs` finds the controllers in its own folder. So each test has one, or it would
@@ -365,8 +378,8 @@ pub fn artnet_input() {
         until_used(screen, Connection::Input(0), ("inputUni", "5"), cx);
         let console = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let packet = [&b"Art-Net\0\0\x50\0\x0e\0\0"[..], &[5, 0, 0, 4], &[0, 0, 77, 0]].concat();
-        console.send_to(&packet, (Ipv4Addr::LOCALHOST, PORT)).unwrap();
-        until_slider(screen, 77, cx);
+        let send = || _ = console.send_to(&packet, (Ipv4Addr::LOCALHOST, PORT)).unwrap();
+        send_until_slider(screen, 77, cx, send);
     });
 }
 
@@ -427,8 +440,8 @@ pub fn sacn() {
         assert_eq!((packet[108], &packet[113..115]), (150, &[2, 188][..]), "priority and universe");
         // The same comes in again.
         until_connected(screen, Connection::Input(OLD), cx);
-        socket.send_to(&packet, format!("{LOCALHOST}:{SACN_PORT}")).unwrap();
-        until_slider(screen, 100, cx);
+        let send = || _ = socket.send_to(&packet, format!("{LOCALHOST}:{SACN_PORT}")).unwrap();
+        send_until_slider(screen, 100, cx, send);
     });
 }
 
@@ -457,8 +470,11 @@ pub fn osc() {
         until_used(screen, Connection::Input(OLD), ("inputPort", OSC_PORT), cx);
         until_used(screen, Connection::Feedback(OLD), ("feedbackPort", &port), cx);
         let fader = |value: f32| [&b"/fader\0\0,f\0\0"[..], &value.to_be_bytes()].concat();
-        socket.send_to(&fader(0.5), format!("{LOCALHOST}:{OSC_PORT}")).unwrap();
-        until_slider(screen, 127, cx);
+        let send = || _ = socket.send_to(&fader(0.5), format!("{LOCALHOST}:{OSC_PORT}")).unwrap();
+        send_until_slider(screen, 127, cx, send);
+        // Whatever was sent before has arrived once this has.
+        socket.send_to(&fader(0.25), format!("{LOCALHOST}:{OSC_PORT}")).unwrap();
+        until_slider(screen, 63, cx);
         screen.session.update(cx, |session, cx| {
             session.ask(Request::Operate(DeskAction::Move(SLIDER, 255)), cx);
         });
