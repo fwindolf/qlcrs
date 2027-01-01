@@ -15,7 +15,7 @@ mod sound_lines;
 pub use client::{
     Client, DEFAULT_SOCKET, ENDED, LONGEST_MESSAGE, WEB_CLIENTS, read_message, socket_name,
 };
-pub use files::{own_folder, write_whole};
+pub use files::{own_folder, write_new, write_whole};
 pub use message::{
     AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,
     FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, OnlineState,
