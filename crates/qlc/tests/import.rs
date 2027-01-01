@@ -307,6 +307,22 @@ fn rejects_files_of_another_kind() {
 }
 
 #[test]
+fn pages_without_a_name_have_the_one_of_their_version() {
+    for (version, expected) in [("4.14.3", ["Page: 1", "Page: 2"]), ("5.4.0", ["Page 1", "Page 2"])]
+    {
+        let file = format!(
+            r#"<Workspace><Creator><Version>{version}</Version></Creator><VirtualConsole>
+            <Frame ID="1"><Multipage PagesNum="2" CurrentPage="0"/></Frame>
+            </VirtualConsole></Workspace>"#
+        );
+        let show = read_project(&file, &library()).unwrap().show;
+        let pages = show.console[&WidgetId(1)].frame().unwrap().pages.as_ref().unwrap();
+        let names: Vec<_> = pages.pages.iter().map(|page| page.name.as_str()).collect();
+        assert_eq!(names, expected, "{version}");
+    }
+}
+
+#[test]
 fn reads_frames_with_pages() {
     let show = read_project(SHOW, &library()).unwrap().show;
     // The outer frame has no ID, so it gets a new one.
@@ -323,7 +339,7 @@ fn reads_frames_with_pages() {
     let control = |channel| Control { universe: 0, channel, feedback: Feedback::default() };
     assert_eq!(pages.next.control, Some(control(40)));
     let names: Vec<_> = pages.pages.iter().map(|page| page.name.as_str()).collect();
-    assert_eq!(names, ["Page 1", "Encore"]);
+    assert_eq!(names, ["Page: 1", "Encore"]);
     let feedback = pages.pages[1].open.control.unwrap().feedback;
     assert_eq!((feedback.off.value, feedback.on.value), (1, 5));
 

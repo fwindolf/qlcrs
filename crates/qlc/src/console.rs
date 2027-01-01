@@ -800,8 +800,10 @@ fn read_frame(node: Node, is_qlc5: bool) -> Frame {
     let trigger = |name| child(node, name).map(read_trigger).unwrap_or_default();
     let pages = child(node, "Multipage").map(|multipage| {
         let count = multipage.attribute("PagesNum").map_or(1, number).clamp(1, 1000);
+        // Each version has its own name for a page without one.
+        let colon = if is_qlc5 { "" } else { ":" };
         let mut pages: Vec<_> = (1..=count)
-            .map(|page| Page { name: format!("Page {page}"), open: Trigger::default() })
+            .map(|page| Page { name: format!("Page{colon} {page}"), open: Trigger::default() })
             .collect();
         for node in elements(node).filter(|node| node.tag_name().name() == "Shortcut") {
             let page = node.attribute("Page").map_or(0, number) as usize;
