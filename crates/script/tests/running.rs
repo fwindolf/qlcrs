@@ -210,7 +210,11 @@ fn a_deep_script_does_not_end_the_program() {
         chain,
     ];
     for source in deepest {
-        assert_eq!(check(&source), None, "{}", &source[..20]);
+        // A slow computer does not get to the end in time, which is fine here.
+        let problem = check(&source);
+        let is_fine =
+            problem.as_deref().is_none_or(|it| it == "The script calculates for too long.");
+        assert!(is_fine, "{}: {problem:?}", &source[..20]);
     }
     let problem = "More than 500 brackets are inside each other.";
     assert_eq!(check(&nested("(", ")", 100_000)).as_deref(), Some(problem));

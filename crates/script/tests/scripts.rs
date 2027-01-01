@@ -298,13 +298,14 @@ fn a_script_that_uses_all_memory_holds_nobody_up() {
     assert!(all.iter().all(|script| script.problem().is_none()));
 }
 
-/// A script that takes about this long for step 1.
+/// A script that takes this long for step 1, also on a slow computer.
 fn script_of(time: Duration) -> String {
-    let [_, engine] = places();
-    let start = Instant::now();
-    assert!(engine.load(&slow_script(1)).unwrap().draw(1, 1, 5, 1).is_some());
-    let rounds = time.div_duration_f64(start.elapsed()) as u32;
-    slow_script(rounds.max(1)).replace("return [[rgb]]", "return [[rgb + step]]")
+    let time = time.as_millis();
+    let wait = format!("var end = Date.now() + {time}; while (Date.now() < end) {{ inner(); }}");
+    let script = slow_script(1).replace("return [[rgb]]", "return [[rgb + step]]");
+    let long = "for (var i = 0; i < 1; i++) { inner(); }";
+    assert!(script.contains(long));
+    script.replace(long, &wait)
 }
 
 #[test]
