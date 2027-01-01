@@ -93,7 +93,7 @@ Stories of QLC+ 4 that no surface above has a control for. Many need only a menu
 | [shows](../stories/shows.md): Building | `show-rename`, `show-rename-track`, `show-move-track`, `show-delete-track`, `show-align-to-cursor`, `show-steps-on-item` |
 | [shows](../stories/shows.md): Playing | `show-from-console` |
 | [web](../stories/web.md) | `web-console`, `web-desk`, `web-keypad`, `web-load-project`, `web-configuration`, `web-login`, `web-api` |
-| [widgets](../stories/widgets.md): Button | `button-flash-options`, `button-started-elsewhere`, `button-takes-over`, `button-icon`, `button-attributes`, `button-no-function`, `button-label-from-function` |
+| [widgets](../stories/widgets.md): Button | `button-flash-options`, `button-started-elsewhere`, `button-takes-over`, `button-icon`, `button-no-function`, `button-label-from-function` |
 | [widgets](../stories/widgets.md): Frame and solo frame | `solo-one-at-a-time`, `solo-started-by-chaser`, `solo-mix-sliders` |
 | [widgets](../stories/widgets.md): Slider and knob | `slider-override`, `slider-wheel` |
 | [widgets](../stories/widgets.md): Cue list | `cue-crossfade`, `cue-steps-fader`, `cue-edit-note` |

@@ -8,6 +8,7 @@ use qlcrs_core::{Control, Feedback, InputProfile, PadLights, ProfileControl, Sig
 use qlcrs_ui::session::ControlUsed;
 
 use super::*;
+use crate::engine::connections::{Device, find};
 
 pub fn tests() -> Vec<Test> {
     tests![
@@ -16,19 +17,25 @@ pub fn tests() -> Vec<Test> {
         input_detect,
         input_choose,
         input_remove,
-        feedback_custom but "that the controller gets them is only tested with the engine",
+        input_pages,
+        feedback_custom,
+        feedback_on_open,
         feedback_colour_table,
         feedback_midi_channel,
-        feedback_defaults but "that the controller gets them is only tested with the engine",
+        feedback_defaults,
         button_label_from_function,
         button_label_choice,
-        button_flash_options but "what it wins over is only tested with the engine",
-        button_start_level but "that it starts there is only tested with the engine",
+        button_flash_options,
+        button_start_level,
     ]
 }
 
 /// A controller with a pad and two colours, which can be steady or blink.
 pub fn connect(screen: &Screen, cx: &mut TestAppContext) {
+    connect_as(screen, Universe::default(), cx);
+}
+
+fn connect_as(screen: &Screen, universe: Universe, cx: &mut TestAppContext) {
     let pad = ProfileControl { name: "Pad 1".into(), ..ProfileControl::default() };
     let other = ProfileControl { name: "Pad 2".into(), ..ProfileControl::default() };
     let profile = InputProfile {
@@ -39,13 +46,13 @@ pub fn connect(screen: &Screen, cx: &mut TestAppContext) {
         variants: [(0, "Steady".into()), (6, "Blinking".into())].into(),
         ..InputProfile::default()
     };
-    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let universe = Universe { profile: Some(profile.name()), ..universe };
     let commands = vec![Command::PutProfile(Arc::new(profile)), Command::PutUniverse(1, universe)];
     apply(screen, commands, cx);
     screen.wait(cx, |session| !session.now().show.profiles.is_empty());
 }
 
-fn control(channel: u32) -> Control {
+pub fn control(channel: u32) -> Control {
     Control { universe: 1, channel, feedback: Feedback::default() }
 }
 
@@ -60,15 +67,34 @@ fn connected(session: &Session) -> Option<(u16, u32)> {
     trigger(session, A).control.map(|control| (control.universe, control.channel))
 }
 
+/// A button for [`WARM`] at the place of `A`, which a pad presses.
+pub fn by_pad(channel: u32) -> Widget {
+    let mut widget = toggle(10, WARM);
+    if let WidgetKind::Button(button) = &mut widget.kind {
+        button.trigger.control = Some(control(channel));
+    }
+    widget
+}
+
+/// With a controller that is really there, as far as the engine can tell.
+pub fn with_controller(
+    name: &str,
+    story: impl Fn(&Device, &Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
+    designing_with(find, name, |screen, cx| {
+        let device = Device::plugged_in(name);
+        let patch = || Some(device.patch("MIDI"));
+        let universe = Universe { input: patch(), feedback: patch(), ..Universe::default() };
+        connect_as(screen, universe, cx);
+        story(&device, screen, cx);
+    });
+}
+
 /// With `A` connected to the first pad.
 fn with_pad(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     designing(name, |screen, cx| {
         connect(screen, cx);
-        let mut widget = toggle(10, WARM);
-        if let WidgetKind::Button(button) = &mut widget.kind {
-            button.trigger.control = Some(control(7));
-        }
-        apply(screen, vec![Command::PutWidget(A, widget)], cx);
+        apply(screen, vec![Command::PutWidget(A, by_pad(7))], cx);
         screen.wait(cx, |session| trigger(session, A).control.is_some());
         open(screen, cx);
         story(screen, cx);
@@ -225,8 +251,59 @@ fn input_remove() {
     });
 }
 
+fn input_pages() {
+    with_controller("story-input-pages", |device, screen, cx| {
+        let pages = Pages { pages: vec![Page::default(); 2], ..Pages::default() };
+        let around = Frame { pages: Some(pages), ..plain() };
+        let around = Widget {
+            kind: WidgetKind::Frame(around),
+            ..screen.session.read_with(cx, |session, _| get(session, FRAME).clone())
+        };
+        let mut second = by_pad(7);
+        second.page = 1;
+        if let WidgetKind::Button(button) = &mut second.kind {
+            button.action = ButtonAction::Toggle { function: Some(PALETTES), level: None };
+        }
+        let widgets = [(FRAME, around), (A, by_pad(7)), (B, second)];
+        apply(screen, widgets.map(|(id, it)| Command::PutWidget(id, it)).into(), cx);
+        screen.wait(cx, |session| get(session, B).page == 1);
+        operate(screen, cx);
+        screen.click(part("page-on", FRAME), cx);
+        screen.wait(cx, is_on_page(1));
+        device.sends("7 127\n");
+        screen.wait(cx, running(PALETTES));
+        screen.session.read_with(cx, |session, _| assert!(!session.is_active(WARM)));
+        screen.click(part("page-back", FRAME), cx);
+        screen.wait(cx, is_on_page(0));
+        device.sends("7 127\n7 0\n7 127\n");
+        screen.wait(cx, running(WARM));
+        screen.session.read_with(cx, |session, _| assert!(session.is_active(PALETTES)));
+    });
+}
+
+fn feedback_on_open() {
+    with_controller("story-feedback-open", |device, screen, cx| {
+        let mut pad = by_pad(7);
+        if let WidgetKind::Button(Button { trigger, .. }) = &mut pad.kind {
+            trigger.control.as_mut().unwrap().feedback.off.value = 5;
+        }
+        apply(screen, vec![Command::PutWidget(A, pad)], cx);
+        screen.wait(cx, |_| device.got("light", "7 5"));
+        let folder = std::env::temp_dir().join(format!("qlcrs-lights-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        save_as(screen, &folder.join("Show.qxw"), cx);
+        device.forget("light");
+        open_file(screen, &folder.join("Show.qxw"), cx);
+        screen.wait(cx, |_| device.got("light", "7 5"));
+        std::fs::remove_dir_all(folder).unwrap();
+    });
+}
+
 fn feedback_custom() {
-    with_pad("story-feedback", |screen, cx| {
+    with_controller("story-feedback", |device, screen, cx| {
+        apply(screen, vec![Command::PutWidget(A, by_pad(7))], cx);
+        screen.wait(cx, |session| trigger(session, A).control.is_some());
+        open(screen, cx);
         screen.click("input-feedback", cx);
         fill(screen, "Off", "5", cx);
         fill(screen, "On", "21", cx);
@@ -236,6 +313,14 @@ fn feedback_custom() {
         let signal = |value| Signal { value, variant: None };
         let wanted = Feedback { off: signal(5), on: signal(21), elsewhere: signal(3) };
         screen.wait(cx, |session| trigger(session, A).control.unwrap().feedback == wanted);
+        settle(cx);
+        operate(screen, cx);
+        screen.click(on(A), cx);
+        screen.wait(cx, |_| device.got("light", "7 21"));
+        screen.click(on(A), cx);
+        screen.wait(cx, |_| device.got("light", "7 5"));
+        act(screen, LiveAction::Start(LOOP), cx);
+        screen.wait(cx, |_| device.got("light", "7 3"));
     });
 }
 
@@ -267,10 +352,10 @@ fn feedback_midi_channel() {
 
 /// The lights of the pads are set for all buttons but `B`, and then for `B`, too.
 fn feedback_defaults() {
-    designing("story-feedback-defaults", |screen, cx| {
-        connect(screen, cx);
+    with_controller("story-feedback-defaults", |device, screen, cx| {
         let lit = |x, channel, kind| {
-            let mut widget = toggle(x, WARM);
+            // Only the pad with the other light shows this function.
+            let mut widget = toggle(x, if kind == 0 { WARM } else { PALETTES });
             let mut pad = control(channel);
             pad.feedback.on = Signal { value: 21, variant: Some(kind) };
             if let WidgetKind::Button(button) = &mut widget.kind {
@@ -286,6 +371,7 @@ fn feedback_defaults() {
         let lit_as = |session: &Session, id| trigger(session, id).control.unwrap().feedback.on;
         let kinds = |session: &Session| [A, second, B].map(|id| lit_as(session, id).variant);
         screen.click("settings", cx);
+        turn_to(screen, "settings-tabs", 2, cx);
         choose(screen, ("light", 1_usize), 1, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| kinds(session) == [Some(6), Some(6), Some(6)]);
@@ -294,6 +380,7 @@ fn feedback_defaults() {
         undo(screen, cx);
         screen.wait(cx, |session| kinds(session) == [Some(0), Some(0), Some(6)]);
         screen.click("settings", cx);
+        turn_to(screen, "settings-tabs", 2, cx);
         screen.click(("use-common", B.0 as usize), cx);
         screen.click("take", cx);
         screen.wait(cx, |session| kinds(session) == [Some(0); 3]);
@@ -310,6 +397,10 @@ fn feedback_defaults() {
         screen.session.read_with(cx, |session, _| {
             assert_eq!(lit_as(session, third).variant, Some(0));
         });
+        settle(cx);
+        operate(screen, cx);
+        screen.click(on(B), cx);
+        screen.wait(cx, |_| device.got("light", "8 21 0"));
     });
 }
 
@@ -372,12 +463,23 @@ fn button_flash_options() {
         screen.click("on-top", cx);
         screen.click("force", cx);
         screen.click("take", cx);
+        // Only the other scene has green.
         let function = Some(WARM);
         let wanted = ButtonAction::Flash { function, level: None, force: true, on_top: true };
         screen.wait(cx, |session| match &get(session, A).kind {
             WidgetKind::Button(button) => button.action == wanted,
             _ => false,
         });
+        settle(cx);
+        operate(screen, cx);
+        screen.session.update(cx, |session, cx| session.watch(true, cx));
+        act(screen, LiveAction::Start(PALETTES), cx);
+        screen.wait(cx, |session| front(session, 1).is_some_and(|green| green > 0));
+        let there = center(screen, on(A), cx);
+        down(screen, there, cx);
+        screen.wait(cx, |session| front(session, 1) == Some(0));
+        up(screen, there, cx);
+        screen.wait(cx, |session| front(session, 1).is_some_and(|green| green > 0));
     });
 }
 
@@ -392,5 +494,17 @@ fn button_start_level() {
             WidgetKind::Button(button) => button.action == wanted,
             _ => false,
         });
+        settle(cx);
+        // Without fading, it is there at once.
+        let scene =
+            screen.session.read_with(cx, |session, _| session.now().show.functions[&WARM].clone());
+        let scene = Function { speed: Default::default(), ..scene };
+        apply(screen, vec![Command::PutFunction(WARM, scene)], cx);
+        operate(screen, cx);
+        screen.session.update(cx, |session, cx| session.watch(true, cx));
+        screen.click(on(A), cx);
+        screen.wait(cx, running(WARM));
+        screen.settle(cx);
+        screen.wait(cx, |session| front(session, 0) == Some(102));
     });
 }

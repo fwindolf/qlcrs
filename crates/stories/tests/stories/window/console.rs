@@ -26,7 +26,8 @@ pub fn tests() -> Vec<Test> {
         button_takes_over,
         button_no_function,
         frame_header,
-        frame_collapse but "not checked in a saved file",
+        frame_collapse,
+        solo_started_by_chaser,
         frame_disable,
         frame_pages,
         frame_pages_wrap,
@@ -387,6 +388,18 @@ fn frame_collapse() {
             assert_eq!(height(cx), if collapsed { px(40.0) } else { open });
             assert_eq!(is_there(screen, on(A), cx), !collapsed);
         }
+        // It is still like that after saving and opening.
+        screen.click(part("collapse", FRAME), cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| !session.now().live.operating);
+        let folder = std::env::temp_dir().join(format!("qlcrs-collapsed-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        save_as(screen, &folder.join("Show.qxw"), cx);
+        open_file(screen, &folder.join("Show.qxw"), cx);
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.now().show.console[&FRAME].frame().unwrap().collapsed);
+        });
+        std::fs::remove_dir_all(folder).unwrap();
     });
 }
 
@@ -487,17 +500,35 @@ fn solo_one_at_a_time() {
     });
 }
 
+/// What goes out on a channel of [`FRONT`]. Nothing comes at first on a slow computer.
+fn front(session: &Session, channel: usize) -> Option<u8> {
+    let front = &session.now().show.fixtures[&FRONT];
+    let frame = session.mirror.frames.get(usize::from(front.universe))?;
+    Some(frame[usize::from(front.address) + channel])
+}
+
+fn solo_started_by_chaser() {
+    let widgets = vec![(A, toggle(10, LOOP)), (B, toggle(70, PALETTES))];
+    let solo = Frame { solo: Some(Solo::default()), ..plain() };
+    on_console("story-solo-chaser", solo, widgets, |screen, cx| {
+        add_collection(screen, cx);
+        screen.click(on(B), cx);
+        screen.wait(cx, running(PALETTES));
+        act(screen, LiveAction::Start(COLLECTION), cx);
+        screen.wait(cx, |session| state(session, A) == ButtonState::Elsewhere);
+        screen.click(on(A), cx);
+        screen.wait(cx, |session| state(session, A) == ButtonState::On);
+        screen.wait(cx, stopped(PALETTES));
+        act(screen, LiveAction::Stop(COLLECTION), cx);
+        screen.wait(cx, stopped(EFFECT));
+        screen.session.read_with(cx, |session, _| assert!(session.is_active(LOOP)));
+    });
+}
+
 fn slider_level() {
     on_console("story-slider-level", plain(), vec![(A, at(10, level(None)))], |screen, cx| {
         screen.session.update(cx, |session, cx| session.watch(true, cx));
-        let sends = |value| {
-            move |session: &Session| {
-                let front = &session.now().show.fixtures[&FRONT];
-                // Nothing came yet on a slow computer.
-                let frame = session.mirror.frames.get(usize::from(front.universe));
-                frame.is_some_and(|frame| frame[usize::from(front.address)] == value)
-            }
-        };
+        let sends = |value| move |session: &Session| front(session, 0) == Some(value);
         // A click beside the handle must not change the light.
         screen.click(on(A), cx);
         drag(screen, A, -500.0, cx);

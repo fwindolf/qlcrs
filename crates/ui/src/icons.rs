@@ -100,6 +100,7 @@ icons! {
     Label = "label",
     AudioTriggers = "audioinput",
     Edit = "edit",
+    LiveEdit = "liveedit_vc",
     Rename = "editclear",
     Colour = "color",
     Picture = "image",

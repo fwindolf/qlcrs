@@ -10,7 +10,9 @@ use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, Widge
 
 use super::Console;
 use super::edits::{self, Copied, GRID, New, Place};
+use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
+use crate::settings::settings;
 use crate::shared::parts::count;
 use crate::shared::scaled::unit;
 use crate::theme::colours;
@@ -98,7 +100,7 @@ impl Editing {
 }
 
 impl Console {
-    pub(super) fn is_designing(&self) -> bool {
+    pub fn is_designing(&self) -> bool {
         !self.operating
     }
 
@@ -328,7 +330,10 @@ impl Console {
         self.session.update(cx, |session, cx| match is_designing {
             true => session.edit(label, commands, cx),
             // A window was still open when the mode changed.
-            false => session.tell("The virtual console cannot change in operate mode.", cx),
+            false => session.tell(
+                "In operate mode, the virtual console only changes while live edit is on.",
+                cx,
+            ),
         });
     }
 
@@ -384,7 +389,11 @@ impl Console {
 
     pub(super) fn add(&mut self, kind: New, cx: &mut Context<Self>) {
         let (show, place, mut commands) = self.prepare(&Copied::default(), cx);
-        let (id, widget) = edits::new(&show, kind, edits::free_place(&show, place));
+        let place = edits::free_place(&show, place);
+        let (id, mut widget) = edits::new(&show, kind, size_of_new(kind, cx), place);
+        if let WidgetKind::SpeedDial(dial) = &mut widget.kind {
+            dial.time = settings(cx).new_dial_time;
+        }
         self.editing.awaited = vec![id];
         let label = format!("Add {}", kind_name(&widget.kind));
         commands.push(Command::PutWidget(id, widget));

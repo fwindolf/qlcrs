@@ -7,6 +7,8 @@ pub mod sliders;
 
 use qlcrs_ui::session::Session;
 
+use qlcrs_core::{Border, ConsoleSize};
+
 use super::*;
 
 pub fn tests() -> Vec<Test> {
@@ -24,12 +26,18 @@ pub fn tests() -> Vec<Test> {
         console_stacking,
         console_rename,
         console_background,
-        console_picture but "not checked after moving the project",
+        console_picture,
+        console_border,
+        console_size,
+        live_edit_console,
+        console_default_sizes,
+        console_button_status_style,
+        button_icon,
         console_text_colour,
         console_font,
         console_zoom,
         console_reset_looks,
-        console_context_menu but "without border and without what belongs to one kind of widget",
+        console_context_menu,
     ];
     all.extend(picking::tests());
     all.extend(properties::tests());
@@ -41,6 +49,11 @@ pub fn tests() -> Vec<Test> {
 const LABEL: WidgetId = WidgetId(104);
 type IsKind = fn(&WidgetKind) -> bool;
 
+fn operate(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("mode", cx);
+    screen.wait(cx, |session| session.now().live.operating);
+}
+
 /// What the first widget that is added gets.
 const NEW: WidgetId = WidgetId(105);
 
@@ -50,7 +63,16 @@ fn label(x: i32, y: i32) -> Widget {
 
 /// Shows two buttons and a label in [`FRAME`], in design mode.
 pub fn designing(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
-    in_window(name, |screen, cx| {
+    designing_with(|_| None, name, story);
+}
+
+/// The same with an engine that finds its programs for devices like this.
+fn designing_with(
+    find: fn(&str) -> Option<PathBuf>,
+    name: &str,
+    story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
+    in_window_with(find, name, |screen, cx| {
         let around = place(720, 10, 400, 300);
         let around = Widget { parent: None, ..widget(around, WidgetKind::Frame(plain())) };
         let widgets = [
@@ -406,6 +428,24 @@ fn console_picture() {
             cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
             screen.wait(cx, move |session| picture(session, A) == Some(kept.clone()));
         }
+        // It is found again after the folder of the project with its picture has moved.
+        let (folder, moved) = (other.join("before"), other.join("after"));
+        std::fs::create_dir_all(&folder).unwrap();
+        save_as(screen, &folder.join("Show.qxw"), cx);
+        open_file(screen, &folder.join("Show.qxw"), cx);
+        screen.click("Virtual Console", cx);
+        let inside = folder.join("inside.png");
+        screen.click(on(A), cx);
+        screen.click("picture", cx);
+        cx.simulate_path_prompt_response(move |_| Some(vec![inside]));
+        screen.wait(cx, move |session| picture(session, A) == Some("inside.png".into()));
+        save_as(screen, &folder.join("With picture.qxw"), cx);
+        std::fs::rename(&folder, &moved).unwrap();
+        open_file(screen, &moved.join("With picture.qxw"), cx);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(picture(session, A), Some("inside.png".into()));
+            assert_eq!(session.now().folder.as_deref(), Some(&*moved));
+        });
         std::fs::remove_dir_all(other).unwrap();
     });
 }
@@ -474,6 +514,199 @@ fn console_reset_looks() {
             screen.settle(cx);
         }
         screen.wait(cx, |session| get(session, A).style == Style::default());
+    });
+}
+
+fn draw(screen: &Screen, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| window.render_frame(cx)).unwrap();
+    cx.run_until_parked();
+}
+
+/// Opens the menu of a widget, and goes down in it to an entry and then in what opens beside it.
+fn use_menu(screen: &Screen, id: WidgetId, entry: usize, below: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click(on(id), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let keys = [vec!["down"; entry], vec!["right"], vec!["down"; below], vec!["enter"]].concat();
+    for key in keys {
+        screen.press(&[key], cx);
+        // What opens beside it gets the keys only once it is drawn.
+        draw(screen, cx);
+    }
+}
+
+/// Where the menu has them, as it counts for the arrow keys.
+const BORDER: usize = 9;
+const ICON: usize = 11;
+
+fn console_border() {
+    designing("story-console-border", |screen, cx| {
+        for (below, border) in [(1, Border::Raised), (0, Border::Sunken), (2, Border::None)] {
+            use_menu(screen, A, BORDER, below, cx);
+            screen.wait(cx, move |session| get(session, A).style.border == border);
+        }
+    });
+}
+
+fn button_icon() {
+    designing("story-button-icon", |screen, cx| {
+        let icon = |session: &Session| match &get(session, A).kind {
+            WidgetKind::Button(button) => button.icon.clone(),
+            other => panic!("{other:?}"),
+        };
+        use_menu(screen, A, ICON, 0, cx);
+        cx.simulate_path_prompt_response(|_| Some(vec!["/pictures/curtain.png".into()]));
+        screen.wait(cx, |session| icon(session) == Some("/pictures/curtain.png".into()));
+        use_menu(screen, A, ICON, 1, cx);
+        screen.wait(cx, |session| icon(session).is_none());
+    });
+}
+
+fn in_settings(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    screen.click("settings", cx);
+    turn_to(screen, "settings-tabs", tab, cx);
+}
+
+fn live_edit_console() {
+    designing("story-live-edit", |screen, cx| {
+        operate(screen, cx);
+        screen.click(on(A), cx);
+        screen.wait(cx, running(WARM));
+        let before = screen.session.read_with(cx, |session, _| area(session, A));
+        let pull = |cx: &mut TestAppContext| {
+            let middle = center(screen, on(A), cx);
+            drag_by(screen, middle, (0.0, 60.0), cx);
+            screen.settle(cx);
+        };
+        screen.click("live-edit", cx);
+        pull(cx);
+        screen.wait(cx, |session| area(session, A).1 > before.1);
+        properties::open(screen, cx);
+        fill(screen, "caption", "Curtain", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| get(session, A).caption == "Curtain");
+        properties::settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.is_active(WARM) && session.now().live.operating);
+            assert_eq!(state(session, A), ButtonState::On);
+        });
+        // The button works again afterwards.
+        screen.click("live-edit", cx);
+        screen.click(on(A), cx);
+        screen.wait(cx, stopped(WARM));
+
+        // Design mode ends it, and so it is off in the next show.
+        screen.click("live-edit", cx);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| !session.now().live.operating);
+        operate(screen, cx);
+        screen.click(on(A), cx);
+        screen.wait(cx, running(WARM));
+    });
+}
+
+fn console_size() {
+    designing("story-console-size", |screen, cx| {
+        in_settings(screen, 0, cx);
+        fill(screen, "Width", "3000", cx);
+        fill(screen, "Height", "2000", cx);
+        screen.click("take", cx);
+        let size = |session: &Session| session.now().show.console_size;
+        screen.wait(cx, |session| size(session) == ConsoleSize { width: 3000, height: 2000 });
+        properties::settle(cx);
+        let room = |cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("console-room").bounds().size
+            })
+            .unwrap()
+        };
+        assert!(room(cx).width >= px(3000.0) && room(cx).height >= px(2000.0), "{:?}", room(cx));
+        undo(screen, cx);
+        screen.wait(cx, |session| size(session) == ConsoleSize::default());
+        assert!(room(cx).width < px(3000.0));
+
+        // In a project of QLC+ 5, the page has the size.
+        let folder = std::env::temp_dir().join(format!("qlcrs-size-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let newer = std::fs::read_to_string(project()).unwrap();
+        let newer = newer.replace("<Version>4.14.3<", "<Version>5.4.0<");
+        let area = "<WindowState Visible=\"True\" X=\"0\" Y=\"0\" Width=\"1920\" Height=\"1080\"/>";
+        let page =
+            format!("<Frame Caption=\"Page\" ID=\"90\">{area}<ShowHeader>False</ShowHeader>");
+        let newer = newer.replacen("<Frame Caption=\"\">", &page, 1);
+        std::fs::write(folder.join("Newer.qxw"), newer).unwrap();
+        save_as(screen, &folder.join("Older.qxw"), cx);
+        open_file(screen, &folder.join("Newer.qxw"), cx);
+        properties::settle(cx);
+        in_settings(screen, 0, cx);
+        fill(screen, "Width", "3000", cx);
+        screen.click("take", cx);
+        let is_wide = |session: &Session| {
+            session
+                .now()
+                .show
+                .console
+                .values()
+                .any(|it| it.parent.is_none() && it.area.width == 3000)
+        };
+        screen.wait(cx, is_wide);
+        properties::settle(cx);
+        save_as(screen, &folder.join("Saved.qxw"), cx);
+        open_file(screen, &folder.join("Saved.qxw"), cx);
+        screen.wait(cx, is_wide);
+        std::fs::remove_dir_all(folder).unwrap();
+    });
+}
+
+fn console_default_sizes() {
+    designing("story-default-sizes", |screen, cx| {
+        in_settings(screen, 1, cx);
+        fill(screen, "button-width", "80", cx);
+        fill(screen, "button-height", "40", cx);
+        fill(screen, "dial-time", "2s", cx);
+        screen.click("take", cx);
+        properties::settle(cx);
+        screen.click("new-button", cx);
+        screen.wait(cx, has(NEW));
+        screen.click("new-dial", cx);
+        let dial = WidgetId(NEW.0 + 1);
+        screen.wait(cx, has(dial));
+        screen.session.read_with(cx, |session, _| {
+            let (_, _, width, height) = area(session, NEW);
+            assert_eq!((width, height), (80, 40));
+            let WidgetKind::SpeedDial(made) = &get(session, dial).kind else { panic!() };
+            assert_eq!(made.time, 2000);
+        });
+    });
+}
+
+fn console_button_status_style() {
+    designing("story-status-style", |screen, cx| {
+        assert!(!is_there(screen, part("led", A), cx));
+        for has_led in [true, false] {
+            in_settings(screen, 1, cx);
+            screen.click(if has_led { "LED" } else { "Border" }, cx);
+            screen.click("take", cx);
+            properties::settle(cx);
+            assert_eq!(is_there(screen, part("led", A), cx), has_led);
+            if has_led {
+                let is_lit = |cx: &mut TestAppContext| {
+                    cx.update_window(screen.window, |_, window, cx| {
+                        window.render_frame(cx);
+                        window.find(part("led", A)).checked()
+                    })
+                    .unwrap()
+                };
+                let off = is_lit(cx);
+                act(screen, LiveAction::Start(WARM), cx);
+                screen.wait(cx, |session| state(session, A) != ButtonState::Off);
+                assert_ne!(is_lit(cx), off);
+            }
+        }
     });
 }
 

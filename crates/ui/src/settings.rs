@@ -1,6 +1,6 @@
 //! What the window keeps from one start to the next. Whatever belongs to a show is in the show.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 
@@ -24,6 +24,12 @@ pub struct Settings {
     pub console_zoom: Option<f32>,
     /// Whether the virtual console stays as large as the window has room for.
     pub console_fits: bool,
+    /// How wide and high new widgets are, by their kind. The others have the size they have in QLC+.
+    pub widget_sizes: BTreeMap<String, (u32, u32)>,
+    /// The time of a new speed dial, in milliseconds.
+    pub new_dial_time: u32,
+    /// Whether buttons show what they do with a small light instead of their border.
+    pub buttons_have_led: bool,
 }
 
 struct Kept {

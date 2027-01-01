@@ -39,7 +39,7 @@ There is no warning colour. Yellow and orange would look live. Something the use
 
 ## Colours the user chose
 
-Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
 
 ## Type
 
@@ -72,7 +72,7 @@ The arrangement is that of QLC+ 4.
 - **Virtual Console**: the grand master as a vertical fader on the left, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window.
 - **Fixtures**: universes first, then groups, in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
-- Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end.
+- Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end. In the top bar that is the "…" after undo and redo, so that Blackout and Design/Operate stay where they are.
 
 The previews in `components/` that show a sidebar, a selection bar, or Play, Edit and Map come from an earlier version. Take their colours and states, not their arrangement.
 

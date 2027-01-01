@@ -14,7 +14,7 @@ use qlcrs_core::{
 
 use super::dial::{dial_button, lines_of};
 use super::pad_picture::{Part, Picture, spot};
-use super::widgets::{Around, caption};
+use super::widgets::{Around, caption, rim};
 use super::{Console, FINE, Held, is_same_turn, keys};
 use crate::shared::parts::{focus_ring, number};
 use crate::shared::scaled::unit;
@@ -578,8 +578,7 @@ impl Console {
             .role(Role::Group)
             .aria_label(widget.caption.clone())
             .aria_value(position.clone())
-            .border_1()
-            .border_color(look.line)
+            .children(rim(widget, cx))
             .child(
                 v_flex()
                     .size_full()

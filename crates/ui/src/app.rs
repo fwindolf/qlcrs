@@ -36,7 +36,7 @@ use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
-use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, tool};
+use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, switch, tool};
 use crate::theme::{colours, sizes};
 use crate::{main_key, monitor, theme};
 
@@ -96,6 +96,12 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// Below this width, the bar below has no room for more words than the names of the pages.
 const ROOMY: Pixels = px(1040.0);
+/// What is in the bar or, in a small window, in its menu.
+const SAVE_AS: &str = "Save as…";
+const MONITOR: &str = "Monitor";
+const ADDRESS_TOOL: &str = "Address tool";
+const FULL_SCREEN: &str = "Full screen";
+const LIVE_EDIT: &str = "Edit the virtual console during the show";
 
 /// In milliseconds, as QLC+ offers them.
 const FADES: [(u32, &str); 4] = [
@@ -424,9 +430,7 @@ impl App {
 
     /// Where the keys that are pressed now belong to.
     fn context(&self, cx: &gpui_kit::App) -> String {
-        let session = self.session.read(cx);
-        let designs = !session.now().live.operating && !session.is_kiosk();
-        match designs && self.page == Page::Console {
+        match self.console.read(cx).is_designing() && self.page == Page::Console {
             true => format!("{CONTEXT} {}", console::CONTEXT),
             false => CONTEXT.into(),
         }
@@ -504,7 +508,69 @@ impl App {
             )
     }
 
+    /// What a small window has in a menu. See [`Self::folded`].
+    fn tools(&self, cx: &mut Context<Self>) -> [AnyElement; 4] {
+        let context = &self.context(cx);
+        let monitor = command("monitor", QlcIcon::Monitor, MONITOR, (&OpenMonitor, context), true)
+            .on_click(cx.listener(|this, _, _, cx| this.open_monitor(cx)));
+        let address = tool("address-tool", QlcIcon::DipSwitches, ADDRESS_TOOL, true)
+            .on_click(|_, window, cx| show_address_tool(window, cx));
+        let whole = (&SwitchFullScreen as &dyn Action, context.as_str());
+        let whole = command("full-screen", QlcIcon::FullScreen, FULL_SCREEN, whole, true)
+            .on_click(|_, window, _| window.toggle_fullscreen());
+        [
+            monitor.into_any_element(),
+            address.into_any_element(),
+            divider(cx).into_any_element(),
+            whole.into_any_element(),
+        ]
+    }
+
+    fn can_edit_live(&self, cx: &gpui_kit::App) -> bool {
+        let session = self.session.read(cx);
+        let connected = session.status == Status::Connected;
+        connected && session.now().live.operating && !session.is_kiosk()
+    }
+
+    fn switch_live_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.console.update(cx, |console, cx| console.switch_live_edit(window, cx));
+    }
+
+    fn live_edit(&self, cx: &mut Context<Self>) -> Button {
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
+        switch("live-edit", QlcIcon::LiveEdit, LIVE_EDIT, can, edits, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.switch_live_edit(window, cx)))
+    }
+
+    /// The tools that have no room in a small window, where blackout must never move.
+    fn folded(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let connected = self.session.read(cx).status == Status::Connected;
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
+        let app = cx.entity();
+        Button::new("more").ghost().icon(IconName::Ellipsis).tooltip("More").dropdown_menu(
+            move |menu, _, _| {
+                let item = |name, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                    let app = app.clone();
+                    PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                        app.update(cx, |app, cx| act(app, window, cx));
+                    })
+                };
+                menu.item(item(SAVE_AS, |this, _, cx| this.save(true, cx)).disabled(!connected))
+                    .separator()
+                    .item(item(MONITOR, |this, _, cx| this.open_monitor(cx)))
+                    .item(item(ADDRESS_TOOL, |_, window, cx| show_address_tool(window, cx)))
+                    .item(item(FULL_SCREEN, |_, window, _| window.toggle_fullscreen()))
+                    .separator()
+                    .item(item(LIVE_EDIT, Self::switch_live_edit).checked(edits).disabled(!can))
+            },
+        )
+    }
+
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roomy = window.viewport_size().width >= ROOMY;
+        let tools = roomy.then(|| self.tools(cx));
+        let live_edit = roomy.then(|| self.live_edit(cx));
+        let more = (!roomy).then(|| self.folded(cx));
         let theme = cx.theme();
         let session = self.session.read(cx);
         let now = session.now();
@@ -514,7 +580,7 @@ impl App {
         let nameless = if self.is_new { "New project" } else { "QLCrs" };
         let name = project.map_or(nameless.into(), |name| name.to_string_lossy().into_owned());
         let context = &self.context(cx);
-        let switch = match operating {
+        let mode = match operating {
             true => "Switch to design mode",
             false => "Switch to operate mode",
         };
@@ -558,16 +624,13 @@ impl App {
                     .loading(session.is_saving())
                     .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
             )
-            .child(
-                command(
-                    "save-as",
-                    QlcIcon::SaveAs,
-                    "Save as…",
-                    (&SaveProjectAs, context),
-                    connected,
+            .when(roomy, |bar| {
+                let save_as = (&SaveProjectAs as &dyn Action, context.as_str());
+                bar.child(
+                    command("save-as", QlcIcon::SaveAs, SAVE_AS, save_as, connected)
+                        .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
-            )
+            })
             .child(divider(cx))
             .child(
                 Button::new("undo")
@@ -586,25 +649,8 @@ impl App {
                     .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Redo, cx))),
             )
             .child(divider(cx))
-            .child(
-                command("monitor", QlcIcon::Monitor, "Monitor", (&OpenMonitor, context), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_monitor(cx))),
-            )
-            .child(
-                tool("address-tool", QlcIcon::DipSwitches, "Address tool", true)
-                    .on_click(|_, window, cx| show_address_tool(window, cx)),
-            )
-            .child(divider(cx))
-            .child(
-                command(
-                    "full-screen",
-                    QlcIcon::FullScreen,
-                    "Full screen",
-                    (&SwitchFullScreen, context),
-                    true,
-                )
-                .on_click(|_, window, _| window.toggle_fullscreen()),
-            )
+            .children(tools.into_iter().flatten())
+            .children(more)
             .child(
                 h_flex()
                     .flex_1()
@@ -618,6 +664,7 @@ impl App {
                         line.child(text.text_color(theme.muted_foreground).child("Not saved"))
                     }),
             )
+            .children(live_edit)
             .children(self.master(window, cx))
             .children(self.emergency(window, cx))
             .child(divider(cx))
@@ -627,8 +674,8 @@ impl App {
                     .h(sizes().control_lg)
                     // As wide as the longer word.
                     .w(rems(7.5))
-                    .tooltip_with_action(switch, &SwitchMode, Some(context))
-                    .accessibility_label(switch)
+                    .tooltip_with_action(mode, &SwitchMode, Some(context))
+                    .accessibility_label(mode)
                     .child(match operating {
                         true => QlcIcon::Design.image(),
                         false => QlcIcon::Operate.image(),

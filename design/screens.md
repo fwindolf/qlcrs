@@ -17,12 +17,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 14 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
-| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 28 |
+| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 30 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 54 | 39 | 32 | 96 |
+| **All** | 125 | 54 | 39 | 32 | 98 |
 
 ## Main window
 
@@ -99,12 +99,12 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Console with its toolbar | tab | virtualconsole/virtualconsole<br>virtualconsole/vcwidget | `console-add-widget`, `console-add-by-key`, `console-select-several`, `console-move`, `console-resize`, `console-copy-paste`, `console-cut-paste`, `console-delete`, `console-stacking`, `console-rename`, `console-background`, `console-picture`, `console-text-colour`, `console-font`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | Virtual Console: design, partly: without `console-add-by-key`, `console-resize`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | partly |
-| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | partly |
+| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | yes |
 | Dialogs for colour, font, picture and name | dialog | virtualconsole/virtualconsole | `console-background`, `console-text-colour`, `console-font`, `console-picture`, `console-rename` | Virtual Console: design | yes |
 | Grand master beside the console | panel | grandmasterslider<br>virtualconsole/vcdockarea | `grand-master`, `grand-master-hidden` | Window and toolbar | yes |
 | Zoom beside the console | panel | QLC+ 5 | `console-zoom` | Virtual Console: design | yes |
-| Settings, tab General | dialog | virtualconsole/vcproperties | `console-size` | Virtual Console: settings | no |
-| Settings, tab Widgets | dialog | virtualconsole/vcproperties | `console-default-sizes`, `console-button-status-style` | Virtual Console: settings | no |
+| Settings, tab General | dialog | virtualconsole/vcproperties | `console-size` | Virtual Console: settings | yes |
+| Settings, tab Widgets | dialog | virtualconsole/vcproperties | `console-default-sizes`, `console-button-status-style` | Virtual Console: settings | yes |
 | Settings, tab Grand Master | dialog | virtualconsole/vcproperties | `grand-master-limit`, `grand-master-all-channels`, `grand-master-by-controller`, `grand-master-inverted`, `grand-master-hidden` | Virtual Console: settings | yes |
 | Add a button matrix | dialog | virtualconsole/addvcbuttonmatrix | `console-add-button-matrix` | Virtual Console: design | yes |
 | Add a slider matrix | dialog | virtualconsole/addvcslidermatrix | `console-add-slider-matrix` | Virtual Console: design | yes |
@@ -113,7 +113,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | yes |
 | Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | yes |
 | Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | Virtual Console: audio triggers, partly: without `dump-to-widget` | no |
-| Button in operation, with its menu | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-attributes`, `button-icon` | no | partly |
+| Button in operation | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-icon` | no | yes |
 | Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | yes |
 | Slider or knob in operation, with its click and go menu | widget | virtualconsole/vcslider<br>clickandgowidget | `slider-level`, `slider-playback`, `slider-playback-flash`, `slider-submaster`, `slider-click-and-go`, `slider-monitor`, `slider-override`, `slider-wheel`, `slider-catch-up` | no | partly |
 | Slider properties, tab General | dialog | virtualconsole/vcsliderproperties | `slider-as-knob`, `slider-inverted`, `slider-display`, `slider-catch-up` | Virtual Console: slider properties, other tabs | yes |

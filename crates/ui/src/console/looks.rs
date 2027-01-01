@@ -153,6 +153,32 @@ impl Console {
         self.change_all("Background image", ids, set, cx);
     }
 
+    pub(super) fn choose_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.editing.selected.clone();
+        let opened = self.opened;
+        pick_file("Select button icon", window, cx, move |this, path, _, cx| {
+            if this.opened == opened && this.is_designing() {
+                this.set_icon(&ids, Some(&path), cx);
+            }
+        });
+    }
+
+    pub(super) fn set_icon(
+        &mut self,
+        ids: &[WidgetId],
+        path: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = self.session.read(cx).now().folder.clone();
+        let icon = path.map(|path| for_project(path, folder.as_deref()));
+        let set = |widget: &mut Widget| {
+            if let WidgetKind::Button(button) = &mut widget.kind {
+                button.icon.clone_from(&icon);
+            }
+        };
+        self.change_all("Icon", ids, set, cx);
+    }
+
     fn font_of(&self, id: WidgetId, cx: &App) -> QtFont {
         let font = self.seen_look(id, cx).font;
         font.and_then(|font| QtFont::read(&font)).unwrap_or_default()

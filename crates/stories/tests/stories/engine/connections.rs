@@ -44,31 +44,33 @@ const BUTTON: WidgetId = WidgetId(2);
 const SACN_PORT: &str = "21300";
 const OSC_PORT: &str = "21301";
 
+/// The program for an adapter.
+pub fn find(name: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(match name {
+        "E1.31" => env!("CARGO_BIN_EXE_story-sacn"),
+        "Loopback" => env!("CARGO_BIN_EXE_story-loopback"),
+        "OS2L" => env!("CARGO_BIN_EXE_story-os2l"),
+        "OSC" => env!("CARGO_BIN_EXE_story-osc"),
+        _ => env!("CARGO_BIN_EXE_devices"),
+    }))
+}
+
 fn with_devices() -> Stage {
-    let find = |name: &str| {
-        Some(PathBuf::from(match name {
-            "E1.31" => env!("CARGO_BIN_EXE_story-sacn"),
-            "Loopback" => env!("CARGO_BIN_EXE_story-loopback"),
-            "OS2L" => env!("CARGO_BIN_EXE_story-os2l"),
-            "OSC" => env!("CARGO_BIN_EXE_story-osc"),
-            _ => env!("CARGO_BIN_EXE_devices"),
-        }))
-    };
     Stage::with(Engine::new(Show::default(), find))
 }
 
 /// A pretended device, which is unplugged at first.
-struct Device(PathBuf);
+pub struct Device(PathBuf);
 
 impl Device {
     fn new(name: &str) -> Self {
-        let name = format!("qlcrs-story-{name}-{}", std::process::id());
+        let name = format!("qlcrs-device-{name}-{}", std::process::id());
         let device = Self(std::env::temp_dir().join(name));
         device.unplug();
         device
     }
 
-    fn plugged_in(name: &str) -> Self {
+    pub fn plugged_in(name: &str) -> Self {
         let device = Self::new(name);
         device.plug_in();
         device
@@ -83,22 +85,30 @@ impl Device {
     }
 
     /// All that it has sent since it was plugged in, in lines of a channel and a value.
-    fn sends(&self, lines: &str) {
+    pub fn sends(&self, lines: &str) {
         let new = self.0.with_extension("sends");
         fs::write(&new, lines).unwrap();
         fs::rename(new, &self.0).unwrap();
     }
 
-    fn patch(&self, adapter: &str) -> Patch {
+    pub fn patch(&self, adapter: &str) -> Patch {
         patch(adapter, "Device", &[("file", self.0.to_str().unwrap())])
     }
 
     /// Waits until the last thing of this kind that it got is this.
     fn gets(&self, stage: &mut Stage, kind: &str, wanted: &str) {
+        stage.until(&format!("the {kind} is {wanted}"), |_| self.got(kind, wanted));
+    }
+
+    /// Whether the last thing of this kind that it got is this.
+    pub fn got(&self, kind: &str, wanted: &str) -> bool {
         let file = self.0.with_extension(kind);
-        stage.until(&format!("the {kind} is {wanted}"), |_| {
-            fs::read_to_string(&file).is_ok_and(|text| text.contains(wanted))
-        });
+        fs::read_to_string(file).is_ok_and(|text| text.contains(wanted))
+    }
+
+    /// So that the next thing of this kind is surely new.
+    pub fn forget(&self, kind: &str) {
+        fs::remove_file(self.0.with_extension(kind)).unwrap();
     }
 }
 

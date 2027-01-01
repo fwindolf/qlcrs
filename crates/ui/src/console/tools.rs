@@ -2,7 +2,7 @@
 
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
-use qlcrs_core::{Style, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Border, Button, Style, Widget, WidgetId, WidgetKind};
 
 use super::Console;
 use super::edits::New;
@@ -36,6 +36,9 @@ pub enum Do {
     NoTextColour,
     Font,
     NoFont,
+    Border(Border),
+    Icon,
+    NoIcon,
     /// By steps of the grid.
     Move(i32, i32),
     SelectAll,
@@ -100,6 +103,8 @@ impl Console {
                 }
                 Do::NoTextColour => self.has_look(cx, |style| style.foreground.is_some()),
                 Do::NoFont => self.has_look(cx, |style| style.font.is_some()),
+                Do::Icon => self.has_button(cx, |_| true),
+                Do::NoIcon => self.has_button(cx, |button| button.icon.is_some()),
                 _ => any,
             }
     }
@@ -109,13 +114,25 @@ impl Console {
         self.looked_at().iter().filter_map(|id| console.get(id)).any(|widget| has(&widget.style))
     }
 
+    fn has_button(&self, cx: &App, has: impl Fn(&Button) -> bool) -> bool {
+        let console = &self.session.read(cx).now().show.console;
+        self.editing
+            .selected
+            .iter()
+            .filter_map(|id| console.get(id))
+            .any(|widget| matches!(&widget.kind, WidgetKind::Button(button) if has(button)))
+    }
+
     /// Like in QLC+, the window is about the widget that was selected last.
     fn has_properties(&self, cx: &App) -> bool {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
         last.is_some_and(|last| {
-            use WidgetKind::{Button, Frame, Label, Slider, SpeedDial, XyPad};
-            matches!(last.kind, Button(_) | Slider(_) | SpeedDial(_) | XyPad(_) | Frame(_) | Label)
+            use WidgetKind::{Frame, Label, Slider, SpeedDial, XyPad};
+            matches!(
+                last.kind,
+                WidgetKind::Button(_) | Slider(_) | SpeedDial(_) | XyPad(_) | Frame(_) | Label
+            )
         })
     }
 
@@ -181,6 +198,12 @@ impl Console {
                 let reset = |widget: &mut Widget| widget.style.font = None;
                 self.change_all("Default font", &self.looked_at(), reset, cx);
             }
+            Do::Border(border) => {
+                let set = |widget: &mut Widget| widget.style.border = border;
+                self.change_all("Border", &self.editing.selected.clone(), set, cx);
+            }
+            Do::Icon => self.choose_icon(window, cx),
+            Do::NoIcon => self.set_icon(&self.editing.selected.clone(), None, cx),
             Do::Move(x, y) => self.nudge((x, y), cx),
             Do::SelectAll => self.select_all(cx),
             Do::Cancel => return self.cancel(cx),
@@ -284,15 +307,26 @@ impl Console {
         const FONT: &[(&str, Do)] = &[("Font", Do::Font), ("Default", Do::NoFont)];
         const ORDER: &[(&str, Do)] =
             &[("Bring to front", Do::ToFront), ("Send to back", Do::ToBack)];
+        const BORDER: &[(&str, Do)] = &[
+            ("Sunken", Do::Border(Border::Sunken)),
+            ("Raised", Do::Border(Border::Raised)),
+            ("None", Do::Border(Border::None)),
+        ];
+        const ICON: &[(&str, Do)] = &[("Choose…", Do::Icon), ("None", Do::NoIcon)];
+        // The menus beside it are gone when what was chosen there begins.
+        let menu = menu.action_context(this.read(cx).focus.clone());
         let menu = with(EDIT, cx)(menu, window, cx).separator();
         let menu = with(OWN, cx)(menu, window, cx).separator();
         let below = [
             ("Background", BACKGROUND),
             ("Foreground", FOREGROUND),
             ("Font", FONT),
+            ("Border", BORDER),
             ("Stacking order", ORDER),
         ];
-        let menu = below.into_iter().fold(menu, |menu, (name, items)| {
+        let has_icon = this.read(cx).can(Do::Icon, cx);
+        let below = below.into_iter().chain(has_icon.then_some(("Icon", ICON)));
+        let menu = below.fold(menu, |menu, (name, items)| {
             let items = with(items, cx);
             menu.submenu(name, window, cx, items)
         });

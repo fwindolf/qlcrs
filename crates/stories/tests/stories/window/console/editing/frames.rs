@@ -8,7 +8,13 @@ use super::properties::{choose, settle};
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![frame_hide_enable_button, frame_fixed, frame_clone_first_page, solo_mix_sliders but "what the others do then is only tested with the engine", solo_ignore_monitored]
+    tests![
+        frame_hide_enable_button,
+        frame_fixed,
+        frame_clone_first_page,
+        solo_mix_sliders,
+        solo_ignore_monitored
+    ]
 }
 
 const TABS: &str = "frame-tabs";
@@ -85,6 +91,21 @@ fn solo_mix_sliders() {
         screen.wait(cx, |session| {
             now(session).solo == Some(Solo { mixing: true, ..Solo::default() })
         });
+        settle(cx);
+        let other = slider(SliderDrives::Function { function: Some(PALETTES), flash: None });
+        let sliders = [(A, at(10, plays(None))), (B, at(100, other))];
+        let sliders = sliders.map(|(id, slider)| Command::PutWidget(id, slider));
+        apply(screen, sliders.into(), cx);
+        screen.wait(cx, |session| matches!(get(session, B).kind, WidgetKind::Slider(_)));
+        operate(screen, cx);
+        drag(screen, A, -500.0, cx);
+        screen.wait(cx, |session| slider_at(session, A) == 255);
+        drag(screen, B, -50.0, cx);
+        screen.wait(cx, |session| {
+            slider_at(session, B) > 40 && (1..255).contains(&slider_at(session, A))
+        });
+        drag(screen, B, -500.0, cx);
+        screen.wait(cx, |session| slider_at(session, B) == 255 && slider_at(session, A) == 0);
     });
 }
 

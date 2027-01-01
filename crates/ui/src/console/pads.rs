@@ -1,4 +1,4 @@
-//! The settings of the console: the lights that all pads have in common, and the grand master.
+//! The settings of the console, and the lights that all pads have in common.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +11,9 @@ use qlcrs_core::{Command, PadLights, Show, Widget, WidgetId, WidgetKind};
 
 use super::Console;
 use super::editing::names;
+use super::edits::{resize, size_now};
 use super::master::MasterFields;
+use super::sizes::{SizeFields, WidgetFields};
 use crate::shared::choice::Choice;
 use crate::shared::dialog::ask;
 use crate::shared::feedback::{LightFields, States, kinds_of_light};
@@ -114,11 +116,13 @@ impl PadForm {
 struct Settings {
     /// Of [`TABS`].
     tab: usize,
+    size: Entity<SizeFields>,
+    widgets: Entity<WidgetFields>,
     pads: Entity<PadForm>,
     master: Entity<MasterFields>,
 }
 
-const TABS: [&str; 2] = ["Pads", "Grand Master"];
+const TABS: [&str; 4] = ["General", "Widgets", "Pads", "Grand Master"];
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -129,7 +133,9 @@ impl Render for Settings {
         }));
         // As high as the higher one, so that the buttons below do not move.
         let page = div().min_h(rems(27.5)).child(match self.tab {
-            0 => self.pads.clone().into_any_element(),
+            0 => self.size.clone().into_any_element(),
+            1 => self.widgets.clone().into_any_element(),
+            2 => self.pads.clone().into_any_element(),
             _ => self.master.clone().into_any_element(),
         });
         v_flex().gap_3().child(h_flex().child(tabs)).child(page)
@@ -163,7 +169,9 @@ impl Console {
         let pads = cx.new(|_| PadForm { lights, own, common: BTreeSet::new() });
         let before = show.grand_master;
         let master = cx.new(|cx| MasterFields::new(self.session.clone(), before, cx));
-        let form = cx.new(|_| Settings { tab: 0, pads, master });
+        let size = cx.new(|cx| SizeFields::new(size_now(&show, self.sized_page(cx)), window, cx));
+        let widgets = cx.new(|cx| WidgetFields::new(window, cx));
+        let form = cx.new(|_| Settings { tab: 0, size, widgets, pads, master });
         let shown = form.clone();
         let this = cx.weak_entity();
         ask("Virtual Console settings", form, "OK", px(560.0), window, cx, move |_, cx| {
@@ -172,14 +180,19 @@ impl Console {
             let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
             let common = pads.common.clone();
             let master = form.master.read(cx).now(cx);
+            let size = form.size.read(cx).changed(cx);
+            let widgets = form.widgets.clone();
+            widgets.update(cx, |widgets, cx| widgets.keep(cx));
             // The console may be closed by now.
             _ = this.update(cx, |this, cx| {
+                let page = this.sized_page(cx);
                 let show = &this.session.read(cx).ahead();
                 let pads = new.map(|new| change_pads(show, usual, new, &common));
                 let mut commands = pads.unwrap_or_default();
                 // Without a change, somebody else may have made one.
                 let changed = (master != before).then_some(Command::SetGrandMaster(master));
                 commands.extend(changed);
+                commands.extend(size.and_then(|size| resize(show, page, size)));
                 this.edit("Virtual Console settings".into(), commands, cx);
             });
             true

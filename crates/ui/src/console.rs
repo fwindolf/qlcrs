@@ -15,6 +15,7 @@ mod pad;
 mod pad_form;
 mod pad_picture;
 mod pads;
+mod sizes;
 mod slider;
 #[cfg(test)]
 mod tests;
@@ -97,7 +98,9 @@ pub struct Console {
     nudged: Option<Nudged>,
     /// Whether the page with the console is open.
     is_on_screen: bool,
+    /// Whether the widgets work. Not while they are edited during the show.
     operating: bool,
+    edits_live: bool,
     editing: Editing,
     /// [`Session::opened`] of the project that is shown.
     opened: u64,
@@ -212,6 +215,7 @@ impl Console {
             nudged: None,
             is_on_screen,
             operating: false,
+            edits_live: false,
             editing: Editing::default(),
             opened: 0,
             has_asked: false,
@@ -226,7 +230,8 @@ impl Console {
         let session = self.session.read(cx);
         let now = session.now();
         // A kiosk switches back at once.
-        let operating = now.live.operating || session.is_kiosk();
+        self.edits_live &= now.live.operating;
+        let operating = now.live.operating && !self.edits_live || session.is_kiosk();
         let opened = session.opened;
         if self.layers.of.as_ptr() != Arc::as_ptr(&now.show) {
             self.layers = Layers::new(&now.show);
@@ -254,6 +259,16 @@ impl Console {
         // Someone else, or a controller, may have turned the page.
         self.deselect_hidden(cx);
         cx.notify();
+    }
+
+    pub fn edits_live(&self) -> bool {
+        self.edits_live
+    }
+
+    /// Lets the widgets be edited while the show goes on, or ends that.
+    pub fn switch_live_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edits_live = !self.edits_live;
+        self.follow(window, cx);
     }
 
     fn operate(&mut self, action: DeskAction, cx: &mut Context<Self>) {
@@ -556,6 +571,7 @@ impl Render for Console {
             .child(
                 div()
                     .id("console-room")
+                    .test_support()
                     // The scroll bars go by the size of this one.
                     .w(px(width as f32 * zoom))
                     .h(px(height as f32 * zoom))

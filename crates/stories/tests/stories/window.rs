@@ -9,7 +9,7 @@ mod monitor;
 
 use std::collections::BTreeSet;
 use std::panic::RefUnwindSafe;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -409,7 +409,7 @@ fn blackout() {
 /// Opens the settings of the grand master, changes them and takes them.
 fn set_master(screen: &Screen, change: impl Fn(&mut TestAppContext), cx: &mut TestAppContext) {
     screen.click("settings", cx);
-    turn_to(screen, "settings-tabs", 1, cx);
+    turn_to(screen, "settings-tabs", 3, cx);
     change(cx);
     screen.click("take", cx);
 }
@@ -521,6 +521,26 @@ fn see_running_functions() {
     });
 }
 
+/// Saves the project there, and waits for it.
+fn save_as(screen: &Screen, path: &Path, cx: &mut TestAppContext) {
+    screen.click("save-as", cx);
+    cx.run_until_parked();
+    let path = path.to_owned();
+    cx.simulate_new_path_selection(move |_| Some(path));
+    screen.wait(cx, |session| !session.has_unsaved());
+}
+
+/// Opens a project in the same window.
+fn open_file(screen: &Screen, path: &Path, cx: &mut TestAppContext) {
+    let (chosen, folder) = (path.to_owned(), path.parent().unwrap().to_owned());
+    screen.click("open", cx);
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    screen.wait(cx, move |session| {
+        session.now().folder.as_ref() == Some(&folder) && !session.now().show.console.is_empty()
+    });
+}
+
 fn save_project_as() {
     in_window("story-save-as", |screen, cx| {
         let folder = std::env::temp_dir().join(format!("qlcrs-save-{}", std::process::id()));
@@ -528,11 +548,7 @@ fn save_project_as() {
         let path = folder.join("Show.qxw");
         apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
         screen.wait(cx, |session| session.has_unsaved());
-        screen.click("save-as", cx);
-        cx.run_until_parked();
-        let chosen = path.clone();
-        cx.simulate_new_path_selection(move |_| Some(chosen));
-        screen.wait(cx, |session| !session.has_unsaved());
+        save_as(screen, &path, cx);
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains("Palettes") && !saved.contains("Sweep"));
 

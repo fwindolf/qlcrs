@@ -29,6 +29,8 @@ pub struct NumberField {
     is_mixed: bool,
     disabled: bool,
     label_width: Option<Rems>,
+    /// The name can be seen beside several fields, so this one only says it.
+    hides_label: bool,
 }
 
 /// The user changed each of several different numbers by the same amount.
@@ -132,6 +134,7 @@ impl NumberField {
             is_mixed: false,
             disabled: false,
             label_width: None,
+            hides_label: false,
         }
     }
 
@@ -142,6 +145,11 @@ impl NumberField {
 
     pub fn aligned_to(mut self, label: Rems) -> Self {
         self.label_width = Some(label);
+        self
+    }
+
+    pub fn without_label(mut self) -> Self {
+        self.hides_label = true;
         self
     }
 
@@ -254,7 +262,8 @@ impl Render for NumberField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted);
         let label = label.when_some(self.label_width, |label, width| label.w(width));
-        h_flex().flex_shrink_0().gap_2().child(label.child(self.label)).child(
+        let label = (!self.hides_label).then(|| label.child(self.label));
+        h_flex().flex_shrink_0().gap_2().children(label).child(
             div().id(self.id).test_support().w(rems(8.0)).child(
                 NumberInput::new(&self.input)
                     .accessibility_label(self.label)

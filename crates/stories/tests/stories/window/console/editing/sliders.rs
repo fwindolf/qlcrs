@@ -5,14 +5,14 @@ use std::sync::Arc;
 use qlcrs_core::{Capability, ClickAndGo, FixtureDef, Slider};
 
 use super::super::{at, level, plays};
-use super::properties::{attach, open, settle, take};
+use super::properties::{attach, by_pad, control, open, settle, take, with_controller};
 use super::*;
 
 pub fn tests() -> Vec<Test> {
     tests![
         slider_level_channels,
         slider_level_range,
-        slider_catch_up but "that it waits is only tested with the engine",
+        slider_catch_up,
         slider_click_and_go but "nothing can be picked at the slider in the window yet",
     ]
 }
@@ -62,7 +62,28 @@ pub fn show_percent() {
 }
 
 fn slider_catch_up() {
-    set("story-slider-catch", "catch", Slider { catch: true, ..plays(None) });
+    with_controller("story-slider-catch", |device, screen, cx| {
+        let mut fader = level(None);
+        fader.trigger.control = Some(control(7));
+        apply(screen, vec![Command::PutWidget(A, at(10, fader))], cx);
+        screen.wait(cx, |session| matches!(get(session, A).kind, WidgetKind::Slider(_)));
+        open(screen, cx);
+        screen.click("catch", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| now(session).catch);
+        settle(cx);
+        operate(screen, cx);
+        drag(screen, A, -50.0, cx);
+        screen.wait(cx, |session| slider_at(session, A) > 70);
+        let there = screen.session.read_with(cx, |session, _| slider_at(session, A));
+        // The other control shows that the first one has arrived.
+        apply(screen, vec![Command::PutWidget(B, by_pad(8))], cx);
+        device.sends("7 10\n7 40\n8 127\n");
+        screen.wait(cx, |session| state(session, B) == ButtonState::On);
+        screen.session.read_with(cx, |session, _| assert_eq!(slider_at(session, A), there));
+        device.sends("7 10\n7 40\n8 127\n7 250\n7 200\n");
+        screen.wait(cx, |session| slider_at(session, A) > there);
+    });
 }
 
 pub fn follow_channels() {

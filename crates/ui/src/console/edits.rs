@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, Command, DialPart, Elsewhere, Frame, Show, Slider,
-    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    Area, Border, Button, ButtonAction, Command, ConsoleSize, DialPart, Elsewhere, Frame, Show,
+    Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::widgets::is_page;
@@ -12,7 +12,24 @@ use super::widgets::is_page;
 /// Positions and sizes are multiples of this, as in QLC+.
 pub const GRID: i32 = 5;
 /// What can still be grabbed.
-const LEAST: i32 = 2 * GRID;
+pub const LEAST: i32 = 2 * GRID;
+
+/// How large the console is, or its open page if each has a size of its own.
+pub fn size_now(show: &Show, page: Option<WidgetId>) -> ConsoleSize {
+    let page = page.and_then(|page| show.console.get(&page));
+    page.map_or(show.console_size, |page| ConsoleSize {
+        width: page.area.width,
+        height: page.area.height,
+    })
+}
+
+/// Gives it this size.
+pub fn resize(show: &Show, page: Option<WidgetId>, size: ConsoleSize) -> Option<Command> {
+    let Some(page) = page else { return Some(Command::SetConsoleSize(size)) };
+    let mut widget = show.console.get(&page)?.clone();
+    (widget.area.width, widget.area.height) = (size.width, size.height);
+    Some(Command::PutWidget(page, widget))
+}
 
 /// What the toolbar adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +42,35 @@ pub enum New {
     Frame,
     SoloFrame,
     Label,
+}
+
+impl New {
+    /// The name that the settings keep it under.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Slider => "slider",
+            Self::Knob => "knob",
+            Self::Dial => "dial",
+            Self::Pad => "pad",
+            Self::Frame => "frame",
+            Self::SoloFrame => "solo-frame",
+            Self::Label => "label",
+        }
+    }
+
+    /// The size in QLC+ 4.
+    pub fn usual_size(self) -> (u32, u32) {
+        match self {
+            Self::Button => (50, 50),
+            Self::Slider => (60, 200),
+            Self::Knob => (60, 90),
+            Self::Dial => (200, 175),
+            Self::Pad => (230, 230),
+            Self::Frame | Self::SoloFrame => (200, 200),
+            Self::Label => (100, 30),
+        }
+    }
 }
 
 /// Where new widgets go.
@@ -96,8 +142,13 @@ pub fn free_place(show: &Show, place: Place) -> Place {
     Place { at: steps.find(|at| !is_taken(*at)).unwrap_or((x, y)), ..place }
 }
 
-/// A new widget, with the name and size it has in QLC+ 4.
-pub fn new(show: &Show, kind: New, place: Place) -> (WidgetId, Widget) {
+/// A new widget, with the name it has in QLC+ 4.
+pub fn new(
+    show: &Show,
+    kind: New,
+    (width, height): (u32, u32),
+    place: Place,
+) -> (WidgetId, Widget) {
     let id = show.next_widget_id();
     let slider = |knob| {
         WidgetKind::Slider(Slider {
@@ -109,22 +160,22 @@ pub fn new(show: &Show, kind: New, place: Place) -> (WidgetId, Widget) {
             catch: false,
         })
     };
-    let (caption, (width, height), kind) = match kind {
+    let (caption, kind) = match kind {
         New::Button => {
             let button = Button {
                 action: ButtonAction::Toggle { function: None, level: None },
                 trigger: Trigger::default(),
                 icon: None,
             };
-            (format!("Button {}", id.0), (50, 50), WidgetKind::Button(button))
+            (format!("Button {}", id.0), WidgetKind::Button(button))
         }
-        New::Slider => (format!("Slider {}", id.0), (60, 200), slider(false)),
-        New::Knob => (format!("Knob {}", id.0), (60, 90), slider(true)),
-        New::Dial => ("Duration".into(), (200, 175), WidgetKind::SpeedDial(dial())),
-        New::Pad => ("XY Pad".into(), (230, 230), WidgetKind::XyPad(XyPad::default())),
-        New::Frame => (String::new(), (200, 200), WidgetKind::Frame(frame(false))),
-        New::SoloFrame => (String::new(), (200, 200), WidgetKind::Frame(frame(true))),
-        New::Label => ("Label".into(), (100, 30), WidgetKind::Label),
+        New::Slider => (format!("Slider {}", id.0), slider(false)),
+        New::Knob => (format!("Knob {}", id.0), slider(true)),
+        New::Dial => ("Duration".into(), WidgetKind::SpeedDial(dial())),
+        New::Pad => ("XY Pad".into(), WidgetKind::XyPad(XyPad::default())),
+        New::Frame => (String::new(), WidgetKind::Frame(frame(false))),
+        New::SoloFrame => (String::new(), WidgetKind::Frame(frame(true))),
+        New::Label => ("Label".into(), WidgetKind::Label),
     };
     let border = match kind {
         WidgetKind::Button(_) | WidgetKind::Label => Border::None,
@@ -425,7 +476,7 @@ pub fn matrix(
     place: Place,
 ) -> Vec<Command> {
     let Matrix { columns, rows, size: (width, height), solo, sliders } = *matrix;
-    let (id, mut around) = new(show, New::Frame, place);
+    let (id, mut around) = new(show, New::Frame, New::Frame.usual_size(), place);
     let area = Area {
         x: place.at.0,
         y: place.at.1,
@@ -443,7 +494,7 @@ pub fn matrix(
     let cells = (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row)));
     for (number, (column, row)) in (0..).zip(cells) {
         let kind = if sliders { New::Slider } else { New::Button };
-        let (_, mut widget) = new(show, kind, place);
+        let (_, mut widget) = new(show, kind, (width, height), place);
         let own = WidgetId(id.0 + 1 + number);
         (widget.parent, widget.page, widget.layer) = (Some(id), 0, number);
         widget.caption = format!("{} {}", if sliders { "Slider" } else { "Button" }, own.0);
@@ -480,7 +531,7 @@ mod tests {
     }
 
     fn put(show: &mut Show, kind: New, frame: Option<WidgetId>, at: (i32, i32)) -> WidgetId {
-        let (id, widget) = new(show, kind, Place { frame, page: 0, at });
+        let (id, widget) = new(show, kind, kind.usual_size(), Place { frame, page: 0, at });
         apply(show, vec![Command::PutWidget(id, widget)]);
         id
     }
@@ -518,7 +569,7 @@ mod tests {
 
     #[test]
     fn a_new_slider_reacts_at_once_as_in_qlc() {
-        let (_, slider) = new(&Show::default(), New::Slider, HERE);
+        let (_, slider) = new(&Show::default(), New::Slider, New::Slider.usual_size(), HERE);
         assert!(matches!(slider.kind, WidgetKind::Slider(Slider { catch: false, .. })));
     }
 
@@ -674,7 +725,8 @@ mod tests {
             }
         });
         apply(&mut show, commands);
-        let (_, widget) = new(&show, New::Label, Place { frame: Some(FRAME), page: 1, at: (0, 0) });
+        let there = Place { frame: Some(FRAME), page: 1, at: (0, 0) };
+        let (_, widget) = new(&show, New::Label, New::Label.usual_size(), there);
         assert_eq!(widget.page, 1);
     }
 }

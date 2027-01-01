@@ -235,7 +235,8 @@ fn pad_move() {
         });
         // The arrow keys, quicker than the engine answers.
         let before = screen.session.read_with(cx, |session, _| state(session).position);
-        for pressed in ["right", "right", "ctrl-up", "shift-left"] {
+        let faster = if cfg!(target_os = "macos") { "cmd-up" } else { "ctrl-up" };
+        for pressed in ["right", "right", faster, "shift-left"] {
             key(screen, pressed, cx);
         }
         let wanted = PadPoint { x: before.x + 2.0 - 1.0 / 256.0, y: before.y - 10.0 };

@@ -36,7 +36,10 @@ impl Driver for Devices {
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
             Request::Open { line, role, patch, init, .. } => {
-                let file = PathBuf::from(&patch.options["file"]);
+                // The devices of the test project are never there.
+                let Some(file) = patch.options.get("file").map(PathBuf::from) else {
+                    return replies.line(line, LineState::Missing);
+                };
                 write(&file, "opened", &format!("{:?} {init:?}", patch.options));
                 self.lines.insert(line, Line { file, is_there: false });
                 replies.line(line, LineState::Missing);
@@ -57,7 +60,8 @@ impl Driver for Devices {
             }
             Request::Light { line, channel, light } => {
                 if let Some(line) = self.lines.get(&line) {
-                    write(&line.file, "light", &format!("{channel} {}", light.value));
+                    let light = format!("{channel} {} {}", light.value, light.variant);
+                    write(&line.file, "light", &light);
                 }
             }
             Request::Rdm { number, line, question } => {

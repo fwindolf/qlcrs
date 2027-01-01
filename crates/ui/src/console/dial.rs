@@ -13,7 +13,7 @@ use qlcrs_core::{
     WidgetState,
 };
 
-use super::widgets::{Around, OFF, caption};
+use super::widgets::{Around, OFF, caption, rim};
 use super::{Console, FINE, Held, is_same_turn};
 use crate::shared::duration;
 use crate::shared::parts::number;
@@ -460,8 +460,7 @@ impl Console {
             .role(Role::Group)
             .aria_label(widget.caption.clone())
             .aria_value(shown)
-            .border_1()
-            .border_color(colours(cx).line)
+            .children(rim(widget, cx))
             .child(
                 v_flex()
                     .size_full()

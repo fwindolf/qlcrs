@@ -173,6 +173,10 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
     if !wanted.is_qlc5() && wanted.show.console_size != found.show.console_size {
         names.push("size of the console".into());
     }
+    // Only its pages have one there.
+    if wanted.is_qlc5() && wanted.show.console_size != wanted.original.console_size {
+        names.push("size of the console".into());
+    }
     if wanted.show.grand_master != found.show.grand_master {
         names.push("grand master".into());
     }
