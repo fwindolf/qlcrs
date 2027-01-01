@@ -41,6 +41,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
 | `monitor-channels` | the values stay during a blackout | they are 0, and the monitor says "Blackout is on" | it shows what goes out |
 | `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
+| `remap-fixtures`, `remap-channel` | the window closes without a word, and a file of the same name is replaced | it asks before it closes, and wants another name | the connections are a lot of work, and nobody can undo a replaced file |
+| `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
 | `profile-detect` | a message explains the wizard, and OK waits until it is off | a line below the list says what to do, and OK ends it | one click less |
 | `stage-view-fixtures` | new fixtures all land in the corner | they stand beside each other | one would hide the others |
 | `stage-view-place` | a fixture can be dragged off the plan, and in feet the fields are wrong | it stops at the edge, and the fields fit the plan | nobody would find it again |

@@ -287,6 +287,18 @@ impl Session {
         }
     }
 
+    /// The same as [`Self::edit`], for what has to wait until the show is changed. It is dropped if the
+    /// engine refuses, and the user was told.
+    pub fn edit_and_wait(
+        &mut self,
+        label: String,
+        commands: Vec<Command>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Answer> {
+        let number = self.now().number;
+        self.question(Request::Apply(Proposal { label, commands, blind: false, number }), cx)
+    }
+
     /// Whether an editor lights the stage.
     pub fn is_previewing(&self) -> bool {
         self.preview.is_some()

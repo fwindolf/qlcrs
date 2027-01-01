@@ -170,7 +170,7 @@ fn with_extension(path: PathBuf) -> PathBuf {
     path.into()
 }
 
-fn sentence(show: &Show, rig: &Show, LeftOut { fixture, reason }: &LeftOut) -> String {
+pub(super) fn sentence(show: &Show, rig: &Show, LeftOut { fixture, reason }: &LeftOut) -> String {
     let place =
         format!("{}, {}", universe_name(show, fixture.universe), address_range(rig, fixture));
     let reason = match reason {

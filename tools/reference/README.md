@@ -301,6 +301,9 @@ Exchanging fixtures for others ("Remap fixtures") connects the same channels as 
 - each channel of generic dimmers, if the new ones are more or fewer. QLC+ 4 puts all of them on the first one.
 - the palettes of scenes, and the part of the area that each head of an XY pad has.
 
+If several old channels are connected with the same new one, a scene takes the value of the last of them, by the number of the old fixture. In QLC+ 4 that is
+left to chance in scenes with more than 16 values.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:

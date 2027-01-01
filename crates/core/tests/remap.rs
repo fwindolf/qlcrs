@@ -251,3 +251,36 @@ fn a_cloned_dimmer_brings_its_mode() {
     let after = after(&show, &remap);
     assert_eq!(after.channel_count(&after.fixtures[&new]), 3);
 }
+
+#[test]
+fn a_name_connects_one_fixture_from_each_universe() {
+    let mut show = show();
+    let named = |universe, address| Fixture { name: "Bar".into(), universe, ..fixture(address) };
+    let [first, second, other] = [10, 11, 12].map(FixtureId);
+    let commands = [(first, named(0, 200)), (second, named(0, 100)), (other, named(1, 300))];
+    show.apply(&commands.map(|(id, fixture)| Command::PutFixture(id, fixture))).unwrap();
+    let mut remap = Remap::of(&show);
+    remap.rig = show.clone();
+    remap.rig.fixtures = [(PAR, named(0, 0)), (PAR_2, fixture(100))].into();
+    assert_eq!(remap.namesakes(&show, PAR), [first, other], "the lowest number counts");
+
+    remap.connect_by_name(&show, &[PAR]);
+    let olds: BTreeSet<_> = remap.pairs.iter().map(|(old, _)| old.0).collect();
+    assert_eq!(olds, BTreeSet::from([first, other]));
+    remap.remove_fixture(PAR);
+    assert!(remap.pairs.is_empty() && remap.rig.fixtures.keys().eq([&PAR_2]));
+}
+
+#[test]
+fn the_last_of_several_old_channels_decides() {
+    let show = show();
+    for (pairs, value) in [([(PAR, 0), (PAR_2, 0)], 30), ([(PAR_2, 0), (PAR, 1)], 30)] {
+        let mut remap = Remap { rig: new_rig(), pairs: Vec::new() };
+        for old in pairs {
+            remap.connect_channels(&show, old, (MOVER, 3));
+        }
+        let after = after(&show, &remap);
+        let scene = after.functions[&FunctionId(1)].scene().unwrap();
+        assert_eq!(scene.values, values(&[(MOVER, 3, value)]), "{pairs:?}");
+    }
+}

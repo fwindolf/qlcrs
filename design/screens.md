@@ -13,8 +13,8 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
-| [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 11 |
+| [Main window](#main-window) | 10 | 1 | 3 | 6 | 6 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 12 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 13 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 2 |
-| **All** | 125 | 54 | 39 | 32 | 88 |
+| **All** | 125 | 54 | 39 | 32 | 90 |
 
 ## Main window
 
@@ -35,7 +35,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Errors after opening | window | app | `open-reports-problems` | no | yes |
 | Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | no | no |
 | Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | no |
-| Address tool (DIP switches) | dialog | addresstool | `dip-switches` | no | no |
+| Address tool (DIP switches) | dialog | addresstool | `dip-switches` | no | yes |
 | About | dialog | aboutbox | `about` | no | no |
 | Debug log | window | debugbox | `write-log` | no | no |
 
@@ -45,7 +45,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | Tab Fixture Groups: tree by group and by universe, with details beside it | tab | fixturemanager<br>fixturetreewidget | `fixtures-by-universe`, `fixture-details`, `totals-of-selection`, `delete-fixtures`, `add-to-fixture-group`, `remove-from-fixture-group`, `delete-fixture-group`, `export-fixtures` | Fixtures: group grid, partly: without `fixture-details`, `totals-of-selection`, `delete-fixtures`, `delete-fixture-group`, `export-fixtures` | partly |
 | Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | Fixtures: channel groups | yes |
-| Tab RDM | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
+| Tab RDM, which 4.14.3 has in its source but never shows | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
 | Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | partly |
 | Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
 | Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | partly |
@@ -54,7 +54,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Add or edit a channel group | dialog | addchannelsgroup | `add-channel-group`, `channel-group-same-type`, `channel-group-input` | Fixtures: channel groups | yes |
 | Create a fixture group | dialog | createfixturegroup | `add-fixture-group` | Fixtures: group grid | yes |
 | Fixture group editor (grid) | panel | fixturegroupeditor | `rename-fixture-group`, `fixture-group-size`, `arrange-heads`, `fill-row-or-column`, `add-to-fixture-group`, `remove-from-fixture-group` | Fixtures: group grid | yes |
-| Fixture remapping | dialog | fixtureremap | `remap-fixtures`, `remap-channel`, `remap-automatically` | no | no |
+| Fixture remapping | dialog | fixtureremap | `remap-fixtures`, `remap-channel`, `remap-automatically` | no | yes |
 | File dialogs for fixture lists | dialog | fixturemanager | `export-fixtures`, `import-fixtures` | no | yes |
 | Select fixtures or heads (used by scenes, effects, pads and others) | dialog | fixtureselection | `scene-add-fixtures`, `effect-add-heads`, `pad-fixtures`, `add-to-fixture-group` | no | partly |
 

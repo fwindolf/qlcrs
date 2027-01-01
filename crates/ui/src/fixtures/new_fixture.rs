@@ -19,13 +19,14 @@ use qlcrs_core::{
     Show, UNIVERSE_SIZE, change_fixture,
 };
 
+use super::address_tool::ask_for_address;
 use super::definition::{Start, edit_definition};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::dialog::{ask_when, choose, tell};
 use crate::shared::file::pick_file;
 use crate::shared::number_field::NumberField;
-use crate::shared::parts::{count, empty, form_line, number, universe_name};
+use crate::shared::parts::{count, empty, form_line, number, tool, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::colours;
 
@@ -37,7 +38,7 @@ const HEAD_AND_FOOT: f32 = 13.0;
 /// The dimmers of QLC+, which have as many channels as the user wants.
 const GENERIC: &str = "Generic";
 
-type Then = Rc<dyn Fn(FixtureId, Remembered, &mut App)>;
+type Then = Rc<dyn Fn(Filled, &mut App)>;
 
 type Choice = SelectState<Vec<SharedString>>;
 
@@ -56,13 +57,24 @@ pub struct Remembered {
     makers: BTreeSet<SharedString>,
 }
 
+/// What a form was filled with.
+pub struct Filled {
+    /// For undo.
+    pub label: String,
+    pub commands: Vec<Command>,
+    /// The fixture to select.
+    pub fixture: FixtureId,
+    /// For the next form.
+    pub remembered: Remembered,
+}
+
 pub struct FixtureForm {
     session: Entity<Session>,
+    /// What the fixture is for: the open show, or fixtures that are still being put together.
     show: Arc<Show>,
     /// [`Session::opened`] of the project that the fixture is for.
     opened: u64,
     purpose: Purpose,
-    /// Gets the fixture to select.
     then: Then,
     /// By maker, with the generic ones last, as in QLC+.
     types: Vec<(String, Vec<String>)>,
@@ -159,6 +171,7 @@ fn new_sizes(show: &Show, old: &FixtureDef, new: &FixtureDef) -> Option<SharedSt
 impl FixtureForm {
     fn new(
         session: Entity<Session>,
+        rig: Option<Arc<Show>>,
         purpose: Purpose,
         remembered: Remembered,
         then: Then,
@@ -192,15 +205,16 @@ impl FixtureForm {
             }
         })
         .detach();
-        let show = session.read(cx).now().show.clone();
+        let follows = rig.is_none();
+        let show = rig.unwrap_or_else(|| session.read(cx).now().show.clone());
         let before = match purpose {
             Purpose::Add(_) => None,
             Purpose::Change(id) => show.fixtures.get(&id).cloned(),
         };
-        cx.observe(&session, |this, session, cx| {
+        cx.observe(&session, move |this, session, cx| {
             let session = session.read(cx);
             // Another project has other fixtures. Then nothing fits any more.
-            if this.opened == session.opened {
+            if follows && this.opened == session.opened {
                 this.show = session.now().show.clone();
             }
             cx.notify();
@@ -535,6 +549,15 @@ impl FixtureForm {
         }
     }
 
+    /// With the DIP switches of the fixture.
+    fn look_up_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.address.clone();
+        let address = field.read(cx).value(cx);
+        ask_for_address(address, window, cx, move |address, window, cx| {
+            field.update(cx, |field, cx| field.set(address, window, cx));
+        });
+    }
+
     fn free_address(&self, new: &NewFixtures) -> Option<u16> {
         let step = new.channels() + usize::from(new.gap);
         let all = step * usize::from(new.amount) - usize::from(new.gap);
@@ -617,10 +640,9 @@ fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
             (label, id, change_fixture(&this.show, id, after, &new.def))
         }
     };
-    let (session, then) = (this.session.clone(), this.then.clone());
+    let then = this.then.clone();
     let remembered = Remembered { universe: new.universe, makers: this.open.clone() };
-    session.update(cx, |session, cx| session.edit(label, commands, cx));
-    then(id, remembered, cx);
+    then(Filled { label, commands, fixture: id, remembered }, cx);
     true
 }
 
@@ -749,17 +771,25 @@ impl Render for FixtureForm {
                 cx,
             ))
             .child(
-                h_flex().gap_2().child(self.address.clone()).child(
-                    Button::new("next-free")
-                        .label("Next free")
-                        .disabled(!has_room)
-                        .when(new.is_some() && !has_room, |button| {
-                            button.tooltip("No room in this universe")
-                        })
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.take_free_address(window, cx)),
+                h_flex()
+                    .gap_2()
+                    .child(self.address.clone())
+                    .child(
+                        tool("dip-switches", QlcIcon::DipSwitches, "Address tool", true).on_click(
+                            cx.listener(|this, _, window, cx| this.look_up_address(window, cx)),
                         ),
-                ),
+                    )
+                    .child(
+                        Button::new("next-free")
+                            .label("Next free")
+                            .disabled(!has_room)
+                            .when(new.is_some() && !has_room, |button| {
+                                button.tooltip("No room in this universe")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.take_free_address(window, cx)
+                            })),
+                    ),
             )
             // Always there, so that nothing moves away from the pointer.
             .child(div().h_5().text_sm().text_color(look.danger_ink).children(
@@ -804,8 +834,35 @@ pub fn ask_for_fixture(
     cx: &mut App,
     then: impl Fn(FixtureId, Remembered, &mut App) + 'static,
 ) {
-    let form =
-        cx.new(|cx| FixtureForm::new(session, purpose, remembered, Rc::new(then), window, cx));
+    let asked = session.clone();
+    let then = move |filled: Filled, cx: &mut App| {
+        session.update(cx, |session, cx| session.edit(filled.label, filled.commands, cx));
+        then(filled.fixture, filled.remembered, cx);
+    };
+    open(asked, None, purpose, (remembered, Rc::new(then)), window, cx);
+}
+
+/// Asks for fixtures that come to those of `rig`, which is not the open show. `then` has to add them.
+pub fn ask_for_fixture_in(
+    session: Entity<Session>,
+    rig: Arc<Show>,
+    remembered: Remembered,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl Fn(Filled, &mut App) + 'static,
+) {
+    open(session, Some(rig), Purpose::Add(None), (remembered, Rc::new(then)), window, cx);
+}
+
+fn open(
+    session: Entity<Session>,
+    rig: Option<Arc<Show>>,
+    purpose: Purpose,
+    (remembered, then): (Remembered, Then),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| FixtureForm::new(session, rig, purpose, remembered, then, window, cx));
     let (asked, filled) = (form.clone(), form.clone());
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);

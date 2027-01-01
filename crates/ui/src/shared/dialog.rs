@@ -78,6 +78,25 @@ pub fn ask_and_keep(
     });
 }
 
+/// Shows something to look at or to try, until somebody closes it.
+pub fn show(
+    title: impl Into<SharedString>,
+    content: impl Into<AnyView>,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (title, content) = (title.into(), content.into());
+    window.open_dialog(cx, move |dialog, _, _| {
+        let close = DialogAction::new().child(Button::new("take").primary().label("OK"));
+        dialog
+            .w(width)
+            .title(title.clone())
+            .child(content.clone())
+            .footer(DialogFooter::new().child(div().child(close)))
+    });
+}
+
 /// Shows paragraphs until somebody closes them.
 pub fn tell(title: impl Into<SharedString>, text: Vec<String>, window: &mut Window, cx: &mut App) {
     let title = title.into();

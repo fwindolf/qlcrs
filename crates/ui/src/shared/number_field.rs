@@ -93,6 +93,15 @@ impl NumberField {
                 }
             }
             if matches!(event, InputEvent::Change) {
+                // Too few digits can still become a number that fits, too many cannot.
+                let typed = input.read(cx).value().trim().parse::<i64>();
+                let fits = |typed: i64| {
+                    typed == i64::from(this.shown)
+                        || (0..=i64::from(*this.range.end())).contains(&typed)
+                };
+                if typed.is_ok_and(|typed| !fits(typed)) {
+                    this.put(this.value(cx), window, cx);
+                }
                 cx.notify();
             }
         })

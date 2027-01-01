@@ -1,0 +1,735 @@
+//! The window that exchanges the fixtures of a show: the old ones on the left, the new ones on the right,
+//! and lines between the channels that take over from each other.
+
+mod rows;
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_api::{Answer, Request};
+use qlcrs_core::{Command, FixtureId, Remap, Show, add_rig};
+
+use self::rows::{Line, Row, Side, items, lines, warning};
+use super::details::address_range;
+use super::lists::sentence;
+use super::new_fixture::{Filled, Remembered, ask_for_fixture_in};
+use crate::icons::QlcIcon;
+use crate::session::Session;
+use crate::shared::channel_mark::channel_mark;
+use crate::shared::dialog::{ask_and_keep, choose, tell};
+use crate::shared::file::pick_file;
+use crate::shared::parts::{number, tool};
+use crate::shared::tree::{folder_sign, tree_row};
+use crate::theme::{colours, sizes};
+
+const TITLE: &str = "Remap fixtures";
+
+/// In rems.
+const WIDTH: f32 = 72.0;
+const HEIGHT: f32 = 44.0;
+const HEAD_AND_FOOT: f32 = 12.0;
+const BETWEEN: f32 = 5.0;
+const ADDRESS: f32 = 6.0;
+
+struct List {
+    side: Side,
+    tree: Entity<TreeState>,
+    /// The rows that are open.
+    open: BTreeSet<SharedString>,
+}
+
+impl List {
+    fn new(side: Side, cx: &mut Context<RemapForm>) -> Self {
+        let tree = cx.new(|cx| TreeState::new(cx));
+        cx.observe(&tree, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&tree, move |this: &mut RemapForm, _, event: &TreeEvent, _| {
+            let open = &mut this.list_mut(side).open;
+            match event {
+                TreeEvent::Expanded(row) => open.insert(row.clone()),
+                TreeEvent::Collapsed(row) => open.remove(row),
+            };
+        })
+        .detach();
+        Self { side, tree, open: BTreeSet::new() }
+    }
+
+    /// Lists the fixtures again. What is selected stays.
+    fn fill(&self, show: &Show, cx: &mut App) {
+        let items = items(show, self.side, &self.open);
+        self.tree.update(cx, |tree, cx| {
+            let selected = tree.selected_item().map(|item| item.id.clone());
+            tree.set_items(items, cx);
+            let row = selected.and_then(|item| tree.index_of(&item));
+            tree.set_selected_index(row, cx);
+        });
+    }
+
+    fn open_universes(&mut self, show: &Show) {
+        let universes = show.fixtures.values().map(|fixture| Row::Universe(fixture.universe));
+        self.open.extend(universes.map(|universe| universe.item(self.side)));
+    }
+
+    fn selected(&self, cx: &App) -> Option<Row> {
+        self.tree.read(cx).selected_item().and_then(|item| Row::of(&item.id))
+    }
+
+    fn select(&self, row: Row, cx: &mut App) {
+        let item = row.item(self.side);
+        self.tree.update(cx, |tree, cx| {
+            if let Some(row) = tree.index_of(&item) {
+                tree.set_selected_index(Some(row), cx);
+                tree.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+        });
+    }
+
+    /// Where each row is, counted from the top of the list.
+    fn places(&self, cx: &App) -> HashMap<Row, usize> {
+        let tree = self.tree.read(cx);
+        let entries = (0..).map_while(|at| tree.entry(at)).enumerate();
+        entries.filter_map(|(at, entry)| Some((Row::of(&entry.item().id)?, at))).collect()
+    }
+}
+
+/// What "Connect" and "Disconnect" are for.
+#[derive(Clone, Copy)]
+enum Choice {
+    Fixtures(FixtureId, FixtureId),
+    Channels(qlcrs_core::ChannelRef, qlcrs_core::ChannelRef),
+}
+
+struct RemapForm {
+    session: Entity<Session>,
+    /// [`Session::opened`] of the project whose fixtures are exchanged.
+    opened: u64,
+    show: Arc<Show>,
+    remap: Remap,
+    source: List,
+    target: List,
+    /// New fixtures take the names of those that they are connected with.
+    takes_names: bool,
+    /// Of the file that the changed show is saved in.
+    name: Entity<InputState>,
+    /// For the next form for a new fixture.
+    remembered: Remembered,
+    /// Files are asked about or written, so nothing else starts.
+    is_busy: bool,
+}
+
+/// Beside the project, so that this one stays as it is.
+fn name_for(project: Option<&Path>) -> String {
+    let name = project.and_then(Path::file_stem);
+    let name = name.map_or("Show".into(), |name| name.to_string_lossy());
+    format!("{name} (remapped).qxw")
+}
+
+/// Nothing if the open project has no folder yet.
+fn file_for(project: Option<&Path>, name: &str) -> Option<PathBuf> {
+    let folder = project?.parent()?;
+    Some(folder.join(with_ending(name)))
+}
+
+/// Why no new file can be there.
+fn obstacle(path: &Path) -> Option<String> {
+    if path.exists() {
+        return Some(format!("{} exists already. Choose another name.", path.display()));
+    }
+    let folder = path.parent().filter(|folder| !folder.is_dir())?;
+    Some(format!("There is no folder {}.", folder.display()))
+}
+
+fn with_ending(name: &str) -> String {
+    match name.to_lowercase().ends_with(".qxw") {
+        true => name.to_owned(),
+        false => format!("{name}.qxw"),
+    }
+}
+
+impl RemapForm {
+    fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&session, |this, session, cx| {
+            let session = session.read(cx);
+            // Another project has other fixtures. Then nothing fits any more.
+            let show = &session.now().show;
+            if this.opened == session.opened && !Arc::ptr_eq(&this.show, show) {
+                this.show = show.clone();
+                this.remap.pairs.retain(|(old, _)| this.show.fixtures.contains_key(&old.0));
+                this.source.fill(&this.show, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let now = session.read(cx);
+        let (show, opened) = (now.now().show.clone(), now.opened);
+        let name = name_for(now.now().project.as_deref());
+        let mut source = List::new(Side::Source, cx);
+        source.open_universes(&show);
+        source.fill(&show, cx);
+        Self {
+            opened,
+            remap: Remap::of(&show),
+            show,
+            source,
+            target: List::new(Side::Target, cx),
+            takes_names: false,
+            name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
+            remembered: Remembered::default(),
+            is_busy: false,
+            session,
+        }
+    }
+
+    fn list_mut(&mut self, side: Side) -> &mut List {
+        match side {
+            Side::Source => &mut self.source,
+            Side::Target => &mut self.target,
+        }
+    }
+
+    fn list(&self, side: Side) -> (&List, &Show) {
+        match side {
+            Side::Source => (&self.source, &self.show),
+            Side::Target => (&self.target, &self.remap.rig),
+        }
+    }
+
+    /// After the new fixtures have changed.
+    fn refill(&mut self, cx: &mut Context<Self>) {
+        self.target.fill(&self.remap.rig, cx);
+        cx.notify();
+    }
+
+    fn choice(&self, cx: &App) -> Option<Choice> {
+        match (self.source.selected(cx)?, self.target.selected(cx)?) {
+            (Row::Fixture(old), Row::Fixture(new)) => Some(Choice::Fixtures(old, new)),
+            (Row::Channel(old), Row::Channel(new)) => Some(Choice::Channels(old, new)),
+            _ => None,
+        }
+    }
+
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.choice(cx) {
+            Some(Choice::Fixtures(old, new)) => {
+                if let (true, Some(from), Some(to)) = (
+                    self.takes_names,
+                    self.show.fixtures.get(&old),
+                    self.remap.rig.fixtures.get_mut(&new),
+                ) {
+                    to.name = from.name.clone();
+                }
+                self.remap.connect_fixtures(&self.show, old, new);
+                if !self.remap.pairs.iter().any(|(from, to)| (from.0, to.0) == (old, new)) {
+                    let text =
+                        "They have no channels of the same kind. Connect single channels instead.";
+                    tell("The fixtures were not connected", vec![text.into()], window, cx);
+                }
+            }
+            Some(Choice::Channels(old, new)) => {
+                self.remap.connect_channels(&self.show, old, new);
+            }
+            None => {}
+        }
+        self.refill(cx);
+    }
+
+    /// Like QLC+, it takes all connections of a new fixture away, also those with other old ones.
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        match self.choice(cx) {
+            Some(Choice::Fixtures(_, new)) => self.remap.disconnect_fixture(new),
+            Some(Choice::Channels(old, new)) => self.remap.disconnect_channels(old, new),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn clone_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Row::Fixture(id)) = self.source.selected(cx) else { return };
+        let Some(new) = self.remap.clone_fixture(&self.show, id) else {
+            let text = "Its address is in use on the right. Delete what is there first.";
+            return tell("The fixture cannot be cloned", vec![text.into()], window, cx);
+        };
+        self.show_new(new, cx);
+    }
+
+    fn show_new(&mut self, new: FixtureId, cx: &mut Context<Self>) {
+        self.target.open_universes(&self.remap.rig);
+        self.refill(cx);
+        self.target.select(Row::Fixture(new), cx);
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let rig = Arc::new(self.remap.rig.clone());
+        let remembered = self.remembered.clone();
+        let then = move |filled: Filled, cx: &mut App| {
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                this.remembered = filled.remembered;
+                // The form has checked that they fit.
+                if this.remap.rig.apply(&filled.commands).is_ok() {
+                    this.show_new(filled.fixture, cx);
+                }
+            });
+        };
+        ask_for_fixture_in(self.session.clone(), rig, remembered, window, cx, then);
+    }
+
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.target.selected(cx).and_then(Row::fixture) else { return };
+        let Some(fixture) = self.remap.rig.fixtures.get(&id) else { return };
+        if !self.remap.pairs.iter().any(|(_, new)| new.0 == id) {
+            self.remap.remove_fixture(id);
+            return self.refill(cx);
+        }
+        let question = format!("Delete {} with its connections?", fixture.name);
+        let answer = choose(question, None, (&["Delete", "Cancel"], 1), window, cx);
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                // The window may be closed by now.
+                _ = this.update(cx, |this, cx| {
+                    this.remap.remove_fixture(id);
+                    this.refill(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pick_file("Import fixtures", window, cx, |this, path, window, cx| {
+            let request = Request::ReadFixtureList(path);
+            let answer = this.session.update(cx, |session, cx| session.question(request, cx));
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Answer::FixtureList { rig, skipped }) = answer.await else {
+                    // The session has told why.
+                    return;
+                };
+                // The window may be closed by now.
+                _ = this.update_in(cx, |this, window, cx| this.take(&rig, skipped, window, cx));
+            })
+            .detach();
+        });
+    }
+
+    fn take(
+        &mut self,
+        rig: &Show,
+        skipped: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let added = add_rig(&self.remap.rig, rig);
+        let losses = added.left_out.iter().map(|it| sentence(&self.remap.rig, rig, it));
+        let mut losses: Vec<_> = losses.collect();
+        losses.extend(skipped.iter().map(|it| format!("{it}.")));
+        // Groups are those of the show.
+        let (fixtures, mut commands): (Vec<_>, Vec<_>) = added
+            .commands
+            .into_iter()
+            .filter(|command| !matches!(command, Command::PutGroup(..)))
+            .partition(|command| matches!(command, Command::PutFixture(..)));
+        let new = fixtures.iter().filter_map(|command| match command {
+            Command::PutFixture(id, _) => Some(*id),
+            _ => None,
+        });
+        let new: Vec<_> = new.collect();
+        commands.extend(fixtures);
+        if let Err(error) = self.remap.rig.apply(&commands) {
+            return tell("The list was not imported", vec![format!("{error}.")], window, cx);
+        }
+        if let Some(&first) = new.first() {
+            self.show_new(first, cx);
+        }
+        if new.iter().any(|&new| !self.remap.namesakes(&self.show, new).is_empty()) {
+            const ANSWERS: &[&str] = &["Connect", "Don't connect"];
+            let question = "Connect fixtures with the same name?";
+            let answer = choose(question, None, (ANSWERS, 0), window, cx);
+            cx.spawn(async move |this, cx| {
+                if answer.await == Ok(0) {
+                    _ = this.update(cx, |this, cx| {
+                        this.remap.connect_by_name(&this.show, &new);
+                        this.refill(cx);
+                    });
+                }
+            })
+            .detach();
+        }
+        if !losses.is_empty() {
+            tell("Not everything was imported", losses, window, cx);
+        }
+    }
+
+    fn is_ready(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        !self.is_busy
+            && session.opened == self.opened
+            && !session.now().live.operating
+            && !self.remap.rig.fixtures.is_empty()
+            && !self.name.read(cx).value().trim().is_empty()
+    }
+
+    /// Changes the show and saves it in a file of its own. The window closes then, and stays open if the user gives
+    /// up before.
+    fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_ready(cx) {
+            return;
+        }
+        let typed = self.name.read(cx).value().trim().to_owned();
+        let project = self.session.read(cx).now().project.clone();
+        if let Some(path) = file_for(project.as_deref(), &typed) {
+            return self.change_show(path, window, cx);
+        }
+        self.is_busy = true;
+        let chosen = cx.prompt_for_new_path(Path::new(""), Some(&with_ending(&typed)));
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            // The window may be closed by now.
+            _ = this.update_in(cx, |this, window, cx| {
+                this.is_busy = false;
+                cx.notify();
+                match chosen {
+                    Ok(Ok(Some(path))) => {
+                        let path = PathBuf::from(with_ending(&path.to_string_lossy()));
+                        this.change_show(path, window, cx);
+                    }
+                    Ok(Err(error)) => {
+                        tell("The files cannot be shown", vec![error.to_string()], window, cx);
+                    }
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn change_show(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // Meanwhile, somebody can have started the show.
+        if !self.is_ready(cx) {
+            return;
+        }
+        // The engine never replaces another file, and with this window the connections would be gone.
+        if let Some(problem) = obstacle(&path) {
+            return tell("The new project cannot be saved", vec![problem], window, cx);
+        }
+        let show = self.session.read(cx).ahead();
+        let commands = self.remap.commands(&show);
+        if let Err(error) = Show::clone(&show).apply(&commands) {
+            let text = vec![format!("{error}.")];
+            return tell("The fixtures cannot be exchanged", text, window, cx);
+        }
+        self.is_busy = true;
+        let changed = self
+            .session
+            .update(cx, |session, cx| session.edit_and_wait(TITLE.into(), commands, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let is_changed = changed.await.is_ok();
+            _ = this.update_in(cx, |this, window, cx| {
+                this.is_busy = false;
+                cx.notify();
+                // The file must never get a show that the engine did not change.
+                if is_changed {
+                    // The session tells whether it worked. If not, the show is there and not saved.
+                    this.session.update(cx, |session, cx| drop(session.save(path, cx)));
+                    window.defer(cx, |window, cx| window.close_dialog(cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the window can close without a question.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.remap.rig.fixtures.is_empty() {
+            return true;
+        }
+        let question = "Discard the new fixtures and their connections?";
+        let answer = choose(question, None, (&["Discard", "Keep editing"], 1), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                // It may be closed by now.
+                _ = this.update_in(cx, |_, window, cx| {
+                    window.defer(cx, |window, cx| window.close_dialog(cx));
+                });
+            }
+        })
+        .detach();
+        false
+    }
+
+    fn row(&self, side: Side, entry: &TreeEntry, cx: &App) -> impl IntoElement + use<> {
+        let look = colours(cx);
+        let (list, show) = self.list(side);
+        let (tree, item) = (list.tree.clone(), entry.item());
+        let name = item.label.clone();
+        let text = div().flex_1().min_w_0().truncate().child(name.clone());
+        let line = h_flex()
+            .id(item.id.clone())
+            .w_full()
+            .gap_2()
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
+        let line = match Row::of(&item.id) {
+            Some(Row::Fixture(id)) => {
+                let address = show.fixtures.get(&id).map(|it| address_range(show, it));
+                let id = item.id.clone();
+                // A click only selects it, and the sign opens it.
+                let body = h_flex()
+                    .id("select")
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(QlcIcon::Fixture.image())
+                    .child(text)
+                    .children(address.map(|address| {
+                        number(address).w(rems(ADDRESS)).text_sm().text_color(look.ink_muted)
+                    }))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        tree.update(cx, |tree, cx| {
+                            let row = tree.index_of(&id);
+                            tree.set_selected_index(row, cx);
+                        });
+                    });
+                line.pl_4().child(folder_sign(entry, cx)).child(body)
+            }
+            Some(Row::Channel((id, at))) => {
+                let channels = show.fixtures.get(&id).and_then(|it| show.channels(it));
+                let channel = channels.and_then(|all| all.get(usize::from(at)).copied());
+                line.pl_12().children(channel.map(|it| channel_mark(it, cx))).child(text)
+            }
+            _ => line.child(folder_sign(entry, cx)).child(QlcIcon::InputOutput.image()).child(text),
+        };
+        line.test_support()
+    }
+
+    fn list_view(&self, side: Side, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let look = colours(cx);
+        let (list, show) = self.list(side);
+        let rows = tree(&list.tree, move |row, entry, _, _, cx| {
+            tree_row(row).child(this.read(cx).row(side, entry, cx))
+        });
+        let title = match side {
+            Side::Source => "Source fixtures",
+            Side::Target => "Remapped fixtures",
+        };
+        let head = h_flex()
+            .h(sizes().row_sm)
+            .flex_shrink_0()
+            .px_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(look.line)
+            .text_sm()
+            .text_color(look.ink_muted)
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(div().w(rems(ADDRESS)).child("Address"));
+        let is_empty = show.fixtures.is_empty();
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(look.line)
+            .child(head)
+            .child(div().flex_1().min_h_0().when(!is_empty, |list| list.child(rows)).when(
+                is_empty,
+                |list| {
+                    let text = div().p_3().text_sm().text_color(look.ink_muted);
+                    list.child(text.child("Import, add or clone fixtures"))
+                },
+            ))
+    }
+
+    /// The lines between the lists. They follow when one of these is scrolled.
+    fn connections(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let look = colours(cx);
+        let places = (self.source.places(cx), self.target.places(cx));
+        let selected = (self.source.selected(cx), self.target.selected(cx));
+        let lines = lines((&self.show, &self.remap), (&places.0, &places.1), selected);
+        let scroll = |list: &List| list.tree.read(cx).scroll_handle().clone();
+        let scrolls = (scroll(&self.source), scroll(&self.target));
+        let row = sizes().row_sm.to_pixels(window.rem_size());
+        let (ink, strong) = (look.ink_muted, look.edit_ink);
+        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let top = |scroll: &UniformListScrollHandle| {
+                bounds.top() + scroll.0.borrow().base_handle.offset().y
+            };
+            let (from, to) = (top(&scrolls.0), top(&scrolls.1));
+            let (left, right) = (bounds.left(), bounds.right());
+            let bend = bounds.size.width / 2.0;
+            for line in lines {
+                let Line { is_selected, .. } = line;
+                let y = |top: Pixels, at: usize| top + row * (at as f32 + 0.5);
+                let (start, end) = (point(left, y(from, line.from)), point(right, y(to, line.to)));
+                let is_above = start.y < bounds.top() && end.y < bounds.top();
+                let is_below = start.y > bounds.bottom() && end.y > bounds.bottom();
+                if is_above || is_below {
+                    continue;
+                }
+                let mut path = PathBuilder::stroke(px(if is_selected { 2.0 } else { 1.0 }));
+                path.move_to(start);
+                path.cubic_bezier_to(end, point(left + bend, start.y), point(right - bend, end.y));
+                // A path without an area is not worth an error.
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, if is_selected { strong } else { ink });
+                }
+            }
+        };
+        v_flex()
+            .w(rems(BETWEEN))
+            .flex_shrink_0()
+            .h_full()
+            .child(div().h(sizes().row_sm).flex_shrink_0())
+            .child(
+                div()
+                    .id("connections")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(canvas(|_, _, _| (), paint).size_full())
+                    .test_support(),
+            )
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let source = self.source.selected(cx);
+        let can_clone = matches!(source, Some(Row::Fixture(_)));
+        let can_remove = self.target.selected(cx).is_some_and(|row| row.fixture().is_some());
+        let can_connect = self.choice(cx).is_some();
+        let line = || div().h(px(1.0)).w_6().my_1().bg(colours(cx).line);
+        let name = |name: &'static str, enabled: bool| match enabled {
+            true => name,
+            false => "Select a fixture in both lists, or a channel in both",
+        };
+        let clone = match can_clone {
+            true => "Clone the selected source fixture and connect it",
+            false => "Select a source fixture to clone it",
+        };
+        v_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .child(
+                tool("import-targets", QlcIcon::Import, "Import fixtures…", true)
+                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+            )
+            .child(
+                tool("add-target", QlcIcon::Add, "Add target fixture…", true)
+                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+            )
+            .child(
+                tool("remove-target", QlcIcon::Remove, "Delete target fixture", can_remove)
+                    .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
+            )
+            .child(line())
+            .child(
+                tool("clone-source", QlcIcon::Copy, clone, can_clone)
+                    .on_click(cx.listener(|this, _, window, cx| this.clone_selected(window, cx))),
+            )
+            .child(line())
+            .child(
+                tool("connect", QlcIcon::Remap, name("Connect", can_connect), can_connect)
+                    .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+            )
+            .child(
+                tool("disconnect", QlcIcon::Close, name("Disconnect", can_connect), can_connect)
+                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
+            )
+    }
+}
+
+impl Render for RemapForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rem = window.rem_size();
+        let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(rem);
+        let look = colours(cx);
+        let lost = warning(&self.show, &self.remap).map(|text| {
+            let sign = Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink);
+            h_flex().id("lost").test_support().gap_2().child(sign).child(text)
+        });
+        let names = Checkbox::new("take-names")
+            .label("Remap fixture names")
+            .checked(self.takes_names)
+            .on_change(cx.listener(|this, &on: &bool, _, cx| {
+                this.takes_names = on;
+                cx.notify();
+            }));
+        let label = div().flex_shrink_0().text_sm().text_color(look.ink_muted);
+        let name = div().id("remapped-name").test_support().flex_1().min_w_0();
+        v_flex()
+            .h(room.min(rems(HEIGHT).to_pixels(rem)))
+            .gap_3()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(self.list_view(Side::Source, cx))
+                    .child(self.connections(window, cx))
+                    .child(self.list_view(Side::Target, cx))
+                    .child(div().pl_2().child(self.tools(cx))),
+            )
+            .child(
+                h_flex().flex_shrink_0().gap_6().child(names).child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(label.child("Destination project name"))
+                        .child(
+                            name.child(
+                                Input::new(&self.name).aria_label("Destination project name"),
+                            ),
+                        ),
+                ),
+            )
+            .child(div().h_5().flex_shrink_0().text_sm().children(lost))
+    }
+}
+
+/// Exchanges the fixtures of the open show for others, in a new file.
+pub fn ask_to_remap(session: Entity<Session>, window: &mut Window, cx: &mut App) {
+    let form = cx.new(|cx| RemapForm::new(session, window, cx));
+    let (asked, filled, left) = (form.clone(), form.clone(), form.clone());
+    let ready = move |cx: &App| filled.read(cx).is_ready(cx);
+    let take = move |window: &mut Window, cx: &mut App| {
+        asked.update(cx, |form, cx| form.finish(window, cx));
+        // It closes when the file is chosen.
+        false
+    };
+    let leave =
+        move |window: &mut Window, cx: &mut App| left.update(cx, |form, cx| form.leave(window, cx));
+    let room = window.viewport_size().width - rems(4.0).to_pixels(window.rem_size());
+    let width = room.min(rems(WIDTH).to_pixels(window.rem_size()));
+    ask_and_keep(TITLE, form.clone(), ("OK", ready), width, window, cx, (take, leave));
+    form.read(cx).source.tree.clone().update(cx, |tree, cx| tree.focus(window, cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{file_for, name_for};
+
+    #[test]
+    fn the_new_show_stands_beside_the_old_one() {
+        let project = Some(Path::new("/shows/Gala 1.2.qxw"));
+        assert_eq!(name_for(project), "Gala 1.2 (remapped).qxw");
+        for name in ["New", "New.qxw"] {
+            assert_eq!(file_for(project, name), Some(PathBuf::from("/shows/New.qxw")));
+        }
+        assert_eq!(file_for(None, "New"), None);
+    }
+}

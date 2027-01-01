@@ -30,6 +30,7 @@ use crate::console::{self, Console};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
+use crate::fixtures::address_tool::show_address_tool;
 use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
@@ -184,6 +185,10 @@ impl App {
         // Without a focus no shortcut works. After a dialog, it goes back to where it was.
         cx.on_focus_out(&focus, window, |this, left, _, _| this.left = Some(left.blurred)).detach();
         cx.on_focus_lost(window, |this, window, cx| {
+            if window.has_active_dialog(cx) {
+                // One that is still open takes it, or its keys would go to the page behind.
+                return;
+            }
             let before = this.left.take().and_then(|left| left.upgrade());
             let before = before.filter(|before| this.focus.contains(before, window));
             before.as_ref().unwrap_or(&this.focus).focus(window, cx);
@@ -549,6 +554,10 @@ impl App {
             .child(
                 command("monitor", QlcIcon::Monitor, "Monitor", (&OpenMonitor, context), true)
                     .on_click(cx.listener(|this, _, _, cx| this.open_monitor(cx))),
+            )
+            .child(
+                tool("address-tool", QlcIcon::DipSwitches, "Address tool", true)
+                    .on_click(|_, window, cx| show_address_tool(window, cx)),
             )
             .child(divider(cx))
             .child(

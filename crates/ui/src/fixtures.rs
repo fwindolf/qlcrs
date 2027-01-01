@@ -1,6 +1,7 @@
 //! The fixtures by universe and by group, with the details of what is selected beside them. A group
 //! opens as its grid.
 
+pub mod address_tool;
 mod channel_choice;
 mod channel_group_form;
 mod channel_groups;
@@ -17,6 +18,7 @@ mod new_fixture;
 mod new_group;
 mod new_panel;
 mod options;
+mod remap;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -45,6 +47,7 @@ use self::new_fixture::{Purpose, Remembered, ask_for_fixture};
 use self::new_group::ask_for_group;
 use self::new_panel::ask_for_panel;
 pub use self::options::Channel;
+use self::remap::ask_to_remap;
 use self::rows::{Branch, Row, branches, in_order, members};
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -553,6 +556,12 @@ impl Fixtures {
                 tool("export-fixtures", QlcIcon::Export, name("Export fixtures…"), here && any)
                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
             )
+            .child(tool("remap", QlcIcon::Remap, name("Remap fixtures…"), here && any).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.finish_typing(cx);
+                    ask_to_remap(this.session.clone(), window, cx);
+                }),
+            ))
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {

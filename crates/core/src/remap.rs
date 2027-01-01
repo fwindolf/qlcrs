@@ -29,6 +29,12 @@ fn is_like(old: &ChannelDef, new: &ChannelDef) -> bool {
 }
 
 impl Remap {
+    /// Without new fixtures yet, but with the universes of the show.
+    pub fn of(show: &Show) -> Self {
+        let rig = Show { universes: show.universes.clone(), ..Show::default() };
+        Self { rig, pairs: Vec::new() }
+    }
+
     /// Puts a copy of an old fixture at the same address, and connects it. `None` if the address is in use.
     pub fn clone_fixture(&mut self, show: &Show, id: FixtureId) -> Option<FixtureId> {
         let fixture = show.fixtures.get(&id)?;
@@ -95,6 +101,32 @@ impl Remap {
         for (at, other) in pairs {
             self.connect((old, at), (new, other));
         }
+    }
+
+    /// Connects each of these new fixtures with the old ones of the same name. Like QLC+, it takes one from each
+    /// universe.
+    pub fn connect_by_name(&mut self, show: &Show, new: &[FixtureId]) {
+        for &new in new {
+            for old in self.namesakes(show, new) {
+                self.connect_fixtures(show, old, new);
+            }
+        }
+    }
+
+    /// The old fixtures that [`Self::connect_by_name`] takes for a new one.
+    pub fn namesakes(&self, show: &Show, new: FixtureId) -> Vec<FixtureId> {
+        let Some(new) = self.rig.fixtures.get(&new) else { return Vec::new() };
+        let mut first = BTreeMap::new();
+        for (&id, old) in show.fixtures.iter().filter(|(_, old)| old.name == new.name) {
+            first.entry(old.universe).or_insert(id);
+        }
+        first.into_values().collect()
+    }
+
+    /// Takes a new fixture out again, with its connections.
+    pub fn remove_fixture(&mut self, new: FixtureId) {
+        self.rig.fixtures.remove(&new);
+        self.disconnect_fixture(new);
     }
 
     /// Connects a single channel. Nothing happens if it is connected with this one already.

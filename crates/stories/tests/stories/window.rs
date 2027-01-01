@@ -3,6 +3,7 @@
 mod console;
 mod desk;
 mod devices;
+mod fixtures;
 mod monitor;
 
 use std::panic::RefUnwindSafe;
@@ -127,6 +128,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(desk::tests());
     all.extend(monitor::tests());
     all.extend(devices::tests());
+    all.extend(fixtures::tests());
     all
 }
 

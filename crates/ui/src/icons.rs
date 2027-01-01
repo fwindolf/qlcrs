@@ -106,6 +106,8 @@ icons! {
     Wizard = "wizard",
     Record = "record",
     Tabs = "tabview",
+    DipSwitches = "diptool",
+    Remap = "remap",
 }
 
 impl QlcIcon {
