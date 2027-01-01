@@ -53,7 +53,10 @@ pub(crate) struct Runner {
     #[serde(skip)]
     loading: BTreeSet<FunctionId>,
     #[serde(skip)]
-    has_loaded: bool,
+    has_new_problems: bool,
+    /// The matrices that draw in this tick, and where in `changes` their pixels belong.
+    #[serde(skip)]
+    drawing: Vec<(usize, FunctionId)>,
     beats: BeatClock,
     /// How long the tick before took.
     #[serde(default)]
@@ -768,10 +771,15 @@ impl Runner {
         self.queue = later;
         // Not earlier, because the next step of a chaser fades from them.
         self.held.retain(|id, _| self.running.contains(id));
+        self.finish_drawing();
         self.take_changes()
     }
 
     fn begin(&mut self, functions: &Functions, id: FunctionId) {
+        // It can start again in the tick in which it has gone on, and that changes its pattern.
+        if self.matrices.get(&id).is_some_and(LoadedMatrix::is_drawing) {
+            self.finish_drawing();
+        }
         let start_ms = std::mem::take(&mut self.run(id).start_ms);
         let state = match &functions[&id].kind {
             FunctionKind::Scene(_) => State::Idle,
@@ -844,6 +852,18 @@ impl Runner {
         }
     }
 
+    /// Waits for what the matrices have begun to draw.
+    fn finish_drawing(&mut self) {
+        for (at, id) in std::mem::take(&mut self.drawing) {
+            let loaded = self.matrices.get_mut(&id).expect("it has begun in this tick");
+            let FaderChange::Paint { pixels, .. } = &mut self.changes[at] else {
+                unreachable!("added together with this")
+            };
+            pixels.clone_from(loaded.finish());
+            self.has_new_problems |= loaded.has_new_problem();
+        }
+    }
+
     fn advance(&mut self, stage: &mut Stage, id: FunctionId, elapsed_ms: u32) {
         let functions = &stage.plan.functions;
         let run = self.runs.get_mut(&id).expect("running");
@@ -871,14 +891,16 @@ impl Runner {
                 else {
                     return self.stop(id);
                 };
-                let (pixels, goes_on) =
+                let (draws, goes_on) =
                     progress.advance(function, matrix, loaded, &self.beats, elapsed_ms);
-                if let Some(pixels) = pixels {
+                if draws {
                     let own = function.speed;
+                    self.drawing.push((self.changes.len(), id));
                     // QLC+ does not convert these from beats.
                     self.changes.push(FaderChange::Paint {
                         matrix: id,
-                        pixels,
+                        // They come at the end of the tick.
+                        pixels: Vec::new(),
                         fade_in_ms: run.overrides.fade_in.unwrap_or(own.fade_in),
                         fade_out_ms: own.fade_out,
                     });
@@ -1823,15 +1845,15 @@ impl Runner {
                 self.loading.insert(id);
                 continue;
             }
-            self.has_loaded = true;
+            self.has_new_problems = true;
             if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
                 progress.go_on(matrix, loaded);
             }
         }
     }
 
-    pub fn take_loaded(&mut self) -> bool {
-        std::mem::take(&mut self.has_loaded)
+    pub fn take_new_problems(&mut self) -> bool {
+        std::mem::take(&mut self.has_new_problems)
     }
 
     pub fn matrix_problems(&self) -> BTreeMap<FunctionId, String> {

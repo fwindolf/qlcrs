@@ -1554,8 +1554,8 @@ impl Playback {
 
     /// Whether [`Self::matrix_problems`] may be others since the last call, although nobody gave this
     /// another show.
-    pub fn take_loaded(&mut self) -> bool {
-        self.runner.take_loaded()
+    pub fn take_new_problems(&mut self) -> bool {
+        self.runner.take_new_problems()
     }
 
     /// The levels of the audio triggers that are on.

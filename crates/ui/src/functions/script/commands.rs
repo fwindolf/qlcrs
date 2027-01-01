@@ -4,7 +4,7 @@ use qlcrs_core::ScriptLanguage::{self, Commands, JavaScript};
 use qlcrs_core::{FunctionId, Script, Show};
 use qlcrs_patterns::{check_script, check_script_in_program};
 
-use crate::launch::installed;
+use crate::launch::script_program;
 
 use crate::fixtures::Channel;
 use crate::shared::duration;
@@ -112,9 +112,7 @@ const NO_MISTAKES: &str = "No syntax errors found in the script";
 
 /// What the check of a script in JavaScript says, which finds one mistake at a time. Can take a second.
 pub fn check_java_script(text: &str) -> Vec<String> {
-    // A script that uses too much memory would end this program. In tests, there is no other one.
-    let program = installed("qlcrs-script").ok().filter(|program| program.exists());
-    let mistake = match program {
+    let mistake = match script_program() {
         Some(program) => check_script_in_program(&program, text),
         None => check_script(text),
     };

@@ -225,6 +225,7 @@ impl Engine {
             Some(program) => Patterns::in_background().with_script_program(program),
             None => Patterns::in_background(),
         };
+        patterns.start_early();
         let (report_sender, reports) = mpsc::channel();
         let mut engine = Self {
             history: History::new(show),
@@ -866,7 +867,7 @@ impl Engine {
             });
         }
         self.playback.tick(elapsed);
-        if self.playback.take_loaded() {
+        if self.playback.take_new_problems() {
             self.devices.matrix_problems = self.playback.matrix_problems();
         }
         let frames = self.playback.output();

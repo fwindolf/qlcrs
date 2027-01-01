@@ -20,3 +20,18 @@ serde_json.workspace = true
 
 [dev-dependencies]
 qlcrs-engine.workspace = true
+
+# Only for the tests.
+[[bin]]
+name = "slow"
+path = "tests/program/slow.rs"
+test = false
+
+[[bin]]
+name = "silent"
+path = "tests/program/silent.rs"
+test = false
+
+[[bin]]
+name = "qlcrs-script"
+path = "src/main.rs"

@@ -47,7 +47,13 @@ impl Patterns {
 
     /// Runs scripts in this program, `qlcrs-script`, so that none can end the one that plays the show.
     pub fn with_script_program(self, program: PathBuf) -> Self {
-        Self { scripts: Scripts::in_program(program), ..self }
+        let patterns = JavaScript::in_program(program.clone());
+        Self { patterns, scripts: Scripts::in_program(program), ..self }
+    }
+
+    /// Starts the script programs for patterns now, so that no show has to wait for them.
+    pub fn start_early(&self) {
+        self.patterns.start_early();
     }
 
     pub fn in_folder(&self, folder: Option<PathBuf>) -> Self {

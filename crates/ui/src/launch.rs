@@ -75,8 +75,13 @@ impl Launch {
 }
 
 /// The path of another program of QLCrs, which are all in one folder.
-pub fn installed(name: &str) -> io::Result<PathBuf> {
+fn installed(name: &str) -> io::Result<PathBuf> {
     Ok(env::current_exe()?.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX)))
+}
+
+/// Runs scripts, because one that uses too much memory would end this program. In tests, there is none.
+pub fn script_program() -> Option<PathBuf> {
+    installed("qlcrs-script").ok().filter(|program| program.exists())
 }
 
 impl Launch {

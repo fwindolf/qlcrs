@@ -29,6 +29,7 @@ use super::patterns;
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
+use crate::launch::script_program;
 use crate::session::Session;
 use crate::shared::choice::{Choice, Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
@@ -163,7 +164,10 @@ impl MatrixEditor {
             shows_speeds: false,
             preview: cx.new(|_| Preview::default()),
             is_shown,
-            patterns: Patterns::default(),
+            patterns: match script_program() {
+                Some(program) => Patterns::default().with_script_program(program),
+                None => Patterns::default(),
+            },
             library: None,
             asking: None,
             show: Arc::default(),

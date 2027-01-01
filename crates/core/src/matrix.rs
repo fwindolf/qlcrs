@@ -133,6 +133,9 @@ pub trait Pattern: fmt::Debug + Send {
     fn step_count(&mut self, width: u32, height: u32) -> i32;
     /// `None` if it failed.
     fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels>;
+    /// Begins with the picture that [`Self::draw`] is asked for later in the same tick. Scripts can take long, and
+    /// many matrices often go on together.
+    fn begin(&mut self, _width: u32, _height: u32, _colour: u32, _step: i32) {}
     /// The matrix starts.
     fn rewind(&mut self) {}
     /// How loud the sound input is. Only [`PatternRef::Sound`] is told.
@@ -354,6 +357,9 @@ pub(crate) struct LoadedMatrix {
     fades_colour: bool,
     /// Kept for steps in which the script fails.
     pixels: Pixels,
+    /// The colour and the step that it draws now.
+    drawing: Option<(u32, i32)>,
+    has_told_problem: bool,
 }
 
 impl LoadedMatrix {
@@ -388,6 +394,8 @@ impl LoadedMatrix {
             steps: 0,
             fades_colour: false,
             pixels: Pixels::new(),
+            drawing: None,
+            has_told_problem: false,
         };
         loaded.get_ready(matrix);
         loaded
@@ -441,6 +449,35 @@ impl LoadedMatrix {
 
     pub fn problem(&self) -> Option<String> {
         self.pattern.as_ref().filter(|_| self.is_ready)?.problem()
+    }
+
+    fn begin(&mut self, colour: u32, step: i32) {
+        if let Some(pattern) = &mut self.pattern {
+            pattern.begin(self.canvas.width, self.canvas.height, colour, step);
+            self.drawing = Some((colour, step));
+        }
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        self.drawing.is_some()
+    }
+
+    /// What was begun. The pixels stay as they were if the script fails.
+    pub fn finish(&mut self) -> &Pixels {
+        let Canvas { width, height, .. } = self.canvas;
+        if let (Some((colour, step)), Some(pattern)) = (self.drawing.take(), &mut self.pattern)
+            && let Some(new) = pattern.draw(width, height, colour, step)
+        {
+            self.pixels = new;
+        }
+        &self.pixels
+    }
+
+    /// Returns true once when there is a problem.
+    pub fn has_new_problem(&mut self) -> bool {
+        let is_new = !self.has_told_problem && self.problem().is_some();
+        self.has_told_problem |= is_new;
+        is_new
     }
 
     pub fn hear(&mut self, levels: &Levels) {
@@ -551,10 +588,10 @@ impl MatrixPreview {
             return None;
         }
         self.clock.tick(tick_ms);
-        let (pixels, goes_on) =
+        let (draws, goes_on) =
             self.run.advance(&self.function, matrix, &mut self.loaded, &self.clock, tick_ms);
         self.is_over = !goes_on;
-        pixels
+        draws.then(|| self.loaded.finish().clone())
     }
 }
 
@@ -596,7 +633,8 @@ pub fn matrix_steps(
         return Err(NoSteps::TooMany);
     }
     let step = |_| {
-        run.draw(&mut loaded);
+        loaded.begin(run.rgb(), run.step);
+        loaded.finish();
         run.next_step(matrix, loaded.fades_colour);
         let mut values = Values::new();
         for (at, parts) in &heads {
@@ -663,18 +701,13 @@ impl MatrixRun {
         self.beats = 0;
     }
 
-    /// The pixels stay as they were if the script fails.
-    fn draw(&self, loaded: &mut LoadedMatrix) {
+    /// The colour as 0xFFRRGGBB.
+    fn rgb(&self) -> u32 {
         let [red, green, blue] = self.colour.map(|value| value as u32 & 0xff);
-        let colour = 0xff00_0000 | red << 16 | green << 8 | blue;
-        let Canvas { width, height, .. } = loaded.canvas;
-        let pattern = loaded.pattern.as_mut();
-        if let Some(new) = pattern.and_then(|it| it.draw(width, height, colour, self.step)) {
-            loaded.pixels = new;
-        }
+        0xff00_0000 | red << 16 | green << 8 | blue
     }
 
-    /// Returns the pixels when they change, and whether the matrix goes on.
+    /// Returns whether it begins to draw, and whether the matrix goes on.
     pub fn advance(
         &mut self,
         function: &Function,
@@ -682,20 +715,20 @@ impl MatrixRun {
         loaded: &mut LoadedMatrix,
         clock: &BeatClock,
         tick_ms: u32,
-    ) -> (Option<Pixels>, bool) {
+    ) -> (bool, bool) {
         self.age_ms = Some(self.age_ms.map_or(0, |age| age.saturating_add(tick_ms)));
         let duration = function.speed.duration;
         if loaded.pattern.is_none() || !loaded.is_ready || duration == 0 {
-            return (None, true);
+            return (false, true);
         }
         if function.tempo == Tempo::Time || self.elapsed_ms < tick_ms {
             self.step_ms = clock.to_ms(duration, function.tempo);
         }
-        let mut pixels = None;
+        let mut draws = false;
         if self.elapsed_ms < tick_ms || self.repaint {
             self.repaint = false;
-            self.draw(loaded);
-            pixels = Some(loaded.pixels.clone());
+            loaded.begin(self.rgb(), self.step);
+            draws = true;
         }
         self.elapsed_ms = self.elapsed_ms.saturating_add(tick_ms);
         let mut goes_on = true;
@@ -713,7 +746,7 @@ impl MatrixRun {
                 self.elapsed_ms = self.elapsed_ms.checked_rem(self.step_ms).unwrap_or(0);
             }
         }
-        (pixels, goes_on)
+        (draws, goes_on)
     }
 
     /// Goes to the next step, unless the last tap was only just now. Returns whether the matrix goes on.

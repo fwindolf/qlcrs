@@ -1,21 +1,30 @@
 //! Runs scripts in the program `qlcrs-script`, because one that uses too much memory ends its program.
 //!
-//! The program reads [`Start`] and then the answers, and writes the requests. Each is one line of JSON.
+//! For a script of QLC+ 5, the program reads [`Start`] and then the answers, and writes the requests. For patterns,
+//! it reads each [`Question`] and writes the answers. Each is one line of JSON.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio, exit};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use qlcrs_core::{FixtureId, ScriptAnswer, ScriptRequest};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
+use crate::machine::{Machine, Question};
 use crate::running::{Link, check, on_thread, run_linked};
 
 const CHECK: &str = "--check";
+const PATTERNS: &str = "--patterns";
+/// What the program for patterns writes first.
+const READY: &str = "ready";
+/// A computer that is busy can take a while.
+const LONGEST_START: Duration = Duration::from_secs(10);
 /// How much memory a script can use, with what the program itself needs.
 pub const MOST_MEMORY: usize = 256 << 20;
 
@@ -24,21 +33,17 @@ pub(crate) type Start = (String, BTreeMap<FixtureId, u32>);
 
 /// What the program does.
 pub fn main() -> io::Result<()> {
+    let argument = std::env::args().nth(1);
+    if argument.as_deref() == Some(PATTERNS) {
+        return answer_about_patterns();
+    }
     let mut input = BufReader::new(io::stdin()).lines();
     let first = input.next().ok_or(io::ErrorKind::UnexpectedEof)??;
     let (source, channels): Start = serde_json::from_str(&first)?;
-    if std::env::args().nth(1).is_some_and(|argument| argument == CHECK) {
+    if argument.as_deref() == Some(CHECK) {
         return write(&mut io::stdout(), &check(&source));
     }
-    let (sender, answers) = channel();
-    thread::spawn(move || {
-        for line in input.map_while(Result::ok) {
-            let Ok(answer) = serde_json::from_str(&line) else { break };
-            _ = sender.send(answer);
-        }
-        // The engine is gone, or does not need the script any more.
-        exit(0);
-    });
+    let answers = read(input);
     let script = on_thread(move || {
         let send = |request| write(&mut io::stdout(), &request).is_ok();
         let problem = run_linked(&source, Link::new(Box::new(send), answers, channels), || true);
@@ -48,8 +53,42 @@ pub fn main() -> io::Result<()> {
     script.join().map_err(|_| io::Error::other("the script failed"))
 }
 
+/// Reads each [`Question`], and writes the answer if there is one.
+fn answer_about_patterns() -> io::Result<()> {
+    let questions = read(BufReader::new(io::stdin()).lines());
+    let machine = on_thread(move || {
+        let mut machine = Machine::new();
+        _ = write(&mut io::stdout(), &READY);
+        for answer in questions.iter().filter_map(|question| machine.answer(question)) {
+            // If nobody reads it, the input ends as well.
+            _ = write_line(&mut io::stdout(), answer);
+        }
+    })?;
+    machine.join().map_err(|_| io::Error::other("the script failed"))
+}
+
+/// Reads all messages on another thread. Once there are no more, the program ends, even if a script still
+/// calculates: nobody needs it, or the engine is gone.
+fn read<T: DeserializeOwned + Send + 'static>(
+    lines: impl Iterator<Item = io::Result<String>> + Send + 'static,
+) -> Receiver<T> {
+    let (sender, messages) = channel();
+    thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let Ok(message) = serde_json::from_str(&line) else { break };
+            _ = sender.send(message);
+        }
+        exit(0);
+    });
+    messages
+}
+
 fn write(to: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
-    let line = serde_json::to_string(message)? + "\n";
+    write_line(to, serde_json::to_string(message)?)
+}
+
+fn write_line(to: &mut impl Write, mut line: String) -> io::Result<()> {
+    line.push('\n');
     to.write_all(line.as_bytes())?;
     to.flush()
 }
@@ -160,6 +199,55 @@ impl RunningProgram {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The program that draws patterns, until this is dropped.
+#[derive(Debug)]
+pub(crate) struct PatternProgram {
+    child: Child,
+    input: ChildStdin,
+    /// The last one says why there are no more.
+    pub answers: Receiver<Result<String, String>>,
+}
+
+impl PatternProgram {
+    /// Waits until it has started.
+    pub fn start(program: &Path) -> io::Result<Self> {
+        let mut child = start(program, &[PATTERNS])?;
+        let (Some(input), Some(output), Some(mut errors)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            unreachable!("all are piped")
+        };
+        let (sender, answers) = channel();
+        thread::Builder::new().name("pattern program".into()).spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                _ = sender.send(Ok(line));
+            }
+            let mut reason = Vec::new();
+            _ = errors.read_to_end(&mut reason);
+            _ = sender.send(Err(reason_of(&reason)));
+        })?;
+        let program = Self { child, input, answers };
+        match program.answers.recv_timeout(LONGEST_START) {
+            Ok(Ok(_)) => Ok(program),
+            Ok(Err(reason)) => Err(io::Error::other(reason)),
+            Err(_) => Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
+
+    pub fn tell(&mut self, question: &Question) {
+        // If the program is gone, its last answer says so.
+        _ = write(&mut self.input, question);
+    }
+}
+
+impl Drop for PatternProgram {
+    fn drop(&mut self) {
+        // It may calculate without an end, so it is not asked.
+        _ = self.child.kill();
+        _ = self.child.wait();
     }
 }
 

@@ -1,7 +1,7 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
@@ -610,9 +610,12 @@ fn tells_why_a_picture_is_missing() {
     };
     let playback_of = |file| playback(&picture(file));
     let mut playback = playback_of("logo.png");
-    assert!(playback.matrix_problems().is_empty() && !playback.take_loaded(), "not known yet");
+    assert!(
+        playback.matrix_problems().is_empty() && !playback.take_new_problems(),
+        "not known yet"
+    );
     playback.tick(TICK);
-    assert!(playback.take_loaded() && !playback.take_loaded());
+    assert!(playback.take_new_problems() && !playback.take_new_problems());
     assert_eq!(playback.matrix_problems(), [(MATRIX, "no such file".into())].into());
     playback.set_plan(Arc::new(Plan::new(stage(matrix(plain(0))).show())));
     assert!(playback.matrix_problems().is_empty());
@@ -634,4 +637,126 @@ fn an_edit_leaves_the_light_until_the_new_pattern_is_there() {
     assert_eq!(playback.tick(TICK), lit);
     assert_eq!(playback.tick(TICK), lit);
     assert_eq!(playback.tick(TICK)[0][102], 0, "now the new pattern draws");
+}
+
+type Picture = (u32, u32, u32, i32);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Seen {
+    Begun(Picture),
+    Drawn(Picture),
+    Rewound,
+}
+
+/// Keeps what it has begun and drawn.
+#[derive(Clone, Debug, Default)]
+struct Recorder {
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Pattern for Recorder {
+    fn colour_count(&mut self) -> usize {
+        2
+    }
+    fn set_colours(&mut self, _colours: &[u32]) {}
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        3
+    }
+    fn draw(&mut self, width: u32, height: u32, colour: u32, step: i32) -> Option<Pixels> {
+        self.seen.lock().unwrap().push(Seen::Drawn((width, height, colour, step)));
+        None
+    }
+    fn begin(&mut self, width: u32, height: u32, colour: u32, step: i32) {
+        self.seen.lock().unwrap().push(Seen::Begun((width, height, colour, step)));
+    }
+    fn rewind(&mut self) {
+        self.seen.lock().unwrap().push(Seen::Rewound);
+    }
+    fn problem(&self) -> Option<String> {
+        let seen = self.seen.lock().unwrap();
+        let drawn = seen.iter().filter(|seen| matches!(seen, Seen::Drawn(_)));
+        (drawn.count() == 3).then(|| "broken".into())
+    }
+}
+
+impl PatternSource for Recorder {
+    fn script(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+        Some(Box::new(self.clone()))
+    }
+    fn text(&mut self, _text: &MatrixText) -> Box<dyn Pattern> {
+        unreachable!()
+    }
+    fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
+        unreachable!()
+    }
+    fn run(
+        &mut self,
+        _source: &str,
+        _channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>> {
+        None
+    }
+    fn begin_tick(&mut self) {}
+}
+
+#[test]
+fn all_matrices_begin_to_draw_before_one_has_to_finish() {
+    let mut history = stage(matrix(columns()));
+    let other = FunctionId(MATRIX.0 + 1);
+    let both = vec![Command::PutFunction(other, matrix(Matrix { backward: true, ..columns() }))];
+    history.apply("Test", "Another", both).unwrap();
+    let patterns = Recorder::default();
+    let mut playback = Playback::default().with_patterns(Box::new(patterns.clone()));
+    playback.set_plan(Plan::new(history.show()).into());
+    playback.act(Start(MATRIX));
+    playback.act(Start(other));
+    play(&mut playback, 1);
+    let pictures = [(2, 1, 0xffff_0000, 0), (2, 1, 0xff00_00ff, 2)];
+    let wanted = pictures.map(Seen::Begun).into_iter().chain(pictures.map(Seen::Drawn));
+    let mut seen = patterns.seen.lock().unwrap().clone();
+    seen.retain(|seen| *seen != Seen::Rewound);
+    assert_eq!(seen, Vec::from_iter(wanted));
+}
+
+#[test]
+fn a_picture_is_drawn_before_the_matrix_starts_again() {
+    let mut history = stage(matrix(columns()));
+    let script = FunctionId(MATRIX.0 + 1);
+    let text = "wait:100\nstopfunction:1\nstartfunction:1\nwait:1h";
+    let kind = FunctionKind::Script(Script::new(text));
+    history.apply("Test", "Script", vec![Command::PutFunction(script, function(kind))]).unwrap();
+    let patterns = Recorder::default();
+    let mut playback = Playback::default().with_patterns(Box::new(patterns.clone()));
+    playback.set_plan(Plan::new(history.show()).into());
+    playback.act(Start(MATRIX));
+    playback.act(Start(script));
+    play(&mut playback, 4);
+    let seen = patterns.seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|seen| **seen == Seen::Rewound).count(), 2, "{seen:?}");
+    assert_ne!(seen.last(), Some(&Seen::Rewound));
+    for two in seen.windows(2) {
+        assert!(!matches!(two, [Seen::Begun(_), Seen::Rewound]), "{seen:?}");
+    }
+}
+
+#[test]
+fn tells_when_a_pattern_breaks_while_it_runs() {
+    let history = stage(matrix(columns()));
+    let mut playback = Playback::default().with_patterns(Box::new(Recorder::default()));
+    playback.set_plan(Plan::new(history.show()).into());
+    playback.act(Start(MATRIX));
+    play(&mut playback, 2);
+    assert!(!playback.take_new_problems());
+    play(&mut playback, 1);
+    assert!(playback.take_new_problems() && !playback.take_new_problems());
+    assert_eq!(playback.matrix_problems(), [(MATRIX, "broken".into())].into());
 }

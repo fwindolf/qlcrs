@@ -94,6 +94,9 @@ order of the scene.
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
 
+In QLC+, all matrix scripts share what they keep outside of themselves, by mistake or not. In QLCrs, only those that run
+in the same program do, and how many programs there are depends on the computer. No script of QLC+ needs that.
+
 QLC+ sends zeros when it starts. QLCrs goes on where it was, see the [README](../../README.md). The
 comparison does not cover this.
 

@@ -1,4 +1,4 @@
-//! Runs one script of QLC+ 5 for the engine, see `process.rs`.
+//! Runs one script of QLC+ 5, or the patterns of matrices, see `process.rs`.
 
 use std::alloc::System;
 
