@@ -416,6 +416,11 @@ impl Session {
         cx.notify();
     }
 
+    /// Another one after every change of the show, and after another show was opened.
+    pub fn version(&self) -> (u64, u64) {
+        (self.opened, self.now().number)
+    }
+
     pub fn has_unsaved(&self) -> bool {
         self.now().number != self.now().saved || !self.edits.is_empty()
     }

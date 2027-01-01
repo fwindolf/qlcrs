@@ -414,26 +414,37 @@ impl App {
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         if self.session.read(cx).now().live.operating {
             return;
         }
         self.finish_typing(cx);
         let asked = ask_to_save(&self.session, window, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if asked.await {
                 // The window may be closed by now.
-                _ = this.update(cx, then);
+                _ = this.update_in(cx, then);
             }
         })
         .detach();
     }
 
+    fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.open(path, cx));
+    }
+
     fn choose_project(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.replace_show(window, cx, |this, cx| {
-            this.choose(false, tr!("Open a QLC+ project"), cx, |session, path, cx| {
-                session.open(path, cx);
+        self.replace_show(window, cx, |this, window, cx| {
+            let given_up = this.session.read(cx).version();
+            let prompt = tr!("Open a QLC+ project");
+            this.choose(false, prompt, window, cx, move |this, path, window, cx| {
+                let session = this.session.read(cx);
+                match session.version() == given_up && !session.now().live.operating {
+                    true => this.open(path, cx),
+                    // The show went on while the user looked for the file.
+                    false => this.replace_show(window, cx, |this, _, cx| this.open(path, cx)),
+                }
             });
         });
     }
@@ -444,28 +455,23 @@ impl App {
             let path = path.clone();
             async move { path.exists() }
         });
-        self.replace_show(window, cx, |_, cx| {
-            cx.spawn(async move |this, cx| {
-                let found = found.await;
-                // The window may be closed by now.
-                _ = this.update(cx, |this, cx| {
-                    this.session.update(cx, |session, cx| match found {
-                        true => session.open(path, cx),
-                        false => {
-                            session.tell(
-                                tr!("{file} was moved or deleted.", file = path.display()),
-                                cx,
-                            );
-                        }
-                    });
-                });
-            })
-            .detach();
-        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            // The window may be closed by now.
+            _ = this.update_in(cx, |this, window, cx| match found {
+                // The show may have changed until here, so nothing is asked before.
+                true => this.replace_show(window, cx, |this, _, cx| this.open(path, cx)),
+                false => {
+                    let text = tr!("{file} was moved or deleted.", file = path.display());
+                    this.session.update(cx, |session, cx| session.tell(text, cx));
+                }
+            });
+        })
+        .detach();
     }
 
     fn new_project(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.replace_show(window, cx, |this, cx| {
+        self.replace_show(window, cx, |this, _, cx| {
             this.is_new = true;
             this.session.update(cx, |session, cx| session.start_new(cx));
             cx.notify();
@@ -507,9 +513,10 @@ impl App {
         .detach();
     }
 
-    fn choose_resources(&mut self, cx: &mut Context<Self>) {
-        self.choose(true, tr!("Choose the folder of QLC+"), cx, |session, path, cx| {
-            session.use_resources(path, cx)
+    fn choose_resources(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let prompt = tr!("Choose the folder of QLC+");
+        self.choose(true, prompt, window, cx, |this, path, _, cx| {
+            this.session.update(cx, |session, cx| session.use_resources(path, cx));
         });
     }
 
@@ -517,8 +524,9 @@ impl App {
         &mut self,
         directories: bool,
         prompt: &'static str,
+        window: &Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Session, PathBuf, &mut Context<Session>) + 'static,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let options = PathPromptOptions {
             files: !directories,
@@ -527,12 +535,12 @@ impl App {
             prompt: Some(prompt.into()),
         };
         let chosen = cx.prompt_for_paths(options);
-        let session = self.session.clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
                 && let Some(path) = paths.into_iter().next()
             {
-                session.update(cx, |session, cx| then(session, path, cx));
+                // The window may be closed by now.
+                _ = this.update_in(cx, |this, window, cx| then(this, path, window, cx));
             }
         })
         .detach();
@@ -994,11 +1002,11 @@ impl App {
                 let text = tr!("QLCrs uses the fixtures and effects that come with QLC+. \
                             Choose the folder where QLC+ is installed.");
                 empty(tr!("Where is QLC+?"), Some(text), cx)
-                    .child(
-                        button("choose-resources", tr!("Choose folder"))
-                            .mt_2()
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_resources(cx))),
-                    )
+                    .child(button("choose-resources", tr!("Choose folder")).mt_2().on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.choose_resources(window, cx);
+                        }),
+                    ))
                     .into_any_element()
             }
             Status::Connecting => empty(tr!("Starting"), None, cx).into_any_element(),

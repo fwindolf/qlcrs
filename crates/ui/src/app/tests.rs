@@ -6,12 +6,14 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, TestAppContext, VisualTestContext, point};
-use qlcrs_core::{DmxChannel, FunctionId, LiveAction, SimpleDeskAction};
+use qlcrs_core::{
+    Command, CueStack, CueStackId, DmxChannel, FunctionId, LiveAction, SimpleDeskAction,
+};
 
 use super::{Page, SaveProjectAs};
 use crate::session::Status;
 use crate::settings::settings;
-use crate::testing::{Screen, open, start_engine};
+use crate::testing::{Screen, open, project, start_engine};
 
 #[gpui_kit::test]
 fn only_the_thumb_moves_the_grand_master(cx: &mut TestAppContext) {
@@ -260,6 +262,39 @@ fn the_same_question_is_asked_once(cx: &mut TestAppContext) {
     // It can be asked again.
     assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
     assert!(has_dialog(&screen, cx));
+}
+
+#[gpui_kit::test]
+fn what_changes_while_a_file_is_chosen_is_not_lost(cx: &mut TestAppContext) {
+    let (screen, _) = open("late-choice", cx);
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.click("open", cx);
+    cx.run_until_parked();
+    let late = vec![Command::PutCueStack(CueStackId(0), CueStack::default())];
+    screen.session.update(cx, |session, cx| session.edit("Late".into(), late, cx));
+    screen.wait(cx, |session| session.now().number != session.now().saved);
+    cx.simulate_path_prompt_response(|_| Some(vec![project()]));
+    screen.settle(cx);
+    assert!(has_dialog(&screen, cx));
+    screen.session.read_with(cx, |session, _| assert_eq!(session.opened, opened));
+
+    screen.click("Don't save", cx);
+    screen.wait(cx, |session| session.opened != opened);
+}
+
+#[gpui_kit::test]
+fn what_runs_while_a_file_is_chosen_goes_on(cx: &mut TestAppContext) {
+    let (screen, _) = open("late-operate", cx);
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.click("open", cx);
+    cx.run_until_parked();
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    cx.simulate_path_prompt_response(|_| Some(vec![project()]));
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert!(session.now().live.operating && session.opened == opened);
+    });
 }
 
 #[gpui_kit::test]
