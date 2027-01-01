@@ -386,7 +386,9 @@ pub fn in_window(content: Div, window: &Window) -> impl IntoElement + use<> {
     use gpui_kit::component::scroll::ScrollableElement as _;
     let rem = |rems: f32| gpui_kit::rems(rems).to_pixels(window.rem_size());
     let most = (window.viewport_size().height - rem(17.0)).max(rem(10.0));
-    div().id("properties").max_h(most).overflow_y_scrollbar().child(content)
+    // At its edges it cuts off what is outside, so focus rings need some room.
+    let scrolled = div().id("properties").max_h(most).overflow_y_scrollbar();
+    div().mx_neg_1().child(scrolled.child(content.px_1()))
 }
 
 /// The same height for every tab, so that the tabs and buttons stay where they are.

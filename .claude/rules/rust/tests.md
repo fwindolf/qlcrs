@@ -17,6 +17,7 @@ A test proves one behaviour that somebody relies on, and fails when that behavio
 - Expected values come from QLC+, a specification or a calculation shown in the test. A value copied from our own
   output proves only that nothing changed.
 - A test has one path and a name that states the behaviour. Cases are a table, and a failure says which case it was.
+- A test that something is not in the window first shows that the place where it would be is there.
 - A fixed bug leaves a test behind that fails without the fix.
 - Files for tests are made up or public with a fitting licence. A user's project is neither, also when it is
   shortened or renamed.

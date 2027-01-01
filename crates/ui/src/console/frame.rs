@@ -6,7 +6,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Frame, Page, Pages, Trigger, Widget, WidgetId};
+use qlcrs_core::{Elsewhere, Frame, Page, Pages, Trigger, Widget, WidgetId};
 
 use super::button::{PROPERTIES, name_line, tab_page};
 use super::edits::{MOST, change_frame, clones, count_behind};
@@ -19,7 +19,7 @@ use crate::shared::form::{LABEL, group, number};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::count;
 use crate::shared::trigger::{TriggerChanged, TriggerField};
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 const MOST_PAGES: u32 = 100;
 
@@ -185,18 +185,30 @@ impl FrameForm {
         set: fn(&mut Self, bool),
         cx: &Context<Self>,
     ) -> Checkbox {
-        Checkbox::new(id).label(name).checked(now).on_change(cx.listener(move |this, on, _, cx| {
+        let set = cx.listener(move |this, on, _, cx| {
             set(this, *on);
             cx.notify();
-        }))
+        });
+        Checkbox::new(id)
+            .label(name)
+            .checked(now)
+            .min_h(sizes().control_sm)
+            .items_center()
+            .on_change(set)
     }
 
     fn general(&self, cx: &Context<Self>) -> Div {
         let Frame { allows_widgets, allows_resizing, show_header, show_enable_button, .. } =
             self.frame;
+        // Solo frames of QLC+ 4 always let them go on, and its files cannot keep anything else.
+        let excludes = self.frame.solo.and_then(|solo| match solo.elsewhere {
+            Elsewhere::GoesOn => None,
+            Elsewhere::OnlyStartupStops => Some(true),
+            Elsewhere::Stops => Some(false),
+        });
         let form = v_flex()
             .pb_2()
-            .gap_2()
+            .gap_1()
             .child(name_line("Frame name", &self.caption, cx))
             .child(self.tick(
                 "allows-widgets",
@@ -237,6 +249,20 @@ impl FrameForm {
                     |this, on| {
                         if let Some(solo) = &mut this.frame.solo {
                             solo.mixing = on;
+                        }
+                    },
+                    cx,
+                )
+            }))
+            .children(excludes.map(|excludes| {
+                self.tick(
+                    "exclude-monitored",
+                    "Exclude monitored functions",
+                    excludes,
+                    |this, on| {
+                        if let Some(solo) = &mut this.frame.solo {
+                            solo.elsewhere =
+                                if on { Elsewhere::OnlyStartupStops } else { Elsewhere::Stops };
                         }
                     },
                     cx,

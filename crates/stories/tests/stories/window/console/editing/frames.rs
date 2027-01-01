@@ -1,10 +1,12 @@
 //! The window with the properties of a frame.
 
+use qlcrs_core::Elsewhere;
+
 use super::properties::{choose, settle};
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![frame_hide_enable_button, frame_fixed, frame_clone_first_page, solo_mix_sliders but "what the others do then is only tested with the engine"]
+    tests![frame_hide_enable_button, frame_fixed, frame_clone_first_page, solo_mix_sliders but "what the others do then is only tested with the engine", solo_ignore_monitored but "a new solo frame does not have the option yet"]
 }
 
 const TABS: &str = "frame-tabs";
@@ -81,6 +83,33 @@ fn solo_mix_sliders() {
         screen.wait(cx, |session| {
             now(session).solo == Some(Solo { mixing: true, ..Solo::default() })
         });
+    });
+}
+
+fn solo_ignore_monitored() {
+    designing("story-solo-monitored", |screen, cx| {
+        let put = |elsewhere, cx: &mut TestAppContext| {
+            let solo = Some(Solo { elsewhere, ..Solo::default() });
+            let around = get_frame(screen, Frame { solo, ..plain() }, cx);
+            apply(screen, vec![Command::PutWidget(FRAME, around)], cx);
+            screen.wait(cx, move |session| now(session).solo == solo);
+            open(screen, cx);
+        };
+        // The second click takes the first one back.
+        for (before, after) in [
+            (Elsewhere::Stops, Elsewhere::OnlyStartupStops),
+            (Elsewhere::OnlyStartupStops, Elsewhere::Stops),
+        ] {
+            put(before, cx);
+            screen.click("exclude-monitored", cx);
+            screen.click("take", cx);
+            screen.wait(cx, move |session| now(session).solo.unwrap().elsewhere == after);
+            settle(cx);
+        }
+        // A file of QLC+ 4 cannot keep it.
+        put(Elsewhere::GoesOn, cx);
+        assert!(is_there(screen, "mixing", cx));
+        assert!(!is_there(screen, "exclude-monitored", cx));
     });
 }
 
