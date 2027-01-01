@@ -126,10 +126,10 @@ impl Ids {
     /// The client was told, and means what is there if it tries again.
     pub fn forget_lost(&mut self, by: u64, commands: &[Command]) {
         for (kind, id) in put_ids(commands) {
-            if let Some(given) = self.given.get_mut(&(by, kind)) {
-                if given.get(&id) == Some(&true) {
-                    given.remove(&id);
-                }
+            if let Some(given) = self.given.get_mut(&(by, kind))
+                && given.get(&id) == Some(&true)
+            {
+                given.remove(&id);
             }
         }
     }

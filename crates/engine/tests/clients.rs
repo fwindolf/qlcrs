@@ -1314,8 +1314,8 @@ fn a_project_does_not_replace_what_came_while_it_was_read() {
     let operate = |anna: &mut Peer| _ = anna.ask(Request::Act(LiveAction::Operate(true))).unwrap();
     let start_scene = |anna: &mut Peer| _ = anna.ask(Request::Act(LiveAction::Start(SCENE)));
     let open = |anna: &mut Peer| _ = anna.open_show();
-    let cases: [(&dyn Fn(&mut Peer), _); 4] =
-        [(&edit, changed), (&operate, running), (&start_scene, running), (&open, other)];
+    let cases: [(fn(&mut Peer), _); 4] =
+        [(edit, changed), (operate, running), (start_scene, running), (open, other)];
     for (number, (change, reason)) in cases.into_iter().enumerate() {
         let (socket, _) = start("meantime");
         let mut anna = Peer::join(&socket, "Anna");
