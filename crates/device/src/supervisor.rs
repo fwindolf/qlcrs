@@ -61,6 +61,8 @@ pub enum Event {
         line: LineId,
         channel: u32,
         value: u8,
+        /// What the device calls this control, if it does.
+        name: Option<String>,
     },
     /// See [`Reply::Settings`].
     Settings {
@@ -676,12 +678,14 @@ impl<R: Fn(Event)> Supervisor<R> {
                     (self.report)(Event::Nodes(nodes));
                 }
                 Ok(Signal::Reply(Reply::Input { line, channel, value })) => {
-                    if let Some(open) = self.shared.lock().lines.get_mut(&line)
-                        && (open.heard.len() < MOST_HEARD || open.heard.contains_key(&channel))
-                    {
-                        open.heard.insert(channel, value);
+                    let mut name = None;
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+                        if open.heard.len() < MOST_HEARD || open.heard.contains_key(&channel) {
+                            open.heard.insert(channel, value);
+                        }
+                        name = open.learned.get(&channel).cloned();
                     }
-                    (self.report)(Event::Input { line, channel, value });
+                    (self.report)(Event::Input { line, channel, value, name });
                 }
                 Ok(Signal::Reply(Reply::Sound { sound, state })) => {
                     if self.is_known(sound, &state) {

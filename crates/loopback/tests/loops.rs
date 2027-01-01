@@ -54,7 +54,7 @@ impl Rig {
         let until = Instant::now() + LONGEST;
         let mut values = Vec::new();
         while values.len() < count {
-            if let Event::Input { line, channel, value } = self.next(until) {
+            if let Event::Input { line, channel, value, .. } = self.next(until) {
                 values.push((line.0, channel, value));
             }
         }
@@ -107,7 +107,7 @@ fn an_output_comes_back_on_the_input_with_the_same_number() {
         assert!(Instant::now() < until);
         send([8, 5, 7]);
         if let Ok(event) = rig.events.recv_timeout(Duration::from_millis(25))
-            && let Event::Input { line, channel, value } = event
+            && let Event::Input { line, channel, value, .. } = event
         {
             break (line.0, channel, value);
         }

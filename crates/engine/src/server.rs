@@ -449,6 +449,20 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::SaveProfile(profile) } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                thread::spawn(move || {
+                    let result = library.save_profile(profile).map(|()| Answer::Done);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::DeleteProfile(name) } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                thread::spawn(move || {
+                    let result = library.delete_profile(&name).map(|()| Answer::Done);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Ask { client, id, request: Request::ReadFixtureList(file) } => {
                 let (sender, library) = (server.sender.clone(), server.library.library());
                 thread::spawn(move || {
@@ -573,6 +587,8 @@ impl Clients {
             | Request::Save(_)
             | Request::SoundInfo(_)
             | Request::SaveModifier(_)
+            | Request::SaveProfile(_)
+            | Request::DeleteProfile(_)
             | Request::Rdm { .. }
             | Request::ReadFixtureList(_)
             | Request::WriteFixtureList { .. }

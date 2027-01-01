@@ -66,7 +66,7 @@ fn a_real_port_can_come_and_go() {
         let mut pad = plug_in();
         wait_for(&events, &[line(LineState::Connected)]);
         pad.send(&[0x90, 5, 127]).unwrap();
-        wait_for(&events, &[Event::Input { line: LINE, channel: 133, value: 255 }]);
+        wait_for(&events, &[Event::Input { line: LINE, channel: 133, value: 255, name: None }]);
         drop(pad);
         wait_for(&events, &[line(LineState::Missing)]);
     }

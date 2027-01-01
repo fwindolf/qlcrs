@@ -362,6 +362,12 @@ for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
 began = time.monotonic()
 crates = Crates()
 tree = current_tree()
+# No other step reads the documents.
+conflicts = subprocess.run(
+    ["git", "grep", "-nE", "^(<<<<<<<|>>>>>>>) ", tree], capture_output=True, text=True
+).stdout
+if conflicts:
+    sys.exit(f"A merge is not finished:\n{conflicts}")
 keys = crates.keys(tree)
 memory = LOGS / "passed"
 known = memory.read_text().splitlines() if memory.exists() else []

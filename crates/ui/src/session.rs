@@ -105,11 +105,13 @@ pub enum Operate {
 }
 
 /// A fader or button of a controller was used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlUsed {
     pub universe: u16,
     pub channel: u32,
     pub value: u8,
+    /// What the controller calls it.
+    pub name: Option<String>,
 }
 
 impl EventEmitter<ControlUsed> for Session {}
@@ -526,8 +528,10 @@ impl Session {
                 FromEngine::Event(event) => {
                     let is_opened = matches!(event, Event::Opened(_));
                     match &event {
-                        &Event::Input { universe, channel, value } => {
-                            cx.emit(ControlUsed { universe, channel, value });
+                        Event::Input { universe, channel, value, name } => {
+                            let (universe, channel, value) = (*universe, *channel, *value);
+                            let name = name.clone();
+                            cx.emit(ControlUsed { universe, channel, value, name });
                         }
                         &Event::SoundLevel(level) => {
                             cx.emit(SoundLevel(f32::from(level) / 255.0));
@@ -619,13 +623,17 @@ mod tests {
         let launch = Launch { socket: "qlcrs-ui-no-input".into(), resources: None, log: None };
         let session = cx.new(|cx| Session::new(launch, None, cx));
         let heard = std::rc::Rc::new(std::cell::Cell::new(None));
-        let (used, told) = (ControlUsed { universe: 1, channel: 7, value: 3 }, heard.clone());
-        cx.update(|cx| cx.subscribe(&session, move |_, used, _| told.set(Some(*used))).detach());
+        let (used, told) =
+            (ControlUsed { universe: 1, channel: 7, value: 3, name: None }, heard.clone());
+        cx.update(|cx| {
+            cx.subscribe(&session, move |_, used: &ControlUsed, _| told.set(Some(used.clone())))
+                .detach()
+        });
         session.update(cx, |session, cx| {
-            let event = Event::Input { universe: 1, channel: 7, value: 3 };
+            let event = Event::Input { universe: 1, channel: 7, value: 3, name: None };
             session.take(vec![FromEngine::Event(event)], cx).unwrap();
         });
-        assert_eq!(heard.get(), Some(used));
+        assert_eq!(heard.take(), Some(used));
     }
 
     #[gpui_kit::test]

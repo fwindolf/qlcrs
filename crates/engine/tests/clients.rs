@@ -1356,7 +1356,7 @@ fn a_client_can_look_into_the_library() {
         (LibraryKey::Definition(list.fixtures[0].key()), LibraryItem::Definition(def.into())),
         (LibraryKey::Modifier(list.modifiers[0].clone()), LibraryItem::Modifier(curve.into())),
         (LibraryKey::Script(list.scripts[0].clone()), LibraryItem::Script(script.into())),
-        (LibraryKey::Profile(list.profiles[0].clone()), LibraryItem::Profile(profile.into())),
+        (LibraryKey::Profile(list.profiles[0].name.clone()), LibraryItem::Profile(profile.into())),
         (
             LibraryKey::MidiTemplate(list.midi_templates[0].clone()),
             LibraryItem::MidiTemplate(vec![0xf0, 0xf7]),
@@ -1367,6 +1367,56 @@ fn a_client_can_look_into_the_library() {
     }
     let missing = anna.ask(Request::LibraryItem(LibraryKey::Script("Waves".into())));
     assert_eq!(missing, Err("\u{201c}Waves\u{201d} is not in the library of QLC+.".into()));
+}
+
+#[test]
+fn an_own_profile_hides_that_of_qlc_until_it_is_deleted() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-profiles-{}", std::process::id()));
+    let profile = |model: &str, control: &str| InputProfile {
+        manufacturer: "Maker".into(),
+        model: model.into(),
+        controls: [(7, ProfileControl { name: control.into(), ..ProfileControl::default() })]
+            .into(),
+        ..InputProfile::default()
+    };
+    let mut library = Library::default();
+    library.add_profile(profile("Pads", "Of QLC+"));
+    assert!(library.keep_own_in(folder.clone()).is_empty());
+    let socket = socket("own-profiles");
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let list = |anna: &mut Peer| {
+        let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+        list.profiles.iter().map(|it| (it.name.clone(), it.is_own)).collect::<Vec<_>>()
+    };
+    let control = |anna: &mut Peer| {
+        let key = LibraryKey::Profile("Maker Pads".into());
+        match anna.ask(Request::LibraryItem(key)) {
+            Ok(Answer::LibraryItem(LibraryItem::Profile(it))) => it.controls[&7].name.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    assert!(anna.ask(Request::SaveProfile(profile(" ", "Mine").into())).is_err());
+    let pads = || Request::DeleteProfile("Maker Pads".into());
+    assert!(anna.ask(pads()).unwrap_err().contains("came with QLC+"));
+    for request in [profile("Pads", "Mine"), profile("Keys", "Mine"), profile("Pads", "Newer")] {
+        assert_eq!(anna.ask(Request::SaveProfile(request.into())), Ok(Answer::Done));
+    }
+    assert_eq!(list(&mut anna), [("Maker Keys".into(), true), ("Maker Pads".into(), true)]);
+    assert_eq!(control(&mut anna), "Newer");
+    let mut again = Library::default();
+    again.add_profile(profile("Pads", "Of QLC+"));
+    again.keep_own_in(folder.clone());
+    assert_eq!(**again.profile("Maker Pads").unwrap(), profile("Pads", "Newer"));
+    assert!(!again.qlc_has_profile(&profile("Pads", "Newer")));
+    assert!(again.qlc_has_profile(&profile("Pads", "Of QLC+")));
+
+    assert_eq!(anna.ask(pads()), Ok(Answer::Done));
+    assert_eq!(list(&mut anna), [("Maker Keys".into(), true), ("Maker Pads".into(), false)]);
+    assert_eq!(control(&mut anna), "Of QLC+");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

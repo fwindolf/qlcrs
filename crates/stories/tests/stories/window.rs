@@ -1889,7 +1889,7 @@ fn channel_group_same_type() {
 fn channel_group_input() {
     in_channel_groups("story-channel-group-input", |screen, cx| {
         let used = |value, cx: &mut TestAppContext| {
-            let used = ControlUsed { universe: 1, channel: 7, value };
+            let used = ControlUsed { universe: 1, channel: 7, value, name: None };
             screen.session.update(cx, |_, cx| cx.emit(used));
             cx.run_until_parked();
         };

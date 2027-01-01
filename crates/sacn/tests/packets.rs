@@ -69,7 +69,7 @@ fn next_values(events: &Receiver<Event>, count: usize) -> Vec<Value> {
     while values.len() < count {
         let left = until.saturating_duration_since(Instant::now());
         let event = events.recv_timeout(left).unwrap_or_else(|_| panic!("only {values:?}"));
-        if let Event::Input { line, channel, value } = event {
+        if let Event::Input { line, channel, value, .. } = event {
             values.push(Value { universe: line.0 as u16, channel, value });
         }
     }

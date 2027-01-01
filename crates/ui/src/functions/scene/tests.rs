@@ -316,7 +316,7 @@ fn a_controller_moves_the_fader_of_its_group(cx: &mut TestAppContext) {
         [1, 2, 3].map(|channel| scene.values[&FRONT].get(&channel).copied())
     };
     let used = |universe, channel, value, cx: &mut TestAppContext| {
-        let used = ControlUsed { universe, channel, value };
+        let used = ControlUsed { universe, channel, value, name: None };
         screen.session.update(cx, |_, cx| cx.emit(used));
         cx.run_until_parked();
     };
@@ -361,7 +361,7 @@ fn nothing_loses_what_a_controller_has_moved(cx: &mut TestAppContext) {
         [1, 2, 3].map(|channel| scene.values[&FRONT].get(&channel).copied().unwrap())
     };
     let used = |value, cx: &mut TestAppContext| {
-        let used = ControlUsed { universe: 1, channel: 0, value };
+        let used = ControlUsed { universe: 1, channel: 0, value, name: None };
         screen.session.update(cx, |_, cx| cx.emit(used));
         cx.run_until_parked();
     };

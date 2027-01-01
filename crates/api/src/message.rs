@@ -3,16 +3,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
-    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer, RdmQuestion, Show,
-    SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Values, WidgetId,
+    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, InputProtocol,
+    KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer,
+    RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Values,
+    WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 41;
+pub const VERSION: u32 = 42;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -86,6 +87,11 @@ pub enum Request {
     /// Keeps a curve for all projects. Those that came with QLC+ stay as they are, and nothing is
     /// ever written into the folders of QLC+.
     SaveModifier(Arc<Modifier>),
+    /// Keeps an input profile for all projects, in place of one with the same name. That of QLC+ stays
+    /// in its own folder.
+    SaveProfile(Arc<InputProfile>),
+    /// Deletes an input profile that [`Self::SaveProfile`] kept. One of QLC+ with this name counts again.
+    DeleteProfile(String),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Asks the fixtures behind an output over RDM, which not every kind of device can do. The light
@@ -206,8 +212,16 @@ pub struct LibraryList {
     /// The ones among them that the user made and can change.
     pub own_modifiers: BTreeSet<String>,
     pub scripts: Vec<String>,
-    pub profiles: Vec<String>,
+    pub profiles: Vec<ProfileEntry>,
     pub midi_templates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileEntry {
+    pub name: String,
+    pub protocol: InputProtocol,
+    /// The user made it here, and can delete it.
+    pub is_own: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +303,8 @@ pub enum Event {
         universe: u16,
         channel: u32,
         value: u8,
+        /// What the controller calls it, as OSC does with a path.
+        name: Option<String>,
     },
     /// The DMX values of all universes: once when the client begins to watch or another show opens,
     /// then when they change. A client that is slow gets the latest only.

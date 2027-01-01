@@ -40,6 +40,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
 | `monitor-channels` | the values stay during a blackout | they are 0, and the monitor says "Blackout is on" | it shows what goes out |
+| `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
+| `profile-detect` | a message explains the wizard, and OK waits until it is off | a line below the list says what to do, and OK ends it | one click less |
 | `chaser-test-from-step` | the step on stage is also selected | it is marked, and the selected one stays | edits must not land on another step because the test goes on |
 | `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
 | `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |

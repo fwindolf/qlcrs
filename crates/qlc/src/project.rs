@@ -175,7 +175,7 @@ pub fn read_project_with(
                             if let Some(node) = child(node, "BeatGenerator") {
                                 import.show.beats = read_beats(node);
                             }
-                            import.read_universes(node, library, &mut skip);
+                            import.read_universes(node, library, companion, &mut skip);
                         }
                         "Function" => functions.read(&import.show, library, node, &mut skip),
                         name => skip(name.to_owned()),
@@ -293,7 +293,13 @@ fn read_patch(node: Node) -> Option<Patch> {
 }
 
 impl Import {
-    fn read_universes(&mut self, node: Node, library: &Library, skip: &mut impl FnMut(String)) {
+    fn read_universes(
+        &mut self,
+        node: Node,
+        library: &Library,
+        companion: &Companion,
+        skip: &mut impl FnMut(String),
+    ) {
         let universes = elements(node).filter(|node| node.tag_name().name() == "Universe");
         for (index, node) in universes.enumerate() {
             let id = node.attribute("ID").and_then(|id| id.trim().parse().ok());
@@ -331,7 +337,9 @@ impl Import {
                 }
             }
             if let Some(name) = &universe.profile {
-                if let Some(profile) = library.profile(name) {
+                // It describes a controller and not the show, so the one of this computer counts.
+                let other = companion.profiles.iter().find(|other| other.name() == *name);
+                if let Some(profile) = library.profile(name).or(other) {
                     self.show.profiles.insert(name.clone(), profile.clone());
                 } else {
                     self.skipped.push(Skipped::UnknownProfile { profile: name.clone() });

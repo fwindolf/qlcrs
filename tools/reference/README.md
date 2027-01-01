@@ -249,6 +249,8 @@ the beats start, and every change of tempo. What somebody changes in QLC+ counts
 The curves of channels are in the file, too, and count more than those of the library, because another computer may
 not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
 have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.
+The input profiles that the show uses are in the file as well, and as `.qxi` files beside the show if QLC+ does not
+have them. Those of the library count more here, because a profile describes the controller and not the show.
 
 ## Texts, pictures and sound in matrices
 

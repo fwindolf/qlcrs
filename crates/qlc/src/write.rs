@@ -9,6 +9,7 @@ mod fixture;
 mod function;
 mod merge;
 mod modifier;
+mod profile;
 mod stage;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +31,7 @@ pub(crate) use function::saved_tempo;
 use function::write_speed;
 use merge::merge;
 pub use modifier::write_modifier;
+pub use profile::write_profile;
 pub(crate) use stage::PlaceId;
 
 /// The order that QLC+ writes.
@@ -263,6 +265,15 @@ impl Original {
         for (id, universe) in &show.universes {
             if again.universes.get(id) != Some(universe) {
                 names.push(format!("universe {}", universe.name));
+            }
+        }
+        // A profile of the library counts more than that of the show.
+        let used: BTreeSet<_> =
+            show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
+        for profile in used.into_iter().filter_map(|name| show.profiles.get(name)) {
+            let name = profile.name();
+            if again.profiles.get(&name).is_some_and(|other| other != profile) {
+                names.push(format!("input profile {name}, which is another one in the library"));
             }
         }
         for (id, stack) in &show.cue_stacks {

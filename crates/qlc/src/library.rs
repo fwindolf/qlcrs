@@ -10,15 +10,18 @@ use crate::{Error, read_fixture, read_midi_template, read_modifier, read_profile
 
 /// What the folder of the user has below it. Only Linux tells the letters apart.
 const OWN_FOLDERS: [&str; 5] = if cfg!(any(windows, target_os = "macos")) {
-    ["Fixtures", "InputProfiles", "MidiTemplates", "RGBScripts", OWN_MODIFIERS]
+    ["Fixtures", OWN_PROFILES, "MidiTemplates", "RGBScripts", OWN_MODIFIERS]
 } else {
-    ["fixtures", "inputprofiles", "miditemplates", "rgbscripts", OWN_MODIFIERS]
+    ["fixtures", OWN_PROFILES, "miditemplates", "rgbscripts", OWN_MODIFIERS]
 };
 const OWN_MODIFIERS: &str = if cfg!(any(windows, target_os = "macos")) {
     "ModifiersTemplates"
 } else {
     "modifierstemplates"
 };
+
+const OWN_PROFILES: &str =
+    if cfg!(any(windows, target_os = "macos")) { "InputProfiles" } else { "inputprofiles" };
 
 /// More files whose names only differ in what no file can be called are not worth a search.
 const MOST_FILES: u32 = 100;
@@ -40,13 +43,24 @@ pub fn curves_of_qlc() -> Option<PathBuf> {
     Some(own_folder_of_qlc()?.join(OWN_MODIFIERS))
 }
 
+/// Where QLC+ 4 looks for the input profiles of the user.
+pub fn profiles_of_qlc() -> Option<PathBuf> {
+    Some(own_folder_of_qlc()?.join(OWN_PROFILES))
+}
+
 /// Names that every system can have for a file, for one with this name inside. The first that is not
 /// taken by another is the one to use.
-pub fn file_names(name: &str, extension: &str) -> impl Iterator<Item = String> {
+pub fn file_names(name: &str, extension: &str) -> impl Iterator<Item = String> + use<> {
     let file = file_name(name);
     let first = format!("{file}.{extension}");
     let more = (2..=MOST_FILES).map(move |number| format!("{file} {number}.{extension}"));
     std::iter::once(first).chain(more.collect::<Vec<_>>())
+}
+
+/// Like [`file_names`], for a profile. QLC+ names them like this.
+pub fn profile_files(profile: &InputProfile) -> impl Iterator<Item = String> + use<> {
+    let part = |text: &str| text.replace(' ', "");
+    file_names(&format!("{}-{}", part(&profile.manufacturer), part(&profile.model)), "qxi")
 }
 
 fn file_name(name: &str) -> String {
@@ -72,6 +86,17 @@ pub struct Library {
     scripts: BTreeMap<String, Arc<str>>,
     midi_templates: BTreeMap<String, Vec<u8>>,
     profiles: BTreeMap<String, Arc<InputProfile>>,
+    /// The profiles that QLC+ has on this computer.
+    profiles_of_qlc: BTreeMap<String, Arc<InputProfile>>,
+    /// The files of the profiles that the user made here.
+    own_profiles: BTreeMap<String, PathBuf>,
+}
+
+/// The files of what the user can change, by its name.
+#[derive(Default)]
+struct OwnFiles {
+    curves: BTreeMap<String, PathBuf>,
+    profiles: BTreeMap<String, PathBuf>,
 }
 
 impl Library {
@@ -99,35 +124,36 @@ impl Library {
     /// Adds what the user has in the folder of QLC+, see [`own_folder_of_qlc`]. As there, it replaces
     /// what came with the program, except for curves. Also returns what could not be read.
     pub fn read_own_of_qlc(&mut self, folder: &Path) -> Vec<(PathBuf, Error)> {
-        let (own, curves, failed) = Self::read_own(folder);
-        for (name, _) in curves {
+        let (own, files, failed) = Self::read_own(folder);
+        for (name, _) in files.curves {
             if let Entry::Vacant(new) = self.modifiers.entry(name.clone()) {
                 new.insert(own.modifiers[&name].clone());
                 self.own_modifiers.insert(name, None);
             }
         }
         self.modifiers_of_qlc = self.modifiers.clone();
+        self.profiles_of_qlc.extend(own.profiles.clone());
         self.take(own);
         failed
     }
 
     /// Adds what the user has in a folder of QLCrs, which is made like that of QLC+ and does not have
-    /// to exist. New curves go there. It replaces what is in the folder of QLC+.
+    /// to exist. New curves and profiles go there. It replaces what is in the folder of QLC+.
     pub fn keep_own_in(&mut self, folder: PathBuf) -> Vec<(PathBuf, Error)> {
-        let (own, curves, failed) = Self::read_own(&folder);
-        for (name, file) in curves {
+        let (own, files, failed) = Self::read_own(&folder);
+        for (name, file) in files.curves {
             if self.can_change_modifier(&name) {
                 self.put_own_modifier(own.modifiers[&name].clone(), file);
             }
         }
         self.take(own);
+        self.own_profiles = files.profiles;
         self.own = Some(folder);
         failed
     }
 
-    /// Also returns the files of the curves.
-    fn read_own(folder: &Path) -> (Self, BTreeMap<String, PathBuf>, Vec<(PathBuf, Error)>) {
-        let (mut own, mut curves, mut failed) = (Self::default(), BTreeMap::new(), Vec::new());
+    fn read_own(folder: &Path) -> (Self, OwnFiles, Vec<(PathBuf, Error)>) {
+        let (mut own, mut files, mut failed) = (Self::default(), OwnFiles::default(), Vec::new());
         for below in OWN_FOLDERS {
             let folder = folder.join(below);
             let entries = match fs::read_dir(&folder) {
@@ -147,11 +173,14 @@ impl Library {
                     Ok(Err(error)) => failed.push((path.clone(), error)),
                     Err(error) => failed.push((path.clone(), Error::File(error.to_string()))),
                 }
-                let new = own.modifiers.keys().find(|&name| !curves.contains_key(name));
-                curves.extend(new.cloned().map(|name| (name, path)));
+                // A file has one of them at most.
+                let curve = own.modifiers.keys().find(|&name| !files.curves.contains_key(name));
+                files.curves.extend(curve.cloned().map(|name| (name, path.clone())));
+                let profile = own.profiles.keys().find(|&name| !files.profiles.contains_key(name));
+                files.profiles.extend(profile.cloned().map(|name| (name, path)));
             }
         }
-        (own, curves, failed)
+        (own, files, failed)
     }
 
     /// Everything but the curves.
@@ -242,7 +271,44 @@ impl Library {
     }
 
     pub fn add_profile(&mut self, profile: InputProfile) {
-        self.profiles.entry(profile.name()).or_insert_with(|| Arc::new(profile));
+        let name = profile.name();
+        let profile = self.profiles.entry(name.clone()).or_insert_with(|| Arc::new(profile));
+        self.profiles_of_qlc.insert(name, profile.clone());
+    }
+
+    /// The file of a profile that the user made here, and can delete.
+    pub fn file_of_own_profile(&self, name: &str) -> Option<&PathBuf> {
+        self.own_profiles.get(name)
+    }
+
+    /// Whether QLC+ has this profile on this computer.
+    pub fn qlc_has_profile(&self, profile: &InputProfile) -> bool {
+        self.profiles_of_qlc.get(&profile.name()).is_some_and(|known| **known == *profile)
+    }
+
+    /// Where a profile of the user belongs. Nothing without [`Self::keep_own_in`].
+    pub fn file_of_profile(&self, profile: &InputProfile) -> Option<PathBuf> {
+        if let Some(known) = self.own_profiles.get(&profile.name()) {
+            return Some(known.clone());
+        }
+        let folder = self.own.as_ref()?.join(OWN_PROFILES);
+        profile_files(profile).map(|file| folder.join(file)).find(|path| !path.exists())
+    }
+
+    /// Replaces a profile of the same name, or adds one, that is in this file now.
+    pub fn put_own_profile(&mut self, profile: Arc<InputProfile>, file: PathBuf) {
+        self.own_profiles.insert(profile.name(), file);
+        self.profiles.insert(profile.name(), profile);
+    }
+
+    /// Forgets a profile of the user, whose file is gone. If QLC+ has one with this name, it counts
+    /// again.
+    pub fn remove_own_profile(&mut self, name: &str) {
+        self.own_profiles.remove(name);
+        match self.profiles_of_qlc.get(name) {
+            Some(known) => self.profiles.insert(name.into(), known.clone()),
+            None => self.profiles.remove(name),
+        };
     }
 
     pub fn profile(&self, name: &str) -> Option<&Arc<InputProfile>> {
@@ -273,8 +339,8 @@ impl Library {
         self.scripts.keys()
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item = &String> {
-        self.profiles.keys()
+    pub fn profiles(&self) -> impl Iterator<Item = (&String, &Arc<InputProfile>)> {
+        self.profiles.iter()
     }
 
     pub fn midi_templates(&self) -> impl Iterator<Item = &String> {

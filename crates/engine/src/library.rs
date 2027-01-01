@@ -2,9 +2,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use qlcrs_api::{FixtureType, LibraryItem, LibraryKey, LibraryList, write_whole};
-use qlcrs_core::Modifier;
-use qlcrs_qlc::{Library, write_modifier};
+use qlcrs_api::{FixtureType, LibraryItem, LibraryKey, LibraryList, ProfileEntry, write_whole};
+use qlcrs_core::{InputProfile, Modifier};
+use qlcrs_qlc::{Library, write_modifier, write_profile};
 
 /// The library, which clients can add to.
 pub struct Shelf(Mutex<(Arc<Library>, Arc<LibraryList>)>);
@@ -49,6 +49,41 @@ impl Shelf {
         shelf.1 = list(&shelf.0).into();
         Ok(())
     }
+
+    pub fn save_profile(&self, profile: Arc<InputProfile>) -> Result<(), String> {
+        let is_name = |text: &str| !text.is_empty() && text.trim() == text;
+        if !is_name(&profile.manufacturer) || !is_name(&profile.model) {
+            let text =
+                "An input profile needs a manufacturer and a model, without spaces around them.";
+            return Err(text.into());
+        }
+        let mut shelf = self.lock();
+        let library = Arc::make_mut(&mut shelf.0);
+        let file = library.file_of_profile(&profile);
+        let file = file.ok_or("There is no place for its file on this computer.")?;
+        write_whole(&file, write_profile(&profile).as_bytes())
+            .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+        library.put_own_profile(profile, file);
+        shelf.1 = list(&shelf.0).into();
+        Ok(())
+    }
+
+    pub fn delete_profile(&self, name: &str) -> Result<(), String> {
+        let mut shelf = self.lock();
+        let library = Arc::make_mut(&mut shelf.0);
+        let Some(file) = library.file_of_own_profile(name).cloned() else {
+            return Err(format!("\u{201c}{name}\u{201d} came with QLC+ and cannot be deleted."));
+        };
+        match std::fs::remove_file(&file) {
+            // Somebody deleted it already.
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{} cannot be deleted: {error}", file.display()));
+            }
+            _ => library.remove_own_profile(name),
+        }
+        shelf.1 = list(&shelf.0).into();
+        Ok(())
+    }
 }
 
 fn list(library: &Library) -> LibraryList {
@@ -57,12 +92,17 @@ fn list(library: &Library) -> LibraryList {
         model: def.model.clone(),
         kind: def.kind.clone(),
     });
+    let profiles = library.profiles().map(|(name, profile)| ProfileEntry {
+        name: name.clone(),
+        protocol: profile.protocol,
+        is_own: library.file_of_own_profile(name).is_some(),
+    });
     LibraryList {
         fixtures: fixtures.collect(),
         modifiers: library.modifiers().cloned().collect(),
         own_modifiers: library.own_modifiers().cloned().collect(),
         scripts: library.scripts().cloned().collect(),
-        profiles: library.profiles().cloned().collect(),
+        profiles: profiles.collect(),
         midi_templates: library.midi_templates().cloned().collect(),
     }
 }

@@ -1,12 +1,16 @@
 //! The file beside a project, which keeps what a file of QLC+ has no place for.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{env, fs};
 
-use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Modifier, Place, Show};
+use qlcrs_core::{
+    Command, DefKey, DeviceRef, Fixture, FixtureDef, FixtureId, InputProfile, InputProtocol,
+    Modifier, Patch, Place, ProfileControl, Show, Universe,
+};
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
-use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture, read_modifier};
+use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture, read_modifier, read_profile};
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
  <Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Small</Mode>
@@ -302,11 +306,13 @@ fn reads_all_versions() {
         "rotation_x": 0.0, "rotation_z": 9.0, "zoom": 20, "is_locked": true}]"#;
     let beats = r#""beats": {"source": "Internal", "bpm": 120500}"#;
     let curves = r#""modifiers": [{"name": "Mine", "points": [[0, 0], [255, 9]]}]"#;
+    let profiles = r#""profiles": ["<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model></InputProfile>"]"#;
     for file in [
         format!(r#"{{"version": 1, {fixtures}}}"#),
         format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
         format!(r#"{{"version": 3, {fixtures}, {places}, {beats}}}"#),
         format!(r#"{{"version": 4, {fixtures}, {places}, {beats}, {curves}}}"#),
+        format!(r#"{{"version": 5, {fixtures}, {places}, {beats}, {curves}, {profiles}}}"#),
     ] {
         let companion = Companion::read(&file).unwrap();
         assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
@@ -316,6 +322,7 @@ fn reads_all_versions() {
             file.matches("rotation_x").count()
         );
         assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
+        assert_eq!(companion.profiles.len(), file.matches("Maker").count());
         assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
     }
 }
@@ -361,4 +368,51 @@ fn an_own_curve_goes_along_with_the_show() {
     let mut known = library("Dimmer", &["Small"]);
     known.add_modifier(curve(100));
     assert_eq!(running.save("new.qxw", &known).unwrap().changed, [""; 0]);
+}
+
+#[test]
+fn an_own_profile_goes_along_with_the_show() {
+    let folder = Folder::new("profile");
+    let own = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &own);
+    let pad = ProfileControl { name: "Pad".into(), ..ProfileControl::default() };
+    let profile = InputProfile {
+        manufacturer: "Maker".into(),
+        model: "My Pads".into(),
+        protocol: InputProtocol::Osc,
+        controls: [(3, pad)].into(),
+        ..InputProfile::default()
+    };
+    let patch = Patch {
+        adapter: "OSC".into(),
+        device: DeviceRef { id: None, name: None, line: Some(0) },
+        options: BTreeMap::new(),
+    };
+    let universe =
+        Universe { input: Some(patch), profile: Some(profile.name()), ..Universe::default() };
+    let commands =
+        vec![Command::PutProfile(profile.clone().into()), Command::PutUniverse(0, universe)];
+    running.engine.apply("Test", "Choose", commands).unwrap();
+    let told = running.save("new.qxw", &own).unwrap().changed;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Maker-MyPads.qxi"), "{told:?}");
+    assert_eq!(read_profile(&folder.read("Maker-MyPads.qxi")), Ok(profile.clone()));
+
+    // Another computer has neither the file nor the profile.
+    let import = folder.open("new.qxw", &own);
+    assert_eq!(import.skipped, []);
+    assert_eq!(*import.show.profiles["Maker My Pads"], profile);
+
+    // Nobody has to copy what QLC+ has.
+    let mut known = library("Dimmer", &["Small"]);
+    known.add_profile(profile.clone());
+    assert_eq!(running.save("new.qxw", &known).unwrap().changed, [""; 0]);
+
+    // It describes the controller, so the one of the library counts, and the user hears about it.
+    let newer = InputProfile { note_off: !profile.note_off, ..profile };
+    let mut other = library("Dimmer", &["Small"]);
+    other.add_profile(newer.clone());
+    let told = running.save("new.qxw", &other).unwrap().changed;
+    assert!(told.iter().any(|it| it.contains("another one in the library")), "{told:?}");
+    assert_eq!(*folder.open("new.qxw", &other).show.profiles["Maker My Pads"], newer);
 }

@@ -1,14 +1,16 @@
 //! Universes, and the devices that are connected with them. The devices are only simulated.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use qlcrs_api::{AdapterState, ConnectionState, Devices};
 use qlcrs_core::{
-    DeviceOption, DeviceRef, KnownDevice, OptionKind, Passthrough, Patch, Role, SoundDevices,
-    Universe,
+    ControlKind, DeviceOption, DeviceRef, InputProfile, KnownDevice, OptionKind, Passthrough,
+    Patch, ProfileControl, Role, SoundDevices, Universe,
 };
-use qlcrs_ui::session::SoundLevel;
+use qlcrs_qlc::read_profile;
+use qlcrs_ui::session::{ControlUsed, SoundLevel};
+use qlcrs_ui::testing::own_library;
 
 use super::*;
 
@@ -31,6 +33,14 @@ pub fn tests() -> Vec<Test> {
         midi_options but "that the device gets them is only tested with the adapter",
         artnet_output but "that packets arrive is only tested with the adapter",
         profile_choose,
+        profile_edit,
+        profile_detect,
+        profile_control_kind but "page controls do not turn the faders of the scene editor",
+        profile_relative,
+        profile_extra_press,
+        profile_feedback_defaults,
+        profile_colours,
+        profile_delete,
     ]
 }
 
@@ -363,7 +373,7 @@ fn input_activity() {
         let sign =
             |universe: usize, cx: &mut TestAppContext| is_there(screen, ("signal", universe), cx);
         assert!(!sign(1, cx));
-        let used = ControlUsed { universe: 1, channel: 7, value: 99 };
+        let used = ControlUsed { universe: 1, channel: 7, value: 99, name: None };
         screen.session.update(cx, |_, cx| cx.emit(used));
         assert!(sign(1, cx));
         assert!(!sign(2, cx), "only the universe that it came from");
@@ -522,6 +532,11 @@ fn profile_choose() {
         let profile = |session: &Session, id| universe(session, id).profile;
         assert_eq!(screen.session.read_with(cx, |session, _| profile(session, 0)), None);
         select(screen, 1, cx);
+        // Who only wants to edit one does not choose it.
+        click(screen, "profile-row Maker Pads", cx);
+        screen.settle(cx);
+        let before = screen.session.read_with(cx, |session, _| profile(session, 1));
+        assert_eq!(before.as_deref(), Some("Test Pad"));
         click(screen, "profile Maker Pads", cx);
         screen.wait(cx, |session| profile(session, 1).as_deref() == Some("Maker Pads"));
         screen.session.read_with(cx, |session, _| {
@@ -541,4 +556,256 @@ fn profile_choose() {
         screen.press(&["space"], cx);
         screen.wait(cx, |session| profile(session, 1).is_some());
     });
+}
+
+/// Turns to a tab of the editor of profiles.
+fn profile_tab(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("profile-tabs").click(tab, cx);
+    })
+    .unwrap();
+}
+
+/// Opens "Maker Pads", which has only control 8, in the editor.
+fn edit_pads(screen: &Screen, cx: &mut TestAppContext) {
+    open_tab(screen, 1, cx);
+    select(screen, 1, cx);
+    until_there(screen, SharedString::from("profile Maker Pads"), cx);
+    click(screen, "profile Maker Pads", cx);
+    screen.wait(cx, |session| universe(session, 1).profile.is_some());
+    screen.click("edit-profile", cx);
+    until_there(screen, ("profile-channel", 7_usize), cx);
+}
+
+fn pads(session: &Session) -> &InputProfile {
+    &session.now().show.profiles["Maker Pads"]
+}
+
+/// What the files of the user hold.
+fn own_profiles(folder: &Path) -> Vec<InputProfile> {
+    let folders =
+        ["inputprofiles", "InputProfiles"].map(|name| std::fs::read_dir(folder.join(name)));
+    let files = folders.into_iter().flatten().flatten().flatten();
+    files
+        .map(|file| read_profile(&std::fs::read_to_string(file.path()).unwrap()).unwrap())
+        .collect()
+}
+
+fn own_folder(story: &str) -> PathBuf {
+    own_library(&format!("qlcrs-ui-{story}-{}", std::process::id()))
+}
+
+fn profile_edit() {
+    let folder = own_folder("story-profile-edit");
+    in_devices("story-profile-edit", |screen, cx| {
+        open_tab(screen, 1, cx);
+        screen.click("add-profile", cx);
+        // Without a name there is nothing to save.
+        screen.click("take", cx);
+        assert!(is_there(screen, "manufacturer", cx));
+        type_into(screen, "manufacturer", "Own", cx);
+        type_into(screen, "model", "Keys", cx);
+        profile_tab(screen, 1, cx);
+        screen.click("add-channel", cx);
+        screen.write("Key C4", cx);
+        // The note 60 has number 189.
+        type_into(screen, "Number", "189", cx);
+        screen.press(&["enter"], cx);
+        until_there(screen, ("profile-channel", 188_usize), cx);
+        // The same number again is refused.
+        screen.click("add-channel", cx);
+        type_into(screen, "Number", "189", cx);
+        assert!(is_there(screen, "channel-taken", cx));
+        type_into(screen, "Number", "190", cx);
+        assert!(!is_there(screen, "channel-taken", cx));
+        screen.press(&["enter"], cx);
+        until_there(screen, ("profile-channel", 189_usize), cx);
+        screen.click("remove-channel", cx);
+        assert!(!is_there(screen, ("profile-channel", 189_usize), cx));
+        screen.click("take", cx);
+        until_there(screen, SharedString::from("profile Own Keys"), cx);
+        let [saved] = &own_profiles(&folder)[..] else { panic!("one file") };
+        let control = ProfileControl { name: "Key C4".into(), ..ProfileControl::default() };
+        assert_eq!(saved.controls, [(188, control)].into());
+
+        // A change of one that is in use reaches its universes at once.
+        edit_pads(screen, cx);
+        screen.click("edit-channel", cx);
+        type_into(screen, "channel-name", "First pad", cx);
+        type_into(screen, "Number", "9", cx);
+        screen.press(&["enter"], cx);
+        until_there(screen, ("profile-channel", 8_usize), cx);
+        // The list has the keys again.
+        screen.press(&["enter"], cx);
+        assert!(is_there(screen, "channel-name", cx));
+        screen.press(&["escape"], cx);
+        // Nothing that was entered is lost by a slip.
+        screen.press(&["escape"], cx);
+        click(screen, "Keep editing", cx);
+        assert!(is_there(screen, ("profile-channel", 8_usize), cx));
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let controls = &pads(session).controls;
+            controls.len() == 1 && controls.get(&8).is_some_and(|it| it.name == "First pad")
+        });
+        assert_eq!(own_profiles(&folder).len(), 2);
+        // Undo is for the show.
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| pads(session).controls.contains_key(&7));
+    });
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn profile_detect() {
+    let folder = own_folder("story-profile-detect");
+    in_devices("story-profile-detect", |screen, cx| {
+        edit_pads(screen, cx);
+        let send = |channel, value, cx: &mut TestAppContext| {
+            let used = ControlUsed { universe: 1, channel, value, name: None };
+            screen.session.update(cx, |_, cx| cx.emit(used));
+            cx.run_until_parked();
+        };
+        // Until it is asked for, a control is only shown.
+        send(20, 255, cx);
+        assert!(!is_there(screen, ("profile-channel", 20_usize), cx));
+        send(7, 255, cx);
+        assert!(is_there(screen, ("used", 7_usize), cx));
+        screen.click("detect", cx);
+        for (channel, values) in [(20, &[255, 0, 255][..]), (21, &[3, 4, 5]), (7, &[255, 0])] {
+            values.iter().for_each(|&value| send(channel, value, cx));
+        }
+        // Escape only ends the detection.
+        screen.press(&["escape"], cx);
+        send(22, 255, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| pads(session).controls.len() == 3);
+        let found = screen.session.read_with(cx, |session, _| {
+            let controls = pads(session).controls.iter();
+            controls.map(|(id, it)| (*id, it.name.clone(), it.kind)).collect::<Vec<_>>()
+        });
+        // Without a change it closes at once, and with one after a question.
+        screen.click("edit-profile", cx);
+        until_there(screen, "edit-channel", cx);
+        screen.press(&["escape"], cx);
+        assert!(!is_there(screen, "edit-channel", cx));
+        screen.click("edit-profile", cx);
+        until_there(screen, "edit-channel", cx);
+        screen.click("extra-press", cx);
+        screen.press(&["escape"], cx);
+        click(screen, "Discard", cx);
+        screen.settle(cx);
+        assert!(!is_there(screen, "edit-channel", cx));
+        let found: Vec<_> = found.iter().map(|(id, name, kind)| (*id, &**name, *kind)).collect();
+        let (button, slider) = (ControlKind::Button, ControlKind::Slider);
+        let wanted = [(7, "Pad 8", button), (20, "Button 21", button), (21, "Slider 22", slider)];
+        assert_eq!(found, wanted);
+    });
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Changes the only control of "Maker Pads" in the editor, saves that and gives what the show has then.
+/// What a control does with it is tested with the engine.
+fn change_pad(
+    story: &str,
+    change: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+    expected: impl Fn(&InputProfile, &ProfileControl) -> bool + RefUnwindSafe,
+) {
+    let folder = own_folder(story);
+    in_devices(story, |screen, cx| {
+        edit_pads(screen, cx);
+        change(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let profile = pads(session);
+            expected(profile, &profile.controls[&7])
+        });
+    });
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Takes the first kind of the list, which is the slider.
+fn make_slider(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("edit-channel", cx);
+    screen.click("channel-kind", cx);
+    screen.press(&["up", "up", "up", "enter"], cx);
+    screen.click("channel-name", cx);
+    screen.press(&["enter"], cx);
+    until_there(screen, "movement", cx);
+}
+
+fn profile_control_kind() {
+    change_pad("story-profile-kind", make_slider, |_, pad| pad.kind == ControlKind::Slider);
+}
+
+fn profile_relative() {
+    let change = |screen: &Screen, cx: &mut TestAppContext| {
+        make_slider(screen, cx);
+        screen.click("movement", cx);
+        choose(screen, 1, cx);
+        // What is still being typed counts.
+        type_into(screen, "sensitivity", "55", cx);
+    };
+    change_pad("story-profile-relative", change, |_, pad| pad.relative && pad.sensitivity == 55);
+}
+
+fn profile_extra_press() {
+    let change = |screen: &Screen, cx: &mut TestAppContext| screen.click("extra-press", cx);
+    change_pad("story-profile-press", change, |_, pad| pad.extra_press);
+}
+
+fn profile_feedback_defaults() {
+    let change = |screen: &Screen, cx: &mut TestAppContext| {
+        type_into(screen, "lower-value", "3", cx);
+        type_into(screen, "upper-value", "99", cx);
+    };
+    change_pad("story-profile-feedback", change, |_, pad| (pad.off, pad.on) == (3, 99));
+}
+
+fn profile_colours() {
+    let change = |screen: &Screen, cx: &mut TestAppContext| {
+        profile_tab(screen, 2, cx);
+        screen.click("add-colour", cx);
+        type_into(screen, "Value", "5", cx);
+        type_into(screen, "entry-label", "White", cx);
+        screen.press(&["enter"], cx);
+        until_there(screen, ("profile-colour", 5_usize), cx);
+        profile_tab(screen, 3, cx);
+        screen.click("add-midi-channel", cx);
+        type_into(screen, "MIDI channel", "7", cx);
+        type_into(screen, "entry-label", "Full", cx);
+        screen.press(&["enter"], cx);
+        until_there(screen, ("profile-midi-channel", 6_usize), cx);
+        // A button can use it at once.
+        profile_tab(screen, 1, cx);
+        screen.click("button-midi-channel", cx);
+        choose(screen, 1, cx);
+    };
+    change_pad("story-profile-colours", change, |profile, pad| {
+        profile.colours == [(5, ("White".into(), 0xff_ffff))].into()
+            && profile.variants == [(6, "Full".into())].into()
+            && pad.variant == Some(6)
+    });
+}
+
+fn profile_delete() {
+    let folder = own_folder("story-profile-delete");
+    in_devices("story-profile-delete", |screen, cx| {
+        // The one of QLC+ stays.
+        edit_pads(screen, cx);
+        screen.click("take", cx);
+        screen.settle(cx);
+        assert_eq!(own_profiles(&folder).len(), 1);
+        for answer in ["Cancel", "Delete"] {
+            screen.click("delete-profile", cx);
+            click(screen, answer, cx);
+            screen.settle(cx);
+            assert_eq!(own_profiles(&folder).len(), usize::from(answer == "Cancel"));
+        }
+        screen.wait(cx, |session| universe(session, 1).profile.is_none());
+        assert!(sees(screen, "profile Maker Pads", cx), "the one of QLC+ counts again");
+        screen.click("delete-profile", cx);
+        assert!(!sees(screen, "Delete", cx));
+    });
+    std::fs::remove_dir_all(folder).unwrap();
 }

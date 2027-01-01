@@ -58,6 +58,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
             allow(rights, Right::EditDevices)
         }
+        Request::SaveProfile(_) | Request::DeleteProfile(_) => allow(rights, Right::EditDevices),
         Request::SaveModifier(_) | Request::ReadFixtureList(_) => {
             allow(rights, Right::EditFixtures)
         }

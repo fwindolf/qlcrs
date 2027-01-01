@@ -12,14 +12,10 @@ pub fn read_profile(file: &str) -> Result<InputProfile, Error> {
     let mut profile = InputProfile {
         manufacturer: field("Manufacturer"),
         model: field("Model"),
-        protocol: match child_text(root, "Type") {
-            None | Some("MIDI") => InputProtocol::Midi,
-            Some("OS2L") => InputProtocol::Os2l,
-            Some("OSC") => InputProtocol::Osc,
-            Some("HID") => InputProtocol::Hid,
-            Some("DMX") => InputProtocol::Dmx,
-            Some(_) => InputProtocol::Enttec,
-        },
+        protocol: child_text(root, "Type").map_or(InputProtocol::Midi, |text| {
+            let known = InputProtocol::ALL.iter().find(|(_, name)| *name == text);
+            known.map_or(InputProtocol::Enttec, |(protocol, _)| *protocol)
+        }),
         note_off: child_text(root, "MIDISendNoteOff") != Some("False"),
         ..InputProfile::default()
     };
@@ -63,16 +59,8 @@ fn read_control(node: Node) -> ProfileControl {
         match node.tag_name().name() {
             "Name" => control.name = text(node).to_owned(),
             "Type" => {
-                let kind = match text(node) {
-                    "Button" => ControlKind::Button,
-                    "Slider" => ControlKind::Slider,
-                    "Knob" => ControlKind::Knob,
-                    "Encoder" => ControlKind::Encoder,
-                    "Next Page" => ControlKind::NextPage,
-                    "Previous Page" => ControlKind::PreviousPage,
-                    "Page Set" => ControlKind::PageSet,
-                    _ => ControlKind::Other,
-                };
+                let known = ControlKind::ALL.iter().find(|(_, name)| *name == text(node));
+                let kind = known.map_or(ControlKind::Other, |(kind, _)| *kind);
                 if kind != control.kind {
                     control.sensitivity = kind.usual_sensitivity();
                     control.kind = kind;

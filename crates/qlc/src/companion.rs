@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, FunctionId, FunctionKind,
-    Modifier, Place, Show, TempoMap, Timeline,
+    InputProfile, Modifier, Place, Show, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::write::{PlaceId, saved_tempo};
-use crate::{read_fixture, write_fixture};
+use crate::{read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +24,8 @@ pub struct Companion {
     pub definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
     /// The curves of channels, for the same reason, and because another computer may not have them.
     pub modifiers: Vec<Arc<Modifier>>,
+    /// The input profiles, because another computer may not have them.
+    pub profiles: Vec<Arc<InputProfile>>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -95,6 +97,9 @@ struct File {
     fixtures: Vec<String>,
     #[serde(default)]
     modifiers: Vec<Arc<Modifier>>,
+    /// The input profiles as `.qxi` files.
+    #[serde(default)]
+    profiles: Vec<String>,
     #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
@@ -137,7 +142,11 @@ impl Companion {
         let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
         let modifiers: BTreeSet<_> = modifiers.collect();
         let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
-        Self { definitions, modifiers: modifiers.collect(), places, tempos, beats }
+        let profiles: BTreeSet<_> =
+            show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
+        let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
+        let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
+        Self { definitions, modifiers, profiles, places, tempos, beats }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
@@ -207,6 +216,11 @@ impl Companion {
             let def = read_fixture(fixture).map_err(|error| format!("it is damaged: {error}"))?;
             companion.definitions.insert(DefKey::of(&def), Arc::new(def));
         }
+        for profile in &file.profiles {
+            let profile =
+                read_profile(profile).map_err(|error| format!("it is damaged: {error}"))?;
+            companion.profiles.push(Arc::new(profile));
+        }
         Ok(companion)
     }
 
@@ -216,6 +230,7 @@ impl Companion {
             version: VERSION,
             fixtures,
             modifiers: self.modifiers.clone(),
+            profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             beats: self.beats,
@@ -226,6 +241,7 @@ impl Companion {
     pub fn is_empty(&self) -> bool {
         self.definitions.is_empty()
             && self.modifiers.is_empty()
+            && self.profiles.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.beats.is_none()

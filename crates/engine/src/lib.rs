@@ -797,9 +797,9 @@ impl Engine {
                 }
             }
             device::Event::InputProblem(problem) => self.devices.input_problem = problem,
-            device::Event::Input { line, channel, value } => {
+            device::Event::Input { line, channel, value, name } => {
                 let universe = (line.0 >> 16) as u16;
-                self.events.push(Event::Input { universe, channel, value });
+                self.events.push(Event::Input { universe, channel, value, name });
                 // This can change with every frame, so it must not count as something to save.
                 if !self.playback.pass_on(universe, channel, value) {
                     self.operate_at(DeskAction::Input { universe, channel, value }, at);
@@ -1109,7 +1109,7 @@ mod tests {
             let mut engine = Engine::new(show, |_| None);
             engine.is_in_use = false;
             engine.devices.adapters.insert("Desk".into(), AdapterState::Running);
-            let input = device::Event::Input { line: LineId(0), channel: 3, value: 90 };
+            let input = device::Event::Input { line: LineId(0), channel: 3, value: 90, name: None };
             engine.report_sender.send(("Desk".into(), Instant::now(), input)).unwrap();
             engine.events();
             assert_eq!(engine.is_in_use, passthrough.is_none());
@@ -1132,7 +1132,7 @@ mod tests {
             engine.frames()[0][3]
         };
         let mut engine = Engine::new(show("Desk"), |_| None);
-        let input = device::Event::Input { line: LineId(0), channel: 3, value: 90 };
+        let input = device::Event::Input { line: LineId(0), channel: 3, value: 90, name: None };
         engine.report_sender.send(("Desk".into(), Instant::now(), input)).unwrap();
         engine.events();
         assert_eq!(tick(&mut engine), 90);

@@ -61,7 +61,7 @@ impl Rig {
         let until = Instant::now() + LONGEST;
         let mut values = Vec::new();
         while values.len() < count {
-            if let Event::Input { line, channel, value } = self.next(until) {
+            if let Event::Input { line, channel, value, .. } = self.next(until) {
                 values.push((line.0, channel, value));
             }
         }

@@ -36,10 +36,27 @@ pub fn ask_when(
     cx: &mut App,
     take: impl Fn(&mut Window, &mut App) -> bool + 'static,
 ) {
+    ask_and_keep(title, content, (action, ready), width, window, cx, (take, |_, _| true));
+}
+
+/// The same for what takes long to enter. `leave` gives whether it can be lost when the user closes the
+/// dialog without the action.
+pub fn ask_and_keep(
+    title: impl Into<SharedString>,
+    content: impl Into<AnyView>,
+    (action, ready): (impl Into<SharedString>, impl Fn(&App) -> bool + 'static),
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+    (take, leave): (
+        impl Fn(&mut Window, &mut App) -> bool + 'static,
+        impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ),
+) {
     let (title, content, action) = (title.into(), content.into(), action.into());
-    let take = Rc::new(take);
+    let (take, leave) = (Rc::new(take), Rc::new(leave));
     window.open_dialog(cx, move |dialog, _, cx| {
-        let take = take.clone();
+        let (take, leave) = (take.clone(), leave.clone());
         let footer =
             DialogFooter::new()
                 .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))
@@ -52,7 +69,11 @@ pub fn ask_when(
             .overlay_closable(false)
             .title(title.clone())
             .child(content.clone())
-            .button_props(DialogButtonProps::default().on_ok(move |_, window, cx| take(window, cx)))
+            .button_props(
+                DialogButtonProps::default()
+                    .on_ok(move |_, window, cx| take(window, cx))
+                    .on_cancel(move |_, window, cx| leave(window, cx)),
+            )
             .footer(footer)
     });
 }

@@ -31,6 +31,22 @@ pub enum InputProtocol {
     Enttec,
 }
 
+impl InputProtocol {
+    /// With the names that QLC+ uses in files and shows to the user, in its order.
+    pub const ALL: [(Self, &str); 6] = [
+        (Self::Midi, "MIDI"),
+        (Self::Os2l, "OS2L"),
+        (Self::Osc, "OSC"),
+        (Self::Hid, "HID"),
+        (Self::Dmx, "DMX"),
+        (Self::Enttec, "Enttec"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(known, _)| *known == self).expect("all are listed").1
+    }
+}
+
 /// A button or fader of a controller.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileControl {
@@ -79,6 +95,22 @@ impl Default for ProfileControl {
 }
 
 impl ControlKind {
+    /// As [`InputProtocol::ALL`].
+    pub const ALL: [(Self, &str); 8] = [
+        (Self::Slider, "Slider"),
+        (Self::Knob, "Knob"),
+        (Self::Encoder, "Encoder"),
+        (Self::Button, "Button"),
+        (Self::NextPage, "Next Page"),
+        (Self::PreviousPage, "Previous Page"),
+        (Self::PageSet, "Page Set"),
+        (Self::Other, "None"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(known, _)| *known == self).expect("all are listed").1
+    }
+
     pub fn usual_sensitivity(self) -> i32 {
         if self == Self::Encoder { 1 } else { 20 }
     }

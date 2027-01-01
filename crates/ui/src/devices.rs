@@ -3,6 +3,9 @@
 mod audio;
 mod lines;
 mod mapping;
+mod profile_draft;
+mod profile_editor;
+mod profile_forms;
 mod profiles;
 mod settings;
 
@@ -117,7 +120,7 @@ impl Devices {
             cx.notify();
         })
         .detach();
-        cx.subscribe(&session, |this, _, used: &ControlUsed, cx| this.take_signal(*used, cx))
+        cx.subscribe(&session, |this, _, used: &ControlUsed, cx| this.take_signal(used, cx))
             .detach();
         let tree = cx.new(|cx| TreeState::new(cx));
         // The tree itself cannot be reached with Tab.
@@ -211,7 +214,7 @@ impl Devices {
         self.audio.update(cx, |audio, cx| audio.monitor(false, cx));
     }
 
-    fn take_signal(&mut self, used: ControlUsed, cx: &mut Context<Self>) {
+    fn take_signal(&mut self, used: &ControlUsed, cx: &mut Context<Self>) {
         if !self.is_open {
             return;
         }

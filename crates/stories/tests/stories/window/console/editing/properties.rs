@@ -144,7 +144,7 @@ fn console_cancel_properties() {
 }
 
 pub fn use_control(screen: &Screen, channel: u32, cx: &mut TestAppContext) {
-    let used = ControlUsed { universe: 1, channel, value: 127 };
+    let used = ControlUsed { universe: 1, channel, value: 127, name: None };
     screen.session.update(cx, |_, cx| cx.emit(used));
     cx.run_until_parked();
 }

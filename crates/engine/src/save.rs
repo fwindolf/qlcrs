@@ -7,10 +7,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use qlcrs_core::{Fixture, Modifier, Show};
+use qlcrs_core::{Fixture, InputProfile, Modifier, Show};
 use qlcrs_qlc::{
-    Companion, Library, Original, curves_of_qlc, file_names, read_fixture_list, read_modifier,
-    write_modifier,
+    Companion, Library, Original, curves_of_qlc, file_names, profile_files, profiles_of_qlc,
+    read_fixture_list, read_modifier, read_profile, write_modifier, write_profile,
 };
 
 use crate::journal::Fingerprint;
@@ -71,6 +71,9 @@ impl Saving {
         let mut changed = read.changed;
         let curves: Vec<_> =
             companion.modifiers.iter().filter(|curve| !library.qlc_has(curve)).cloned().collect();
+        let profiles = companion.profiles.iter();
+        let profiles: Vec<_> =
+            profiles.filter(|profile| !library.qlc_has_profile(profile)).cloned().collect();
 
         let own = self.own.unwrap_or_default();
         let is_needed = own.companion.is_some() || !companion.is_empty();
@@ -91,7 +94,9 @@ impl Saving {
                 };
             },
         )?;
-        changed.extend(curves.iter().map(|curve| save_curve_beside(&self.path, curve)));
+        changed.extend(curves.iter().map(|curve| Beside::curve(&self.path, curve).save()));
+        let profiles = profiles.iter().map(|profile| Beside::profile(&self.path, profile).save());
+        changed.extend(profiles);
         Ok(Saved {
             path: self.path,
             number: self.number,
@@ -103,32 +108,70 @@ impl Saving {
     }
 }
 
-/// QLC+ only finds a curve in its own folder, where QLCrs never writes. So the user gets the file for
-/// it, and is told.
-fn save_curve_beside(project: &Path, curve: &Modifier) -> String {
-    let name = &curve.name;
-    let content = write_modifier(curve);
-    // An earlier one of this curve, but never a file that somebody else made.
-    let own = |path: &Path| {
-        let known = fs::read_to_string(path).ok()?;
-        let is_same = read_modifier(&known).is_ok_and(|known| known.name == *name);
-        (is_same && known.contains("<Name>QLCrs</Name>")).then_some(known)
-    };
-    let mut files = file_names(name, "qxmt").map(|file| project.with_file_name(file));
-    let Some(path) = files.find(|path| !path.exists() || own(path).is_some()) else {
-        return format!("curve {name}, and there are too many files with that name");
-    };
-    let file = path.file_name().unwrap_or_default().display();
-    let known = own(&path);
-    let known = known.as_ref().map(String::as_bytes);
-    if known != Some(content.as_bytes())
-        && let Err(error) = write_file(&path, content.as_bytes(), known)
-    {
-        return format!("curve {name}, and {file} cannot be saved beside the show: {error}");
+/// What QLC+ only finds in its own folder, where QLCrs never writes. So the user gets the file for it
+/// beside the show, and is told.
+struct Beside {
+    /// What it is, with its name.
+    what: String,
+    content: String,
+    files: Vec<PathBuf>,
+    /// Whether the text of a file holds the same thing.
+    is_same: Box<dyn Fn(&str) -> bool>,
+    folder: Option<PathBuf>,
+}
+
+/// How many names are tried for a file beside the show.
+const NAMES: usize = 100;
+
+impl Beside {
+    fn curve(project: &Path, curve: &Modifier) -> Self {
+        let name = curve.name.clone();
+        let files = file_names(&name, "qxmt").take(NAMES);
+        Self {
+            what: format!("curve {name}"),
+            content: write_modifier(curve),
+            files: files.map(|file| project.with_file_name(file)).collect(),
+            is_same: Box::new(move |text| read_modifier(text).is_ok_and(|it| it.name == name)),
+            folder: curves_of_qlc(),
+        }
     }
-    let folder = curves_of_qlc()
-        .map_or("the folder of QLC+ for curves".into(), |folder| folder.display().to_string());
-    format!("curve {name}, until {file} is copied from the folder of the show to {folder}")
+
+    fn profile(project: &Path, profile: &InputProfile) -> Self {
+        let name = profile.name();
+        let files = profile_files(profile).take(NAMES);
+        Self {
+            what: format!("input profile {name}"),
+            content: write_profile(profile),
+            files: files.map(|file| project.with_file_name(file)).collect(),
+            is_same: Box::new(move |text| read_profile(text).is_ok_and(|it| it.name() == name)),
+            folder: profiles_of_qlc(),
+        }
+    }
+
+    fn save(&self) -> String {
+        let (what, content) = (&self.what, &self.content);
+        // An earlier one of this, but never a file that somebody else made.
+        let own = |path: &Path| {
+            let known = fs::read_to_string(path).ok()?;
+            ((self.is_same)(&known) && known.contains("<Name>QLCrs</Name>")).then_some(known)
+        };
+        let Some(path) = self.files.iter().find(|path| !path.exists() || own(path).is_some())
+        else {
+            return format!("{what}, and there are too many files with that name");
+        };
+        let file = path.file_name().unwrap_or_default().display();
+        let known = own(path);
+        let known = known.as_ref().map(String::as_bytes);
+        if known != Some(content.as_bytes())
+            && let Err(error) = write_file(path, content.as_bytes(), known)
+        {
+            return format!("{what}, and {file} cannot be saved beside the show: {error}");
+        }
+        let folder = self.folder.as_ref();
+        let folder =
+            folder.map_or("its own folder in QLC+".into(), |folder| folder.display().to_string());
+        format!("{what}, until {file} is copied from the folder of the show to {folder}")
+    }
 }
 
 /// Writes a file, or makes sure that there is none.

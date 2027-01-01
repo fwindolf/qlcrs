@@ -1,4 +1,5 @@
-//! Chooses the input profile of a universe, which names the faders and buttons of its controller.
+//! Chooses the input profile of a universe, which names the faders and buttons of its controller, and
+//! keeps the profiles that the user made.
 
 use std::sync::Arc;
 
@@ -7,12 +8,15 @@ use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request};
-use qlcrs_core::{Command, Show};
+use qlcrs_api::{Answer, LibraryItem, LibraryKey, ProfileEntry, Request};
+use qlcrs_core::{Command, InputProfile, InputProtocol, Show};
 
 use super::lines::universe;
+use super::profile_editor::edit_profile;
+use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
-use crate::shared::parts::universe_name;
+use crate::shared::dialog::choose;
+use crate::shared::parts::{tool, toolbar, universe_name};
 use crate::shared::tree::tree_row;
 use crate::theme::colours;
 
@@ -31,7 +35,7 @@ pub struct Profiles {
     show: Arc<Show>,
     universe: u16,
     /// Those of the library.
-    names: Vec<String>,
+    library: Vec<ProfileEntry>,
     /// The first one is no profile.
     rows: Vec<Option<String>>,
     /// The universe and its profile when the list last went to the chosen one.
@@ -41,13 +45,16 @@ pub struct Profiles {
     way_in: FocusHandle,
     is_open: bool,
     is_connected: bool,
+    /// Was saved, and is selected as soon as the list has it.
+    awaited: Option<String>,
     /// Chosen, but its content is not here yet.
     wanted: Option<(u16, String)>,
 }
 
 /// The names of the library, and those that only the show has.
-fn all_names(names: &[String], show: &Show, now: Option<&String>) -> Vec<String> {
-    let mut all: Vec<_> = names.iter().chain(show.profiles.keys()).chain(now).cloned().collect();
+fn all_names(library: &[ProfileEntry], show: &Show, now: Option<&String>) -> Vec<String> {
+    let names = library.iter().map(|entry| &entry.name);
+    let mut all: Vec<_> = names.chain(show.profiles.keys()).chain(now).cloned().collect();
     all.sort_by_key(|name| name.to_lowercase());
     all.dedup();
     all
@@ -77,13 +84,14 @@ impl Profiles {
         let mut this = Self {
             show: Arc::default(),
             universe: 0,
-            names: Vec::new(),
+            library: Vec::new(),
             rows: Vec::new(),
             shown: None,
             tree: cx.new(|cx| TreeState::new(cx)),
             way_in,
             is_open: false,
             is_connected: false,
+            awaited: None,
             wanted: None,
             session,
         };
@@ -119,9 +127,14 @@ impl Profiles {
         let selected = before.and_then(|at| self.rows.get(at).cloned());
         let shown = Some((self.universe, chosen.clone()));
         let is_new = std::mem::replace(&mut self.shown, shown.clone()) != shown;
-        let names = all_names(&self.names, &self.show, chosen.as_ref());
+        let names = all_names(&self.library, &self.show, chosen.as_ref());
         self.rows = [None].into_iter().chain(names.into_iter().map(Some)).collect();
-        let target = selected.filter(|_| !is_new).unwrap_or_else(|| chosen.clone());
+        let awaited = self.awaited.take_if(|name| self.rows.contains(&Some(name.clone())));
+        let is_awaited = awaited.is_some();
+        let target = match awaited {
+            Some(name) => Some(name),
+            None => selected.filter(|_| !is_new).unwrap_or_else(|| chosen.clone()),
+        };
         let at = self.rows.iter().position(|row| *row == target);
         let items = self.rows.iter().enumerate();
         let items: Vec<_> = items
@@ -132,7 +145,7 @@ impl Profiles {
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             tree.set_selected_index(at, cx);
-            if is_new || at != before {
+            if is_new || is_awaited || at != before {
                 tree.scroll_to_item(at.unwrap_or_default(), ScrollStrategy::Nearest);
             }
         });
@@ -145,12 +158,145 @@ impl Profiles {
             if let Ok(Answer::Library(library)) = answer.await {
                 // The window may be closed by now.
                 _ = this.update(cx, |this, cx| {
-                    this.names = library.profiles.clone();
+                    this.library = library.profiles.clone();
                     this.list(cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn selected(&self, cx: &App) -> Option<String> {
+        self.rows.get(self.tree.read(cx).selected_index()?)?.clone()
+    }
+
+    fn entry(&self, name: &str) -> Option<&ProfileEntry> {
+        self.library.iter().find(|entry| entry.name == name)
+    }
+
+    /// The type, in the words of QLC+.
+    fn kind(&self, name: &str) -> &'static str {
+        let known = self.entry(name).map(|entry| entry.protocol);
+        // The one in the show counts, as when it is chosen.
+        let protocol = self.show.profiles.get(name).map(|profile| profile.protocol).or(known);
+        protocol.map_or("", InputProtocol::name)
+    }
+
+    /// Gets the content of a profile, for as long as the project stays open.
+    fn fetch(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Arc<InputProfile>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let request = Request::LibraryItem(LibraryKey::Profile(name));
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        let opened = self.session.read(cx).opened;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Answer::LibraryItem(LibraryItem::Profile(profile))) = answer.await else {
+                return;
+            };
+            _ = this.update_in(cx, |this, window, cx| {
+                if this.session.read(cx).opened == opened {
+                    then(this, profile, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_editor(None, window, cx);
+    }
+
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.selected(cx) else { return };
+        match self.session.read(cx).ahead().profiles.get(&name).cloned() {
+            Some(profile) => self.open_editor(Some(profile), window, cx),
+            None => self.fetch(name, window, cx, |this, profile, window, cx| {
+                this.open_editor(Some(profile), window, cx);
+            }),
+        }
+    }
+
+    fn open_editor(
+        &mut self,
+        profile: Option<Arc<InputProfile>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let names = self.rows.iter().flatten().cloned().collect();
+        let this = cx.weak_entity();
+        edit_profile(self.session.clone(), profile, names, window, cx, move |name, cx| {
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                this.awaited = Some(name.to_owned());
+                this.ask_for_names(cx);
+            });
+        });
+    }
+
+    fn can_delete(&self, cx: &App) -> bool {
+        let selected = self.selected(cx);
+        selected.and_then(|name| self.entry(&name)).is_some_and(|entry| entry.is_own)
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.selected(cx).filter(|_| self.can_delete(cx)) else { return };
+        let show = self.session.read(cx).ahead();
+        let uses = show.universes.iter();
+        let uses = uses.filter(|(_, universe)| universe.profile.as_ref() == Some(&name));
+        let uses: Vec<_> = uses.map(|(&id, _)| universe_name(&show, id)).collect();
+        let mut question =
+            format!("Do you wish to permanently delete profile \u{201c}{name}\u{201d}?");
+        if !uses.is_empty() {
+            question = format!("{question} Used by: {}.", uses.join(", "));
+        }
+        let answer = choose(question, None, (&["Delete", "Cancel"], 1), window, cx);
+        let opened = self.session.read(cx).opened;
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let deleted = this.update(cx, |this, cx| {
+                let request = Request::DeleteProfile(name.clone());
+                this.session.update(cx, |session, cx| session.question(request, cx))
+            });
+            // Otherwise the user was told why.
+            let Ok(Ok(Answer::Done)) = (match deleted {
+                Ok(answer) => Ok(answer.await),
+                Err(error) => Err(error),
+            }) else {
+                return;
+            };
+            _ = this.update(cx, |this, cx| {
+                if this.session.read(cx).opened == opened {
+                    this.forget(&name, cx);
+                }
+                this.ask_for_names(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// As in QLC+, the universes lose a profile that was deleted.
+    fn forget(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            let show = session.ahead();
+            let mut commands = Vec::new();
+            for (&id, universe) in &show.universes {
+                if universe.profile.as_deref() == Some(name) {
+                    commands.extend(show.change_universe(id, |universe| universe.profile = None));
+                }
+            }
+            if show.profiles.contains_key(name) {
+                commands.push(Command::RemoveProfile(name.to_owned()));
+            }
+            if !commands.is_empty() {
+                session.edit(format!("Delete input profile {name}"), commands, cx);
+            }
+        });
     }
 
     /// QLC+ keeps a profile only together with an input.
@@ -220,20 +366,44 @@ impl Render for Profiles {
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let Some(name) = this.read(cx).rows.get(row).cloned() else { return tree_row(row) };
-            let (label, this) = (entry.item().label.clone(), this.clone());
+            let label = entry.item().label.clone();
+            let chooses = this.clone();
+            let kind = name.as_ref().map_or("", |name| this.read(cx).kind(name));
             let radio = Radio::new(SharedString::from(format!("profile {label}")))
-                .label(label)
+                .accessibility_label(label.clone())
                 // The list takes the keys.
                 .tab_stop(false)
                 .checked(name == chosen)
                 .disabled(!can_choose)
                 .on_click(move |_, window, cx| {
-                    this.update(cx, |this, cx| {
+                    chooses.update(cx, |this, cx| {
                         this.tree.update(cx, |tree, cx| tree.focus(window, cx));
                         this.choose(name.clone(), cx);
                     });
                 });
-            tree_row(row).child(h_flex().child(radio))
+            let edits = this.clone();
+            tree_row(row).child(
+                h_flex()
+                    .id(SharedString::from(format!("profile-row {label}")))
+                    .test_support()
+                    .w_full()
+                    .gap_2()
+                    .child(radio)
+                    .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                    .child(
+                        div()
+                            .w_20()
+                            .flex_shrink_0()
+                            .text_sm()
+                            .text_color(colours(cx).ink_muted)
+                            .child(kind),
+                    )
+                    .on_click(move |event, window, cx| {
+                        if event.click_count() == 2 {
+                            edits.update(cx, |this, cx| this.edit(window, cx));
+                        }
+                    }),
+            )
         });
         let hint = (!can_choose).then(|| {
             let text = "A profile needs an input. Choose one in \"Mapping\".";
@@ -249,19 +419,43 @@ impl Render for Profiles {
             .flex_1()
             .min_h_0()
             .child(list);
-        v_flex().size_full().children(hint).child(list)
+        let is_any = self.selected(cx).is_some();
+        let can_delete = self.can_delete(cx);
+        let why_not = match is_any && !can_delete {
+            true => "Only profiles that were made here can be deleted",
+            false => "Delete the selected input profile",
+        };
+        let bar = toolbar(cx)
+            .child(
+                tool("add-profile", QlcIcon::Add, "Create a new input profile", true)
+                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+            )
+            .child(
+                tool("delete-profile", QlcIcon::Delete, why_not, can_delete)
+                    .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+            )
+            .child(
+                tool("edit-profile", QlcIcon::Edit, "Edit the selected input profile", is_any)
+                    .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
+            );
+        v_flex().size_full().child(bar).children(hint).child(list)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::Show;
+    use qlcrs_api::ProfileEntry;
+    use qlcrs_core::{InputProtocol, Show};
 
     use super::all_names;
 
     #[test]
     fn a_profile_that_only_the_project_has_is_in_the_list() {
-        let library = ["Beta".to_owned(), "alpha".to_owned()];
+        let library = ["Beta", "alpha"].map(|name| ProfileEntry {
+            name: name.into(),
+            protocol: InputProtocol::Midi,
+            is_own: false,
+        });
         let own = "Gamma".to_owned();
         let all = all_names(&library, &Show::default(), Some(&own));
         assert_eq!(all, ["alpha", "Beta", "Gamma"]);
