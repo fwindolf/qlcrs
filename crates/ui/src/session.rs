@@ -183,6 +183,12 @@ impl Session {
     }
 
     pub fn new(launch: Launch, project: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        // The last requests, like the one that ends the engine, must not end with the program.
+        cx.on_app_quit(|this, cx| {
+            let client = this.client.take();
+            cx.background_spawn(async move { client.map(Client::finish).unwrap_or_default() })
+        })
+        .detach();
         Self {
             status: Status::Connecting,
             mirror: Mirror::default(),
