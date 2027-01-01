@@ -6,8 +6,9 @@ use std::time::Duration;
 use std::{env, fs};
 
 use qlcrs_core::{
-    Command, DefKey, DeviceRef, Fixture, FixtureDef, FixtureId, InputProfile, InputProtocol,
-    Modifier, Patch, Place, ProfileControl, Show, Universe,
+    Bpm, Command, DefKey, DeviceRef, Fixture, FixtureDef, FixtureId, Function, FunctionId,
+    FunctionKind, InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show,
+    Timeline, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
@@ -252,7 +253,7 @@ fn saves_into_the_project_that_was_opened() {
     assert!(!folder.0.join("new before QLCrs.qxw").exists());
 
     let project = folder.read("new.qxw");
-    let from_qlc = project.replace("<!-- Saved by QLCrs -->\n", "");
+    let from_qlc = saved_in_qlc(&project);
     assert_ne!(from_qlc, project);
     folder.write("new.qxw", &from_qlc);
     // Somebody else's, so both files get the next number.
@@ -277,6 +278,13 @@ fn a_damaged_companion_is_not_replaced() {
     assert!(error.contains("old.qxw.qlcrs cannot be read"), "{error}");
     assert_eq!(folder.read("old.qxw"), PROJECT);
     assert!(!folder.0.join("old before QLCrs.qxw").exists());
+
+    // The project has everything itself, and saving would still replace the other file.
+    folder.save(&library);
+    folder.write("new.qxw.qlcrs", "damaged");
+    let told: Vec<_> =
+        folder.open("new.qxw", &library).skipped.iter().map(ToString::to_string).collect();
+    assert!(told.len() == 1 && told[0].contains("new.qxw.qlcrs: it is damaged"), "{told:?}");
 }
 
 /// Unsaved edits only fit to the show they were made in.
@@ -340,6 +348,106 @@ fn the_companion_has_the_numbers_of_the_file() {
     let (id, _) = show.fixtures.iter().find(|(_, lamp)| lamp.address == 100).unwrap();
     assert_ne!(*id, FixtureId(7));
     assert_eq!(show.places[id][0].position[2], 3500.0);
+}
+
+/// As QLC+ leaves it when it saves.
+fn saved_in_qlc(project: &str) -> String {
+    format!("{}</Workspace>\n", project.split_once("</Workspace>").unwrap().0)
+}
+
+/// Adds a show whose tempo QLC+ cannot save.
+fn add_timeline(running: &mut Running, name: &str) {
+    let mut timeline = Timeline::default();
+    timeline.tempo.first.bpm = Bpm::from_thousandths(127_500).unwrap();
+    let kind = FunctionKind::Timeline(timeline);
+    let function = Function {
+        name: name.into(),
+        folder: String::new(),
+        hidden: false,
+        speed: Default::default(),
+        tempo: Default::default(),
+        blend: Default::default(),
+        kind,
+    };
+    let command = Command::PutFunction(FunctionId(3), function);
+    running.engine.apply("Test", "Add", vec![command]).unwrap();
+}
+
+/// In thousandths of a beat per minute.
+fn tempo(import: &Import) -> u32 {
+    let FunctionKind::Timeline(timeline) = &import.show.functions[&FunctionId(3)].kind else {
+        panic!("it is another function");
+    };
+    timeline.tempo.first.bpm.thousandths()
+}
+
+#[test]
+fn a_copy_of_the_project_alone_has_everything() {
+    let folder = Folder::new("alone");
+    let old = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &old);
+    add_timeline(&mut running, "Song -->?>");
+    let saved = running.save("new.qxw", &old).unwrap();
+    assert_eq!(saved.changed, [""; 0]);
+    assert_eq!(saved.unknown, ["exact tempo of Song -->?>"]);
+    folder.write("copy.qxw", &folder.read("new.qxw"));
+    // An older one, which the project does not need.
+    folder.write("copy.qxw.qlcrs", r#"{"version": 1}"#);
+
+    let other = library("Strobe", &["Small"]);
+    for file in ["new.qxw", "copy.qxw"] {
+        let import = folder.open(file, &other);
+        assert_eq!((channel(&import), tempo(&import)), ("Dimmer", 127_500));
+    }
+    folder.engine("copy.qxw", &other).save("copy.qxw", &other).unwrap();
+    assert_eq!(folder.read("copy.qxw.qlcrs"), folder.read("new.qxw.qlcrs"));
+}
+
+/// No XML file can have the letter in this name.
+#[test]
+fn a_name_that_loses_a_letter_keeps_the_rest() {
+    let folder = Folder::new("letter");
+    let library = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &library);
+    add_timeline(&mut running, "So\u{ffff}ng");
+    let saved = running.save("new.qxw", &library).unwrap();
+    assert_eq!(saved.changed, ["function So\u{ffff}ng"]);
+    assert_eq!(tempo(&folder.open("new.qxw", &library)), 127_500);
+}
+
+#[test]
+fn what_qlc_forgets_comes_from_the_file_beside_the_project() {
+    let folder = Folder::new("forgets");
+    let library = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &library);
+    add_timeline(&mut running, "Song -->?>");
+    running.save("new.qxw", &library).unwrap();
+    let project = saved_in_qlc(&folder.read("new.qxw"));
+    folder.write("new.qxw", &project);
+    let import = folder.open("new.qxw", &library);
+    assert_eq!((tempo(&import), import.skipped), (127_500, vec![]));
+
+    // Renamed in QLC+.
+    folder.write("new.qxw", &project.replace("Song ", "Dance "));
+    let import = folder.open("new.qxw", &library);
+    assert_ne!(tempo(&import), 127_500);
+    let told: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
+    let lost = "exact tempo of Song -->?>: lost, because QLC+ has changed the project";
+    assert_eq!(told, [lost]);
+}
+
+#[test]
+fn a_project_from_a_newer_version_is_not_replaced() {
+    let folder = Folder::new("newer");
+    let library = library("Dimmer", &["Small"]);
+    let newer = format!("{PROJECT}\n<?qlcrs {{\"version\": 999}}?>\n");
+    folder.write("old.qxw", &newer);
+    let mut running = folder.engine("old.qxw", &library);
+    let error = running.save("old.qxw", &library).err().unwrap();
+    assert!(error.contains("a part of it cannot be read"), "{error}");
+    assert_eq!(folder.read("old.qxw"), newer);
+    running.save("new.qxw", &library).unwrap();
+    running.save("new.qxw", &library).unwrap();
 }
 
 /// Files of these versions exist. When this fails, raise the version and keep reading them.

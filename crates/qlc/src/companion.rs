@@ -10,13 +10,21 @@ use qlcrs_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::write::{PlaceId, saved_tempo};
+use crate::xml::parse;
 use crate::{read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
 const VERSION: u32 = 6;
 
-/// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
+/// The name of the processing instruction that holds it in a project.
+const INSIDE: &str = "qlcrs";
+
+/// What belongs to a project, but has no place in a file of QLC+.
+///
+/// It stands in the project behind everything that QLC+ reads, so a copy of the project has it. QLC+
+/// forgets it when it saves, so it is also in a file beside the project. If the project has it, no
+/// other program has saved it since, so the file beside it does not count.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Companion {
     /// The fixture types as they were when the show was saved. The library may change later, and
@@ -171,14 +179,18 @@ impl Companion {
         Self { definitions, modifiers, profiles, places, tempos, notes, beats }
     }
 
-    /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
-    pub(crate) fn complete(&self, show: &mut Show, from_qlc4: &BTreeSet<PlaceId>) {
+    /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan. Returns
+    /// what belongs to something else now.
+    pub(crate) fn complete(&self, show: &mut Show, from_qlc4: &BTreeSet<PlaceId>) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.places {
-            let is_known = show
-                .fixtures
-                .get(&rest.fixture)
-                .is_some_and(|fixture| fixture.def == rest.def || fixture.name == rest.name);
-            if !is_known || !from_qlc4.contains(&(rest.fixture, rest.head, rest.copy)) {
+            // Who deleted it does not miss it.
+            let Some(fixture) = show.fixtures.get(&rest.fixture) else { continue };
+            if !from_qlc4.contains(&(rest.fixture, rest.head, rest.copy)) {
+                continue;
+            }
+            if fixture.def != rest.def && fixture.name != rest.name {
+                lost.push(place_of(&rest.name));
                 continue;
             }
             let places = show.places.get_mut(&rest.fixture).into_iter().flatten();
@@ -188,37 +200,88 @@ impl Companion {
                 (at.zoom, at.is_locked) = (rest.zoom.filter(|zoom| *zoom > 0), rest.is_locked);
             }
         }
+        // The heads of a fixture come after each other.
+        lost.dedup();
+        lost
     }
 
-    /// Gives tempos back what QLC+ cannot save, unless somebody has changed them there.
-    pub(crate) fn complete_tempos(&self, show: &mut Show) {
+    /// Gives tempos back what QLC+ cannot save, unless somebody has changed them there. Returns the
+    /// ones that were changed.
+    pub(crate) fn complete_tempos(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.tempos {
-            let function = show.functions.get_mut(&rest.function);
-            let Some(function) = function.filter(|function| function.name == rest.name) else {
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get_mut(&rest.function) else { continue };
+            let FunctionKind::Timeline(timeline) = &mut function.kind else {
+                lost.push(tempo_of(&rest.name));
                 continue;
             };
-            let FunctionKind::Timeline(timeline) = &mut function.kind else { continue };
             let is_in_bars = timeline.is_in_bars;
             let tempo = rest.tempo.clone();
             let known = Timeline { is_in_bars, tempo, ..Timeline::default() };
-            if known.tempo.is_valid() && saved_tempo(&known) == saved_tempo(timeline) {
-                timeline.tempo = known.tempo;
+            let is_same = function.name == rest.name
+                && known.tempo.is_valid()
+                && saved_tempo(&known) == saved_tempo(timeline);
+            match is_same {
+                true => timeline.tempo = known.tempo,
+                false => lost.push(tempo_of(&rest.name)),
             }
         }
-        if let Some(beats) = self.beats.filter(|beats| saved_beats(*beats) == show.beats) {
-            show.beats = beats;
+        match self.beats {
+            Some(beats) if saved_beats(beats) == show.beats => show.beats = beats,
+            Some(_) => lost.push(TEMPO.into()),
+            None => {}
         }
+        lost
     }
 
-    /// Gives timelines their notes back.
-    pub(crate) fn complete_notes(&self, show: &mut Show) {
+    /// The names of what QLC+ forgets when it saves the project. It finds the types, curves and
+    /// profiles in files of its own, if the user gives them to it.
+    pub fn unknown_to_qlc(&self, is_qlc5: bool) -> Vec<String> {
+        // Names all fields, so that none is forgotten here.
+        let Self { definitions: _, modifiers: _, profiles: _, places, tempos, notes, beats } = self;
+        // Only QLC+ 4 forgets places.
+        let places = places.iter().filter(|_| !is_qlc5);
+        let mut places: Vec<_> = places.map(|rest| place_of(&rest.name)).collect();
+        places.dedup();
+        let tempos = tempos.iter().map(|rest| tempo_of(&rest.name));
+        let notes = notes.iter().map(|rest| notes_of(&rest.name));
+        let beats = beats.map(|_| TEMPO.to_owned());
+        places.into_iter().chain(tempos).chain(notes).chain(beats).collect()
+    }
+
+    /// What `project` has of its own, or `None` if there is nothing.
+    pub fn in_project(project: &str) -> Result<Option<Self>, String> {
+        let document = parse(project, "Workspace").map_err(|error| error.to_string())?;
+        let mut behind = document.root_element().next_siblings();
+        let inside = behind.find_map(|node| node.pi().filter(|pi| pi.target == INSIDE));
+        inside.map(|pi| Self::read(pi.value.unwrap_or_default())).transpose()
+    }
+
+    /// For the end of the project that it belongs to.
+    pub(crate) fn for_project(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        // Only a text can have it, where JSON has another way to write it.
+        let file = self.write().replace("?>", "?\\u003e");
+        format!("<?{INSIDE} {file}?>\n")
+    }
+
+    /// Gives timelines their notes back. Returns the ones whose timeline is something else now.
+    pub(crate) fn complete_notes(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.notes {
-            let function = show.functions.get_mut(&rest.function);
-            let function = function.filter(|function| function.name == rest.name);
-            if let Some(FunctionKind::Timeline(timeline)) = function.map(|it| &mut it.kind) {
-                timeline.notes.clone_from(&rest.notes);
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get_mut(&rest.function) else { continue };
+            match &mut function.kind {
+                FunctionKind::Timeline(timeline) if function.name == rest.name => {
+                    timeline.notes.clone_from(&rest.notes);
+                }
+                _ => lost.push(notes_of(&rest.name)),
             }
         }
+        lost
     }
 
     /// Where the companion of a project is.
@@ -271,7 +334,10 @@ impl Companion {
             notes: self.notes.clone(),
             beats: self.beats,
         };
-        serde_json::to_string_pretty(&file).expect("text and numbers can always be written")
+        let file = serde_json::to_string_pretty(&file);
+        let file = file.expect("text and numbers can always be written");
+        // No XML file can have these, so the names in the project are without them, too.
+        file.replace(['\u{fffe}', '\u{ffff}'], "")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -283,6 +349,21 @@ impl Companion {
             && self.notes.is_empty()
             && self.beats.is_none()
     }
+}
+
+/// The beat of the whole show.
+const TEMPO: &str = "exact tempo of the show";
+
+fn tempo_of(function: &str) -> String {
+    format!("exact tempo of {function}")
+}
+
+fn notes_of(timeline: &str) -> String {
+    format!("notes of {timeline}")
+}
+
+fn place_of(fixture: &str) -> String {
+    format!("parts of the place of {fixture} on the stage")
 }
 
 fn damaged(error: serde_json::Error) -> String {

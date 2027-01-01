@@ -13,7 +13,7 @@ In QLC+ 4: `ui/src/app.cpp`, `main/main.cpp`. In QLC+ 5: `qmlui/app.cpp`, `Actio
 | open-by-drop | 5 | drops a project or fixture file onto the window | the project opens, or the fixture type is added |
 | open-reports-problems | 4 5 | opens a project with parts that cannot be read | the rest opens, and a message lists what is missing |
 | save-project | 4 5 | saves the project | the file opens again with the same content |
-| save-project-as | 4 5 | saves the project with a new name | the new file has the changes, the old one is as before |
+| save-project-as | 4 5 | saves the project with a new name | the new file has the changes, the old one is as before; what QLC+ would lose of it is listed |
 | saved-file-opens-in-qlc4 | 4 | opens a project saved here in QLC+ 4.14.3 | QLC+ reads it without errors and sends the same DMX values |
 | go-back-to-qlc4 | 4 | edits a show from QLC+ 4.14.3 here, saves it and goes on in QLC+ 4.14.3 | nothing is lost, the edits are there, and it plays the same |
 | saved-file-opens-in-qlc5 | 5 | opens a project saved here in QLC+ 5.4.0 | QLC+ reads it without errors and sends the same DMX values |

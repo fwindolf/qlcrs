@@ -26,11 +26,11 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    Alias, Audio, Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Chaser,
-    Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode,
-    Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId, GroupInput, LiveAction,
-    Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows, Timeline, Timing, Video,
-    VideoView,
+    Alias, Audio, BeatSource, Beats, Bpm, Capability, ChannelDef, ChannelGroup, ChannelsGroup,
+    ChannelsGroupId, Chaser, Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup,
+    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId,
+    GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows,
+    Timeline, Timing, Video, VideoView,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -607,15 +607,24 @@ fn save_project() {
 
 fn save_project_as() {
     in_window("story-save-as", |screen, cx| {
-        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        let bpm = Bpm::from_thousandths(127_500).unwrap();
+        let beats = Beats { source: BeatSource::Internal, bpm };
+        apply(screen, vec![Command::RemoveFunction(EFFECT), Command::SetBeats(beats)], cx);
         let (path, saved) = save_new("save", screen, cx);
         assert!(saved.contains("Palettes") && !saved.contains("Sweep"));
+        // Only a new name tells what QLC+ forgets.
+        let told = |cx: &mut TestAppContext| {
+            screen.session.read_with(cx, |session, _| session.forgotten.join("\n"))
+        };
+        assert_eq!(told(cx), "exact tempo of the show");
+        assert!(is_there(screen, "forgotten-list", cx), "it is told without a click");
 
         // Now it is a file of its own, which is replaced without a question.
         apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
         screen.wait(cx, |session| session.has_unsaved());
         screen.press(&["main-s"], cx);
         screen.wait(cx, |session| !session.has_unsaved());
+        assert_eq!(told(cx), "");
         assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     });

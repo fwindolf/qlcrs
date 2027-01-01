@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 53;
+pub const VERSION: u32 = 54;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -212,9 +212,11 @@ pub enum Answer {
         /// What the project contains but QLCrs does not support yet.
         skipped: Vec<String>,
     },
-    /// What QLC+ will read differently from the show.
     Saved {
+        /// What QLC+ will read differently from the show.
         changed: Vec<String>,
+        /// What QLC+ forgets when it saves the file.
+        unknown: Vec<String>,
     },
     /// Everything that would change.
     Checked(BTreeSet<Part>),

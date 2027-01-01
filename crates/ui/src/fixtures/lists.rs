@@ -157,7 +157,7 @@ impl Fixtures {
                 Some(session.question(request, cx))
             });
             let Some(answer) = answer else { return };
-            let Ok(Answer::Saved { changed }) = answer.await else {
+            let Ok(Answer::Saved { changed, .. }) = answer.await else {
                 _ = this.update(cx, |this, cx| this.remember_notice(cx));
                 return;
             };

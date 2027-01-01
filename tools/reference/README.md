@@ -261,13 +261,16 @@ what it copies.
 With `--edited` instead, QLCrs first changes every function and widget, and QLC+ plays the original file with
 these edits in it.
 
-Beside a saved `show.qxw` is a `show.qxw.qlcrs`, which QLC+ ignores. It keeps the fixture types as they were, so a
-show still means the same channels when the library changes. QLC+ always takes the types of its library. Delete the
-file to do the same in QLCrs. Whoever copies or renames a show takes both files.
+Behind the last element of a saved `show.qxw` stands `<?qlcrs …?>` with what QLC+ has no place for. Both versions of
+QLC+ ignore it, and drop it when they save. So the same is in a `show.qxw.qlcrs` beside the show, which only counts
+when the show has lost its own. Whoever copies a show that QLC+ saved last takes both files, otherwise the show is enough.
+It keeps the fixture types as they were, so a show still means the same channels when the library changes. QLC+ always
+takes the types of its library. To do the same in QLCrs, save the show in QLC+ and delete the file beside it.
 It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when it saves: the third coordinate, two
 of the three rotations, the fixed zoom and the lock.
 QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
-the beats start, and every change of tempo. What somebody changes in QLC+ counts more than the file.
+the beats start, and every change of tempo, and the texts above a timeline. What somebody changes in QLC+ counts more than the file,
+and opening the show says what was lost that way.
 The curves of channels are in the file, too, and count more than those of the library, because another computer may
 not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
 have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.

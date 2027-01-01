@@ -3,7 +3,7 @@
 use std::num::NonZeroU8;
 
 use qlcrs_core::*;
-use qlcrs_qlc::{Companion, Import, Library, read_project, read_project_with};
+use qlcrs_qlc::{Companion, Import, Library, Skipped, read_project, read_project_with};
 
 const SHOW: FunctionId = FunctionId(3);
 
@@ -121,21 +121,27 @@ fn an_edited_timeline_is_the_same_in_the_file() {
 }
 
 #[test]
-fn notes_stay_beside_the_file_of_qlc4() {
+fn notes_stay_with_the_file_of_qlc4() {
     let import = read(&project(TRACKS));
     assert!(import.original.companion(&import.show).is_empty());
     let show = edit(&import.show, |timeline| {
         timeline.notes = [(0, "Verse 1".into()), (30_000, "Chorus".into())].into();
     });
     let file = import.original.write(&show);
-    assert_eq!(read(&file).show, import.show, "QLC+ sees what it saw before");
+    assert_eq!(read(&file).show, show);
+    // As QLC+ leaves it when it saves.
+    let file = file.split_inclusive("</Workspace>").next().unwrap();
+    assert_eq!(read(file).show, import.show, "QLC+ sees what it saw before");
     let companion = Companion::read(&import.original.companion(&show).write()).unwrap();
-    let back = read_project_with(&file, &Library::default(), &companion).unwrap();
-    assert_eq!(back.show, show);
+    let back = read_project_with(file, &Library::default(), &companion).unwrap();
+    assert_eq!((back.show, back.skipped), (show, Vec::new()));
     // Another function has the number by now.
     let other = file.replace("Name=\"Evening\"", "Name=\"Other\"");
     let back = read_project_with(&other, &Library::default(), &companion).unwrap();
     assert!(timeline(&back.show).notes.is_empty());
+    let what = "notes of Evening".to_owned();
+    assert_eq!(companion.unknown_to_qlc(false), [what.as_str()]);
+    assert_eq!(back.skipped, [Skipped::ChangedInQlc { what }]);
 }
 
 fn tempo() -> TempoMap {
@@ -151,7 +157,11 @@ fn tempo() -> TempoMap {
 fn saved_with_tempo() -> (Show, String, Companion) {
     let import = read(&project(TRACKS));
     let show = edit(&import.show, |timeline| timeline.tempo = tempo());
-    (show.clone(), import.original.write(&show), import.original.companion(&show))
+    let file = import.original.write(&show);
+    // As QLC+ leaves it when it saves.
+    let file = file.split_inclusive("</Workspace>").next().unwrap().to_owned();
+    let companion = import.original.companion(&show);
+    (show, file, companion)
 }
 
 #[test]
@@ -167,6 +177,7 @@ fn a_tempo_that_qlc_cannot_save_comes_back() {
 #[test]
 fn a_tempo_changed_in_qlc_wins() {
     let (_, file, companion) = saved_with_tempo();
+    let lost = Skipped::ChangedInQlc { what: "exact tempo of Evening".into() };
     let other_function = file.replace("Evening", "Morning");
     for file in [
         file.replace("BPM=\"128\"", "BPM=\"90\""),
@@ -175,7 +186,15 @@ fn a_tempo_changed_in_qlc_wins() {
     ] {
         let back = read_project_with(&file, &Library::default(), &companion).unwrap();
         assert_eq!(timeline(&back.show).tempo, timeline(&read(&file).show).tempo);
+        assert_eq!(back.skipped, std::slice::from_ref(&lost));
     }
+    // The number belongs to another kind of function now.
+    let scene = project("").replace("Type=\"Show\"", "Type=\"Scene\"");
+    let back = read_project_with(&scene, &Library::default(), &companion).unwrap();
+    assert!(back.skipped.contains(&lost), "{:?}", back.skipped);
+    let without = project("").replace("ID=\"3\"", "ID=\"4\"");
+    let back = read_project_with(&without, &Library::default(), &companion).unwrap();
+    assert!(!back.skipped.contains(&lost), "it was deleted");
 }
 
 #[test]
@@ -197,6 +216,9 @@ fn the_beat_of_the_show_comes_back() {
     let (_, _, companion) = set(99_500, BeatSource::Internal);
     let back = read_project_with(&file, &Library::default(), &companion).unwrap();
     assert_eq!(back.show.beats.bpm, Bpm::whole(80).unwrap(), "changed in QLC+");
+    let what = "exact tempo of the show".to_owned();
+    assert!(back.skipped.contains(&Skipped::ChangedInQlc { what: what.clone() }));
+    assert_eq!(companion.unknown_to_qlc(false), [what]);
 }
 
 #[test]

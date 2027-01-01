@@ -67,6 +67,9 @@ pub struct Session {
     told_recovery: Option<String>,
     /// What got lost while a project was opened or saved, until it is dismissed.
     pub losses: Option<Losses>,
+    /// What QLC+ forgets when it saves the project that was saved under a new name, until it is
+    /// dismissed.
+    pub forgotten: Vec<String>,
     /// The same for a list of fixtures.
     pub list_losses: Option<ListLosses>,
     pub launch: Launch,
@@ -75,8 +78,8 @@ pub struct Session {
     opening: Option<u64>,
     /// That project was open before the engine was lost.
     opens_again: bool,
-    /// The ID of the request to save, and who waits for it to succeed.
-    saving: Option<(u64, oneshot::Sender<()>)>,
+    /// The ID of the request to save, whether under a new name, and who waits for it to succeed.
+    saving: Option<(u64, bool, oneshot::Sender<()>)>,
     /// Edits that the engine has not answered yet.
     edits: BTreeMap<u64, Vec<Command>>,
     /// Who waits for the answer to a question.
@@ -194,6 +197,7 @@ impl Session {
             not_saved: None,
             told_recovery: None,
             losses: None,
+            forgotten: Vec::new(),
             list_losses: None,
             launch,
             client: None,
@@ -421,6 +425,7 @@ impl Session {
     pub fn start_new(&mut self, cx: &mut Context<Self>) {
         // They are about the project that ends.
         (self.losses, self.list_losses) = (None, None);
+        self.forgotten.clear();
         self.ask(Request::New, cx);
         cx.notify();
     }
@@ -435,9 +440,15 @@ impl Session {
     }
 
     /// What it returns is told once the show is in the file, and dropped if that fails.
-    pub fn save(&mut self, project: PathBuf, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+    /// `as_new` also tells what QLC+ forgets when it saves the file.
+    pub fn save(
+        &mut self,
+        project: PathBuf,
+        as_new: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<()> {
         let (saved, wait) = oneshot::channel();
-        self.saving = self.ask(Request::Save(project), cx).map(|id| (id, saved));
+        self.saving = self.ask(Request::Save(project), cx).map(|id| (id, as_new, saved));
         cx.notify();
         wait
     }
@@ -532,6 +543,11 @@ impl Session {
 
     pub fn dismiss_losses(&mut self, cx: &mut Context<Self>) {
         self.losses = None;
+        cx.notify();
+    }
+
+    pub fn dismiss_forgotten(&mut self, cx: &mut Context<Self>) {
+        self.forgotten.clear();
         cx.notify();
     }
 
@@ -748,14 +764,18 @@ impl Session {
             self.opening = None;
         }
         let opens_again = opened && std::mem::take(&mut self.opens_again);
-        let saved = self.saving.take_if(|(saving, _)| *saving == id);
+        let saved = self.saving.take_if(|(saving, ..)| *saving == id);
         match result.map_err(|error| heard(&error)) {
-            Ok(Answer::Saved { changed }) if question.is_none() => {
-                self.losses = (!changed.is_empty()).then_some(Losses::Saved(all_heard(&changed)));
+            Ok(Answer::Saved { changed, unknown }) if question.is_none() => {
+                self.losses = (!changed.is_empty()).then(|| Losses::Saved(all_heard(&changed)));
+                self.forgotten = match saved {
+                    Some((_, true, _)) => all_heard(&unknown),
+                    _ => Vec::new(),
+                };
                 if self.tells_not_saved() {
                     self.notice = None;
                 }
-                if let Some((_, saved)) = saved {
+                if let Some((.., saved)) = saved {
                     // Nobody has to wait for it.
                     let _ = saved.send(());
                 }

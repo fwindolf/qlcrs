@@ -1,7 +1,7 @@
 //! The plan of the stage: read, edited and written.
 
 use qlcrs_core::*;
-use qlcrs_qlc::{Import, Library, read_project, read_project_with};
+use qlcrs_qlc::{Import, Library, Skipped, read_project, read_project_with};
 
 /// A project with two lamps and this plan.
 fn project(monitor: &str) -> String {
@@ -99,7 +99,9 @@ fn only_the_edited_place_changes_in_the_file() {
     let expected = r#"<FxItem ID="0" XPos="7.25" YPos="300" ZPos="0" YRot="90" ZRot="45"/>"#;
     assert_eq!(line(&file, r#"<FxItem ID="0""#), expected);
     let others = |file: &str| -> Vec<String> {
-        file.lines().filter(|line| !line.contains(r#"<FxItem ID="0""#)).map(Into::into).collect()
+        let lines = file.lines().filter(|line| !line.contains(r#"<FxItem ID="0""#));
+        // What QLCrs keeps for itself comes behind it.
+        lines.take_while(|line| *line != "</Workspace>").map(Into::into).collect()
     };
     assert_eq!(others(&file), others(&untouched));
     assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
@@ -146,6 +148,7 @@ fn what_qlc4_forgets_comes_back() {
     let file = saved_by_qlc4(&import.original.write(&show));
     let read = |file: &str| read_project_with(file, &Library::default(), &companion).unwrap();
     let back = read(&file);
+    assert_eq!(back.skipped, []);
     let moved = Place { position: [100.0, 250.0, 3500.0], ..place };
     assert_eq!(back.show.places[&FixtureId(0)], [moved]);
     // The next file has it again.
@@ -165,7 +168,12 @@ fn what_qlc4_forgets_comes_back() {
     }
     // The number belongs to another fixture now.
     let other = retyped.replace("<Name>L0</Name>", "<Name>New</Name>");
-    assert_eq!(read(&other).show.places[&FixtureId(0)][0].position[2], 0.0);
+    let other = read(&other);
+    assert_eq!(other.show.places[&FixtureId(0)][0].position[2], 0.0);
+    let what = "parts of the place of L0 on the stage".to_owned();
+    assert!(other.skipped.contains(&Skipped::ChangedInQlc { what: what.clone() }));
+    assert_eq!(companion.unknown_to_qlc(false), [what]);
+    assert_eq!(companion.unknown_to_qlc(true), [""; 0]);
 }
 
 #[test]

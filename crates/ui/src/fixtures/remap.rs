@@ -495,7 +495,7 @@ impl RemapForm {
                 // The file must never get a show that the engine did not change.
                 if is_changed {
                     // The session tells whether it worked. If not, the show is there and not saved.
-                    this.session.update(cx, |session, cx| drop(session.save(path, cx)));
+                    this.session.update(cx, |session, cx| drop(session.save(path, true, cx)));
                     window.defer(cx, |window, cx| window.close_dialog(cx));
                 }
             });

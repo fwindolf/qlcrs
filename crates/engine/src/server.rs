@@ -518,7 +518,9 @@ impl Clients {
             Incoming::Saved { asked, result } => {
                 engine.end_saving(result.as_ref().ok());
                 self.tell(engine);
-                asked.answer(result.map(|saved| Answer::Saved { changed: saved.changed }));
+                asked.answer(
+                    result.map(|Saved { changed, unknown, .. }| Answer::Saved { changed, unknown }),
+                );
             }
             Incoming::End => return false,
             Incoming::Ask { asked, .. } if self.is_cut_off(asked.client) => {
@@ -767,7 +769,7 @@ impl Clients {
                 let write = engine.write_fixture_list(path, replace);
                 let write = move || write(&library.library());
                 return Ok(Reply::Later(Box::new(|| {
-                    write().map(|changed| Answer::Saved { changed })
+                    write().map(|changed| Answer::Saved { changed, unknown: Vec::new() })
                 })));
             }
             Request::Save(path) => {

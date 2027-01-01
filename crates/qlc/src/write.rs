@@ -224,10 +224,10 @@ impl Original {
         if let Some(folder) = &self.folder {
             relocate(&mut file, folder);
         }
-        file.to_file() + MARK
+        file.to_file() + &self.companion(show).for_project() + MARK
     }
 
-    /// What belongs beside the file that [`Self::write`] returns.
+    /// What is also in the file that [`Self::write`] returns, and belongs beside it.
     pub fn companion(&self, show: &Show) -> Companion {
         let ids = Ids::new(&self.file, &self.show, show);
         let function = |id| FunctionId(ids.function(id));

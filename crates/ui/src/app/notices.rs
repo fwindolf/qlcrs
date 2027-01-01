@@ -14,13 +14,14 @@ use super::App;
 use crate::session::{ListLosses, Losses, Status};
 use crate::theme::colours;
 
-/// So many sentences about a list of fixtures are told without opening it.
+/// So many parts are told without opening a list.
 const FEW: usize = 3;
 
 /// A notice whose list can be opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Listed {
     Losses,
+    Forgotten,
     Fixtures,
     Silent,
 }
@@ -115,6 +116,7 @@ impl App {
         let (notice, is_not_saved) = (session.notice.clone(), session.tells_not_saved());
         // Who uses a kiosk can do nothing about it.
         let losses = session.losses.clone().filter(|_| !session.is_kiosk());
+        let forgotten = if session.is_kiosk() { Vec::new() } else { session.forgotten.clone() };
         let silent = silent(session.now());
         // Without an engine nothing plays at all, which is said already.
         // The main window says it for all.
@@ -159,7 +161,26 @@ impl App {
                 this.session.update(cx, |session, cx| session.dismiss_losses(cx));
                 this.close_list(Listed::Losses, cx);
             }));
-            self.with_list((Listed::Losses, losses.parts(), highest), (false, text), close, cx)
+            let list = (Listed::Losses, losses.parts(), highest);
+            self.with_list(list, (false, text), close, cx).into_any_element()
+        });
+        let forgotten = (!forgotten.is_empty()).then(|| {
+            let parts = count!(forgotten.len(), "{count} part", "{count} parts");
+            let project = self.session.read(cx).now().project.as_deref();
+            let file = project.and_then(|path| path.file_name()).unwrap_or_default();
+            // What the engine writes beside each project.
+            let file = format!("{}.qlcrs", file.to_string_lossy());
+            let text = tr!(
+                "When QLC+ saves this project, it loses {parts}. {file} keeps them, as long as it stays beside the project.",
+                parts,
+                file
+            );
+            let close = close("dismiss-forgotten").on_click(cx.listener(|this, _, _, cx| {
+                this.session.update(cx, |session, cx| session.dismiss_forgotten(cx));
+                this.close_list(Listed::Forgotten, cx);
+            }));
+            let list = (Listed::Forgotten, forgotten.as_slice(), highest);
+            self.with_list(list, (false, text), close, cx).into_any_element()
         });
         let list = self.session.read(cx).list_losses.clone().map(|losses| {
             let close = close("dismiss-list").on_click(cx.listener(|this, _, _, cx| {
@@ -192,7 +213,7 @@ impl App {
             line(false, tr!("Blackout is on."), cx).child(end)
         });
         let all = v_flex().flex_shrink_0().children(blackout).children(lost).children(silent);
-        all.children(notice).children(losses).children(list)
+        all.children(notice).children(losses).children(forgotten).children(list)
     }
 
     fn close_list(&mut self, list: Listed, cx: &mut Context<Self>) {
@@ -211,10 +232,13 @@ impl App {
     ) -> impl IntoElement + use<> {
         let (button, details) = match list {
             Listed::Losses => ("details", "notice-details"),
+            Listed::Forgotten => ("forgotten-details", "forgotten-list"),
             Listed::Fixtures => ("list-details", "fixture-list-details"),
             Listed::Silent => ("silent-details", "silent-list"),
         };
-        let is_open = self.open_list == Some(list);
+        // A few parts are told at once, but not several problems.
+        let is_short = parts.len() <= FEW && matches!(list, Listed::Losses | Listed::Forgotten);
+        let is_open = is_short || self.open_list == Some(list);
         let show = Button::new(button)
             .small()
             .ghost()
@@ -236,6 +260,7 @@ impl App {
                 .text_color(colours(cx).ink_muted)
                 .children(parts.to_vec())
         });
-        v_flex().child(line(is_failure, text, cx).child(show).child(close)).children(parts)
+        let show = (!is_short).then_some(show);
+        v_flex().child(line(is_failure, text, cx).children(show).child(close)).children(parts)
     }
 }

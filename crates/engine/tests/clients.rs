@@ -1634,7 +1634,7 @@ fn saves_the_show_into_a_new_file() {
     anna.edit(edit).unwrap();
     assert!(!is_saved(&anna.mirror));
     let path = folder.0.join("show.qxw");
-    let saved = Ok(Answer::Saved { changed: Vec::new() });
+    let saved = Ok(Answer::Saved { changed: Vec::new(), unknown: Vec::new() });
     assert_eq!(anna.ask(Request::Save(path.clone())), saved);
     ben.wait(|_, mirror| (mirror.now.project.as_ref() == Some(&path)).then_some(()));
     for peer in [&anna, &ben] {
@@ -1791,13 +1791,13 @@ fn fixture_lists_are_written_and_read() {
     anna.open_show();
     let path = std::env::temp_dir().join(format!("{socket}.qxfl"));
     let write = Request::WriteFixtureList { path: path.clone(), replace: false };
-    assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![] }));
+    assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![], unknown: vec![] }));
     let list = std::fs::read_to_string(&path).unwrap();
     assert!(anna.ask(write).unwrap_err().contains("exists already"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
     std::fs::write(&path, "old").unwrap();
     let again = Request::WriteFixtureList { path: path.clone(), replace: true };
-    assert_eq!(anna.ask(again), Ok(Answer::Saved { changed: vec![] }));
+    assert_eq!(anna.ask(again), Ok(Answer::Saved { changed: vec![], unknown: vec![] }));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
 
     let before = anna.mirror.now.show.clone();
@@ -1832,7 +1832,7 @@ fn fixture_lists_are_written_and_read() {
     std::fs::remove_file(&path).unwrap();
     let changed = ["curve Bent", "fixture type Own/Lamp"].map(String::from).into();
     let write = Request::WriteFixtureList { path: path.clone(), replace: false };
-    assert_eq!(anna.ask(write), Ok(Answer::Saved { changed }));
+    assert_eq!(anna.ask(write), Ok(Answer::Saved { changed, unknown: vec![] }));
 
     std::fs::write(&path, "no list").unwrap();
     assert!(anna.ask(Request::ReadFixtureList(path.clone())).is_err());

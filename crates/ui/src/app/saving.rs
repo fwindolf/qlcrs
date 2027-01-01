@@ -14,8 +14,8 @@ pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
     let session = session.clone();
     cx.spawn(async move |cx| {
         let project = session.read_with(cx, |session, _| session.now().project.clone());
-        let path = match project {
-            Some(project) if !as_new => project,
+        let (path, is_new) = match project {
+            Some(project) if !as_new => (project, false),
             project => {
                 let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
                 let name = project.as_deref().and_then(Path::file_stem);
@@ -23,10 +23,10 @@ pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
                 let name = format!("{name}.qxw");
                 let chosen = cx.update(|cx| cx.prompt_for_new_path(folder, Some(&name))).await;
                 let Ok(Ok(Some(path))) = chosen else { return false };
-                path
+                (path, true)
             }
         };
-        let saved = session.update(cx, |session, cx| session.save(path, cx));
+        let saved = session.update(cx, |session, cx| session.save(path, is_new, cx));
         saved.await.is_ok()
     })
 }
