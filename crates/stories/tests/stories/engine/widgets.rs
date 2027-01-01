@@ -1,5 +1,7 @@
 //! Using the virtual console.
 
+use std::collections::BTreeSet;
+
 use qlcrs_core::DeskAction::*;
 use qlcrs_core::*;
 
@@ -43,6 +45,27 @@ pub fn tests() -> Vec<Test> {
         dial_apply,
         dial_endless,
         dial_by_controller,
+        cue_play_stop,
+        cue_pause,
+        cue_button_layout,
+        cue_next_previous,
+        cue_next_when_stopped,
+        cue_jump,
+        cue_crossfade,
+        cue_steps_fader,
+        pad_fixtures,
+        pad_move,
+        pad_by_controller,
+        pad_window,
+        pad_position_preset,
+        pad_effect_preset,
+        pad_scene_preset,
+        pad_group_preset,
+        pad_inverted,
+        animation_level,
+        animation_colours,
+        animation_pattern,
+        animation_presets but "texts are missing",
     ]
 }
 
@@ -69,15 +92,7 @@ fn console(frame: Frame, widgets: Vec<(WidgetId, Widget)>) -> Stage {
 }
 
 fn plain() -> Frame {
-    Frame {
-        solo: None,
-        enabled: true,
-        enable: Trigger::default(),
-        show_header: true,
-        show_enable_button: true,
-        collapsed: false,
-        pages: None,
-    }
+    Frame::default()
 }
 
 fn solo(mixing: bool) -> Frame {
@@ -139,7 +154,7 @@ fn input_key() {
     let mut stage = console(plain(), vec![(A, toggle_by(LEFT, key("Ctrl+A")))]);
     for (pressed, expected) in [("A", 0), ("Ctrl+A", 200)] {
         for down in [true, false] {
-            stage.operate(Key { key: pressed.into(), down });
+            stage.operate(Key { key: pressed.into(), down, page: None });
         }
         assert_eq!(reds(&mut stage), [expected, 0], "{pressed}");
     }
@@ -497,7 +512,7 @@ fn dial_turn_type() {
 fn dial_tap() {
     let taps: [(Trigger, DeskAction); 3] = [
         (Trigger::default(), Dial(A, DialAction::Tap)),
-        (key("T"), Key { key: "T".into(), down: true }),
+        (key("T"), Key { key: "T".into(), down: true, page: None }),
         (control(5), input(5, 127)),
     ];
     for (tap, action) in taps {
@@ -541,7 +556,7 @@ fn dial_presets() {
     let actions = [
         (Dial(A, DialAction::Preset(0)), 200),
         (input(5, 127), 600),
-        (Key { key: "F".into(), down: true }, 200),
+        (Key { key: "F".into(), down: true, page: None }, 200),
     ];
     let mut stage = dial(|dial| dial.presets = presets);
     for (action, time) in actions {
@@ -578,4 +593,293 @@ fn dial_by_controller() {
         assert_dial(&mut stage, time, 0);
     }
     assert_eq!(step_length(&mut stage), 8);
+}
+
+/// A list with the cues 10, 20 and 30, which stay until somebody goes on.
+fn cues(change: impl FnOnce(&mut CueList)) -> Stage {
+    let mut list = CueList { function: Some(IT), ..CueList::default() };
+    change(&mut list);
+    let mut stage = console(plain(), vec![]);
+    let steps = chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false);
+    stage.put(timed(0, 0, FOREVER, steps));
+    stage.edit(vec![Command::PutWidget(A, widget(Some(FRAME), WidgetKind::CueList(list)))]);
+    stage
+}
+
+/// The dimmer after each of these.
+fn use_cues(stage: &mut Stage, actions: &[(CueAction, u8)]) {
+    for &(action, dimmer) in actions {
+        stage.operate(Cue(A, action));
+        assert_eq!(stage.play(0, 2), [dimmer; 2], "{action:?}");
+    }
+}
+
+fn cue_play_stop() {
+    let mut stage = cues(|_| {});
+    let actions = [(CueAction::Select(1), 0), (CueAction::Play, 20), (CueAction::Stop, 0)];
+    use_cues(&mut stage, &actions);
+    let ways: [(Trigger, DeskAction); 2] =
+        [(key("P"), Key { key: "P".into(), down: true, page: None }), (control(5), input(5, 127))];
+    for (play, action) in ways {
+        let mut stage = cues(|list| list.play = play);
+        stage.operate(action);
+        assert_eq!(stage.play(0, 1), [10]);
+    }
+}
+
+fn cue_pause() {
+    let mut stage = cues(|_| {});
+    stage.put(timed(0, 0, 1000, chaser(&[TEN, TWENTY, THIRTY], RunOrder::Loop, false)));
+    stage.operate(Cue(A, CueAction::Play));
+    stage.play(0, 4);
+    stage.operate(Cue(A, CueAction::Play));
+    assert_eq!(stage.play(0, 30), [10; 30]);
+    stage.operate(Cue(A, CueAction::Play));
+    let dimmer = stage.play(0, 10);
+    assert!(dimmer.starts_with(&[10]) && dimmer.ends_with(&[20]), "{dimmer:?}");
+}
+
+fn cue_button_layout() {
+    let mut stage = cues(|list| list.buttons = PlayButtons::PlayStop);
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Stop, 10),
+        (CueAction::Stop, 10),
+        (CueAction::Next, 20),
+        (CueAction::Play, 0),
+    ];
+    use_cues(&mut stage, &actions);
+}
+
+fn cue_next_previous() {
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Next, 20),
+        (CueAction::Next, 30),
+        (CueAction::Next, 10),
+        (CueAction::Previous, 30),
+    ];
+    use_cues(&mut cues(|_| {}), &actions);
+}
+
+fn cue_next_when_stopped() {
+    for (skip, next, previous) in [
+        (SkipWhenStopped::PlayFirst, 10, 30),
+        (SkipWhenStopped::PlayNext, 30, 10),
+        (SkipWhenStopped::Select, 0, 0),
+        (SkipWhenStopped::Nothing, 0, 0),
+    ] {
+        for (action, dimmer) in [(CueAction::Next, next), (CueAction::Previous, previous)] {
+            let mut stage = cues(|list| list.skip = skip);
+            use_cues(&mut stage, &[(CueAction::Select(1), 0), (action, dimmer)]);
+        }
+    }
+    let mut stage = cues(|list| list.skip = SkipWhenStopped::Select);
+    use_cues(&mut stage, &[(CueAction::Next, 0), (CueAction::Play, 20)]);
+}
+
+fn cue_jump() {
+    use_cues(&mut cues(|_| {}), &[(CueAction::Cue(2), 30), (CueAction::Cue(1), 20)]);
+}
+
+fn cue_crossfade() {
+    let mut stage = cues(|list| list.side_fader = SideFader::Crossfade);
+    let actions = [
+        (CueAction::Play, 10),
+        (CueAction::Fade(50), 15),
+        (CueAction::Fade(0), 20),
+        (CueAction::Fade(50), 25),
+        (CueAction::Fade(100), 30),
+    ];
+    use_cues(&mut stage, &actions);
+}
+
+fn cue_steps_fader() {
+    let mut stage = cues(|list| list.side_fader = SideFader::Steps);
+    let actions = [(CueAction::Play, 10), (CueAction::Fade(0), 30), (CueAction::Fade(128), 20)];
+    use_cues(&mut stage, &actions);
+}
+
+/// A pad for both moving heads, with a control for each part.
+fn pad(presets: Vec<PresetAction>, change: impl FnOnce(&mut XyPad)) -> Stage {
+    let head = |fixture| PadHead { fixture, head: 0, x: PadAxis::default(), y: PadAxis::default() };
+    let preset =
+        |(at, action)| PadPreset { name: String::new(), action, trigger: control(10 + at) };
+    let mut pad = XyPad {
+        heads: vec![head(HEAD), head(HEAD_2)],
+        presets: (0u32..).zip(presets).map(preset).collect(),
+        pan: control(1),
+        tilt: control(2),
+        ..XyPad::default()
+    };
+    change(&mut pad);
+    let mut stage = console(plain(), vec![]);
+    let head = EfxFixture {
+        fixture: HEAD,
+        head: 0,
+        drives: Drives::Position,
+        backward: false,
+        start_offset: 0,
+    };
+    let efx = Efx { shape: Shape::SquareJump, fixtures: vec![head], ..Efx::default() };
+    stage.edit(vec![
+        Command::PutFunction(EFFECT, timed(0, 0, 400, function(FunctionKind::Efx(efx)))),
+        Command::PutFunction(LOOK, scene(&[(HEAD, 0, 100), (HEAD, 2, 50)])),
+        Command::PutWidget(A, widget(Some(FRAME), WidgetKind::XyPad(pad))),
+    ]);
+    stage
+}
+
+const EFFECT: FunctionId = FunctionId(20);
+const LOOK: FunctionId = FunctionId(21);
+
+/// Pan and tilt of both heads.
+fn aims(stage: &mut Stage) -> [[u8; 2]; 2] {
+    [20, 30].map(|address| {
+        let [pan, _, tilt] = stage.look(address);
+        [pan, tilt]
+    })
+}
+
+fn move_to(x: f64, y: f64) -> DeskAction {
+    Pad(A, PadAction::Move(PadPoint { x, y }))
+}
+
+fn pad_fixtures() {
+    let mut stage = pad(vec![], |pad| {
+        pad.heads[1].x = PadAxis { low: 0.0, high: 0.5, reverse: true };
+    });
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32], [96, 32]]);
+}
+
+fn pad_move() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32]; 2]);
+    stage.operate(move_to(65.0, 32.0));
+    assert_eq!(aims(&mut stage), [[65, 32]; 2]);
+}
+
+fn pad_by_controller() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(input(1, 40));
+    stage.operate(input(2, 90));
+    assert_eq!(aims(&mut stage), [[40, 90]; 2]);
+}
+
+fn pad_window() {
+    let mut stage = pad(vec![], |_| {});
+    stage.operate(Pad(A, PadAction::Narrow(PadRange { x: (100, 150), y: (20, 30) })));
+    for (value, pan) in [(255, 149), (0, 100)] {
+        stage.operate(input(1, value));
+        assert_eq!(aims(&mut stage)[0][0], pan);
+    }
+}
+
+fn pad_position_preset() {
+    let place = PresetAction::Position(PadPoint { x: 200.0, y: 10.0 });
+    let mut stage = pad(vec![place], |_| {});
+    stage.operate(input(10, 255));
+    assert_eq!(aims(&mut stage), [[199, 10]; 2]);
+}
+
+fn pad_effect_preset() {
+    let mut stage = pad(vec![PresetAction::Effect(Some(EFFECT))], |_| {});
+    stage.operate(Pad(A, PadAction::Narrow(PadRange { x: (100, 120), y: (0, 256) })));
+    stage.operate(input(10, 255));
+    let pans: BTreeSet<u8> = stage.play(20, 12).into_iter().skip(1).collect();
+    assert_eq!(pans, [100, 120].into());
+    stage.operate(input(10, 255));
+    assert_eq!(stage.running(), []);
+}
+
+fn pad_scene_preset() {
+    let mut stage = pad(vec![PresetAction::Scene(Some(LOOK))], |_| {});
+    stage.operate(input(10, 255));
+    let [start, _] = aims(&mut stage);
+    stage.operate(move_to(138.0, 118.0));
+    assert_eq!(aims(&mut stage)[0], [start[0] + 10, start[1] - 10]);
+}
+
+fn pad_group_preset() {
+    let mut stage = pad(vec![PresetAction::Heads(vec![(HEAD, 0)])], |_| {});
+    stage.operate(input(10, 255));
+    stage.operate(move_to(64.0, 32.0));
+    assert_eq!(aims(&mut stage), [[64, 32], [0, 0]]);
+}
+
+fn pad_inverted() {
+    let mut stage = pad(vec![], |pad| pad.inverted = true);
+    stage.operate(move_to(10.0, 0.0));
+    assert_eq!(aims(&mut stage)[0], [10, 255]);
+}
+
+/// A matrix widget in use. Its matrix paints both pars red.
+fn animation(controls: Vec<MatrixControl>) -> Stage {
+    let mut stage = Stage::new();
+    stage.put(timed(0, 0, TICK_MS, plain_matrix(0xff_0000)));
+    let matrix = MatrixWidget {
+        function: Some(IT),
+        fader: control(9),
+        parts: MatrixPart::all().collect(),
+        controls,
+    };
+    stage.edit(vec![
+        Command::PutWidget(FRAME, widget(None, WidgetKind::Frame(Frame::default()))),
+        Command::PutWidget(A, widget(Some(FRAME), WidgetKind::Matrix(matrix))),
+    ]);
+    stage.engine.act(LiveAction::Operate(true));
+    stage
+}
+
+/// Red and green of the first par.
+fn paint(stage: &mut Stage) -> [u8; 2] {
+    stage.play(0, 2);
+    stage.look(1)
+}
+
+fn animation_level() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    assert_eq!(paint(&mut stage), [255, 0]);
+    stage.operate(input(9, 51));
+    assert_eq!(paint(&mut stage), [51, 0]);
+    stage.operate(Move(A, 0));
+    assert!(stage.running().is_empty());
+}
+
+fn animation_colours() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    stage.operate(Matrix(A, MatrixAction::Colour(0, Some(0x00_ff00))));
+    assert_eq!(paint(&mut stage), [0, 255]);
+}
+
+fn animation_pattern() {
+    let mut stage = animation(vec![]);
+    stage.operate(Move(A, 255));
+    let columns = PatternRef::Script("Columns".into());
+    stage.operate(Matrix(A, MatrixAction::Pattern(columns)));
+    paint(&mut stage);
+    let red = stage.play(1, 4);
+    assert!([[255, 0, 255, 0], [0, 255, 0, 255]].iter().any(|it| *it == red[..]), "{red:?}");
+}
+
+fn animation_presets() {
+    let green = MatrixSetting::Colour(0, Some(0x00_ff00));
+    let knob = MatrixSetting::Knob(0, Primary::Red);
+    let right = [("side".to_string(), "Right".to_string())].into();
+    let columns = MatrixSetting::Pattern(PatternRef::Script("Columns".into()), right);
+    let settings = [(green, key("G")), (knob, control(5)), (columns, control(6))];
+    let controls = settings.map(|(sets, trigger)| MatrixControl { sets, trigger });
+    let mut stage = animation(controls.into());
+    stage.operate(Move(A, 255));
+    stage.operate(Key { key: "G".into(), down: true, page: None });
+    assert_eq!(paint(&mut stage), [0, 255]);
+    stage.operate(input(5, 40));
+    assert_eq!(paint(&mut stage), [40, 255]);
+    stage.operate(input(6, 127));
+    let WidgetState::Matrix(state) = stage.state(A) else { panic!("not a matrix") };
+    assert_eq!(state.on, [2].into(), "the colour is no longer the one of the button");
 }

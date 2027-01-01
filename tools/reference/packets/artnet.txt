@@ -1,0 +1,49 @@
+# Art-Net. The first frame of a universe is never dark, because QLC+ sends nothing for it.
+output 0 outputIP=127.0.0.2
+sent 127.0.0.1:6454 41 72 74 2d 4e 65 74 00*2 20 00 0e 02 00
+# Somebody looks for devices.
+receive 6454 41 72 74 2d 4e 65 74 00 00 20 00 0e 02 00
+sent 127.0.0.1:6454 41 72 74 2d 4e 65 74 00*2 21 7f 00*2 01 36 19 04 20 00*2 ff*2 00 f0 ff*2 51 4c 43 2b 00*14 51 20 4c 69 67 68 74 20 43 6f 6e 74 72 6f 6c*2 65 72 20 50 6c 75 73 20 2d 20 41 72 74 4e 65 74 20 69 6e 74 65 72 66 61 63 65 00*87 01 80 00*7 80 00*18 11 22 33 44 55 66 00*32
+output 1 outputIP=127.0.0.2 outputUni=259 transmitMode=Full
+output 2 outputIP=127.0.0.2 outputUni=16 transmitMode=Partial
+output 3
+# Standard: only what changes, always all channels.
+frame 0 ff 00 80
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 01 00*3 02 00 ff 00 80 00*509
+frame 0 ff 00 80
+frame 0 ff 01 80
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 02 00*3 02 00 ff 01 80 00*509
+frame 0 00*3
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 03 00*3 02 00*513
+# Full: every tick.
+frame 1 01 02 03 04
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 00*2 03 01 02 00 01 02 03 04 00*508
+frame 1 01 02 03 04
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 01 00 03 01 02 00 01 02 03 04 00*508
+frame 1 00*512
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 02 00 03 01 02 00*513
+# Partial: the used channels, in pairs.
+frame 2 09 08 07
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 00*2 10 00*2 04 09 08 07 00
+frame 2 09 08 07
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 01 00 10 00*2 04 09 08 07 00
+frame 2 09 08 07 06
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 02 00 10 00*2 04 09 08 07 06
+frame 2 ff*512
+sent 127.0.0.2:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 03 00 10 00 02 00 ff*512
+# Without an address.
+frame 3 aa
+sent 127.0.0.1:6454 41 72 74 2d 4e 65 74 00*2 50 00 0e 01 00 03 00 02 00 aa 00*511
+input 0
+input 4 inputUni=300
+receive 6454 41 72 74 2d 4e 65 74 00 00 50 00 0e 01 00 00 00 00 04 0a 00 ff 07
+value 0 0 10
+value 0 2 255
+value 0 3 7
+receive 6454 41 72 74 2d 4e 65 74 00 00 50 00 0e 02 00 00 00 00 04 0a 14 ff 07
+value 0 1 20
+receive 6454 41 72 74 2d 4e 65 74 00 00 50 00 0e 01 00 2c 01 00 02 05 06
+value 4 0 5
+value 4 1 6
+# Nobody listens to universe 9.
+receive 6454 41 72 74 2d 4e 65 74 00 00 50 00 0e 01 00 09 00 00 02 05 06

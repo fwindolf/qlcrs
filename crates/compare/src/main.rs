@@ -1,17 +1,25 @@
 //! Plays projects in QLC+ and in QLCrs and compares every DMX value of every tick.
 //!
-//!     qlcrs-compare [--qlc4] [--console] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
+//!     qlcrs-compare [--qlc4] [--console | --desk] [--saved | --edited] [--shrink] <reference program> <QLC+ resources folder> <show.qxw or folder>...
 //!
 //! `--qlc4` leaves out what QLCrs does like QLC+ 5 and not like QLC+ 4. See [`differs_on_purpose`].
 //!
+//! `--desk` uses Simple Desk while functions play. With `--edited`, every show also gets cues for it. It needs the reference program for the console, too.
+//!
 //! `--console` uses the buttons and sliders of the virtual console instead, and compares the lights
 //! of controllers too. It needs the reference program for the console.
+//!
+//! `--saved` lets QLC+ play what QLCrs saves, written without the help of the original file.
+//!
+//! `--edited` changes every function and widget first, and lets QLC+ play the original file with
+//! these edits in it, as QLCrs saves it.
 //!
 //! `--shrink` also prints the fewest steps that still make a difference. Use it on single projects.
 //!
 //! See `tools/reference` for the reference programs.
 
 mod console;
+mod simple_desk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,10 +30,12 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    BeatSource, DeskAction, DeskLight, Function, FunctionId, FunctionKind, LiveAction, Matrix,
-    MatrixDrives, PatternRef, Plan, Playback, RunOrder, Scene, Show, Speed, Tempo, UNIVERSE_SIZE,
+    BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
+    LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Show, SideFader,
+    SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget,
+    WidgetKind,
 };
-use qlcrs_qlc::{Library, Skipped, read_project};
+use qlcrs_qlc::{Library, Original, Skipped, read_project};
 use qlcrs_script::JavaScript;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -74,6 +84,10 @@ struct Setup {
     library: Library,
     qlc4: bool,
     console: bool,
+    desk: bool,
+    /// Where to save the shows that QLC+ plays instead of the originals.
+    saved: Option<PathBuf>,
+    edited: bool,
     shrink: bool,
 }
 
@@ -82,17 +96,21 @@ struct Setup {
 enum Step {
     Live(LiveAction),
     Desk(DeskAction),
+    SimpleDesk(SimpleDeskAction),
 }
 
 fn main() -> Result<ExitCode, Error> {
     let mut args = env::args_os().skip(1).map(PathBuf::from).peekable();
     let qlc4 = args.next_if(|arg| arg == "--qlc4").is_some();
     let console = args.next_if(|arg| arg == "--console").is_some();
+    let desk = args.next_if(|arg| arg == "--desk").is_some();
+    let saved = args.next_if(|arg| arg == "--saved").is_some();
+    let edited = !saved && args.next_if(|arg| arg == "--edited").is_some();
     let shrink = args.next_if(|arg| arg == "--shrink").is_some();
     let (Some(reference), Some(resources)) = (args.next(), args.next()) else {
         return Err(
-            "usage: qlcrs-compare [--qlc4] [--console] [--shrink] <reference> <QLC+ resources> \
-             <show or folder>..."
+            "usage: qlcrs-compare [--qlc4] [--console | --desk] [--saved | --edited] [--shrink] \
+             <reference> <QLC+ resources> <show or folder>..."
                 .into(),
         );
     };
@@ -116,7 +134,12 @@ fn main() -> Result<ExitCode, Error> {
         println!("cannot read {}: {error}", path.display());
     }
     println!("{} fixture definitions", library.definitions().len());
-    let setup = Setup { reference, resources, library, qlc4, console, shrink };
+    let saved = (saved || edited)
+        .then(|| env::temp_dir().join(format!("qlcrs-saved-{}", std::process::id())));
+    if let Some(folder) = &saved {
+        fs::create_dir(folder)?;
+    }
+    let setup = Setup { reference, resources, library, qlc4, console, desk, saved, edited, shrink };
 
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
@@ -126,13 +149,16 @@ fn main() -> Result<ExitCode, Error> {
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some(show) = shows.get(index) else { return results };
-                results.push((index, compare(&setup, show)));
+                results.push((index, compare(&setup, index, show)));
             }
         };
         let threads: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
         threads.into_iter().flat_map(|thread| thread.join().expect("worker panicked")).collect()
     });
     results.sort_by_key(|(index, _)| *index);
+    if let Some(folder) = &setup.saved {
+        fs::remove_dir_all(folder)?;
+    }
 
     let (mut same, mut frames, mut nothing, mut bad) = (0, 0, 0, failed.len());
     let mut played = 0;
@@ -170,7 +196,7 @@ fn main() -> Result<ExitCode, Error> {
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
+fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     let file = fs::read(path)?;
     let file = String::from_utf8_lossy(&file);
     let mut import = read_project(&file, &setup.library)?;
@@ -182,14 +208,42 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
     if import.skipped.iter().any(partly) {
         return Ok(Outcome::Nothing);
     }
+    let mut original = Original::default();
+    if setup.edited {
+        // Dials and cue lists of QLC+ 5 are not saved completely, and saving says so.
+        edit(&mut import.show, !file.contains("<Version>5."));
+        if setup.desk {
+            simple_desk::add_cues(&mut import.show);
+        }
+        original = import.original;
+        let file = original.write(&import.show);
+        let companion = original.companion(&import.show);
+        let changed = original.read_back(&import.show, &file, &setup.library, &companion)?.changed;
+        if !changed.is_empty() {
+            return Err(format!("not saved: {}", changed.join(", ")).into());
+        }
+    }
+    let saved = setup.saved.as_ref().map(|folder| folder.join(format!("{index}.qxw")));
+    if let Some(saved) = &saved {
+        fs::write(saved, original.write(&import.show))?;
+    }
+    let path = saved.as_deref().unwrap_or(path);
     // The reference has a steady beat in every project.
     import.show.beats.source = BeatSource::Internal;
     if !setup.console {
         // The other reference programs have none, and its sliders hold their channels.
         import.show.console.clear();
     }
+    if setup.console {
+        // The reference operates the show, and then QLC+ does not move groups.
+        for (_, group) in &mut import.show.channels_groups {
+            group.input = None;
+        }
+    }
     let (count, events) = if setup.console {
         console::choose_steps(&import.show, &file, setup.qlc4)
+    } else if setup.desk {
+        simple_desk::choose_steps(&import.show, setup.qlc4)
     } else {
         choose_steps(&import.show, setup.qlc4)
     };
@@ -205,6 +259,94 @@ fn compare(setup: &Setup, path: &Path) -> Result<Outcome, Error> {
         return play_both(setup, path, &import.show, count, &steps);
     }
     outcome
+}
+
+/// Changes something about everything that has a light to show.
+fn edit(show: &mut Show, with_all: bool) {
+    let invert = |values: &mut Values| {
+        for value in values.values_mut().flat_map(BTreeMap::values_mut) {
+            *value = 255 - *value;
+        }
+    };
+    for function in show.functions.values_mut() {
+        function.name.push_str(" edited");
+        match &mut function.kind {
+            FunctionKind::Scene(scene) => invert(&mut scene.values),
+            FunctionKind::Collection(members) => drop(members.pop()),
+            FunctionKind::Chaser(chaser) => {
+                chaser.steps.reverse();
+                chaser.steps.truncate(5);
+            }
+            FunctionKind::Sequence(sequence) => {
+                sequence.steps.iter_mut().for_each(|step| invert(&mut step.values));
+                sequence.steps.truncate(5);
+            }
+            FunctionKind::Efx(efx) => {
+                efx.width /= 2;
+                efx.rotation = (efx.rotation + 90) % 360;
+                efx.fixtures.truncate(5);
+            }
+            FunctionKind::Matrix(matrix) => {
+                for colour in matrix.colours.iter_mut().flatten() {
+                    *colour ^= 0x00ff_ffff;
+                }
+            }
+            FunctionKind::Timeline(timeline) => {
+                timeline.tracks.reverse();
+                for item in timeline.tracks.iter_mut().flat_map(|track| &mut track.items) {
+                    item.start += 500;
+                    item.duration = item.duration.map(|duration| duration / 2 + 1);
+                }
+            }
+            FunctionKind::Audio(_) => {}
+        }
+    }
+    for (_, group) in &mut show.channels_groups {
+        group.name.push_str(" edited");
+    }
+    show.channels_groups.reverse();
+    for stack in show.cue_stacks.values_mut() {
+        stack.cues.reverse();
+        for cue in &mut stack.cues {
+            cue.name.push_str(" edited");
+            cue.values.values_mut().for_each(|value| *value = 255 - *value);
+        }
+    }
+    let is_edited = |widget: &&mut Widget| {
+        with_all
+            || !matches!(
+                widget.kind,
+                WidgetKind::SpeedDial(_) | WidgetKind::CueList(_) | WidgetKind::XyPad(_)
+            )
+    };
+    for widget in show.console.values_mut().filter(is_edited) {
+        widget.caption.push_str(" edited");
+        match &mut widget.kind {
+            WidgetKind::Slider(slider) => slider.inverted ^= true,
+            WidgetKind::Button(Button { action: ButtonAction::Toggle { level, .. }, .. }) => {
+                *level = Some(100);
+            }
+            WidgetKind::SpeedDial(dial) => {
+                dial.time = 700;
+                dial.functions.reverse();
+                dial.presets.reverse();
+            }
+            WidgetKind::Clock(clock) => clock.enabled ^= true,
+            WidgetKind::Matrix(matrix) => matrix.controls.reverse(),
+            WidgetKind::AudioTriggers(audio) => {
+                audio.bars.values_mut().for_each(|bar| bar.divisor += 1);
+            }
+            WidgetKind::XyPad(pad) => {
+                pad.inverted ^= true;
+                pad.heads.iter_mut().for_each(|head| head.x.reverse ^= true);
+            }
+            WidgetKind::CueList(list) => {
+                list.skip = SkipWhenStopped::PlayNext;
+                list.side_fader = SideFader::Crossfade;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// A step and the tick it happens in.
@@ -238,7 +380,7 @@ fn play_both(
 ) -> Result<Outcome, Error> {
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
 
-    let theirs = play_reference(setup, path, ticks, events)?;
+    let theirs = play_reference(setup, show, path, ticks, events)?;
     let mut playback = Playback::default().with_scripts(Box::new(JavaScript::new()));
     playback.set_plan(Arc::new(Plan::new(show)));
     let mut lights = console::Lights::new(show, &theirs.lights);
@@ -249,6 +391,7 @@ fn play_both(
         for (_, step) in events.iter().filter(|(at, _)| *at == tick) {
             match step {
                 Step::Live(action) => playback.act(*action),
+                Step::SimpleDesk(action) => playback.act_simple_desk(action.clone()),
                 Step::Desk(action) => {
                     playback.operate(action.clone());
                     lights.operated(action);
@@ -284,6 +427,9 @@ fn play_both(
     })
 }
 
+/// From how many of its items a timeline starts.
+const TIMELINE_STARTS: usize = 6;
+
 /// Starts functions one after the other. Also returns how many.
 fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
     let functions = choose_functions(show, qlc4);
@@ -296,7 +442,30 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
             _ => LENGTH,
         };
         let start = index * STEP;
-        let (level, later) = LEVELS[index % LEVELS.len()];
+        if let FunctionKind::Timeline(timeline) = &show.functions[id].kind {
+            // From the beginning, and from the middle of some items. QLC+ dims only the first track.
+            events.push((start, LiveAction::Start(*id)));
+            let mut items: Vec<_> = timeline.tracks.iter().flat_map(|track| &track.items).collect();
+            // QLC+ 4 is a tick ahead with steps that start in the middle. QLC+ ignores the start of a
+            // timeline that runs already, and QLCrs goes to the new position.
+            let is_part = show.functions.values().any(|other| other.children().contains(id));
+            if qlc4 || is_part {
+                items.clear();
+            }
+            let every = items.len().div_ceil(TIMELINE_STARTS).max(1);
+            for (part, item) in items.iter().step_by(every).enumerate() {
+                let start = start + (part + 1) * LENGTH;
+                let middle = item.start + item.duration.unwrap_or(0) / 2;
+                events.push((start, LiveAction::Stop(*id)));
+                events.push((start + 1, LiveAction::StartFrom(*id, middle)));
+            }
+            let end = start + (items.len().div_ceil(every) + 1) * LENGTH + MATRIX_LENGTH;
+            events.push((end, LiveAction::Stop(*id)));
+            continue;
+        }
+        let is_timeline = |function: &Function| matches!(function.kind, FunctionKind::Timeline(_));
+        let (level, later) =
+            if any(show, *id, &is_timeline) { (1.0, 1.0) } else { LEVELS[index % LEVELS.len()] };
         events.push((start, LiveAction::Level(*id, level)));
         events.push((start, LiveAction::Start(*id)));
         events.push((start + length / 2, LiveAction::Level(*id, later)));
@@ -310,16 +479,18 @@ fn choose_steps(show: &Show, qlc4: bool) -> (usize, Vec<Timed>) {
 }
 
 fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
-    let mut by_type: [Vec<FunctionId>; 6] = Default::default();
+    let mut by_type: [Vec<FunctionId>; 7] = Default::default();
     for (&id, function) in &show.functions {
         let kind = match &function.kind {
-            FunctionKind::Scene(scene) if *scene == Scene::default() => continue,
             FunctionKind::Scene(_) => 0,
             FunctionKind::Collection(_) => 1,
             FunctionKind::Chaser(_) => 2,
             FunctionKind::Sequence(_) => 3,
             FunctionKind::Efx(_) => 4,
             FunctionKind::Matrix(_) => 5,
+            FunctionKind::Timeline(_) => 6,
+            // It has no light.
+            FunctionKind::Audio(_) => continue,
         };
         if is_comparable(show, id, qlc4) {
             by_type[kind].push(id);
@@ -365,6 +536,21 @@ fn differs_on_purpose(show: &Show, function: &Function, qlc4: bool) -> bool {
         FunctionKind::Matrix(matrix) => return qlc4 && is_changed(show, function, matrix),
         // Only the UI of QLC+ 5 has palettes. The engine of QLC+ 4 calculates them differently.
         FunctionKind::Scene(scene) => return qlc4 && !scene.palettes.is_empty(),
+        // QLC+ 4 is a tick ahead with steps that do not start exactly on one.
+        FunctionKind::Timeline(timeline) => {
+            let mut items = timeline.tracks.iter().flat_map(|track| &track.items);
+            let is_late = |item: &TimelineItem| {
+                let kind = &show.functions[&item.function].kind;
+                let has_steps = matches!(kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_));
+                has_steps && !u128::from(item.start).is_multiple_of(TICK.as_millis())
+            };
+            // QLC+ 4 adds up what a collection plays at the same time.
+            let is_longer = |item: &TimelineItem| {
+                let kind = &show.functions[&item.function].kind;
+                item.duration.is_none() && matches!(kind, FunctionKind::Collection(_))
+            };
+            return qlc4 && items.any(|item| is_late(item) || is_longer(item));
+        }
         _ => return false,
     };
     // QLC+ 5 fixed these: relative effects could end up below what they build on, a fade in as
@@ -420,22 +606,34 @@ struct Recording {
 
 fn play_reference(
     setup: &Setup,
+    show: &Show,
     path: &Path,
     ticks: usize,
     events: &[Timed],
 ) -> Result<Recording, Error> {
     let mut command = Command::new(&setup.reference);
     command.arg(path).arg(&setup.resources).arg(ticks.to_string());
+    if setup.desk {
+        // Leaves out the console, also if no step uses the desk.
+        command.arg("simpledesk:none:0@0");
+    }
     for (tick, step) in events {
         let action = match step {
             Step::Live(action) => action,
+            Step::SimpleDesk(action) => {
+                command.args(
+                    simple_desk::arguments(action)?.iter().map(|text| format!("{text}@{tick}")),
+                );
+                continue;
+            }
             Step::Desk(action) => {
-                command.arg(format!("{}@{tick}", console::argument(action)?));
+                command.arg(format!("{}@{tick}", console::argument(show, action)?));
                 continue;
             }
         };
         command.arg(match action {
             LiveAction::Start(id) => format!("start:{}@{tick}", id.0),
+            LiveAction::StartFrom(id, ms) => format!("from:{}:{ms}@{tick}", id.0),
             LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
             LiveAction::Level(id, level) => format!("level:{}:{level}@{tick}", id.0),
             LiveAction::GrandMaster(value) => format!("gm:{value}@{tick}"),

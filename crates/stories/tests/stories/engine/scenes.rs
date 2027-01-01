@@ -18,6 +18,7 @@ pub fn tests() -> Vec<Test> {
         palette_create but "gobo and zoom are missing",
         palette_in_scene,
         palette_change_everywhere,
+        scene_blind,
     ]
 }
 
@@ -92,6 +93,17 @@ fn scene_live() {
     assert_eq!(stage.play(1, 1), [80]);
     stage.edit(vec![set(PAR, 1, Some(120))]);
     assert_eq!(stage.play(1, 1), [120]);
+
+    // A scene that does not run is there as long as its editor is.
+    let mut stage = Stage::new();
+    stage.put(scene(&[(PAR, 1, 100)]));
+    stage.engine.preview(1, Some(values(&[(PAR, 1, 100)])));
+    assert_eq!(stage.look(1), [100]);
+    stage.engine.preview(1, Some(values(&[(PAR, 1, 150)])));
+    assert_eq!(stage.look(1), [150]);
+    stage.put(scene(&[(PAR, 1, 150)]));
+    stage.engine.preview(1, None);
+    assert_eq!(stage.look(1), [0], "the editor is closed");
 }
 
 const PALETTE: PaletteId = PaletteId(1);
@@ -156,4 +168,14 @@ fn palette_change_everywhere() {
     stage.stop(IT);
     stage.start(other);
     assert_eq!(stage.look(1), [0, 0, 255]);
+}
+
+fn scene_blind() {
+    let mut stage = Stage::new();
+    stage.put(scene(&[(PAR, 1, 100)]));
+    stage.engine.preview(1, None);
+    stage.put(scene(&[(PAR, 1, 150)]));
+    assert_eq!(stage.look(1), [0]);
+    stage.start(IT);
+    assert_eq!(stage.look(1), [150]);
 }

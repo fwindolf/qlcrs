@@ -15,6 +15,7 @@ qlcrs-api = { path = "crates/api" }
 qlcrs-core = { path = "crates/core" }
 qlcrs-device = { path = "crates/device" }
 qlcrs-engine = { path = "crates/engine" }
+qlcrs-net = { path = "crates/net" }
 qlcrs-qlc = { path = "crates/qlc" }
 qlcrs-script = { path = "crates/script" }
 qlcrs-ui = { path = "crates/ui" }
@@ -33,5 +34,8 @@ all = { level = "warn", priority = -1 }
 [profile.dev]
 debug = "line-tables-only"
 
+# The tests of the window spend most of their time in the libraries, and take a quarter as long with this. Building
+# all libraries then takes about 10 minutes, but only once.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2

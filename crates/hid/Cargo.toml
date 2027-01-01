@@ -1,0 +1,28 @@
+[package]
+name = "qlcrs-hid"
+description = "Device adapter for joysticks, gamepads and DMX interfaces of the HID kind."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qlcrs-hid"
+path = "src/main.rs"
+
+# Only for the tests.
+[[bin]]
+name = "simulated-hid"
+path = "tests/adapter/simulated.rs"
+test = false
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["macos-shared-device", "windows-native"] }

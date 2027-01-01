@@ -1,0 +1,99 @@
+//! Saving the project, and the questions before something would be lost.
+
+use std::path::Path;
+
+use gpui_kit::*;
+use qlcrs_api::Request;
+
+use crate::session::{Session, Status};
+use crate::shared::dialog::choose;
+
+/// Saves where the project was saved before, or asks for a new file. Gives whether it was saved.
+pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
+    let session = session.clone();
+    cx.spawn(async move |cx| {
+        let own = session.read_with(cx, |session, _| session.own_project().cloned());
+        let path = match own.filter(|_| !as_new) {
+            Some(own) => own,
+            None => {
+                let project = session.read_with(cx, |session, _| session.now().project.clone());
+                let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
+                let name = project.as_deref().and_then(Path::file_stem);
+                let name = name.map_or("Show".into(), |name| name.to_string_lossy());
+                let name = format!("{name} QLCrs.qxw");
+                let chosen = cx.update(|cx| cx.prompt_for_new_path(folder, Some(&name))).await;
+                let Ok(Ok(Some(path))) = chosen else { return false };
+                path
+            }
+        };
+        let saved = session.update(cx, |session, cx| session.save(path, cx));
+        saved.await.is_ok()
+    })
+}
+
+/// Before the show is replaced or ends. Gives whether to go on.
+pub fn ask_to_save(session: &Entity<Session>, window: &Window, cx: &App) -> Task<bool> {
+    let (session, window) = (session.clone(), window.window_handle());
+    cx.spawn(async move |cx| {
+        let connected = session.read_with(cx, |session, _| {
+            session.status == Status::Connected && session.has_unsaved()
+        });
+        if !connected {
+            return true;
+        }
+        const ANSWERS: &[&str] = &["Save", "Don't save", "Cancel"];
+        match ask(window, "The project has unsaved changes", None, ANSWERS, cx).await {
+            Some(0) => cx.update(|cx| save(&session, false, cx)).await,
+            Some(1) => true,
+            _ => false,
+        }
+    })
+}
+
+/// Closing the window ends the engine too, but never a running show or unsaved changes without a
+/// question.
+pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -> bool {
+    let now = session.read(cx);
+    if now.status != Status::Connected {
+        return true;
+    }
+    let runs = !now.now().live.active.is_empty();
+    if !runs && !now.has_unsaved() {
+        session.update(cx, |session, cx| session.ask(Request::Shutdown, cx));
+        return true;
+    }
+    let handle = window.window_handle();
+    let session = session.clone();
+    cx.spawn(async move |cx| {
+        if runs {
+            const ANSWERS: &[&str] = &["Keep playing", "End the show", "Cancel"];
+            let text = Some("It can go on without this window.");
+            match ask(handle, "The show is still running", text, ANSWERS, cx).await {
+                Some(0) => return cx.update(|cx| cx.quit()),
+                Some(1) => {}
+                _ => return,
+            }
+        }
+        let asked = handle.update(cx, |_, window, cx| ask_to_save(&session, window, cx));
+        let Ok(asked) = asked else { return };
+        if asked.await {
+            session.update(cx, |session, cx| session.ask(Request::Shutdown, cx));
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+    false
+}
+
+/// The first answer is the safe one. Gives the number of the answer, or `None` if the question or the window was closed.
+async fn ask(
+    window: AnyWindowHandle,
+    question: &'static str,
+    text: Option<&'static str>,
+    answers: &'static [&'static str],
+    cx: &mut AsyncApp,
+) -> Option<usize> {
+    let answer =
+        window.update(cx, |_, window, cx| choose(question, text, (answers, 0), window, cx));
+    answer.ok()?.await.ok()
+}

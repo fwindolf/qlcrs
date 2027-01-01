@@ -1,4 +1,9 @@
-use qlcrs_core::{DeviceRef, Patch};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use qlcrs_core::{
+    DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId,
+};
 use serde::{Deserialize, Serialize};
 
 /// A connection between the engine and one device, numbered by the engine.
@@ -13,17 +18,6 @@ pub struct Frame {
     pub used: u16,
 }
 
-/// What a line is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Role {
-    /// DMX values go to the device.
-    Output,
-    /// Faders and buttons come from the device.
-    Input,
-    /// The lights of a controller.
-    Feedback,
-}
-
 /// What a light of a controller shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Light {
@@ -32,8 +26,26 @@ pub struct Light {
     pub variant: u8,
 }
 
+/// A file to play.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SoundSettings {
+    pub file: PathBuf,
+    /// The default one is used if this is empty or not there.
+    pub device: String,
+    pub loops: bool,
+    /// Where to begin, since the start of the file and with every repetition.
+    pub position_ms: u32,
+    /// From 0 to 1.
+    pub volume: f64,
+    /// Counts from position 0, so a sound that begins later does not fade in again.
+    pub fade_in_ms: u32,
+    /// Ends with the file.
+    pub fade_out_ms: u32,
+    pub is_paused: bool,
+}
+
 /// From the engine to an adapter.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     /// Also replaces the line if it is open already.
     Open {
@@ -43,6 +55,11 @@ pub enum Request {
         patch: Patch,
         /// To be sent whenever the device connects.
         init: Option<Vec<u8>>,
+        /// What the controls are called, by channel. Not every channel has a name.
+        names: BTreeMap<u32, String>,
+        /// The last values that came from this line, for devices that tell all of their values again
+        /// and again.
+        heard: BTreeMap<u32, u8>,
     },
     Close {
         line: LineId,
@@ -59,6 +76,22 @@ pub enum Request {
         channel: u32,
         light: Light,
     },
+    /// Every sound has a number that no other one had before.
+    Play {
+        sound: SoundId,
+        settings: SoundSettings,
+    },
+    Adjust {
+        sound: SoundId,
+        volume: f64,
+        is_paused: bool,
+    },
+    EndSound {
+        sound: SoundId,
+        fade_out_ms: u32,
+    },
+    /// Replaces the ones before. The sound input is only open while there is somebody to listen.
+    Listen(Vec<(ListenerId, Listener)>),
     /// Must be answered, or the engine restarts the adapter.
     Ping {
         number: u64,
@@ -83,9 +116,45 @@ pub enum Reply {
         channel: u32,
         value: u8,
     },
+    /// The device calls a control like this. The engine names it when it opens the line again.
+    Name {
+        line: LineId,
+        channel: u32,
+        name: String,
+    },
+    /// All settings of a line as they are used, also those that its patch does not have.
+    Settings {
+        line: LineId,
+        options: BTreeMap<String, String>,
+    },
+    /// Every device that could be used, whenever that changes.
+    Devices(Vec<KnownDevice>),
+    /// Everything that answers in the network, whenever that changes.
+    Nodes(Vec<Node>),
+    Sound {
+        sound: SoundId,
+        state: SoundState,
+    },
+    /// How loud it was for each listener, several times in a second.
+    Heard(Vec<(ListenerId, Levels)>),
+    /// Why nobody can listen, or that it works, whenever that changes.
+    InputProblem(Option<String>),
     Pong {
         number: u64,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SoundState {
+    /// How much was played, several times in a second. It is missing while the sound
+    /// stands still.
+    At(u32),
+    /// The file is over. It does not come after [`Request::EndSound`].
+    Ended,
+    /// It cannot be played, and nobody hears it.
+    Failed(String),
+    /// What is wrong while it goes on, such as a missing device, or nothing any more.
+    Problem(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

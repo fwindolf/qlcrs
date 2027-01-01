@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::console::check_widget;
+use crate::channels_group;
+use crate::console::{PadLights, check_widget};
 use crate::{
-    Beats, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, Matrix, Modifier, Palette, PaletteId, PatternRef, Scene, Show,
+    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
+    FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GroupId, InputProfile,
+    Matrix, Modifier, Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView,
     UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
@@ -25,26 +27,52 @@ pub enum Command {
     RemoveModifier(String),
     /// Adds a fixture or replaces the one with the same ID.
     PutFixture(FixtureId, Fixture),
-    /// Also removes the fixture from every function, group and slider.
+    /// Also removes the fixture from the stage and from every function, group and slider.
     RemoveFixture(FixtureId),
+    /// Choosing the view of a flat plan also moves the places to where they are then.
+    SetStagePlan(StagePlan),
+    /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
+    /// it is not on the stage.
+    PutPlaces(FixtureId, Vec<Place>),
     /// Adds a script for matrices or replaces the one with the same name.
     PutScript(String, Arc<str>),
     RemoveScript(String),
     PutGroup(GroupId, FixtureGroup),
     RemoveGroup(GroupId),
+    /// Adds a group of channels as the last one, or replaces the one with the same ID.
+    PutChannelsGroup(ChannelsGroupId, ChannelsGroup),
+    /// The same, and moves it in front of another group. It becomes the last one if there is no such
+    /// group.
+    InsertChannelsGroup {
+        id: ChannelsGroupId,
+        group: ChannelsGroup,
+        before: Option<ChannelsGroupId>,
+    },
+    /// Also removes it from every scene. Their values stay.
+    RemoveChannelsGroup(ChannelsGroupId),
     PutPalette(PaletteId, Palette),
     RemovePalette(PaletteId),
+    /// Gives a playback of Simple Desk these cues.
+    PutCueStack(CueStackId, CueStack),
+    RemoveCueStack(CueStackId),
     /// Adds a function or replaces the one with the same ID.
     PutFunction(FunctionId, Function),
     /// Widgets that start the function stay, but do nothing. It no longer starts with the show.
     RemoveFunction(FunctionId),
     /// Chooses the function that starts with the show.
     SetStartup(Option<FunctionId>),
+    SetConsoleSize(ConsoleSize),
     SetBeats(Beats),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
     /// Also removes everything in the widget.
     RemoveWidget(WidgetId),
+    /// Changes the lights of all buttons that have the old ones. With [`PadLights::usual`] as the
+    /// old ones, only the exceptions stay.
+    ChangePadLights {
+        from: PadLights,
+        to: PadLights,
+    },
     /// Connects a universe to devices, or replaces its connections.
     PutUniverse(u16, Universe),
     /// Only removes the connections. The fixtures in the universe stay.
@@ -52,6 +80,10 @@ pub enum Command {
     PutMidiTemplate(String, Vec<u8>),
     /// A patch that still refers to it works without the message.
     RemoveMidiTemplate(String),
+    /// Adds an input profile, under its name, or replaces the one with the same name.
+    PutProfile(Arc<InputProfile>),
+    /// A universe that still refers to it works without the profile.
+    RemoveProfile(String),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -67,6 +99,8 @@ pub enum CommandError {
     UnknownFixture(FixtureId),
     UnknownFunction(FunctionId),
     NotAScene(FunctionId),
+    /// The anchors of its tempo are not in order.
+    InvalidTempo(FunctionId),
     FunctionInUse {
         function: FunctionId,
         by: FunctionId,
@@ -84,12 +118,23 @@ pub enum CommandError {
     ScriptInUse(String),
     UnknownGroup(GroupId),
     GroupInUse(GroupId),
+    UnknownChannelsGroup(ChannelsGroupId),
+    UnknownCueStack(CueStackId),
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
     UnknownWidget(WidgetId),
+    /// No button has a pad with these lights.
+    NoPads,
     /// The lower limit is above the upper one, or the value is not between them.
     SliderOutOfRange(WidgetId),
+    /// A clock has a time that no day has.
+    NotATime(WidgetId),
+    TooManyBands(WidgetId),
+    /// A control of a matrix widget is for a colour that no matrix has, or that is more than 0xRRGGBB.
+    TooManyColours(WidgetId),
+    /// A place on an XY pad has to be from 0 to 256, and a limit of a head from 0 to 1.
+    PadOutOfRange(WidgetId),
     UnknownPage {
         frame: WidgetId,
         page: u16,
@@ -98,8 +143,16 @@ pub enum CommandError {
     NotAFrame(WidgetId),
     /// The frame would be in itself, directly or through others.
     InsideItself(WidgetId),
+    /// Too many frames would be inside each other.
+    TooManyFrames(WidgetId),
     UnknownMidiTemplate(String),
+    UnknownProfile(String),
     ModifierInUse(String),
+    /// A side of the stage is 0 or too long.
+    InvalidStage,
+    /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
+    /// missing, or a value is not possible.
+    InvalidPlace(FixtureId),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
     AddressTaken {
@@ -118,6 +171,7 @@ impl fmt::Display for CommandError {
             Self::UnknownDefinition(key) => write!(f, "fixture type {} is not in the show", key.0),
             Self::UnknownFixture(id) => write!(f, "fixture {} does not exist", id.0),
             Self::UnknownFunction(id) => write!(f, "function {} does not exist", id.0),
+            Self::InvalidTempo(id) => write!(f, "function {} has tempo changes out of order", id.0),
             Self::NotAScene(id) => write!(f, "function {} is not a scene", id.0),
             Self::FunctionInUse { function, by } => {
                 write!(f, "function {} is still used by function {}", function.0, by.0)
@@ -133,9 +187,22 @@ impl fmt::Display for CommandError {
             Self::ScriptInUse(name) => write!(f, "script {name} is still in use"),
             Self::UnknownGroup(id) => write!(f, "fixture group {} does not exist", id.0),
             Self::GroupInUse(id) => write!(f, "fixture group {} is still in use", id.0),
+            Self::UnknownChannelsGroup(id) => {
+                write!(f, "channels group {} does not exist", id.0)
+            }
+            Self::UnknownCueStack(id) => write!(f, "playback {} has no cues", u64::from(id.0) + 1),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
+            Self::NoPads => write!(f, "no button has a pad with these lights"),
+            Self::NotATime(id) => write!(f, "clock {} has a time after midnight", id.0),
+            Self::TooManyBands(id) => {
+                write!(f, "audio triggers {} do not have that many bands", id.0)
+            }
+            Self::TooManyColours(id) => {
+                write!(f, "matrix widget {} has a control for a colour that does not exist", id.0)
+            }
+            Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {
                 write!(f, "the value of slider {} is not between its limits", id.0)
             }
@@ -143,12 +210,20 @@ impl fmt::Display for CommandError {
                 write!(f, "frame {} has no page {}", frame.0, u32::from(*page) + 1)
             }
             Self::NotAFrame(id) => write!(f, "widget {} is not a frame", id.0),
+            Self::TooManyFrames(id) => {
+                write!(f, "widget {} would be inside too many frames", id.0)
+            }
             Self::InsideItself(id) => write!(f, "frame {} would be inside itself", id.0),
             Self::UnknownMidiTemplate(name) => {
                 write!(f, "MIDI template {name} is not in the show")
             }
+            Self::UnknownProfile(name) => write!(f, "input profile {name} is not in the show"),
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
+            Self::InvalidStage => {
+                write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
+            }
+            Self::InvalidPlace(id) => write!(f, "fixture {} cannot stand there", id.0),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
             }
@@ -227,10 +302,17 @@ impl Command {
             Self::RemoveFixture(id) => {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
                 let mut undo = vec![Self::PutFixture(*id, old)];
+                undo.extend(show.places.remove(id).map(|places| Self::PutPlaces(*id, places)));
                 for (group_id, group) in &mut show.groups {
                     if group.heads.iter().any(|head| head.fixture == *id) {
                         undo.push(Self::PutGroup(*group_id, group.clone()));
                         group.heads.retain(|head| head.fixture != *id);
+                    }
+                }
+                for (group_id, group) in &mut show.channels_groups {
+                    if group.uses(*id) {
+                        undo.push(Self::PutChannelsGroup(*group_id, group.clone()));
+                        group.channels.retain(|(fixture, _)| fixture != id);
                     }
                 }
                 for (function_id, function) in &mut show.functions {
@@ -240,12 +322,53 @@ impl Command {
                     }
                 }
                 for (widget_id, widget) in &mut show.console {
-                    if widget.channels().iter().any(|(fixture, _)| fixture == id) {
+                    if widget.uses_fixture(*id) {
                         undo.push(Self::PutWidget(*widget_id, widget.clone()));
                         widget.remove_fixture(*id);
                     }
                 }
                 Ok(undo)
+            }
+            Self::SetStagePlan(plan) => {
+                if !plan.is_valid() {
+                    return Err(CommandError::InvalidStage);
+                }
+                let old = std::mem::replace(&mut show.stage, plan.clone());
+                let is_unfolded = old.view == StageView::Flat && plan.view != StageView::Flat;
+                let is_folded = old.view != StageView::Flat && plan.view == StageView::Flat;
+                let mut undo = vec![Self::SetStagePlan(old)];
+                if is_folded {
+                    // The command before unfolds them, although they are in place.
+                    let places = show.places.iter();
+                    undo.extend(places.map(|(id, places)| Self::PutPlaces(*id, places.clone())));
+                }
+                if is_unfolded {
+                    for (id, places) in &mut show.places {
+                        undo.push(Self::PutPlaces(*id, places.clone()));
+                        for at in places {
+                            at.position = plan.unfold(at.position);
+                        }
+                    }
+                }
+                Ok(undo)
+            }
+            Self::PutPlaces(id, places) => {
+                if !show.fixtures.contains_key(id) {
+                    return Err(CommandError::UnknownFixture(*id));
+                }
+                let mut known = BTreeSet::new();
+                let is_valid =
+                    places.iter().all(|at| at.is_valid() && known.insert((at.head, at.copy)));
+                if !is_valid || !places.is_empty() && !known.contains(&(0, 0)) {
+                    return Err(CommandError::InvalidPlace(*id));
+                }
+                let mut places = places.clone();
+                places.sort_by_key(|at| (at.head, at.copy));
+                let old = match places.is_empty() {
+                    true => show.places.remove(id),
+                    false => show.places.insert(*id, places),
+                };
+                Ok(vec![Self::PutPlaces(*id, old.unwrap_or_default())])
             }
             Self::PutScript(name, source) => {
                 Ok(vec![match show.scripts.insert(name.clone(), source.clone()) {
@@ -255,7 +378,9 @@ impl Command {
             }
             Self::RemoveScript(name) => {
                 let mut matrices = matrices(show);
-                if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone())) {
+                if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone()))
+                    || show.console.values().any(|widget| widget.uses_script(name))
+                {
                     return Err(CommandError::ScriptInUse(name.clone()));
                 }
                 drop(matrices);
@@ -281,6 +406,21 @@ impl Command {
                 }
                 let old = show.groups.remove(id).ok_or(CommandError::UnknownGroup(*id))?;
                 Ok(vec![Self::PutGroup(*id, old)])
+            }
+            Self::PutChannelsGroup(id, group) => channels_group::put(show, *id, group),
+            Self::RemoveChannelsGroup(id) => channels_group::remove(show, *id),
+            Self::InsertChannelsGroup { id, group, before } => {
+                channels_group::insert(show, *id, group, *before)
+            }
+            Self::PutCueStack(id, stack) => {
+                Ok(vec![match show.cue_stacks.insert(*id, stack.clone()) {
+                    Some(old) => Self::PutCueStack(*id, old),
+                    None => Self::RemoveCueStack(*id),
+                }])
+            }
+            Self::RemoveCueStack(id) => {
+                let old = show.cue_stacks.remove(id).ok_or(CommandError::UnknownCueStack(*id))?;
+                Ok(vec![Self::PutCueStack(*id, old)])
             }
             Self::PutPalette(id, palette) => {
                 Ok(vec![match show.palettes.insert(*id, palette.clone()) {
@@ -309,6 +449,18 @@ impl Command {
                 }
                 let old = show.functions.remove(id).ok_or(CommandError::UnknownFunction(*id))?;
                 let mut undo = vec![Self::PutFunction(*id, old)];
+                for (&other_id, other) in &mut show.functions {
+                    let FunctionKind::Timeline(timeline) = &other.kind else { continue };
+                    if timeline.tracks.iter().all(|track| track.scene != Some(*id)) {
+                        continue;
+                    }
+                    undo.push(Self::PutFunction(other_id, other.clone()));
+                    if let FunctionKind::Timeline(timeline) = &mut other.kind {
+                        let tracks = timeline.tracks.iter_mut();
+                        let mut of_scene = tracks.filter(|track| track.scene == Some(*id));
+                        of_scene.by_ref().for_each(|track| track.scene = None);
+                    }
+                }
                 if show.startup == Some(*id) {
                     show.startup = None;
                     undo.push(Self::SetStartup(Some(*id)));
@@ -329,17 +481,35 @@ impl Command {
                 }])
             }
             Self::RemoveWidget(id) => {
+                let inside = show.widgets_inside(*id);
                 let old = show.console.remove(id).ok_or(CommandError::UnknownWidget(*id))?;
                 let mut undo = vec![Self::PutWidget(*id, old)];
-                let mut open = vec![*id];
-                while let Some(frame) = open.pop() {
-                    let inside = show.console.iter().filter(|(_, w)| w.parent == Some(frame));
-                    let inside: Vec<_> = inside.map(|(&id, _)| id).collect();
-                    for id in inside {
-                        let widget = show.console.remove(&id).expect("found just now");
-                        undo.push(Self::PutWidget(id, widget));
-                        open.push(id);
+                for id in inside {
+                    let widget = show.console.remove(&id).expect("found just now");
+                    undo.push(Self::PutWidget(id, widget));
+                }
+                let removed = Vec::from_iter(undo.iter().filter_map(|command| match command {
+                    Self::PutWidget(id, _) => Some(*id),
+                    _ => None,
+                }));
+                for (other, widget) in &mut show.console {
+                    if removed.iter().any(|id| widget.operates(*id)) {
+                        undo.push(Self::PutWidget(*other, widget.clone()));
+                        removed.iter().for_each(|id| widget.forget_widget(*id));
                     }
+                }
+                Ok(undo)
+            }
+            Self::ChangePadLights { from, to } => {
+                let mut undo = Vec::new();
+                for (id, widget) in &mut show.console {
+                    if widget.pad().is_some_and(|pad| pad.lights() == *from) {
+                        undo.push(Self::PutWidget(*id, widget.clone()));
+                        widget.pad_mut().expect("has one").set_lights(*to);
+                    }
+                }
+                if undo.is_empty() {
+                    return Err(CommandError::NoPads);
                 }
                 Ok(undo)
             }
@@ -348,6 +518,9 @@ impl Command {
                     return Err(CommandError::UnknownFunction(id));
                 }
                 Ok(vec![Self::SetStartup(std::mem::replace(&mut show.startup, *startup))])
+            }
+            Self::SetConsoleSize(size) => {
+                Ok(vec![Self::SetConsoleSize(std::mem::replace(&mut show.console_size, *size))])
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
@@ -373,6 +546,18 @@ impl Command {
                 let old = old.ok_or_else(|| CommandError::UnknownMidiTemplate(name.clone()))?;
                 Ok(vec![Self::PutMidiTemplate(name.clone(), old)])
             }
+            Self::PutProfile(profile) => {
+                let name = profile.name();
+                Ok(vec![match show.profiles.insert(name.clone(), profile.clone()) {
+                    Some(old) => Self::PutProfile(old),
+                    None => Self::RemoveProfile(name),
+                }])
+            }
+            Self::RemoveProfile(name) => {
+                let old = show.profiles.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownProfile(name.clone()))?;
+                Ok(vec![Self::PutProfile(old)])
+            }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =
                     show.fixtures.get(fixture).ok_or(CommandError::UnknownFixture(*fixture))?;
@@ -384,6 +569,13 @@ impl Command {
                 }
                 let function = show.functions.get_mut(scene_id);
                 let function = function.ok_or(CommandError::UnknownFunction(*scene_id))?;
+                let before = function.scene().ok_or(CommandError::NotAScene(*scene_id))?;
+                // To undo it has to take the fixture out again, too.
+                let undo_new = match (before.values.contains_key(fixture), value) {
+                    (true, _) => None,
+                    (false, None) => return Ok(vec![self.clone()]),
+                    (false, Some(_)) => Some(Self::PutFunction(*scene_id, function.clone())),
+                };
                 let FunctionKind::Scene(scene) = &mut function.kind else {
                     return Err(CommandError::NotAScene(*scene_id));
                 };
@@ -392,15 +584,12 @@ impl Command {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
-                if values.is_empty() {
-                    scene.values.remove(fixture);
-                }
-                Ok(vec![Self::SetSceneChannel {
+                Ok(vec![undo_new.unwrap_or(Self::SetSceneChannel {
                     scene: *scene_id,
                     fixture: *fixture,
                     channel: *channel,
                     value: old,
-                }])
+                })])
             }
         }
     }
@@ -426,14 +615,15 @@ fn check_users_of(show: &Show, key: &DefKey) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// The functions and sliders that use a fixture must find their channels.
+/// The functions, groups and widgets that use a fixture must find their channels.
 fn check_uses(show: &Show, id: FixtureId, channels: u16) -> Result<(), CommandError> {
     for function in show.functions.values() {
         check_values(id, channels, function)?;
     }
-    let mut used = show.console.values().flat_map(Widget::channels);
+    let groups = show.channels_groups.iter().flat_map(|(_, group)| &group.channels).copied();
+    let mut used = show.console.values().flat_map(Widget::channels).chain(groups);
     match used.find(|(fixture, channel)| *fixture == id && *channel >= channels) {
-        Some(&(fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
+        Some((fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
         None => Ok(()),
     }
 }
@@ -447,31 +637,20 @@ fn check_fixture(show: &Show, id: FixtureId, fixture: &Fixture) -> Result<(), Co
         def: fixture.def.clone(),
         mode: fixture.mode.clone(),
     })?;
-    let range = |fixture: &Fixture, channels: usize| {
-        let start = fixture.address as usize;
-        start..start + channels
-    };
-    let wanted = range(fixture, mode.channels.len());
-    if wanted.end > UNIVERSE_SIZE {
+    let channels = mode.channels.len();
+    if usize::from(fixture.address) + channels > UNIVERSE_SIZE {
         return Err(CommandError::AddressOutOfRange(id));
     }
     let mut settings = fixture.merge.keys().chain(&fixture.no_fade).chain(fixture.modifiers.keys());
-    if let Some(channel) = settings.find(|&&channel| channel as usize >= mode.channels.len()) {
+    if let Some(channel) = settings.find(|&&channel| channel as usize >= channels) {
         return Err(CommandError::UnknownChannel { fixture: id, channel: *channel });
     }
     if let Some(name) = fixture.modifiers.values().find(|&name| !show.modifiers.contains_key(name))
     {
         return Err(CommandError::UnknownModifier(name.clone()));
     }
-    let taken = show.fixtures.iter().find(|(other_id, other)| {
-        let used = range(other, show.channel_count(other));
-        **other_id != id
-            && other.universe == fixture.universe
-            && wanted.start < used.end
-            && used.start < wanted.end
-    });
-    match taken {
-        Some((by, _)) => Err(CommandError::AddressTaken { fixture: id, by: *by }),
+    match show.taken_by(fixture.universe, fixture.address, channels, Some(id)) {
+        Some(by) => Err(CommandError::AddressTaken { fixture: id, by }),
         None => Ok(()),
     }
 }
@@ -497,6 +676,10 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
         if let Some(&id) = scene.palette_groups.iter().find(|id| !show.groups.contains_key(id)) {
             return Err(CommandError::UnknownGroup(id));
         }
+        let groups = |id| show.channels_groups.iter().any(|(known, _)| *known == id);
+        if let Some(&(id, _)) = scene.channels_groups.iter().find(|(id, _)| !groups(*id)) {
+            return Err(CommandError::UnknownChannelsGroup(id));
+        }
         if let Some(&id) = scene.palettes.iter().find(|id| !show.palettes.contains_key(id)) {
             return Err(CommandError::UnknownPalette(id));
         }
@@ -511,12 +694,30 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
             return Err(CommandError::UnknownScript(name.clone()));
         }
     }
+    if let FunctionKind::Timeline(timeline) = &function.kind {
+        if !timeline.tempo.is_valid() {
+            return Err(CommandError::InvalidTempo(id));
+        }
+        for scene in timeline.tracks.iter().filter_map(|track| track.scene) {
+            let function =
+                show.functions.get(&scene).ok_or(CommandError::UnknownFunction(scene))?;
+            if function.scene().is_none() {
+                return Err(CommandError::NotAScene(scene));
+            }
+        }
+    }
     if let FunctionKind::Sequence(sequence) = &function.kind
         && show.functions.get(&sequence.scene).is_some_and(|scene| scene.scene().is_none())
     {
         return Err(CommandError::NotAScene(sequence.scene));
     }
-    let is_bound = |other: &Function| matches!(&other.kind, FunctionKind::Sequence(sequence) if sequence.scene == id);
+    let is_bound = |other: &Function| match &other.kind {
+        FunctionKind::Sequence(sequence) => sequence.scene == id,
+        FunctionKind::Timeline(timeline) => {
+            timeline.tracks.iter().any(|track| track.scene == Some(id))
+        }
+        _ => false,
+    };
     if function.scene().is_none() && show.functions.values().any(is_bound) {
         return Err(CommandError::NotAScene(id));
     }

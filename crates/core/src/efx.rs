@@ -2,7 +2,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FixtureId, RunOrder};
+use crate::{FixtureId, PadRange, RunOrder, Speed};
 
 /// Moves fixtures along a shape, or runs their dimmer or colour along it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,7 +118,15 @@ fn radians(degrees: u32) -> f64 {
 
 impl Efx {
     /// `angle` is the progress through one round, from 0 to 2π. `scale` shrinks the shape.
-    fn point(&self, fixture: &EfxFixture, same_way: bool, angle: f32, scale: f32) -> (f32, f32) {
+    /// `window` is the area to use instead of its own.
+    fn point(
+        &self,
+        window: Option<PadRange>,
+        fixture: &EfxFixture,
+        same_way: bool,
+        angle: f32,
+        scale: f32,
+    ) -> (f32, f32) {
         let mut angle = match self.shape {
             _ if same_way => angle,
             Shape::Line if f64::from(angle) > PI => (f64::from(angle) - PI) as f32,
@@ -134,11 +142,17 @@ impl Efx {
         let (x, y) = self.shape_at(angle);
         let (sin, cos) = radians(self.rotation.into()).sin_cos();
         let (x, y) = (f64::from(x), f64::from(y));
-        let width = f64::from(f32::from(self.width) * scale);
-        let height = f64::from(f32::from(self.height) * scale);
+        // Its middle, and half its size.
+        let half = |(from, to): (u16, u16)| {
+            (f64::from(from) + f64::from(to - from) / 2.0, f32::from(to - from) / 2.0)
+        };
+        let own = |axis: Axis, size: u8| (f64::from(axis.offset), f32::from(size));
+        let (middle_x, width) = window.map_or(own(self.x, self.width), |window| half(window.x));
+        let (middle_y, height) = window.map_or(own(self.y, self.height), |window| half(window.y));
+        let (width, height) = (f64::from(width * scale), f64::from(height * scale));
         (
-            (f64::from(self.x.offset) + x * cos * width + y * sin * height) as f32,
-            (f64::from(self.y.offset) + -x * sin * width + y * cos * height) as f32,
+            (middle_x + x * cos * width + y * sin * height) as f32,
+            (middle_y + -x * sin * width + y * cos * height) as f32,
         )
     }
 
@@ -234,8 +248,9 @@ fn delay_ms(efx: &Efx, loop_ms: u32) -> u32 {
 }
 
 impl EfxRun {
-    pub fn new(efx: &Efx) -> Self {
-        Self { elapsed_ms: 0, entries: vec![Entry::default(); efx.fixtures.len()] }
+    /// `start_ms` only shortens the fade in, like in QLC+.
+    pub fn new(efx: &Efx, start_ms: u32) -> Self {
+        Self { elapsed_ms: start_ms, entries: vec![Entry::default(); efx.fixtures.len()] }
     }
 
     /// Goes on from the same point after an edit.
@@ -265,6 +280,7 @@ impl EfxRun {
     pub fn advance(
         &mut self,
         efx: &Efx,
+        window: Option<PadRange>,
         fade_in_ms: u32,
         duration_ms: u32,
         tick_ms: u32,
@@ -308,10 +324,71 @@ impl EfxRun {
             let angle = position as f32 * (PI * 2.0) as f32 / loop_ms as f32;
             entry.angle = angle;
             let same_way = (fixture.backward != entry.turned) == efx.backward;
-            let (x, y) = efx.point(fixture, same_way, angle, scale);
+            let (x, y) = efx.point(window, fixture, same_way, angle, scale);
             moves.push(Move { entry: index, x, y, level: level(fixture, angle) });
         }
         Some(moves)
+    }
+}
+
+/// Plays an effect without the stage, for whoever edits it. It starts again when it is over.
+#[derive(Debug)]
+pub struct EfxPreview {
+    efx: Efx,
+    speed: Speed,
+    run: EfxRun,
+}
+
+impl EfxPreview {
+    pub fn new(efx: Efx, speed: Speed) -> Self {
+        let efx = Self::without_waiting(efx);
+        let run = EfxRun::new(&efx, 0);
+        Self { efx, speed, run }
+    }
+
+    /// A serial effect is shown as it is once every fixture had its first turn, like in QLC+.
+    fn without_waiting(efx: Efx) -> Efx {
+        let spread = if efx.spread == Spread::Serial { Spread::Asymmetric } else { efx.spread };
+        Efx { spread, ..efx }
+    }
+
+    /// Goes on from the same point with other settings, as on stage.
+    pub fn change(&mut self, efx: Efx, speed: Speed) {
+        let efx = Self::without_waiting(efx);
+        self.run.adapt(&efx);
+        if speed != self.speed {
+            self.run.change_duration(&efx, speed.fade_in, speed.duration);
+        }
+        (self.efx, self.speed) = (efx, speed);
+    }
+
+    /// The shape as a closed line, in DMX steps. It can lie outside of what a channel can do.
+    pub fn outline(&self) -> Vec<(f32, f32)> {
+        const POINTS: u16 = 512;
+        let start = EfxFixture {
+            fixture: FixtureId(0),
+            head: 0,
+            drives: Drives::Position,
+            backward: false,
+            start_offset: 0,
+        };
+        let angle = |point| f32::from(point) * (PI * 2.0) as f32 / f32::from(POINTS);
+        (0..POINTS)
+            .map(|point| self.efx.point(None, &start, !self.efx.backward, angle(point), 1.0))
+            .collect()
+    }
+
+    /// Where each of [`Efx::fixtures`] is now. `None` for those that are done.
+    pub fn advance(&mut self, tick_ms: u32) -> Vec<Option<(f32, f32)>> {
+        let mut places = vec![None; self.efx.fixtures.len()];
+        let Speed { fade_in, duration, .. } = self.speed;
+        match self.run.advance(&self.efx, None, fade_in, duration, tick_ms) {
+            Some(moves) => {
+                moves.iter().for_each(|at| places[at.entry] = Some((at.x, at.y)));
+            }
+            None => self.run = EfxRun::new(&self.efx, 0),
+        }
+        places
     }
 }
 

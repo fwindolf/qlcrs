@@ -15,6 +15,10 @@ One engine owns the show and the output. Clients ask it for changes, adapters ta
 | A7 | Can a later client use it without new work? | New requests, events, permissions | It works only for the window, needs knowledge of a screen, or is protected only by a disabled button |
 | A8 | Is it as small as the task? | New crates, traits, layers, settings, dependencies | A part exists for something nobody uses yet, or a dependency replaces a few lines |
 
+One exception to A1 and A7: the window runs the scripts of matrices itself, for the preview, their options and "Save as
+sequence". The preview draws up to 50 pictures a second of a matrix that nobody has started, which is no work for the
+engine during a show. When a second client edits matrices, the options and the steps become requests.
+
 For A6, name each new or changed exchange and answer three cases: it dies before, during and after. For A5, follow the
 calls from the loop; do not trust a name. A new dependency is worth its size and upkeep, is maintained, builds on
 Windows, macOS and Linux, and has a licence that fits Apache-2.0.

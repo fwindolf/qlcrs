@@ -7,9 +7,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::Patch;
+use qlcrs_core::{KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId};
 
-use crate::{Frame, Light, LineId, LineState, Reply, Request, Role};
+use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
 
 const PING_INTERVAL: Duration = Duration::from_millis(100);
 /// An adapter that takes longer to answer hangs.
@@ -20,6 +20,16 @@ const EXIT_WITHIN: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(5);
 /// After this long, a failure counts as the first one again.
 const STABLE_AFTER: Duration = Duration::from_secs(10);
+
+/// How many names a line can learn from its device, and how long each can be.
+const MOST_NAMES: usize = 4096;
+const LONGEST_NAME: usize = 255;
+/// How many settings of a line, devices and nodes the engine hears of.
+const MOST_SETTINGS: usize = 64;
+const MOST_DEVICES: usize = 256;
+const MOST_NODES: usize = 256;
+/// How many channels of a line are remembered.
+const MOST_HEARD: usize = 1 << 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -38,12 +48,28 @@ pub enum Event {
         channel: u32,
         value: u8,
     },
+    /// See [`Reply::Settings`].
+    Settings {
+        line: LineId,
+        options: BTreeMap<String, String>,
+    },
+    /// See [`Reply::Devices`].
+    Devices(Vec<KnownDevice>),
+    Nodes(Vec<Node>),
+    Sound {
+        sound: SoundId,
+        state: SoundState,
+    },
+    Heard(Vec<(ListenerId, Levels)>),
+    /// See [`Reply::InputProblem`].
+    InputProblem(Option<String>),
 }
 
 /// An adapter program that is kept running.
 ///
 /// No method waits for the program. What the program has to know after a restart is kept here:
-/// the open lines with the last frame, the lights and the device of each.
+/// the open lines with the last frame, the lights, the device, the names and the inputs of each, and the
+/// sounds with their positions, and who listens.
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<Shared>,
@@ -59,6 +85,9 @@ enum Signal {
     Restart,
     Stop,
 }
+
+/// A sound that has to wait for longer goes on where it would be by then.
+const NOTICEABLE: Duration = Duration::from_millis(50);
 
 /// What a wait for the program led to.
 enum Outcome {
@@ -80,6 +109,13 @@ struct State {
     to_close: BTreeSet<LineId>,
     to_send: BTreeSet<LineId>,
     to_light: BTreeSet<(LineId, u32)>,
+    sounds: BTreeMap<SoundId, Sound>,
+    to_play: BTreeSet<SoundId>,
+    to_adjust: BTreeSet<SoundId>,
+    /// With the time to fade out.
+    to_end: BTreeMap<SoundId, u32>,
+    listeners: Vec<(ListenerId, Listener)>,
+    to_listen: bool,
     ping: Option<u64>,
     /// Ends the thread that writes to the program.
     ended: bool,
@@ -90,6 +126,32 @@ struct Line {
     settings: LineSettings,
     frame: Option<Frame>,
     lights: BTreeMap<u32, Light>,
+    heard: BTreeMap<u32, u8>,
+    /// The names that came from the device.
+    learned: BTreeMap<u32, String>,
+}
+
+#[derive(Debug)]
+struct Sound {
+    settings: SoundSettings,
+    /// When it was at the position in the settings.
+    at: Instant,
+}
+
+impl Sound {
+    fn has_come_to(&mut self, position_ms: u32) {
+        self.settings.position_ms = position_ms;
+        self.at = Instant::now();
+    }
+
+    /// Counts the time since the last report.
+    fn count(&mut self) {
+        if !self.settings.is_paused {
+            let since = u32::try_from(self.at.elapsed().as_millis()).unwrap_or(u32::MAX);
+            self.settings.position_ms = self.settings.position_ms.saturating_add(since);
+        }
+        self.at = Instant::now();
+    }
 }
 
 /// See [`Request::Open`].
@@ -99,6 +161,7 @@ pub struct LineSettings {
     pub role: Role,
     pub patch: Patch,
     pub init: Option<Vec<u8>>,
+    pub names: BTreeMap<u32, String>,
 }
 
 impl Adapter {
@@ -120,7 +183,12 @@ impl Adapter {
     /// Also replaces the line if it is open already.
     pub fn open(&self, line: LineId, settings: LineSettings) {
         let mut state = self.shared.lock();
-        state.lines.insert(line, Line { settings, frame: None, lights: BTreeMap::new() });
+        // What the console has is still from there.
+        let old = state.lines.remove(&line).map(|old| (old.heard, old.learned));
+        let (heard, learned) = old.unwrap_or_default();
+        state
+            .lines
+            .insert(line, Line { settings, frame: None, lights: BTreeMap::new(), heard, learned });
         state.to_send.remove(&line);
         state.to_light.retain(|(id, _)| *id != line);
         state.to_open.insert(line);
@@ -152,6 +220,48 @@ impl Adapter {
         if let Some(open) = state.lines.get_mut(&line) {
             open.lights.insert(channel, light);
             state.to_light.insert((line, channel));
+            self.shared.changed.notify_all();
+        }
+    }
+
+    /// A control already shows this, because somebody has moved it. Only a new program has to be told.
+    pub fn has_moved(&self, line: LineId, channel: u32, light: Light) {
+        if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+            open.lights.insert(channel, light);
+        }
+    }
+
+    pub fn play(&self, sound: SoundId, settings: SoundSettings) {
+        let mut state = self.shared.lock();
+        state.sounds.insert(sound, Sound { settings, at: Instant::now() });
+        state.to_play.insert(sound);
+        self.shared.changed.notify_all();
+    }
+
+    pub fn adjust(&self, sound: SoundId, volume: f64, is_paused: bool) {
+        let mut state = self.shared.lock();
+        if let Some(playing) = state.sounds.get_mut(&sound) {
+            playing.count();
+            (playing.settings.volume, playing.settings.is_paused) = (volume, is_paused);
+            state.to_adjust.insert(sound);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    pub fn end_sound(&self, sound: SoundId, fade_out_ms: u32) {
+        let mut state = self.shared.lock();
+        if state.forget_sound(sound) {
+            state.to_end.insert(sound, fade_out_ms);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    /// Who listens to the sound input from now on.
+    pub fn listen(&self, listeners: Vec<(ListenerId, Listener)>) {
+        let mut state = self.shared.lock();
+        if state.listeners != listeners {
+            state.listeners = listeners;
+            state.to_listen = true;
             self.shared.changed.notify_all();
         }
     }
@@ -188,8 +298,19 @@ impl State {
         };
         self.to_light = self.lines.iter().flat_map(lights).collect();
         self.to_close.clear();
+        self.to_play = self.sounds.keys().copied().collect();
+        self.to_adjust.clear();
+        self.to_end.clear();
+        self.to_listen = !self.listeners.is_empty();
         self.ping = None;
         self.ended = false;
+    }
+
+    /// Returns whether there was one.
+    fn forget_sound(&mut self, id: SoundId) -> bool {
+        self.to_play.remove(&id);
+        self.to_adjust.remove(&id);
+        self.sounds.remove(&id).is_some()
     }
 
     fn take_requests(&mut self) -> Vec<Request> {
@@ -197,8 +318,11 @@ impl State {
         let closed = std::mem::take(&mut self.to_close).into_iter();
         requests.extend(closed.map(|line| Request::Close { line }));
         for id in std::mem::take(&mut self.to_open) {
-            let LineSettings { universe, role, patch, init } = self.lines[&id].settings.clone();
-            requests.push(Request::Open { line: id, universe, role, patch, init });
+            let Line { settings, heard, learned, .. } = &self.lines[&id];
+            let LineSettings { universe, role, patch, init, mut names } = settings.clone();
+            names.extend(learned.clone());
+            let heard = heard.clone();
+            requests.push(Request::Open { line: id, universe, role, patch, init, names, heard });
         }
         for id in std::mem::take(&mut self.to_send) {
             if let Some(frame) = self.lines[&id].frame.clone() {
@@ -208,6 +332,25 @@ impl State {
         for (id, channel) in std::mem::take(&mut self.to_light) {
             let light = self.lines[&id].lights[&channel];
             requests.push(Request::Light { line: id, channel, light });
+        }
+        for (sound, fade_out_ms) in std::mem::take(&mut self.to_end) {
+            requests.push(Request::EndSound { sound, fade_out_ms });
+        }
+        for id in std::mem::take(&mut self.to_play) {
+            self.to_adjust.remove(&id);
+            let sound = self.sounds.get_mut(&id).expect("removed together");
+            // Otherwise the very beginning would be missing.
+            if sound.at.elapsed() >= NOTICEABLE {
+                sound.count();
+            }
+            requests.push(Request::Play { sound: id, settings: sound.settings.clone() });
+        }
+        for id in std::mem::take(&mut self.to_adjust) {
+            let SoundSettings { volume, is_paused, .. } = self.sounds[&id].settings;
+            requests.push(Request::Adjust { sound: id, volume, is_paused });
+        }
+        if std::mem::take(&mut self.to_listen) {
+            requests.push(Request::Listen(self.listeners.clone()));
         }
         requests.extend(self.ping.take().map(|number| Request::Ping { number }));
         requests
@@ -297,6 +440,20 @@ impl<R: Fn(Event)> Supervisor<R> {
         }
     }
 
+    /// Notes where a sound is, and whether it still matters.
+    fn is_known(&self, id: SoundId, state: &SoundState) -> bool {
+        let mut shared = self.shared.lock();
+        match (shared.sounds.get_mut(&id), state) {
+            (None, _) => return false,
+            (Some(sound), SoundState::At(position_ms)) => sound.has_come_to(*position_ms),
+            (Some(_), SoundState::Ended | SoundState::Failed(_)) => {
+                shared.forget_sound(id);
+            }
+            (Some(_), SoundState::Problem(_)) => {}
+        }
+        true
+    }
+
     fn watch(&self) -> Outcome {
         let mut number = 0;
         let mut running = false;
@@ -328,8 +485,43 @@ impl<R: Fn(Event)> Supervisor<R> {
                         open.settings.patch.device = device;
                     }
                 }
+                Ok(Signal::Reply(Reply::Name { line, channel, name })) => {
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line) {
+                        let names = &mut open.learned;
+                        let fits = names.len() < MOST_NAMES || names.contains_key(&channel);
+                        if fits && name.len() <= LONGEST_NAME {
+                            names.insert(channel, name);
+                        }
+                    }
+                }
+                Ok(Signal::Reply(Reply::Settings { line, options })) => {
+                    let options = options.into_iter().take(MOST_SETTINGS).collect();
+                    (self.report)(Event::Settings { line, options });
+                }
+                Ok(Signal::Reply(Reply::Devices(mut devices))) => {
+                    devices.truncate(MOST_DEVICES);
+                    (self.report)(Event::Devices(devices));
+                }
+                Ok(Signal::Reply(Reply::Nodes(mut nodes))) => {
+                    nodes.truncate(MOST_NODES);
+                    (self.report)(Event::Nodes(nodes));
+                }
                 Ok(Signal::Reply(Reply::Input { line, channel, value })) => {
+                    if let Some(open) = self.shared.lock().lines.get_mut(&line)
+                        && (open.heard.len() < MOST_HEARD || open.heard.contains_key(&channel))
+                    {
+                        open.heard.insert(channel, value);
+                    }
                     (self.report)(Event::Input { line, channel, value });
+                }
+                Ok(Signal::Reply(Reply::Sound { sound, state })) => {
+                    if self.is_known(sound, &state) {
+                        (self.report)(Event::Sound { sound, state });
+                    }
+                }
+                Ok(Signal::Reply(Reply::Heard(levels))) => (self.report)(Event::Heard(levels)),
+                Ok(Signal::Reply(Reply::InputProblem(problem))) => {
+                    (self.report)(Event::InputProblem(problem));
                 }
                 // The reason follows from how the program ended.
                 Ok(Signal::Closed) => return Outcome::Failed(String::new()),

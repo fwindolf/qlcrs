@@ -3,19 +3,27 @@
 //! The file is written when somebody changes something, and otherwise twice a minute, so that it
 //! does not wear out the disk. Where effects and chasers are since then is calculated.
 
-use std::fs::{self, File};
-use std::hash::{DefaultHasher, Hasher};
-use std::io::{self, Write};
+use std::collections::{BTreeSet, VecDeque};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use qlcrs_api::{own_folder, write_whole};
 use qlcrs_core::{
-    DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback, Show,
+    ClockKind, DeskState, FunctionId, LiveAction, Plan, Playback, RestoredPlayback, SavedPlayback,
+    Show, SimpleDeskState, WidgetKind, WidgetState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::journal::{
+    Edit, Fingerprint, Journal, Recovered, Step, Unsaved, new_show, same_spelling,
+};
+use crate::save::Saved;
 
 /// The shortest time between two writes.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -36,6 +44,7 @@ type Started = Vec<(FunctionId, Option<f64>)>;
 struct Kept<'a> {
     project: &'a Path,
     show: Option<u64>,
+    edits: u64,
     saved_ms: u64,
     ended: bool,
     started: &'a Started,
@@ -43,6 +52,7 @@ struct Kept<'a> {
     blackout: bool,
     operating: bool,
     desk: &'a DeskState,
+    simple_desk: &'a SimpleDeskState,
     playback: SavedPlayback<'a>,
 }
 
@@ -50,8 +60,11 @@ struct Kept<'a> {
 #[derive(Deserialize)]
 pub struct Found {
     project: PathBuf,
-    /// See [`fingerprint`]. `None` if the show was edited, because edits are lost with the engine.
+    /// The [`Fingerprint`] of the project file. `None` if something else was running.
     show: Option<u64>,
+    /// How many edits there were since. Older versions kept no edited show.
+    #[serde(default)]
+    edits: u64,
     saved_ms: u64,
     /// The engine was ended on purpose, right after this was written.
     ended: bool,
@@ -62,15 +75,10 @@ pub struct Found {
     #[serde(default)]
     operating: bool,
     desk: DeskState,
+    #[serde(default)]
+    simple_desk: SimpleDeskState,
     /// Another version of the program may not be able to read it.
     playback: Value,
-}
-
-/// Tells whether a file still holds the same show.
-fn fingerprint(show: &Show) -> Option<u64> {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(&serde_json::to_vec(show).ok()?);
-    Some(hasher.finish())
 }
 
 fn since_1970(time: SystemTime) -> Duration {
@@ -84,10 +92,16 @@ fn find(path: &Path, now: SystemTime) -> Option<Found> {
 }
 
 impl Found {
-    /// Goes on with the show. If it is not the same one any more, its functions start again.
-    pub fn restore(self, show: &Show, playback: &mut Playback) {
-        let is_same = self.show.is_some() && self.show == fingerprint(show);
-        if is_same && let Ok(saved) = RestoredPlayback::deserialize(&self.playback) {
+    /// Goes on with the show. `kept` is the one that was running, before the latest edits. If it is
+    /// not known, the functions of `show` start again.
+    fn restore(self, kept: Option<&Show>, show: &Show, playback: &mut Playback) {
+        let saved = RestoredPlayback::deserialize(&self.playback).ok();
+        if let Some(saved) = &saved {
+            playback.restore_looks(saved);
+        }
+        if let Some(kept) = kept
+            && let Some(saved) = saved
+        {
             let later = match self.ended {
                 true => Duration::ZERO,
                 // If it is longer, the engine was not there for the rest of the time.
@@ -95,7 +109,7 @@ impl Found {
                     .saturating_sub(Duration::from_millis(self.saved_ms))
                     .min(PERIOD),
             };
-            if playback.restore(Plan::new(show).into(), saved, later) {
+            if playback.restore(Plan::new(kept).into(), saved, later) {
                 return;
             }
         }
@@ -103,6 +117,7 @@ impl Found {
         playback.act(LiveAction::GrandMaster(self.grand_master));
         playback.act(LiveAction::Blackout(self.blackout));
         playback.restore_desk(self.operating, &self.desk);
+        playback.restore_simple_desk(&self.simple_desk);
         for (id, level) in self.started {
             if show.functions.contains_key(&id) {
                 if let Some(level) = level {
@@ -111,16 +126,19 @@ impl Found {
                 playback.act(LiveAction::Start(id));
             }
         }
+        playback.restore_cues(&self.desk);
     }
 }
 
 /// Decides when to write, and what.
 #[derive(Default)]
 struct Memory {
+    /// [`new_show`] without a file, and `None` until somebody opens or edits a show.
     project: Option<PathBuf>,
-    show: Option<u64>,
+    /// `None` if the show cannot be written.
+    journal: Option<Journal>,
     touched: bool,
-    known: Option<(Started, u8, bool, bool, DeskState)>,
+    known: Option<(Started, u8, bool, bool, DeskState, SimpleDeskState)>,
     /// Since the last look, which is at least `pause` ago when something is written.
     since: Duration,
     pause: Duration,
@@ -128,15 +146,26 @@ struct Memory {
 }
 
 impl Memory {
-    /// The next content of the file, if it is time for one.
-    fn after(&mut self, elapsed: Duration, playback: &Playback) -> Option<Vec<u8>> {
+    /// What has to be written, if it is time for something.
+    fn after(&mut self, elapsed: Duration, playback: &Playback, show: &Show) -> Batch {
+        if let Some(journal) = &mut self.journal {
+            journal.after(elapsed);
+        }
         self.since = self.since.saturating_add(elapsed);
         self.since_written = self.since_written.saturating_add(elapsed);
         if self.since < self.pause {
-            return None;
+            return Batch::default();
         }
         self.since = Duration::ZERO;
-        self.pause = PAUSE;
+        let (step, step_bytes) = self.journal.as_mut().and_then(|it| it.step(show)).unzip();
+        let content = self.next_content(playback, show);
+        let bytes = step_bytes.unwrap_or(0) + content.as_ref().map_or(0, Vec::len);
+        self.pause = PAUSE.max(Duration::from_millis(bytes as u64 * 1_000 / BYTES_PER_SECOND));
+        Batch { steps: step.into_iter().collect(), content }
+    }
+
+    /// The next content of the state file, if there is something new.
+    fn next_content(&mut self, playback: &Playback, show: &Show) -> Option<Vec<u8>> {
         let started = playback.started();
         // A function can also end by itself.
         let ended = self.known.as_ref().is_some_and(|(known, ..)| *known != started);
@@ -145,24 +174,33 @@ impl Memory {
             return None;
         }
         let live = playback.state();
-        let now =
-            (started, live.grand_master, live.blackout, live.operating, playback.desk().clone());
+        let mut desk = playback.desk().clone();
+        for (id, state) in &mut desk {
+            // The time goes on by itself.
+            if let WidgetState::Clock(state) = state
+                && let Some(WidgetKind::Clock(clock)) = show.console.get(id).map(|it| &it.kind)
+                && (state.running || clock.kind == ClockKind::TimeOfDay)
+            {
+                state.seconds = 0;
+            }
+        }
+        let simple_desk = playback.simple_desk().clone();
+        let now = (started, live.grand_master, live.blackout, live.operating, desk, simple_desk);
         if self.known.as_ref() == Some(&now) && !is_time {
             return None;
         }
         self.since_written = Duration::ZERO;
         self.known = Some(now);
-        let content = self.content(playback, false)?;
-        self.pause =
-            PAUSE.max(Duration::from_millis(content.len() as u64 * 1_000 / BYTES_PER_SECOND));
-        Some(content)
+        self.content(playback, false)
     }
 
     fn content(&self, playback: &Playback, ended: bool) -> Option<Vec<u8>> {
         let live = playback.state();
+        let position = self.journal.as_ref().and_then(Journal::position);
         let kept = Kept {
             project: self.project.as_deref()?,
-            show: self.show,
+            show: position.map(|(show, _)| show),
+            edits: position.map_or(0, |(_, edits)| edits),
             saved_ms: since_1970(SystemTime::now()).as_millis() as u64,
             ended,
             started: &playback.started(),
@@ -170,22 +208,67 @@ impl Memory {
             blackout: live.blackout,
             operating: live.operating,
             desk: playback.desk(),
+            simple_desk: playback.simple_desk(),
             playback: playback.saved(),
         };
         serde_json::to_vec(&kept).inspect_err(|error| eprintln!("cannot keep: {error}")).ok()
     }
 }
 
-/// The newest content that is not on the disk yet. The show never waits for the disk.
+/// What belongs on the disk together: first the edits, then what is running with them.
+#[derive(Default)]
+struct Batch {
+    steps: VecDeque<Step>,
+    /// Of the state file.
+    content: Option<Vec<u8>>,
+}
+
+impl Batch {
+    fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.content.is_none()
+    }
+
+    fn add(&mut self, newer: Self) {
+        for step in newer.steps {
+            step.add_to(&mut self.steps);
+        }
+        self.content = newer.content.or(self.content.take());
+    }
+
+    /// Leaves what has to be tried again. What is running is written also without the edits, and
+    /// then the next engine starts its functions again. Sets `is_lost` if edits are lost.
+    fn write(&mut self, path: &Path, is_lost: &AtomicBool) -> io::Result<()> {
+        let mut result = Ok(());
+        self.steps.retain(|step| {
+            let Err(error) = step.run() else { return false };
+            result = Err(error);
+            // Adding to a file fails for good when it is gone.
+            let is_edit = matches!(step, Step::Append { .. });
+            is_lost.fetch_or(is_edit, Ordering::Relaxed);
+            !is_edit
+        });
+        if let Some(content) = &self.content {
+            match write_whole(path, content) {
+                Ok(()) => self.content = None,
+                Err(error) => result = Err(error),
+            }
+        }
+        result
+    }
+}
+
+/// What is not on the disk yet. The show never waits for the disk.
 #[derive(Default)]
 struct Outbox {
     state: Mutex<Waiting>,
+    /// The edits have to be written from the start.
+    is_lost: AtomicBool,
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct Waiting {
-    content: Option<Vec<u8>>,
+    batch: Batch,
     ended: bool,
 }
 
@@ -194,9 +277,9 @@ impl Outbox {
         self.state.lock().expect("no thread panics while it holds the lock")
     }
 
-    fn put(&self, content: Option<Vec<u8>>, ended: bool) {
+    fn put(&self, batch: Batch, ended: bool) {
         let mut waiting = self.lock();
-        waiting.content = content.or(waiting.content.take());
+        waiting.batch.add(batch);
         waiting.ended |= ended;
         self.changed.notify_all();
     }
@@ -206,28 +289,32 @@ impl Outbox {
         loop {
             let waiting = self
                 .changed
-                .wait_while(self.lock(), |waiting| waiting.content.is_none() && !waiting.ended);
+                .wait_while(self.lock(), |waiting| waiting.batch.is_empty() && !waiting.ended);
             let mut waiting = waiting.expect("no thread panics while it holds the lock");
-            let Some(content) = waiting.content.take() else { return };
+            if waiting.batch.is_empty() {
+                return;
+            }
+            let mut batch = std::mem::take(&mut waiting.batch);
             drop(waiting);
-            let Err(error) = write(path, &content) else {
+            let Err(error) = batch.write(path, &self.is_lost) else {
                 reported = false;
                 continue;
             };
             if !std::mem::replace(&mut reported, true) {
-                eprintln!("cannot keep what is running in {}: {error}", path.display());
+                eprintln!("cannot keep the state of the show in {}: {error}", path.display());
             }
-            let waiting = self.lock();
+            let mut waiting = self.lock();
+            // Something newer may have come, which gets its own try.
+            if waiting.ended && waiting.batch.is_empty() {
+                return;
+            }
+            batch.add(std::mem::take(&mut waiting.batch));
+            waiting.batch = batch;
             if waiting.ended {
-                // Something newer may have come, which gets its own try.
-                match waiting.content {
-                    Some(_) => continue,
-                    None => return,
-                }
+                continue;
             }
             let waiting = self.changed.wait_timeout_while(waiting, RETRY, |waiting| !waiting.ended);
-            let (mut waiting, _) = waiting.expect("no thread panics while it holds the lock");
-            waiting.content.get_or_insert(content);
+            drop(waiting.expect("no thread panics while it holds the lock"));
         }
     }
 }
@@ -235,6 +322,8 @@ impl Outbox {
 pub struct Keeper {
     path: PathBuf,
     found: Option<Found>,
+    /// The projects whose edits belong to this engine, and not to one before it.
+    own: BTreeSet<PathBuf>,
     memory: Memory,
     outbox: Arc<Outbox>,
     writer: Option<JoinHandle<()>>,
@@ -242,43 +331,90 @@ pub struct Keeper {
 
 impl Drop for Keeper {
     fn drop(&mut self) {
-        self.outbox.put(None, true);
+        self.outbox.put(Batch::default(), true);
     }
 }
 
 impl Keeper {
-    pub fn new(path: PathBuf) -> Self {
+    /// `show` is what is open until another one is opened.
+    pub fn new(path: PathBuf, show: &Show) -> Self {
         let found = find(&path, SystemTime::now());
         let outbox = Arc::<Outbox>::default();
         let (contents, target) = (outbox.clone(), path.clone());
         let writer = thread::spawn(move || contents.write_all(&target));
-        Self { path, found, memory: Memory::default(), outbox, writer: Some(writer) }
+        // Without a project, nothing is written before somebody edits the show.
+        let journal = Fingerprint::new(show).map(|file| Journal::new(&path, new_show(), file));
+        let memory = Memory { journal, ..Memory::default() };
+        Self { path, found, own: BTreeSet::new(), memory, outbox, writer: Some(writer) }
     }
 
-    /// What was running, if this is the first show since the start and the last one before it.
-    pub fn opened(&mut self, project: Option<&Path>, show: &Show) -> Option<Found> {
-        self.memory = Memory {
-            project: project.map(Into::into),
-            show: fingerprint(show),
-            touched: true,
-            ..Memory::default()
-        };
-        let found = self.found.take().filter(|found| Some(found.project.as_path()) == project);
+    /// Goes on with the edits that were not saved, and with what was running if this is the first
+    /// show since the start and the last one before it. The edits of the show before it are gone.
+    pub fn opened(
+        &mut self,
+        project: Option<&Path>,
+        show: Show,
+        unsaved: Unsaved,
+        playback: &mut Playback,
+    ) -> Recovered {
+        let before = self.memory.journal.take().and_then(|it| it.close(project.is_some()));
+        let project = project.unwrap_or(new_show());
+        self.outbox.put(Batch { steps: before.into_iter().collect(), content: None }, false);
+
+        let is_same = |found: &Found| same_spelling(project) == same_spelling(&found.project);
+        let found = self.found.take().filter(is_same);
         // If restoring it ends the engine, the next one starts without.
         let _ = fs::remove_file(&self.path);
-        found
+
+        let mut journal =
+            Fingerprint::new(&show).map(|file| Journal::new(&self.path, project, file));
+        let recovered = match &mut journal {
+            Some(journal) => {
+                let is_first = self.own.insert(same_spelling(project));
+                let unsaved = if is_first { unsaved } else { Unsaved::default() };
+                let file = journal.position().map(|(file, _)| file);
+                let edits = found.as_ref().filter(|it| it.show == file).map(|it| it.edits);
+                journal.recover(show, unsaved, edits)
+            }
+            None => Recovered::unedited(show),
+        };
+        if let Some(found) = found {
+            found.restore(recovered.kept.as_ref(), recovered.history.show(), playback);
+        }
+        self.memory =
+            Memory { project: Some(project.into()), journal, touched: true, ..Memory::default() };
+        recovered
     }
 
-    pub fn edited(&mut self) {
-        self.memory.touched = true;
-        if self.memory.show.take().is_some() {
-            self.memory.known = None;
+    pub fn edited(&mut self, edit: Edit) {
+        (self.memory.touched, self.memory.known) = (true, None);
+        self.memory.project.get_or_insert_with(|| new_show().into());
+        if let Some(journal) = &mut self.memory.journal {
+            journal.add(edit);
         }
     }
 
-    /// The project file holds this show now, with all edits.
-    pub fn saved(&mut self, show: &Show) {
-        self.memory.show = fingerprint(show);
+    /// Whether something else than a new show was running until a moment ago.
+    pub fn found_other_project(&self) -> bool {
+        self.found.as_ref().is_some_and(|found| found.project != new_show())
+    }
+
+    /// The project file is this one now. `is_newest` if nobody edited the show meanwhile.
+    pub fn saved(&mut self, saved: &Saved, is_newest: bool) {
+        let before = self.memory.journal.take();
+        let mut steps = VecDeque::new();
+        self.memory.journal = saved.fingerprint.map(|file| {
+            let journal = Journal::new(&self.path, &saved.path, file);
+            journal.after_save(saved, is_newest, before.as_ref())
+        });
+        let stays = |before: &Journal| {
+            let next = self.memory.journal.as_ref();
+            !is_newest && next.is_some_and(|next| next.path() == before.path())
+        };
+        steps.extend(before.filter(|before| !stays(before)).and_then(Journal::remove));
+        self.outbox.put(Batch { steps, content: None }, false);
+        self.own.insert(same_spelling(&saved.path));
+        self.memory.project = Some(saved.path.clone());
         (self.memory.touched, self.memory.known) = (true, None);
     }
 
@@ -286,48 +422,37 @@ impl Keeper {
         self.memory.touched = true;
     }
 
-    pub fn after(&mut self, elapsed: Duration, playback: &Playback) {
-        if let Some(content) = self.memory.after(elapsed, playback) {
-            self.outbox.put(Some(content), false);
+    pub fn after(&mut self, elapsed: Duration, playback: &Playback, show: &Show) {
+        if self.outbox.is_lost.swap(false, Ordering::Relaxed)
+            && let Some(journal) = &mut self.memory.journal
+        {
+            journal.start_again();
+        }
+        let batch = self.memory.after(elapsed, playback, show);
+        if !batch.is_empty() {
+            self.outbox.put(batch, false);
         }
     }
 
     /// Writes the last state and waits for the disk.
-    pub fn end(&mut self, playback: &Playback) {
-        self.outbox.put(self.memory.content(playback, true), true);
+    pub fn end(&mut self, playback: &Playback, show: &Show) {
+        let step = self.memory.journal.as_mut().and_then(|journal| {
+            journal.prove();
+            journal.step(show)
+        });
+        let steps = step.into_iter().map(|(step, _)| step).collect();
+        self.outbox.put(Batch { steps, content: self.memory.content(playback, true) }, true);
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
     }
 }
 
-/// Never leaves half a file behind.
-fn write(path: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let new = path.with_extension("new");
-    let mut file = File::create(&new)?;
-    file.write_all(content)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(new, path)
-}
-
 /// The file of the engine on this socket, in the folder that the system has for such files.
 pub fn default_path(socket: &str) -> Option<PathBuf> {
-    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let folder = if cfg!(windows) {
-        variable("LOCALAPPDATA")?.join("QLCrs")
-    } else if cfg!(target_os = "macos") {
-        variable("HOME")?.join("Library/Application Support/QLCrs")
-    } else {
-        let state = variable("XDG_STATE_HOME").filter(|path| path.is_absolute());
-        state.or_else(|| Some(variable("HOME")?.join(".local/state")))?.join("qlcrs")
-    };
     let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.';
     let name: String = socket.chars().map(|c| if is_plain(c) { c } else { '_' }).collect();
-    Some(folder.join(format!("running-{name}.json")))
+    Some(own_folder()?.join(format!("running-{name}.json")))
 }
 
 #[cfg(test)]

@@ -1,34 +1,137 @@
 //! Stories through the real window, with clicks and keys, and a real engine behind its socket.
 
+mod console;
+
+use std::panic::RefUnwindSafe;
+use std::sync::Arc;
+
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, TestAppContext, point, run_test};
+use gpui_kit::{
+    AppContext, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, point,
+    run_test,
+};
 use qlcrs_api::Request;
-use qlcrs_core::{Command, FunctionId};
-use qlcrs_ui::testing::{Screen, open};
+use qlcrs_core::{
+    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureId, Function,
+    FunctionId, FunctionKind, GroupId, LiveAction, Merge, Modifier, PatternRef, Scene,
+};
+use qlcrs_ui::session::Session;
+use qlcrs_ui::testing::{Screen, open, own_library};
 
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        open_project but "not checked with the file dialog, and some kinds of content are skipped",
+    let mut all = tests![
+        open_project but "some kinds of content are skipped",
         open_reports_problems,
-        undo_redo but "nothing can be edited in the window yet",
-        stop_all but "Ctrl+Shift+Esc does nothing",
+        save_project_as,
+        unsaved_mark,
+        ask_before_losing_changes,
+        undo_redo but "not every kind of content can be edited in the window yet",
+        operate_mode,
+        design_mode_asks,
+        startup_function_runs,
+        stop_all,
+        stop_all_fading,
         blackout,
         grand_master,
+        switch_areas but "shows and simple desk are missing",
+        functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
-        filter_functions_by_type but "only one type at a time",
+        new_function but "not shows, scripts, audio and video",
+        edit_function_from_list but "shows, scripts, audio and video can only be renamed",
+        rename_function,
+        clone_functions,
+        delete_functions,
+        select_several_functions,
+        choose_startup_function,
         see_running_functions,
-    ]
+        scene_add_fixtures but "not a group or a whole universe with one click",
+        scene_remove_fixtures,
+        scene_tick_channel,
+        scene_untick_channel,
+        scene_channel_for_same_type,
+        scene_tick_all,
+        scene_keeps_empty_fixtures but "not checked in a saved file",
+        scene_fader,
+        scene_type_value,
+        scene_all_channels_view,
+        scene_copy_paste,
+        scene_copy_to_all,
+        scene_several_fixtures,
+        scene_channel_groups,
+        scene_channel_group_fader,
+        scene_name,
+        scene_live,
+        scene_blind,
+        live_edit_scene_blind but "a scene that runs opens blind, too",
+        clone_sequence,
+        delete_sequence_with_scene,
+        test_function,
+        fixtures_by_universe,
+        add_fixture,
+        find_fixture_type,
+        add_several_fixtures,
+        add_generic_dimmer,
+        add_generic_rgb,
+        first_free_address,
+        address_in_use,
+        add_rgb_panel,
+        rgb_panel_across_universes,
+        edit_fixture,
+        change_fixture_type,
+        search_fixtures but "not by channel",
+        fixture_details,
+        totals_of_selection,
+        delete_fixtures,
+        channel_does_not_fade,
+        channel_forced_htp_ltp,
+        channel_options_for_type,
+        channel_modifier,
+        remove_channel_modifier,
+        edit_modifier,
+        add_fixture_group,
+        add_to_fixture_group,
+        remove_from_fixture_group,
+        delete_fixture_group,
+        rename_fixture_group,
+        fixture_group_size,
+        arrange_heads,
+        fill_row_or_column,
+    ];
+    all.extend(console::tests());
+    all
 }
 
-/// "Warm" in the test project. "Loop" is a chaser that starts it.
+/// "Warm" in the test project, which the list hides. "Loop" is a chaser that starts it.
 const WARM: FunctionId = FunctionId(3);
-const LOOP: FunctionId = FunctionId(6);
-const EFFECT: FunctionId = FunctionId(11);
+/// A scene with [`FRONT`] and [`DIMMERS`].
+pub const PALETTES: FunctionId = FunctionId(23);
+/// A scene without fixtures. Only tests that add it have it.
+const BLANK: FunctionId = FunctionId(60);
+pub const LOOP: FunctionId = FunctionId(6);
+/// What the user knows as Ctrl.
+pub const CTRL: Modifiers = Modifiers {
+    control: !cfg!(target_os = "macos"),
+    platform: cfg!(target_os = "macos"),
+    alt: false,
+    shift: false,
+    function: false,
+};
+pub const EFFECT: FunctionId = FunctionId(11);
+pub const SEQUENCE: FunctionId = FunctionId(9);
+/// The hidden scene of [`SEQUENCE`].
+const BOUND: FunctionId = FunctionId(10);
+/// Has [`LOOP`] as a member. Only tests that add it have it.
+const COLLECTION: FunctionId = FunctionId(61);
+const FRONT: FixtureId = FixtureId(0);
+pub const DIMMERS: FixtureId = FixtureId(1);
+/// Of the same type and mode as [`FRONT`]. Only tests that add it have it.
+const TWIN: FixtureId = FixtureId(50);
+const REDS: ChannelsGroupId = ChannelsGroupId(0);
 
 /// Opens the test project in a window. The name keeps the engines of the tests apart.
-fn in_window(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     // What the macro for GPUI tests does, which only makes tests for the harness of Rust.
     run_test(
         1,
@@ -52,17 +155,95 @@ fn in_window(name: &str, story: fn(&Screen, &mut TestAppContext)) {
     );
 }
 
-fn card(id: FunctionId) -> (&'static str, usize) {
+pub fn row(id: FunctionId) -> (&'static str, usize) {
     ("function", id.0 as usize)
 }
 
-fn press(screen: &Screen, key: &str, cx: &mut TestAppContext) {
-    let main = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+pub fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
-        window.press(&key.replace("main", main), cx);
+        window.click_with_modifiers(SharedString::from(id), modifiers, cx);
     })
     .unwrap();
+}
+
+pub fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+    cx.run_until_parked();
+    let id = id.into();
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+    .unwrap()
+}
+
+/// Switches the scene editor to "General" (0) or "All fixtures" (1).
+fn view(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    turn_to(screen, "scene-views", tab, cx);
+}
+
+fn turn_to(screen: &Screen, tabs: &'static str, tab: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within(tabs).click(tab, cx);
+    })
+    .unwrap();
+}
+
+pub fn apply(screen: &Screen, commands: Vec<Command>, cx: &mut TestAppContext) {
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+}
+
+fn add_blank(screen: &Screen, cx: &mut TestAppContext) {
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let kind = FunctionKind::Scene(Scene::default());
+    let blank = Function { name: "Blank".into(), kind, ..show.functions[&PALETTES].clone() };
+    apply(screen, vec![Command::PutFunction(BLANK, blank)], cx);
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&BLANK));
+}
+
+fn add_collection(screen: &Screen, cx: &mut TestAppContext) {
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let kind = FunctionKind::Collection(vec![LOOP, EFFECT]);
+    let collection = Function { name: "Both".into(), kind, ..show.functions[&LOOP].clone() };
+    apply(screen, vec![Command::PutFunction(COLLECTION, collection)], cx);
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&COLLECTION));
+}
+
+fn act(screen: &Screen, action: LiveAction, cx: &mut TestAppContext) {
+    screen.session.update(cx, |session, cx| session.act(action, cx));
+}
+
+/// The part of a control for a channel of a scene.
+fn channel(what: &str, (fixture, channel): (FixtureId, u16)) -> String {
+    format!("{what}-{}-{channel}", fixture.0)
+}
+
+/// What the scene [`PALETTES`] sets a channel to.
+fn value(session: &Session, (fixture, channel): (FixtureId, u16)) -> Option<u8> {
+    let scene = session.now().show.functions[&PALETTES].scene()?;
+    scene.values.get(&fixture)?.get(&channel).copied()
+}
+
+/// Opens the test scene in its editor, with [`TWIN`] in it.
+fn in_editor(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    // The name of the engine has to be known before the window opens.
+    let prepare = move |screen: &Screen, cx: &mut TestAppContext| {
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let mut twin = show.fixtures[&FRONT].clone();
+        twin.address = 200;
+        let mut palettes = show.functions[&PALETTES].clone();
+        if let FunctionKind::Scene(scene) = &mut palettes.kind {
+            scene.values.entry(TWIN).or_default();
+        }
+        let commands =
+            vec![Command::PutFixture(TWIN, twin), Command::PutFunction(PALETTES, palettes)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| session.now().show.fixtures.contains_key(&TWIN));
+        screen.click(row(PALETTES), cx);
+        story(screen, cx);
+    };
+    in_window(name, prepare);
 }
 
 /// Which of the two functions the list shows.
@@ -70,7 +251,7 @@ fn listed(screen: &Screen, cx: &mut TestAppContext) -> [bool; 2] {
     cx.run_until_parked();
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
-        [WARM, LOOP].map(|id| window.try_find(card(id)).is_some())
+        [PALETTES, LOOP].map(|id| window.try_find(row(id)).is_some())
     })
     .unwrap()
 }
@@ -101,11 +282,11 @@ fn open_reports_problems() {
         assert!(!details(cx));
         screen.click("details", cx);
         assert!(details(cx));
-        let listed = screen.session.read_with(cx, |session, _| {
-            session.notice.as_ref().map(|notice| notice.details.join("\n")).unwrap_or_default()
-        });
+        let listed = screen
+            .session
+            .read_with(cx, |session, _| session.losses.as_ref().unwrap().parts().join("\n"));
         // A fixture without a place and a kind of function that does not exist yet.
-        for missing in ["On top", "Function/Show"] {
+        for missing in ["On top", "Function/Video"] {
             assert!(listed.contains(missing), "{missing} is not in:\n{listed}");
         }
     });
@@ -113,26 +294,30 @@ fn open_reports_problems() {
 
 fn undo_redo() {
     in_window("story-undo", |screen, cx| {
-        let is_there = |session: &qlcrs_ui::session::Session| {
-            session.now().show.functions.contains_key(&EFFECT)
-        };
+        let is_there = |session: &Session| session.now().show.functions.contains_key(&EFFECT);
         screen.session.update(cx, |session, cx| {
             let commands = vec![Command::RemoveFunction(EFFECT)];
-            session.ask(Request::Apply { label: "Remove".into(), commands }, cx);
+            session.edit("Remove".into(), commands, cx);
         });
         screen.wait(cx, |session| !is_there(session));
-        press(screen, "main-z", cx);
+        screen.press(&["main-z"], cx);
         screen.wait(cx, is_there);
-        press(screen, "main-shift-z", cx);
+        screen.press(&["main-shift-z"], cx);
         screen.wait(cx, |session| !is_there(session));
     });
 }
 
 fn stop_all() {
     in_window("story-stop", |screen, cx| {
-        screen.click(card(LOOP), cx);
-        screen.wait(cx, |session| session.is_active(LOOP) && session.is_active(WARM));
+        let start = |cx: &mut TestAppContext| {
+            act(screen, LiveAction::Start(LOOP), cx);
+            screen.wait(cx, |session| session.is_active(LOOP) && session.is_active(WARM));
+        };
+        start(cx);
         screen.click("stop-all", cx);
+        screen.wait(cx, |session| session.now().live.active.is_empty());
+        start(cx);
+        screen.press(&["main-shift-escape"], cx);
         screen.wait(cx, |session| session.now().live.active.is_empty());
     });
 }
@@ -163,32 +348,1194 @@ fn grand_master() {
 fn search_functions() {
     in_window("story-search", |screen, cx| {
         screen.click("search", cx);
-        cx.update_window(screen.window, |_, window, cx| window.input("war", cx)).unwrap();
+        cx.update_window(screen.window, |_, window, cx| window.input("palet", cx)).unwrap();
         assert_eq!(listed(screen, cx), [true, false]);
-    });
-}
-
-fn filter_functions_by_type() {
-    in_window("story-filter", |screen, cx| {
-        screen.click("Scenes", cx);
-        assert_eq!(listed(screen, cx), [true, false]);
-        screen.click("All", cx);
-        assert_eq!(listed(screen, cx), [true, true]);
     });
 }
 
 fn see_running_functions() {
     in_window("story-running", |screen, cx| {
+        add_collection(screen, cx);
         let marked = |cx: &mut TestAppContext| {
             cx.update_window(screen.window, |_, window, cx| {
                 window.render_frame(cx);
-                [WARM, LOOP].map(|id| window.find(card(id)).checked())
+                [PALETTES, LOOP].map(|id| window.find(row(id)).checked())
             })
             .unwrap()
         };
         assert_eq!(marked(cx), [Some(false), Some(false)]);
-        screen.click(card(LOOP), cx);
-        screen.wait(cx, |session| session.is_active(WARM));
-        assert_eq!(marked(cx), [Some(true), Some(true)], "also what the chaser started");
+        act(screen, LiveAction::Start(COLLECTION), cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        assert_eq!(marked(cx), [Some(false), Some(true)], "also what the collection started");
+    });
+}
+
+fn save_project_as() {
+    in_window("story-save-as", |screen, cx| {
+        let folder = std::env::temp_dir().join(format!("qlcrs-save-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Show.qxw");
+        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        screen.wait(cx, |session| session.has_unsaved());
+        screen.click("save-as", cx);
+        cx.run_until_parked();
+        let chosen = path.clone();
+        cx.simulate_new_path_selection(move |_| Some(chosen));
+        screen.wait(cx, |session| !session.has_unsaved());
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("Palettes") && !saved.contains("Sweep"));
+
+        // Now it is a file of its own, which is replaced without a question.
+        apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
+        screen.wait(cx, |session| session.has_unsaved());
+        screen.press(&["main-s"], cx);
+        screen.wait(cx, |session| !session.has_unsaved());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
+        std::fs::remove_dir_all(folder).unwrap();
+    });
+}
+
+fn unsaved_mark() {
+    in_window("story-unsaved", |screen, cx| {
+        assert!(!is_there(screen, "unsaved", cx));
+        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        screen.wait(cx, |session| session.has_unsaved());
+        assert!(is_there(screen, "unsaved", cx));
+    });
+}
+
+fn ask_before_losing_changes() {
+    in_window("story-ask", |screen, cx| {
+        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        screen.wait(cx, |session| session.has_unsaved());
+        screen.click("open", cx);
+        cx.run_until_parked();
+        screen.click("Cancel", cx);
+        cx.run_until_parked();
+        assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
+        cx.run_until_parked();
+        screen.click("Cancel", cx);
+        cx.run_until_parked();
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.has_unsaved() && !session.is_opening());
+        });
+    });
+}
+
+fn operate_mode() {
+    in_window("story-operate", |screen, cx| {
+        screen.press(&["main-f12"], cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        screen.click("mode", cx);
+        screen.wait(cx, |session| !session.now().live.operating);
+        assert!(!is_there(screen, "Stop and design", cx), "nothing runs, so nothing is asked");
+    });
+}
+
+fn design_mode_asks() {
+    in_window("story-design", |screen, cx| {
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.now().live.operating);
+        act(screen, LiveAction::Start(LOOP), cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        for (answer, operating) in [("Cancel", true), ("Stop and design", false)] {
+            screen.click("mode", cx);
+            cx.run_until_parked();
+            screen.click(answer, cx);
+            screen.wait(cx, |session| session.now().live.operating == operating);
+            screen.wait(cx, |session| session.now().live.active.is_empty() != operating);
+        }
+    });
+}
+
+fn startup_function_runs() {
+    in_window("story-startup-runs", |screen, cx| {
+        apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
+        screen.wait(cx, |session| session.now().show.startup == Some(LOOP));
+        screen.click("mode", cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+    });
+}
+
+fn stop_all_fading() {
+    in_window("story-fade-stop", |screen, cx| {
+        act(screen, LiveAction::Start(LOOP), cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        screen.click("stop-fading", cx);
+        for key in ["down", "enter"] {
+            screen.press(&[key], cx);
+        }
+        screen.wait(cx, |session| session.now().live.active.is_empty());
+    });
+}
+
+fn switch_areas() {
+    in_window("story-areas", |screen, cx| {
+        let areas: [(&str, ElementId); 3] = [
+            ("Fixtures", SharedString::from("fixture 1").into()),
+            ("Functions", "search".into()),
+            ("Virtual Console", "console".into()),
+        ];
+        for (area, part) in areas {
+            screen.click(area, cx);
+            assert!(is_there(screen, part, cx), "{area}");
+        }
+    });
+}
+
+fn functions_by_type() {
+    in_window("story-types", |screen, cx| {
+        add_collection(screen, cx);
+        add_blank(screen, cx);
+        cx.run_until_parked();
+        let tops = cx
+            .update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                [BLANK, PALETTES, LOOP, FunctionId(9), EFFECT, COLLECTION]
+                    .map(|id| window.find(row(id)).bounds().top())
+            })
+            .unwrap();
+        assert!(tops.is_sorted(), "{tops:?}");
+        assert!(!is_there(screen, row(WARM), cx), "what belongs to a sequence is hidden");
+    });
+}
+
+fn new_function() {
+    in_window("story-new", |screen, cx| {
+        let count = |session: &Session| {
+            session.now().show.functions.values().filter(|function| !function.hidden).count()
+        };
+        let mut before = screen.session.read_with(cx, |session, _| count(session));
+        let buttons =
+            ["new-scene", "new-chaser", "new-sequence", "new-efx", "new-collection", "new-matrix"];
+        for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6"]) {
+            screen.click(button, cx);
+            screen.wait(cx, |session| count(session) == before + 1);
+            assert!(is_there(screen, "name", cx), "{button}");
+            screen.press(&[&format!("main-{key}")], cx);
+            screen.wait(cx, |session| count(session) == before + 2);
+            before += 2;
+        }
+        // As in QLC+, a matrix starts with a pattern from the library.
+        let stripes = PatternRef::Script("Stripes".into());
+        let draws = |function: &Function| matches!(&function.kind, FunctionKind::Matrix(matrix) if matrix.pattern == stripes);
+        screen.session.read_with(cx, |session, _| {
+            let functions = session.now().show.functions.values();
+            assert_eq!(functions.filter(|function| draws(function)).count(), 2);
+        });
+    });
+}
+
+fn edit_function_from_list() {
+    in_window("story-edit", |screen, cx| {
+        screen.click(row(PALETTES), cx);
+        assert!(is_there(screen, SharedString::from(channel("fader", (FRONT, 0))), cx));
+        assert!(!screen.session.read_with(cx, |session, _| session.is_active(PALETTES)));
+        screen.click(row(LOOP), cx);
+        screen.click("test", cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        screen.click("stop-test", cx);
+        screen.wait(cx, |session| !session.is_active(LOOP));
+    });
+}
+
+fn rename_function() {
+    in_window("story-rename", |screen, cx| {
+        screen.click(row(LOOP), cx);
+        screen.press(&["f2"], cx);
+        screen.press(&["main-a"], cx);
+        screen.write("Circle", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Circle");
+    });
+}
+
+fn scene_name() {
+    in_editor("story-scene-name", |screen, cx| {
+        screen.click("name", cx);
+        screen.press(&["main-a"], cx);
+        screen.write("Mixed", cx);
+        // Leaving the field is enough.
+        screen.click("search", cx);
+        screen.wait(cx, |session| session.now().show.functions[&PALETTES].name == "Mixed");
+    });
+}
+
+fn clone_functions() {
+    in_window("story-clone", |screen, cx| {
+        screen.click(row(PALETTES), cx);
+        screen.press(&["main-c"], cx);
+        screen.wait(cx, |session| {
+            let functions = &session.now().show.functions;
+            let copy = functions.values().find(|function| function.name == "Palettes (Copy)");
+            copy.is_some_and(|copy| copy.kind == functions[&PALETTES].kind)
+        });
+    });
+}
+
+fn select_several_functions() {
+    in_window("story-select", |screen, cx| {
+        add_blank(screen, cx);
+        screen.click(row(BLANK), cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers(row(PALETTES), Modifiers::shift(), cx);
+            window.render_frame(cx);
+            window.click_with_modifiers(row(LOOP), CTRL, cx);
+        })
+        .unwrap();
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| {
+            let functions = &session.now().show.functions;
+            [BLANK, PALETTES, LOOP].iter().all(|id| !functions.contains_key(id))
+        });
+    });
+}
+
+fn delete_functions() {
+    in_window("story-delete", |screen, cx| {
+        add_collection(screen, cx);
+        screen.click(row(LOOP), cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| {
+            let functions = &session.now().show.functions;
+            // The collection had it as a member.
+            !functions.contains_key(&LOOP) && functions.contains_key(&COLLECTION)
+        });
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&LOOP));
+    });
+}
+
+fn choose_startup_function() {
+    in_window("story-startup", |screen, cx| {
+        screen.click(row(LOOP), cx);
+        for startup in [Some(LOOP), None] {
+            screen.click("startup", cx);
+            screen.wait(cx, |session| session.now().show.startup == startup);
+        }
+    });
+}
+
+fn scene_add_fixtures() {
+    in_window("story-add-fixtures", |screen, cx| {
+        add_blank(screen, cx);
+        screen.click(row(BLANK), cx);
+        view(screen, 0, cx);
+        screen.click("add-fixtures", cx);
+        screen.click(SharedString::from("#0"), cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            let scene = session.now().show.functions[&BLANK].scene().unwrap();
+            scene.values.contains_key(&FRONT)
+        });
+        assert!(is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
+    });
+}
+
+fn scene_remove_fixtures() {
+    in_editor("story-remove-fixtures", |screen, cx| {
+        view(screen, 0, cx);
+        screen.click(("scene-fixture", FRONT.0 as usize), cx);
+        screen.click("remove-fixtures", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        assert!(!is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
+        assert!(is_there(screen, ("scene-fixture", DIMMERS.0 as usize), cx));
+    });
+}
+
+fn scene_tick_channel() {
+    in_editor("story-tick", |screen, cx| {
+        click_with(screen, channel("tick", (FRONT, 0)), Modifiers::none(), cx);
+        screen.wait(cx, |session| value(session, (FRONT, 0)) == Some(0));
+    });
+}
+
+fn scene_untick_channel() {
+    in_editor("story-untick", |screen, cx| {
+        let tick = channel("tick", (FRONT, 1));
+        click_with(screen, tick.clone(), Modifiers::none(), cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        click_with(screen, tick, Modifiers::none(), cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(9));
+    });
+}
+
+fn scene_channel_for_same_type() {
+    in_editor("story-same-type", |screen, cx| {
+        for set in [Some(0), None] {
+            click_with(screen, channel("tick", (FRONT, 2)), CTRL, cx);
+            screen
+                .wait(cx, |session| [FRONT, TWIN].iter().all(|&id| value(session, (id, 2)) == set));
+            screen.session.read_with(cx, |session, _| {
+                assert_eq!(value(session, (DIMMERS, 2)), None, "another type");
+            });
+        }
+    });
+}
+
+fn scene_tick_all() {
+    in_editor("story-tick-all", |screen, cx| {
+        screen.click(("strip", DIMMERS.0 as usize), cx);
+        for (button, ticked) in [("tick-all", true), ("untick-all", false)] {
+            screen.click(button, cx);
+            screen.wait(cx, |session| {
+                (0..4).all(|channel| value(session, (DIMMERS, channel)).is_some() == ticked)
+            });
+            screen.session.read_with(cx, |session, _| {
+                assert_eq!(value(session, (FRONT, 0)), None, "it is not selected");
+            });
+        }
+    });
+}
+
+fn scene_keeps_empty_fixtures() {
+    in_editor("story-empty-fixture", |screen, cx| {
+        click_with(screen, channel("tick", (FRONT, 1)), Modifiers::none(), cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        assert!(is_there(screen, ("strip", FRONT.0 as usize), cx));
+    });
+}
+
+/// Opens the test scene with a group of channels in the show, of a fixture that is in the scene and
+/// of one that is not.
+fn with_group(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let mut twin = show.fixtures[&FRONT].clone();
+        twin.address = 200;
+        let channels = vec![(FRONT, 1), (TWIN, 1), (TWIN, 2)];
+        let group = ChannelsGroup { name: "Reds".into(), channels, level: 0, input: None };
+        let commands =
+            vec![Command::PutFixture(TWIN, twin), Command::PutChannelsGroup(REDS, group)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| !session.now().show.channels_groups.is_empty());
+        screen.click(row(PALETTES), cx);
+        view(screen, 0, cx);
+        screen.click(("scene-group", REDS.0 as usize), cx);
+        screen.wait(cx, |session| value(session, (TWIN, 2)) == Some(0));
+        story(screen, cx);
+    });
+}
+
+fn scene_channel_groups() {
+    with_group("story-channel-groups", |screen, cx| {
+        screen.session.read_with(cx, |session, _| {
+            // Ticking alone changes no value that was there.
+            assert_eq!(value(session, (FRONT, 1)), Some(9));
+            assert_eq!(value(session, (TWIN, 1)), Some(0));
+            assert_eq!(value(session, (TWIN, 0)), None, "not in the group");
+        });
+        assert!(is_there(screen, ("scene-fixture", TWIN.0 as usize), cx));
+        screen.click("untick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            assert!(scene.channels_groups.is_empty());
+            assert!(scene.values.contains_key(&TWIN), "fixtures stay");
+        });
+        // The value comes back with the tick.
+        screen.click("tick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(9));
+        screen.click(("scene-fixture", TWIN.0 as usize), cx);
+        screen.click("remove-fixtures", cx);
+        screen.wait(cx, |session| value(session, (TWIN, 1)).is_none());
+        screen.click("untick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        assert!(!is_there(screen, ("scene-fixture", TWIN.0 as usize), cx));
+    });
+}
+
+fn scene_channel_group_fader() {
+    with_group("story-group-fader", |screen, cx| {
+        view(screen, 1, cx);
+        screen.click(SharedString::from(format!("value-group-{}", REDS.0)), cx);
+        screen.write("120", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            [(FRONT, 1), (TWIN, 1), (TWIN, 2)].iter().all(|&at| value(session, at) == Some(120))
+        });
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            assert_eq!(scene.channels_groups, [(REDS, 120)]);
+            assert_eq!(value(session, (FRONT, 2)), None, "not in the group");
+        });
+        // One step back takes all of it back.
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| {
+            value(session, (FRONT, 1)) == Some(9) && value(session, (TWIN, 1)) == Some(0)
+        });
+    });
+}
+
+fn scene_fader() {
+    in_editor("story-fader", |screen, cx| {
+        cx.run_until_parked();
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let id = SharedString::from(channel("fader", (FRONT, 1)));
+            let fader = window.find(id).bounds();
+            let at = |part| point(fader.center().x, fader.top() + fader.size.height * part);
+            window.drag(at(0.9), at(0.4), cx);
+        })
+        .unwrap();
+        // Half of the track is a bit more than half of the values, because of the cap.
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_some_and(|value| value > 120));
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(9));
+    });
+}
+
+fn scene_type_value() {
+    in_editor("story-type", |screen, cx| {
+        click_with(screen, channel("value", (FRONT, 1)), Modifiers::none(), cx);
+        screen.write("200", cx);
+        screen.press(&["tab"], cx);
+        screen.write("30", cx);
+        screen.press(&["shift-tab"], cx);
+        screen.write("201", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            value(session, (FRONT, 1)) == Some(201) && value(session, (FRONT, 2)) == Some(30)
+        });
+    });
+}
+
+fn scene_all_channels_view() {
+    in_editor("story-all-channels", |screen, cx| {
+        view(screen, 0, cx);
+        view(screen, 1, cx);
+        for id in [FRONT, DIMMERS, TWIN] {
+            assert!(is_there(screen, ("strip", id.0 as usize), cx), "{id:?}");
+        }
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(value(session, (FRONT, 1)), Some(9));
+        });
+    });
+}
+
+fn scene_copy_paste() {
+    in_editor("story-copy", |screen, cx| {
+        screen.click(("strip", FRONT.0 as usize), cx);
+        screen.click("copy", cx);
+        screen.click(("strip", TWIN.0 as usize), cx);
+        screen.click("paste", cx);
+        screen.wait(cx, |session| value(session, (TWIN, 1)) == Some(9));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(value(session, (TWIN, 0)), None, "it has no tick in the first one");
+        });
+    });
+}
+
+fn scene_copy_to_all() {
+    in_editor("story-copy-all", |screen, cx| {
+        screen.click(("strip", FRONT.0 as usize), cx);
+        screen.click("copy-to-all", cx);
+        screen.wait(cx, |session| value(session, (TWIN, 1)) == Some(9));
+    });
+}
+
+fn scene_several_fixtures() {
+    in_editor("story-several", |screen, cx| {
+        screen.click(("strip", FRONT.0 as usize), cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let twin = ("strip", TWIN.0 as usize);
+            window.click_with_modifiers(twin, CTRL, cx);
+        })
+        .unwrap();
+        click_with(screen, channel("value", (FRONT, 3)), Modifiers::none(), cx);
+        screen.write("77", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            [FRONT, TWIN].iter().all(|&id| value(session, (id, 3)) == Some(77))
+        });
+    });
+}
+
+/// The DMX value of the first dimmer, which the test scene does not set at first.
+fn on_stage(session: &Session) -> Option<u8> {
+    session.mirror.frames.first().map(|frame| frame[0])
+}
+
+fn watch(screen: &Screen, cx: &mut TestAppContext) {
+    screen.session.update(cx, |session, cx| session.watch(true, cx));
+}
+
+fn scene_live() {
+    in_editor("story-live", |screen, cx| {
+        watch(screen, cx);
+        type_value(screen, (DIMMERS, 0), "200", cx);
+        screen.wait(cx, |session| on_stage(session) == Some(200));
+        // It is only there for the one who edits.
+        screen.click(row(LOOP), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(0));
+    });
+}
+
+fn scene_blind() {
+    in_editor("story-blind", |screen, cx| {
+        watch(screen, cx);
+        type_value(screen, (DIMMERS, 0), "200", cx);
+        screen.wait(cx, |session| on_stage(session) == Some(200));
+        screen.click("blind", cx);
+        screen.wait(cx, |session| on_stage(session) == Some(0));
+        type_value(screen, (DIMMERS, 0), "100", cx);
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(100));
+        assert_eq!(screen.session.read_with(cx, |session, _| on_stage(session)), Some(0));
+        // One that runs keeps its light, too, until it starts again.
+        let act = |action, cx: &mut TestAppContext| {
+            screen.session.update(cx, |session, cx| session.act(action, cx));
+        };
+        act(LiveAction::Start(PALETTES), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(100));
+        type_value(screen, (DIMMERS, 0), "50", cx);
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(50));
+        assert_eq!(screen.session.read_with(cx, |session, _| on_stage(session)), Some(100));
+        // Neither does undoing one of two put the other one on stage.
+        type_value(screen, (DIMMERS, 0), "60", cx);
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(60));
+        screen.session.update(cx, |session, cx| session.ask(Request::Undo, cx));
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(50));
+        assert_eq!(screen.session.read_with(cx, |session, _| on_stage(session)), Some(100));
+        act(LiveAction::Stop(PALETTES), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(0));
+        act(LiveAction::Start(PALETTES), cx);
+        screen.wait(cx, |session| on_stage(session) == Some(50));
+    });
+}
+
+fn live_edit_scene_blind() {
+    in_editor("story-operate-blind", |screen, cx| {
+        watch(screen, cx);
+        type_value(screen, (DIMMERS, 0), "200", cx);
+        screen.wait(cx, |session| on_stage(session) == Some(200));
+        screen.click("mode", cx);
+        screen.wait(cx, |session| on_stage(session) == Some(0));
+    });
+}
+
+fn type_value(screen: &Screen, at: (FixtureId, u16), text: &str, cx: &mut TestAppContext) {
+    click_with(screen, channel("value", at), Modifiers::none(), cx);
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
+}
+
+fn clone_sequence() {
+    in_window("story-clone-sequence", |screen, cx| {
+        screen.click(row(SEQUENCE), cx);
+        screen.click("clone", cx);
+        screen.wait(cx, |session| {
+            let functions = &session.now().show.functions;
+            let copy = functions.values().find(|function| function.name == "Steps (Copy)");
+            copy.is_some_and(|copy| {
+                let (scenes, own) = (functions[&SEQUENCE].children(), copy.children());
+                own != scenes && functions[&own[0]].kind == functions[&scenes[0]].kind
+            })
+        });
+    });
+}
+
+fn delete_sequence_with_scene() {
+    in_window("story-delete-sequence", |screen, cx| {
+        screen.click(row(SEQUENCE), cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| {
+            let functions = &session.now().show.functions;
+            !functions.contains_key(&SEQUENCE) && !functions.contains_key(&BOUND)
+        });
+    });
+}
+
+fn test_function() {
+    in_window("story-test", |screen, cx| {
+        screen.click(row(LOOP), cx);
+        screen.click("test", cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        // Another editor ends it.
+        screen.click(row(SEQUENCE), cx);
+        screen.wait(cx, |session| !session.is_active(LOOP));
+    });
+}
+
+/// The group of the test project, three by two: the heads of [`FRONT`] at the bottom left and the top
+/// right.
+const GROUP: GroupId = GroupId(4);
+/// The group that a test makes.
+const NEW_GROUP: GroupId = GroupId(5);
+
+fn in_fixtures(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    in_window(name, |screen, cx| {
+        screen.click("Fixtures", cx);
+        story(screen, cx);
+    });
+}
+
+fn click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) {
+    screen.click(SharedString::from(id), cx);
+}
+
+fn sees(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> bool {
+    is_there(screen, SharedString::from(id), cx)
+}
+
+/// Where the heads of a fixture are in a group.
+fn cells(session: &Session, group: GroupId, fixture: FixtureId) -> Vec<(u32, u32, u16)> {
+    let heads = session.now().show.groups.get(&group).into_iter().flat_map(|group| &group.heads);
+    let heads = heads.filter(|head| head.fixture == fixture);
+    heads.map(|head| (head.x, head.y, head.head)).collect()
+}
+
+/// Chooses an entry of the menu that is open.
+fn choose(screen: &Screen, steps: usize, cx: &mut TestAppContext) {
+    for _ in 0..steps {
+        screen.press(&["down"], cx);
+    }
+    screen.press(&["enter"], cx);
+}
+
+fn fixtures_by_universe() {
+    in_fixtures("story-by-universe", |screen, cx| {
+        assert!(sees(screen, "universe 0", cx) && sees(screen, "universe 1", cx));
+        assert!(sees(screen, "fixture 1", cx));
+        click(screen, "universe 0", cx);
+        assert!(!sees(screen, "fixture 1", cx) && sees(screen, "fixture 0", cx));
+    });
+}
+
+/// Opens the form for a new fixture and selects a type.
+fn choose_type(screen: &Screen, search: &str, item: &'static str, cx: &mut TestAppContext) {
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write(search, cx);
+    click(screen, item, cx);
+    screen.settle(cx);
+}
+
+fn type_into(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+    screen.click(field, cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+}
+
+/// Accepts the form and returns the fixtures that are new then, in the order of their addresses.
+fn add(screen: &Screen, amount: usize, cx: &mut TestAppContext) -> Vec<Fixture> {
+    let fixtures = |session: &Session| session.now().show.fixtures.clone();
+    let before = screen.session.read_with(cx, |session, _| fixtures(session));
+    screen.click("take", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.len() == before.len() + amount);
+    let after = screen.session.read_with(cx, |session, _| fixtures(session));
+    let new = after.into_iter().filter(|(id, _)| !before.contains_key(id));
+    let mut new: Vec<_> = new.map(|(_, fixture)| fixture).collect();
+    new.sort_by_key(|fixture| (fixture.universe, fixture.address));
+    new
+}
+
+fn add_fixture() {
+    in_fixtures("story-add-fixture", |screen, cx| {
+        choose_type(screen, "spot", "type Maker/Spot", cx);
+        screen.click("fixture-mode", cx);
+        choose(screen, 1, cx);
+        screen.click("fixture-universe", cx);
+        choose(screen, 1, cx);
+        type_into(screen, "address", "301", cx);
+        let new = add(screen, 1, cx).remove(0);
+        assert_eq!((new.name.as_str(), new.mode.as_str()), ("Spot", "Large"));
+        assert_eq!((new.universe, new.address), (1, 300));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(session.now().show.channel_count(&new), 5);
+        });
+        screen.settle(cx);
+        assert!(is_there(screen, "fixture-details", cx));
+    });
+}
+
+fn find_fixture_type() {
+    in_fixtures("story-find-type", |screen, cx| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.write("mak was", cx);
+        assert!(sees(screen, "type Maker/Wash", cx));
+        assert!(!sees(screen, "type Maker/Spot", cx) && !sees(screen, "Generic", cx));
+    });
+}
+
+fn add_several_fixtures() {
+    in_fixtures("story-add-several", |screen, cx| {
+        choose_type(screen, "spot", "type Maker/Spot", cx);
+        type_into(screen, "quantity", "3", cx);
+        type_into(screen, "gap", "2", cx);
+        type_into(screen, "address", "201", cx);
+        let new = add(screen, 3, cx);
+        let places: Vec<_> = new.iter().map(|it| (it.name.as_str(), it.address)).collect();
+        assert_eq!(places, [("Spot #1", 200), ("Spot #2", 205), ("Spot #3", 210)]);
+    });
+}
+
+fn add_generic_dimmer() {
+    in_fixtures("story-add-dimmer", |screen, cx| {
+        screen.click("add-fixture", cx);
+        type_into(screen, "dimmer-channels", "6", cx);
+        screen.click("next-free", cx);
+        let new = add(screen, 1, cx).remove(0);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&new.def].mode_channels(&new.mode).unwrap();
+            let groups: Vec<_> = channels.into_iter().map(|channel| channel.group).collect();
+            assert_eq!(groups, [ChannelGroup::Intensity; 6]);
+        });
+    });
+}
+
+fn add_generic_rgb() {
+    in_fixtures("story-add-rgb", |screen, cx| {
+        choose_type(screen, "generic rgb", "type Generic/Generic RGB", cx);
+        screen.click("fixture-mode", cx);
+        choose(screen, 1, cx);
+        let new = add(screen, 1, cx).remove(0);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&new.def].mode_channels(&new.mode).unwrap();
+            let colours: Vec<_> = channels.into_iter().filter_map(|it| it.colour).collect();
+            assert_eq!(colours, [Colour::Green, Colour::Red, Colour::Blue]);
+        });
+    });
+}
+
+fn first_free_address() {
+    in_fixtures("story-free-address", |screen, cx| {
+        choose_type(screen, "wash", "type Maker/Wash", cx);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let new = add(screen, 1, cx).remove(0);
+        let is_free = |address: u16| {
+            let ends = address + 3;
+            show.fixtures.values().filter(|it| it.universe == 0).all(|it| {
+                ends <= it.address || it.address + show.channel_count(it) as u16 <= address
+            })
+        };
+        assert_eq!(Some(new.address), (0..512).find(|&address| is_free(address)));
+    });
+}
+
+fn address_in_use() {
+    in_fixtures("story-address-used", |screen, cx| {
+        choose_type(screen, "wash", "type Maker/Wash", cx);
+        // The laser is there.
+        type_into(screen, "address", "101", cx);
+        assert!(is_there(screen, "address-used", cx));
+        let count = |session: &Session| session.now().show.fixtures.len();
+        let before = screen.session.read_with(cx, |session, _| count(session));
+        screen.click("take", cx);
+        screen.settle(cx);
+        assert!(is_there(screen, "address-used", cx), "the form stays open");
+        assert_eq!(screen.session.read_with(cx, |session, _| count(session)), before);
+    });
+}
+
+fn add_rgb_panel() {
+    in_fixtures("story-add-panel", |screen, cx| {
+        screen.click("add-panel", cx);
+        type_into(screen, "panel-columns", "4", cx);
+        type_into(screen, "panel-rows", "2", cx);
+        screen.click("Bottom-right", cx);
+        screen.click("components", cx);
+        choose(screen, 1, cx);
+        let rows = add(screen, 2, cx);
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["RGB Panel - Row 1", "RGB Panel - Row 2"]);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let channels = show.definitions[&rows[0].def].mode_channels(&rows[0].mode).unwrap();
+            assert_eq!(channels[0].colour, Some(Colour::Blue), "BGR");
+            let group = &show.groups[&NEW_GROUP];
+            assert_eq!((group.width, group.height), (4, 2));
+            // The wire starts at the bottom right and runs back in the second row.
+            let ids: Vec<_> = show.fixtures.iter().rev().take(2).map(|(&id, _)| id).collect();
+            let first = [(0, 1, 3), (1, 1, 2), (2, 1, 1), (3, 1, 0)];
+            assert_eq!(cells(session, NEW_GROUP, ids[1]), first);
+            let second = [(0, 0, 0), (1, 0, 1), (2, 0, 2), (3, 0, 3)];
+            assert_eq!(cells(session, NEW_GROUP, ids[0]), second);
+        });
+
+        // The next one of a wall is of the same kind. This size fits into the first gap.
+        screen.click("add-panel", cx);
+        type_into(screen, "address", "1", cx);
+        screen.click("next-free", cx);
+        let next = add(screen, 2, cx);
+        assert_eq!((next[0].universe, next[0].address), (0, 4));
+        assert_eq!(next[0].mode, rows[0].mode);
+    });
+}
+
+fn rgb_panel_across_universes() {
+    in_fixtures("story-large-panel", |screen, cx| {
+        screen.click("add-panel", cx);
+        type_into(screen, "panel-columns", "100", cx);
+        type_into(screen, "panel-rows", "3", cx);
+        screen.click("panel-universe", cx);
+        choose(screen, 2, cx);
+        type_into(screen, "address", "1", cx);
+        let rows = add(screen, 3, cx);
+        let places: Vec<_> = rows.iter().map(|row| (row.universe, row.address)).collect();
+        assert_eq!(places, [(2, 0), (3, 0), (4, 0)]);
+    });
+}
+
+fn edit_fixture() {
+    in_fixtures("story-edit-fixture", |screen, cx| {
+        let scene = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&PALETTES].clone());
+        click(screen, "fixture 0", cx);
+        screen.click("properties", cx);
+        screen.settle(cx);
+        type_into(screen, "fixture-name", "Moved", cx);
+        type_into(screen, "address", "401", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.fixtures[&FRONT].name == "Moved");
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            assert_eq!(show.fixtures[&FRONT].address, 400);
+            assert_eq!(show.functions[&PALETTES], scene, "functions keep their values");
+        });
+    });
+}
+
+fn change_fixture_type() {
+    in_fixtures("story-change-type", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("properties", cx);
+        screen.settle(cx);
+        screen.click("search-types", cx);
+        screen.write("spot", cx);
+        click(screen, "type Maker/Spot", cx);
+        screen.settle(cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.fixtures[&DIMMERS].def.0 == "Maker/Spot");
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            let scene = show.functions[&PALETTES].scene().unwrap();
+            assert!(scene.values.contains_key(&DIMMERS), "functions keep the fixture");
+        });
+    });
+}
+
+fn search_fixtures() {
+    in_fixtures("story-search-fixtures", |screen, cx| {
+        screen.click("search-fixtures", cx);
+        screen.write("laser", cx);
+        assert!(sees(screen, "fixture 2", cx) && !sees(screen, "fixture 1", cx));
+    });
+}
+
+fn fixture_details() {
+    in_fixtures("story-details", |screen, cx| {
+        assert!(!is_there(screen, "fixture-details", cx));
+        click(screen, "fixture 0", cx);
+        assert!(is_there(screen, "fixture-details", cx));
+    });
+}
+
+fn totals_of_selection() {
+    in_fixtures("story-totals", |screen, cx| {
+        click(screen, "fixture 0", cx);
+        assert!(!is_there(screen, "totals", cx));
+        click_with(screen, "fixture 1".into(), CTRL, cx);
+        assert!(is_there(screen, "totals", cx));
+        click(screen, "universe 1", cx);
+        assert!(is_there(screen, "totals", cx));
+    });
+}
+
+fn delete_fixtures() {
+    in_fixtures("story-delete-fixtures", |screen, cx| {
+        click(screen, "fixture 0", cx);
+        click_with(screen, "fixture 1".into(), CTRL, cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| {
+            let show = &session.now().show;
+            !show.fixtures.contains_key(&FRONT) && !show.fixtures.contains_key(&DIMMERS)
+        });
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(cells(session, GROUP, FRONT), []);
+            assert!(session.now().show.functions[&PALETTES].scene().is_some());
+        });
+        screen.click("undo", cx);
+        screen.wait(cx, |session| cells(session, GROUP, FRONT).len() == 2);
+    });
+}
+
+fn add_twin(screen: &Screen, cx: &mut TestAppContext) {
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let mut twin = show.fixtures[&FRONT].clone();
+    twin.address = 200;
+    apply(screen, vec![Command::PutFixture(TWIN, twin)], cx);
+    screen.wait(cx, |session| session.now().show.fixtures.contains_key(&TWIN));
+}
+
+/// Opens the window for the channels, with those of the fixture in sight.
+fn open_channels(screen: &Screen, search: &str, cx: &mut TestAppContext) {
+    screen.click("channels", cx);
+    screen.write(search, cx);
+    screen.click("expand-all", cx);
+}
+
+fn channel_does_not_fade() {
+    in_fixtures("story-no-fade", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "fade-1-0", cx);
+        screen.settle(cx);
+        let jumps = |session: &Session| {
+            session.now().show.fixtures[&DIMMERS].no_fade.iter().copied().collect::<Vec<_>>()
+        };
+        assert!(screen.session.read_with(cx, |session, _| jumps(session)).is_empty());
+        screen.click("take", cx);
+        screen.wait(cx, |session| jumps(session) == [0]);
+    });
+}
+
+fn channel_forced_htp_ltp() {
+    in_fixtures("story-forced", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "LTP-1-1", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            session.now().show.fixtures[&DIMMERS].merge.get(&1) == Some(&Merge::Ltp)
+        });
+    });
+}
+
+fn channel_options_for_type() {
+    in_fixtures("story-for-type", |screen, cx| {
+        add_twin(screen, cx);
+        open_channels(screen, "front", cx);
+        screen.click("for-type", cx);
+        click(screen, "fade-0-1", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let jumps = |id| session.now().show.fixtures[&id].no_fade.contains(&1);
+            jumps(FRONT) && jumps(TWIN) && !jumps(DIMMERS)
+        });
+    });
+}
+
+/// The curve of the first channel of the dimmers.
+fn curve_of_dimmer(session: &Session) -> Option<Vec<(u8, u8)>> {
+    let show = &session.now().show;
+    let name = show.fixtures[&DIMMERS].modifiers.get(&0)?;
+    Some(show.modifiers[name].points.clone())
+}
+
+/// Accepts the curve, and then the channels.
+fn take_curve(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("curve", cx);
+    screen.press(&["enter"], cx);
+    cx.run_until_parked();
+    assert!(!is_there(screen, "curve", cx), "the window of the curve closes");
+    screen.click("take", cx);
+}
+
+fn channel_modifier() {
+    in_fixtures("story-modifier", |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        click(screen, "curve Invert", cx);
+        screen.settle(cx);
+        take_curve(screen, cx);
+        screen.wait(cx, |session| curve_of_dimmer(session) == Some(vec![(0, 255), (255, 0)]));
+        screen.click("undo", cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_none());
+    });
+}
+
+fn remove_channel_modifier() {
+    in_fixtures("story-no-modifier", |screen, cx| {
+        let curve = Modifier { name: "Mine".into(), points: vec![(0, 9), (255, 90)] };
+        let mut dimmers = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.fixtures[&DIMMERS].clone());
+        dimmers.modifiers.insert(0, curve.name.clone());
+        let commands =
+            vec![Command::PutModifier(Arc::new(curve)), Command::PutFixture(DIMMERS, dimmers)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_some());
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "curve Mine", cx), "also one that only the show has");
+        screen.click("unset-curve", cx);
+        cx.run_until_parked();
+        screen.click("take", cx);
+        screen.wait(cx, |session| curve_of_dimmer(session).is_none());
+    });
+}
+
+fn edit_modifier() {
+    let name = "story-edit-modifier";
+    in_fixtures(name, |screen, cx| {
+        open_channels(screen, "dimmers", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        // The one that is there to begin with, with a point more.
+        screen.click("add-point", cx);
+        type_into(screen, "curve-input", "100", cx);
+        type_into(screen, "curve-output", "7", cx);
+        screen.press(&["tab"], cx);
+        screen.click("add-point", cx);
+        screen.click("remove-point", cx);
+        screen.click("curve", cx);
+        screen.press(&["up"], cx);
+        assert!(sees(screen, "curve-taken", cx), "what came with QLC+ stays as it is");
+        // Looking at others does not lose it.
+        click(screen, "curve Invert", cx);
+        screen.settle(cx);
+        screen.click("draft", cx);
+        type_into(screen, "curve-name", "Mine", cx);
+        assert!(!sees(screen, "curve-taken", cx) && !sees(screen, "curve-replaces", cx));
+        screen.click("save-curve", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "curve Mine", cx));
+        take_curve(screen, cx);
+        let drawn = vec![(0, 0), (100, 8), (255, 127)];
+        screen.wait(cx, |session| curve_of_dimmer(session).as_ref() == Some(&drawn));
+
+        // Changed later, it changes for every channel that has it. The first point goes as high as
+        // the one in the middle.
+        screen.click("channels", cx);
+        screen.write("dimmers", cx);
+        screen.click("expand-all", cx);
+        click(screen, "curve-1-0", cx);
+        screen.settle(cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("curve-point", 0_usize), ("curve-point", 1_usize), cx);
+        })
+        .unwrap();
+        screen.click("save-curve", cx);
+        screen.wait(cx, |session| {
+            let points = curve_of_dimmer(session).unwrap();
+            // The screen has fewer dots than the curve has steps.
+            points[0].0 == 0 && (7..=9).contains(&points[0].1) && points[1..] == drawn[1..]
+        });
+        screen.settle(cx);
+        assert!(!sees(screen, "curve-replaces", cx), "it is the one that is changed");
+        // Another one with its name would replace it.
+        screen.click("templates", cx);
+        screen.press(&["home", "up", "up", "up"], cx);
+        screen.settle(cx);
+        type_into(screen, "curve-name", "Mine", cx);
+        assert!(sees(screen, "curve-replaces", cx));
+        std::fs::remove_dir_all(own_library(&format!("qlcrs-ui-{name}-{}", std::process::id())))
+            .unwrap();
+    });
+}
+
+fn add_fixture_group() {
+    in_fixtures("story-add-group", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("group", cx);
+        choose(screen, 2, cx);
+        screen.write("Wash", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups.contains_key(&NEW_GROUP));
+        screen.session.read_with(cx, |session, _| {
+            let group = &session.now().show.groups[&NEW_GROUP];
+            assert_eq!((group.name.as_str(), group.width, group.height), ("Wash", 2, 2));
+            let heads = [(0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 3)];
+            assert_eq!(cells(session, NEW_GROUP, DIMMERS), heads);
+        });
+        // It opens.
+        assert!(sees(screen, "cell-1-1", cx));
+    });
+}
+
+fn add_to_fixture_group() {
+    in_fixtures("story-add-to-group", |screen, cx| {
+        click(screen, "fixture 1", cx);
+        screen.click("group", cx);
+        choose(screen, 1, cx);
+        screen.wait(cx, |session| cells(session, GROUP, DIMMERS).len() == 4);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(cells(session, GROUP, FRONT).len(), 2, "they stay where they are");
+        });
+    });
+}
+
+fn remove_from_fixture_group() {
+    in_fixtures("story-remove-from-group", |screen, cx| {
+        open_group(screen, cx);
+        click(screen, "group 4 0", cx);
+        screen.click("ungroup", cx);
+        screen.wait(cx, |session| cells(session, GROUP, FRONT).is_empty());
+        assert!(sees(screen, "fixture 0", cx));
+    });
+}
+
+/// Selects the group and shows its fixtures.
+fn open_group(screen: &Screen, cx: &mut TestAppContext) {
+    click(screen, "group 4", cx);
+}
+
+fn delete_fixture_group() {
+    in_fixtures("story-delete-group", |screen, cx| {
+        open_group(screen, cx);
+        screen.click("delete", cx);
+        screen.wait(cx, |session| !session.now().show.groups.contains_key(&GROUP));
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.now().show.fixtures.contains_key(&FRONT));
+        });
+    });
+}
+
+fn rename_fixture_group() {
+    in_fixtures("story-rename-group", |screen, cx| {
+        open_group(screen, cx);
+        screen.press(&["f2"], cx);
+        screen.write("Sides", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups[&GROUP].name == "Sides");
+    });
+}
+
+fn fixture_group_size() {
+    in_fixtures("story-group-size", |screen, cx| {
+        open_group(screen, cx);
+        screen.click("rows", cx);
+        screen.press(&["main-a"], cx);
+        screen.write("5", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.groups[&GROUP].height == 5);
+        assert!(sees(screen, "cell-0-4", cx));
+    });
+}
+
+fn arrange_heads() {
+    in_fixtures("story-arrange", |screen, cx| {
+        open_group(screen, cx);
+        assert!(sees(screen, "cell-0-1", cx));
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let cell = |id| SharedString::from(id);
+            window.drag_to(cell("cell-0-1"), cell("cell-2-0"), cx);
+        })
+        .unwrap();
+        // They change places.
+        screen.wait(cx, |session| cells(session, GROUP, FRONT) == [(2, 0, 0), (0, 1, 1)]);
+    });
+}
+
+fn fill_row_or_column() {
+    in_fixtures("story-fill", |screen, cx| {
+        open_group(screen, cx);
+        click(screen, "cell-2-1", cx);
+        screen.click("fill-left", cx);
+        click(screen, "#1", cx);
+        screen.press(&["enter"], cx);
+        // From right to left, over what is there. The last one does not fit.
+        screen.wait(cx, |session| {
+            cells(session, GROUP, DIMMERS) == [(0, 1, 2), (1, 1, 1), (2, 1, 0)]
+        });
+        assert!(screen.session.read_with(cx, |session, _| session.notice.is_some()));
     });
 }

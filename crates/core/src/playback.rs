@@ -6,13 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
-use crate::matrix::{Canvas, NoScripts, Part};
+use crate::matrix::{Canvas, NoScripts, Part, set_colour};
 use crate::palette::{over_palettes, palette_values};
-use crate::runner::Runner;
+use crate::runner::{Runner, StepRequest, StepTarget};
+use crate::simple_desk::SimpleDesk;
 use crate::{
-    Beats, Blend, ChannelGroup, Colour, Drives, Efx, FixtureId, Function, FunctionId, FunctionKind,
-    Head, Matrix, MatrixDrives, Merge, PatternRef, Pixels, ScriptEngine, Show, Speed,
-    UNIVERSE_SIZE, Values, Widget, WidgetId, gradient,
+    Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
+    DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
+    Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
+    PatternRef, Pixels, PresetAction, Scene, ScriptEngine, Show, SimpleDeskAction, SimpleDeskState,
+    Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -31,10 +34,107 @@ pub struct Plan {
     palettes: BTreeMap<FunctionId, Values>,
     pub(crate) beats: Beats,
     pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
+    /// All that the show has, because widgets can give them to matrices.
+    scripts: BTreeMap<String, Arc<str>>,
     matrices: BTreeMap<FunctionId, Vec<PlannedPixel>>,
     /// DMX channels with a response curve.
     curves: Vec<(usize, [u8; 256])>,
+    pads: PlannedPads,
     layout: Arc<Layout>,
+    pub(crate) cue_stacks: BTreeMap<CueStackId, CueStack>,
+    pub(crate) channels_groups: BTreeMap<ChannelsGroupId, PlannedGroup>,
+}
+
+/// The channels of a group, for Simple Desk.
+#[derive(Clone, Debug)]
+pub(crate) struct PlannedGroup {
+    pub input: Option<GroupInput>,
+    pub channels: Vec<DmxChannel>,
+}
+
+/// A head, and the 16-bit values of its pan and tilt.
+pub(crate) type HeadPlace = ((FixtureId, u16), (u16, u16));
+
+/// The channels that XY pads move.
+#[derive(Clone, Debug, Default)]
+struct PlannedPads {
+    heads: BTreeMap<(FixtureId, u16), Vec<Mover>>,
+    /// By scene that a pad shifts.
+    scenes: BTreeMap<FunctionId, Vec<Mover>>,
+}
+
+/// A pan or tilt channel.
+#[derive(Clone, Copy, Debug)]
+struct Mover {
+    index: usize,
+    tilt: bool,
+    fine: bool,
+}
+
+impl PlannedPads {
+    fn new(show: &Show, fixtures: &BTreeMap<FixtureId, PlannedFixture>) -> Self {
+        let mut planned = Self::default();
+        let pads = show.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::XyPad(pad) => Some(pad),
+            _ => None,
+        });
+        for pad in pads {
+            for place in pad.heads.iter().map(|head| (head.fixture, head.head)) {
+                planned.heads.insert(place, movers_of_head(show, fixtures, place));
+            }
+            for preset in &pad.presets {
+                if let PresetAction::Scene(Some(id)) = preset.action
+                    && let Some(scene) = show.functions.get(&id).and_then(Function::scene)
+                {
+                    planned.scenes.insert(id, movers_of_scene(show, fixtures, scene));
+                }
+            }
+        }
+        planned
+    }
+}
+
+/// Like in QLC+ 4, a head needs both pan and tilt, and both fine channels or none count.
+fn movers_of_head(
+    show: &Show,
+    fixtures: &BTreeMap<FixtureId, PlannedFixture>,
+    (fixture, head): (FixtureId, u16),
+) -> Vec<Mover> {
+    let Some(PlannedFixture { first_slot, .. }) = fixtures.get(&fixture) else { return vec![] };
+    let Fixture { def, mode, .. } = &show.fixtures[&fixture];
+    let head = show.definitions.get(def).and_then(|def| def.head(mode, head));
+    let mut movers = Vec::new();
+    let Some(head) = head else { return movers };
+    for (fine, pair) in
+        [(false, head.pan.zip(head.tilt)), (true, head.pan_fine.zip(head.tilt_fine))]
+    {
+        let Some((pan, tilt)) = pair else { break };
+        for (tilt, channel) in [(false, pan), (true, tilt)] {
+            movers.push(Mover { index: first_slot + usize::from(channel), tilt, fine });
+        }
+    }
+    movers
+}
+
+fn movers_of_scene(
+    show: &Show,
+    fixtures: &BTreeMap<FixtureId, PlannedFixture>,
+    scene: &Scene,
+) -> Vec<Mover> {
+    let mut movers = Vec::new();
+    for (id, values) in &scene.values {
+        let Some(PlannedFixture { first_slot, .. }) = fixtures.get(id) else { continue };
+        let channels = show.channels(&show.fixtures[id]).unwrap_or_default();
+        for &channel in values.keys() {
+            let Some(def) = channels.get(usize::from(channel)) else { continue };
+            let tilt = def.group == ChannelGroup::Tilt;
+            if tilt || def.group == ChannelGroup::Pan {
+                let index = first_slot + usize::from(channel);
+                movers.push(Mover { index, tilt, fine: def.fine });
+            }
+        }
+    }
+    movers
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -195,10 +295,6 @@ fn plan_matrix(
     matrix: &Matrix,
 ) -> Option<(Canvas, Vec<PlannedPixel>)> {
     let group = show.groups.get(&matrix.group?)?;
-    let script = match &matrix.pattern {
-        PatternRef::Plain => None,
-        PatternRef::Script(name) => show.scripts.get(name).cloned(),
-    };
     let pixels = group.heads.iter().filter_map(|at| {
         let fixture = show.fixtures.get(&at.fixture)?;
         let head = show.definitions.get(&fixture.def)?.head(&fixture.mode, at.head)?;
@@ -209,10 +305,10 @@ fn plan_matrix(
         });
         Some(PlannedPixel { x: at.x as usize, y: at.y as usize, channels: channels.collect() })
     });
-    Some((Canvas { width: group.width, height: group.height, script }, pixels.collect()))
+    Some((Canvas::of(show, matrix)?, pixels.collect()))
 }
 
-fn pixel_parts(head: &Head, drives: MatrixDrives) -> Vec<(u16, Part)> {
+pub(crate) fn pixel_parts(head: &Head, drives: MatrixDrives) -> Vec<(u16, Part)> {
     let grey = |channel: Option<u16>| channel.map(|channel| (channel, Part::Grey));
     match drives {
         MatrixDrives::Colour => {
@@ -266,8 +362,9 @@ impl PlannedFade {
 
 impl Plan {
     pub fn new(show: &Show) -> Self {
-        let universes =
-            show.fixtures.values().map(|fixture| fixture.universe as usize + 1).max().unwrap_or(0);
+        let in_use = show.fixtures.values().map(|fixture| fixture.universe);
+        let universes = in_use.chain(show.universes.keys().copied());
+        let universes = universes.map(|universe| usize::from(universe) + 1).max().unwrap_or(0);
         let mut slots = vec![None; universes * UNIVERSE_SIZE];
         let mut curves = Vec::new();
         let mut fixtures = BTreeMap::new();
@@ -317,7 +414,16 @@ impl Plan {
             Some((id, palette_values(show, scene)))
         });
         let palettes = palettes.collect();
+        let channels_groups = show.channels_groups.iter().map(|(id, group)| {
+            let channels = group.channels.iter().map(|(id, channel)| {
+                let fixture = &show.fixtures[id];
+                DmxChannel::new(fixture.universe, fixture.address + channel)
+            });
+            (*id, PlannedGroup { input: group.input, channels: channels.collect() })
+        });
+        let channels_groups = channels_groups.collect();
         Self {
+            pads: PlannedPads::new(show, &fixtures),
             universes,
             slots,
             fixtures,
@@ -327,9 +433,34 @@ impl Plan {
             palettes,
             beats: show.beats,
             canvases,
+            scripts: show.scripts.clone(),
             matrices,
             curves,
-            layout: Arc::new(Layout::new(&show.console)),
+            layout: Arc::new(Layout::new(show)),
+            cue_stacks: show.cue_stacks.clone(),
+            channels_groups,
+        }
+    }
+
+    fn script(&self, pattern: &PatternRef) -> Option<Arc<str>> {
+        match pattern {
+            PatternRef::Plain => None,
+            PatternRef::Script(name) => self.scripts.get(name).cloned(),
+        }
+    }
+
+    fn has_pattern(&self, pattern: &PatternRef) -> bool {
+        *pattern == PatternRef::Plain || self.script(pattern).is_some()
+    }
+
+    /// Changes how a matrix looks, but not where it is.
+    fn set_matrix(&mut self, id: FunctionId, matrix: Matrix) {
+        let script = self.script(&matrix.pattern);
+        if let Some(canvas) = self.canvases.get_mut(&id) {
+            canvas.script = script;
+        }
+        if let Some(function) = self.functions.get_mut(&id) {
+            function.kind = FunctionKind::Matrix(matrix);
         }
     }
 
@@ -339,8 +470,22 @@ impl Plan {
         Some((fixture.first_slot + channel, *fixture.channels.get(channel)?))
     }
 
+    pub(crate) fn has(&self, DmxChannel(channel): DmxChannel) -> bool {
+        (channel as usize) < self.slots.len()
+    }
+
+    /// A fade that is already at `value`. A channel without a fixture works like a dimmer.
+    fn fixed_fade(&self, DmxChannel(channel): DmxChannel, value: u8) -> Option<Fade> {
+        let index = channel as usize;
+        let owner = self.slots.get(index)?.map(|slot| &self.fixtures[&slot.owner]);
+        let known = owner.map(|fixture| fixture.channels[index - fixture.first_slot]);
+        let can_fade = known.is_none_or(|channel| channel.can_fade);
+        let intensity = known.is_none_or(|channel| channel.intensity);
+        Some(Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) })
+    }
+
     /// How many channels of the universe are in use, up to and including the last fixture.
-    pub fn used_channels(&self, universe: u16) -> usize {
+    fn used_channels(&self, universe: u16) -> usize {
         let slots = self.slots.chunks(UNIVERSE_SIZE).nth(universe as usize).unwrap_or_default();
         slots.iter().rposition(Option::is_some).map_or(0, |last| last + 1)
     }
@@ -395,7 +540,17 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LiveAction {
     Start(FunctionId),
+    /// Starts a function as if it had started this many milliseconds ago, also when it runs.
+    StartFrom(FunctionId, u32),
+    /// Starts a chaser or sequence at a step, or goes there if it runs. Counted as the steps are in
+    /// the show, also in random order.
+    StartAt(FunctionId, u32),
+    /// Goes to the next step of a running chaser or sequence, or to the one before.
+    NextStep(FunctionId),
+    PreviousStep(FunctionId),
     Stop(FunctionId),
+    /// Holds a running function and everything that it runs, with its light, or lets it go on.
+    Pause(FunctionId, bool),
     /// From 0 to 1, until the function ends. It can be set before the function starts. A function
     /// that starts others passes its level on to them.
     Level(FunctionId, f64),
@@ -415,15 +570,31 @@ pub enum LiveAction {
 pub struct LiveState {
     /// Running functions, including the ones started by other functions. The latest is last.
     pub active: Vec<FunctionId>,
+    /// The current step of the chasers and sequences among them, once the first one has begun.
+    pub steps: BTreeMap<FunctionId, u32>,
     pub grand_master: u8,
     pub blackout: bool,
     /// The show is operated and not designed.
     pub operating: bool,
 }
 
+/// Where a timeline or a sound is that runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub function: FunctionId,
+    pub position_ms: u32,
+    pub is_paused: bool,
+}
+
 impl Default for LiveState {
     fn default() -> Self {
-        Self { active: Vec::new(), grand_master: 255, blackout: false, operating: false }
+        Self {
+            active: Vec::new(),
+            steps: BTreeMap::new(),
+            grand_master: 255,
+            blackout: false,
+            operating: false,
+        }
     }
 }
 
@@ -593,6 +764,14 @@ struct LiveSpeed {
     live: Speed,
 }
 
+/// A matrix whose looks somebody changed on the console.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LiveMatrix {
+    /// The one in the show.
+    edited: Matrix,
+    live: Matrix,
+}
+
 /// Everything that a restart must not lose, see [`Playback::saved`].
 #[derive(Debug, Serialize)]
 pub struct SavedPlayback<'a> {
@@ -602,10 +781,12 @@ pub struct SavedPlayback<'a> {
     blackout: bool,
     operating: bool,
     speeds: &'a BTreeMap<FunctionId, LiveSpeed>,
+    live_matrices: &'a BTreeMap<FunctionId, LiveMatrix>,
     now_ms: i64,
     values: &'a [u8],
     below: &'a [u8],
     desk: &'a Desk,
+    simple_desk: &'a SimpleDesk,
 }
 
 /// What was read back, see [`Playback::restore`].
@@ -617,10 +798,15 @@ pub struct RestoredPlayback {
     blackout: bool,
     operating: bool,
     speeds: BTreeMap<FunctionId, LiveSpeed>,
+    #[serde(default)]
+    live_matrices: BTreeMap<FunctionId, LiveMatrix>,
     now_ms: i64,
     values: Vec<u8>,
     below: Vec<u8>,
     desk: Desk,
+    /// Older versions do not have it.
+    #[serde(default)]
+    simple_desk: SimpleDesk,
 }
 
 /// The channels that something holds or is letting go of.
@@ -633,6 +819,9 @@ struct Fader {
     level: f64,
     parent_level: f64,
     stopping: bool,
+    /// Its fades stand still.
+    #[serde(default)]
+    paused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -642,13 +831,31 @@ enum Owner {
     Flash(FunctionId),
     /// A level slider of the console.
     Slider(WidgetId),
+    /// An XY pad of the console.
+    Pad(WidgetId),
+    /// How far an XY pad moves the heads of a scene.
+    Shift(WidgetId),
+    /// What somebody is editing right now, see [`Playback::preview`].
+    Preview(u64),
+    /// The cue of a playback of Simple Desk, in one universe. Like in QLC+, the first cue that uses the
+    /// universe decides which playbacks it wins over there.
+    Cues(CueStackId, u32),
+    /// The first cue of a playback, as long as somebody holds its button.
+    CueFlash(CueStackId),
+    SimpleDesk,
 }
 
 impl Owner {
     fn function(self) -> Option<FunctionId> {
         match self {
             Self::Function(id) | Self::Flash(id) => Some(id),
-            Self::Slider(_) => None,
+            Self::Slider(_)
+            | Self::Pad(_)
+            | Self::Shift(_)
+            | Self::Preview(_)
+            | Self::Cues(..)
+            | Self::CueFlash(_)
+            | Self::SimpleDesk => None,
         }
     }
 }
@@ -660,6 +867,7 @@ enum Priority {
     /// Relative effects, which build on everything else, and sliders that follow their channels.
     OnTop,
     Flash,
+    SimpleDesk,
 }
 
 /// Turns running functions into DMX, one tick at a time.
@@ -670,11 +878,16 @@ pub struct Playback {
     runner: Runner,
     /// In the order they were started. Later ones win on latest-value channels.
     faders: Vec<Fader>,
+    /// By editor, see [`Self::preview`].
+    previews: BTreeMap<u64, Values>,
     grand_master: u8,
     blackout: bool,
     operating: bool,
+    time: Option<DayTime>,
     /// The speeds that were set by hand, until somebody edits them.
     speeds: BTreeMap<FunctionId, LiveSpeed>,
+    /// The same for the looks of matrices.
+    live_matrices: BTreeMap<FunctionId, LiveMatrix>,
     /// How long it plays already.
     now_ms: i64,
     /// Where between two ticks the current action is.
@@ -685,6 +898,10 @@ pub struct Playback {
     /// The values below everything with a higher priority, for sliders that follow them.
     below: Vec<u8>,
     desk: Desk,
+    simple_desk: SimpleDesk,
+    /// How many channels of each universe Simple Desk has used. This never gets less, because a
+    /// device would keep the value of a channel that is no longer sent.
+    simple_desk_used: BTreeMap<usize, usize>,
 }
 
 /// What happened to functions in a tick.
@@ -692,16 +909,49 @@ pub struct Playback {
 pub(crate) enum RunEvent {
     Started(FunctionId),
     Ended(FunctionId),
+    /// A function with steps has got to this one.
+    Step(FunctionId, usize),
 }
 
 /// What running functions ask for. See [`Runner::tick`].
 #[derive(Debug)]
 pub(crate) enum FaderChange {
-    Start { function: FunctionId, fade_in_ms: u32, blend_from: Option<Values>, values: Values },
-    Move { efx: FunctionId, moves: Vec<Move> },
-    Paint { matrix: FunctionId, pixels: Pixels, fade_in_ms: u32, fade_out_ms: u32 },
-    Level { function: FunctionId, level: f64, parent_level: f64 },
-    Stop { function: FunctionId, fade_out_ms: u32 },
+    Start {
+        function: FunctionId,
+        fade_in_ms: u32,
+        blend_from: Option<Values>,
+        values: Values,
+    },
+    Move {
+        efx: FunctionId,
+        moves: Vec<Move>,
+    },
+    Paint {
+        matrix: FunctionId,
+        pixels: Pixels,
+        fade_in_ms: u32,
+        fade_out_ms: u32,
+    },
+    Level {
+        function: FunctionId,
+        level: f64,
+        parent_level: f64,
+    },
+    Stop {
+        function: FunctionId,
+        fade_out_ms: u32,
+    },
+    /// The values no longer start at those of the scene before.
+    Unblend(FunctionId),
+    Pause {
+        function: FunctionId,
+        on: bool,
+    },
+    /// Only for what still fades out.
+    PauseEnd {
+        function: FunctionId,
+        on: bool,
+    },
 }
 
 impl Default for Playback {
@@ -711,16 +961,21 @@ impl Default for Playback {
             scripts: Box::new(NoScripts),
             runner: Runner::default(),
             faders: Vec::new(),
+            previews: BTreeMap::new(),
             grand_master: 255,
             blackout: false,
             operating: false,
+            time: None,
             speeds: BTreeMap::new(),
+            live_matrices: BTreeMap::new(),
             now_ms: 0,
             offset_ms: 0,
             values: Vec::new(),
             output: Vec::new(),
             below: Vec::new(),
             desk: Desk::default(),
+            simple_desk: SimpleDesk::default(),
+            simple_desk_used: BTreeMap::new(),
         }
     }
 }
@@ -749,10 +1004,12 @@ impl Playback {
             blackout: self.blackout,
             operating: self.operating,
             speeds: &self.speeds,
+            live_matrices: &self.live_matrices,
             now_ms: self.now_ms,
             values: &self.values,
             below: &self.below,
             desk: &self.desk,
+            simple_desk: &self.simple_desk,
         }
     }
 
@@ -766,21 +1023,35 @@ impl Playback {
             blackout,
             operating,
             speeds,
+            live_matrices,
             now_ms,
             values,
             below,
             desk,
+            simple_desk,
         } = saved;
         if values.len() != plan.universes * UNIVERSE_SIZE || below.len() > values.len() {
             return false;
         }
         self.output = vec![[0; UNIVERSE_SIZE]; plan.universes];
         (self.runner, self.faders, self.desk) = (runner, faders, desk);
+        self.simple_desk = simple_desk;
+        self.simple_desk.let_go();
+        for index in 0..self.faders.len() {
+            let owner = self.faders[index].owner;
+            if let Owner::SimpleDesk | Owner::Cues(..) | Owner::CueFlash(_) = owner {
+                self.use_channels(index);
+            }
+        }
+        // Whoever edited something is gone.
+        self.faders.retain(|fader| !matches!(fader.owner, Owner::Preview(_)));
+        self.previews.clear();
         (self.grand_master, self.blackout) = (grand_master, blackout);
         self.operating = operating;
         (self.values, self.below) = (values, below);
         (self.speeds, self.now_ms) = (speeds, now_ms);
-        self.plan = self.with_live_speeds(plan);
+        self.live_matrices = live_matrices;
+        self.plan = self.with_live_changes(plan);
         self.runner.restore(&self.plan, self.scripts.as_mut());
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.restarted(&layout.console, playback));
@@ -791,8 +1062,11 @@ impl Playback {
     }
 
     pub fn state(&self) -> LiveState {
+        let active = self.runner.active();
+        let step = |&id: &FunctionId| Some((id, self.runner.current_step(id)? as u32));
         LiveState {
-            active: self.runner.active(),
+            steps: active.iter().filter_map(step).collect(),
+            active,
             grand_master: self.grand_master,
             blackout: self.blackout,
             operating: self.operating,
@@ -806,7 +1080,16 @@ impl Playback {
 
     /// Switches to an edited show. Running functions go on with their new values.
     pub fn set_plan(&mut self, plan: Arc<Plan>) {
-        let plan = self.with_live_speeds(plan);
+        self.change_plan(plan, false);
+    }
+
+    /// The same, but scenes that run keep their old values until they start again.
+    pub fn set_plan_blind(&mut self, plan: Arc<Plan>) {
+        self.change_plan(plan, true);
+    }
+
+    fn change_plan(&mut self, plan: Arc<Plan>, blind: bool) {
+        let plan = self.with_live_changes(plan);
         // Never drop a universe, so that its fixtures go dark instead of keeping their last frame.
         let universes = plan.universes.max(self.output.len());
         self.values.resize(universes * UNIVERSE_SIZE, 0);
@@ -819,7 +1102,7 @@ impl Playback {
             }
         }
 
-        self.runner.change_plan(&self.plan.functions, &plan, self.scripts.as_mut());
+        self.runner.change_plan(&self.plan.functions, &plan, blind, self.scripts.as_mut());
         self.faders.retain(|fader| {
             let Some(function) = fader.owner.function() else { return true };
             match plan.functions.get(&function).map(|function| &function.kind) {
@@ -827,13 +1110,22 @@ impl Playback {
                 other => other.is_some(),
             }
         });
+        for fader in self.faders.iter_mut().filter(|fader| fader.stopping && fader.paused) {
+            let function = fader.owner.function();
+            fader.paused = function.is_some_and(|id| self.runner.holds(&plan.functions, id));
+        }
         for fader in &mut self.faders {
+            if let Owner::Pad(_) | Owner::Shift(_) = fader.owner {
+                // The desk fills it again, below or in the next tick.
+                fader.fades.clear();
+                continue;
+            }
             if let Owner::Slider(id) = fader.owner {
                 // The fixtures may have moved.
-                let channels = self.plan.layout.console.get(&id).map_or(&[][..], Widget::channels);
+                let channels = self.plan.layout.console.get(&id).into_iter();
                 let places: BTreeMap<_, _> = channels
-                    .iter()
-                    .filter_map(|&(id, channel)| {
+                    .flat_map(Widget::channels)
+                    .filter_map(|(id, channel)| {
                         Some((self.plan.channel(id, channel)?.0, plan.channel(id, channel)?.0))
                     })
                     .collect();
@@ -844,7 +1136,22 @@ impl Playback {
                 });
                 continue;
             }
-            let id = fader.owner.function().expect("sliders were handled before");
+            if let Owner::Cues(..) | Owner::CueFlash(_) = fader.owner {
+                fader.fades.retain_mut(|fade| {
+                    let now = plan.fixed_fade(DmxChannel(fade.index as u32), 0);
+                    let Some(Fade { can_fade, intensity, .. }) = now else { return false };
+                    (fade.can_fade, fade.intensity) = (can_fade, intensity);
+                    true
+                });
+                continue;
+            }
+            if fader.owner == Owner::SimpleDesk {
+                // It is filled again in the next tick.
+                fader.fades.retain(|fade| fade.index < plan.slots.len());
+                continue;
+            }
+            // Previews start again below.
+            let Some(id) = fader.owner.function() else { continue };
             let function = &plan.functions[&id];
             fader.blend = function.blend;
             let is_flash = matches!(fader.owner, Owner::Flash(_));
@@ -879,15 +1186,28 @@ impl Playback {
                 })
                 .collect();
         }
+        self.simple_desk.change_plan(&self.plan, &plan);
         let old = std::mem::replace(&mut self.plan, plan);
         let (old, new) = (old.layout.clone(), self.plan.layout.clone());
-        if old.console != new.console {
-            self.with_desk(|desk, playback| desk.change(&old.console, &new.console, playback));
+        // The fixtures may have moved.
+        for (editor, values) in self.previews.clone() {
+            self.preview(editor, Some(values));
         }
+        self.with_desk(|desk, playback| {
+            if old.console != new.console {
+                desk.change(&old.console, &new.console, playback);
+            }
+            // The cues may have moved, and the next action comes before the next tick.
+            desk.after_tick(&new, playback);
+            desk.fit_cues(&new, playback);
+            desk.hold_pads(&new, playback);
+            desk.look_at_matrices(&new.console, playback, |_| true);
+        });
     }
 
-    /// Keeps the speeds that were set by hand, except those that the show has changed.
-    fn with_live_speeds(&mut self, mut plan: Arc<Plan>) -> Arc<Plan> {
+    /// Keeps the speeds and the looks of matrices that were set by hand, except those that the show has
+    /// changed.
+    fn with_live_changes(&mut self, mut plan: Arc<Plan>) -> Arc<Plan> {
         self.speeds.retain(|id, speed| {
             plan.functions.get(id).is_some_and(|function| function.speed == speed.edited)
         });
@@ -895,6 +1215,15 @@ impl Playback {
             if let Some(function) = Arc::make_mut(&mut plan).functions.get_mut(id) {
                 function.speed = speed.live;
             }
+        }
+        self.live_matrices.retain(|id, LiveMatrix { edited, live }| {
+            let is_same = plan.functions.get(id).is_some_and(
+                |function| matches!(&function.kind, FunctionKind::Matrix(own) if own == edited),
+            );
+            is_same && plan.has_pattern(&live.pattern)
+        });
+        for (&id, LiveMatrix { live, .. }) in &self.live_matrices {
+            Arc::make_mut(&mut plan).set_matrix(id, live.clone());
         }
         plan
     }
@@ -911,6 +1240,74 @@ impl Playback {
         self.speeds.entry(function).or_insert(LiveSpeed { edited, live }).live = live;
         *speed = live;
         self.runner.change_speed(&plan.functions, function, new_duration);
+    }
+
+    /// A matrix as it looks right now.
+    pub(crate) fn matrix(&self, id: FunctionId) -> Option<&Matrix> {
+        match &self.plan.functions.get(&id)?.kind {
+            FunctionKind::Matrix(matrix) => Some(matrix),
+            _ => None,
+        }
+    }
+
+    /// The colours of a matrix right now, also if it leaves them to its pattern.
+    pub(crate) fn matrix_colours(&mut self, id: FunctionId) -> Vec<Option<u32>> {
+        let colours = self.matrix(id).map(|matrix| matrix.colours.clone()).unwrap_or_default();
+        if !colours.is_empty() {
+            return colours;
+        }
+        let own = self.runner.pattern_colours(id);
+        if own.is_empty() { vec![Some(0xff_0000)] } else { own.into_iter().map(Some).collect() }
+    }
+
+    pub(crate) fn matrix_property(&mut self, id: FunctionId, name: &str) -> Option<String> {
+        let own = self.runner.matrix_property(id, name);
+        own.or_else(|| self.matrix(id)?.properties.get(name).cloned())
+    }
+
+    /// Changes a colour of a matrix from its next step on, without an edit.
+    pub(crate) fn set_matrix_colour(&mut self, id: FunctionId, index: u8, colour: Option<u32>) {
+        if index >= MATRIX_COLOURS {
+            return;
+        }
+        let mut colours = self.matrix_colours(id);
+        set_colour(&mut colours, index.into(), colour);
+        let Some(matrix) = self.matrix(id) else { return };
+        let live = Matrix { colours, ..matrix.clone() };
+        self.runner.recolour(id, &live);
+        self.keep_matrix(id, live);
+    }
+
+    /// Changes the pattern of a matrix from its next step on, without an edit. Its other settings stay if
+    /// the new pattern has them too.
+    pub(crate) fn set_matrix_pattern(
+        &mut self,
+        id: FunctionId,
+        pattern: &PatternRef,
+        properties: &BTreeMap<String, String>,
+    ) {
+        let Some(mut live) = self.matrix(id).cloned() else { return };
+        if !self.plan.has_pattern(pattern) {
+            return;
+        }
+        live.pattern = pattern.clone();
+        live.properties.extend(properties.clone());
+        if let Some(canvas) = self.plan.canvases.get(&id) {
+            let canvas = Canvas { script: self.plan.script(pattern), ..canvas.clone() };
+            if !self.runner.switch_pattern(id, &mut live, canvas, self.scripts.as_mut()) {
+                return;
+            }
+        }
+        self.keep_matrix(id, live);
+    }
+
+    fn keep_matrix(&mut self, id: FunctionId, live: Matrix) {
+        let Some(edited) = self.matrix(id).cloned() else { return };
+        self.live_matrices
+            .entry(id)
+            .or_insert_with(|| LiveMatrix { edited, live: live.clone() })
+            .live = live.clone();
+        Arc::make_mut(&mut self.plan).set_matrix(id, live);
     }
 
     pub(crate) fn tap(&mut self, function: FunctionId) {
@@ -938,18 +1335,207 @@ impl Playback {
     /// Uses the console so many milliseconds after the last tick, or before it if negative. That
     /// makes taps more precise than ticks.
     pub fn operate_at(&mut self, action: DeskAction, offset_ms: i64) {
+        if let DeskAction::Input { universe, channel, value } = action
+            && !self.operating
+        {
+            self.simple_desk.input(&self.plan, universe, channel, value);
+        }
         self.offset_ms = offset_ms;
         let layout = self.plan.layout.clone();
-        self.with_desk(|desk, playback| desk.act(&layout.console, playback, action));
+        self.with_desk(|desk, playback| desk.act(&layout, playback, action));
         self.offset_ms = 0;
+    }
+
+    /// Who needs to know how loud the sound input is right now. Without anybody, it can stay closed.
+    pub fn listeners(&self) -> Vec<(ListenerId, Listener)> {
+        self.desk.listening(&self.plan.layout)
+    }
+
+    /// Tells how loud it is for one of [`Self::listeners`].
+    pub fn hear(&mut self, listener: ListenerId, levels: Levels) {
+        let ListenerId::Widget(id) = listener;
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.hear_levels(&layout, playback, id, levels));
+    }
+
+    /// The levels of the audio triggers that are on.
+    pub fn levels(&self) -> BTreeMap<WidgetId, Levels> {
+        self.desk.levels()
+    }
+
+    /// The levels of audio triggers that are new since the last call.
+    pub fn take_levels(&mut self) -> BTreeMap<WidgetId, Levels> {
+        self.desk.take_levels()
     }
 
     /// Goes back to operating, without starting the startup function, and puts the console where it
     /// was in another version of the show.
+    /// Keeps how the matrices looked on the console before a restart, for the next plan. Those that somebody has
+    /// edited since then look as they do in the show.
+    pub fn restore_looks(&mut self, saved: &RestoredPlayback) {
+        self.live_matrices.clone_from(&saved.live_matrices);
+    }
+
     pub fn restore_desk(&mut self, operating: bool, saved: &DeskState) {
         self.operating = operating;
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.take_over(&layout.console, playback, saved));
+    }
+
+    /// Cue lists go on with the cue that they had, if their functions were just started.
+    pub fn restore_cues(&mut self, saved: &DeskState) {
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.go_on(&layout.console, playback, saved));
+    }
+
+    /// Tells the local time, for clocks. They stand still without it.
+    pub fn set_time(&mut self, time: DayTime) {
+        self.time = Some(time);
+    }
+
+    /// Whether something in the show depends on [`Self::set_time`].
+    pub fn needs_time(&self) -> bool {
+        self.plan.layout.has_clocks()
+    }
+
+    pub(crate) fn time(&self) -> Option<DayTime> {
+        self.time
+    }
+
+    pub(crate) fn is_operating(&self) -> bool {
+        self.operating
+    }
+
+    pub fn act_simple_desk(&mut self, action: SimpleDeskAction) {
+        let plan = self.plan.clone();
+        let mut simple_desk = std::mem::take(&mut self.simple_desk);
+        simple_desk.act(&plan, self, action);
+        self.simple_desk = simple_desk;
+    }
+
+    pub fn simple_desk(&self) -> &SimpleDeskState {
+        self.simple_desk.state()
+    }
+
+    /// Puts Simple Desk where it was in another version of the show. Its cues fade in again.
+    pub fn restore_simple_desk(&mut self, saved: &SimpleDeskState) {
+        self.simple_desk.take_over(&self.plan, saved);
+    }
+
+    /// How many channels of the universe are in use, up to and including the last one.
+    pub fn used_channels(&self, universe: u16) -> usize {
+        let by_desk = self.simple_desk_used.get(&usize::from(universe)).copied().unwrap_or(0);
+        self.plan.used_channels(universe).max(by_desk)
+    }
+
+    /// Simple Desk wins over everything else on these channels, and holds no others.
+    pub(crate) fn hold_channels(&mut self, values: &BTreeMap<DmxChannel, u8>) {
+        if values.is_empty() {
+            return self.stop_fader(Owner::SimpleDesk, 0);
+        }
+        let plan = self.plan.clone();
+        let fades = values.iter().filter_map(|(&channel, &value)| plan.fixed_fade(channel, value));
+        let at = self.fader(Owner::SimpleDesk, Priority::SimpleDesk);
+        self.faders[at].fades = fades.map(|fade| Fade { force: true, ..fade }).collect();
+        self.use_channels(at);
+    }
+
+    pub(crate) fn reset_channel(&mut self, DmxChannel(channel): DmxChannel) {
+        let index = channel as usize;
+        if let Some(value) = self.values.get_mut(index) {
+            *value = self.plan.slots.get(index).copied().flatten().map_or(0, |slot| slot.default);
+        }
+    }
+
+    /// Like in QLC+, only the channels that Simple Desk held go to their defaults. The others go to 0,
+    /// also if nothing sets them any more.
+    pub(crate) fn reset_universe(&mut self, universe: u16) {
+        let first = usize::from(universe) * UNIVERSE_SIZE;
+        let Some(values) = self.values.get_mut(first..first + UNIVERSE_SIZE) else { return };
+        values.fill(0);
+        let held = self.faders.iter().filter(|fader| fader.owner == Owner::SimpleDesk);
+        for fade in held.flat_map(|fader| &fader.fades) {
+            let slot = self.plan.slots.get(fade.index).copied().flatten();
+            if let (true, Some(slot)) = (fade.index / UNIVERSE_SIZE == usize::from(universe), slot)
+            {
+                self.values[fade.index] = slot.default;
+            }
+        }
+    }
+
+    /// Goes from one cue to the next. Like in QLC+, latest-value channels of the cue before stay, and
+    /// channels that never fade do so here.
+    pub(crate) fn play_cue(&mut self, stack: CueStackId, old: Option<&Cue>, new: &Cue, level: f64) {
+        let plan = self.plan.clone();
+        let out = old
+            .into_iter()
+            .flat_map(|cue| cue.values.keys().map(|&channel| (channel, None, cue.speed.fade_out)));
+        let into =
+            new.values.iter().map(|(&channel, &value)| (channel, Some(value), new.speed.fade_in));
+        for (channel, value, fade_ms) in out.chain(into) {
+            let Some(fixed) = plan.fixed_fade(channel, 0) else { continue };
+            if value.is_none() && !fixed.intensity {
+                continue;
+            }
+            let at = self.fader(Owner::Cues(stack, channel.universe()), Priority::Normal);
+            self.faders[at].level = level;
+            let fades = &mut self.faders[at].fades;
+            let known = fades.iter().position(|fade| fade.index == fixed.index);
+            let known = known.unwrap_or_else(|| {
+                let current = self.values[fixed.index].into();
+                fades.push(Fade { current, ..fixed });
+                fades.len() - 1
+            });
+            fades[known].retarget(value.unwrap_or(0).into(), 0);
+            fades[known].fade_ms = fade_ms;
+            self.use_channel(channel);
+        }
+    }
+
+    pub(crate) fn dim_cues(&mut self, stack: CueStackId, level: f64) {
+        for owner in self.cues_of(stack) {
+            self.dim(owner, level);
+        }
+    }
+
+    pub(crate) fn end_cues(&mut self, stack: CueStackId, fade_out_ms: u32) {
+        for owner in self.cues_of(stack) {
+            self.stop_fader(owner, fade_out_ms);
+        }
+    }
+
+    fn cues_of(&self, stack: CueStackId) -> Vec<Owner> {
+        let owners = self.faders.iter().filter(|fader| !fader.stopping).map(|fader| fader.owner);
+        owners.filter(|owner| matches!(owner, Owner::Cues(id, _) if *id == stack)).collect()
+    }
+
+    pub(crate) fn end_cue_flash(&mut self, stack: CueStackId, fade_out_ms: u32) {
+        self.stop_fader(Owner::CueFlash(stack), fade_out_ms);
+    }
+
+    pub(crate) fn flash_cue(&mut self, stack: CueStackId, cue: &Cue) {
+        let owner = Owner::CueFlash(stack);
+        if self.faders.iter().any(|fader| fader.owner == owner && !fader.stopping) {
+            return;
+        }
+        let plan = self.plan.clone();
+        let fades =
+            cue.values.iter().filter_map(|(&channel, &value)| plan.fixed_fade(channel, value));
+        let at = self.fader(owner, Priority::Normal);
+        self.faders[at].fades = fades.collect();
+        self.use_channels(at);
+    }
+
+    fn use_channels(&mut self, fader: usize) {
+        let channels = self.faders[fader].fades.iter().map(|fade| DmxChannel(fade.index as u32));
+        for channel in channels.collect::<Vec<_>>() {
+            self.use_channel(channel);
+        }
+    }
+
+    fn use_channel(&mut self, channel: DmxChannel) {
+        let used = self.simple_desk_used.entry(channel.universe() as usize).or_default();
+        *used = (*used).max(channel.0 as usize % UNIVERSE_SIZE + 1);
     }
 
     pub fn desk(&self) -> &DeskState {
@@ -964,6 +1550,12 @@ impl Playback {
     /// The lights of controllers that have changed since the last call.
     pub fn take_lights(&mut self) -> Vec<DeskLight> {
         self.desk.take_lights(&self.plan.layout.console)
+    }
+
+    /// Where faders of controllers stand that were moved by hand since the last call. They do not
+    /// have to be told, unless they forget it. Older than what [`Self::take_lights`] returns next.
+    pub fn take_moved_faders(&mut self) -> Vec<DeskLight> {
+        self.desk.take_moved()
     }
 
     /// Returns all lights of the universe again with the next [`Self::take_lights`].
@@ -983,8 +1575,107 @@ impl Playback {
         self.runner.take_events()
     }
 
+    /// A widget starts a function by itself, see [`Runner::start_for`].
+    pub(crate) fn start_for(&mut self, widget: WidgetId, function: FunctionId) {
+        if self.plan.functions.contains_key(&function) {
+            self.runner.start_for(widget, function);
+        }
+    }
+
+    pub(crate) fn stop_for(&mut self, widget: WidgetId, function: FunctionId) {
+        self.runner.stop_for(widget, function);
+    }
+
     pub(crate) fn is_running(&self, function: FunctionId) -> bool {
         self.runner.is_running(function)
+    }
+
+    /// The number of steps of a chaser or sequence, and whether it goes backwards. `None` for other
+    /// functions.
+    pub(crate) fn steps(&self, function: FunctionId) -> Option<(usize, bool)> {
+        self.plan.functions.get(&function)?.steps()
+    }
+
+    pub(crate) fn current_step(&self, function: FunctionId) -> Option<usize> {
+        self.runner.current_step(function)
+    }
+
+    pub(crate) fn running_steps(&self, function: FunctionId) -> usize {
+        self.runner.running_steps(function)
+    }
+
+    pub(crate) fn step_after(&self, function: FunctionId, index: usize) -> Option<usize> {
+        self.runner.step_after(&self.plan.functions, function, index)
+    }
+
+    pub(crate) fn go_to_step(&mut self, function: FunctionId, request: StepRequest) {
+        self.runner.go_to(function, request);
+    }
+
+    pub(crate) fn fade_step(
+        &mut self,
+        function: FunctionId,
+        index: usize,
+        level: f64,
+        instant: bool,
+    ) {
+        self.runner.fade_step(&self.plan.functions, function, index, level, instant);
+        self.apply_changes();
+    }
+
+    /// Returns the step that is left.
+    pub(crate) fn stop_step(&mut self, function: FunctionId, index: usize) -> Option<usize> {
+        self.runner.stop_step(&self.plan.functions, function, index)
+    }
+
+    /// How far a timeline has come.
+    pub fn position_ms(&self, function: FunctionId) -> Option<u32> {
+        self.runner.position_ms(function)
+    }
+
+    /// Where all timelines and sounds are that run.
+    pub fn positions(&self) -> Vec<Position> {
+        let position = |function| {
+            let position_ms = self.runner.position_ms(function)?;
+            Some(Position { function, position_ms, is_paused: self.runner.is_paused(function) })
+        };
+        self.runner.active().into_iter().filter_map(position).collect()
+    }
+
+    /// What should be audible after the last tick.
+    pub fn sounds(&self) -> Vec<Sound> {
+        self.runner.sounds(&self.plan.functions)
+    }
+
+    /// Sounds that ended with the last tick, and how many milliseconds each takes to fade out. One
+    /// that disappears without being here ends at once.
+    pub fn ended_sounds(&self) -> &[(SoundId, u32)] {
+        self.runner.ended_sounds()
+    }
+
+    /// Tells how much of a sound is heard by now. Timelines follow it.
+    pub fn report_sound(&mut self, id: SoundId, position_ms: u32) {
+        self.runner.report_sound(id, position_ms);
+    }
+
+    /// The end of the file.
+    pub fn end_sound(&mut self, id: SoundId) {
+        self.runner.end_sound(id);
+    }
+
+    pub(crate) fn is_paused(&self, function: FunctionId) -> bool {
+        self.runner.is_paused(function)
+    }
+
+    pub(crate) fn pause(&mut self, function: FunctionId, on: bool) {
+        self.runner.pause(&self.plan.functions, function, on);
+        self.apply_changes();
+    }
+
+    fn apply_changes(&mut self) {
+        for change in self.runner.take_changes() {
+            self.change_fader(change);
+        }
     }
 
     pub(crate) fn is_started_by_function(&self, function: FunctionId) -> bool {
@@ -1074,10 +1765,107 @@ impl Playback {
         self.stop_fader(Owner::Slider(slider), 0);
     }
 
+    /// Points heads somewhere, with 16-bit values for pan and tilt.
+    pub(crate) fn hold_heads(&mut self, pad: WidgetId, heads: &[HeadPlace]) {
+        let plan = self.plan.clone();
+        let mut fades = Vec::new();
+        for (place, (x, y)) in heads {
+            let Some(movers) = plan.pads.heads.get(place) else { continue };
+            for mover in movers {
+                let [coarse, fine] = if mover.tilt { y } else { x }.to_be_bytes();
+                fades.push((mover.index, if mover.fine { fine } else { coarse }, false));
+            }
+        }
+        self.hold_pad(Owner::Pad(pad), &fades);
+    }
+
+    /// Moves the heads of a scene away from where it puts them, by a coarse and a fine value for
+    /// pan and for tilt. The middle is 127. Like in QLC+, functions that start later are not moved.
+    pub(crate) fn shift_scene(&mut self, pad: WidgetId, scene: FunctionId, x: [u8; 2], y: [u8; 2]) {
+        let plan = self.plan.clone();
+        let movers = plan.pads.scenes.get(&scene).into_iter().flatten();
+        let fades = movers.map(|mover| {
+            let parts = if mover.tilt { y } else { x };
+            (mover.index, parts[usize::from(mover.fine)], true)
+        });
+        self.hold_pad(Owner::Shift(pad), &fades.collect::<Vec<_>>());
+    }
+
+    fn hold_pad(&mut self, owner: Owner, values: &[(usize, u8, bool)]) {
+        let at = self.fader(owner, Priority::Normal);
+        let fades = values.iter().map(|&(index, value, relative)| Fade {
+            relative,
+            ..Fade::fixed(index, 1, value.into())
+        });
+        self.faders[at].fades = fades.collect();
+    }
+
+    /// Lets go of the channels that a scene has, so that the pad can shift them.
+    pub(crate) fn leave_to_scene(&mut self, pad: WidgetId, scene: FunctionId) {
+        let plan = self.plan.clone();
+        let Some(movers) = plan.pads.scenes.get(&scene) else { return };
+        for fader in self.faders.iter_mut().filter(|fader| fader.owner == Owner::Pad(pad)) {
+            fader.fades.retain(|fade| movers.iter().all(|mover| mover.index != fade.index));
+        }
+    }
+
+    pub(crate) fn release_pad(&mut self, pad: WidgetId) {
+        self.stop_fader(Owner::Pad(pad), 0);
+        self.release_shift(pad);
+    }
+
+    pub(crate) fn release_shift(&mut self, pad: WidgetId) {
+        self.stop_fader(Owner::Shift(pad), 0);
+    }
+
+    /// Lets an effect move inside this area until it ends, instead of its own. Like in QLC+, an
+    /// empty area leaves it alone.
+    pub(crate) fn set_window(&mut self, effect: FunctionId, area: PadRange) {
+        self.runner.set_window(effect, Some(area).filter(|area| !area.is_empty()));
+    }
+
+    /// Changes the area of an effect that has one, also to a line or a point.
+    pub(crate) fn change_window(&mut self, effect: FunctionId, area: PadRange) {
+        if self.runner.has_window(effect) {
+            self.runner.set_window(effect, Some(area));
+        }
+    }
+
+    /// Shows values on stage while somebody edits them, without a fade. They replace what the same
+    /// `editor` showed before. `None` ends it.
+    pub fn preview(&mut self, editor: u64, values: Option<Values>) {
+        let owner = Owner::Preview(editor);
+        let Some(values) = values else {
+            self.previews.remove(&editor);
+            return self.stop_fader(owner, 0);
+        };
+        let mut fades = Vec::new();
+        for (&fixture, channels) in &values {
+            for (&channel, &value) in channels {
+                let Some((index, planned)) = self.plan.channel(fixture, channel) else { continue };
+                let PlannedChannel { can_fade, intensity, .. } = planned;
+                fades.push(Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) });
+            }
+        }
+        let at = self.fader(owner, Priority::Normal);
+        self.faders[at].fades = fades;
+        self.previews.insert(editor, values);
+    }
+
     fn dim(&mut self, owner: Owner, level: f64) {
         let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
         if let Some(fader) = self.faders.iter_mut().find(holds) {
             fader.level = level;
+        }
+    }
+
+    fn move_to(&mut self, id: FunctionId, to: StepTarget) {
+        self.go_to_step(id, StepRequest { to, level: 1.0, instant: false, begun_ms: None });
+    }
+
+    fn move_running(&mut self, id: FunctionId, to: StepTarget) {
+        if self.runner.is_running(id) && self.steps(id).is_some() {
+            self.move_to(id, to);
         }
     }
 
@@ -1088,13 +1876,30 @@ impl Playback {
                     self.runner.start(id);
                 }
             }
+            LiveAction::StartFrom(id, start_ms) => {
+                if self.plan.functions.contains_key(&id) {
+                    let level = self.runner.own_level(id).filter(|_| self.runner.is_running(id));
+                    self.runner.stop(id);
+                    if let Some(level) = level {
+                        self.runner.set_level(&self.plan.functions, id, level);
+                    }
+                    self.runner.start_at(id, start_ms);
+                }
+            }
+            LiveAction::StartAt(id, step) => {
+                if self.steps(id).is_some_and(|(count, _)| (step as usize) < count) {
+                    self.move_to(id, StepTarget::Exactly(step as usize));
+                    self.runner.start(id);
+                }
+            }
+            LiveAction::NextStep(id) => self.move_running(id, StepTarget::Next),
+            LiveAction::PreviousStep(id) => self.move_running(id, StepTarget::Previous),
             LiveAction::Stop(id) => self.runner.stop(id),
+            LiveAction::Pause(id, on) => self.pause(id, on),
             LiveAction::Level(id, level) => {
                 if self.plan.functions.contains_key(&id) {
                     self.runner.set_level(&self.plan.functions, id, level.clamp(0.0, 1.0));
-                    for change in self.runner.take_changes() {
-                        self.change_fader(change);
-                    }
+                    self.apply_changes();
                 }
             }
             LiveAction::StopAll { fade_out } => self.runner.stop_all(fade_out),
@@ -1105,6 +1910,11 @@ impl Playback {
                     return;
                 }
                 self.operating = on;
+                self.desk.deselect_cues();
+                if !on {
+                    let layout = self.plan.layout.clone();
+                    self.with_desk(|desk, playback| desk.stop_listening(&layout, playback));
+                }
                 match self.plan.startup.filter(|_| on) {
                     Some(id) => self.runner.start(id),
                     None if on => {}
@@ -1171,6 +1981,25 @@ impl Playback {
                     (fader.level, fader.parent_level) = (level, parent_level);
                 }
             }
+            FaderChange::Pause { function, on } => {
+                for fader in &mut self.faders {
+                    if fader.owner == Owner::Function(function) {
+                        fader.paused = on;
+                    }
+                }
+            }
+            FaderChange::PauseEnd { function, on } => {
+                let owner = Owner::Function(function);
+                let ends = |fader: &&mut Fader| fader.owner == owner && fader.stopping;
+                self.faders.iter_mut().filter(ends).for_each(|fader| fader.paused = on);
+            }
+            FaderChange::Unblend(function) => {
+                let owner = Owner::Function(function);
+                let holds = |fader: &&mut Fader| fader.owner == owner && !fader.stopping;
+                for fader in self.faders.iter_mut().filter(holds) {
+                    fader.fades.iter_mut().for_each(|fade| fade.crossfade = false);
+                }
+            }
             FaderChange::Stop { function, fade_out_ms } => {
                 self.stop_fader(Owner::Function(function), fade_out_ms);
             }
@@ -1188,7 +2017,7 @@ impl Playback {
                 fade.retarget(0, fade_out_ms);
                 fade.force = false;
                 // After a flash, QLC+ lets every channel go down to 0.
-                if !fade.intensity && !matches!(owner, Owner::Flash(_)) {
+                if !fade.intensity && !matches!(owner, Owner::Flash(_) | Owner::CueFlash(_)) {
                     fade.end = FadeEnd::FindTarget;
                 }
             }
@@ -1205,7 +2034,7 @@ impl Playback {
         let index = index.unwrap_or(self.faders.len());
         let blend = match owner {
             Owner::Function(id) | Owner::Flash(id) => self.plan.functions[&id].blend,
-            Owner::Slider(_) => Blend::Normal,
+            _ => Blend::Normal,
         };
         self.faders.insert(
             index,
@@ -1217,6 +2046,7 @@ impl Playback {
                 level: 1.0,
                 parent_level: 1.0,
                 stopping: false,
+                paused: false,
             },
         );
         index
@@ -1227,10 +2057,15 @@ impl Playback {
         let elapsed_ms = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
         self.now_ms += i64::from(elapsed_ms);
         let layout = self.plan.layout.clone();
-        self.with_desk(|desk, playback| desk.before_tick(&layout.console, playback));
+        self.with_desk(|desk, playback| desk.before_tick(&layout, playback, elapsed_ms));
         for change in self.runner.tick(&self.plan.functions, elapsed_ms) {
             self.change_fader(change);
         }
+        self.with_desk(|desk, playback| desk.pads_follow(&layout, playback));
+        let plan = self.plan.clone();
+        let mut simple_desk = std::mem::take(&mut self.simple_desk);
+        simple_desk.tick(&plan, self);
+        self.simple_desk = simple_desk;
 
         let slots = &self.plan.slots;
         let values = &mut self.values;
@@ -1245,16 +2080,19 @@ impl Playback {
             if first_on_top == Some(index) {
                 self.below.clone_from(values);
             }
-            let Fader { stopping, blend, level, parent_level, .. } = *fader;
+            let Fader { stopping, paused, blend, level, parent_level, .. } = *fader;
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
                 if fade.end == FadeEnd::FindTarget {
                     fade.target = fade.read(values);
                     fade.end = FadeEnd::Release;
                 }
-                fade.advance(elapsed_ms);
+                if !paused {
+                    fade.advance(elapsed_ms);
+                }
                 fade.write(fade.at_level(level, parent_level), values, slots, blend);
-                let htp = slots[fade.index].is_some_and(|slot| slot.merge == Merge::Htp);
+                // Channels without a fixture keep the last value, but QLC+ still drops them at 0.
+                let htp = slots[fade.index].is_none_or(|slot| slot.merge == Merge::Htp);
                 if fade.force {
                     return true;
                 }

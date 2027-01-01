@@ -1,15 +1,21 @@
 //! How clients talk to the engine: the user interface, and later others such as an MCP server.
 //!
-//! No client has more access than another. They exchange one JSON message per line over a local
+//! They exchange one JSON message per line over a local
 //! socket. [`Client`] does that, and a [`Mirror`] keeps a copy of everything the engine tells.
+//! What both sides do with files of their own is here, too.
 
 mod client;
+mod files;
 mod message;
 mod mirror;
+mod rights;
 
 pub use client::{Client, DEFAULT_SOCKET, socket_name};
+pub use files::{own_folder, write_whole};
 pub use message::{
-    AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FromEngine,
-    HistoryState, Request, RevisionInfo, Snapshot, ToEngine, VERSION,
+    AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,
+    FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, Proposal, Recovery,
+    Request, RevisionInfo, RevisionRef, Snapshot, ToEngine, VERSION,
 };
 pub use mirror::{Mirror, OutOfStep};
+pub use rights::{ClientInfo, Right, Rights};

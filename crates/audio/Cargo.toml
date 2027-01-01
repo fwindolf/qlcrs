@@ -1,0 +1,28 @@
+[package]
+name = "qlcrs-audio"
+description = "Plays audio files and measures the sound input."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+serde_json.workspace = true
+realfft = "3"
+
+[dev-dependencies]
+qlcrs-api.workspace = true
+qlcrs-engine.workspace = true
+qlcrs-qlc.workspace = true
+tempfile = "3"
+
+[dependencies.rodio]
+version = "0.23"
+default-features = false
+features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav", "symphonia-aiff"]

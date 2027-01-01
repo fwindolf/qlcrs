@@ -19,7 +19,7 @@ Scope: `$ARGUMENTS`
 - Nothing given: `git fetch origin main`, then `git diff $(git merge-base HEAD origin/main)` for everything that is
   not on main yet, uncommitted changes included, and `git status --short` for new files.
 - A commit range: `git diff <range>`. A path: all code under it as it is now, whoever wrote it.
-- No change in scope: say so and stop.
+- No change in scope: `git worktree list` may show another one with the change. If not, say so and stop.
 
 Read each changed file completely, not only the changed lines, and the callers and tests of whatever changed its
 behaviour. Read the files of `.claude/rules/` that match the changed paths. They are the standard; the checks below
@@ -47,7 +47,8 @@ Run what decides a question instead of arguing about it. Run only what the chang
 this session if nothing changed since.
 
 - Tests of the changed crates and of those that use them: `cargo test --locked -p <crate>`.
-- `cargo fmt --check` and `cargo clippy --locked --all-targets -p <crate> -- -D warnings`.
+- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`, because a change can also
+  break a crate that uses it.
 - The comparison with QLC+, when [qlc-compatibility.md](references/qlc-compatibility.md) asks for it.
 - For a suspected bug, a small test or a call that shows it. Work in a copy (`git worktree add`) if you have to
   change code for that, and remove the copy.
@@ -62,7 +63,7 @@ survive. What you believe but could not show goes under "Not decided" with what 
 
 | Level | When |
 |---|---|
-| Blocks | Light on stage can be wrong, stop or hang; work or a user's file can be lost; an existing show opens or plays differently from QLC+ without being on the list of deliberate differences; something private or without a fitting licence would be published; a check of CI fails; changed behaviour has no test |
+| Blocks | Light on stage can be wrong, stop or hang; work or a user's file can be lost; an existing show opens or plays differently from QLC+ without being on the list of deliberate differences; something private or without a fitting licence would be published; a check of CI fails; changed behaviour on stage or in a file has no test |
 | Fix | Costs a user or the next developer something real, and gets more expensive later: a wrong boundary, a second source of truth, a misleading name or message, a rule broken |
 | Note | Everything else worth one sentence. At most five |
 

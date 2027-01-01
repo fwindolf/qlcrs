@@ -1,0 +1,306 @@
+//! The values of a scene and what the stage shows while they are edited.
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, point, px,
+};
+use qlcrs_core::{
+    ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, LiveAction,
+};
+
+use crate::session::{Session, Status};
+use crate::testing::{Screen, open};
+
+const SCENE: FunctionId = FunctionId(23);
+
+#[gpui_kit::test]
+fn a_value_that_is_only_looked_at_ticks_no_channel(cx: &mut TestAppContext) {
+    let (screen, _) = open("look", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    let edits =
+        |cx: &mut TestAppContext| screen.session.read_with(cx, |session, _| session.now().number);
+    let before = edits(cx);
+    screen.click("value-0-0", cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("tab", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+    })
+    .unwrap();
+    // Blackout comes back from the engine after whatever was sent before it.
+    screen.click("blackout", cx);
+    screen.wait(cx, |session| session.now().live.blackout);
+    assert_eq!(edits(cx), before);
+}
+
+#[gpui_kit::test]
+fn escape_lets_go_of_a_fader(cx: &mut TestAppContext) {
+    let (screen, _) = open("drag-escape", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().number);
+    let drag = |escape: bool, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find("fader-0-1").bounds().center();
+            let to = point(from.x, from.y - px(30.0));
+            let button = MouseButton::Left;
+            let down = MouseDownEvent { button, position: from, ..Default::default() };
+            let moved =
+                MouseMoveEvent { position: to, pressed_button: Some(button), ..Default::default() };
+            let up = MouseUpEvent { button, position: to, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.render_frame(cx);
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            window.render_frame(cx);
+            if escape {
+                window.press("escape", cx);
+                window.render_frame(cx);
+            }
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        })
+        .unwrap();
+    };
+    drag(true, cx);
+    screen.settle(cx);
+    assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), before);
+    // The same without Escape is an edit.
+    drag(false, cx);
+    screen.wait(cx, |session| session.now().number > before);
+}
+
+fn is_previewing(screen: &Screen, cx: &mut TestAppContext) -> bool {
+    screen.session.read_with(cx, |session, _| session.is_previewing())
+}
+
+#[gpui_kit::test]
+fn a_new_connection_shows_the_scene_that_is_edited(cx: &mut TestAppContext) {
+    let (screen, _) = open("lost-preview", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    assert!(is_previewing(&screen, cx));
+    let lit = |session: &Session| session.mirror.frames.iter().any(|frame| frame.contains(&77));
+    screen.session.update(cx, |session, cx| session.watch(true, cx));
+    screen.click("value-0-0", cx);
+    screen.write("77", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, lit);
+    screen.session.update(cx, |session, cx| session.reconnect(cx));
+    // The editor looks at it before there is a connection, which must not count as sent.
+    cx.run_until_parked();
+    screen.wait(cx, |session| session.status == Status::Connected && lit(session));
+}
+
+#[gpui_kit::test]
+fn stop_all_ends_the_preview_in_a_show(cx: &mut TestAppContext) {
+    let (screen, _) = open("stop-preview", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating && !session.is_previewing());
+    screen.click("blind", cx);
+    assert!(is_previewing(&screen, cx));
+    screen.press(&["main-shift-escape"], cx);
+    assert!(!is_previewing(&screen, cx));
+    // Neither does it come back with the page.
+    screen.click("blind", cx);
+    screen.click("Fixtures", cx);
+    screen.click("Functions", cx);
+    assert!(!is_previewing(&screen, cx));
+}
+
+#[gpui_kit::test]
+fn the_keyboard_goes_on_after_a_typed_value(cx: &mut TestAppContext) {
+    let (screen, _) = open("focus", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.click("value-0-0", cx);
+    for keys in [&["enter"], &["enter"], &["escape"], &["enter"]] {
+        // Enter ends the typing and begins it again, so the focus is still on the value.
+        screen.press(keys, cx);
+    }
+    screen.write("77", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        scene.values[&FixtureId(0)].get(&0) == Some(&77)
+    });
+}
+
+#[gpui_kit::test]
+fn a_fixture_that_left_the_scene_is_not_selected(cx: &mut TestAppContext) {
+    let (screen, _) = open("undone-fixture", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.click(("strip", 0_usize), cx);
+    screen.click("copy", cx);
+    let remove = |cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| {
+            let mut function = session.now().show.functions[&SCENE].clone();
+            if let FunctionKind::Scene(scene) = &mut function.kind {
+                scene.values.remove(&FixtureId(0));
+                scene.palette_fixtures.retain(|id| *id != FixtureId(0));
+            }
+            session.edit("Remove".into(), vec![Command::PutFunction(SCENE, function)], cx);
+        });
+    };
+    remove(cx);
+    screen.wait(cx, |session| {
+        !session.now().show.functions[&SCENE].scene().unwrap().values.contains_key(&FixtureId(0))
+    });
+    screen.click("paste", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        assert!(scene.values.values().all(|channels| channels.is_empty()));
+    });
+}
+
+const FRONT: FixtureId = FixtureId(0);
+const DIMMERS: FixtureId = FixtureId(1);
+
+/// Adds groups of channels, opens the function, ticks them all and shows their faders.
+fn open_groups(
+    screen: &Screen,
+    function: FunctionId,
+    groups: &[&[(FixtureId, u16)]],
+    cx: &mut TestAppContext,
+) {
+    let put = |(id, channels): (u32, &&[_])| {
+        let name = format!("Group {id}");
+        let group = ChannelsGroup { name, channels: channels.to_vec(), ..Default::default() };
+        Command::PutChannelsGroup(ChannelsGroupId(id), group)
+    };
+    let commands = (0..).zip(groups).map(put).collect();
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.wait(cx, |session| !session.now().show.channels_groups.is_empty());
+    screen.click(("function", function.0 as usize), cx);
+    show_tab(screen, 0, cx);
+    screen.click("tick-groups", cx);
+    screen.wait(cx, |session| {
+        let functions = session.now().show.functions.values();
+        functions.filter_map(|function| function.scene()).any(|it| !it.channels_groups.is_empty())
+    });
+    show_tab(screen, 1, cx);
+}
+
+fn show_tab(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("scene-views").click(tab, cx);
+    })
+    .unwrap();
+}
+
+/// What a group fader shows as its value.
+fn shown(screen: &Screen, group: u32, cx: &mut TestAppContext) -> String {
+    cx.run_until_parked();
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let value = window.find(format!("value-group-{group}"));
+        value.label().unwrap().rsplit(' ').next().unwrap().to_owned()
+    })
+    .unwrap()
+}
+
+fn type_value(screen: &Screen, fader: &str, value: &str, cx: &mut TestAppContext) {
+    screen.click(format!("value-{fader}"), cx);
+    screen.write(value, cx);
+    screen.press(&["enter"], cx);
+}
+
+#[gpui_kit::test]
+fn a_group_fader_shows_what_its_channels_do(cx: &mut TestAppContext) {
+    let (screen, _) = open("group-values", cx);
+    // The scene sets the second channel to 9 already.
+    open_groups(&screen, SCENE, &[&[(FRONT, 1), (FRONT, 2)]], cx);
+    assert_eq!(shown(&screen, 0, cx), "Mixed");
+    type_value(&screen, "group-0", "120", cx);
+    let value = |session: &Session, channel| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        scene.values[&FRONT].get(&channel).copied()
+    };
+    screen.wait(cx, |session| [1, 2].iter().all(|&at| value(session, at) == Some(120)));
+    assert_eq!(shown(&screen, 0, cx), "120");
+    show_tab(&screen, 2, cx);
+    type_value(&screen, "0-2", "50", cx);
+    screen.wait(cx, |session| value(session, 2) == Some(50));
+    show_tab(&screen, 1, cx);
+    assert_eq!(shown(&screen, 0, cx), "Mixed");
+    // Looking at it and going on changes nothing.
+    screen.click("value-group-0", cx);
+    screen.press(&["tab"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!([value(session, 1), value(session, 2)], [Some(120), Some(50)]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_group_fader_moves_only_fixtures_of_the_scene(cx: &mut TestAppContext) {
+    let (screen, _) = open("group-fixtures", cx);
+    // The second group has nothing to move, so Tab goes past it.
+    let groups: &[&[_]] = &[&[(FRONT, 1), (DIMMERS, 0)], &[], &[(FRONT, 2)]];
+    open_groups(&screen, SCENE, groups, cx);
+    show_tab(&screen, 0, cx);
+    screen.click(("scene-fixture", DIMMERS.0 as usize), cx);
+    screen.click("remove-fixtures", cx);
+    let values =
+        |session: &Session| session.now().show.functions[&SCENE].scene().unwrap().values.clone();
+    screen.wait(cx, |session| !values(session).contains_key(&DIMMERS));
+    show_tab(&screen, 1, cx);
+    screen.click("value-group-0", cx);
+    screen.write("120", cx);
+    screen.press(&["tab"], cx);
+    screen.write("77", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| values(session)[&FRONT].get(&2) == Some(&77));
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(values(session)[&FRONT].get(&1), Some(&120));
+        assert!(!values(session).contains_key(&DIMMERS));
+    });
+}
+
+#[gpui_kit::test]
+fn the_stage_follows_a_group_fader(cx: &mut TestAppContext) {
+    let (screen, _) = open("group-stage", cx);
+    open_groups(&screen, SCENE, &[&[(FRONT, 1), (FRONT, 2)]], cx);
+    screen.session.update(cx, |session, cx| session.watch(true, cx));
+    let edits = screen.session.read_with(cx, |session, _| session.now().number);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("fader-group-0").bounds().center();
+        let button = MouseButton::Left;
+        let down = MouseDownEvent { button, position: from, ..Default::default() };
+        let position = point(from.x, from.y - px(30.0));
+        let moved = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.render_frame(cx);
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    })
+    .unwrap();
+    // Both channels, on addresses 12 and 13 of the second universe, before the button is let go.
+    screen.wait(cx, |session| {
+        let frame = session.mirror.frames.get(1);
+        frame.is_some_and(|frame| frame[11] > 20 && frame[11] == frame[12])
+    });
+    assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), edits);
+}
+
+#[gpui_kit::test]
+fn a_sequence_has_a_group_level_for_each_step(cx: &mut TestAppContext) {
+    const SEQUENCE: FunctionId = FunctionId(9);
+    const HIDDEN: FunctionId = FunctionId(10);
+    let (screen, _) = open("group-steps", cx);
+    open_groups(&screen, SEQUENCE, &[&[(FRONT, 0), (FRONT, 1)]], cx);
+    screen.click(("step", 0_usize), cx);
+    type_value(&screen, "group-0", "200", cx);
+    screen.wait(cx, |session| {
+        let functions = &session.now().show.functions;
+        let FunctionKind::Sequence(sequence) = &functions[&SEQUENCE].kind else { return false };
+        let step = |step: usize| sequence.steps[step].values[&FRONT].clone();
+        functions[&HIDDEN].scene().unwrap().channels_groups == [(ChannelsGroupId(0), 200)]
+            && step(0) == [(0, 200), (1, 200)].into()
+            && step(1).get(&1) == Some(&9)
+    });
+    assert_eq!(shown(&screen, 0, cx), "200");
+    screen.click(("step", 1_usize), cx);
+    assert_eq!(shown(&screen, 0, cx), "Mixed");
+}

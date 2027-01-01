@@ -58,14 +58,14 @@ impl Rig {
     }
 
     fn button(&self, id: WidgetId) -> ButtonState {
-        match self.playback.desk()[&id] {
+        match self.playback.desk()[&id].clone() {
             WidgetState::Button(state) => state,
             other => panic!("{other:?}"),
         }
     }
 
     fn slider(&self, id: WidgetId) -> u8 {
-        match self.playback.desk()[&id] {
+        match self.playback.desk()[&id].clone() {
             WidgetState::Slider { value, .. } => value,
             other => panic!("{other:?}"),
         }
@@ -169,6 +169,24 @@ fn a_flash_lasts_as_long_as_the_button_is_held() {
 }
 
 #[test]
+fn a_flash_after_a_blind_edit_has_the_new_values() {
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, flash(LOOK), control(1))),
+        (B, button_for(DESK, toggle(LOOK), Trigger::default())),
+    ]);
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 200);
+    let set = Command::SetSceneChannel { scene: LOOK, fixture: PAR, channel: 0, value: Some(30) };
+    rig.history.apply("test", "Edit", vec![set]).unwrap();
+    rig.playback.set_plan_blind(Arc::new(Plan::new(rig.history.show())));
+    assert_eq!(rig.output()[DIMMER], 200);
+    rig.after(DeskAction::Release(B));
+    assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], 0);
+    rig.after(DeskAction::Release(B));
+    assert_eq!(rig.input(1, 127)[DIMMER], 30);
+}
+
+#[test]
 fn a_forced_flash_beats_higher_values() {
     let dark = FunctionId(4);
     let forced =
@@ -246,6 +264,9 @@ fn a_slider_starts_its_function_and_follows_its_level() {
     assert_eq!(rig.input(1, 51)[DIMMER], 40);
     assert_eq!(rig.button(B), ButtonState::Elsewhere);
     assert_eq!(rig.lights(), [], "the fader of the controller is there already");
+    let moved = rig.playback.take_moved_faders();
+    let moved: Vec<_> = moved.iter().map(|it| (it.channel, it.signal.value)).collect();
+    assert_eq!((moved, rig.playback.take_moved_faders()), (vec![(1, 51)], vec![]));
     rig.playback.act(LiveAction::Level(LOOK, 1.0));
     assert_eq!(rig.output()[DIMMER], 200);
     assert_eq!((rig.slider(A), rig.lights()), (255, vec![(1, 255)]));
@@ -340,7 +361,7 @@ fn only_the_open_page_reacts() {
         first: 0,
         wrap: true,
         next: control(8),
-        previous: Trigger { key: Some("Left".into()), control: None },
+        previous: Trigger { key: Some("Left".into()), ..control(9) },
         pages: vec![
             Page { name: "1".into(), open: control(5) },
             Page { name: "2".into(), open: control(6) },
@@ -351,23 +372,65 @@ fn only_the_open_page_reacts() {
         (A, on_page(0, button_for(DESK, toggle(LOOK), control(1)))),
         (B, on_page(1, button_for(DESK, toggle(OTHER), control(1)))),
     ]);
-    assert_eq!(rig.lights(), [(5, 2), (6, 1), (1, 1)]);
+    assert_eq!(rig.lights(), [(5, 2), (6, 1), (8, 0), (9, 0), (1, 1)]);
     let output = rig.input(1, 127);
     assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 0));
     rig.lights();
     rig.input(8, 127);
-    assert_eq!(rig.lights(), [(5, 1), (6, 2), (1, 1)]);
+    assert_eq!(rig.lights(), [(5, 1), (6, 2), (8, 1), (9, 1), (1, 1)]);
     assert_eq!(rig.input(1, 127)[DIMMER_2], 100);
-    let page = |rig: &Rig| match rig.playback.desk()[&DESK] {
+    let page = |rig: &Rig| match rig.playback.desk()[&DESK].clone() {
         WidgetState::Frame { page, .. } => page,
         other => panic!("{other:?}"),
     };
     rig.input(8, 127);
     assert_eq!(page(&rig), 0, "after the last page comes the first");
-    rig.after(DeskAction::Key { key: "Left".into(), down: true });
+    rig.after(DeskAction::Key { key: "Left".into(), down: true, page: None });
     assert_eq!(page(&rig), 1);
     rig.input(5, 127);
     assert_eq!(page(&rig), 0);
+}
+
+#[test]
+fn a_key_only_counts_on_the_page_that_is_shown() {
+    let on_f = || Trigger { control: None, key: Some("F".into()) };
+    let flash =
+        ButtonAction::Flash { function: Some(LOOK), level: None, force: false, on_top: false };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, frame(Some(DESK))),
+        (B, button_for(A, flash, on_f())),
+        (C, frame(None)),
+    ]);
+    let mut key =
+        |down, page| rig.after(DeskAction::Key { key: "F".into(), down, page })[DIMMER] > 0;
+    assert!(!key(true, Some(C)));
+    assert!(key(true, Some(DESK)));
+    assert!(!key(false, Some(C)), "the page was changed while the key was held");
+    assert!(key(true, None));
+}
+
+#[test]
+fn letting_go_of_a_key_leaves_what_the_mouse_holds() {
+    let flash = |function| ButtonAction::Flash {
+        function: Some(function),
+        level: None,
+        force: false,
+        on_top: false,
+    };
+    let on_f = Trigger { control: None, key: Some("F".into()) };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, flash(LOOK), on_f.clone())),
+        (B, frame(None)),
+        (C, button_for(B, flash(OTHER), on_f)),
+    ]);
+    let key = |down| DeskAction::Key { key: "F".into(), down, page: Some(B) };
+    rig.after(DeskAction::Press(A));
+    let both = rig.after(key(true));
+    assert_eq!((both[DIMMER], both[DIMMER_2]), (200, 100));
+    let one = rig.after(key(false));
+    assert_eq!((one[DIMMER], one[DIMMER_2]), (200, 0));
 }
 
 #[test]
@@ -397,6 +460,13 @@ fn a_fader_can_have_to_catch_the_slider_first() {
         rig.input(1, input);
         assert_eq!(rig.slider(A), expected);
     }
+    // While the frame was off, nobody knew where the fader went.
+    rig.after(DeskAction::Enable(DESK, false));
+    rig.after(DeskAction::Enable(DESK, true));
+    for (input, expected) in [(200, 30), (10, 10)] {
+        rig.input(1, input);
+        assert_eq!(rig.slider(A), expected);
+    }
 }
 
 #[test]
@@ -410,6 +480,22 @@ fn an_inverted_slider_lights_up_the_other_way_round() {
     for (value, light) in [(134, 0), (8, 255), (95, 78)] {
         rig.after(DeskAction::Move(A, value));
         assert_eq!(rig.lights().last(), Some(&(1, light)));
+    }
+}
+
+#[test]
+fn an_inverted_slider_is_the_other_way_round_for_its_fader() {
+    let mut fader = slider_for(DESK, starts(LOOK), control(1));
+    let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+    (slider.catch, slider.inverted) = (true, true);
+    let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+    rig.lights();
+    rig.after(DeskAction::Move(A, 100));
+    assert_eq!(rig.lights(), [(1, 155)]);
+    // It has to reach 155.
+    for (input, expected) in [(0, 100), (100, 100), (160, 95), (255, 0)] {
+        rig.input(1, input);
+        assert_eq!(rig.slider(A), expected);
     }
 }
 
@@ -610,4 +696,222 @@ fn impossible_limits_and_pages_are_refused() {
     };
     let widget = changed(frame(Some(DESK)), |frame| frame.pages = Some(pages));
     assert_eq!(refuse(widget), CommandError::UnknownPage { frame: A, page: 1 });
+}
+
+#[test]
+fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
+    let lights = |off, on, elsewhere| PadLights { off: Some(off), on: Some(on), elsewhere };
+    let pad = |channel, lights| {
+        let mut trigger = control(channel);
+        trigger.control.as_mut().unwrap().feedback.set_lights(lights);
+        trigger
+    };
+    let (dim, own) = (lights(1, 6, Some(10)), lights(0, 13, None));
+    let widgets = vec![
+        (DESK, frame(None)),
+        (WidgetId(10), button_for(DESK, toggle(LOOK), pad(1, dim))),
+        (WidgetId(11), button_for(DESK, toggle(OTHER), pad(2, dim))),
+        (WidgetId(12), button_for(DESK, toggle(OTHER), pad(3, own))),
+        // Most buttons count, not most widgets.
+        (WidgetId(13), slider_for(DESK, SliderDrives::Submaster { value: 0 }, pad(4, own))),
+        (WidgetId(14), slider_for(DESK, SliderDrives::Submaster { value: 0 }, pad(5, own))),
+    ];
+    let mut rig = Rig::new(widgets);
+    rig.playback.take_lights();
+    assert_eq!(PadLights::usual(&rig.history.show().console), Some(dim));
+    let before = rig.history.show().clone();
+
+    let new = lights(2, 5, Some(10));
+    rig.history
+        .apply("test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .unwrap();
+    rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
+    let shown = rig.playback.take_lights();
+    let of =
+        |channel| shown.iter().find(|light| light.channel == channel).map(|light| light.signal);
+    let signal = |value, variant| Some(Signal { value, variant: Some(variant) });
+    assert_eq!((of(1), of(2)), (signal(1, 2), signal(1, 2)));
+    let kept: Vec<_> = [12, 13, 14].map(WidgetId).into();
+    let console = &rig.history.show().console;
+    assert!(kept.iter().all(|id| console[id] == before.console[id]));
+
+    rig.history.undo();
+    assert_eq!(rig.history.show(), &before);
+}
+
+#[test]
+fn pad_lights_that_no_button_has_cannot_change() {
+    let mut history = rig();
+    let lights = PadLights { off: None, on: None, elsewhere: None };
+    let error = history.apply(
+        "test",
+        "Lights",
+        vec![Command::ChangePadLights { from: lights, to: lights }],
+    );
+    assert_eq!(error, Err(CommandError::NoPads));
+}
+
+const PAD: u32 = 1;
+const STICK: u32 = 2;
+const WHEEL_KNOB: u32 = 3;
+
+/// A button and two sliders for the dimmers, with a controller that has a profile.
+fn with_profile() -> Rig {
+    let own = Trigger {
+        control: Some(Control { universe: 0, channel: PAD, feedback: Feedback::default() }),
+        key: None,
+    };
+    let slides = |channel, fixture| {
+        let mut slider = slider(DESK, &[(fixture, 0)]);
+        let WidgetKind::Slider(kind) = &mut slider.kind else { panic!("not a slider") };
+        kind.trigger = control(channel);
+        slider
+    };
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button_for(DESK, toggle(LOOK), own)),
+        (B, slides(STICK, PAR_2)),
+        (C, slides(WHEEL_KNOB, PAR_2)),
+    ]);
+    let pad = ProfileControl {
+        extra_press: true,
+        off: 7,
+        on: 9,
+        variant: Some(6),
+        ..ProfileControl::default()
+    };
+    let stick = ProfileControl {
+        kind: ControlKind::Slider,
+        relative: true,
+        sensitivity: 16,
+        ..ProfileControl::default()
+    };
+    let wheel =
+        ProfileControl { kind: ControlKind::Encoder, sensitivity: 10, ..ProfileControl::default() };
+    let profile = InputProfile {
+        model: "Pad".into(),
+        controls: [(PAD, pad), (STICK, stick), (WHEEL_KNOB, wheel)].into(),
+        ..InputProfile::default()
+    };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    rig.edit(Command::PutProfile(Arc::new(profile)));
+    rig.edit(Command::PutUniverse(0, universe));
+    rig
+}
+
+#[test]
+fn buttons_without_lights_of_their_own_get_those_of_the_profile() {
+    let mut rig = with_profile();
+    rig.output();
+    rig.lights();
+    rig.after(DeskAction::Press(A));
+    let lights = rig.playback.take_lights();
+    let signal = lights.iter().find(|light| light.channel == PAD).unwrap().signal;
+    assert_eq!(signal, Signal { value: 9, variant: Some(6) });
+}
+
+#[test]
+fn a_button_that_latches_presses_each_time() {
+    let mut rig = with_profile();
+    rig.input(PAD, 127);
+    assert_eq!(rig.button(A), ButtonState::On);
+    rig.input(PAD, 0);
+    assert_eq!(rig.button(A), ButtonState::Off);
+}
+
+#[test]
+fn an_encoder_steps_in_the_direction_it_is_turned() {
+    let mut rig = with_profile();
+    rig.input(WHEEL_KNOB, 65);
+    rig.input(WHEEL_KNOB, 65);
+    assert_eq!(rig.slider(C), 20);
+    rig.input(WHEEL_KNOB, 1);
+    assert_eq!(rig.slider(C), 10);
+}
+
+#[test]
+fn an_encoder_that_repeats_its_value_goes_on_from_where_the_mouse_put_the_slider() {
+    let mut rig = with_profile();
+    for _ in 0..14 {
+        rig.input(WHEEL_KNOB, 65);
+    }
+    assert_eq!(rig.slider(C), 140);
+    rig.after(DeskAction::Move(C, 200));
+    rig.input(WHEEL_KNOB, 65);
+    assert_eq!(rig.slider(C), 210);
+}
+
+#[test]
+fn a_slider_that_comes_back_does_not_move_by_itself() {
+    let mut rig = with_profile();
+    let slider = rig.history.show().console[&B].clone();
+    rig.input(STICK, 255);
+    rig.edit(Command::RemoveWidget(B));
+    rig.edit(Command::PutWidget(B, slider));
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), 0);
+}
+
+#[test]
+fn profiles_with_impossible_steps_do_no_harm() {
+    for sensitivity in [i32::MIN, 0, i32::MAX] {
+        let mut rig = with_profile();
+        let name = rig.history.show().universes[&0].profile.clone().unwrap();
+        let mut profile = InputProfile::clone(&rig.history.show().profiles[&name]);
+        for control in profile.controls.values_mut() {
+            control.sensitivity = sensitivity;
+        }
+        rig.edit(Command::PutProfile(Arc::new(profile)));
+        for channel in [STICK, WHEEL_KNOB] {
+            for value in [255, 255, 0, 0] {
+                rig.input(channel, value);
+                rig.output();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stick_moves_its_slider_until_it_is_let_go() {
+    let mut rig = with_profile();
+    let mut positions = Vec::new();
+    // Full speed is 8 steps, every 50 ms.
+    rig.input(STICK, 255);
+    for _ in 0..4 {
+        for _ in 0..5 {
+            rig.output();
+        }
+        positions.push(rig.slider(B));
+    }
+    assert!(positions.is_sorted_by(|a, b| a < b), "{positions:?}");
+    rig.input(STICK, 127);
+    let stopped = rig.slider(B);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), stopped);
+
+    // From where the mouse put it.
+    rig.after(DeskAction::Move(B, 100));
+    rig.input(STICK, 0);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert!((50..100).contains(&rig.slider(B)), "{}", rig.slider(B));
+}
+
+#[test]
+fn a_stick_does_not_move_a_slider_that_is_out_of_reach() {
+    let mut rig = with_profile();
+    rig.after(DeskAction::Enable(DESK, false));
+    rig.input(STICK, 255);
+    for _ in 0..5 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), 0);
+    rig.after(DeskAction::Enable(DESK, true));
+    rig.output();
+    assert!(rig.slider(B) < 40, "it does not catch up: {}", rig.slider(B));
 }

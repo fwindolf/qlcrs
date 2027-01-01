@@ -2,19 +2,30 @@ name: Trial
 on:
   push:
     branches: [claude/project-thread-9j6we2]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  mac:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-26]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # A job that hangs keeps every later push waiting.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
-      - run: for i in 1 2 3; do cargo test --locked -p qlcrs-artnet --test restart nothing_dark -- --nocapture; done
-      - run: for i in 1 2 3 4; do cargo test --locked --no-fail-fast -p qlcrs-device -p qlcrs-engine -p qlcrs-midi || exit 1; done
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig1-dev libxkbcommon-x11-dev
+      - run: cargo test --locked
+

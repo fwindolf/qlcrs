@@ -1,0 +1,4 @@
+# The same clippy and rustfmt everywhere. A new version comes with the fixes that it asks for.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

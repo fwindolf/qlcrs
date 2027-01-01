@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 interprocess = "2.4"
+# For the time of day of clocks. The window already brings it.
+jiff = "1.1"
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true

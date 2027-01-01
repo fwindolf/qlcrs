@@ -1,6 +1,5 @@
 //! Effects and matrices.
 
-use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use qlcrs_core::*;
@@ -348,7 +347,7 @@ fn matrix_speed() {
 fn matrix_in_beats() {
     let mut stage = Stage::new();
     // 120 beats a minute, so a beat takes 5 ticks. The speed counts thousandths of a beat.
-    let beats = Beats { source: BeatSource::Internal, bpm: NonZeroU16::new(120).unwrap() };
+    let beats = Beats { source: BeatSource::Internal, bpm: Bpm::whole(120).unwrap() };
     stage.edit(vec![Command::SetBeats(beats)]);
     let every_beat = timed(0, 0, 1000, columns_matrix(RunOrder::Loop, false));
     stage.put(Function { tempo: Tempo::Beats, ..every_beat });

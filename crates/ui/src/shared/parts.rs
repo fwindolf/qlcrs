@@ -1,0 +1,129 @@
+//! Small pieces that several views share.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use qlcrs_core::{Fixture, Show};
+
+use crate::icons::QlcIcon;
+use crate::theme::{Colours, colours, sizes, tabular};
+
+pub fn title(text: &'static str) -> Div {
+    div().text_xl().font_semibold().child(text)
+}
+
+/// The ring around what the keyboard is on. It lies outside, so that it hides no other state.
+pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
+    let ring = |color: Hsla, width| BoxShadow {
+        color,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(width),
+        inset: false,
+    };
+    vec![ring(cx.theme().ring, 4.0), ring(cx.theme().background, 2.0)]
+}
+
+/// A number that changes or stands in a column.
+pub fn number(text: impl Into<SharedString>) -> Div {
+    div().font_features(tabular()).child(text.into())
+}
+
+/// Beside what is running.
+pub fn play_sign(colours: &Colours) -> Icon {
+    Icon::new(IconName::Play).xsmall().text_color(colours.ok_ink)
+}
+
+pub fn count(number: usize, what: &str) -> String {
+    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
+}
+
+pub fn universe_name(show: &Show, universe: u16) -> String {
+    match show.universes.get(&universe) {
+        Some(universe) if !universe.name.is_empty() => universe.name.clone(),
+        _ => format!("Universe {}", u32::from(universe) + 1),
+    }
+}
+
+/// Universe and address, both counted from 1.
+pub fn address_of(fixture: &Fixture) -> String {
+    format!("{}.{:03}", u32::from(fixture.universe) + 1, u32::from(fixture.address) + 1)
+}
+
+/// A button with an icon of QLC+, named by its tooltip.
+pub fn tool(id: &'static str, icon: QlcIcon, name: &'static str, enabled: bool) -> Button {
+    let icon = icon.image().when(!enabled, |icon| icon.opacity(0.35));
+    Button::new(id).ghost().tooltip(name).accessibility_label(name).disabled(!enabled).child(icon)
+}
+
+/// A tool that stays on. The kit's `toggled` alone only tells screen readers.
+pub fn switch(
+    id: &'static str,
+    icon: QlcIcon,
+    name: &'static str,
+    enabled: bool,
+    on: bool,
+    cx: &App,
+) -> Button {
+    let look = |button: Button| {
+        button.bg(colours(cx).edit_soft).border_1().border_color(colours(cx).edit_ink)
+    };
+    tool(id, icon, name, enabled).toggled(on).when(on, look)
+}
+
+/// Tries a function out on stage, or ends that.
+pub fn test_switch(enabled: bool, runs: bool, cx: &App) -> Button {
+    let look = |button: Button| {
+        button.bg(colours(cx).live_soft).border_1().border_color(colours(cx).live_ink)
+    };
+    tool("test", QlcIcon::Play, "Test", enabled).toggled(runs).when(runs, look)
+}
+
+pub fn toolbar(cx: &App) -> Div {
+    h_flex()
+        .h(sizes().row)
+        .flex_shrink_0()
+        .px_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(colours(cx).line)
+        .bg(colours(cx).surface)
+}
+
+/// Between groups of a toolbar.
+pub fn divider(cx: &App) -> Div {
+    div().w(px(1.0)).h_6().mx_1().flex_shrink_0().bg(colours(cx).line)
+}
+
+/// What stands in place of a list without entries. The text is for what the user has to do.
+pub fn empty(title: &'static str, text: Option<&'static str>, cx: &App) -> Div {
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(div().text_lg().font_semibold().child(title))
+        .children(text.map(|text| {
+            div().max_w(px(460.0)).text_center().text_color(cx.theme().muted_foreground).child(text)
+        }))
+}
+
+pub fn panel(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.colors.list)
+}
+
+/// How wide the labels before the fields of a form are.
+pub const FORM_LABEL: Rems = rems(5.0);
+
+/// A label and a field beside it.
+pub fn form_line(label_text: &'static str, field: impl IntoElement, cx: &App) -> impl IntoElement {
+    let label = div().w(FORM_LABEL).flex_shrink_0().text_sm();
+    let label = label.text_color(colours(cx).ink_muted).child(label_text);
+    h_flex().gap_2().child(label).child(div().flex_1().min_w_0().child(field))
+}

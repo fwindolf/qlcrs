@@ -1,31 +1,14 @@
 use std::collections::BTreeMap;
-use std::num::NonZeroU16;
-use std::path::Path;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use qlcrs_core::*;
 use qlcrs_qlc::*;
 
-const SHOW: &str = include_str!("show.qxw");
-const CURVE: &str = r#"<ChannelModifier><Name>Half</Name>
-    <Handler Original="0" Modified="0"/><Handler Original="255" Modified="127"/></ChannelModifier>"#;
+mod common;
 
-const TEMPLATE: &str =
-    "<MidiTemplate><Name>Pad mode</Name><InitMessage>F0 47 F7</InitMessage></MidiTemplate>";
-
-const SCRIPT: &str = "algo.name = \"Test pattern\";\n";
-
-fn library() -> Library {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/fixtures");
-    let (mut library, failed) = Library::read_folder(&folder).unwrap();
-    assert!(failed.is_empty(), "{failed:?}");
-    library.add_modifier(read_modifier(CURVE).unwrap());
-    library.add_script(SCRIPT);
-    let (name, message) = read_midi_template(TEMPLATE).unwrap();
-    library.add_midi_template(name, message);
-    library
-}
+use common::{CURVE, SCRIPT, SHOW, library};
 
 #[test]
 fn reads_fixtures_and_scenes() {
@@ -54,7 +37,7 @@ fn reads_chasers() {
     let FunctionKind::Chaser(chaser) = &function.kind else { panic!("not a chaser") };
     assert_eq!(function.speed, Speed { fade_in: 100, fade_out: 0, duration: 900 });
     assert_eq!(function.tempo, Tempo::Beats);
-    let bpm = NonZeroU16::new(97).unwrap();
+    let bpm = Bpm::whole(97).unwrap();
     assert_eq!(show.beats, Beats { source: BeatSource::Internal, bpm });
     let timing = Timing {
         order: RunOrder::PingPong,
@@ -176,7 +159,7 @@ fn reports_everything_it_leaves_out() {
     let left_out = |id, name: &str| Skipped::Function {
         id: FunctionId(id),
         name: name.into(),
-        uses: "Show".into(),
+        uses: "Video".into(),
     };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
@@ -205,11 +188,11 @@ fn reports_everything_it_leaves_out() {
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         Skipped::WidgetFunction { widget: "Button Gone".into(), id: FunctionId(999) },
         Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
-        unsupported("Function/Show", 1),
+        unsupported("Function/Video", 1),
         unsupported("Palette/Dimmer", 1),
         unsupported("Palette/Zoom", 1),
-        unsupported("VirtualConsole/Clock", 1),
         unsupported("VirtualConsole/GrandMaster/Input", 1),
+        unsupported("VirtualConsole/Hologram", 1),
     ];
     assert_eq!(import.skipped, expected);
 }
@@ -225,6 +208,36 @@ fn controllers_keep_their_template() {
     assert_eq!(feedback.device, device(3));
     assert_eq!(show.midi_templates[&feedback.options["initmessage"]], [0xf0, 0x47, 0xf7]);
     assert_eq!((&show.universes[&2].input, &show.universes[&2].profile), (&None, &None));
+}
+
+#[test]
+fn controllers_get_their_profile() {
+    let show = read_project(SHOW, &library()).unwrap().show;
+    let profile = &show.profiles["Test Pad"];
+    assert_eq!((profile.protocol, profile.note_off), (InputProtocol::Midi, false));
+    let control = |name: &str, kind, sensitivity| ProfileControl {
+        name: name.into(),
+        kind,
+        sensitivity,
+        ..ProfileControl::default()
+    };
+    let pad = control("Pad", ControlKind::Button, 20);
+    let pad = ProfileControl { extra_press: true, off: 2, variant: Some(6), ..pad };
+    let stick = ProfileControl { relative: true, ..control("Stick", ControlKind::Slider, 40) };
+    let controls = [(10, pad), (11, stick), (12, control("Wheel", ControlKind::Encoder, 1))];
+    assert_eq!(profile.controls, BTreeMap::from(controls));
+    assert_eq!(profile.colours, BTreeMap::from([(5, ("Red".into(), 0xff0000))]));
+    assert_eq!(profile.variants, BTreeMap::from([(6, "Full".into())]));
+}
+
+#[test]
+fn says_which_profile_is_missing() {
+    let import = read_project(SHOW, &Library::default()).unwrap();
+    assert!(import.show.profiles.is_empty());
+    let missing = Skipped::UnknownProfile { profile: "Test Pad".into() };
+    assert!(import.skipped.contains(&missing), "{:?}", import.skipped);
+    let universe = &import.show.universes[&1];
+    assert_eq!(universe.profile.as_deref(), Some("Test Pad"), "it is saved again");
 }
 
 #[test]
@@ -273,7 +286,7 @@ fn reads_frames_with_pages() {
     let show = read_project(SHOW, &library()).unwrap().show;
     // The outer frame has no ID, so it gets a new one.
     let console = WidgetId(0);
-    assert_eq!((show.console[&console].parent, show.console.len()), (None, 10));
+    assert_eq!((show.console[&console].parent, show.console.len()), (None, 11));
     let songs = &show.console[&WidgetId(2)];
     assert_eq!((songs.parent, songs.caption.as_str()), (Some(console), "Songs"));
     assert_eq!(songs.area, Area { x: 10, y: 20, width: 400, height: 300 });
@@ -428,6 +441,69 @@ fn reads_speed_dials_of_old_files() {
     assert_eq!((endless.time, endless.trigger.key.as_deref()), (FOREVER, Some("I")));
 }
 
+/// Widget 1 of a project with the scene 3 and the chaser 4.
+fn cue_list(version: &str, content: &str) -> (CueList, Show) {
+    let file = format!(
+        r#"<Workspace><Creator><Version>{version}</Version></Creator><Engine>
+        <Function ID="3" Type="Scene" Name="Look"/><Function ID="4" Type="Chaser" Name="Cues"/>
+        </Engine><VirtualConsole><Frame><WindowState/><CueList ID="1" Caption="Play"><WindowState/>
+        {content}</CueList></Frame></VirtualConsole></Workspace>"#
+    );
+    let show = read_project(&file, &library()).unwrap().show;
+    let WidgetKind::CueList(list) = &show.console[&WidgetId(1)].kind else { panic!() };
+    (list.clone(), show)
+}
+
+#[test]
+fn reads_cue_lists() {
+    let (list, _) = cue_list(
+        "4.14.3",
+        r#"<Chaser>4</Chaser><PlaybackLayout>1</PlaybackLayout>
+        <NextPrevBehavior>2</NextPrevBehavior><SlidersMode>Crossfade</SlidersMode>
+        <Next><Key>N</Key></Next><Previous><Key>P</Key></Previous>
+        <Playback><Key>Space</Key></Playback><Stop><Key>S</Key></Stop>
+        <CrossLeft><Input Universe="0" Channel="7"/></CrossLeft>"#,
+    );
+    let key = |key: &str| Trigger { control: None, key: Some(key.into()) };
+    assert_eq!(list.fader.control.map(|control| control.channel), Some(7));
+    let expected = CueList {
+        function: Some(FunctionId(4)),
+        buttons: PlayButtons::PlayStop,
+        skip: SkipWhenStopped::Select,
+        side_fader: SideFader::Crossfade,
+        play: key("Space"),
+        stop: key("S"),
+        next: key("N"),
+        previous: key("P"),
+        fader: list.fader.clone(),
+    };
+    assert_eq!(list, expected);
+    let (list, _) = cue_list("4.14.3", "<Chaser>3</Chaser>");
+    assert_eq!(list.function, None, "a scene has no cues");
+}
+
+#[test]
+fn reads_cue_lists_of_qlc_5() {
+    let (list, _) = cue_list(
+        "5.4.0",
+        r#"<Chaser>4</Chaser><Input ID="0" Universe="0" Channel="5" Key="N"/>
+        <Input ID="4" Universe="0" Channel="6"/>"#,
+    );
+    let channel = |trigger: &Trigger| trigger.control.unwrap().channel;
+    assert_eq!((channel(&list.next), channel(&list.fader)), (5, 6));
+    assert_eq!(list.next.key.as_deref(), Some("N"));
+}
+
+#[test]
+fn makes_a_chaser_of_the_cues_of_old_files() {
+    let (list, show) =
+        cue_list("3.1.0", "<Key>N</Key><Function>3</Function><Function>3</Function>");
+    assert_eq!((list.function, list.next.key.as_deref()), (Some(FunctionId(5)), Some("N")));
+    let function = &show.functions[&FunctionId(5)];
+    assert_eq!((function.name.as_str(), function.speed.duration), ("Play", FOREVER));
+    assert_eq!(function.children(), [FunctionId(3), FunctionId(3)]);
+}
+
 #[test]
 fn reads_dials_and_sliders_of_qlc_5() {
     let file = r#"<Workspace><Creator><Version>5.4.0</Version></Creator>
@@ -507,8 +583,7 @@ fn reads_the_function_that_starts_with_the_show() {
         let import = read_project(&file, &library()).unwrap();
         (import.show.startup, import.skipped)
     };
-    let not_yet = Skipped::Unsupported { what: "Engine/Autostart".into(), count: 1 };
-    assert_eq!(read("3"), (Some(FunctionId(3)), vec![not_yet]));
+    assert_eq!(read("3"), (Some(FunctionId(3)), vec![]));
     assert_eq!(read("4"), (None, vec![Skipped::Startup { id: FunctionId(4) }]));
     assert_eq!(read("4294967295"), (None, vec![]));
 }

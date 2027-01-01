@@ -1,17 +1,25 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use qlcrs_core::{Command, DeskAction, DeskState, LiveAction, LiveState, Show};
+use qlcrs_core::{
+    Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
+    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, Show, SimpleDeskAction,
+    SimpleDeskState, SoundInfo, Values, WidgetId,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::{ClientInfo, Rights};
+
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 26;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
     /// Always first. The name appears as the author of edits.
-    Hello { version: u32, name: String },
+    /// The rights are those that the client needs. Every program of this user can ask for all of
+    /// them, so whoever lets others in from outside asks only for what they may do.
+    Hello { version: u32, name: String, rights: Rights },
     /// Is answered with the same ID.
     Ask { id: u64, request: Request },
     /// The client leaves.
@@ -20,32 +28,109 @@ pub enum ToEngine {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
+    /// Replaces the show with an empty one that has no project file yet.
+    New,
     /// Replaces the show with a project of QLC+.
     Open(PathBuf),
+    /// The same after an engine was lost, unless another client was faster and has opened, created
+    /// or edited a show already.
+    OpenAgain(PathBuf),
+    /// Writes the show into a new project of QLC+, which becomes the project. The full path is
+    /// needed. Only a project that this engine saved is replaced.
+    Save(PathBuf),
     /// Applies all commands as one edit, or none of them.
-    Apply {
-        label: String,
-        commands: Vec<Command>,
-    },
+    Apply(Proposal),
+    /// Tells what an edit would change, or why it is refused, and changes nothing.
+    Check(Proposal),
+    /// Undoes the latest edit, whoever made it.
     Undo,
     Redo,
+    /// Undoes one edit as a new edit, unless a later one builds on it.
+    UndoEdit(RevisionRef),
+    /// Numbers for something new that no other client gets. It is fine not to use them. If somebody
+    /// used one without asking, the first edit or check that puts something there is refused. So wait
+    /// for that answer before you send the next edit for this number.
+    NewIds {
+        kind: IdKind,
+        count: u32,
+    },
     Act(LiveAction),
     /// Uses the virtual console.
     Operate(DeskAction),
+    /// Uses Simple Desk.
+    SimpleDesk(SimpleDeskAction),
+    /// Shows these values on stage while the client edits them, and nothing that it showed before.
+    /// They are no edit. It ends with `None`, with another show, and when the client leaves.
+    Preview(Option<Values>),
     /// The edits that can be undone, oldest first.
     Revisions,
+    /// The commands of one of them.
+    Revision(RevisionRef),
+    /// What an audio file is, or why it cannot be played. The full path is needed.
+    SoundInfo(PathBuf),
+    /// What can be taken into a show from the files of QLC+.
+    Library,
+    /// One item of it.
+    LibraryItem(LibraryKey),
+    /// Keeps a curve for all projects. Those that came with QLC+ stay as they are, and nothing is
+    /// ever written into the folders of QLC+.
+    SaveModifier(Arc<Modifier>),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Whether to send [`Event::Frames`].
     WatchFrames(bool),
+    /// Whether to look for every device that QLCrs can use, see [`Devices::known`]. It ends when the
+    /// client leaves.
+    WatchDevices(bool),
+    /// Gives a client these rights instead of those that it has. What it holds down or shows on
+    /// stage ends if it may no longer do so. A fader that it moved with [`DeskAction::Input`] stays,
+    /// like that of a controller that is unplugged.
+    SetRights {
+        client: u64,
+        rights: Rights,
+    },
     /// Ends the engine, and with it all output.
     Shutdown,
+}
+
+/// An edit that a client asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub label: String,
+    pub commands: Vec<Command>,
+    /// Scenes that run keep the values they have on stage, until they start again.
+    pub blind: bool,
+    /// The show that it was made for, see [`Snapshot::number`]. It is refused if another client has
+    /// changed the same since.
+    pub number: u64,
+}
+
+/// One of the edits that can be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionRef {
+    /// See [`RevisionInfo::id`].
+    pub id: u64,
+    /// The number of any show in which the client saw it, because another project counts again.
+    pub number: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum IdKind {
+    Fixture,
+    Function,
+    Group,
+    ChannelsGroup,
+    Palette,
+    Widget,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromEngine {
     /// The client is accepted and knows everything now.
-    Welcome(Box<Snapshot>),
+    Welcome {
+        client: u64,
+        snapshot: Box<Snapshot>,
+    },
     /// The connection ends. Also sent to a client that no longer reads its messages.
     Refused(String),
     Answer {
@@ -58,37 +143,130 @@ pub enum FromEngine {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     Done,
-    /// What the project contains but QLCrs does not support yet.
     Opened {
+        /// What the project contains but QLCrs does not support yet.
         skipped: Vec<String>,
     },
+    /// What QLC+ will read differently from the show.
+    Saved {
+        changed: Vec<String>,
+    },
+    /// Everything that would change.
+    Checked(BTreeSet<Part>),
+    /// The first of the new numbers. The others follow it.
+    NewIds(u32),
     Revisions(Vec<RevisionInfo>),
+    Revision {
+        /// What changes the show from before the edit to after it.
+        redo: Vec<Command>,
+        undo: Vec<Command>,
+    },
+    SoundInfo(SoundInfo),
+    Library(Arc<LibraryList>),
+    LibraryItem(LibraryItem),
+}
+
+/// The names of everything in the library, sorted. A show only has what it uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryList {
+    pub fixtures: Vec<FixtureType>,
+    pub modifiers: Vec<String>,
+    /// The ones among them that the user made and can change.
+    pub own_modifiers: BTreeSet<String>,
+    pub scripts: Vec<String>,
+    pub profiles: Vec<String>,
+    pub midi_templates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixtureType {
+    pub manufacturer: String,
+    pub model: String,
+    /// In the words of QLC+, such as `Moving Head`.
+    pub kind: String,
+}
+
+impl FixtureType {
+    pub fn key(&self) -> DefKey {
+        DefKey::new(&self.manufacturer, &self.model)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LibraryKey {
+    Definition(DefKey),
+    Modifier(String),
+    Script(String),
+    Profile(String),
+    MidiTemplate(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LibraryItem {
+    Definition(Arc<FixtureDef>),
+    Modifier(Arc<Modifier>),
+    /// The source.
+    Script(Arc<str>),
+    Profile(Arc<InputProfile>),
+    /// The message that it sends.
+    MidiTemplate(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevisionInfo {
+    /// It stays the same through undo and redo, until the engine restarts or opens a show.
+    pub id: u64,
     pub label: String,
     pub author: String,
+    /// In seconds since 1970, or 0 if nobody knows.
+    pub at_s: u64,
+    /// Everything that it changed.
+    pub parts: BTreeSet<Part>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     /// Another project was opened.
     Opened(Box<Snapshot>),
+    /// The project file holds the show with this number.
+    Saved {
+        project: PathBuf,
+        number: u64,
+    },
     Changed(Change),
+    /// Everybody who is connected, by the ID of the client: after the welcome, and whenever
+    /// somebody comes or leaves or has other rights.
+    Clients(BTreeMap<u64, ClientInfo>),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
+    /// Where all timelines and sounds are that run: when one of them starts, pauses or ends, and
+    /// several times in a second while they play.
+    Positions(Vec<Position>),
     /// The widgets of the console that show something else now.
     Desk(DeskState),
-    Devices(Devices),
+    /// How loud it is for the audio triggers that are on, many times in a second, and when they are
+    /// turned off.
+    Levels(BTreeMap<WidgetId, Levels>),
+    SimpleDesk(SimpleDeskState),
+    Devices(Box<Devices>),
     /// A fader or button of a controller was used.
     Input {
         universe: u16,
         channel: u32,
         value: u8,
     },
-    /// The DMX values of all universes. A client that is slow gets the latest only.
+    /// The DMX values of all universes: once when the client begins to watch or another show opens,
+    /// then when they change. A client that is slow gets the latest only.
     Frames(Vec<Vec<u8>>),
+}
+
+/// What an engine found of edits that were not saved before the last one ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recovery {
+    /// Edits are back.
+    pub has_unsaved: bool,
+    /// Why some of them are not.
+    pub problem: Option<String>,
 }
 
 /// Everything there is to know.
@@ -98,9 +276,17 @@ pub struct Snapshot {
     pub show: Arc<Show>,
     /// Counts the changes of the show, including undo and redo.
     pub number: u64,
+    /// The number of the show that is in the project file. Any other show has unsaved changes.
+    pub saved: u64,
     pub history: HistoryState,
+    /// Until the show is edited or saved.
+    pub recovery: Recovery,
     pub live: LiveState,
+    pub positions: Vec<Position>,
     pub desk: DeskState,
+    /// See [`Event::Levels`].
+    pub levels: BTreeMap<WidgetId, Levels>,
+    pub simple_desk: SimpleDeskState,
     pub devices: Devices,
 }
 
@@ -124,6 +310,18 @@ pub struct Devices {
     /// By the kind of device, as QLC+ names it.
     pub adapters: BTreeMap<String, AdapterState>,
     pub connections: Vec<(Connection, ConnectionState)>,
+    /// The settings that open connections use, also those that the show does not have.
+    pub settings: Vec<(Connection, BTreeMap<String, String>)>,
+    /// The devices that can be used right now, by their kind. A kind is only complete while the show
+    /// uses it or a client asks with [`Request::WatchDevices`].
+    pub known: BTreeMap<String, Vec<KnownDevice>>,
+    /// What answers in the network, by the kind of device. They are looked for while the show has an
+    /// output of that kind.
+    pub nodes: BTreeMap<String, Vec<Node>>,
+    /// Why audio functions are silent or play on another device, until they start again.
+    pub sound_problems: BTreeMap<FunctionId, String>,
+    /// Why audio triggers that are on hear nothing.
+    pub input_problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

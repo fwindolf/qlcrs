@@ -9,6 +9,9 @@ Status: early development, not ready for shows.
 
     cargo test
 
+`tools/check.py` checks what CI checks, for the other systems too. `tools/push.sh` runs it and pushes to `main`, also
+while others do. The first build sets `core.hooksPath` of the clone, so that no push to `main` goes around the check.
+
 Linux needs some headers (`libasound2-dev libfontconfig1-dev libxkbcommon-x11-dev` on Debian and Ubuntu).
 
 Start the user interface. It uses the fixtures of an installed QLC+, or of the folder you name:
@@ -22,8 +25,13 @@ alone:
     target/debug/qlcrs-engine <QLC+ folder> <project.qxw> [function ID]...
 
 After a crash or a restart, the first project that is opened goes on where it was, if it is the same one
-and the engine ran within the last 30 minutes. Opened a second time, it starts from the beginning. If the
-project was edited since it was opened, its functions start again instead, and sliders keep their positions.
+and the engine ran within the last 30 minutes. Opened a second time, it starts from the beginning.
+
+Edits that were not saved come back when their project is opened after a crash or a restart, however long ago
+that was. The project file itself only changes when the show is saved. Opening a project while the engine runs,
+also the same one again, drops the edits of the show that was open. A new show that was never saved is there
+again when the engine starts without a project, except within half an hour after another project was running. It stays
+kept until it is saved or replaced by another new one.
 
 It keeps playing without a client. Clients such as the user interface connect to it through
 `crates/api`.

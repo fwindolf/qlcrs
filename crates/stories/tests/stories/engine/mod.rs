@@ -1,11 +1,15 @@
 //! Stories through the engine as clients use it: edits, actions and the DMX values that come out.
 //! Time passes in ticks, so that they do not depend on the speed of the computer.
 
+mod desk;
+mod devices;
 mod fixtures;
 mod functions;
+mod media;
 mod patterns;
 mod project;
 mod scenes;
+mod shows;
 mod stage;
 mod widgets;
 
@@ -18,7 +22,11 @@ pub fn tests() -> Vec<Test> {
         functions::tests(),
         scenes::tests(),
         patterns::tests(),
+        media::tests(),
+        shows::tests(),
         widgets::tests(),
+        devices::tests(),
+        desk::tests(),
     ]
     .into_iter()
     .flatten()

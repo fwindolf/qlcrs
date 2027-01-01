@@ -22,7 +22,8 @@ manual and change logs of QLC+ 4.14.3 and 5.4.0. The interface may look differen
 | [web.md](web.md) | web page and remote control |
 
 One row is one story. **ID** is how tests, designs and commits refer to it, and never changes. **Version** says which
-QLC+ has it: `4` is 4.14.3, `5` is 5.4.0. Where both have it and differ, version 4 counts.
+QLC+ has it: `4` is 4.14.3, `5` is 5.4.0. Where both have it and differ, version 4 counts. `own` is a wish of a user
+that QLC+ does not have, which the source of both versions has to show. What it does still has to end up in a `.qxw` that QLC+ 4 plays the same.
 
 ## Different steps
 
@@ -32,7 +33,18 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | Story | In QLC+ 4 | Here | Reason |
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
-| `edit-function-from-list` | a click on a function selects it | a click starts or stops it | none, it goes once there are editors |
+| `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
+| `delete-functions`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete` | a question comes first | it is done at once | undo brings everything back |
+| `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
+| `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
+| `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
+| `chaser-test-from-step` | the step on stage is also selected | it is marked, and the selected one stays | edits must not land on another step because the test goes on |
+| `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
+| `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |
+| `effect-mode-per-head`, `effect-reverse-head` | the menu and the tick change their own row, also when several are selected | all that are selected change together | what is selected belongs together, as for every other command |
+| `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
+| `input-detect` | "Auto Detect" goes on after the first control, also in several fields at once | it takes one control and ends, and only one field waits | the next control that is touched must not replace the one just connected |
+| `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |
 
 ## Tests
 
@@ -41,7 +53,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 - **works** when a test does it through the real window, with clicks and keys,
 - works **partly** when that test names something the story promises and QLCrs does not do,
 - is **engine only** when just the engine can do it, so a client could, but nobody at the window,
-- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as Art-Net and replugging.
+- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as Art-Net, replugging, and
+  saved projects in QLC+ 4.14.3 (`qlcrs-compare --saved`).
 
 Only a test that fails makes the run fail. All that does not work yet is listed as ignored, and
 `cargo test -p qlcrs-stories -- --ignored --list` prints it. A name or a part of it runs single stories.

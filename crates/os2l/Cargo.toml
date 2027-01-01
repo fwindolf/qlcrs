@@ -1,0 +1,17 @@
+[package]
+name = "qlcrs-os2l"
+description = "Device adapter for DJ software that speaks OS2L."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+qlcrs-net.workspace = true
+serde_json.workspace = true

@@ -9,6 +9,8 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::settings::{change, settings};
+
 const TOKENS: &str = include_str!("../../../design/tokens.json");
 
 macro_rules! font {
@@ -42,6 +44,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     well = "well",
     line = "line",
     edge = "edge",
+    hover = "hover",
     ink = "ink",
     ink_muted = "ink-muted",
     live_ink = "live-ink",
@@ -53,11 +56,20 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     danger_ink = "danger-ink",
     danger_soft = "danger-soft",
     ok_ink = "ok-ink",
+    console_off = "console-off",
+    console_on = "console-on",
+    console_elsewhere = "console-elsewhere",
+    console_override = "console-override",
+    console_outline = "console-outline",
 });
 
 // The sizes grow with the text when the interface is enlarged.
 tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
+    control_sm = "control-sm",
+    control = "control",
     control_lg = "control-lg",
+    row_sm = "row-sm",
+    row = "row",
     row_lg = "row-lg",
     bar = "bar",
     radius_sm = "radius-sm",
@@ -207,16 +219,30 @@ pub fn init(cx: &mut App) {
         theme.light_theme = light;
         theme.dark_theme = dark;
     });
-    follow_system(cx);
+    apply(cx);
 }
 
-pub fn follow_system(cx: &mut App) {
-    Theme::change(ThemeMode::from(cx.window_appearance()), None, cx);
-}
-
-pub fn toggle(cx: &mut App) {
-    let mode = if Theme::global(cx).is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
+/// Light or dark as the user chose, otherwise like the system.
+pub fn apply(cx: &mut App) {
+    let mode = match settings(cx).is_dark {
+        Some(true) => ThemeMode::Dark,
+        Some(false) => ThemeMode::Light,
+        None => ThemeMode::from(cx.window_appearance()),
+    };
     Theme::change(mode, None, cx);
+    let selected = colours(cx).edit_soft.into();
+    // The kit makes these so transparent that nobody sees what is selected.
+    Theme::update(cx, |theme| {
+        theme.list_active = selected;
+        theme.table_active = selected;
+    });
+}
+
+/// From then on the window no longer follows the system, which might change during a show.
+pub fn toggle(cx: &mut App) {
+    let is_dark = !Theme::global(cx).is_dark();
+    change(cx, |settings| settings.is_dark = Some(is_dark));
+    apply(cx);
 }
 
 /// Digits of one width, so a number that changes does not jitter.
@@ -260,6 +286,11 @@ mod tests {
             ("on-edit", &["edit", "edit-ink"], 4.5),
             ("on-danger", &["danger", "danger-ink"], 4.5),
             ("edge", &PLAIN, 3.0),
+            // Users give the buttons any colour, so the border only has the line beside it.
+            ("console-off", &["console-outline"], 3.0),
+            ("console-on", &["console-outline"], 3.0),
+            ("console-elsewhere", &["console-outline"], 3.0),
+            ("console-override", &["console-outline", "ground"], 3.0),
         ];
         for (theme, colours) in [("dark", &ALL.dark), ("light", &ALL.light)] {
             for (front, backs, least) in pairs {

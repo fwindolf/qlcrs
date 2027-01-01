@@ -106,10 +106,11 @@ fn fixture_values(show: &Show, id: FixtureId, look: &Look) -> Option<Vec<(u16, u
             }
         }
         Look::Position { pan, tilt } => {
+            let physical = def.physical(&fixture.mode);
             for head in &heads {
                 let axes = [
-                    (pan, mode.pan_degrees, 360, head.pan, head.pan_fine),
-                    (tilt, mode.tilt_degrees, 270, head.tilt, head.tilt_fine),
+                    (pan, physical.pan_degrees, 360, head.pan, head.pan_fine),
+                    (tilt, physical.tilt_degrees, 270, head.tilt, head.tilt_fine),
                 ];
                 for (degrees, range, usual, coarse, fine) in axes {
                     let Some(degrees) = *degrees else { continue };

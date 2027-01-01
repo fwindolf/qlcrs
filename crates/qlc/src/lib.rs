@@ -1,19 +1,26 @@
-//! Reads the files of QLC+: fixture definitions (`.qxf`) and projects (`.qxw`).
+//! Reads and writes the files of QLC+: fixture definitions (`.qxf`) and projects (`.qxw`).
 //!
 //! Nothing is skipped silently. Whatever QLCrs cannot take over yet ends up in [`Import::skipped`].
 
+mod companion;
 mod console;
 mod fixture;
 mod function;
 mod library;
 mod midi_template;
 mod modifier;
+mod profile;
 mod project;
+mod stage;
+mod write;
 mod xml;
 
+pub use companion::Companion;
 pub use fixture::read_fixture;
-pub use library::Library;
+pub use library::{Library, curves_of_qlc, file_names, own_folder_of_qlc};
 pub use midi_template::read_midi_template;
 pub use modifier::read_modifier;
-pub use project::{Import, Skipped, read_project};
+pub use profile::read_profile;
+pub use project::{Import, Skipped, read_project, read_project_with};
+pub use write::{Original, ReadBack, write_fixture, write_modifier};
 pub use xml::Error;

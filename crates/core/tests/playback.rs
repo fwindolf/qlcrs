@@ -129,6 +129,37 @@ fn edits_reach_a_running_scene() {
 }
 
 #[test]
+fn a_blind_edit_waits_until_the_scene_starts_again() {
+    let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
+    playback.act(Start(A));
+    playback.tick(TICK);
+    let set = |id, value| Command::SetSceneChannel {
+        scene: id,
+        fixture: PAR,
+        channel: 0,
+        value: Some(value),
+    };
+    history.apply("test", "Edit", vec![set(A, 30)]).unwrap();
+    playback.set_plan_blind(Arc::new(Plan::new(history.show())));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 200);
+    history.apply("test", "Edit again", vec![set(A, 40)]).unwrap();
+    playback.set_plan_blind(Arc::new(Plan::new(history.show())));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 200);
+    // An edit of something else leaves it alone.
+    history.apply("test", "Other", vec![Command::PutFunction(B, scene(&[]))]).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 200);
+
+    playback.act(Stop(A));
+    playback.tick(TICK);
+    playback.act(Start(A));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 40);
+    history.apply("test", "Live", vec![set(A, 50)]).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 50);
+}
+
+#[test]
 fn a_removed_scene_stops() {
     let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
     playback.act(Start(A));
@@ -153,4 +184,15 @@ fn a_curve_is_applied_after_the_grand_master() {
     playback.act(Start(A));
     playback.act(GrandMaster(128));
     assert_eq!(playback.tick(TICK)[0][DIMMER], 155);
+}
+
+#[test]
+fn a_scene_whose_fixtures_have_no_values_ends_at_once() {
+    let mut empty = scene(&[]);
+    let FunctionKind::Scene(it) = &mut empty.kind else { panic!("not a scene") };
+    it.values.entry(PAR).or_default();
+    let (_, mut playback) = playback(&[(A, empty)]);
+    playback.act(Start(A));
+    playback.tick(TICK);
+    assert_eq!(playback.state().active, []);
 }

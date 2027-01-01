@@ -3,43 +3,83 @@
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
 mod beat;
+mod channels_group;
+mod clock;
 mod command;
 mod console;
+mod cue;
 mod desk;
 mod dial;
 mod efx;
 mod fixture;
+mod generic;
+mod group;
 mod history;
 mod matrix;
+mod matrix_widget;
+mod pad;
 mod palette;
+mod part;
 mod patch;
 mod playback;
+mod profile;
+mod rig;
 mod runner;
 mod show;
+mod simple_desk;
+mod sound;
+mod stage;
+mod timeline;
+mod triggers;
 
-pub use beat::{BeatSource, Beats};
+pub use beat::{BeatSource, Beats, Bpm};
+pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
+pub use clock::{ClockAction, ClockState, DayTime};
 pub use command::{Command, CommandError};
 pub use console::{
-    Area, Button, ButtonAction, ClickAndGo, Console, Control, DialFunction, DialPart, DialPreset,
-    Feedback, Frame, Level, Page, Pages, Signal, Slider, SliderDrives, Solo, SpeedDial, Style,
-    Trigger, Widget, WidgetId, WidgetKind,
+    Area, AudioBar, AudioTriggers, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
+    ClockEntry, ClockKind, Console, ConsoleSize, Control, CueList, DialFunction, DialPart,
+    DialPreset, Feedback, Frame, Level, PadAxis, PadHead, PadLights, PadPoint, PadPreset, PadRange,
+    Page, Pages, PlayButtons, PresetAction, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
+pub use cue::{CueAction, CueState, Playing};
 pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
-pub use dial::DialAction;
-pub use efx::{Axis, Drives, Efx, EfxFixture, Shape, Spread, gradient};
+pub use dial::{DialAction, Tapping};
+pub use efx::{Axis, Drives, Efx, EfxFixture, EfxPreview, Shape, Spread, gradient};
 pub use fixture::{
-    Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge, Modifier,
+    Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,
+    Modifier, Physical, Shows,
 };
-pub use history::{History, Revision};
+pub use generic::{GenericMode, PIXEL_ORDERS};
+pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
+pub use history::{History, Revision, UndoError};
 pub use matrix::{
-    FixtureGroup, GroupHead, GroupId, Matrix, MatrixDrives, Pattern, PatternRef, Pixels,
-    ScriptEngine,
+    Matrix, MatrixDrives, MatrixPreview, NoSteps, Pattern, PatternRef, Pixels, ScriptEngine,
+    matrix_steps,
 };
+pub use matrix_widget::{
+    MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,
+    MatrixWidget, Primary,
+};
+pub use pad::{PadAction, PadState};
 pub use palette::{Look, Palette, PaletteId};
-pub use patch::{DeviceRef, Patch, Universe};
-pub use playback::{LiveAction, LiveState, Plan, Playback, RestoredPlayback, SavedPlayback};
+pub use part::Part;
+pub use patch::{DeviceOption, DeviceRef, KnownDevice, Node, OptionKind, Patch, Role, Universe};
+pub use playback::{
+    LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
+};
+pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
+pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, change_fixture};
 pub use show::{
-    Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
+    Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
     UNIVERSE_SIZE, Values,
 };
+pub use simple_desk::{
+    Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,
+};
+pub use sound::{Sound, SoundId, SoundInfo};
+pub use stage::{Place, StagePlan, StageView};
+pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};
+pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

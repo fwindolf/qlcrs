@@ -1,0 +1,396 @@
+//! The windows with the properties of a widget.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::ElementId;
+use qlcrs_core::{Control, Feedback, InputProfile, PadLights, ProfileControl, Signal, Universe};
+use qlcrs_ui::session::ControlUsed;
+
+use super::*;
+
+pub fn tests() -> Vec<Test> {
+    tests![
+        console_properties but "not for what is in no window yet",
+        console_cancel_properties,
+        input_detect,
+        input_choose,
+        input_remove,
+        feedback_custom but "that the controller gets them is only tested with the engine",
+        feedback_colour_table,
+        feedback_midi_channel,
+        feedback_defaults but "that the controller gets them is only tested with the engine",
+        button_label_from_function,
+        button_label_choice,
+        button_flash_options but "what it wins over is only tested with the engine",
+        button_start_level but "that it starts there is only tested with the engine",
+    ]
+}
+
+/// A controller with a pad and two colours, which can be steady or blink.
+fn connect(screen: &Screen, cx: &mut TestAppContext) {
+    let pad = ProfileControl { name: "Pad 1".into(), ..ProfileControl::default() };
+    let other = ProfileControl { name: "Pad 2".into(), ..ProfileControl::default() };
+    let profile = InputProfile {
+        manufacturer: "Test".into(),
+        model: "Pads".into(),
+        controls: [(7, pad), (8, other)].into(),
+        colours: [(5, ("Red".into(), 0xff_0000)), (21, ("Green".into(), 0x00_ff00))].into(),
+        variants: [(0, "Steady".into()), (6, "Blinking".into())].into(),
+        ..InputProfile::default()
+    };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let commands = vec![Command::PutProfile(Arc::new(profile)), Command::PutUniverse(1, universe)];
+    apply(screen, commands, cx);
+    screen.wait(cx, |session| !session.now().show.profiles.is_empty());
+}
+
+fn control(channel: u32) -> Control {
+    Control { universe: 1, channel, feedback: Feedback::default() }
+}
+
+fn trigger(session: &Session, id: WidgetId) -> &Trigger {
+    match &get(session, id).kind {
+        WidgetKind::Button(button) => &button.trigger,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn connected(session: &Session) -> Option<(u16, u32)> {
+    trigger(session, A).control.map(|control| (control.universe, control.channel))
+}
+
+/// With `A` connected to the first pad.
+fn with_pad(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    designing(name, |screen, cx| {
+        connect(screen, cx);
+        let mut widget = toggle(10, WARM);
+        if let WidgetKind::Button(button) = &mut widget.kind {
+            button.trigger.control = Some(control(7));
+        }
+        apply(screen, vec![Command::PutWidget(A, widget)], cx);
+        screen.wait(cx, |session| trigger(session, A).control.is_some());
+        open(screen, cx);
+        story(screen, cx);
+    });
+}
+
+/// Opens the properties of `A`.
+pub fn open(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click(on(A), cx);
+    screen.press(&["main-e"], cx);
+}
+
+/// Goes down in a list with this name, and takes what is there.
+pub fn choose(screen: &Screen, field: impl Into<ElementId>, down: usize, cx: &mut TestAppContext) {
+    screen.click(field, cx);
+    cx.run_until_parked();
+    screen.press(&vec!["down"; down], cx);
+    screen.press(&["enter"], cx);
+    cx.run_until_parked();
+}
+
+/// Takes the window in front, and waits until the one behind it has the keys again.
+pub fn take(screen: &Screen, cx: &mut TestAppContext) {
+    screen.press(&["enter"], cx);
+    settle(cx);
+}
+
+/// The keys only work again when a window has faded out.
+pub fn settle(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+fn console_properties() {
+    designing("story-properties", |screen, cx| {
+        // The other one is selected last.
+        screen.click(on(A), cx);
+        shift_click(screen, B, cx);
+        let position = center(screen, on(A), cx);
+        let event = MouseDownEvent { position, click_count: 2, ..Default::default() };
+        mouse(screen, event, cx);
+        mouse(screen, MouseUpEvent { position, click_count: 2, ..Default::default() }, cx);
+        fill(screen, "caption", "Curtain", cx);
+        screen.click("stop-all-press", cx);
+        fill(screen, "fade-out", "1s500ms", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| get(session, A).caption == "Curtain");
+        screen.session.read_with(cx, |session, _| {
+            let WidgetKind::Button(button) = &get(session, A).kind else { panic!() };
+            assert_eq!(button.action, ButtonAction::StopAll { fade_out: 1500 });
+            assert_eq!(button.trigger.key.as_deref(), Some("Ctrl+J"));
+        });
+        settle(cx);
+        undo(screen, cx);
+        screen.wait(cx, |session| get(session, A).function() == Some(WARM));
+    });
+}
+
+fn console_cancel_properties() {
+    designing("story-properties-cancel", |screen, cx| {
+        let edits = |session: &Session| session.now().number;
+        let before = screen.session.read_with(cx, |session, _| edits(session));
+        open(screen, cx);
+        fill(screen, "caption", "Curtain", cx);
+        screen.click("blackout-press", cx);
+        screen.press(&["escape"], cx);
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(*get(session, A), toggle(10, WARM));
+            assert_eq!(edits(session), before);
+        });
+    });
+}
+
+fn use_control(screen: &Screen, channel: u32, cx: &mut TestAppContext) {
+    let used = ControlUsed { universe: 1, channel, value: 127 };
+    screen.session.update(cx, |_, cx| cx.emit(used));
+    cx.run_until_parked();
+}
+
+/// Sets the key of `A` in its window.
+pub fn set_key() {
+    designing("story-set-key", |screen, cx| {
+        open(screen, cx);
+        screen.click("input-set-key", cx);
+        cx.run_until_parked();
+        screen.press(&["main-k"], cx);
+        settle(cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| trigger(session, A).key.as_deref() == Some("Ctrl+K"));
+    });
+}
+
+/// Escape first ends the waiting for a control. Only then, it closes the window.
+fn stop_waiting() {
+    designing("story-stop-waiting", |screen, cx| {
+        connect(screen, cx);
+        open(screen, cx);
+        screen.click("input-detect", cx);
+        screen.press(&["escape"], cx);
+        settle(cx);
+        use_control(screen, 7, cx);
+        fill(screen, "caption", "Still open", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| get(session, A).caption == "Still open");
+        screen.session.read_with(cx, |session, _| assert_eq!(connected(session), None));
+    });
+}
+
+fn input_detect() {
+    stop_waiting();
+    designing("story-input-detect", |screen, cx| {
+        connect(screen, cx);
+        open(screen, cx);
+        // Nobody asked yet.
+        use_control(screen, 8, cx);
+        screen.click("input-detect", cx);
+        use_control(screen, 7, cx);
+        // Only the first one counts.
+        use_control(screen, 8, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| connected(session) == Some((1, 7)));
+    });
+}
+
+fn input_choose() {
+    designing("story-input-choose", |screen, cx| {
+        connect(screen, cx);
+        open(screen, cx);
+        screen.click("input-choose", cx);
+        choose(screen, "Universe", 1, cx);
+        choose(screen, "Control", 1, cx);
+        screen.click("Channel", cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| connected(session) == Some((1, 7)));
+        // By number, where no profile has names.
+        settle(cx);
+        open(screen, cx);
+        screen.click("input-choose", cx);
+        fill(screen, "Channel", "100", cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| connected(session) == Some((1, 99)));
+    });
+}
+
+fn input_remove() {
+    with_pad("story-input-remove", |screen, cx| {
+        screen.click("input-no-control", cx);
+        screen.click("input-no-key", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| *trigger(session, A) == Trigger::default());
+    });
+}
+
+fn feedback_custom() {
+    with_pad("story-feedback", |screen, cx| {
+        screen.click("input-feedback", cx);
+        fill(screen, "Off", "5", cx);
+        fill(screen, "On", "21", cx);
+        fill(screen, "Started elsewhere", "3", cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        let signal = |value| Signal { value, variant: None };
+        let wanted = Feedback { off: signal(5), on: signal(21), elsewhere: signal(3) };
+        screen.wait(cx, |session| trigger(session, A).control.unwrap().feedback == wanted);
+    });
+}
+
+fn feedback_colour_table() {
+    with_pad("story-feedback-colours", |screen, cx| {
+        screen.click("input-feedback", cx);
+        screen.click(("light-colour", 5_usize), cx);
+        screen.click(("state", 1_usize), cx);
+        screen.click(("light-colour", 21_usize), cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let feedback = trigger(session, A).control.unwrap().feedback;
+            (feedback.off.value, feedback.on.value, feedback.elsewhere.value) == (5, 21, 255)
+        });
+    });
+}
+
+fn feedback_midi_channel() {
+    with_pad("story-feedback-lights", |screen, cx| {
+        let lights = |session: &Session| trigger(session, A).control.unwrap().feedback.lights();
+        screen.click("own-lights", cx);
+        choose(screen, ("light", 1_usize), 2, cx);
+        screen.click("take", cx);
+        let blinks = PadLights { on: Some(6), ..PadLights::default() };
+        screen.wait(cx, |session| lights(session) == blinks);
+    });
+}
+
+/// The lights of the pads are set for all buttons but `B`, and then for `B`, too.
+fn feedback_defaults() {
+    designing("story-feedback-defaults", |screen, cx| {
+        connect(screen, cx);
+        let lit = |x, channel, kind| {
+            let mut widget = toggle(x, WARM);
+            let mut pad = control(channel);
+            pad.feedback.on = Signal { value: 21, variant: Some(kind) };
+            if let WidgetKind::Button(button) = &mut widget.kind {
+                button.trigger.control = Some(pad);
+            }
+            widget
+        };
+        let (second, third) = (WidgetId(105), WidgetId(106));
+        let pads = [(A, lit(10, 7, 0)), (second, lit(150, 9, 0)), (B, lit(100, 8, 6))];
+        let commands = pads.map(|(id, widget)| Command::PutWidget(id, widget));
+        apply(screen, commands.into(), cx);
+        screen.wait(cx, |session| session.now().show.console.contains_key(&second));
+        let lit_as = |session: &Session, id| trigger(session, id).control.unwrap().feedback.on;
+        let kinds = |session: &Session| [A, second, B].map(|id| lit_as(session, id).variant);
+        screen.click("settings", cx);
+        choose(screen, ("light", 1_usize), 1, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| kinds(session) == [Some(6), Some(6), Some(6)]);
+        screen.session.read_with(cx, |session, _| assert_eq!(lit_as(session, A).value, 21));
+        settle(cx);
+        undo(screen, cx);
+        screen.wait(cx, |session| kinds(session) == [Some(0), Some(0), Some(6)]);
+        screen.click("settings", cx);
+        screen.click(("use-common", B.0 as usize), cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| kinds(session) == [Some(0); 3]);
+        // A new button has the common lights, too.
+        settle(cx);
+        apply(screen, vec![Command::PutWidget(third, toggle(200, WARM))], cx);
+        screen.wait(cx, |session| session.now().show.console.contains_key(&third));
+        screen.click(on(third), cx);
+        screen.press(&["main-e"], cx);
+        screen.click("input-detect", cx);
+        use_control(screen, 11, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| trigger(session, third).control.is_some());
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(lit_as(session, third).variant, Some(0));
+        });
+    });
+}
+
+/// Attaches a function with the window that is open.
+pub fn attach(screen: &Screen, function: FunctionId, cx: &mut TestAppContext) {
+    screen.click("attach", cx);
+    let name = screen
+        .session
+        .read_with(cx, |session, _| session.now().show.functions[&function].name.clone());
+    fill(screen, "search", &name, cx);
+    // The list needs a moment to go there.
+    screen.settle(cx);
+    screen.click(row(function), cx);
+}
+
+fn button_label_from_function() {
+    designing("story-button-label", |screen, cx| {
+        let mut first = toggle(10, WARM);
+        first.caption = format!("Button {}", A.0);
+        apply(screen, vec![Command::PutWidget(A, first)], cx);
+        open(screen, cx);
+        attach(screen, PALETTES, cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let button = get(session, A);
+            let name = &session.now().show.functions[&PALETTES].name;
+            button.function() == Some(PALETTES) && button.caption == *name
+        });
+    });
+}
+
+fn button_label_choice() {
+    designing("story-button-label-choice", |screen, cx| {
+        open(screen, cx);
+        attach(screen, PALETTES, cx);
+        take(screen, cx);
+        // It has a label of its own.
+        screen.click("take", cx);
+        screen.wait(cx, |session| get(session, A).function() == Some(PALETTES));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(get(session, A).caption, "Under test");
+        });
+        settle(cx);
+        open(screen, cx);
+        attach(screen, LOOP, cx);
+        screen.click("takes-name", cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            get(session, A).caption == session.now().show.functions[&LOOP].name
+        });
+    });
+}
+
+fn button_flash_options() {
+    designing("story-button-flash-options", |screen, cx| {
+        open(screen, cx);
+        screen.click("flash", cx);
+        screen.click("on-top", cx);
+        screen.click("force", cx);
+        screen.click("take", cx);
+        let function = Some(WARM);
+        let wanted = ButtonAction::Flash { function, level: None, force: true, on_top: true };
+        screen.wait(cx, |session| match &get(session, A).kind {
+            WidgetKind::Button(button) => button.action == wanted,
+            _ => false,
+        });
+    });
+}
+
+fn button_start_level() {
+    designing("story-button-level", |screen, cx| {
+        open(screen, cx);
+        screen.click("has-level", cx);
+        fill(screen, "Level in %", "40", cx);
+        screen.click("take", cx);
+        let wanted = ButtonAction::Toggle { function: Some(WARM), level: Some(40) };
+        screen.wait(cx, |session| match &get(session, A).kind {
+            WidgetKind::Button(button) => button.action == wanted,
+            _ => false,
+        });
+    });
+}

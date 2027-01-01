@@ -2,7 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandError, FixtureId, FunctionId, Show};
+use crate::clock::DAY;
+use crate::{
+    BandScale, CommandError, FixtureId, FunctionId, MATRIX_COLOURS, MOST_BANDS, MatrixPart,
+    MatrixSetting, MatrixWidget, PatternRef, Show,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WidgetId(pub u32);
@@ -40,6 +44,28 @@ pub struct Area {
     pub height: u32,
 }
 
+/// The room for widgets in pixels. In shows from QLC+ 5, the [`Widget::area`] of each page counts
+/// instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for ConsoleSize {
+    fn default() -> Self {
+        Self { width: 1920, height: 1080 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Border {
+    #[default]
+    None,
+    Sunken,
+    Raised,
+}
+
 /// Colours are 0xRRGGBB. `None` leaves the choice to the program.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Style {
@@ -49,6 +75,8 @@ pub struct Style {
     pub picture: Option<String>,
     /// In the notation of Qt, such as `Arial,12,-1,5,50,0,0,0,0,0`.
     pub font: Option<String>,
+    #[serde(default)]
+    pub border: Border,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +85,11 @@ pub enum WidgetKind {
     Button(Button),
     Slider(Slider),
     SpeedDial(SpeedDial),
+    CueList(CueList),
+    XyPad(XyPad),
+    Clock(Clock),
+    AudioTriggers(AudioTriggers),
+    Matrix(MatrixWidget),
     /// Only shows its caption.
     Label,
 }
@@ -101,6 +134,41 @@ impl Default for Feedback {
     }
 }
 
+impl Feedback {
+    pub fn lights(&self) -> PadLights {
+        let Self { off, on, elsewhere } = self;
+        PadLights { off: off.variant, on: on.variant, elsewhere: elsewhere.variant }
+    }
+
+    /// Keeps the values, which are the colours on most controllers.
+    pub fn set_lights(&mut self, lights: PadLights) {
+        self.off.variant = lights.off;
+        self.on.variant = lights.on;
+        self.elsewhere.variant = lights.elsewhere;
+    }
+}
+
+/// The kinds of light of a pad, such as dim, bright and blinking. See [`Signal::variant`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PadLights {
+    pub off: Option<u8>,
+    pub on: Option<u8>,
+    pub elsewhere: Option<u8>,
+}
+
+impl PadLights {
+    /// The lights that most buttons have. QLC+ saves them with each button only, so this is how a
+    /// show remembers what is usual in it. `None` if no button has a pad.
+    pub fn usual(console: &Console) -> Option<Self> {
+        let mut counts = BTreeMap::<_, usize>::new();
+        for lights in console.values().filter_map(Widget::pad).map(Feedback::lights) {
+            *counts.entry(lights).or_default() += 1;
+        }
+        // Of equally many, always the same.
+        counts.into_iter().rev().max_by_key(|&(_, count)| count).map(|(lights, _)| lights)
+    }
+}
+
 /// Holds other widgets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
@@ -111,8 +179,35 @@ pub struct Frame {
     pub show_header: bool,
     pub show_enable_button: bool,
     pub collapsed: bool,
+    /// The editor may add widgets to it.
+    #[serde(default = "yes")]
+    pub allows_widgets: bool,
+    /// The editor may change its size.
+    #[serde(default = "yes")]
+    pub allows_resizing: bool,
     /// `None` for a frame without pages.
     pub pages: Option<Pages>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A new frame of QLC+ 4.
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            solo: None,
+            enabled: true,
+            enable: Trigger::default(),
+            show_header: true,
+            show_enable_button: true,
+            collapsed: false,
+            allows_widgets: true,
+            allows_resizing: true,
+            pages: None,
+        }
+    }
 }
 
 /// Only one function in the frame runs at a time.
@@ -196,6 +291,16 @@ pub struct Slider {
     pub catch: bool,
 }
 
+impl Slider {
+    /// The lowest and the highest value.
+    pub fn range(&self) -> (u8, u8) {
+        match &self.drives {
+            SliderDrives::Level(level) => (level.low, level.high),
+            _ => (0, 255),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SliderDrives {
     /// Sets channels directly.
@@ -220,6 +325,39 @@ pub struct Level {
     /// The slider follows the channels until it is moved.
     pub follows: Option<Trigger>,
     pub colour: ClickAndGo,
+}
+
+/// Shows the time, and can start functions at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clock {
+    pub kind: ClockKind,
+    /// The functions start at their times. A countdown starts all of them at its end.
+    pub enabled: bool,
+    pub entries: Vec<ClockEntry>,
+    /// Starts and pauses it, see [`ClockAction::Toggle`](crate::ClockAction::Toggle).
+    pub play: Trigger,
+    pub reset: Trigger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClockKind {
+    TimeOfDay,
+    Stopwatch,
+    /// From this many seconds.
+    Countdown(u32),
+}
+
+/// A function that a clock starts. The times are seconds since midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockEntry {
+    pub function: FunctionId,
+    pub start: u32,
+    /// Until then, the function also starts late, for example when the show is opened.
+    pub stop: Option<u32>,
+    /// From Monday on. None of them means every day.
+    pub days: [bool; 7],
+    /// Starts again when it ends, until `stop` or midnight.
+    pub repeats: bool,
 }
 
 /// Sets the speeds of functions, by hand or by tapping the beat.
@@ -279,6 +417,222 @@ pub enum DialPart {
     Apply,
 }
 
+/// Plays the steps of a chaser as cues, one after the other or by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CueList {
+    /// A chaser or sequence.
+    pub function: Option<FunctionId>,
+    pub buttons: PlayButtons,
+    pub skip: SkipWhenStopped,
+    pub side_fader: SideFader,
+    pub play: Trigger,
+    pub stop: Trigger,
+    pub next: Trigger,
+    pub previous: Trigger,
+    /// Only its control counts.
+    pub fader: Trigger,
+}
+
+/// What the two buttons of a cue list do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayButtons {
+    /// Play and pause, and stop.
+    #[default]
+    PlayPause,
+    /// Play and stop, and pause.
+    PlayStop,
+}
+
+/// What the next and the previous button of a cue list do while it does not run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkipWhenStopped {
+    /// Next starts with the first cue, and previous with the last one.
+    #[default]
+    PlayFirst,
+    /// Starts with the cue after or before the selected one.
+    PlayNext,
+    /// Selects the cue after or before the selected one.
+    Select,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SideFader {
+    #[default]
+    None,
+    /// Fades from the current cue to the next one.
+    Crossfade,
+    /// Each position belongs to a cue. The first one is at the top.
+    Steps,
+}
+
+/// Moves the heads of fixtures with one point.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XyPad {
+    /// Heads without pan and tilt stay where they are.
+    pub heads: Vec<PadHead>,
+    /// Where it is when the show is opened. The heads only follow once it moves.
+    pub position: PadPoint,
+    /// The area for controllers and effects.
+    pub range: PadRange,
+    /// Up on the pad is up on stage.
+    pub inverted: bool,
+    pub presets: Vec<PadPreset>,
+    /// Of these, only the controls count. While an effect of a preset runs, pan and tilt set the
+    /// start of its area, and width and height the end.
+    pub pan: Trigger,
+    pub pan_fine: Trigger,
+    pub tilt: Trigger,
+    pub tilt_fine: Trigger,
+    pub width: Trigger,
+    pub height: Trigger,
+}
+
+/// A place on an XY pad, from 0 to 256, with the origin at the top left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PadPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+// Commands with other numbers are refused.
+impl Eq for PadPoint {}
+
+/// Where an area of an XY pad starts and ends, from 0 to 256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadRange {
+    pub x: (u16, u16),
+    pub y: (u16, u16),
+}
+
+impl Default for PadRange {
+    fn default() -> Self {
+        Self { x: (0, 256), y: (0, 256) }
+    }
+}
+
+impl PadRange {
+    pub(crate) fn is_empty(self) -> bool {
+        self.x.0 >= self.x.1 || self.y.0 >= self.y.1
+    }
+
+    pub(crate) fn ordered(self) -> Self {
+        let order = |(from, to): (u16, u16)| (from.min(to).min(256), from.max(to).min(256));
+        Self { x: order(self.x), y: order(self.y) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadHead {
+    pub fixture: FixtureId,
+    pub head: u16,
+    pub x: PadAxis,
+    pub y: PadAxis,
+}
+
+/// How far a head follows an XY pad on one axis, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PadAxis {
+    pub low: f64,
+    pub high: f64,
+    pub reverse: bool,
+}
+
+// Commands with other numbers are refused.
+impl Eq for PadAxis {}
+
+impl Default for PadAxis {
+    fn default() -> Self {
+        Self { low: 0.0, high: 1.0, reverse: false }
+    }
+}
+
+impl PadAxis {
+    /// The 16-bit value for a place from 0 to 1. The order of the arithmetic is that of QLC+.
+    pub(crate) fn at(self, part: f64) -> u16 {
+        let (from, to) = if self.reverse { (self.high, self.low) } else { (self.low, self.high) };
+        ((to - from) * 65535.0 * part + from * 65535.0 + 0.5).floor() as u16
+    }
+}
+
+/// A button of an XY pad.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadPreset {
+    pub name: String,
+    pub action: PresetAction,
+    pub trigger: Trigger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresetAction {
+    Position(PadPoint),
+    /// Runs an effect inside the area of the pad.
+    Effect(Option<FunctionId>),
+    /// Starts a scene, whose heads the pad then moves away from where the scene puts them.
+    Scene(Option<FunctionId>),
+    /// Moves only these heads from now on.
+    Heads(Vec<(FixtureId, u16)>),
+}
+
+impl PresetAction {
+    pub(crate) fn function(&self) -> Option<FunctionId> {
+        match self {
+            Self::Effect(function) | Self::Scene(function) => *function,
+            Self::Position(_) | Self::Heads(_) => None,
+        }
+    }
+}
+
+/// Acts on how loud the sound input is, as a whole and by frequency.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioTriggers {
+    /// How many bands of frequencies there are, up to [`MOST_BANDS`].
+    pub bands: u8,
+    pub scale: BandScale,
+    /// Turns it on or off.
+    pub toggle: Trigger,
+    /// How much of the input counts.
+    pub volume: Trigger,
+    /// Those that do something: 0 is the volume, and the bands follow from low to high frequencies.
+    pub bars: BTreeMap<u8, AudioBar>,
+}
+
+/// A new one of QLC+.
+impl Default for AudioTriggers {
+    fn default() -> Self {
+        Self {
+            bands: 16,
+            scale: BandScale::default(),
+            toggle: Trigger::default(),
+            volume: Trigger::default(),
+            bars: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioBar {
+    pub name: String,
+    /// Below this value it is quiet.
+    pub low: u8,
+    /// From this value on it is loud.
+    pub high: u8,
+    /// Only every so many times that it gets loud count for speed dials and cue lists.
+    pub divisor: u16,
+    pub drives: BarDrives,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarDrives {
+    /// They get the value of the bar.
+    Channels(Vec<(FixtureId, u16)>),
+    /// Runs from when it gets loud until it is quiet.
+    Function(Option<FunctionId>),
+    /// Holds a button while it is loud, moves a slider, taps a speed dial or goes to the next cue. Other
+    /// widgets do not react, and the widget may not exist.
+    Widget(Option<WidgetId>),
+}
+
 /// What the button above a level slider offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickAndGo {
@@ -300,6 +654,88 @@ impl Widget {
         }
     }
 
+    /// Everything that a key or a controller can operate.
+    pub(crate) fn triggers_mut(&mut self) -> Vec<&mut Trigger> {
+        match &mut self.kind {
+            WidgetKind::Label => vec![],
+            WidgetKind::Frame(frame) => {
+                let mut triggers = vec![&mut frame.enable];
+                if let Some(pages) = &mut frame.pages {
+                    triggers.extend([&mut pages.next, &mut pages.previous]);
+                    triggers.extend(pages.pages.iter_mut().map(|page| &mut page.open));
+                }
+                triggers
+            }
+            WidgetKind::Button(button) => vec![&mut button.trigger],
+            WidgetKind::Slider(slider) => {
+                let other = match &mut slider.drives {
+                    SliderDrives::Level(level) => level.follows.as_mut(),
+                    SliderDrives::Function { flash, .. } => flash.as_mut(),
+                    SliderDrives::Submaster { .. } => None,
+                };
+                [&mut slider.trigger].into_iter().chain(other).collect()
+            }
+            WidgetKind::SpeedDial(SpeedDial {
+                fader,
+                tap,
+                double,
+                halve,
+                reset,
+                apply,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter_mut().map(|preset| &mut preset.trigger);
+                [fader, tap, double, halve, reset, apply].into_iter().chain(presets).collect()
+            }
+            WidgetKind::Clock(clock) => vec![&mut clock.play, &mut clock.reset],
+            WidgetKind::AudioTriggers(AudioTriggers { toggle, volume, .. }) => vec![toggle, volume],
+            WidgetKind::Matrix(MatrixWidget { fader, controls, .. }) => {
+                let controls = controls.iter_mut().map(|control| &mut control.trigger);
+                [fader].into_iter().chain(controls).collect()
+            }
+            WidgetKind::CueList(CueList { play, stop, next, previous, fader, .. }) => {
+                vec![play, stop, next, previous, fader]
+            }
+            WidgetKind::XyPad(XyPad {
+                pan,
+                pan_fine,
+                tilt,
+                tilt_fine,
+                width,
+                height,
+                presets,
+                ..
+            }) => {
+                let presets = presets.iter_mut().map(|preset| &mut preset.trigger);
+                [pan, pan_fine, tilt, tilt_fine, width, height].into_iter().chain(presets).collect()
+            }
+        }
+    }
+
+    /// The keys that operate it, in the notation of Qt.
+    pub fn keys(&self) -> Vec<String> {
+        let mut copy = self.clone();
+        copy.triggers_mut().into_iter().filter_map(|trigger| trigger.key.take()).collect()
+    }
+
+    /// What the pad of a button shows.
+    pub fn pad(&self) -> Option<&Feedback> {
+        match &self.kind {
+            WidgetKind::Button(button) => button.trigger.control.as_ref().map(|c| &c.feedback),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pad_mut(&mut self) -> Option<&mut Feedback> {
+        match &mut self.kind {
+            WidgetKind::Button(button) => {
+                button.trigger.control.as_mut().map(|control| &mut control.feedback)
+            }
+            _ => None,
+        }
+    }
+
     /// The function that the widget starts.
     pub fn function(&self) -> Option<FunctionId> {
         match &self.kind {
@@ -312,23 +748,57 @@ impl Widget {
             WidgetKind::Slider(Slider {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function,
+            WidgetKind::CueList(list) => list.function,
+            WidgetKind::Matrix(matrix) => matrix.function,
             _ => None,
         }
     }
 
     /// Every function that the widget has to do with.
-    pub(crate) fn functions(&self) -> impl Iterator<Item = FunctionId> {
+    pub fn functions(&self) -> impl Iterator<Item = FunctionId> {
         let dial = match &self.kind {
             WidgetKind::SpeedDial(dial) => &dial.functions[..],
             _ => &[],
         };
-        self.function().into_iter().chain(dial.iter().map(|entry| entry.function))
+        let presets = match &self.kind {
+            WidgetKind::XyPad(pad) => &pad.presets[..],
+            _ => &[],
+        };
+        let clock = match &self.kind {
+            WidgetKind::Clock(clock) => &clock.entries[..],
+            _ => &[],
+        };
+        let clock = clock.iter().map(|entry| entry.function);
+        let dial = dial.iter().map(|entry| entry.function);
+        let presets = presets.iter().filter_map(|preset| preset.action.function());
+        let bars = self.bars().filter_map(|bar| match bar.drives {
+            BarDrives::Function(function) => function,
+            _ => None,
+        });
+        self.function().into_iter().chain(dial).chain(presets).chain(clock).chain(bars)
     }
 
     /// Leaves the widget without the function, as QLC+ does when the function is deleted.
     pub(crate) fn remove_function(&mut self, id: FunctionId) {
         if let WidgetKind::SpeedDial(dial) = &mut self.kind {
             dial.functions.retain(|entry| entry.function != id);
+        }
+        if let WidgetKind::Clock(clock) = &mut self.kind {
+            clock.entries.retain(|entry| entry.function != id);
+        }
+        if let WidgetKind::XyPad(pad) = &mut self.kind {
+            for preset in &mut pad.presets {
+                if let PresetAction::Effect(function) | PresetAction::Scene(function) =
+                    &mut preset.action
+                {
+                    *function = function.filter(|function| *function != id);
+                }
+            }
+        }
+        for bar in self.bars_mut() {
+            if let BarDrives::Function(function) = &mut bar.drives {
+                *function = function.filter(|function| *function != id);
+            }
         }
         if self.function() != Some(id) {
             return;
@@ -343,49 +813,200 @@ impl Widget {
             WidgetKind::Slider(Slider {
                 drives: SliderDrives::Function { function, .. }, ..
             }) => *function = None,
+            WidgetKind::CueList(list) => list.function = None,
+            WidgetKind::Matrix(matrix) => matrix.function = None,
             _ => {}
         }
     }
 
-    pub(crate) fn channels(&self) -> &[(FixtureId, u16)] {
-        match &self.kind {
-            WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
-                &level.channels
+    /// Without the functions and channels that the show does not have, such as a copy from before
+    /// they were deleted.
+    pub fn only_existing(mut self, show: &Show) -> Self {
+        let functions: Vec<_> = self.functions().collect();
+        for id in functions.into_iter().filter(|id| !show.functions.contains_key(id)) {
+            self.remove_function(id);
+        }
+        let count = |id| show.fixtures.get(&id).map(|fixture| show.channel_count(fixture));
+        self.retain_channels(|&(id, channel)| Some(usize::from(channel)) < count(id));
+        let widgets = self.bars().filter_map(|bar| match bar.drives {
+            BarDrives::Widget(id) => id,
+            _ => None,
+        });
+        for id in Vec::from_iter(widgets.filter(|id| !show.console.contains_key(id))) {
+            self.forget_widget(id);
+        }
+        if let WidgetKind::XyPad(pad) = &self.kind {
+            let mut fixtures: Vec<_> = pad.heads.iter().map(|head| head.fixture).collect();
+            for preset in &pad.presets {
+                if let PresetAction::Heads(heads) = &preset.action {
+                    fixtures.extend(heads.iter().map(|(id, _)| *id));
+                }
             }
-            _ => &[],
+            for id in fixtures.into_iter().filter(|id| !show.fixtures.contains_key(id)) {
+                self.remove_fixture(id);
+            }
+        }
+        self
+    }
+
+    /// Whether one of its buttons shows this script.
+    pub(crate) fn uses_script(&self, name: &str) -> bool {
+        let WidgetKind::Matrix(matrix) = &self.kind else { return false };
+        matrix.controls.iter().any(|control| {
+            matches!(&control.sets, MatrixSetting::Pattern(PatternRef::Script(own), _) if own == name)
+        })
+    }
+
+    fn bars(&self) -> impl Iterator<Item = &AudioBar> {
+        let triggers = match &self.kind {
+            WidgetKind::AudioTriggers(triggers) => Some(triggers),
+            _ => None,
+        };
+        triggers.into_iter().flat_map(|triggers| triggers.bars.values())
+    }
+
+    fn bars_mut(&mut self) -> impl Iterator<Item = &mut AudioBar> {
+        let triggers = match &mut self.kind {
+            WidgetKind::AudioTriggers(triggers) => Some(triggers),
+            _ => None,
+        };
+        triggers.into_iter().flat_map(|triggers| triggers.bars.values_mut())
+    }
+
+    /// Whether it operates another widget.
+    pub(crate) fn operates(&self, id: WidgetId) -> bool {
+        self.bars().any(|bar| bar.drives == BarDrives::Widget(Some(id)))
+    }
+
+    /// Otherwise it would operate the next widget with this ID.
+    pub(crate) fn forget_widget(&mut self, id: WidgetId) {
+        for bar in self.bars_mut() {
+            if bar.drives == BarDrives::Widget(Some(id)) {
+                bar.drives = BarDrives::Widget(None);
+            }
         }
     }
 
-    pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
+    pub(crate) fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
+        let level = match &self.kind {
+            WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
+                &level.channels[..]
+            }
+            _ => &[],
+        };
+        let bars = self.bars().flat_map(|bar| match &bar.drives {
+            BarDrives::Channels(channels) => &channels[..],
+            _ => &[],
+        });
+        level.iter().chain(bars).copied()
+    }
+
+    pub(crate) fn retain_channels(&mut self, stays: impl Fn(&(FixtureId, u16)) -> bool) {
         if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
             &mut self.kind
         {
-            level.channels.retain(|(id, _)| *id != fixture);
+            level.channels.retain(&stays);
+        }
+        for bar in self.bars_mut() {
+            if let BarDrives::Channels(channels) = &mut bar.drives {
+                channels.retain(&stays);
+            }
+        }
+    }
+
+    pub(crate) fn uses_fixture(&self, fixture: FixtureId) -> bool {
+        let WidgetKind::XyPad(pad) = &self.kind else {
+            return self.channels().any(|(id, _)| id == fixture);
+        };
+        let is_in = |preset: &PadPreset| match &preset.action {
+            PresetAction::Heads(heads) => heads.iter().any(|(id, _)| *id == fixture),
+            _ => false,
+        };
+        pad.heads.iter().any(|head| head.fixture == fixture) || pad.presets.iter().any(is_in)
+    }
+
+    pub(crate) fn remove_fixture(&mut self, fixture: FixtureId) {
+        self.retain_channels(|(id, _)| *id != fixture);
+        if let WidgetKind::XyPad(pad) = &mut self.kind {
+            pad.heads.retain(|head| head.fixture != fixture);
+            for preset in &mut pad.presets {
+                if let PresetAction::Heads(heads) = &mut preset.action {
+                    heads.retain(|(id, _)| *id != fixture);
+                }
+            }
         }
     }
 }
 
+/// How many frames can be inside each other. Files with more of them cannot be read.
+const MAX_FRAMES: usize = 100;
+
 pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result<(), CommandError> {
     let mut above = widget.parent;
+    let mut depth = 1;
     while let Some(frame) = above {
         if frame == id {
             return Err(CommandError::InsideItself(id));
         }
         let frame = show.console.get(&frame).ok_or(CommandError::UnknownWidget(frame))?;
         above = frame.parent;
+        depth += 1;
     }
     let not_a_frame = |id: &WidgetId| show.console[id].frame().is_none();
     if let Some(parent) = widget.parent.filter(not_a_frame) {
         return Err(CommandError::NotAFrame(parent));
     }
-    let has_children = || show.console.values().any(|other| other.parent == Some(id));
-    if widget.frame().is_none() && has_children() {
+    // Only looks at the whole console if it has to, because one edit can put thousands of widgets.
+    let was_frame = show.console.get(&id).is_some_and(|widget| widget.frame().is_some());
+    let has_children = was_frame && show.console.values().any(|other| other.parent == Some(id));
+    if widget.frame().is_none() && has_children {
         return Err(CommandError::NotAFrame(id));
+    }
+    // From a widget up to this one, or `None` if it is not inside.
+    let steps_up = |inside: &Widget| {
+        let mut above = std::iter::successors(inside.parent, |id| show.console.get(id)?.parent);
+        above.position(|frame| frame == id).map(|steps| steps + 1)
+    };
+    if has_children {
+        depth += show.console.values().filter_map(steps_up).max().unwrap_or(0);
+    }
+    if depth > MAX_FRAMES {
+        return Err(CommandError::TooManyFrames(id));
     }
     if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) = &widget.kind
         && !(level.low..=level.high).contains(&level.value)
     {
         return Err(CommandError::SliderOutOfRange(id));
+    }
+    if let WidgetKind::Clock(clock) = &widget.kind {
+        let is_time =
+            |entry: &ClockEntry| entry.start < DAY && entry.stop.is_none_or(|at| at < DAY);
+        if !clock.entries.iter().all(is_time) {
+            return Err(CommandError::NotATime(id));
+        }
+    }
+    if let WidgetKind::AudioTriggers(triggers) = &widget.kind {
+        let last = triggers.bars.keys().next_back();
+        if triggers.bands > MOST_BANDS || last.is_some_and(|last| *last > triggers.bands) {
+            return Err(CommandError::TooManyBands(id));
+        }
+    }
+    if let WidgetKind::Matrix(matrix) = &widget.kind {
+        let controls = matrix.controls.iter().filter_map(|control| match control.sets {
+            MatrixSetting::Colour(_, Some(0x100_0000..)) => Some(MATRIX_COLOURS),
+            MatrixSetting::Colour(index, _) | MatrixSetting::Knob(index, _) => Some(index),
+            MatrixSetting::Pattern(..) => None,
+        });
+        let parts = matrix.parts.iter().filter_map(|part| match part {
+            MatrixPart::Colour(index) => Some(*index),
+            _ => None,
+        });
+        if controls.chain(parts).any(|index| index >= MATRIX_COLOURS) {
+            return Err(CommandError::TooManyColours(id));
+        }
+    }
+    if let WidgetKind::XyPad(pad) = &widget.kind {
+        check_pad(show, id, pad)?;
     }
     if let Some(pages) = widget.frame().and_then(|frame| frame.pages.as_ref())
         && usize::from(pages.first) >= pages.pages.len()
@@ -395,11 +1016,41 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
     if let Some(function) = widget.functions().find(|id| !show.functions.contains_key(id)) {
         return Err(CommandError::UnknownFunction(function));
     }
-    for &(id, channel) in widget.channels() {
+    for (id, channel) in widget.channels() {
         let fixture = show.fixtures.get(&id).ok_or(CommandError::UnknownFixture(id))?;
         if usize::from(channel) >= show.channel_count(fixture) {
             return Err(CommandError::UnknownChannel { fixture: id, channel });
         }
     }
     Ok(())
+}
+
+fn check_pad(show: &Show, id: WidgetId, pad: &XyPad) -> Result<(), CommandError> {
+    let is_inside = |point: &PadPoint| {
+        let range = 0.0..=256.0;
+        range.contains(&point.x) && range.contains(&point.y)
+    };
+    let is_valid = |axis: &PadAxis| {
+        let range = 0.0..=1.0;
+        range.contains(&axis.low) && range.contains(&axis.high)
+    };
+    let points = pad.presets.iter().filter_map(|preset| match &preset.action {
+        PresetAction::Position(point) => Some(point),
+        _ => None,
+    });
+    if !points.chain([&pad.position]).all(is_inside)
+        || !pad.heads.iter().all(|head| is_valid(&head.x) && is_valid(&head.y))
+        || pad.range != pad.range.ordered()
+    {
+        return Err(CommandError::PadOutOfRange(id));
+    }
+    let chosen = pad.presets.iter().flat_map(|preset| match &preset.action {
+        PresetAction::Heads(heads) => &heads[..],
+        _ => &[],
+    });
+    let mut fixtures = pad.heads.iter().map(|head| head.fixture).chain(chosen.map(|(id, _)| *id));
+    match fixtures.find(|id| !show.fixtures.contains_key(id)) {
+        Some(fixture) => Err(CommandError::UnknownFixture(fixture)),
+        None => Ok(()),
+    }
 }

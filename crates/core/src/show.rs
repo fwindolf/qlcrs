@@ -4,8 +4,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Beats, ChannelDef, Console, Efx, FixtureDef, FixtureGroup, GroupId, Matrix, Merge, Modifier,
-    Palette, PaletteId, Universe,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
+    Efx, FixtureDef, FixtureGroup, GroupId, InputProfile, Matrix, Merge, Modifier, Palette,
+    PaletteId, Place, StagePlan, Timeline, Universe, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -21,8 +22,12 @@ pub struct FunctionId(pub u32);
 pub struct DefKey(pub String);
 
 impl DefKey {
+    pub fn new(manufacturer: &str, model: &str) -> Self {
+        Self(format!("{manufacturer}/{model}"))
+    }
+
     pub fn of(def: &FixtureDef) -> Self {
-        Self(format!("{}/{}", def.manufacturer, def.model))
+        Self::new(&def.manufacturer, &def.model)
     }
 }
 
@@ -115,6 +120,9 @@ pub enum FunctionKind {
     Sequence(Sequence),
     Efx(Efx),
     Matrix(Matrix),
+    Timeline(Timeline),
+    /// It has no sound yet.
+    Audio(Audio),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +135,15 @@ pub struct Scene {
     pub palette_fixtures: Vec<FixtureId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette_groups: Vec<GroupId>,
+    /// Those that the scene editor has a fader for, and where it stands. The values are what plays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels_groups: Vec<(ChannelsGroupId, u8)>,
+}
+
+impl Scene {
+    pub(crate) fn has_channels_group(&self, id: ChannelsGroupId) -> bool {
+        self.channels_groups.iter().any(|(known, _)| *known == id)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +174,19 @@ pub struct SequenceStep {
     pub speed: Speed,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+}
+
+/// Music from a file. The duration of the function is how long the file plays, or 0 if it is not
+/// known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Audio {
+    /// The path as it is in the project, which can be relative to the folder of the project.
+    pub file: String,
+    /// The name of the output. Empty for the one of the system.
+    pub device: String,
+    /// In percent.
+    pub volume: u8,
+    pub loops: bool,
 }
 
 /// The order of the steps of a chaser or sequence, and where their speeds come from.
@@ -198,10 +228,29 @@ impl Function {
         }
     }
 
+    /// The number of steps, and whether the function goes through them backwards. `None` for
+    /// functions without steps.
+    pub(crate) fn steps(&self) -> Option<(usize, bool)> {
+        match &self.kind {
+            FunctionKind::Chaser(chaser) => Some((chaser.steps.len(), chaser.timing.backward)),
+            FunctionKind::Sequence(sequence) => {
+                Some((sequence.steps.len(), sequence.timing.backward))
+            }
+            _ => None,
+        }
+    }
+
     /// The functions that this one starts.
     pub fn children(&self) -> Vec<FunctionId> {
         match &self.kind {
-            FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Matrix(_) => Vec::new(),
+            FunctionKind::Scene(_)
+            | FunctionKind::Efx(_)
+            | FunctionKind::Matrix(_)
+            | FunctionKind::Audio(_) => Vec::new(),
+            FunctionKind::Timeline(timeline) => {
+                let items = timeline.tracks.iter().flat_map(|track| &track.items);
+                items.map(|item| item.function).collect()
+            }
             FunctionKind::Collection(members) => members.clone(),
             FunctionKind::Chaser(chaser) => chaser.steps.iter().map(|step| step.function).collect(),
             FunctionKind::Sequence(sequence) => vec![sequence.scene],
@@ -240,7 +289,7 @@ impl Function {
         }
     }
 
-    fn values_mut(&mut self) -> Vec<&mut Values> {
+    pub(crate) fn values_mut(&mut self) -> Vec<&mut Values> {
         match &mut self.kind {
             FunctionKind::Scene(scene) => vec![&mut scene.values],
             FunctionKind::Sequence(sequence) => {
@@ -268,6 +317,9 @@ pub struct Show {
     pub groups: BTreeMap<GroupId, FixtureGroup>,
     #[serde(default)]
     pub palettes: BTreeMap<PaletteId, Palette>,
+    /// In the order that the user gave them.
+    #[serde(default)]
+    pub channels_groups: Vec<(ChannelsGroupId, ChannelsGroup)>,
     pub functions: BTreeMap<FunctionId, Function>,
     /// Starts by itself when somebody starts to operate the show.
     #[serde(default)]
@@ -279,8 +331,21 @@ pub struct Show {
     /// Messages that prepare a controller for use, by the name that patches refer to.
     #[serde(default)]
     pub midi_templates: BTreeMap<String, Vec<u8>>,
+    /// By the name that universes refer to.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Arc<InputProfile>>,
     #[serde(default)]
     pub console: Console,
+    #[serde(default)]
+    pub console_size: ConsoleSize,
+    #[serde(default)]
+    pub stage: StagePlan,
+    /// In the order of heads and copies. Fixtures without a place are not on the stage.
+    #[serde(default)]
+    pub places: BTreeMap<FixtureId, Vec<Place>>,
+    /// By the playback of Simple Desk.
+    #[serde(default)]
+    pub cue_stacks: BTreeMap<CueStackId, CueStack>,
 }
 
 impl Show {
@@ -288,8 +353,35 @@ impl Show {
         FixtureId(self.fixtures.keys().last().map_or(1, |id| id.0 + 1))
     }
 
+    /// Everything in a frame, also in the frames inside it. Frames come before what is in them.
+    pub fn widgets_inside(&self, frame: WidgetId) -> Vec<WidgetId> {
+        let mut found = Vec::new();
+        let mut open = vec![frame];
+        while let Some(frame) = open.pop() {
+            let inside = self.console.iter().filter(|(_, widget)| widget.parent == Some(frame));
+            let first = found.len();
+            found.extend(inside.map(|(&id, _)| id));
+            open.extend(&found[first..]);
+        }
+        found
+    }
+
     pub fn next_function_id(&self) -> FunctionId {
         FunctionId(self.functions.keys().last().map_or(1, |id| id.0 + 1))
+    }
+
+    pub fn next_group_id(&self) -> GroupId {
+        GroupId(self.groups.keys().last().map_or(0, |id| id.0 + 1))
+    }
+
+    /// At least one, also for a fixture without a definition.
+    pub fn head_count(&self, fixture: &Fixture) -> u16 {
+        let mode = self.definitions.get(&fixture.def).and_then(|def| def.mode(&fixture.mode));
+        mode.map_or(1, |mode| mode.heads.len().max(1) as u16)
+    }
+
+    pub fn next_widget_id(&self) -> WidgetId {
+        WidgetId(self.console.keys().last().map_or(1, |id| id.0 + 1))
     }
 
     pub fn channels(&self, fixture: &Fixture) -> Option<Vec<&ChannelDef>> {
@@ -309,24 +401,7 @@ impl Show {
             return None;
         }
         (0..=u16::MAX).find_map(|universe| {
-            let mut used: Vec<(usize, usize)> = self
-                .fixtures
-                .values()
-                .filter(|fixture| fixture.universe == universe)
-                .map(|fixture| {
-                    let start = fixture.address as usize;
-                    (start, start + self.channel_count(fixture))
-                })
-                .collect();
-            used.sort_unstable();
-            let mut free = 0;
-            for (start, end) in used {
-                if start >= free + channels {
-                    break;
-                }
-                free = free.max(end);
-            }
-            (free + channels <= UNIVERSE_SIZE).then_some((universe, free as u16))
+            self.free_address_in(universe, channels, None).map(|address| (universe, address))
         })
     }
 }

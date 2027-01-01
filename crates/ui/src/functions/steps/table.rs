@@ -1,0 +1,239 @@
+//! The list of the steps, with a column for each of their times.
+
+use std::collections::BTreeMap;
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::table::{Column, TableDelegate, TableState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{Show, Tempo};
+
+use super::StepsEditor;
+use super::rules::{Part, Plays, Step, Steps};
+use crate::functions::speeds;
+use crate::icons::QlcIcon;
+use crate::shared::function_rows::hint_sign;
+use crate::shared::function_tree::{kind_of, name_of};
+use crate::shared::look::{Hint, Look, hint_of, hint_of_values};
+use crate::shared::parts::{number, play_sign};
+use crate::theme::colours;
+
+/// What can be typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cell {
+    Time(Part),
+    Note,
+}
+
+const FUNCTION: usize = 1;
+/// The columns from the third one on, with the names of QLC+. Widths are in parts of the text size.
+const CELLS: [(Cell, &str, f32); 5] = [
+    (Cell::Time(Part::FadeIn), "Fade In", 5.0),
+    (Cell::Time(Part::Hold), "Hold", 5.0),
+    (Cell::Time(Part::FadeOut), "Fade Out", 5.0),
+    (Cell::Time(Part::Duration), "Duration", 5.0),
+    (Cell::Note, "Notes", 7.0),
+];
+
+struct Row {
+    icon: Option<QlcIcon>,
+    name: SharedString,
+    hint: Hint,
+}
+
+pub struct Rows {
+    editor: WeakEntity<StepsEditor>,
+    input: Entity<InputState>,
+    steps: Steps,
+    rows: Vec<Row>,
+    typing: Option<(usize, Cell)>,
+    /// The step that is on stage.
+    current: Option<usize>,
+    tempo: Tempo,
+    rem: Pixels,
+    /// As the user left the columns.
+    widths: Vec<Option<Pixels>>,
+}
+
+impl Rows {
+    pub fn new(editor: WeakEntity<StepsEditor>, input: Entity<InputState>, rem: Pixels) -> Self {
+        Self {
+            editor,
+            input,
+            steps: Steps::default(),
+            rows: Vec::new(),
+            typing: None,
+            current: None,
+            tempo: Tempo::default(),
+            rem,
+            widths: Vec::new(),
+        }
+    }
+
+    pub fn show(&mut self, show: &Show, steps: Steps, tempo: Tempo, typing: Option<(usize, Cell)>) {
+        let looks: BTreeMap<_, _> =
+            (show.fixtures.iter()).map(|(&id, fixture)| (id, Look::new(show, fixture))).collect();
+        let row = |step: &Step| match &step.plays {
+            Plays::Function(id) => {
+                let function = show.functions.get(id);
+                Row {
+                    icon: function.map(|function| kind_of(&function.kind).icon),
+                    name: function.map_or("Missing".into(), |it| name_of(*id, it).into()),
+                    hint: hint_of(show, &looks, *id),
+                }
+            }
+            Plays::Values(values) => Row {
+                icon: None,
+                name: SharedString::default(),
+                hint: hint_of_values(&looks, values),
+            },
+        };
+        self.rows = steps.list.iter().map(row).collect();
+        (self.steps, self.tempo, self.typing) = (steps, tempo, typing);
+    }
+
+    /// The step that is on stage.
+    pub fn current(&self) -> Option<usize> {
+        self.current
+    }
+
+    pub fn mark(&mut self, current: Option<usize>) {
+        self.current = current;
+    }
+
+    pub fn keep_widths(&mut self, widths: Vec<Option<Pixels>>) {
+        self.widths = widths;
+    }
+
+    /// The cells from this row on that can be changed.
+    pub fn cells_from(&self, row: usize) -> impl Iterator<Item = (usize, Cell)> {
+        (row..self.rows.len())
+            .flat_map(|row| CELLS.map(|(cell, ..)| (row, cell)))
+            .filter(|&(row, cell)| self.text(row, cell).is_some())
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// `None` if it cannot be changed.
+    pub fn text(&self, row: usize, cell: Cell) -> Option<String> {
+        match cell {
+            Cell::Time(part) => {
+                self.steps.time(Some(row), part).map(|time| speeds::write(time, self.tempo))
+            }
+            Cell::Note => self.steps.list.get(row).map(|step| step.note.clone()),
+        }
+    }
+
+    /// These columns share the room that the others leave.
+    fn fills(&self, column: usize) -> bool {
+        column == FUNCTION || matches!(self.cell(column), Some((Cell::Note, ..)))
+    }
+
+    fn cell(&self, column: usize) -> Option<(Cell, &'static str, f32)> {
+        CELLS.get(column.checked_sub(FUNCTION + 1)?).copied()
+    }
+}
+
+impl TableDelegate for Rows {
+    fn columns_count(&self, _: &App) -> usize {
+        FUNCTION + 1 + CELLS.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+
+    fn column(&self, index: usize, _: &App) -> Column {
+        let (name, width) = match self.cell(index) {
+            Some((_, name, width)) => (name, width),
+            None if index == FUNCTION => ("Function", 14.0),
+            None => ("Step", 4.0),
+        };
+        let paddings = Edges { left: px(8.0), right: px(8.0), ..Edges::default() };
+        let kept = self.widths.get(index).copied().flatten().filter(|_| !self.fills(index));
+        let width = kept.unwrap_or(rems(width).to_pixels(self.rem));
+        let least = if index == FUNCTION { rems(9.0).to_pixels(self.rem) } else { px(20.0) };
+        Column::new(name, name).width(width).min_width(least).paddings(paddings)
+    }
+
+    fn fill_column(&self, index: usize, _: &App) -> bool {
+        self.fills(index)
+    }
+
+    fn cell_label(&self, row: usize, index: usize, _: &App) -> Option<SharedString> {
+        match self.cell(index) {
+            Some((cell, ..)) => self.text(row, cell).map(Into::into),
+            None if index == FUNCTION => self.rows.get(row).map(|row| row.name.clone()),
+            None => Some((row + 1).to_string().into()),
+        }
+    }
+
+    fn render_td(
+        &mut self,
+        row: usize,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(line) = self.rows.get(row) else { return Empty.into_any_element() };
+        let Some((cell, name, _)) = self.cell(index) else {
+            if index != FUNCTION {
+                let is_current = self.current == Some(row);
+                return h_flex()
+                    .id(("step", row))
+                    .test_support()
+                    .w_full()
+                    .gap_1()
+                    .child(number((row + 1).to_string()))
+                    .when(is_current, |step| step.child(play_sign(colours(cx))))
+                    .into_any_element();
+            }
+            let name = line.name.clone();
+            return h_flex()
+                .id(("function", row))
+                .w_full()
+                .gap_2()
+                .children(line.icon.map(QlcIcon::image))
+                .child(hint_sign(&line.hint, colours(cx)))
+                .child(div().min_w_0().truncate().child(line.name.clone()))
+                .when(!name.is_empty(), |cell| {
+                    cell.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                })
+                .into_any_element();
+        };
+        if self.typing == Some((row, cell)) {
+            let label = format!("{name} of step {}", row + 1);
+            return Input::new(&self.input).small().px_0().aria_label(label).into_any_element();
+        }
+        let editor = self.editor.clone();
+        let text = SharedString::from(self.text(row, cell).unwrap_or_default());
+        let note = text.clone();
+        h_flex()
+            .id(SharedString::from(format!("{name}-{row}")))
+            .test_support()
+            .size_full()
+            .child(number(text).min_w_0().truncate())
+            .when(cell == Cell::Note && !note.is_empty(), |cell| {
+                cell.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
+            })
+            .on_click(move |event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    // The editor may be closed by now.
+                    _ = editor.update(cx, |editor, cx| editor.begin_typing(row, cell, window, cx));
+                }
+            })
+            .into_any_element()
+    }
+
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        Empty
+    }
+}

@@ -1,0 +1,506 @@
+//! What must not happen by accident while a show runs. What works is tested by the user stories.
+
+use std::path::Path;
+use std::time::Duration;
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    MouseDownEvent, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, point,
+};
+use qlcrs_core::{
+    Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, LiveAction,
+    Page, Pages, Slider, SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+};
+
+use qlcrs_api::Request;
+
+use crate::session::Session;
+use crate::testing::{Screen, open};
+
+/// Scenes and chasers of the test project.
+const WARM: FunctionId = FunctionId(3);
+const PALETTES: FunctionId = FunctionId(23);
+const A: WidgetId = WidgetId(100);
+const B: WidgetId = WidgetId(101);
+
+fn widget((x, y): (i32, i32), layer: u32, kind: WidgetKind) -> Widget {
+    Widget {
+        parent: None,
+        page: 0,
+        layer,
+        caption: format!("Layer {layer}"),
+        area: Area { x, y, width: 100, height: 100 },
+        style: Style::default(),
+        kind,
+    }
+}
+
+fn button(function: FunctionId, key: &str) -> WidgetKind {
+    WidgetKind::Button(Button {
+        action: ButtonAction::Toggle { function: Some(function), level: None },
+        trigger: Trigger { key: Some(key.into()), control: None },
+        icon: None,
+    })
+}
+
+fn flash(key: &str) -> WidgetKind {
+    let function = Some(WARM);
+    let action = ButtonAction::Flash { function, level: None, force: false, on_top: false };
+    let trigger = Trigger { key: Some(key.into()), control: None };
+    WidgetKind::Button(Button { action, trigger, icon: None })
+}
+
+fn slider(function: FunctionId) -> WidgetKind {
+    WidgetKind::Slider(Slider {
+        drives: SliderDrives::Function { function: Some(function), flash: None },
+        trigger: Trigger::default(),
+        knob: false,
+        inverted: false,
+        percent: false,
+        catch: false,
+    })
+}
+
+/// Shows these widgets beside those of the test project, in operate mode.
+fn on_console(test: &str, widgets: Vec<(WidgetId, Widget)>, cx: &mut TestAppContext) -> Screen {
+    let (screen, _) = open(test, cx);
+    let commands = widgets.into_iter().map(|(id, widget)| Command::PutWidget(id, widget));
+    let commands: Vec<_> = commands.collect();
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.click("Virtual Console", cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    screen
+}
+
+fn send(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
+fn key(screen: &Screen, key: &'static str, down: bool, cx: &mut TestAppContext) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    match down {
+        true => {
+            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+            send(screen, event, cx);
+        }
+        false => send(screen, KeyUpEvent { keystroke }, cx),
+    }
+}
+
+fn is_active(screen: &Screen, function: FunctionId, cx: &mut TestAppContext) -> bool {
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| session.is_active(function))
+}
+
+fn on(id: WidgetId) -> (&'static str, usize) {
+    ("widget", id.0 as usize)
+}
+
+fn scroll(screen: &Screen, over: WidgetId, lines: f32, cx: &mut TestAppContext) {
+    let position = cx
+        .update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(over)).bounds().center()
+        })
+        .unwrap();
+    send(screen, MouseMoveEvent { position, ..Default::default() }, cx);
+    let delta = ScrollDelta::Lines(point(0.0, lines));
+    send(screen, ScrollEvent { position, delta, ..Default::default() }, cx);
+}
+
+#[gpui_kit::test]
+fn a_key_that_is_held_ends_with_the_page(cx: &mut TestAppContext) {
+    let screen = on_console("held-key", vec![], cx);
+    key(&screen, "f", true, cx);
+    screen.wait(cx, |session| session.is_active(WARM));
+    screen.click("Fixtures", cx);
+    screen.wait(cx, |session| !session.is_active(WARM));
+}
+
+#[gpui_kit::test]
+fn the_key_of_a_page_only_opens_it(cx: &mut TestAppContext) {
+    let page = |key: &str| {
+        let enable = Trigger { key: Some(key.into()), control: None };
+        let frame = Frame { show_header: false, enable, ..Frame::default() };
+        let area = Area { x: 0, y: 0, width: 1920, height: 1080 };
+        Widget { area, ..widget((0, 0), 50, WidgetKind::Frame(frame)) }
+    };
+    let inside = Widget { parent: Some(A), ..widget((20, 20), 51, flash("F9")) };
+    let button = WidgetId(102);
+    let widgets = vec![(A, page("F7")), (B, page("F8")), (button, inside)];
+    let screen = on_console("page-key", widgets, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("console-pages").click(2_usize, cx);
+    })
+    .unwrap();
+    key(&screen, "f7", true, cx);
+    // Nor does the tab that was clicked take the next key.
+    for down in [true, false] {
+        key(&screen, "space", down, cx);
+    }
+    let position = cx
+        .update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(on(button)).bounds().center()
+        })
+        .unwrap();
+    send(&screen, MouseDownEvent { position, click_count: 1, ..Default::default() }, cx);
+    let is_on = |session: &Session| {
+        session.now().desk.get(&button) == Some(&WidgetState::Button(ButtonState::On))
+    };
+    screen.wait(cx, is_on);
+    let repeat = |key| KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    key(&screen, "f7", true, cx);
+    // Of a key that was pressed before.
+    send(&screen, repeat("f8"), cx);
+    screen.settle(cx);
+    assert!(screen.session.read_with(cx, |session, _| is_on(session)));
+}
+
+#[gpui_kit::test]
+fn a_click_only_presses_what_is_in_front(cx: &mut TestAppContext) {
+    let covered = widget((720, 20), 50, button(WARM, "F9"));
+    for (test, front) in [("two-buttons", button(PALETTES, "F10")), ("label", WidgetKind::Label)] {
+        let front = widget((720, 20), 51, front);
+        let is_button = matches!(front.kind, WidgetKind::Button(_));
+        let screen = on_console(test, vec![(A, covered.clone()), (B, front)], cx);
+        screen.click(on(B), cx);
+        assert!(!is_active(&screen, WARM, cx), "{test}");
+        assert_eq!(is_active(&screen, PALETTES, cx), is_button, "{test}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_wheel_does_not_move_what_it_scrolls_to(cx: &mut TestAppContext) {
+    let sliders = [(A, (720, 20), WARM), (B, (720, 420), PALETTES)];
+    let mut widgets: Vec<_> =
+        sliders.map(|(id, place, function)| (id, widget(place, 50, slider(function)))).to_vec();
+    // The second one is behind a label.
+    widgets.push((WidgetId(102), widget((720, 420), 51, WidgetKind::Label)));
+    let screen = on_console("wheel", widgets, cx);
+    let value = |id, cx: &mut TestAppContext| {
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| match session.now().desk.get(&id) {
+            Some(WidgetState::Slider { value, .. }) => *value,
+            other => panic!("{other:?}"),
+        })
+    };
+    scroll(&screen, A, 3.0, cx);
+    // This scrolls the console, and what comes right after it belongs to the same turn. The clock
+    // stands still meanwhile, but not while the test waits for the engine.
+    scroll(&screen, B, 3.0, cx);
+    scroll(&screen, A, 3.0, cx);
+    assert_eq!((value(A, cx), value(B, cx)), (1, 0));
+    cx.executor().advance_clock(super::WHEEL_REST);
+    scroll(&screen, A, 3.0, cx);
+    assert_eq!(value(A, cx), 2);
+}
+
+#[gpui_kit::test]
+fn only_one_page_of_the_console_is_there(cx: &mut TestAppContext) {
+    let page = |name: &str| {
+        let frame = Frame { show_header: false, ..Frame::default() };
+        let area = Area { x: 0, y: 0, width: 1920, height: 1080 };
+        Widget { area, caption: name.into(), ..widget((0, 0), 50, WidgetKind::Frame(frame)) }
+    };
+    let inside = |parent, function| Widget {
+        parent: Some(parent),
+        ..widget((720, 20), 0, button(function, "F9"))
+    };
+    let (first, second) = (WidgetId(102), WidgetId(103));
+    let widgets = vec![
+        (A, page("One")),
+        (B, page("Two")),
+        (first, inside(A, WARM)),
+        (second, inside(B, PALETTES)),
+    ];
+    let screen = on_console("root-pages", widgets, cx);
+    let there = |cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            [first, second].map(|id| window.try_find(on(id)).is_some())
+        })
+        .unwrap()
+    };
+    // The project has a page of its own.
+    for (tab, expected) in [(1_usize, [true, false]), (2, [false, true])] {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.within("console-pages").click(tab, cx);
+        })
+        .unwrap();
+        assert_eq!(there(cx), expected);
+    }
+    screen.click(on(second), cx);
+    screen.wait(cx, |session| session.is_active(PALETTES));
+    assert!(!is_active(&screen, WARM, cx));
+}
+
+#[gpui_kit::test]
+fn a_key_of_the_console_does_not_operate_what_has_the_focus(cx: &mut TestAppContext) {
+    let widgets = vec![(A, widget((720, 20), 50, button(WARM, "Space")))];
+    let screen = on_console("space", widgets, cx);
+    screen.click("blackout", cx);
+    screen.wait(cx, |session| session.now().live.blackout);
+    for down in [true, false] {
+        key(&screen, "space", down, cx);
+    }
+    screen.wait(cx, |session| session.is_active(WARM));
+    assert!(screen.session.read_with(cx, |session, _| session.now().live.blackout));
+}
+
+#[gpui_kit::test]
+fn a_key_that_is_a_shortcut_elsewhere_works(cx: &mut TestAppContext) {
+    let widgets = vec![(A, widget((720, 20), 50, button(WARM, "Ctrl+1")))];
+    let screen = on_console("ctrl-1", widgets, cx);
+    screen.press(&["main-1"], cx);
+    screen.wait(cx, |session| session.is_active(WARM));
+}
+
+#[gpui_kit::test]
+fn a_sign_with_shift_ends_with_shift(cx: &mut TestAppContext) {
+    let widgets = vec![(A, widget((720, 20), 50, flash("Shift+!")))];
+    let screen = on_console("shift", widgets, cx);
+    let shift = |shift, cx: &mut TestAppContext| {
+        let modifiers = Modifiers { shift, ..Modifiers::default() };
+        send(&screen, ModifiersChangedEvent { modifiers, ..Default::default() }, cx);
+    };
+    let is_lit = |session: &Session| {
+        session.now().desk.get(&A) == Some(&WidgetState::Button(ButtonState::On))
+    };
+    shift(true, cx);
+    key(&screen, "!", true, cx);
+    screen.wait(cx, is_lit);
+    // The key goes up later, but under another name.
+    shift(false, cx);
+    screen.wait(cx, |session| !is_lit(session));
+}
+
+/// Leaves these widgets alone on the console, in design mode.
+fn design(test: &str, widgets: Vec<(WidgetId, Widget)>, cx: &mut TestAppContext) -> Screen {
+    let (screen, _) = open(test, cx);
+    screen.session.update(cx, |session, cx| {
+        let console = &session.now().show.console;
+        let top = console.iter().filter(|(_, widget)| widget.parent.is_none());
+        let mut commands: Vec<_> = top.map(|(id, _)| Command::RemoveWidget(*id)).collect();
+        commands.extend(widgets.into_iter().map(|(id, widget)| Command::PutWidget(id, widget)));
+        session.edit("Prepare".into(), commands, cx);
+    });
+    screen.settle(cx);
+    screen.click("Virtual Console", cx);
+    screen
+}
+
+#[gpui_kit::test]
+fn the_first_widgets_of_a_console_can_be_taken_away_again(cx: &mut TestAppContext) {
+    let screen = design("console-empty", Vec::new(), cx);
+    screen.press(&["main-shift-m", "enter"], cx);
+    // The frame around everything, the one of the matrix, and its buttons.
+    screen.wait(cx, |session| session.now().show.console.len() == 27);
+    // The keys only work again when the dialog has faded out.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 1);
+}
+
+#[gpui_kit::test]
+fn what_is_on_another_page_is_not_selected(cx: &mut TestAppContext) {
+    let page = |layer| {
+        let mut frame = widget((0, 0), layer, WidgetKind::Frame(super::edits::frame(false)));
+        if let WidgetKind::Frame(frame) = &mut frame.kind {
+            frame.show_header = false;
+        }
+        frame
+    };
+    let on_first = Widget { parent: Some(A), ..widget((10, 10), 0, button(WARM, "J")) };
+    let widgets = vec![(A, page(0)), (B, page(1)), (WidgetId(102), on_first)];
+    let screen = design("console-hidden", widgets, cx);
+    screen.click(("widget", 102_usize), cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("console-pages").click(1_usize, cx);
+    })
+    .unwrap();
+    screen.press(&["delete", "main-shift-l"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 4);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert!(console.contains_key(&WidgetId(102)));
+        assert_eq!(console[&WidgetId(103)].parent, Some(B));
+    });
+}
+
+/// Two buttons beside each other, of which the second one is selected.
+fn two_buttons(test: &str, cx: &mut TestAppContext) -> Screen {
+    let other = widget((900, 20), 51, button(PALETTES, "F10"));
+    let screen = design(test, vec![(A, widget((720, 20), 50, button(WARM, "J"))), (B, other)], cx);
+    screen.click(on(B), cx);
+    screen
+}
+
+fn caption(screen: &Screen, id: WidgetId, cx: &mut TestAppContext) -> String {
+    let caption = |session: &Session| session.now().show.console[&id].caption.clone();
+    screen.session.read_with(cx, |session, _| caption(session))
+}
+
+#[gpui_kit::test]
+fn quick_edits_build_on_each_other(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-quick", cx);
+    // The engine has answered none of them when the next one comes.
+    screen.press(&["right", "right", "shift-up", "main-shift-b", "main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert_eq!(console[&B].area.x, 910);
+        // With the frame around everything.
+        assert_eq!(console.len(), 5);
+        assert!(matches!(console[&WidgetId(103)].kind, WidgetKind::Button(_)));
+        assert!(matches!(console[&WidgetId(104)].kind, WidgetKind::Label));
+    });
+}
+
+#[gpui_kit::test]
+fn only_one_frame_goes_around_everything(cx: &mut TestAppContext) {
+    let screen = design("console-first", Vec::new(), cx);
+    screen.press(&["main-shift-b", "main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let parents: Vec<_> = session.now().show.console.values().map(|it| it.parent).collect();
+        assert_eq!(parents, [None, Some(WidgetId(1)), Some(WidgetId(1))]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_matrix_has_a_limit(cx: &mut TestAppContext) {
+    let screen = design("console-limit", Vec::new(), cx);
+    screen.press(&["main-shift-m"], cx);
+    // What is typed replaces the number.
+    screen.write("500", cx);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert!(session.now().show.console.is_empty()));
+    screen.press(&["main-a"], cx);
+    screen.write("2", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| session.now().show.console.len() == 12);
+    // A new widget does not go into the matrix, which is selected.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["main-shift-l"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        assert_eq!(console.values().last().unwrap().parent, Some(WidgetId(1)));
+    });
+}
+
+#[gpui_kit::test]
+fn too_much_is_not_pasted(cx: &mut TestAppContext) {
+    let label = |id: u32| (WidgetId(id), widget((0, 0), id, WidgetKind::Label));
+    let screen = design("console-paste-limit", (200..1200).map(label).collect(), cx);
+    screen.press(&["main-a", "main-c", "main-v"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.console.len(), 1000);
+        assert!(session.notice.as_ref().unwrap().contains("1000"));
+    });
+}
+
+#[gpui_kit::test]
+fn several_fonts_keep_what_is_not_changed(cx: &mut TestAppContext) {
+    let with_font = |x, font: &str| {
+        let mut widget = widget((x, 20), 50, WidgetKind::Label);
+        widget.style.font = Some(font.into());
+        widget
+    };
+    let one = with_font(720, "Arial,9,-1,5,50,0,0,0,0,0");
+    let other = with_font(900, "Open Sans,20,-1,5,50,1,0,0,0,0");
+    let screen = design("console-fonts", vec![(A, one), (B, other)], cx);
+    screen.press(&["main-a"], cx);
+    screen.click("font", cx);
+    screen.click("Bold", cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let font = |id| session.now().show.console[&id].style.font.clone().unwrap();
+        assert_eq!(font(A), "Arial,9,-1,5,75,0,0,0,0,0");
+        assert_eq!(font(B), "Open Sans,20,-1,5,75,1,0,0,0,0");
+    });
+}
+
+#[gpui_kit::test]
+fn an_open_window_does_not_change_the_show_in_operate_mode(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-late", cx);
+    let before = caption(&screen, B, cx);
+    screen.click("rename", cx);
+    screen.write("Late", cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), before);
+    screen.session.read_with(cx, |session, _| assert!(session.notice.is_some()));
+}
+
+#[gpui_kit::test]
+fn nothing_of_the_last_project_reaches_the_next(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-next", cx);
+    screen.press(&["main-c"], cx);
+    screen.click("picture", cx);
+    screen.click("rename", cx);
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.session.update(cx, |session, cx| session.open(project, cx));
+    screen.wait(cx, |session| session.opened != opened);
+    cx.simulate_path_prompt_response(|_| Some(vec!["/pictures/stage.png".into()]));
+    screen.settle(cx);
+    let is_open =
+        cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(!is_open);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    screen.press(&["main-v", "delete"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.console, before.console);
+        assert!(before.console.values().all(|widget| widget.style.picture.is_none()));
+    });
+}
+
+#[gpui_kit::test]
+fn a_page_that_someone_else_turns_is_not_selected(cx: &mut TestAppContext) {
+    let pages = Pages {
+        pages: vec![Page::default(); 2],
+        first: 0,
+        wrap: false,
+        next: Trigger::default(),
+        previous: Trigger::default(),
+    };
+    let frame = Frame { pages: Some(pages), ..Frame::default() };
+    let mut frame = widget((720, 20), 50, WidgetKind::Frame(frame));
+    (frame.area.width, frame.area.height) = (300, 300);
+    let inside = Widget { parent: Some(A), ..widget((20, 60), 0, button(WARM, "J")) };
+    let screen = design("console-turned", vec![(A, frame), (B, inside)], cx);
+    screen.click(on(B), cx);
+    let turn = Request::Operate(DeskAction::Turn(A, 1));
+    screen.session.update(cx, |session, cx| session.ask(turn, cx));
+    screen.settle(cx);
+    screen.press(&["delete"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console.len(), 2));
+}

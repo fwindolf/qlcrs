@@ -187,3 +187,35 @@ fn an_edited_show_keeps_frames_and_sliders() {
     assert_eq!(restored.tick(TICK).to_vec(), lit);
     assert_eq!(restored.desk(), playback.desk());
 }
+
+#[test]
+fn a_stick_does_not_go_on_by_itself() {
+    let mut show = show();
+    let stick = ProfileControl { relative: true, sensitivity: 16, ..ProfileControl::default() };
+    let profile = InputProfile { controls: [(1, stick)].into(), ..InputProfile::default() };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let mut fader = show.show().console[&FADER].clone();
+    let WidgetKind::Slider(slider) = &mut fader.kind else { panic!("not a slider") };
+    let control = Control { universe: 0, channel: 1, feedback: Feedback::default() };
+    slider.trigger = Trigger { control: Some(control), key: None };
+    let commands = vec![
+        Command::PutProfile(Arc::new(profile)),
+        Command::PutUniverse(0, universe),
+        Command::PutWidget(FADER, fader),
+    ];
+    show.apply("test", "Profile", commands).unwrap();
+    let mut playback = Playback::default();
+    playback.set_plan(plan(&show));
+    playback.operate(DeskAction::Input { universe: 0, channel: 1, value: 255 });
+    for _ in 0..10 {
+        playback.tick(TICK);
+    }
+    let place = playback.desk()[&FADER].clone();
+    // Nobody hears that it is let go while the engine is away.
+    let mut restored = restarted(&playback, &show, Duration::from_secs(1));
+    for _ in 0..10 {
+        restored.tick(TICK);
+    }
+    assert_eq!(restored.desk()[&FADER], place);
+    assert!(matches!(place, WidgetState::Slider { value: 1.., .. }), "{place:?}");
+}

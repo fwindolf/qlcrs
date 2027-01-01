@@ -2,12 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Axis, Blend, Chaser, ChaserStep, Drives, Efx, EfxFixture, FixtureId, Function, FunctionId,
-    FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef, RunOrder,
-    Scene, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, Timing, Values,
+    Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture,
+    FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette,
+    PaletteId, PatternRef, RunOrder, Scene, Sequence, SequenceStep, Shape, Show, Speed,
+    SpeedSource, Spread, Tempo, Timeline, TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
+use crate::fixture::rgb;
+use crate::write::{Part, Parts};
 use crate::xml::{child, child_text, elements, number, numbers, text};
 use crate::{Library, Skipped};
 
@@ -29,6 +32,7 @@ pub(crate) struct Functions {
     left_out_palettes: BTreeMap<PaletteId, &'static str>,
     /// The scripts that matrices use.
     scripts: BTreeMap<String, Arc<str>>,
+    parts: Parts,
 }
 
 impl Functions {
@@ -43,7 +47,8 @@ impl Functions {
         });
         match look {
             Ok(look) => {
-                _ = show.palettes.insert(id, Palette { name: field("Name").into(), look });
+                show.palettes.insert(id, Palette { name: field("Name").into(), look });
+                self.parts.insert(node.id(), Part::Palette(id));
             }
             Err(reason) => {
                 skip(format!("Palette/{}", field("Type")));
@@ -80,6 +85,8 @@ impl Functions {
             "Sequence" => FunctionKind::Sequence(self.read_sequence(show, id, node, &mut lost)),
             "EFX" => FunctionKind::Efx(read_efx(show, node, &mut lost)),
             "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
+            "Show" => FunctionKind::Timeline(read_timeline(node, skip)),
+            "Audio" => FunctionKind::Audio(read_audio(node)),
             other => {
                 skip(format!("Function/{other}"));
                 self.unsupported.insert(id, other.to_owned());
@@ -130,6 +137,7 @@ impl Functions {
                 _ => Tempo::Time,
             };
             self.read.insert(id, Function { name, folder, hidden, speed, tempo, blend, kind });
+            self.parts.insert(node.id(), Part::Function(id));
             if lost > 0 {
                 self.lost_values.insert(id, lost);
             }
@@ -165,7 +173,7 @@ impl Functions {
     }
 
     /// Repairs references the way QLC+ does and moves everything complete into the show.
-    pub fn finish(mut self, show: &mut Show) -> Vec<Skipped> {
+    pub fn finish(mut self, show: &mut Show) -> (Vec<Skipped>, Parts) {
         for id in std::mem::take(&mut self.before_scene) {
             self.complete_steps(id);
         }
@@ -177,7 +185,16 @@ impl Functions {
             match &mut function.kind {
                 FunctionKind::Collection(members) => members.retain(keep),
                 FunctionKind::Chaser(chaser) => chaser.steps.retain(|step| keep(&step.function)),
+                FunctionKind::Timeline(timeline) => {
+                    for track in &mut timeline.tracks {
+                        track.items.retain(|item| keep(&item.function));
+                        track.scene = track.scene.filter(|scene| {
+                            self.read.get(scene).is_some_and(|scene| scene.scene().is_some())
+                        });
+                    }
+                }
                 FunctionKind::Scene(_)
+                | FunctionKind::Audio(_)
                 | FunctionKind::Sequence(_)
                 | FunctionKind::Efx(_)
                 | FunctionKind::Matrix(_) => {}
@@ -207,9 +224,14 @@ impl Functions {
             Some(Skipped::Values { id, name, count })
         });
         let skipped = self.left_out.into_values().chain(lost).collect();
+        let read = &self.read;
+        self.parts.retain(|_, part| match part {
+            Part::Function(id) => read.contains_key(id),
+            _ => true,
+        });
         show.functions = self.read;
         show.scripts = self.scripts;
-        skipped
+        (skipped, self.parts)
     }
 
     fn exists(&self, id: FunctionId) -> bool {
@@ -245,7 +267,7 @@ impl Functions {
             return;
         };
         let scene = &mut scene.values;
-        if scene.is_empty() {
+        if scene.values().all(BTreeMap::is_empty) {
             if let Some(first) = sequence.steps.first() {
                 *scene = first.values.clone();
                 scene.values_mut().flat_map(BTreeMap::values_mut).for_each(|value| *value = 0);
@@ -291,7 +313,7 @@ fn unsupported_parts(node: Node) -> BTreeSet<&'static str> {
 }
 
 /// The numbers that QLC+ gives to the presets of shutter channels, starting at 1.
-const PRESETS: [&str; 27] = [
+pub(crate) const PRESETS: [&str; 27] = [
     "SlowToFast",
     "FastToSlow",
     "NearToFar",
@@ -358,6 +380,8 @@ fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
                 *lost += set_all(show, values, fixture, &numbers(text(child)));
                 let id = FixtureId(fixture);
                 if show.fixtures.contains_key(&id) && !scene.palette_fixtures.contains(&id) {
+                    // It is in the scene even without a value.
+                    values.entry(id).or_default();
                     scene.palette_fixtures.push(id);
                 }
             }
@@ -380,9 +404,23 @@ fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
                     scene.palette_groups.push(id);
                 }
             }
+            "ChannelGroupsVal" => {
+                let ids = numbers(text(child));
+                let (groups, _) = ids.as_chunks::<2>();
+                scene
+                    .channels_groups
+                    .extend(groups.iter().map(|&[id, level]| (ChannelsGroupId(id), level as u8)));
+            }
+            // Written by old versions.
+            "ChannelGroups" => {
+                let ids = numbers(text(child)).into_iter();
+                scene.channels_groups.extend(ids.map(|id| (ChannelsGroupId(id), 0)));
+            }
             _ => {}
         }
     }
+    let is_known = |id| show.channels_groups.iter().any(|(known, _)| *known == id);
+    scene.channels_groups.retain(|(id, _)| is_known(*id));
     if scene.palettes.is_empty() {
         scene.palette_fixtures.clear();
         scene.palette_groups.clear();
@@ -582,12 +620,91 @@ fn read_steps<T>(node: Node, mut read: impl FnMut(Node, Speed, String) -> T) -> 
     steps
 }
 
+fn read_timeline(node: Node, skip: &mut impl FnMut(String)) -> Timeline {
+    let mut timeline = Timeline::default();
+    let mut tracks = Vec::new();
+    for child in elements(node) {
+        match child.tag_name().name() {
+            "TimeDivision" => {
+                let beats = match child.attribute("Type") {
+                    Some("BPM_4_4") => 4,
+                    Some("BPM_3_4") => 3,
+                    Some("BPM_2_4") => 2,
+                    _ => 0,
+                };
+                let first = &mut timeline.tempo.first;
+                timeline.is_in_bars = beats > 0;
+                first.beats_per_bar = beats.try_into().unwrap_or(first.beats_per_bar);
+                let bpm = child.attribute("BPM").and_then(|bpm| bpm.trim().parse().ok());
+                first.bpm = bpm.and_then(Bpm::whole).unwrap_or(first.bpm);
+            }
+            "Track" => {
+                tracks.push((child.attribute("ID").map_or(0, number), read_track(child, skip)))
+            }
+            other => skip(format!("Function/Show/{other}")),
+        }
+    }
+    // Like in QLC+, the numbers decide about the order.
+    tracks.sort_by_key(|(id, _)| *id);
+    timeline.tracks = tracks.into_iter().map(|(_, track)| track).collect();
+    timeline
+}
+
+fn read_track(node: Node, skip: &mut impl FnMut(String)) -> Track {
+    let read_item = |item: Node| {
+        let field = |name| item.attribute(name).map_or(0, number);
+        TimelineItem {
+            function: FunctionId(field("ID")),
+            start: field("StartTime"),
+            duration: Some(field("Duration")).filter(|duration| *duration > 0),
+            colour: item.attribute("Color").and_then(rgb),
+            is_locked: item.has_attribute("Locked"),
+        }
+    };
+    let mut items = Vec::new();
+    for child in elements(node) {
+        match child.tag_name().name() {
+            "ShowFunction" => items.push(read_item(child)),
+            // Old files only have the numbers.
+            "Functions" => {
+                let ids = text(child).split(',').filter(|id| !id.trim().is_empty());
+                items.extend(ids.map(|id| TimelineItem {
+                    function: FunctionId(number(id)),
+                    start: 0,
+                    duration: None,
+                    colour: None,
+                    is_locked: false,
+                }));
+            }
+            other => skip(format!("Function/Show/Track/{other}")),
+        }
+    }
+    Track {
+        name: node.attribute("Name").unwrap_or_default().into(),
+        is_muted: node.attribute("isMute").is_some_and(|mute| number(mute) != 0),
+        scene: node.attribute("SceneID").map(|id| FunctionId(number(id))),
+        items,
+    }
+}
+
+fn read_audio(node: Node) -> Audio {
+    let source = child(node, "Source");
+    let field = |name| source.and_then(|source| source.attribute(name));
+    let volume = field("Volume").and_then(|volume| volume.trim().parse::<f64>().ok());
+    Audio {
+        file: source.map_or("", text).into(),
+        device: field("Device").unwrap_or_default().into(),
+        volume: (volume.unwrap_or(1.0) * 100.0).round().clamp(0.0, 100.0) as u8,
+        loops: child_text(node, "RunOrder") == Some("Loop"),
+    }
+}
+
 fn read_speed(node: Node) -> Speed {
     let field = |name| node.attribute(name).map_or(0, number);
     Speed { fade_in: field("FadeIn"), fade_out: field("FadeOut"), duration: field("Duration") }
 }
 
-fn child_speed(node: Node) -> Option<Speed> {
+pub(crate) fn child_speed(node: Node) -> Option<Speed> {
     let speed = elements(node).filter(|child| child.tag_name().name() == "Speed").last();
     speed.map(read_speed)
 }

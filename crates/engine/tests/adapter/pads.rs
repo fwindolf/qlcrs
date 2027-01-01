@@ -1,10 +1,13 @@
-//! An adapter for tests: a controller whose pad 5 is pressed whenever it is connected.
+//! An adapter for tests: a controller whose pad 5 is pressed and whose fader 60 is
+//! moved whenever it is connected.
 
 use std::time::Duration;
 
-use qlcrs_device::{Driver, LineState, Replies, Reply, Request, Role, serve};
+use qlcrs_core::{DeviceRef, KnownDevice, Node, Role};
+use qlcrs_device::{Driver, LineState, Replies, Reply, Request, serve};
 
-struct Pads;
+/// Whether it has told the engine which devices there are.
+struct Pads(bool);
 
 impl Driver for Pads {
     const INTERVAL: Duration = Duration::from_secs(1);
@@ -15,6 +18,7 @@ impl Driver for Pads {
                 for value in [127, 0] {
                     replies.send(Reply::Input { line, channel: 5, value });
                 }
+                replies.send(Reply::Input { line, channel: 60, value: 99 });
             }
             // The only way to tell the test what arrived.
             Request::Light { line, channel, light } => {
@@ -25,9 +29,18 @@ impl Driver for Pads {
         }
     }
 
-    fn idle(&mut self, _: &Replies) {}
+    fn idle(&mut self, replies: &Replies) {
+        if !std::mem::replace(&mut self.0, true) {
+            let device = DeviceRef { id: Some("1".into()), ..DeviceRef::default() };
+            let roles = [(Role::Input, vec![])].into();
+            replies.send(Reply::Devices(vec![KnownDevice { device, name: "Pad".into(), roles }]));
+            let address = std::net::Ipv4Addr::LOCALHOST;
+            let (name, description) = ("Node".into(), String::new());
+            replies.send(Reply::Nodes(vec![Node { address, name, description }]));
+        }
+    }
 }
 
 fn main() {
-    serve(Pads);
+    serve(Pads(false));
 }

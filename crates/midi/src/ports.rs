@@ -80,8 +80,28 @@ fn system_device(id: &str, name: String) -> Device {
 }
 
 /// Without its device file, the sound library of Linux prints an error with every try.
-fn is_supported() -> bool {
-    !cfg!(target_os = "linux") || std::path::Path::new("/dev/snd/seq").exists()
+#[cfg(target_os = "linux")]
+fn is_ready() -> bool {
+    std::path::Path::new("/dev/snd/seq").exists()
+}
+
+#[cfg(target_os = "macos")]
+static IS_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The main thread uses MIDI, so others can too.
+#[cfg(target_os = "macos")]
+pub fn set_ready() {
+    IS_READY.store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "macos")]
+fn is_ready() -> bool {
+    IS_READY.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn is_ready() -> bool {
+    true
 }
 
 fn input_ports(midi: &MidiInput) -> Vec<(MidiInputPort, Device)> {
@@ -106,7 +126,7 @@ impl Ports for SystemPorts {
     // Listing fails on a computer without any MIDI support, which then simply has no devices.
 
     fn inputs(&self) -> Vec<Device> {
-        if !is_supported() {
+        if !is_ready() {
             return Vec::new();
         }
         let ports = MidiInput::new(CLIENT).map(|midi| input_ports(&midi)).unwrap_or_default();
@@ -114,7 +134,7 @@ impl Ports for SystemPorts {
     }
 
     fn outputs(&self) -> Vec<Device> {
-        if !is_supported() {
+        if !is_ready() {
             return Vec::new();
         }
         let ports = MidiOutput::new(CLIENT).map(|midi| output_ports(&midi)).unwrap_or_default();

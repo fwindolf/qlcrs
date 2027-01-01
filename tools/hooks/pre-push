@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Lets a push to main through only if CI will most likely be green. Building any crate installs it, see
+# crates/core/build.rs.
+set -uo pipefail
+root=$(git rev-parse --show-toplevel) || exit 1
+
+while read -r _ commit remote_ref remote_commit; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  # Deletes the branch.
+  [[ $commit =~ ^0+$ ]] && continue
+  if [ "$commit" != "$(git rev-parse HEAD)" ] || [ -n "$(git status --porcelain)" ]; then
+    echo "Push to main stopped: only what is checked out can be checked. Check out the commit you push," >&2
+    echo "and commit, stash or ignore everything else:" >&2
+    git status --short >&2
+    exit 1
+  fi
+  # Before a check that would be for nothing.
+  if [[ ! $remote_commit =~ ^0+$ ]] && ! git merge-base --is-ancestor "$remote_commit" "$commit" 2>/dev/null; then
+    echo "Push to main stopped: others pushed. tools/push.sh takes that in, checks and pushes." >&2
+    exit 1
+  fi
+  "$root/tools/check.py" >&2 || { echo "Push to main stopped: CI would fail." >&2; exit 1; }
+done

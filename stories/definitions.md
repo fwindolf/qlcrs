@@ -10,12 +10,22 @@ In QLC+ 4 a program of its own, `fixtureeditor/`. In QLC+ 5: `qmlui/qml/fixturee
 | library-of-user | 4 5 | puts a `.qxf` file into the folder for own fixtures | it can be added like the ones that came with the program |
 | library-types-win | 4 5 | has an own file for a type that came with the program | the own one is used |
 | import-fixture-type | 5 | imports a `.qxf` file from the window | it is copied to the own folder and can be used |
+| library-offline | own | adds a fixture without a network | the types that came with the program and those downloaded since are there |
+| library-update | own | asks for the current types from the repository of QLC+ | new and changed ones are listed before anything changes, and nothing is ever loaded unasked |
+| library-update-keeps-shows | own | updates the library while shows use a type that changed | each show keeps the version it was made with, and says so, until the user agrees to the new one |
+| library-search-online | own | finds no type for a lamp and searches the repository of QLC+ | the types found there are listed, and only the chosen one is loaded |
+| library-back-to-qlc4 | own | saves a show with a type that came with neither QLC+ 4.14.3 nor its user | the `.qxf` file is saved beside the show, and with it QLC+ 4.14.3 plays the show the same |
+
+QLC+ 4.14.3 reads all 1784 types that were in the repository of QLC+ on 2026-12-31 (`9c0e453`). Written again by it,
+they differ only in spaces, in how older files name a picture, and in values that are the default anyway.
 
 ## Editor
 
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
 | new-fixture-type | 4 5 | makes a type with maker, model, kind and author | it can be saved as `.qxf`, and QLC+ reads it |
+| new-type-while-adding | own | finds no type for a lamp, neither here nor online, and makes one from there | the fixture is added with it, without another search |
+| offer-fixture-type | own | offers a type of their own to the project QLC+ | they see the file and its checks first; a pull request with only this file is made when they send it, never by the program itself |
 | open-fixture-type | 4 5 | opens and changes an existing type | the file keeps everything that was not changed |
 | edit-physical | 4 5 | enters bulb, lens, size, weight, power, pan and tilt range | the values are used for angles and totals |
 | add-type-channel | 4 5 | adds a channel with name, kind, colour, coarse or fine and default value | modes can use it |

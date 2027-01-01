@@ -6,7 +6,7 @@ use std::thread;
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{GenericNamespaced, Name, Stream};
 
-use crate::{FromEngine, Request, Snapshot, ToEngine, VERSION};
+use crate::{FromEngine, Request, Rights, Snapshot, ToEngine, VERSION};
 
 pub const DEFAULT_SOCKET: &str = "qlcrs";
 
@@ -20,20 +20,28 @@ pub fn socket_name(name: &str) -> io::Result<Name<'static>> {
 pub struct Client {
     stream: Arc<Stream>,
     last_id: u64,
+    id: u64,
 }
 
 impl Client {
     /// Waits until the engine accepts the client. All further messages arrive at the receiver,
     /// which closes when the engine is gone.
-    pub fn connect(socket: &str, name: &str) -> io::Result<(Self, Snapshot, Receiver<FromEngine>)> {
+    pub fn connect(
+        socket: &str,
+        name: &str,
+        rights: Rights,
+    ) -> io::Result<(Self, Snapshot, Receiver<FromEngine>)> {
         let stream = Arc::new(Stream::connect(socket_name(socket)?)?);
-        let mut client = Self { stream: stream.clone(), last_id: 0 };
-        client.send(&ToEngine::Hello { version: VERSION, name: name.into() })?;
+        let mut client = Self { stream: stream.clone(), last_id: 0, id: 0 };
+        client.send(&ToEngine::Hello { version: VERSION, name: name.into(), rights })?;
 
         let mut lines = BufReader::new(ArcStream(stream)).lines();
         let first = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
         let snapshot = match serde_json::from_str(&first)? {
-            FromEngine::Welcome(snapshot) => *snapshot,
+            FromEngine::Welcome { client: id, snapshot } => {
+                client.id = id;
+                *snapshot
+            }
             FromEngine::Refused(reason) => return Err(io::Error::other(reason)),
             other => return Err(io::Error::other(format!("unexpected greeting: {other:?}"))),
         };
@@ -56,6 +64,11 @@ impl Client {
             }
         });
         Ok((client, snapshot, messages))
+    }
+
+    /// Which of the [`Clients`](crate::Event::Clients) this one is.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// Returns the ID that the answer will have.

@@ -9,14 +9,16 @@ use qlcrs_core::*;
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
+const STACK: CueStackId = CueStackId(0);
 const SCENE: FunctionId = FunctionId(3);
 const FOLLOWER: WidgetId = WidgetId(7);
 
-/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`.
+/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`, also for OSC.
 fn start(test: &str) -> (String, JoinHandle<()>) {
     let socket = format!("qlcrs-test-{test}-{}", std::process::id());
-    let server = Server::listen(&socket, Library::default()).unwrap();
-    let find = |name: &str| (name == "Pads").then(|| env!("CARGO_BIN_EXE_pads").into());
+    let server = Server::listen(&socket, Library::default(), None).unwrap();
+    let find =
+        |name: &str| ["Pads", "OSC"].contains(&name).then(|| env!("CARGO_BIN_EXE_pads").into());
     let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
     (socket, engine)
 }
@@ -29,8 +31,19 @@ struct Peer {
 }
 
 impl Peer {
+    /// What it knows, without the clock in the show, which goes on meanwhile.
+    fn now(&self) -> Snapshot {
+        let mut now = self.mirror.now.clone();
+        now.desk.retain(|_, state| !matches!(state, WidgetState::Clock(_)));
+        now
+    }
+
     fn join(socket: &str, name: &str) -> Self {
-        let (client, snapshot, messages) = Client::connect(socket, name).unwrap();
+        Self::join_with(socket, name, Right::ALL.into())
+    }
+
+    fn join_with(socket: &str, name: &str, rights: Rights) -> Self {
+        let (client, snapshot, messages) = Client::connect(socket, name, rights).unwrap();
         Self { client, messages, mirror: Mirror::new(snapshot) }
     }
 
@@ -49,6 +62,12 @@ impl Peer {
         }
     }
 
+    fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
+        if !is_so(&self.mirror.now) {
+            self.wait(|_, mirror| is_so(&mirror.now).then_some(()));
+        }
+    }
+
     /// Until the slider that follows its channel shows the first tick after the show opened.
     /// Before that, what clients know changes by itself.
     fn settle(&mut self) {
@@ -60,6 +79,19 @@ impl Peer {
         }
     }
 
+    /// An edit for the show that this client knows.
+    fn proposal(&self, commands: Vec<Command>) -> Proposal {
+        Proposal { label: "Edit".into(), commands, blind: false, number: self.mirror.now.number }
+    }
+
+    fn edit(&mut self, commands: Vec<Command>) -> Result<Answer, String> {
+        self.ask(Request::Apply(self.proposal(commands)))
+    }
+
+    fn remove(&mut self, id: u32) -> Result<Answer, String> {
+        self.edit(vec![Command::RemoveFunction(FunctionId(id))])
+    }
+
     fn ask(&mut self, request: Request) -> Result<Answer, String> {
         let asked = self.client.ask(request).unwrap();
         self.wait(|message, _| match message {
@@ -69,17 +101,15 @@ impl Peer {
     }
 
     fn open_show(&mut self) -> Vec<String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
-        match self.ask(Request::Open(path)) {
+        match self.ask(Request::Open(show_file())) {
             Ok(Answer::Opened { skipped }) => skipped,
             other => panic!("{other:?}"),
         }
     }
 }
 
-fn remove(id: u32) -> Request {
-    let commands = vec![Command::RemoveFunction(FunctionId(id))];
-    Request::Apply { label: "Remove".into(), commands }
+fn show_file() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
 }
 
 /// The real program, with a folder of its own for its state.
@@ -92,24 +122,35 @@ struct Program {
 impl Program {
     fn start(test: &str) -> Self {
         let socket = format!("qlcrs-test-{test}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(&socket);
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&socket);
         std::fs::create_dir_all(folder.join("resources/fixtures")).unwrap();
+        // It starts the adapters that are beside it. The real ones would find real devices, and take
+        // the ports that their own tests need.
+        std::fs::hard_link(env!("CARGO_BIN_EXE_qlcrs-engine"), Self::path(&folder)).unwrap();
         let running = Self::spawn(&socket, &folder);
         Self { socket, folder, running }
     }
 
+    fn path(folder: &Path) -> PathBuf {
+        folder.join("qlcrs-engine").with_extension(std::env::consts::EXE_EXTENSION)
+    }
+
     fn spawn(socket: &str, folder: &Path) -> Child {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_qlcrs-engine"));
+        Self::command(socket, folder).stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    fn command(socket: &str, folder: &Path) -> std::process::Command {
+        let mut command = std::process::Command::new(Self::path(folder));
         for variable in ["XDG_STATE_HOME", "LOCALAPPDATA", "HOME"] {
             command.env(variable, folder);
         }
         command.args(["--socket", socket]).arg(folder.join("resources"));
-        command.stdout(Stdio::null()).spawn().unwrap()
+        command
     }
 
     fn join(&self) -> Peer {
         let until = Instant::now() + Duration::from_secs(20);
-        while Client::connect(&self.socket, "Test").is_err() {
+        while Client::connect(&self.socket, "Test", Right::ALL.into()).is_err() {
             assert!(Instant::now() < until, "the engine does not start");
             thread::sleep(Duration::from_millis(20));
         }
@@ -118,11 +159,24 @@ impl Program {
 
     /// The engine removes the file when it opens the show, and writes it again soon after.
     fn wait_for_state(&self) {
+        self.wait_for_file("json", "");
+    }
+
+    /// Until there is such a file with this text.
+    fn wait_for_file(&self, extension: &str, text: &str) {
         let folders = ["qlcrs", "QLCrs", "Library/Application Support/QLCrs"];
-        let file = format!("running-{}.json", self.socket);
+        let folders = folders.map(|folder| self.folder.join(folder));
+        let is_there = || {
+            let files = folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok());
+            files.flatten().any(|file| {
+                let path = file.unwrap().path();
+                path.extension() == Some(extension.as_ref())
+                    && std::fs::read_to_string(path).is_ok_and(|content| content.contains(text))
+            })
+        };
         let until = Instant::now() + Duration::from_secs(20);
-        while !folders.iter().any(|folder| self.folder.join(folder).join(&file).exists()) {
-            assert!(Instant::now() < until, "the state is not written");
+        while !is_there() {
+            assert!(Instant::now() < until, "{extension} is not written");
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -132,6 +186,14 @@ impl Program {
         self.running.kill().unwrap();
         self.running.wait().unwrap();
         self.running = Self::spawn(&self.socket, &self.folder);
+    }
+
+    /// Crashes, and the next one opens the project by itself.
+    fn crash_with(&mut self, project: &Path) {
+        self.running.kill().unwrap();
+        self.running.wait().unwrap();
+        let mut command = Self::command(&self.socket, &self.folder);
+        self.running = command.arg(project).stdout(Stdio::null()).spawn().unwrap();
     }
 
     fn restart(&mut self, peer: &mut Peer) {
@@ -184,14 +246,50 @@ fn the_lights_come_back_after_a_crash_and_after_a_restart() {
             |message: &FromEngine| matches!(message, FromEngine::Event(Event::Frames(_)));
         let first = anna.wait(|message, mirror| is_frame(message).then(|| values(mirror)));
         assert_eq!(first, lit, "crashed: {crashes}");
-        let live =
-            LiveState { active: vec![SCENE], grand_master: 180, blackout: false, operating: false };
+        let live = LiveState { active: vec![SCENE], grand_master: 180, ..LiveState::default() };
         assert_eq!(anna.mirror.now.live, live);
         program.wait_for_state();
     }
     // Opened once more on purpose, the show starts from the beginning.
     anna.open_show();
     assert_eq!(anna.mirror.now.live, LiveState::default());
+}
+
+#[test]
+fn unsaved_edits_come_back_for_every_client_after_a_crash() {
+    let mut program = Program::start("unsaved");
+    let mut anna = program.join();
+    anna.open_show();
+    let last = *anna.mirror.now.show.functions.keys().last().unwrap();
+    anna.remove(last.0).unwrap();
+    program.wait_for_file("edits", "Remove");
+    program.crash();
+
+    // Both find an engine without a project, and ask for the one they knew.
+    let (mut anna, mut bot) = (program.join(), program.join());
+    assert_eq!((&anna.mirror.now.project, &bot.mirror.now.project), (&None, &None));
+    let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert!(matches!(answer, Answer::Opened { .. }), "{answer:?}");
+    assert_eq!(bot.ask(Request::OpenAgain(show_file())), Ok(Answer::Done));
+    for peer in [&mut anna, &mut bot] {
+        assert_eq!(peer.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
+        assert!(!peer.mirror.now.show.functions.contains_key(&last));
+    }
+    assert_eq!(anna.ask(Request::Undo), Ok(Answer::Done));
+    assert!(anna.mirror.now.show.functions.contains_key(&last));
+    anna.ask(Request::Redo).unwrap();
+
+    // The edits before it are on the disk earlier.
+    anna.ask(Request::Act(LiveAction::GrandMaster(77))).unwrap();
+    program.wait_for_file("json", "\"grand_master\":77");
+    // With another spelling of the path on Windows, where the program removes the `..`.
+    program.crash_with(&show_file());
+    let mut anna = program.join();
+    if anna.mirror.now.project.is_none() {
+        anna.wait(|_, mirror| mirror.now.project.is_some().then_some(()));
+    }
+    assert!(!anna.mirror.now.show.functions.contains_key(&last));
+    assert_eq!(anna.mirror.now.live.grand_master, 77);
 }
 
 #[test]
@@ -205,22 +303,343 @@ fn all_clients_see_the_same_show() {
     assert!(skipped.iter().any(|line| line.contains("VirtualConsole")), "{skipped:?}");
 
     let first = *anna.mirror.now.show.functions.keys().last().unwrap();
-    assert_eq!(bot.ask(remove(first.0)), Ok(Answer::Done));
+    assert_eq!(bot.remove(first.0), Ok(Answer::Done));
     let number = bot.mirror.now.number;
     anna.wait(|_, mirror| (mirror.now.number == number).then_some(()));
     assert!(!anna.mirror.now.show.functions.contains_key(&first));
-    assert_eq!(anna.mirror.now, bot.mirror.now);
-    let info = RevisionInfo { label: "Remove".into(), author: "Bot".into() };
-    assert_eq!(anna.ask(Request::Revisions), Ok(Answer::Revisions(vec![info])));
+    assert_eq!(anna.now(), bot.now());
+    let Ok(Answer::Revisions(edits)) = anna.ask(Request::Revisions) else { panic!() };
+    let [edit] = &edits[..] else { panic!("{edits:?}") };
+    assert_eq!((&*edit.label, &*edit.author), ("Edit", "Bot"));
+    assert!(edit.at_s > 0 && edit.parts.contains(&Part::Function(first)), "{edit:?}");
 
     // Anna takes back what the bot did.
     assert_eq!(anna.ask(Request::Undo), Ok(Answer::Done));
     assert!(anna.mirror.now.show.functions.contains_key(&first));
-    assert_eq!(anna.mirror.now.history.redo.as_deref(), Some("Remove"));
-    assert_eq!(anna.ask(Request::Undo), Err("there is nothing to undo".into()));
+    assert_eq!(anna.mirror.now.history.redo.as_deref(), Some("Edit"));
+    assert_eq!(anna.ask(Request::Undo), Err("There is nothing to undo.".into()));
 
     // Somebody who joins later knows the same.
-    assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+    assert_eq!(Peer::join(&socket, "Late").now(), anna.now());
+}
+
+#[test]
+fn nobody_overwrites_what_they_have_not_seen() {
+    let (socket, _) = start("overwrite");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    let rename = |peer: &Peer, name: &str| peer.proposal(rename_scene(&peer.mirror.now.show, name));
+    let stale = "Somebody else has changed function 3 in the meantime.".to_owned();
+
+    // The bot thinks for a while, and Anna goes on.
+    bot.until(|now| now.show.functions.contains_key(&SCENE));
+    let slow = rename(&bot, "Bot");
+    let startup = bot.proposal(vec![Command::SetStartup(Some(SCENE))]);
+    anna.ask(Request::Apply(rename(&anna, "Anna"))).unwrap();
+    assert_eq!(bot.ask(Request::Check(slow.clone())), Err(stale.clone()));
+    assert_eq!(bot.ask(Request::Apply(slow)), Err(stale.clone()));
+    assert_eq!(bot.mirror.now.show.functions[&SCENE].name, "Anna");
+    // Something else is fine, and so is a second try with the new show.
+    bot.ask(Request::Apply(startup)).unwrap();
+    let again = rename(&bot, "Bot");
+    bot.ask(Request::Apply(again)).unwrap();
+
+    // Nobody has to wait for the answer to their own edit.
+    let (first, second) = (rename(&bot, "First"), rename(&bot, "Second"));
+    bot.ask(Request::Apply(first)).unwrap();
+    bot.ask(Request::Apply(second)).unwrap();
+
+    // An undo counts as well.
+    let before = rename(&anna, "Late");
+    bot.ask(Request::Undo).unwrap();
+    let mut late = Proposal { number: bot.mirror.now.number - 1, ..before };
+    assert_eq!(anna.ask(Request::Apply(late.clone())), Err(stale));
+
+    // Nor does an edit end up in another show.
+    anna.open_show();
+    late.number = bot.mirror.now.number;
+    let error = anna.ask(Request::Apply(late)).unwrap_err();
+    assert_eq!(error, "This edit belongs to another show.");
+}
+
+#[test]
+fn a_frame_is_not_removed_with_what_somebody_just_put_in() {
+    let (socket, _) = start("frame");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    bot.until(|now| !now.show.console.is_empty());
+    let console = &anna.mirror.now.show.console;
+    let is_frame = |widget: &Widget| matches!(widget.kind, WidgetKind::Frame(_));
+    let (&frame, _) = console.iter().find(|(_, widget)| is_frame(widget)).unwrap();
+    let label = Widget { parent: Some(frame), kind: WidgetKind::Label, ..console[&frame].clone() };
+    let remove = bot.proposal(vec![Command::RemoveWidget(frame)]);
+    anna.edit(vec![Command::PutWidget(WidgetId(900), label)]).unwrap();
+    let error = bot.ask(Request::Apply(remove)).unwrap_err();
+    assert_eq!(error, "Somebody else has changed widget 900 in the meantime.");
+}
+
+#[test]
+fn a_moving_fader_does_not_outdate_the_edits_of_others() {
+    let (socket, _) = start("fader");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    bot.until(|now| now.show.functions.contains_key(&SCENE));
+    let startup = bot.proposal(vec![Command::SetStartup(Some(SCENE))]);
+    for number in 0..1100 {
+        let rename = rename_scene(&anna.mirror.now.show, &number.to_string());
+        anna.client.ask(Request::Apply(anna.proposal(rename))).unwrap();
+    }
+    anna.ask(Request::Revisions).unwrap();
+    bot.ask(Request::Apply(startup)).unwrap();
+}
+
+#[test]
+fn tells_what_an_edit_would_change() {
+    let (socket, _) = start("check");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.settle();
+    let before = anna.now();
+    let fixture = *before.show.fixtures.keys().next().unwrap();
+    let remove = anna.proposal(vec![Command::RemoveFixture(fixture)]);
+    let Ok(Answer::Checked(parts)) = anna.ask(Request::Check(remove)) else { panic!() };
+    // The fixture leaves the scene, too.
+    assert!(parts.contains(&Part::Fixture(fixture)) && parts.contains(&Part::Function(SCENE)));
+    let unknown = anna.proposal(vec![Command::RemoveFunction(FunctionId(9999))]);
+    let error = anna.ask(Request::Check(unknown)).unwrap_err();
+    assert_eq!(error, "function 9999 does not exist");
+    assert_eq!(anna.now(), before);
+}
+
+#[test]
+fn undoes_one_edit_of_several() {
+    let (socket, _) = start("undo-one");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.settle();
+    let name = |peer: &Peer| peer.mirror.now.show.functions[&SCENE].name.clone();
+    let before = name(&anna);
+    let rename = rename_scene(&anna.mirror.now.show, "New");
+    anna.edit(rename.clone()).unwrap();
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let Ok(Answer::Revisions(edits)) = anna.ask(Request::Revisions) else { panic!() };
+    let number = anna.mirror.now.number;
+    let [renamed, started] = [0, 1].map(|index| RevisionRef { id: edits[index].id, number });
+    let Ok(Answer::Revision { redo, .. }) = anna.ask(Request::Revision(renamed)) else { panic!() };
+    assert_eq!(redo, rename);
+
+    anna.ask(Request::UndoEdit(renamed)).unwrap();
+    assert_eq!(name(&anna), before);
+    assert_eq!(anna.mirror.now.show.startup, Some(SCENE));
+    assert_eq!(anna.mirror.now.history.undo.as_deref(), Some("Undo: Edit"));
+    let error = anna.ask(Request::UndoEdit(renamed)).unwrap_err();
+    assert_eq!(error, "a later edit, \"Undo: Edit\", changed function 3");
+
+    // It is an edit like others.
+    anna.ask(Request::Undo).unwrap();
+    assert_eq!(name(&anna), "New");
+    anna.ask(Request::UndoEdit(started)).unwrap();
+    assert_eq!(anna.mirror.now.show.startup, None);
+
+    // Another project counts from the beginning.
+    anna.open_show();
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let error = anna.ask(Request::UndoEdit(renamed)).unwrap_err();
+    assert_eq!(error, "This edit belongs to another show.");
+}
+
+#[test]
+fn new_ids_are_only_given_once() {
+    let (socket, _) = start("ids");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    anna.open_show();
+    let last = anna.mirror.now.show.functions.keys().last().unwrap().0;
+    let new = |peer: &mut Peer, kind, count| match peer.ask(Request::NewIds { kind, count }) {
+        Ok(Answer::NewIds(first)) => first,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(new(&mut anna, IdKind::Function, 2), last + 1);
+    assert_eq!(new(&mut bot, IdKind::Function, 1), last + 3);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(FunctionId(last + 10), scene)]).unwrap();
+    assert_eq!(new(&mut bot, IdKind::Function, 1), last + 11);
+
+    let group = Command::PutChannelsGroup(ChannelsGroupId(5), ChannelsGroup::default());
+    anna.edit(vec![group]).unwrap();
+    assert_eq!(new(&mut bot, IdKind::ChannelsGroup, 1), 6);
+
+    // Somebody takes a number without asking.
+    let id = FunctionId(last + 11);
+    let put = |peer: &mut Peer, name: &str| {
+        let scene =
+            Function { name: name.into(), ..peer.mirror.now.show.functions[&SCENE].clone() };
+        peer.edit(vec![Command::PutFunction(id, scene)])
+    };
+    put(&mut anna, "Anna").unwrap();
+    bot.until(|now| now.show.functions.contains_key(&id));
+    let error = put(&mut bot, "Bot").unwrap_err();
+    assert_eq!(error, format!("Somebody else has used the number {} already.", id.0));
+    put(&mut bot, "On purpose").unwrap();
+
+    // Something comes back under a number that was free.
+    let id = FunctionId(last + 20);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(id, scene.clone())]).unwrap();
+    anna.remove(id.0).unwrap();
+    assert_eq!(new(&mut bot, IdKind::Function, 9), last + 12);
+    anna.ask(Request::Undo).unwrap();
+    bot.until(|now| now.show.functions.contains_key(&id));
+    let check = bot.proposal(vec![Command::PutFunction(id, scene)]);
+    assert!(bot.ask(Request::Check(check.clone())).is_err());
+    bot.ask(Request::Check(check)).unwrap();
+    assert!(bot.ask(Request::NewIds { kind: IdKind::Widget, count: u32::MAX }).is_err());
+}
+
+#[test]
+fn a_client_does_only_what_it_may() {
+    let (socket, _) = start("rights");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    const LONG: FunctionId = FunctionId(901);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    let timeline = Function { kind: FunctionKind::Timeline(Timeline::default()), ..scene.clone() };
+    anna.edit(vec![Command::PutFunction(LONG, timeline.clone())]).unwrap();
+    let show = anna.mirror.now.show.clone();
+    let (&widget, face) = show.console.iter().next().unwrap();
+    let (&fixture, lamp) = show.fixtures.iter().next().unwrap();
+    let new = FunctionId(900);
+    let number = anna.mirror.now.number;
+    let edit = |commands| {
+        Request::Apply(Proposal { label: "Edit".into(), commands, blind: false, number })
+    };
+    let check = Proposal { label: "Edit".into(), commands: vec![], blind: false, number };
+    let cases = [
+        (Right::EditFixtures, edit(vec![Command::PutFixture(fixture, lamp.clone())])),
+        (Right::EditFunctions, edit(vec![Command::PutFunction(SCENE, scene.clone())])),
+        (Right::EditFunctions, Request::SoundInfo("/none.wav".into())),
+        (Right::EditShows, edit(vec![Command::PutFunction(new, timeline.clone())])),
+        // Neither right is enough to turn one into the other.
+        (Right::EditShows, edit(vec![Command::PutFunction(SCENE, timeline)])),
+        (Right::EditFunctions, edit(vec![Command::PutFunction(LONG, scene.clone())])),
+        (Right::EditShows, edit(vec![Command::RemoveFunction(LONG)])),
+        (Right::EditConsole, edit(vec![Command::PutWidget(widget, face.clone())])),
+        (Right::EditConsole, edit(vec![Command::SetConsoleSize(ConsoleSize::default())])),
+        (Right::EditDevices, edit(vec![Command::PutUniverse(0, Universe::default())])),
+        (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
+        (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
+        (Right::SetChannels, Request::Preview(Some(Values::default()))),
+        (Right::SetChannels, edit(vec![Command::PutCueStack(STACK, CueStack::default())])),
+        (Right::SetChannels, Request::SimpleDesk(SimpleDeskAction::ResetUniverse(0))),
+        (Right::Operate, Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))),
+        (Right::Administer, Request::New),
+        (Right::Administer, Request::Open(show_file())),
+        (Right::Administer, Request::OpenAgain(show_file())),
+        (Right::Administer, Request::Save("/none/show.qxw".into())),
+        (Right::Administer, Request::RestartAdapter("Pads".into())),
+        (Right::EditDevices, Request::WatchDevices(true)),
+        (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
+        (Right::Administer, Request::Shutdown),
+    ];
+    for (right, request) in cases {
+        let mut others = Rights::from(Right::ALL);
+        others.remove(&right);
+        let mut guest = Peer::join_with(&socket, "Guest", others);
+        let error = guest.ask(request.clone()).unwrap_err();
+        assert_eq!(error, format!("This client may not {right}."), "{request:?}");
+    }
+    anna.ask(Request::Revisions).unwrap();
+    assert_eq!(anna.mirror.now.show, show);
+    let mut reader = Peer::join_with(&socket, "Reader", Rights::new());
+    for request in [Request::Revisions, Request::WatchFrames(true), Request::Preview(None)] {
+        reader.ask(request).unwrap();
+    }
+    for request in [Request::Check(check), Request::NewIds { kind: IdKind::Widget, count: 1 }] {
+        assert!(reader.ask(request.clone()).is_err());
+        for right in [Right::Propose, Right::EditConsole] {
+            Peer::join_with(&socket, "Agent", [right].into()).ask(request.clone()).unwrap();
+        }
+    }
+
+    // Undo is an edit, too.
+    anna.edit(vec![Command::SetStartup(Some(SCENE))]).unwrap();
+    let id = match anna.ask(Request::Revisions) {
+        Ok(Answer::Revisions(edits)) => edits.last().unwrap().id,
+        other => panic!("{other:?}"),
+    };
+    let edit = RevisionRef { id, number: anna.mirror.now.number };
+    let refused = Err("This client may not change functions.".to_owned());
+    assert_eq!(reader.ask(Request::Undo), refused);
+    assert_eq!(reader.ask(Request::UndoEdit(edit)), refused);
+    anna.ask(Request::Undo).unwrap();
+    assert_eq!(reader.ask(Request::Redo), refused);
+
+    // Whoever may make an edit may undo it, although it changes a scene as well.
+    let mut patcher = Peer::join_with(&socket, "Patcher", [Right::EditFixtures].into());
+    let before = patcher.mirror.now.show.clone();
+    patcher.edit(vec![Command::RemoveFixture(fixture)]).unwrap();
+    assert_ne!(patcher.mirror.now.show.functions[&SCENE], before.functions[&SCENE]);
+    patcher.ask(Request::Undo).unwrap();
+    assert_eq!(patcher.mirror.now.show, before);
+}
+
+#[test]
+fn rights_can_be_given_and_taken() {
+    let (socket, _) = start("given");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let mut guest = Peer::join_with(&socket, "Guest", Rights::new());
+    let id = guest.client.id();
+    let set = |peer: &mut Peer, rights: Rights| {
+        peer.ask(Request::SetRights { client: id, rights: rights.clone() }).unwrap();
+        assert_eq!(peer.mirror.clients[&id], ClientInfo { name: "Guest".into(), rights });
+    };
+    assert!(guest.ask(Request::Act(LiveAction::Start(SCENE))).is_err());
+    set(&mut anna, [Right::Operate, Right::SetChannels].into());
+    guest.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
+    assert!(guest.mirror.clients[&id].rights.contains(&Right::Operate));
+
+    // What it shows on stage ends with the right to do so.
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    let mut values = anna.mirror.now.show.functions[&SCENE].scene().unwrap().values.clone();
+    values.values_mut().flat_map(|channels| channels.values_mut()).for_each(|value| *value = 201);
+    guest.ask(Request::Preview(Some(values))).unwrap();
+    let count =
+        |mirror: &Mirror| mirror.frames.iter().flatten().filter(|value| **value == 201).count();
+    let all = anna.wait(|_, mirror| Some(count(mirror)).filter(|count| *count > 0));
+    set(&mut anna, Rights::new());
+    // What is no light, such as a position, stays as it was.
+    if count(&anna.mirror) == all {
+        anna.wait(|_, mirror| (count(mirror) < all).then_some(()));
+    }
+    assert!(guest.ask(Request::Preview(Some(Values::default()))).is_err());
+
+    drop(guest);
+    anna.wait(|_, mirror| (!mirror.clients.contains_key(&id)).then_some(()));
+    let error = anna.ask(Request::SetRights { client: id, rights: Rights::new() }).unwrap_err();
+    assert_eq!(error, "This client is gone.");
+}
+
+#[test]
+fn nothing_that_plays_is_removed_in_operate_mode() {
+    let (socket, _) = start("operate");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let unused = FunctionId(4000);
+    let scene = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(unused, scene)]).unwrap();
+    anna.ask(Request::Act(LiveAction::Operate(true))).unwrap();
+    anna.ask(Request::Act(LiveAction::Start(unused))).unwrap();
+    anna.until(|now| now.live.active.contains(&unused));
+    let error = "Function 4000 is running in operate mode.".to_owned();
+    assert_eq!(anna.remove(unused.0), Err(error.clone()));
+    assert_eq!(anna.ask(Request::Undo), Err(error));
+    anna.ask(Request::Act(LiveAction::Stop(unused))).unwrap();
+    anna.until(|now| !now.live.active.contains(&unused));
+    anna.remove(unused.0).unwrap();
 }
 
 #[test]
@@ -229,10 +648,10 @@ fn a_failed_edit_changes_nothing_for_anybody() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
     anna.settle();
-    let before = anna.mirror.now.clone();
-    assert_eq!(anna.ask(remove(9999)), Err("function 9999 does not exist".into()));
+    let before = anna.now();
+    assert_eq!(anna.remove(9999), Err("function 9999 does not exist".into()));
     assert!(anna.ask(Request::Open("does-not-exist.qxw".into())).is_err());
-    assert_eq!(anna.mirror.now, before);
+    assert_eq!(anna.now(), before);
 }
 
 #[test]
@@ -256,19 +675,28 @@ fn the_show_goes_on_without_clients() {
 
 #[test]
 fn a_client_that_does_not_read_holds_up_nobody() {
-    let (socket, _) = start("slow");
-    let mut anna = Peer::join(&socket, "Anna");
-    anna.open_show();
-    let (mut stuck, ..) = raw::connect(&socket);
-    stuck.ask_for_frames();
-    let is_slow = |level: &u8| {
-        let started = Instant::now();
-        anna.ask(Request::Act(LiveAction::GrandMaster(*level))).unwrap();
-        started.elapsed() > Duration::from_millis(500)
+    let longest_wait = |attempt| {
+        let (socket, _) = start(&format!("slow-{attempt}"));
+        let mut anna = Peer::join(&socket, "Anna");
+        let (mut stuck, ..) = raw::connect(&socket);
+        stuck.ask_for_frames();
+        // Everybody gets the whole show each time, more than the system keeps for a client.
+        for _ in 0..100 {
+            anna.open_show();
+        }
+        let waits = (0..=255).map(|level| {
+            let started = Instant::now();
+            anna.ask(Request::Act(LiveAction::GrandMaster(level))).unwrap();
+            started.elapsed()
+        });
+        waits.max().unwrap()
     };
-    // The computer may be busy for a moment, but the client is stuck all the time.
-    let slow: Vec<u8> = (0..=255).filter(is_slow).collect();
-    assert!(slow.len() < 10, "{slow:?}");
+    // A busy computer can be slow for a while. What is too slow by itself is so every time.
+    let mut waits = Vec::new();
+    while waits.last().is_none_or(|wait| *wait >= Duration::from_millis(500)) {
+        assert!(waits.len() < 5, "{waits:?}");
+        waits.push(longest_wait(waits.len()));
+    }
 }
 
 #[test]
@@ -283,7 +711,7 @@ fn a_client_of_another_version_is_told_so() {
 #[test]
 fn a_second_engine_does_not_take_over() {
     let (socket, engine) = start("second");
-    assert!(Server::listen(&socket, Library::default()).is_err());
+    assert!(Server::listen(&socket, Library::default(), None).is_err());
     let mut anna = Peer::join(&socket, "Anna");
     anna.ask(Request::Shutdown).unwrap();
     engine.join().unwrap();
@@ -311,7 +739,7 @@ fn a_controller_operates_the_console() {
     let universe =
         Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
     let commands = vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)];
-    anna.ask(Request::Apply { label: "Pads".into(), commands }).unwrap();
+    anna.edit(commands).unwrap();
 
     let shows = |button: ButtonState, light: &str| {
         let light = (Connection::Feedback(0), ConnectionState::Failed(light.into()));
@@ -329,14 +757,46 @@ fn a_controller_operates_the_console() {
     anna.wait(shows(ButtonState::Off, "5 shows 1 2"));
     anna.ask(Request::Act(LiveAction::Start(SCENE))).unwrap();
     anna.wait(shows(ButtonState::Elsewhere, "5 shows 5 6"));
-    assert_eq!(Peer::join(&socket, "Late").mirror.now, anna.mirror.now);
+    assert_eq!(Peer::join(&socket, "Late").now(), anna.now());
 
     // A label has no state, for those who saw the button too.
     let mut label = anna.mirror.now.show.console[&id].clone();
     label.kind = WidgetKind::Label;
     let commands = vec![Command::PutWidget(id, label)];
-    anna.ask(Request::Apply { label: "Label".into(), commands }).unwrap();
-    assert_eq!(Peer::join(&socket, "Later").mirror.now.desk, anna.mirror.now.desk);
+    anna.edit(commands).unwrap();
+    assert_eq!(Peer::join(&socket, "Later").now().desk, anna.now().desk);
+}
+
+#[test]
+fn a_restarted_adapter_knows_where_the_faders_stand() {
+    let (socket, _) = start("faders");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    let mut fader = anna.mirror.now.show.console[&id].clone();
+    let control = Control { universe: 0, channel: 60, feedback: Feedback::default() };
+    fader.kind = WidgetKind::Slider(Slider {
+        drives: SliderDrives::Submaster { value: 0 },
+        trigger: Trigger { control: Some(control), key: None },
+        knob: false,
+        inverted: false,
+        percent: false,
+        catch: false,
+    });
+    let options = std::collections::BTreeMap::new();
+    let pads = Patch { adapter: "Pads".into(), device: DeviceRef::default(), options };
+    let universe =
+        Universe { input: Some(pads.clone()), feedback: Some(pads), ..Universe::default() };
+    anna.edit(vec![Command::PutWidget(id, fader), Command::PutUniverse(0, universe)]).unwrap();
+    anna.wait(|_, mirror| {
+        let state = mirror.now.desk.get(&id);
+        matches!(state, Some(WidgetState::Slider { value: 99, .. })).then_some(())
+    });
+    // The program that is running has not been told, because the fader is there already.
+    anna.ask(Request::RestartAdapter("Pads".into())).unwrap();
+    // The highest channel is the last one that is told.
+    let light = (Connection::Feedback(0), ConnectionState::Failed("60 shows 99 0".into()));
+    anna.wait(|_, mirror| mirror.now.devices.connections.contains(&light).then_some(()));
 }
 
 #[test]
@@ -349,19 +809,186 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
     button.action =
         ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
+    button.trigger.key = Some("F".into());
     let commands = vec![Command::PutWidget(id, stop)];
-    anna.ask(Request::Apply { label: "Flash".into(), commands }).unwrap();
+    anna.edit(commands).unwrap();
 
     let shows = |button| {
         move |_: &FromEngine, mirror: &Mirror| {
             (mirror.now.desk.get(&id) == Some(&WidgetState::Button(button))).then_some(())
         }
     };
+    let key = DeskAction::Key { key: "F".into(), down: true, page: None };
+    for hold in [DeskAction::Press(id), key] {
+        let mut ben = Peer::join(&socket, "Ben");
+        ben.ask(Request::Operate(hold.clone())).unwrap();
+        anna.wait(shows(ButtonState::On));
+        let rights = Rights::new();
+        anna.client.ask(Request::SetRights { client: ben.client.id(), rights }).unwrap();
+        anna.wait(shows(ButtonState::Off));
+
+        let mut ben = Peer::join(&socket, "Ben");
+        ben.ask(Request::Operate(hold)).unwrap();
+        anna.wait(shows(ButtonState::On));
+        drop(ben);
+        anna.wait(shows(ButtonState::Off));
+    }
+}
+
+#[test]
+fn a_flash_of_simple_desk_ends_with_its_client() {
+    let (socket, _) = start("simple-desk");
+    let mut anna = Peer::join(&socket, "Anna");
+    let stack = CueStack { cues: vec![Cue::default()], ..CueStack::default() };
+    anna.edit(vec![Command::PutCueStack(STACK, stack)]).unwrap();
     let mut ben = Peer::join(&socket, "Ben");
-    ben.ask(Request::Operate(DeskAction::Press(id))).unwrap();
-    anna.wait(shows(ButtonState::On));
+    ben.ask(Request::SimpleDesk(SimpleDeskAction::Flash(STACK, true))).unwrap();
+    anna.wait(|_, mirror| {
+        mirror.now.simple_desk.playbacks.get(&STACK).filter(|at| at.is_flashing).map(|_| ())
+    });
+    assert_eq!(Peer::join(&socket, "Later").mirror.now.simple_desk, anna.mirror.now.simple_desk);
     drop(ben);
-    anna.wait(shows(ButtonState::Off));
+    anna.wait(|_, mirror| mirror.now.simple_desk.playbacks.is_empty().then_some(()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_is_not_opened_after_the_right_was_taken() {
+    let (socket, _) = start("late");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut guest = Peer::join(&socket, "Guest");
+    // Reading it waits until somebody writes.
+    let pipe = std::env::temp_dir().join(format!("{socket}.qxw"));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let asked = guest.client.ask(Request::Open(pipe.clone())).unwrap();
+    // It can only be opened for writing once somebody reads.
+    let mut writer = std::fs::File::options().write(true).open(&pipe).unwrap();
+    anna.ask(Request::SetRights { client: guest.client.id(), rights: Rights::new() }).unwrap();
+    std::io::copy(&mut std::fs::File::open(show_file()).unwrap(), &mut writer).unwrap();
+    drop(writer);
+    let result = guest.wait(|message, _| match message {
+        FromEngine::Answer { id, result } if *id == asked => Some(result.clone()),
+        _ => None,
+    });
+    assert_eq!(result, Err("This client may not manage projects and the engine.".into()));
+    std::fs::remove_file(pipe).unwrap();
+}
+
+#[test]
+fn a_client_that_watches_again_gets_the_values_that_did_not_change() {
+    let (socket, _) = start("watch-again");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let has_values =
+        |message: &FromEngine| matches!(message, FromEngine::Event(Event::Frames(_))).then_some(());
+    for _ in 0..2 {
+        anna.ask(Request::WatchFrames(true)).unwrap();
+        anna.wait(|message, _| has_values(message));
+        anna.ask(Request::WatchFrames(false)).unwrap();
+    }
+}
+
+#[test]
+fn a_client_that_looks_for_devices_gets_those_that_the_show_does_not_use() {
+    let (socket, _) = start("devices");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::WatchDevices(true)).unwrap();
+    anna.until(|now| now.devices.known.get("OSC").is_some_and(|known| known[0].name == "Pad"));
+    anna.until(|now| now.devices.nodes.get("OSC").is_some_and(|nodes| nodes[0].name == "Node"));
+    // Nobody else would end it.
+    let id = ben.client.id();
+    anna.ask(Request::SetRights { client: id, rights: Rights::new() }).unwrap();
+    let nobody_looks = |now: &Snapshot| {
+        now.devices.known.is_empty()
+            && now.devices.nodes.is_empty()
+            && !now.devices.adapters.contains_key("OSC")
+    };
+    anna.until(nobody_looks);
+    anna.ask(Request::SetRights { client: id, rights: Right::ALL.into() }).unwrap();
+    ben.ask(Request::WatchDevices(true)).unwrap();
+    anna.until(|now| !nobody_looks(now));
+    drop(ben);
+    anna.until(nobody_looks);
+}
+
+#[test]
+fn a_preview_ends_with_the_client_that_edits() {
+    let (socket, _) = start("preview");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let show = &anna.mirror.now.show;
+    let scene = show.functions[&SCENE].scene().unwrap();
+    let mut values = scene.values.clone();
+    values.values_mut().flat_map(|channels| channels.values_mut()).for_each(|value| *value = 201);
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    let lit = |message: &FromEngine| match message {
+        FromEngine::Event(Event::Frames(frames)) => {
+            Some(frames.iter().flatten().filter(|value| **value == 201).count())
+        }
+        _ => None,
+    };
+    let mut ben = Peer::join(&socket, "Ben");
+    ben.ask(Request::Preview(Some(values))).unwrap();
+    let all = anna.wait(|message, _| lit(message).filter(|count| *count > 0));
+    assert_eq!(anna.mirror.now.history.undo, None);
+    drop(ben);
+    // What is no light, such as a position, stays as it was.
+    anna.wait(|message, _| lit(message).filter(|count| *count < all));
+}
+
+#[test]
+fn a_new_show_is_empty_and_has_no_file() {
+    let (socket, _) = start("new");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    anna.ask(Request::New).unwrap();
+    assert_eq!(*anna.mirror.now.show, Show::default());
+    assert_eq!(anna.mirror.now.project, None);
+    assert_eq!(anna.mirror.now.number, anna.mirror.now.saved);
+    // Another client that lost the engine must not bring the old show back.
+    anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert_eq!(*anna.mirror.now.show, Show::default());
+}
+
+#[test]
+fn a_show_without_a_file_comes_back_after_a_crash() {
+    let mut program = Program::start("unnamed");
+    let mut anna = program.join();
+    let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
+    let is_back = |peer: &Peer| peer.mirror.now.show.midi_templates.contains_key("Pad");
+    anna.edit(commands).unwrap();
+    program.wait_for_file("edits", "PutMidiTemplate");
+    program.crash();
+
+    // It is there without a question, and gives way to a project that a window had open.
+    let mut anna = program.join();
+    assert!(is_back(&anna));
+    assert_eq!(anna.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
+    let answer = anna.ask(Request::OpenAgain(show_file())).unwrap();
+    assert!(matches!(answer, Answer::Opened { .. }), "{answer:?}");
+    program.wait_for_file("json", "show.qxw");
+    program.crash();
+    // Its outputs would replace the light of that project.
+    let anna = program.join();
+    assert!(!is_back(&anna) && anna.mirror.now.recovery.problem.is_some());
+}
+
+#[test]
+fn a_new_show_that_somebody_uses_does_not_give_way() {
+    let mut program = Program::start("used");
+    let commands = vec![Command::PutMidiTemplate("Pad".into(), vec![1])];
+    program.join().edit(commands).unwrap();
+    program.wait_for_file("edits", "PutMidiTemplate");
+    let file = program.folder.join("used.qxw");
+    for request in [Request::Act(LiveAction::GrandMaster(77)), Request::Save(file)] {
+        program.crash();
+        let mut anna = program.join();
+        assert_eq!(anna.mirror.now.recovery, Recovery { has_unsaved: true, problem: None });
+        anna.ask(request).unwrap();
+        assert_eq!(anna.ask(Request::OpenAgain(show_file())), Ok(Answer::Done));
+        assert!(anna.mirror.now.show.midi_templates.contains_key("Pad"));
+    }
 }
 
 /// Clients that do not follow the rules.
@@ -384,7 +1011,7 @@ mod raw {
     }
 
     pub fn connect(socket: &str) -> (Raw, String) {
-        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck"}}}}"#))
+        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck","rights":[]}}}}"#))
     }
 
     impl Raw {
@@ -392,4 +1019,162 @@ mod raw {
             writeln!(&self.0, r#"{{"Ask":{{"id":1,"request":{{"WatchFrames":true}}}}}}"#).unwrap();
         }
     }
+}
+
+/// A folder that is gone after the test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(test: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("qlcrs-test-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn rename_scene(show: &Show, name: &str) -> Vec<Command> {
+    let scene = Function { name: name.into(), ..show.functions[&SCENE].clone() };
+    vec![Command::PutFunction(SCENE, scene)]
+}
+
+#[test]
+fn saves_the_show_into_a_new_file() {
+    let folder = Folder::new("save");
+    let (socket, engine) = start("save");
+    let (mut anna, mut ben) = (Peer::join(&socket, "Anna"), Peer::join(&socket, "Ben"));
+    anna.open_show();
+    let is_saved = |mirror: &Mirror| mirror.now.saved == mirror.now.number;
+    assert!(is_saved(&anna.mirror));
+
+    let edit = rename_scene(&anna.mirror.now.show, "Cold");
+    anna.edit(edit).unwrap();
+    assert!(!is_saved(&anna.mirror));
+    let path = folder.0.join("show.qxw");
+    let saved = Ok(Answer::Saved { changed: Vec::new() });
+    assert_eq!(anna.ask(Request::Save(path.clone())), saved);
+    ben.wait(|_, mirror| (mirror.now.project.as_ref() == Some(&path)).then_some(()));
+    for peer in [&anna, &ben] {
+        assert!(is_saved(&peer.mirror));
+    }
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("Name=\"Cold\"") && file.contains("<Clock "), "{file}");
+
+    let edit = rename_scene(&anna.mirror.now.show, "Colder");
+    anna.edit(edit).unwrap();
+    assert_eq!(anna.ask(Request::Save(path.clone())), saved, "its own file can be replaced");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("Name=\"Colder\""));
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing else is left behind");
+    anna.ask(Request::Shutdown).unwrap();
+    engine.join().unwrap();
+}
+
+#[test]
+fn never_replaces_a_file_of_somebody_else() {
+    let folder = Folder::new("replace");
+    let (socket, engine) = start("replace");
+    let mut anna = Peer::join(&socket, "Anna");
+    let original = folder.0.join("original.qxw");
+    let show = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+    std::fs::copy(&show, &original).unwrap();
+    anna.ask(Request::Open(original.clone())).unwrap();
+    let edit = rename_scene(&anna.mirror.now.show, "Cold");
+    anna.edit(edit).unwrap();
+    for path in [original.clone(), PathBuf::from("show.qxw")] {
+        assert!(anna.ask(Request::Save(path.clone())).is_err(), "{}", path.display());
+    }
+    assert_ne!(anna.mirror.now.saved, anna.mirror.now.number);
+    assert_eq!(std::fs::read(&original).unwrap(), std::fs::read(&show).unwrap());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing is left behind");
+    anna.ask(Request::Shutdown).unwrap();
+    engine.join().unwrap();
+}
+
+#[test]
+fn a_file_is_finished_before_the_engine_ends() {
+    let folder = Folder::new("end");
+    let (socket, engine) = start("end");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let path = folder.0.join("show.qxw");
+    let saving = anna.client.ask(Request::Save(path.clone())).unwrap();
+    anna.client.ask(Request::Shutdown).unwrap();
+    anna.wait(|message, _| {
+        assert!(!matches!(message, FromEngine::Refused(_)), "it ended first");
+        matches!(message, FromEngine::Answer { id, result: Ok(_) } if *id == saving).then_some(())
+    });
+    engine.join().unwrap();
+    assert!(path.exists());
+}
+
+#[test]
+fn a_client_can_look_into_the_library() {
+    let mut library = Library::default();
+    let def = FixtureDef {
+        manufacturer: "Maker".into(),
+        model: "Spot/2".into(),
+        kind: "Moving Head".into(),
+        ..FixtureDef::default()
+    };
+    library.add(def.clone());
+    let curve = Modifier { name: "Inverted".into(), points: vec![(0, 255), (255, 0)] };
+    library.add_modifier(curve.clone());
+    let script = "algo.name = \"Stripes\";";
+    library.add_script(script);
+    library.add_midi_template("Pads".into(), vec![0xf0, 0xf7]);
+    let profile = InputProfile { manufacturer: "Maker".into(), ..InputProfile::default() };
+    library.add_profile(profile.clone());
+
+    let socket = format!("qlcrs-test-library-{}", std::process::id());
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    let items = [
+        (LibraryKey::Definition(list.fixtures[0].key()), LibraryItem::Definition(def.into())),
+        (LibraryKey::Modifier(list.modifiers[0].clone()), LibraryItem::Modifier(curve.into())),
+        (LibraryKey::Script(list.scripts[0].clone()), LibraryItem::Script(script.into())),
+        (LibraryKey::Profile(list.profiles[0].clone()), LibraryItem::Profile(profile.into())),
+        (
+            LibraryKey::MidiTemplate(list.midi_templates[0].clone()),
+            LibraryItem::MidiTemplate(vec![0xf0, 0xf7]),
+        ),
+    ];
+    for (key, item) in items {
+        assert_eq!(anna.ask(Request::LibraryItem(key)), Ok(Answer::LibraryItem(item)));
+    }
+    let missing = anna.ask(Request::LibraryItem(LibraryKey::Script("Waves".into())));
+    assert_eq!(missing, Err("\u{201c}Waves\u{201d} is not in the library of QLC+.".into()));
+}
+
+#[test]
+fn a_curve_is_saved_for_all_projects() {
+    let folder = std::env::temp_dir().join(format!("qlcrs-own-curves-{}", std::process::id()));
+    let mut library = Library::default();
+    let curve = |name: &str| Modifier { name: name.into(), points: vec![(0, 255), (255, 0)] };
+    library.add_modifier(curve("Built in"));
+    assert!(library.keep_own_in(folder.clone()).is_empty(), "nobody has it at first");
+    let socket = format!("qlcrs-test-curves-{}", std::process::id());
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut save = |curve: Modifier| anna.ask(Request::SaveModifier(curve.into()));
+    assert!(save(curve("Built in")).unwrap_err().contains("came with QLC+"));
+    assert!(save(curve(" ")).is_err());
+    assert_eq!(save(curve("Mine")), Ok(Answer::Done));
+    let bent = Modifier { points: vec![(0, 0), (100, 10), (255, 255)], ..curve("Mine") };
+    assert_eq!(save(bent.clone()), Ok(Answer::Done));
+
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    assert_eq!(list.modifiers, ["Built in", "Mine"]);
+    assert!(list.own_modifiers.iter().eq(["Mine"]));
+    let mut again = Library::default();
+    again.keep_own_in(folder.clone());
+    assert_eq!(**again.modifier("Mine").unwrap(), bent);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

@@ -1,26 +1,50 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Button, ButtonAction, ClickAndGo, Control, DialFunction, DialPart, DialPreset, FOREVER,
-    Feedback, FixtureId, Frame, FunctionId, Level, Page, Pages, Signal, Slider, SliderDrives, Solo,
-    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    Area, AudioBar, AudioTriggers, BandScale, BarDrives, Blend, Border, Button, ButtonAction,
+    Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
+    DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
+    FunctionKind, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart, MatrixSetting,
+    MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page, Pages, PatternRef,
+    PlayButtons, PresetAction, Primary, Show, SideFader, Signal, SkipWhenStopped, Slider,
+    SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo, Timing, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad,
 };
 use roxmltree::Node;
 
+use crate::library::Library;
 use crate::project::{Import, Skipped};
+use crate::write::Part;
 use crate::xml::{child, child_text, elements, number, text};
 
 /// QLC+ 4 has one frame around everything, and QLC+ 5 has one for each page of the console.
-pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMut(String)) {
+pub(crate) fn read_console(
+    import: &mut Import,
+    library: &Library,
+    node: Node,
+    skip: &mut impl FnMut(String),
+) {
     let ids = node.descendants().filter(is_widget).filter_map(id_of).collect();
     let root = node.document().root_element();
     let version = child(root, "Creator").and_then(|node| child_text(node, "Version"));
     let major = version.and_then(|version| version.trim().split('.').next()?.parse().ok());
     let is_qlc5 = major.is_some_and(|major: u32| major >= 5);
-    let mut reader = Reader { ids, next: 0, import, skip, is_qlc5 };
+    let mut reader = Reader { ids, next: 0, import, library, skip, is_qlc5 };
     for node in elements(node) {
         match node.tag_name().name() {
             "Properties" => {
+                if let Some(size) = child(node, "Size") {
+                    let side =
+                        |name| size.attribute(name).and_then(|side| side.trim().parse().ok());
+                    if let (Some(width), Some(height)) = (side("Width"), side("Height")) {
+                        let show = &mut reader.import.show;
+                        if !is_qlc5 {
+                            show.console_size = ConsoleSize { width, height };
+                        } else if let Some(page) = first_page(show) {
+                            (page.area.width, page.area.height) = (width, height);
+                        }
+                    }
+                }
                 let master = child(node, "GrandMaster").and_then(|node| child(node, "Input"));
                 if master.is_some() {
                     (reader.skip)("VirtualConsole/GrandMaster/Input".into());
@@ -33,6 +57,7 @@ pub(crate) fn read_console(import: &mut Import, node: Node, skip: &mut impl FnMu
 
 struct Reader<'a, F> {
     import: &'a mut Import,
+    library: &'a Library,
     skip: &'a mut F,
     /// All IDs in the file.
     ids: BTreeSet<u32>,
@@ -40,6 +65,12 @@ struct Reader<'a, F> {
     next: u32,
     /// QLC+ 5 uses other numbers in some places.
     is_qlc5: bool,
+}
+
+/// QLC+ 5 takes the size of the console from older files for its first page.
+fn first_page(show: &mut Show) -> Option<&mut Widget> {
+    let pages = show.console.values_mut().filter(|widget| widget.parent.is_none());
+    pages.min_by_key(|page| page.layer)
 }
 
 fn is_widget(node: &Node) -> bool {
@@ -62,6 +93,11 @@ impl<F: FnMut(String)> Reader<'_, F> {
             "Button" => WidgetKind::Button(self.read_button(node)),
             "Slider" => WidgetKind::Slider(self.read_slider(node)),
             "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
+            "CueList" => WidgetKind::CueList(self.read_cue_list(node)),
+            "XYPad" => WidgetKind::XyPad(self.read_xy_pad(node)),
+            "Clock" => WidgetKind::Clock(self.read_clock(node)),
+            "AudioTriggers" => WidgetKind::AudioTriggers(self.read_audio_triggers(node)),
+            "Matrix" => WidgetKind::Matrix(self.read_matrix(node)),
             "Label" => WidgetKind::Label,
             name => return (self.skip)(format!("VirtualConsole/{name}")),
         };
@@ -79,11 +115,12 @@ impl<F: FnMut(String)> Reader<'_, F> {
             layer: self.import.show.console.len() as u32,
             caption: node.attribute("Caption").unwrap_or_default().into(),
             area: read_area(node),
-            style: child(node, "Appearance").map(read_style).unwrap_or_default(),
+            style: read_style(node, &kind),
             kind,
         };
         let is_frame = widget.frame().is_some();
         self.import.show.console.insert(id, widget);
+        self.import.parts.insert(node.id(), Part::Widget(id));
         if is_frame {
             for node in elements(node).filter(is_widget) {
                 self.read_widget(node, Some(id));
@@ -229,6 +266,394 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
     }
 
+    fn read_clock(&mut self, node: Node) -> Clock {
+        let part = |name| node.attribute(name).map_or(0, number);
+        let kind = match node.attribute("Type") {
+            Some("Stopwatch") => ClockKind::Stopwatch,
+            Some("Countdown") => {
+                let time = node.attribute("Time").and_then(read_time);
+                ClockKind::Countdown(time.unwrap_or_else(|| {
+                    let minutes = part("Hours").saturating_mul(60).saturating_add(part("Minutes"));
+                    minutes.saturating_mul(60).saturating_add(part("Seconds"))
+                }))
+            }
+            _ => ClockKind::TimeOfDay,
+        };
+        let mut entries = Vec::new();
+        for entry in elements(node).filter(|node| node.tag_name().name() == "Schedule") {
+            let function = entry.attribute("Function").and_then(|id| self.function(node, id));
+            let Some(function) = function else { continue };
+            let time = |name| entry.attribute(name).and_then(read_time);
+            let flags = entry.attribute("WeekFlags").map_or(0, number);
+            entries.push(ClockEntry {
+                function,
+                start: time("Time").or(time("StartTime")).unwrap_or(0),
+                // Like in QLC+, midnight is no end.
+                stop: time("StopTime").filter(|stop| *stop > 0),
+                days: std::array::from_fn(|day| flags & 1 << day != 0),
+                repeats: flags & REPEATS != 0,
+            });
+        }
+        // Only the clocks of QLC+ 5 start functions at the end of a countdown.
+        let can_start = self.is_qlc5 || kind == ClockKind::TimeOfDay;
+        Clock {
+            kind,
+            enabled: node.attribute("Enable").map_or(can_start, |enabled| enabled != "False"),
+            entries,
+            play: child(node, "PlayPause").map(read_trigger).unwrap_or_default(),
+            reset: child(node, "Reset").map(read_trigger).unwrap_or_default(),
+        }
+    }
+
+    fn read_audio_triggers(&mut self, node: Node) -> AudioTriggers {
+        let bands = node.attribute("BarsNumber").map_or(16, number).min(MOST_BANDS.into()) as u8;
+        let mut bars = BTreeMap::new();
+        let mut lost = 0;
+        for bar in elements(node) {
+            let index = bar.attribute("Index").map_or(0, number);
+            // QLC+ 5 counts the volume too.
+            let index = match bar.tag_name().name() {
+                "VolumeBar" => 0,
+                "SpectrumBar" => index.saturating_add(1),
+                "Bar" if index == VOLUME_BAR => 0,
+                "Bar" => index,
+                _ => continue,
+            };
+            let Some(index) = u8::try_from(index).ok().filter(|index| *index <= bands) else {
+                continue;
+            };
+            let id = |name| bar.attribute(name).and_then(|id| id.trim().parse::<u32>().ok());
+            let drives = match bar.attribute("Type").map(str::trim) {
+                Some("1") => {
+                    let channels = child_text(bar, "DMXChannels").unwrap_or_default();
+                    let numbers = Vec::from_iter(channels.split(',').map(|id| id.trim().parse()));
+                    let show = &self.import.show;
+                    let all = numbers.chunks(2).filter(|pair| pair.len() == 2).map(|pair| {
+                        let (fixture, channel) =
+                            (FixtureId(pair[0].clone().ok()?), pair[1].clone().ok()?);
+                        let count = show.channel_count(show.fixtures.get(&fixture)?);
+                        let channel = u16::try_from(channel).ok()?;
+                        (usize::from(channel) < count).then_some((fixture, channel))
+                    });
+                    let all = Vec::from_iter(all);
+                    lost += all.iter().filter(|channel| channel.is_none()).count();
+                    BarDrives::Channels(all.into_iter().flatten().collect())
+                }
+                Some("2") => {
+                    let function = bar.attribute("FunctionID");
+                    BarDrives::Function(function.and_then(|id| self.function(node, id)))
+                }
+                Some("3") => {
+                    let is_there = |id: &u32| self.ids.contains(id);
+                    BarDrives::Widget(id("WidgetID").filter(is_there).map(WidgetId))
+                }
+                _ => continue,
+            };
+            let part = |name| bar.attribute(name).map_or(0, number);
+            bars.insert(
+                index,
+                AudioBar {
+                    name: bar.attribute("Name").unwrap_or_default().into(),
+                    low: part("MinThreshold").min(255) as u8,
+                    high: part("MaxThreshold").min(255) as u8,
+                    divisor: part("Divisor").clamp(1, u16::MAX.into()) as u16,
+                    drives,
+                },
+            );
+        }
+        if lost > 0 {
+            let widget = name_of(node);
+            self.import.skipped.push(Skipped::WidgetChannels { widget, count: lost });
+        }
+        let scale = match node.attribute("Scale") {
+            Some("Linear") => BandScale::Linear,
+            Some("Decibels") => BandScale::Decibels,
+            _ if self.is_qlc5 => BandScale::Decibels,
+            _ => BandScale::Linear,
+        };
+        let is_numbered = elements(node)
+            .any(|node| node.tag_name().name() == "Input" && node.attribute("ID").is_some());
+        let (own, toggle) = (read_trigger(node), read_part(node, 0));
+        AudioTriggers {
+            bands,
+            scale,
+            toggle: if is_numbered {
+                Trigger { key: toggle.key.or(own.key), ..toggle }
+            } else {
+                own
+            },
+            volume: child(node, "Volume").map_or_else(|| read_part(node, 1), read_trigger),
+            bars,
+        }
+    }
+
+    fn read_cue_list(&mut self, node: Node) -> CueList {
+        let function = child_text(node, "Chaser").and_then(|id| self.function(node, id));
+        let has_steps = |id: &FunctionId| {
+            let kind = &self.import.show.functions[id].kind;
+            matches!(kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_))
+        };
+        // QLC+ 5 has them all in one list, by number.
+        let trigger = |name, id| {
+            let (own, part) =
+                (child(node, name).map(read_trigger).unwrap_or_default(), read_part(node, id));
+            Trigger { control: own.control.or(part.control), key: own.key.or(part.key) }
+        };
+        let mut list = CueList {
+            function: function.filter(has_steps),
+            buttons: match child_text(node, "PlaybackLayout").map(number) {
+                Some(1) => PlayButtons::PlayStop,
+                _ => PlayButtons::PlayPause,
+            },
+            skip: match child_text(node, "NextPrevBehavior").map(number) {
+                Some(1) => SkipWhenStopped::PlayNext,
+                Some(2) => SkipWhenStopped::Select,
+                Some(3) => SkipWhenStopped::Nothing,
+                _ => SkipWhenStopped::PlayFirst,
+            },
+            side_fader: match child_text(node, "SlidersMode") {
+                Some("Crossfade") => SideFader::Crossfade,
+                Some("Steps") => SideFader::Steps,
+                _ => SideFader::None,
+            },
+            next: trigger("Next", 0),
+            previous: trigger("Previous", 1),
+            play: trigger("Playback", 2),
+            stop: trigger("Stop", 3),
+            fader: trigger("CrossLeft", 4),
+        };
+        // Old files have a key for the next cue, and the functions of the cues instead of a chaser.
+        if let Some(key) = child_text(node, "Key").filter(|key| !key.is_empty()) {
+            list.next.key.get_or_insert_with(|| key.into());
+        }
+        let steps = elements(node).filter(|node| node.tag_name().name() == "Function");
+        let steps: Vec<_> = steps.filter_map(|step| self.function(node, text(step))).collect();
+        if !steps.is_empty() {
+            list.function = Some(self.add_chaser(node, steps));
+        }
+        list
+    }
+
+    /// Each step lasts until somebody goes on. QLC+ means to do the same, but its steps have no
+    /// duration at all.
+    fn add_chaser(&mut self, widget: Node, functions: Vec<FunctionId>) -> FunctionId {
+        let steps = functions
+            .into_iter()
+            .map(|function| ChaserStep { function, speed: Speed::default(), note: String::new() })
+            .collect();
+        let timing = Timing { duration: SpeedSource::Common, ..Timing::default() };
+        let all = &mut self.import.show.functions;
+        let id = FunctionId(all.last_key_value().map_or(0, |(id, _)| id.0.saturating_add(1)));
+        all.insert(
+            id,
+            Function {
+                name: widget.attribute("Caption").unwrap_or_default().into(),
+                folder: String::new(),
+                hidden: false,
+                speed: Speed { duration: FOREVER, ..Speed::default() },
+                tempo: Tempo::Time,
+                blend: Blend::Normal,
+                kind: FunctionKind::Chaser(Chaser { steps, timing }),
+            },
+        );
+        id
+    }
+
+    fn read_xy_pad(&mut self, node: Node) -> XyPad {
+        let set = |name| node.attribute(name).is_some_and(|value| value != "0");
+        if set("FloorControl") {
+            (self.skip)("VirtualConsole/XYPad/FloorControl".into());
+        }
+        let named =
+            |name: &'static str| elements(node).filter(move |node| node.tag_name().name() == name);
+        if named("FloorPosition").any(|node| elements(node).next().is_some()) {
+            (self.skip)("VirtualConsole/XYPad/FloorPosition".into());
+        }
+        if named("Group").next().is_some() {
+            (self.skip)("VirtualConsole/XYPad/Group".into());
+        }
+        let mut heads: Vec<PadHead> = Vec::new();
+        let mut count = 0;
+        for node in named("Fixture") {
+            let Some((fixture, head)) = self.read_head(node) else {
+                count += 1;
+                continue;
+            };
+            // QLC+ only takes the first one too.
+            if heads.iter().any(|known| (known.fixture, known.head) == (fixture, head)) {
+                continue;
+            }
+            let axis = |id| {
+                let axis = elements(node).filter(|node| node.attribute("ID") == Some(id)).last();
+                axis.map(read_axis).unwrap_or_default()
+            };
+            heads.push(PadHead { fixture, head, x: axis("X"), y: axis("Y") });
+        }
+        let mut presets: Vec<_> = named("Preset")
+            .map(|preset| {
+                let function = child_text(preset, "FuncID").and_then(|id| self.function(node, id));
+                let kind = function.map(|id| &self.import.show.functions[&id].kind);
+                let is_scene = matches!(kind, Some(FunctionKind::Scene(_)));
+                let is_effect = matches!(kind, Some(FunctionKind::Efx(_)));
+                let action = match child_text(preset, "Type") {
+                    Some("EFX") => PresetAction::Effect(function.filter(|_| is_effect)),
+                    Some("Scene") => PresetAction::Scene(function.filter(|_| is_scene)),
+                    Some("FixtureGroup") => {
+                        if child(preset, "Group").is_some() {
+                            (self.skip)("VirtualConsole/XYPad/Preset/Group".into());
+                        }
+                        let all = elements(preset);
+                        let all = all.filter(|node| node.tag_name().name() == "Fixture");
+                        let heads: Vec<_> = all.map(|node| self.read_head(node)).collect();
+                        count += heads.iter().filter(|head| head.is_none()).count();
+                        PresetAction::Heads(heads.into_iter().flatten().collect())
+                    }
+                    _ => {
+                        // QLC+ reads them with this precision.
+                        let place = |name| {
+                            let place = child_text(preset, name).map(str::trim);
+                            let place = place.and_then(|place| place.parse::<f32>().ok());
+                            pad_place(place.unwrap_or(0.0).into())
+                        };
+                        PresetAction::Position(PadPoint { x: place("X"), y: place("Y") })
+                    }
+                };
+                let name = child_text(preset, "Name").unwrap_or_default().into();
+                let id = preset.attribute("ID").map_or(0, number);
+                (id, PadPreset { name, action, trigger: read_trigger(preset) })
+            })
+            .collect();
+        presets.sort_by_key(|(id, _)| *id);
+        if count > 0 {
+            let widget = name_of(node);
+            self.import.skipped.push(Skipped::WidgetChannels { widget, count });
+        }
+        // Old files have both in one element.
+        let place = |name, old| {
+            let place = child(node, name).and_then(|node| node.attribute("Position"));
+            let old = || child(node, "Position")?.attribute(old);
+            pad_place(place.or_else(old).and_then(|at| at.trim().parse().ok()).unwrap_or(0.0))
+        };
+        let window = child(node, "Window");
+        let limit = |name, default| {
+            let limit = window.and_then(|node| node.attribute(name));
+            // QLC+ 5 also has limits between two whole ones.
+            let limit = limit.and_then(|limit| limit.trim().parse::<f32>().ok());
+            let limit = limit.map_or(default, |limit| limit.round().clamp(0.0, 256.0) as u16);
+            // The whole pad ends here in QLC+ 5.
+            if self.is_qlc5 && limit == 255 { 256 } else { limit }
+        };
+        let order = |a: u16, b: u16| (a.min(b), a.max(b));
+        let trigger = |name| child(node, name).map(read_trigger).unwrap_or_default();
+        XyPad {
+            heads,
+            position: PadPoint { x: place("Pan", "X"), y: place("Tilt", "Y") },
+            range: PadRange {
+                x: order(limit("hMin", 0), limit("hMax", 256)),
+                y: order(limit("vMin", 0), limit("vMax", 256)),
+            },
+            inverted: set("InvertedAppearance"),
+            presets: presets.into_iter().map(|(_, preset)| preset).collect(),
+            pan: trigger("Pan"),
+            pan_fine: trigger("PanFine"),
+            tilt: trigger("Tilt"),
+            tilt_fine: trigger("TiltFine"),
+            width: trigger("Width"),
+            height: trigger("Height"),
+        }
+    }
+
+    fn read_matrix(&mut self, node: Node) -> MatrixWidget {
+        let function = child(node, "Function").and_then(|node| node.attribute("ID"));
+        let function = function.and_then(|id| self.function(node, id));
+        let is_matrix = |id: &FunctionId| {
+            matches!(self.import.show.functions[id].kind, FunctionKind::Matrix(_))
+        };
+        let controls = elements(node).filter(|node| node.tag_name().name() == "Control");
+        let mut controls = Vec::from_iter(controls);
+        controls.sort_by_key(|control| control.attribute("ID").map_or(0, number));
+        // QLC+ 5 only shows the first two colours unless it says something else.
+        let default = if self.is_qlc5 { 0b1_1111 } else { u32::MAX };
+        let seen = child(node, "Visibility").map_or(default, |node| number(text(node)));
+        MatrixWidget {
+            function: function.filter(is_matrix),
+            fader: read_trigger(node),
+            parts: (0..)
+                .zip(MatrixPart::all())
+                .filter(|(bit, _)| seen >> bit & 1 == 1)
+                .map(|(_, part)| part)
+                .collect(),
+            controls: controls
+                .into_iter()
+                .filter_map(|node| {
+                    let sets = self.read_matrix_setting(node)?;
+                    Some(MatrixControl { sets, trigger: read_trigger(node) })
+                })
+                .collect(),
+        }
+    }
+
+    fn read_matrix_setting(&mut self, node: Node) -> Option<MatrixSetting> {
+        let colour = child_text(node, "Color").and_then(read_colour);
+        let kind = child_text(node, "Type").unwrap_or_default().trim();
+        // Older versions of QLC+ only have these two.
+        let kind = kind.replace("StartColor", "Color1").replace("EndColor", "Color2");
+        if kind == "Animation" {
+            let name = child_text(node, "Resource").unwrap_or_default();
+            let properties = elements(node).filter(|node| node.tag_name().name() == "Property");
+            let properties = properties
+                .filter_map(|node| Some((node.attribute("Name")?.into(), text(node).into())))
+                .collect();
+            let pattern = match name {
+                "Plain Color" => PatternRef::Plain,
+                name if !is_known_matrix_control(&kind, name) => {
+                    (self.skip)(format!("VirtualConsole/Matrix/{name}"));
+                    return None;
+                }
+                name => PatternRef::Script(name.into()),
+            };
+            if let PatternRef::Script(name) = &pattern {
+                match self.library.script(name) {
+                    Some(source) => {
+                        let scripts = &mut self.import.show.scripts;
+                        scripts.entry(name.clone()).or_insert_with(|| source.clone());
+                    }
+                    None => (self.skip)(format!("VirtualConsole/Matrix/{name}")),
+                }
+            }
+            return Some(MatrixSetting::Pattern(pattern, properties));
+        }
+        if !is_known_matrix_control(&kind, "") {
+            (self.skip)(format!("VirtualConsole/Matrix/{kind}"));
+            return None;
+        }
+        let index = |digit: &str| {
+            let digit = digit.parse().ok().filter(|digit| (1..=MATRIX_COLOURS).contains(digit));
+            digit.map(|digit| digit - 1)
+        };
+        if let Some(index) = kind.strip_prefix("ResetColor").and_then(index) {
+            return Some(MatrixSetting::Colour(index, None));
+        }
+        let own = kind.strip_prefix("Color").unwrap_or_default();
+        if let Some(index) = own.strip_suffix("Knob").and_then(index) {
+            let part = match colour {
+                Some(0x00_ff00) => Primary::Green,
+                Some(0x00_00ff) => Primary::Blue,
+                _ => Primary::Red,
+            };
+            return Some(MatrixSetting::Knob(index, part));
+        }
+        // QLC+ takes everything that it does not know for the first colour.
+        Some(MatrixSetting::Colour(index(own).unwrap_or(0), colour))
+    }
+
+    /// `None` if the fixture is missing.
+    fn read_head(&self, node: Node) -> Option<(FixtureId, u16)> {
+        let id = FixtureId(node.attribute("ID")?.trim().parse().ok()?);
+        let head = node.attribute("Head").map_or(0, number) as u16;
+        self.import.show.fixtures.contains_key(&id).then_some((id, head))
+    }
+
     fn read_slider(&mut self, node: Node) -> Slider {
         let mode = child(node, "SliderMode");
         let mode_is = |name, value| mode.and_then(|node| node.attribute(name)) == Some(value);
@@ -302,9 +727,16 @@ impl<F: FnMut(String)> Reader<'_, F> {
 }
 
 /// In thousandths, as QLC+ rounds them.
-const DIAL_FACTORS: [u32; 11] = [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
+pub(crate) const DIAL_FACTORS: [u32; 11] =
+    [0, 0, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000];
 
-const DIAL_PARTS: [(u32, DialPart); 9] = [
+/// The number of the volume bar of audio triggers.
+pub(crate) const VOLUME_BAR: u32 = 1000;
+
+/// Among the days of a planned function of a clock.
+pub(crate) const REPEATS: u32 = 0x80;
+
+pub(crate) const DIAL_PARTS: [(u32, DialPart); 9] = [
     (1, DialPart::PlusMinus),
     (1 << 1, DialPart::Dial),
     (1 << 2, DialPart::Tap),
@@ -315,6 +747,19 @@ const DIAL_PARTS: [(u32, DialPart); 9] = [
     (1 << 16, DialPart::Factor),
     (1 << 17, DialPart::Apply),
 ];
+
+fn pad_place(place: f64) -> f64 {
+    if place.is_nan() { 0.0 } else { place.clamp(0.0, 256.0) }
+}
+
+fn read_axis(node: Node) -> PadAxis {
+    let limit = |name| {
+        let limit = node.attribute(name).and_then(|limit| limit.trim().parse::<f64>().ok());
+        limit.filter(|limit| !limit.is_nan()).unwrap_or(0.0).clamp(0.0, 1.0)
+    };
+    let reverse = node.attribute("Reverse") == Some("True");
+    PadAxis { low: limit("LowLimit"), high: limit("HighLimit"), reverse }
+}
 
 /// QLC+ writes -2 for endless.
 fn dial_time(time: i32) -> u32 {
@@ -363,6 +808,8 @@ fn read_frame(node: Node) -> Frame {
         show_header: child_text(node, "ShowHeader") != Some("False"),
         show_enable_button: child_text(node, "ShowEnableButton") != Some("False"),
         collapsed: is_true(node, "Collapsed"),
+        allows_widgets: child_text(node, "AllowChildren") != Some("False"),
+        allows_resizing: child_text(node, "AllowResize") != Some("False"),
         pages,
     }
 }
@@ -378,8 +825,9 @@ fn read_area(node: Node) -> Area {
     }
 }
 
-fn read_style(node: Node) -> Style {
-    let set = |name, default| child_text(node, name).filter(|t| !t.is_empty() && *t != default);
+fn read_style(widget: Node, kind: &WidgetKind) -> Style {
+    let node = child(widget, "Appearance");
+    let set = |name, default| child_text(node?, name).filter(|t| !t.is_empty() && *t != default);
     let colour = |name| {
         // The first byte would be the opacity, but QLC+ ignores it.
         set(name, "Default").map(|colour| number(colour) & 0xff_ffff)
@@ -389,7 +837,24 @@ fn read_style(node: Node) -> Style {
         foreground: colour("ForegroundColor"),
         picture: set("BackgroundImage", "None").map(Into::into),
         font: set("Font", "Default").map(Into::into),
+        border: match set("FrameStyle", "") {
+            Some("Sunken") => Border::Sunken,
+            Some("Raised") => Border::Raised,
+            Some(_) => Border::None,
+            None => match kind {
+                WidgetKind::Button(_) | WidgetKind::Label | WidgetKind::Clock(_) => Border::None,
+                _ => Border::Sunken,
+            },
+        },
     }
+}
+
+/// Seconds since midnight, from `HH:mm:ss`.
+fn read_time(text: &str) -> Option<u32> {
+    let mut parts = text.trim().split(':').map(|part| part.parse::<u32>().ok());
+    let (hours, minutes, seconds) = (parts.next()??, parts.next()??, parts.next()??);
+    let is_time = hours < 24 && minutes < 60 && seconds < 60 && parts.next().is_none();
+    is_time.then_some((hours * 60 + minutes) * 60 + seconds)
 }
 
 /// The `<Input>` and `<Key>` in a widget or in one of its parts.
@@ -401,6 +866,12 @@ fn read_trigger(node: Node) -> Trigger {
         control: input.and_then(read_control),
         key: key.filter(|key| !key.is_empty()).map(Into::into),
     }
+}
+
+/// Such as `#ff8000`.
+fn read_colour(name: &str) -> Option<u32> {
+    let digits = name.trim().strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    u32::from_str_radix(digits, 16).ok()
 }
 
 /// One of the numbered inputs of a widget from QLC+ 5.
@@ -437,4 +908,12 @@ fn read_control(node: Node) -> Option<Control> {
             elsewhere: signal("Monitor", default.elsewhere),
         },
     })
+}
+
+/// Whether a control of a matrix widget does something that QLCrs has too.
+pub(crate) fn is_known_matrix_control(kind: &str, resource: &str) -> bool {
+    match kind {
+        "Animation" => !matches!(resource, "Text" | "Image" | "Audio Spectrum"),
+        kind => !matches!(kind, "Text" | "Image"),
+    }
 }

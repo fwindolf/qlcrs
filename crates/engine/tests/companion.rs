@@ -1,0 +1,364 @@
+//! The file beside a project, which keeps what a file of QLC+ has no place for.
+
+use std::path::PathBuf;
+use std::time::Duration;
+use std::{env, fs};
+
+use qlcrs_core::{Command, DefKey, Fixture, FixtureDef, FixtureId, Modifier, Place, Show};
+use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
+use qlcrs_qlc::{Companion, Import, Library, Original, read_fixture, read_modifier};
+
+const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
+ <Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Small</Mode>
+  <ID>0</ID><Name>Left</Name><Universe>0</Universe><Address>0</Address><Channels>1</Channels>
+ </Fixture>
+ <Fixture><Manufacturer>Generic</Manufacturer><Model>Generic</Model><Mode>Generic</Mode>
+  <ID>1</ID><Name>Lamp</Name><Universe>0</Universe><Address>9</Address><Channels>1</Channels>
+ </Fixture>
+</Engine></Workspace>"#;
+
+/// Has the project in `old.qxw`, and is gone after the test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(test: &str) -> Self {
+        let name = format!("qlcrs-test-companion-{test}-{}", std::process::id());
+        let folder = Self(env::temp_dir().join(name));
+        fs::create_dir_all(&folder.0).unwrap();
+        folder.write("old.qxw", PROJECT);
+        folder
+    }
+
+    fn write(&self, file: &str, content: &str) {
+        fs::write(self.0.join(file), content).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.0.join(file)).unwrap()
+    }
+
+    fn open(&self, file: &str, library: &Library) -> Import {
+        open_project(&self.0.join(file), library).unwrap()
+    }
+
+    fn engine(&self, file: &str, library: &Library) -> Running<'_> {
+        let mut engine = Engine::new(Show::default(), |_| None);
+        let (state, path) = (self.0.join("running.json"), self.0.join(file));
+        let unsaved = Unsaved::read(&state, Some(&path));
+        engine.keep_state_in(state);
+        let import = self.open(file, library);
+        engine.open(Some(path), import.show, import.original, unsaved);
+        Running { engine, folder: self }
+    }
+
+    /// Opens `old.qxw` and saves it as `new.qxw`.
+    fn save(&self, library: &Library) -> Saved {
+        self.engine("old.qxw", library).save("new.qxw", library).unwrap()
+    }
+}
+
+struct Running<'a> {
+    engine: Engine,
+    folder: &'a Folder,
+}
+
+impl Running<'_> {
+    fn save(&mut self, file: &str, library: &Library) -> Result<Saved, String> {
+        let saved = self.engine.start_saving(self.folder.0.join(file))?.write(library);
+        self.engine.end_saving(saved.as_ref().ok());
+        saved
+    }
+
+    /// Patches a fixture of a type that the show does not have yet.
+    fn add_type(&mut self, model: &str) {
+        let show = self.engine.show();
+        let spot = &show.fixtures[&FixtureId(0)];
+        let def = FixtureDef { model: model.into(), ..(*show.definitions[&spot.def]).clone() };
+        let fixture = Fixture { def: DefKey::of(&def), address: 100, ..spot.clone() };
+        let commands =
+            vec![Command::PutDefinition(def.into()), Command::PutFixture(FixtureId(7), fixture)];
+        self.engine.apply("Test", "Add", commands).unwrap();
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Knows the spot, with this channel and these modes.
+fn library(channel: &str, modes: &[&str]) -> Library {
+    // Attributes can follow the name.
+    let name = channel.split('"').next().unwrap();
+    let modes: String = modes
+        .iter()
+        .map(|mode| format!(r#"<Mode Name="{mode}"><Channel Number="0">{name}</Channel></Mode>"#))
+        .collect();
+    let file = format!(
+        r#"<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Spot</Model>
+        <Channel Name="{channel}"/>{modes}</FixtureDefinition>"#
+    );
+    let mut library = Library::default();
+    library.add(read_fixture(&file).unwrap());
+    library
+}
+
+/// The first channel of the first fixture.
+fn channel(import: &Import) -> &str {
+    let show = &import.show;
+    &show.channels(&show.fixtures[&FixtureId(0)]).unwrap()[0].name
+}
+
+#[test]
+fn a_show_keeps_its_fixture_types_when_the_library_changes() {
+    let folder = Folder::new("keeps");
+    let old = library("Dimmer", &["Small"]);
+    assert!(folder.save(&old).changed.is_empty());
+    assert_eq!(folder.open("new.qxw", &old).skipped, []);
+
+    let new = library("Strobe", &["Small"]);
+    let import = folder.open("new.qxw", &new);
+    assert_eq!(channel(&import), "Dimmer");
+    let told: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
+    assert_eq!(told, ["Acme/Spot: the show keeps its own definition, the library has another"]);
+    // It also opens where nobody has the definition.
+    let import = folder.open("new.qxw", &Library::default());
+    assert_eq!((channel(&import), import.skipped.len()), ("Dimmer", 0));
+    // Without a companion there is only the library.
+    assert_eq!(channel(&folder.open("old.qxw", &new)), "Strobe");
+}
+
+#[test]
+fn only_has_types_that_come_from_a_file() {
+    let folder = Folder::new("types");
+    let show = folder.open("old.qxw", &library("Dimmer", &["Small"])).show;
+    let companion = Original::default().companion(&show);
+    assert_eq!(companion.definitions.keys().collect::<Vec<_>>(), [&DefKey("Acme/Spot".into())]);
+    assert_eq!(Companion::read(&companion.write()), Ok(companion));
+    // Nobody knows the spot here.
+    folder.save(&Library::default());
+    assert!(!folder.0.join("new.qxw.qlcrs").exists());
+}
+
+#[test]
+fn a_fixture_added_in_qlc_does_not_change_the_others() {
+    let folder = Folder::new("mode");
+    folder.save(&library("Dimmer", &["Small"]));
+    let added = r#"<Fixture><Manufacturer>Acme</Manufacturer><Model>Spot</Model><Mode>Large</Mode>
+        <ID>5</ID><Name>New</Name><Universe>0</Universe><Address>50</Address><Channels>1</Channels>
+        </Fixture></Engine>"#;
+    folder.write("new.qxw", &folder.read("new.qxw").replace("</Engine>", added));
+    let own = "Acme/Spot: the show keeps its own definition, the library has another";
+    let unknown = "New: no definition for Acme/Spot, so it works as plain dimmers";
+    for (library, new, expected) in [
+        (Library::default(), "Dimmer 1", vec![unknown]),
+        (library("Strobe", &["Small"]), "Dimmer 1", vec![unknown, own]),
+        (library("Strobe", &["Small", "Large"]), "Strobe", vec![own]),
+        (library("Strobe", &["Large"]), "Strobe", vec![own]),
+        // Nothing is different, there is only one more mode.
+        (library("Dimmer", &["Small", "Large"]), "Dimmer", vec![]),
+        // The same name for something else.
+        (library(r#"Dimmer" Default="9"#, &["Large"]), "Dimmer (2)", vec![own]),
+    ] {
+        let import = folder.open("new.qxw", &library);
+        let show = &import.show;
+        assert_eq!(channel(&import), "Dimmer");
+        assert_eq!(show.channels(&show.fixtures[&FixtureId(5)]).unwrap()[0].name, new);
+        let told: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
+        assert_eq!(told, expected);
+        let companion = Original::default().companion(show);
+        assert_eq!(Companion::read(&companion.write()), Ok(companion));
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_reported() {
+    let folder = Folder::new("unreadable");
+    let library = library("Dimmer", &["Small"]);
+    let newer = r#"{"version": 99, "fixtures": 5}"#;
+    for (file, reason) in [(newer, "needs a newer QLCrs"), ("not even JSON", "is damaged")] {
+        folder.write("old.qxw.qlcrs", file);
+        let import = folder.open("old.qxw", &library);
+        assert_eq!(channel(&import), "Dimmer");
+        let [told] = import.skipped.as_slice() else { panic!("{:?}", import.skipped) };
+        let told = told.to_string();
+        assert!(told.contains("old.qxw.qlcrs") && told.contains(reason), "{told}");
+    }
+}
+
+#[test]
+fn leaves_the_companion_of_another_show_alone() {
+    let folder = Folder::new("another");
+    let library = library("Dimmer", &["Small"]);
+    folder.write("new.qxw.qlcrs", "somebody's");
+    // With a type for the companion, and without.
+    for library in [&library, &Library::default()] {
+        let error = folder.engine("old.qxw", library).save("new.qxw", library).err().unwrap();
+        assert!(error.contains("new.qxw.qlcrs exists already"), "{error}");
+        assert_eq!(folder.read("new.qxw.qlcrs"), "somebody's");
+        assert!(!folder.0.join("new.qxw").exists());
+    }
+}
+
+#[test]
+fn a_save_that_fails_leaves_both_files_as_they_were() {
+    let folder = Folder::new("fails");
+    let library = library("Dimmer", &["Small"]);
+    let mut engine = folder.engine("old.qxw", &library);
+    folder.write("taken.qxw", "somebody's");
+    assert!(engine.save("taken.qxw", &library).is_err());
+    assert!(!folder.0.join("taken.qxw.qlcrs").exists());
+
+    engine.save("new.qxw", &library).unwrap();
+    let before = folder.read("new.qxw.qlcrs");
+    folder.write("new.qxw", "changed in QLC+");
+    engine.add_type("Wash");
+    assert!(engine.save("new.qxw", &library).is_err());
+    assert_eq!(folder.read("new.qxw.qlcrs"), before);
+}
+
+#[test]
+fn saving_again_adds_new_types() {
+    let folder = Folder::new("again");
+    let library = library("Dimmer", &["Small"]);
+    let mut engine = folder.engine("old.qxw", &library);
+    engine.save("new.qxw", &library).unwrap();
+    engine.add_type("Wash");
+    engine.save("new.qxw", &library).unwrap();
+    let companion = Companion::read(&folder.read("new.qxw.qlcrs")).unwrap();
+    let names: Vec<_> = companion.definitions.keys().map(|key| key.0.as_str()).collect();
+    assert_eq!(names, ["Acme/Spot", "Acme/Wash"]);
+}
+
+/// Unsaved edits only fit to the show they were made in.
+#[test]
+fn edits_come_back_although_the_library_is_another() {
+    let folder = Folder::new("edits");
+    folder.save(&library("Dimmer", &["Small"]));
+    let other = library("Strobe", &["Small"]);
+    let mut engine = folder.engine("new.qxw", &other);
+    engine.save("again.qxw", &other).unwrap();
+    engine.add_type("Wash");
+    engine.engine.tick(Duration::from_millis(20));
+    engine.engine.end();
+    let engine = folder.engine("again.qxw", &other);
+    assert!(engine.engine.snapshot().recovery.has_unsaved);
+    assert_eq!(engine.engine.show().fixtures.len(), 3);
+}
+
+/// QLC+ 4 saved the show in between, and what it forgot came from the companion.
+#[test]
+fn edits_of_a_completed_place_come_back() {
+    let folder = Folder::new("places");
+    let library = library("Dimmer", &["Small"]);
+    let place = |x| Place { position: [x, 2.0, 3500.0], is_locked: true, ..Place::default() };
+    let put = |x| vec![Command::PutPlaces(FixtureId(0), vec![place(x)])];
+    let mut running = folder.engine("old.qxw", &library);
+    running.engine.apply("Test", "Place", put(1.0)).unwrap();
+    running.save("new.qxw", &library).unwrap();
+    let file = folder.read("new.qxw");
+    assert!(file.contains(r#" ZPos="3500""#) && file.contains(r#" Locked="True""#), "{file}");
+    let file = file.replace(r#" ZPos="3500""#, "").replace(r#" Locked="True""#, "");
+    folder.write("new.qxw", &file);
+
+    let mut running = folder.engine("new.qxw", &library);
+    assert_eq!(running.engine.show().places[&FixtureId(0)], [place(1.0)]);
+    running.engine.apply("Test", "Move", put(9.0)).unwrap();
+    running.engine.tick(Duration::from_millis(20));
+    running.engine.end();
+    let mut running = folder.engine("new.qxw", &library);
+    assert_eq!(running.engine.show().places[&FixtureId(0)], [place(9.0)]);
+    assert!(running.save("last.qxw", &library).unwrap().changed.is_empty());
+    assert_eq!(folder.open("last.qxw", &library).show.places[&FixtureId(0)], [place(9.0)]);
+}
+
+/// New fixtures can have other numbers in the file, and the companion belongs to the file.
+#[test]
+fn the_companion_has_the_numbers_of_the_file() {
+    let folder = Folder::new("numbers");
+    let library = library("Dimmer", &["Small"]);
+    // The place of a fixture that is gone has the number.
+    let plan = r#"<Monitor DisplayMode="1"><FxItem ID="7" XPos="0" YPos="0"/></Monitor></Engine>"#;
+    folder.write("old.qxw", &PROJECT.replace("</Engine>", plan));
+    let mut running = folder.engine("old.qxw", &library);
+    running.add_type("Wash");
+    let place = Place { position: [1.0, 2.0, 3500.0], ..Place::default() };
+    let command = Command::PutPlaces(FixtureId(7), vec![place]);
+    running.engine.apply("Test", "Place", vec![command]).unwrap();
+    running.save("new.qxw", &library).unwrap();
+    folder.write("new.qxw", &folder.read("new.qxw").replace(r#" ZPos="3500""#, ""));
+    let show = folder.open("new.qxw", &library).show;
+    let (id, _) = show.fixtures.iter().find(|(_, lamp)| lamp.address == 100).unwrap();
+    assert_ne!(*id, FixtureId(7));
+    assert_eq!(show.places[id][0].position[2], 3500.0);
+}
+
+/// Files of these versions exist. When this fails, raise the version and keep reading them.
+#[test]
+fn reads_all_versions() {
+    let fixtures = r#""fixtures": ["<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Spot</Model></FixtureDefinition>"]"#;
+    let places = r#""places": [{"fixture": 0, "def": "Acme/Spot", "name": "Left", "head": 0, "copy": 0, "z": 1.5,
+        "rotation_x": 0.0, "rotation_z": 9.0, "zoom": 20, "is_locked": true}]"#;
+    let beats = r#""beats": {"source": "Internal", "bpm": 120500}"#;
+    let curves = r#""modifiers": [{"name": "Mine", "points": [[0, 0], [255, 9]]}]"#;
+    for file in [
+        format!(r#"{{"version": 1, {fixtures}}}"#),
+        format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
+        format!(r#"{{"version": 3, {fixtures}, {places}, {beats}}}"#),
+        format!(r#"{{"version": 4, {fixtures}, {places}, {beats}, {curves}}}"#),
+    ] {
+        let companion = Companion::read(&file).unwrap();
+        assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
+        let as_json = |file: &str| serde_json::from_str::<serde_json::Value>(file).unwrap();
+        assert_eq!(
+            as_json(&companion.write())["places"].as_array().unwrap().len(),
+            file.matches("rotation_x").count()
+        );
+        assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
+        assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
+    }
+}
+
+#[test]
+fn an_own_curve_goes_along_with_the_show() {
+    let folder = Folder::new("curve");
+    let mut mine = library("Dimmer", &["Small"]);
+    let curve = |end| Modifier { name: "Mine".into(), points: vec![(0, 0), (255, end)] };
+    mine.put_own_modifier(curve(200).into(), "unused".into());
+    let mut running = folder.engine("old.qxw", &mine);
+    let use_curve = |running: &mut Running, end| {
+        let mut lamp = running.engine.show().fixtures[&FixtureId(1)].clone();
+        lamp.modifiers.insert(0, "Mine".into());
+        let commands =
+            vec![Command::PutModifier(curve(end).into()), Command::PutFixture(FixtureId(1), lamp)];
+        running.engine.apply("Test", "Bend", commands).unwrap();
+    };
+    use_curve(&mut running, 200);
+    let told = running.save("new.qxw", &mine).unwrap().changed;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Mine.qxmt"), "{told:?}");
+    assert_eq!(read_modifier(&folder.read("Mine.qxmt")), Ok(curve(200)));
+
+    // Another computer has neither the file nor the curve.
+    let import = folder.open("new.qxw", &library("Dimmer", &["Small"]));
+    assert_eq!(import.skipped, []);
+    assert_eq!(*import.show.modifiers["Mine"], curve(200));
+
+    // The file follows the curve, but one of somebody else stays.
+    use_curve(&mut running, 100);
+    running.save("new.qxw", &mine).unwrap();
+    assert_eq!(read_modifier(&folder.read("Mine.qxmt")), Ok(curve(100)));
+    folder.write("Mine.qxmt", "other");
+    for _ in 0..2 {
+        let told = running.save("new.qxw", &mine).unwrap().changed;
+        assert!(told[0].contains("Mine 2.qxmt"), "{told:?}");
+    }
+    assert_eq!(folder.read("Mine.qxmt"), "other");
+    assert_eq!(read_modifier(&folder.read("Mine 2.qxmt")), Ok(curve(100)));
+
+    // Nobody has to copy what QLC+ has.
+    let mut known = library("Dimmer", &["Small"]);
+    known.add_modifier(curve(100));
+    assert_eq!(running.save("new.qxw", &known).unwrap().changed, [""; 0]);
+}

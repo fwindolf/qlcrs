@@ -8,7 +8,8 @@ paths:
   icon, shortcut and when it is available are decided in one place, or they drift apart.
 - A command for several items is sent to the engine as one change, so that one undo takes it back.
 - Playing and editing are different commands on different gestures. Selecting, searching, dragging or opening
-  something never changes what is on stage.
+  something never changes what is on stage. The one exception is the scene editor: as in QLC+, it shows its scene on
+  stage in design mode, and in operate mode only after somebody turns "Blind" off.
 - A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
   drops what no longer exists.
 - Dragging is a second way to do something that a menu or key does too, and both send the same command. The place

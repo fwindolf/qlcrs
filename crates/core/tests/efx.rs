@@ -22,7 +22,7 @@ fn moving_head() -> FixtureDef {
         colour: None,
         fine,
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     FixtureDef {
         manufacturer: "Test".into(),
@@ -40,6 +40,7 @@ fn moving_head() -> FixtureDef {
             heads: vec![vec![3]],
             ..FixtureMode::default()
         }],
+        ..FixtureDef::default()
     }
 }
 
@@ -164,4 +165,34 @@ fn a_head_without_pan_and_tilt_uses_those_of_the_fixture() {
     assert_eq!((head.pan, head.pan_fine, head.tilt), (Some(0), Some(1), Some(2)));
     assert_eq!(head.dimmer, Some(3));
     assert_eq!(moving_head().head("4ch", 1), None);
+}
+
+#[test]
+fn the_preview_moves_like_the_stage() {
+    let second = entry(HEAD_2);
+    let efx = Efx { fixtures: vec![entry(HEAD), second], spread: Spread::Serial, ..line() };
+    let speed = Speed { duration: 4000, ..Speed::default() };
+    let mut preview = EfxPreview::new(efx.clone(), speed);
+    let places = preview.advance(1000);
+    assert!(places[1].is_some(), "does not wait for its turn");
+    let (x, _) = places[0].unwrap();
+    assert!((x - 127.0).abs() < 0.01, "{x} is not half way");
+
+    // A round of two seconds, from the same point.
+    preview.change(efx.clone(), Speed { duration: 2000, ..speed });
+    let (x, _) = preview.advance(500)[0].unwrap();
+    assert!((x - 27.0).abs() < 0.01, "{x} is not at the end");
+
+    let shape = preview.outline();
+    let ends =
+        shape.iter().fold((f32::MAX, f32::MIN), |(low, high), (x, _)| (low.min(*x), high.max(*x)));
+    assert_eq!(ends, (27.0, 227.0));
+}
+
+#[test]
+fn a_preview_that_is_over_starts_again() {
+    let efx = Efx { order: RunOrder::Once, ..line() };
+    let mut preview = EfxPreview::new(efx, Speed { duration: 1000, ..Speed::default() });
+    let starts: Vec<_> = (0..8).map(|_| preview.advance(400)[0].is_some()).collect();
+    assert!(starts[..2] == [true; 2] && starts[4..].contains(&true), "{starts:?}");
 }

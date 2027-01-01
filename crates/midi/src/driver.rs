@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use qlcrs_core::DeviceRef;
-use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request, Role};
+use qlcrs_core::{DeviceRef, KnownDevice, Role};
+use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request};
 
 use crate::find::{Found, find};
 use crate::message::{self, Clock, OUTPUTS, Settings};
@@ -15,6 +15,8 @@ pub struct Midi<P: Ports> {
     /// Open devices by ID. Lines can share them, because some systems open a device only once.
     inputs: BTreeMap<String, (P::Input, Listeners)>,
     outputs: BTreeMap<String, P::Output>,
+    /// What the engine was told last.
+    known: Option<Vec<KnownDevice>>,
 }
 
 /// The lines that listen to a device.
@@ -38,13 +40,19 @@ struct Line {
 
 impl<P: Ports> Midi<P> {
     pub fn new(ports: P) -> Self {
-        Self { ports, lines: BTreeMap::new(), inputs: BTreeMap::new(), outputs: BTreeMap::new() }
+        let (inputs, outputs) = Default::default();
+        Self { ports, lines: BTreeMap::new(), inputs, outputs, known: None }
     }
 
     /// Notices devices that came or went.
     fn look_around(&mut self, replies: &Replies) {
         let inputs = self.ports.inputs();
         let outputs = self.ports.outputs();
+        let known = known_devices(&inputs, &outputs);
+        if self.known.as_ref() != Some(&known) {
+            replies.send(Reply::Devices(known.clone()));
+            self.known = Some(known);
+        }
         let gone = |devices: &[Device], id: &String| !devices.iter().any(|device| device.id == *id);
         self.inputs.retain(|id, _| !gone(&inputs, id));
         self.outputs.retain(|id, _| !gone(&outputs, id));
@@ -160,6 +168,34 @@ impl<P: Ports> Midi<P> {
     }
 }
 
+/// Many controllers are in both lists.
+fn known_devices(inputs: &[Device], outputs: &[Device]) -> Vec<KnownDevice> {
+    let mut known: Vec<KnownDevice> = Vec::new();
+    for (devices, roles) in
+        [(inputs, &[Role::Input][..]), (outputs, &[Role::Output, Role::Feedback])]
+    {
+        for (line, Device { id, name }) in (0..).zip(devices) {
+            let roles = roles.iter().map(|&role| (role, message::options(role)));
+            let same = |known: &&mut KnownDevice| {
+                known.device.id.as_ref() == Some(id) && known.name == *name
+            };
+            match known.iter_mut().find(same) {
+                Some(device) => device.roles.extend(roles),
+                None => known.push(KnownDevice {
+                    device: DeviceRef {
+                        id: Some(id.clone()),
+                        name: Some(name.clone()),
+                        line: Some(line),
+                    },
+                    name: name.clone(),
+                    roles: roles.collect(),
+                }),
+            }
+        }
+    }
+    known
+}
+
 /// Runs on a thread of the operating system, so that nothing delays a button.
 fn hear(listeners: &Listeners, message: &[u8], replies: &Replies) {
     let mut listeners = listeners.lock().expect("listening does not panic");
@@ -204,6 +240,7 @@ impl<P: Ports> Driver for Midi<P> {
                     values: None,
                     sent: [None; OUTPUTS],
                 };
+                replies.send(Reply::Settings { line: id, options: line.settings.options(role) });
                 self.lines.insert(id, line);
                 // Connects with the next look around, when all lines of the show are known. Which
                 // device belongs to which line can depend on the other lines.
@@ -223,7 +260,12 @@ impl<P: Ports> Driver for Midi<P> {
                 let message = message::light(channel, light, line.settings);
                 self.send_and_report(id, message.as_slice(), replies);
             }
-            Request::Ping { .. } => {}
+            // The engine sends no sounds here.
+            Request::Play { .. }
+            | Request::Adjust { .. }
+            | Request::EndSound { .. }
+            | Request::Listen(_)
+            | Request::Ping { .. } => {}
         }
     }
 

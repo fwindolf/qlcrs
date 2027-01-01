@@ -1,9 +1,12 @@
 use std::io::{self, BufRead, Write};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{LineId, LineState, Reply, Request};
+
+/// How many replies can wait for the engine. Devices in a network can send faster than it reads.
+const MOST_REPLIES: usize = 1024;
 
 /// What an adapter does with its devices.
 pub trait Driver {
@@ -17,13 +20,15 @@ pub trait Driver {
 }
 
 /// The way back to the engine. It can be cloned and used from any thread.
+///
+/// Sending waits while too much is on the way already.
 #[derive(Clone, Debug)]
-pub struct Replies(Sender<Reply>);
+pub struct Replies(SyncSender<Reply>);
 
 impl Replies {
     /// For tests, without an engine.
     pub fn channel() -> (Self, Receiver<Reply>) {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::sync_channel(MOST_REPLIES);
         (Self(sender), receiver)
     }
 
@@ -34,6 +39,19 @@ impl Replies {
 
     pub fn line(&self, line: LineId, state: LineState) {
         self.send(Reply::Line { line, state });
+    }
+}
+
+/// Tells the engine the state of a line when it changes.
+#[derive(Clone, Debug, Default)]
+pub struct Told(Option<LineState>);
+
+impl Told {
+    pub fn tell(&mut self, line: LineId, state: LineState, replies: &Replies) {
+        if self.0.as_ref() != Some(&state) {
+            replies.line(line, state.clone());
+            self.0 = Some(state);
+        }
     }
 }
 
@@ -86,4 +104,31 @@ fn write_replies(replies: &Receiver<Reply>) -> io::Result<()> {
         out.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn a_flood_waits_for_the_engine() {
+        let (replies, received) = Replies::channel();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let counter = sent.clone();
+        let flood = thread::spawn(move || {
+            for number in 0..5 * MOST_REPLIES as u64 {
+                replies.send(Reply::Pong { number });
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        for (read, reply) in (1..).zip(&received) {
+            assert_eq!(reply, Reply::Pong { number: read as u64 - 1 });
+            assert!(sent.load(Ordering::SeqCst) <= read + MOST_REPLIES);
+        }
+        flood.join().unwrap();
+        assert_eq!(sent.load(Ordering::SeqCst), 5 * MOST_REPLIES);
+    }
 }

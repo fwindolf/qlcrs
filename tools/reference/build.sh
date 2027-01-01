@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds QLC+'s engine and the reference program: build.sh <5.4.0|4.14.3> <output folder>
 # Afterwards the folder holds `reference` and QLC+'s `resources`, and with 4.14.3 also
-# `reference-console`, which has the virtual console.
+# `reference-console`, which has the virtual console. `packets` records what the network plugins send.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2" && out=$(cd "$2" && pwd)
@@ -24,6 +24,16 @@ if [ "$1" = 4.14.3 ]; then
     universe=$out/src/engine/src/universe.cpp
     sed -i 's|(float(value) / pow(255.0, channelCount))|(float(value) / float(pow(256.0, channelCount) - 1))|' "$universe"
     grep -q 'float(pow(256.0, channelCount) - 1)' "$universe"
+    # Simple Desk counts channels over all universes, and these three expect the address in the universe.
+    # After the first universe, everything would be a dimmer, fade in from 0 and reset nothing.
+    fade=$out/src/engine/src/fadechannel.cpp fader=$out/src/engine/src/genericfader.cpp
+    desk=$out/src/ui/src/simpledeskengine.cpp
+    sed -i 's|m_channels\[0\] -= fixture->address()|m_channels[0] -= fixture->universeAddress()|' "$fade"
+    sed -i 's|preGMValue(fc.address()))|preGMValue(fc.addressInUniverse()))|' "$fader"
+    sed -i 's|setChannelDefaultValue(channel, |setChannelDefaultValue(channel \& 0x01FF, |' "$desk"
+    grep -q 'fixture->universeAddress()' "$fade"
+    grep -q 'preGMValue(fc.addressInUniverse())' "$fader"
+    grep -q 'channel & 0x01FF, ' "$desk"
 fi
 # Scripts that use random numbers get the same ones in every run.
 for script in $(grep -l 'Math\.random' "$out"/src/resources/rgbscripts/*.js); do
@@ -40,7 +50,7 @@ qt_dir=/usr/lib/$(uname -m)-linux-gnu/cmake/Qt$qt
 cmake -S "$out/src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DQT_DIR=$qt_dir" "-DQt${qt}_DIR=$qt_dir"
 target=qlcplusengine
 [ "$1" = 4.14.3 ] && target=qlcplusui
-ninja -C "$out/build" "$target"
+ninja -C "$out/build" "$target" artnet e131 osc
 
 engine=$out/src/engine
 library=$out/build/engine/src
@@ -58,4 +68,11 @@ if [ "$1" = 4.14.3 ]; then
         $(pkg-config --cflags --libs Qt5Core Qt5Gui Qt5Widgets Qt5Multimedia Qt5Script) \
         "-L$library" "-L$ui" -lqlcplusui -lqlcplusengine "-Wl,-rpath,$library" "-Wl,-rpath,$ui"
 fi
+plugins=$out/src/plugins/interfaces
+moc=/usr/lib/qt5/bin/moc
+[ "$qt" = 6 ] && moc=/usr/lib/qt6/libexec/moc
+"$moc" "$plugins/qlcioplugin.h" -o "$out/moc_plugin.cpp"
+# shellcheck disable=SC2046
+g++ -std=c++20 -fPIC -w -rdynamic "$here/packets.cpp" "$plugins/qlcioplugin.cpp" "$out/moc_plugin.cpp" \
+    -o "$out/packets" "-I$plugins" $(pkg-config --cflags --libs "Qt${qt}Core" "Qt${qt}Network")
 ln -sfn src/resources "$out/resources"

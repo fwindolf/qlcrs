@@ -1,13 +1,14 @@
 //! Opens the real window with a real engine, but without a screen and without devices.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
-use qlcrs_core::Show;
+use qlcrs_core::{ChannelDef, FixtureDef, FixtureMode, GenericMode, LiveAction, Modifier, Show};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
@@ -21,8 +22,66 @@ pub struct Screen {
     pub session: Entity<Session>,
 }
 
+/// The folder for what the user adds to the library. It is only there after something was.
+pub fn own_library(socket: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{socket}-library"))
+}
+
+/// Switches the whole grid on and off. Has an option of its own.
+const FLASH: &str = r#"(function () {
+    var algo = new Object;
+    algo.apiVersion = 2;
+    algo.name = "Flash";
+    algo.acceptColors = 1;
+    algo.speed = 1;
+    algo.properties = ["name:speed|type:range|display:Speed|values:1,9|write:setSpeed|read:getSpeed"];
+    algo.setSpeed = function (speed) { algo.speed = speed; };
+    algo.getSpeed = function () { return algo.speed; };
+    algo.rgbMapStepCount = function (width, height) { return 2; };
+    algo.rgbMap = function (width, height, rgb, step) {
+        return Array(height).fill(Array(width).fill(step ? 0 : rgb));
+    };
+    return algo;
+})()"#;
+
+/// "Spot" and "Wash" have a small and a large mode, "Generic RGB" one for each order of colours.
+fn library(socket: &str) -> Library {
+    let mut library = Library::default();
+    for model in ["Spot", "Wash"] {
+        let mut def = FixtureDef {
+            manufacturer: "Maker".into(),
+            model: model.into(),
+            ..FixtureDef::default()
+        };
+        for name in ["Dimmer", "Pan", "Tilt", "Gobo", "Prism"] {
+            def.channels.push(ChannelDef { name: name.into(), ..ChannelDef::default() });
+        }
+        for (name, channels) in [("Small", 3), ("Large", 5)] {
+            let channels = (0..channels).collect();
+            def.modes.push(FixtureMode { name: name.into(), channels, ..FixtureMode::default() });
+        }
+        library.add(def);
+    }
+    let mut rgb = Arc::new(FixtureDef::generic("Generic", "Generic RGB"));
+    for order in ["RGB", "GRB"] {
+        let mut mode = GenericMode::pixels(order, 1);
+        mode.name = order.into();
+        mode.add_to(&mut rgb);
+    }
+    library.add(Arc::unwrap_or_clone(rgb));
+    for (name, points) in [("Half", vec![(0, 0), (255, 127)]), ("Invert", vec![(0, 255), (255, 0)])]
+    {
+        library.add_modifier(Modifier { name: name.into(), points });
+    }
+    library.keep_own_in(own_library(socket));
+    for name in ["Rows", "Stripes"] {
+        library.add_script(&FLASH.replace("Flash", name));
+    }
+    library
+}
+
 pub(crate) fn start_engine(socket: &str) {
-    let server = Server::listen(socket, Library::default()).unwrap();
+    let server = Server::listen(socket, library(socket), None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
 }
 
@@ -41,6 +100,8 @@ pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
     let window = cx.open_window(size(px(1200.0), px(800.0)), |window, cx| {
         let view = cx.new(|cx| App::new(session.clone(), window, cx));
         app = Some(view.clone());
+        // Fields only notice that they are left in an active window.
+        window.activate_window();
         Root::new(view, window, cx)
     });
     let screen = Screen { window: window.into(), app: app.unwrap(), session };
@@ -71,5 +132,32 @@ impl Screen {
             window.click(id, cx);
         })
         .unwrap();
+    }
+
+    /// Presses keys such as `main-c`, where `main` is Command on a Mac and Ctrl elsewhere.
+    pub fn press(&self, keys: &[&str], cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            for key in keys {
+                window.render_frame(cx);
+                let main = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+                window.press(&key.replace("main", main), cx);
+            }
+        })
+        .unwrap();
+    }
+
+    pub fn write(&self, text: &str, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(text, cx);
+        })
+        .unwrap();
+    }
+
+    /// Waits until the engine has done everything that was asked before.
+    pub fn settle(&self, cx: &mut TestAppContext) {
+        let on = self.session.read_with(cx, |session, _| session.now().live.blackout);
+        self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(!on), cx));
+        self.wait(cx, |session| session.now().live.blackout != on);
     }
 }

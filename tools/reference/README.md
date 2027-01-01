@@ -14,20 +14,173 @@ For QLC+ 4.14.3, add `--qlc4` before the paths. It leaves out effects that QLC+ 
 matrices that QLC+ 5 draws differently, functions that count in beats, which QLC+ 4 reads as
 milliseconds, and palettes, which only the UI of QLC+ 5 has.
 
-Scenes, collections, chasers, sequences, effects (EFX) and RGB matrices are compared so far.
+Scenes, collections, chasers, sequences, effects (EFX), RGB matrices and shows are compared so far.
 Functions that QLCrs cannot play yet are left out, for example the ones that have their times in
 the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because there are no input
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
-speeds, because real ones mostly count whole beats.
+speeds, because real ones mostly count whole beats. `make-pads.py` makes projects for the virtual console with an XY
+pad that has every kind of preset, because real pads hardly use them. `make-controllers.py` makes projects whose
+controllers have input profiles with every kind of control, and puts these profiles into the resources of QLC+.
 
 Functions run at different levels, which change halfway. QLC+ leaves the scene of a dimmed sequence
-dimmed after the sequence has ended. QLCrs does not, so the reference program corrects that.
+dimmed after the sequence has ended. A function that a chaser starts twice in a row, or that a cue
+list plays again, loses the level of the chaser and shows at full. QLCrs does neither, so the
+reference program corrects both.
+
+The test of a chaser in random order starts at the step that is selected in the editor. QLC+ starts at another one. The
+function also keeps its level, which QLC+ sets to full for the test.
+
+Shows, which are `Timeline` in the code, play from the beginning, and with 5.4.0 also from the start of some items.
+Sound is not compared. The reference program ignores the end of a sound, because
+4.14.3 crashes there without the file. How loud each frequency of the sound input is was recorded once from the
+`AudioCapture` of both versions, for the tests in `crates/audio/src/spectrum.rs`. `qlcrs-audio` plays sounds, and differs from QLC+ on purpose:
+
+- A show follows the sound that plays in it, so that the lights stay with the music when the sound card has another
+  idea of a second. It runs at half to double speed until both are at the same place. In QLC+, both go their own way.
+- A sound whose file or device is missing takes as long as its function says, and clients see why it cannot be heard.
+  In QLC+, a sound without its file never ends by itself.
+- A sound goes on at its place when its device comes back or its adapter restarts. Until then, it plays on the
+  default device.
+
+The names of sound devices in projects come from Qt and are not the same on every system. A sound whose device has
+another name here plays on the default one, and clients are told so.
+
+What is heard is up to a tenth of a second behind its position, because the sound card has a buffer that long.
+
+These differences between shows are left out:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The level of a show only dims its first track. | It dims all of them. |
+| From the middle of an item, a chaser that loops starts with its first step. | It is where it would be. |
+| 4.14.3 runs the steps of an item one tick early if the item does not start exactly on a tick. | Like in 5.4.0. |
+| 4.14.3 adds up the durations in a collection to know how long it lasts in a show. | Like in 5.4.0, the longest one counts. |
+| In 4.14.3, a function does not play again if its next item follows at once, and the first of two items that overlap ends it for both. | Like in 5.4.0. |
+| A show inside a show stops after a tick if its next item follows at once. | It plays again. |
+| An item that never ends is over at once if it starts later than 0. | It never ends. |
+| A running show ignores that it should start from another position. | It goes there. |
 
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.
 
 QLC+ sends zeros when it starts. QLCrs goes on where it was, see the [README](../../README.md). The
 comparison does not cover this.
+
+## Network packets
+
+`packets/*.txt` hold what the network plugins of QLC+ do with universes and inputs: the steps, and below each one the
+packets that it sends and the values that it reports. Both versions do the same. `packets` runs a file again, without
+sending anything:
+
+    target/qlcplus-5.4.0/packets target/qlcplus-5.4.0/build/plugins/artnet/src/libartnet.so < tools/reference/packets/artnet.txt
+
+Tests of `qlcrs-artnet`, `qlcrs-sacn` and `qlcrs-osc` do the same steps and compare the packets and values. They leave
+out the numbers of packets, the address of the network card, what the program calls itself, and frames that are
+repeated.
+
+QLCrs differs from QLC+ on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The number of the first E1.31 packet is 1, so receivers can ignore the first 20 after a restart. | The first frame goes out twice, with numbers that get past that. |
+| An E1.31 input ignores the multicast address of the project and always listens to the one of its universe. | It listens to the address of the project. |
+| Without a multicast address, universes after 255 have none that works. | They get the one that the standard gives their number. |
+| Answers to a search for Art-Net devices name the universe of QLC+, even if the patch sets another. | They name the one in the network. |
+| If an Art-Net universe is an input and an output, the answer names the input only. | There is an answer for each. |
+| An Art-Net input gets nothing if the last byte of its universe in the network is 128 or more. | It gets its values. |
+| Answers to a search for Art-Net devices have 8 bits of the universe where the standard has 4. | They have 4. |
+| Only the first of several inputs for the same Art-Net universe gets values. | All of them do. |
+| An Art-Net node stays in the list for good. | It goes when it has not answered for 10 seconds. |
+| OSC sends no dark channels at the start. | It sends all channels in use, because the receiver may still have others from before. |
+| An OSC control that was not used yet gets no light if its profile does not know its path. | It gets the light as soon as it is used. |
+| Every OSC name in a profile is used as a path. | Only those that begin with `/` are, for the others the path that came in counts. |
+| An OSC path that ends with `_` and a letter counts as the first part of a control. | It is a control of its own. |
+| Texts and binary data in an OSC message shift the numbers after them. | They are skipped. |
+
+## USB cables
+
+`qlcrs-usbdmx` has no recordings to compare with. Its tests play the other end of a cable and expect the bytes that
+are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| The protocol and speed of a cable belong to the computer. | They are the settings `mode` and `frequency` of a patch, which QLC+ ignores. |
+| A cable that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| "Open RX" lets a cable without a chip of its own receive. | Not yet, because plain bytes do not show where a frame begins. |
+| A Pro shows data with any start code as light. | Only the start code 0 is for lights. |
+| Before the first frame, a cable gets zeros or nothing, depending on its kind. | It gets nothing. |
+| A Vince cable is told to stop when it is closed. | It is not, because after a restart the light would go out. |
+| DMX4ALL cables get only what is not dark at the start. | They get the rest, too, but last. |
+| The MIDI ports of a Pro Mk2 can be used. | Not yet. |
+
+## HID devices
+
+`qlcrs-hid` has no recordings either. Its tests play the devices with the bytes in the sources of QLC+ 4.14.3.
+QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| A device that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| Of several equal joysticks, the position decides. | The setting `port` of the patch decides. |
+| A DMX interface gets zeros when QLC+ starts. | It gets nothing before the first frame. |
+| The merger mode belongs to the computer. | It is the setting `merger` of a patch. |
+| Of the axes of a joystick, macOS shows the last 8 bits. | It shows the first 8, like the other systems. |
+| Two joysticks of one name and one USB adapter differ by position. | They differ by the number that Linux gave them, after the USB port. |
+| On Windows, an axis that a joystick leaves out can hide the one after it. | The axes follow each other. |
+
+## Loopback, OS2L and ENTTEC wings
+
+Their tests expect what is in the sources and unit tests of QLC+ 4.14.3. QLCrs differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| Only one universe gets OS2L. | Every universe that is patched to it. |
+| Half a message of one OS2L program mixes with those of others. | Each program has its own messages. |
+| A wing that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
+| Wings are in the list of outputs, too, and do nothing there. | They are not, and a project that uses one is told so. |
+| After a page change, only the button that was used shows the number of the page. | Both buttons for pages show it. |
+| A button that is down when a wing is first heard counts once it is pressed again. | It counts at once. |
+| Only the last universe that opened a loop as input gets it. | All of them. |
+
+## Saved projects
+
+With `--saved`, before the paths and after `--qlc4` and `--console`, QLC+ plays what QLCrs saves instead of the
+original file. The project is written without the help of the original, so nothing that QLCrs gets wrong is hidden by
+what it copies.
+
+With `--edited` instead, QLCrs first changes every function and widget, and QLC+ plays the original file with
+these edits in it.
+
+Beside a saved `show.qxw` is a `show.qxw.qlcrs`, which QLC+ ignores. It keeps the fixture types as they were, so a
+show still means the same channels when the library changes. QLC+ always takes the types of its library. Delete the
+file to do the same in QLCrs. Whoever copies or renames a show takes both files.
+It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when it saves: the third coordinate, two
+of the three rotations, the fixed zoom and the lock.
+QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
+the beats start, and every change of tempo. What somebody changes in QLC+ counts more than the file.
+The curves of channels are in the file, too, and count more than those of the library, because another computer may
+not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
+have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.
+
+## Fixture groups
+
+The arrows in the editor of a fixture group put fixtures into a row or column of the grid. QLCrs does the same, but
+
+- it ends at the edge of the grid and says how many are left. QLC+ goes on outside, where nobody sees them and no
+  matrix reaches them.
+- it also replaces what is in the top left cell. QLC+ takes that cell for "no cell chosen" and uses the first free one.
+
+## Fixtures
+
+A fixture that is changed to a mode with fewer channels loses the values of the channels it no longer has, in scenes,
+sequences, sliders and channel groups. QLC+ 4 keeps them in scenes and sends them to the addresses behind the fixture,
+where they move another one.
+
+An RGB panel is wired as in QLC+ 4, but
+
+- the fixtures of a panel that is wired along its columns are called "Column 1", not "Row 1", because that is what
+  each of them is. Their size is that of a column, where QLC+ divides the height by the number of columns.
+- a fixture never goes on in the next universe. QLC+ offers that as an experiment.
 
 ## Virtual console
 
@@ -39,11 +192,22 @@ It presses buttons, moves sliders, turns pages, switches frames off and on, and 
 controllers. The DMX values and the lights that controllers get have to be the same. `--shrink`
 prints the fewest steps that still make a difference, for single projects.
 
-Frames, buttons, sliders, speed dials and labels are compared. The reference program deletes other
-widgets, because QLCrs does not have them yet, and starts no function with the show. Buttons that
+Frames, buttons, sliders, speed dials, cue lists, XY pads, matrix widgets and labels are compared. The reference program deletes other
+widgets, because QLCrs does not have them yet or, for clocks and audio triggers, because QLC+ counts real seconds and
+listens to a microphone there, and starts no function with the show. Buttons that
 stop everything are not used. The lights of function sliders under a submaster are not compared,
 because those sliders jump to the dimmed level only sometimes. The lights of a dial's tap button and
-fader are not compared either, because QLC+ sends them from timers.
+fader are not compared either, because QLC+ sends them from timers. Neither are the lights of a cue
+list's fader in steps mode, and of its play button if it has light values of its own, because QLC+
+leaves both out. The crossfader is not moved while a cue list pauses. Of an XY pad, only the lights of its pan and
+tilt faders are compared: QLC+ keeps those of presets on after their effect has ended, never lights those of head
+presets, and sends none for the other controls. Pads of QLC+ 5 files that start between two whole positions are left
+out, because QLC+ 4 reads those as 0. The list of patterns of a matrix widget is not used, only its own buttons, knobs
+and colours.
+
+QLC+ moves the sliders of relative controls in threads of their own. The reference program moves them with the ticks.
+While such a control is not in its middle, the light of its slider is not compared. Only sliders have relative controls
+and encoders here, not dials.
 
 QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+:
 
@@ -60,6 +224,55 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | A submaster keeps the hidden limits that it had as a level slider. | It goes from 0 to 255. |
 | A slider moves with a function that it had before, though it does something else now. | It does not. |
 | Applying a speed dial that nobody has turned yet sets all times to 0. | It sends the time that the dial shows. |
+| A cue list forgets the cue that was chosen while it paused. | It goes on with that cue. |
+| Pausing a cue list only holds the running cue and the one before. | It also holds older cues that still fade out. |
+| A cue list that is stopped while it pauses leaves its lights on. | They fade out. |
+| A pause sets the cues after it to the level that the first one had. | They get the level of now. |
+| The position of the crossfader also dims the chaser when something else starts it. | It only counts for the cue list. |
+| A cue list ignores the button that starts it again right after its last cue. | It starts. |
+| After a new speed, a cue list forgets which cue is selected. | It does not. |
+| A fader for pan or tilt without one for the fine value reaches 254 and changes the fine value. | It reaches 255 and leaves the fine value alone. |
+| A fader for pan also moves tilt back to where its own fader is, and the other way round. | Tilt stays where the mouse left it. |
+| Letting go of the button of an XY pad preset presses it again. | Only pressing counts. |
+| An XY pad stays in a preset whose effect or scene was stopped elsewhere, and then does not move its heads. | The preset ends. |
+| An XY pad stops its effect one tick late. | It stops at once. |
+| After a scene preset is turned off, the area of an XY pad is shown, but its faders ignore it. | They keep to it. |
+| A preset for the end of an XY pad gives the light of the fader one step more than the mouse there. | The light is the same. |
+| A scene preset does not follow an XY pad that has moved its heads before. | It always does. |
+| A clock skips a planned function if it misses its second, and stops planning when two have the same time. | It starts all of them, up to ten seconds late. |
+| A control that latches presses and releases with its two light values. If the lower one is not 0, that is two presses. | It is always one press and one release. |
+| An encoder that repeats its value gets stuck near it, and ignores where the mouse has moved its slider. QLC+ 5 corrects this. | Like in QLC+ 5. |
+| Opening the page of a frame that is open already rounds where the sliders with relative controls are. | Nothing happens. |
+| The page buttons of a frame that is off keep the light of the page before. | They show the page. |
+| Audio triggers round what they hear to their height in pixels. | They have 256 steps. |
+| Audio triggers count from 0 again above the loudest value. | They stay at 255. |
+| Audio triggers go on in a frame that is off. | They stop, like in QLC+ 5. |
+| All audio triggers share one volume of the input, which the last one sets. | Each has its own. |
+| A submaster dims the input of audio triggers, and their channels once more. | It only dims the input. |
+| After a preset for heads has stopped an effect or a scene, the next press on that one's preset does nothing. | It starts again. |
+| A submaster, or turning a frame on, stops a matrix that something else has started if a matrix widget there is at 0. | It goes on. |
+| A control for a button of a matrix widget presses it again when it is let go. | Only pressing counts, like in QLC+ 5. |
+
+Clocks also do what QLC+ 5 adds: planned functions can have days, an end and repeats, a countdown can start functions,
+and a control turns the plan on or off. These and other parts of QLC+ 5 are different there:
+
+| QLC+ 5.4.0 | QLCrs |
+| --- | --- |
+| A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
+| A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
+| A key that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
+| The control of a page of the console opens it, and other controls only count on the open page. | It turns the page off and on, and controls count on all pages, because the engine does not know which page is open. Keys do the same as in QLC+ 5. |
+| The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
+| A bar of audio triggers can move a slider beyond its limits. | The limits count, like in QLC+ 4. |
+| A control that turns audio triggers on only does so while it is held. | Every press changes it. |
+| Bars of audio triggers that were set up in version 4 react differently, because the bars show decibels. | Audio triggers of version 4 files measure like version 4. |
+| A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
+
+Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, each widget has its own colours and
+pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.
+
+QLC+ 4 drops what it does not know of a clock or of audio triggers when it saves a show, such as the control for their
+volume. When the sound input is lost, the bars of audio triggers stay where they are, like in QLC+.
 
 These differences are left out of the comparison instead (`can_compare` in `crates/compare/src/console.rs`):
 
@@ -73,3 +286,33 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | A speed dial that stops being endless sends the time that its number fields show before the new one. | It only sends the new one. |
 | After a pause of 30 s, tapping starts over, but the taps from before still count for the average. | They do not. |
 | A speed dial changes the functions of the show, so its times are saved with it. | They count until the show is closed or somebody edits the speed. |
+| Skipping to another cue in the middle of a crossfade shows it at full. | It gets the level of the crossfader. |
+| A crossfade between two cues with the same scene goes dark. | The scene stays on. |
+| A crossfade between two steps of a sequence goes dark. | The next step comes at the end of the fader. |
+| The cues of old files become a chaser whose steps last no time. | Each cue lasts until somebody goes on. |
+| The crossfader and submasters do not dim cues that are collections. | They do. |
+| What a matrix widget changes is saved with the show. | It counts until the show is closed or somebody edits the matrix. |
+| A new pattern with fewer steps can leave a ping-pong matrix beyond its last step for good. | It turns around at the last step. |
+| Matrix widgets of old files can wait for the next loop with their changes. | Changes always count from the next step on. |
+| The kinds of light of a speed dial's presets are lost when the show opens. | They stay. |
+| An inverted slider that waits for its controller compares the positions the wrong way round, so it moves too early or never. | It compares them the right way round. |
+
+Nothing is edited while the comparison plays. There, one more thing differs: a channel that somebody unticks in the
+scene editor stays lit in QLC+ until the editor closes. In QLCrs, it goes dark at once.
+
+## Simple Desk
+
+    cargo run --release -p qlcrs-compare -- --qlc4 --desk target/qlcplus-4.14.3/reference-console target/qlcplus-4.14.3/resources target/shows
+
+It holds and resets channels and plays cues while functions play. Hardly any public show has cues that fade, so with
+`--edited` every show gets some first.
+
+QLC+ 4 counts channels over all universes here, but reads some of them as addresses in one universe. After the first
+universe, every channel is a dimmer that fades in from 0, and a reset does not bring back its default. `build.sh`
+corrects this. These differences are left out of the comparison instead:
+
+| QLC+ 4.14.3 | QLCrs |
+| --- | --- |
+| Flashing a playback that runs shows nothing, and then its light goes out. | The first cue shows as well, and the playback goes on. |
+| Resetting a channel that Simple Desk does not hold can make it dark for good. | Nothing happens. |
+| Choosing another cue in the list also holds the channels of the cue before. | It holds only those of the chosen cue. |

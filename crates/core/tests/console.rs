@@ -55,6 +55,23 @@ fn widgets_stay_without_the_things_they_control() {
 }
 
 #[test]
+fn a_copy_fits_a_show_that_lost_what_it_used() {
+    let old = desk();
+    let copy = |id| old.show().console[&id].clone();
+    let mut history = desk();
+    let gone = vec![Command::RemoveFunction(LOOK), Command::RemoveFixture(PAR)];
+    history.apply("test", "Remove", gone).unwrap();
+    assert_eq!(copy(BUTTON).only_existing(history.show()), button(SONGS, None));
+    assert_eq!(copy(SLIDER).only_existing(history.show()), slider(SONGS, &[(PAR_2, 2)]));
+    assert_eq!(copy(SLIDER).only_existing(old.show()), copy(SLIDER));
+    // The fixture is there, but without the channel.
+    let short = Fixture { mode: "1ch".into(), ..old.show().fixtures[&PAR_2].clone() };
+    let commands = vec![Command::RemoveWidget(SLIDER), Command::PutFixture(PAR_2, short)];
+    history.apply("test", "Shorten", commands).unwrap();
+    assert_eq!(copy(SLIDER).only_existing(history.show()), slider(SONGS, &[]));
+}
+
+#[test]
 fn only_frames_hold_widgets() {
     let into_button = Command::PutWidget(WidgetId(9), frame(Some(BUTTON)));
     assert_eq!(error(into_button), CommandError::NotAFrame(BUTTON));
@@ -64,6 +81,24 @@ fn only_frames_hold_widgets() {
     assert_eq!(error(nowhere), CommandError::UnknownWidget(WidgetId(9)));
     let circle = Command::PutWidget(DESK, frame(Some(SONGS)));
     assert_eq!(error(circle), CommandError::InsideItself(DESK));
+}
+
+#[test]
+fn frames_have_a_deepest_level() {
+    let mut history = desk();
+    let mut put = |id, parent| {
+        let command = Command::PutWidget(WidgetId(id), frame(Some(WidgetId(parent))));
+        history.apply("test", "Edit", vec![command])
+    };
+    for id in 100..190 {
+        put(id, if id == 100 { DESK.0 } else { id - 1 }).unwrap();
+    }
+    for id in 200..220 {
+        put(id, if id == 200 { DESK.0 } else { id - 1 }).unwrap();
+    }
+    // With everything in it.
+    assert_eq!(put(200, 189), Err(CommandError::TooManyFrames(WidgetId(200))));
+    put(210, 180).unwrap();
 }
 
 #[test]

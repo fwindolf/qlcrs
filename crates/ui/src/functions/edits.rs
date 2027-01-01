@@ -1,0 +1,292 @@
+//! Edits of functions, as the commands that the engine applies in one step.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use qlcrs_core::{
+    Chaser, Command, Efx, Function, FunctionId, FunctionKind, Matrix, PatternRef, RunOrder, Scene,
+    Sequence, Show, Speed, SpeedSource, Timing,
+};
+
+use crate::icons::QlcIcon;
+use crate::shared::function_tree::{kind_of, name_of};
+
+/// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
+/// the hidden scene of a sequence goes with the last sequence that uses it.
+pub fn delete(show: &Show, ids: &BTreeSet<FunctionId>) -> Vec<Command> {
+    let scenes = ids.iter().filter_map(|id| scene_of(&show.functions.get(id)?.kind));
+    let is_unused = |id: &FunctionId| {
+        show.functions.get(id).is_some_and(|scene| scene.hidden)
+            && !show
+                .functions
+                .iter()
+                .any(|(user, function)| !ids.contains(user) && function.children().contains(id))
+    };
+    let ids = &ids.iter().copied().chain(scenes.filter(is_unused)).collect::<BTreeSet<_>>();
+    let mut commands = Vec::new();
+    for (&id, function) in show.functions.iter().filter(|(id, _)| !ids.contains(id)) {
+        let mut left = function.clone();
+        match &mut left.kind {
+            FunctionKind::Collection(members) => members.retain(|member| !ids.contains(member)),
+            FunctionKind::Chaser(chaser) => {
+                chaser.steps.retain(|step| !ids.contains(&step.function));
+            }
+            _ => {}
+        }
+        if left != *function {
+            commands.push(Command::PutFunction(id, left));
+        }
+    }
+    // What uses others goes first, because nothing in use can be removed.
+    let mut remaining: Vec<_> =
+        ids.iter().filter_map(|&id| Some((id, show.functions.get(&id)?.children()))).collect();
+    while !remaining.is_empty() {
+        let used: BTreeSet<_> =
+            remaining.iter().flat_map(|(_, children)| children.iter().copied()).collect();
+        let (later, now): (Vec<_>, Vec<_>) =
+            remaining.into_iter().partition(|(id, _)| used.contains(id));
+        if now.is_empty() {
+            break;
+        }
+        commands.extend(now.into_iter().map(|(id, _)| Command::RemoveFunction(id)));
+        remaining = later;
+    }
+    commands
+}
+
+/// A scene that has to stay because of a sequence that stays, and that sequence.
+pub fn needed_by_sequence(
+    show: &Show,
+    ids: &BTreeSet<FunctionId>,
+) -> Option<(FunctionId, FunctionId)> {
+    let staying = show.functions.iter().filter(|(id, _)| !ids.contains(id));
+    staying
+        .filter_map(|(&id, function)| Some((scene_of(&function.kind)?, id)))
+        .find(|(scene, _)| ids.contains(scene))
+}
+
+/// Copies functions and names the copies as QLC+ does. Also returns the copies. The copy of a
+/// sequence has a scene of its own, so that a change of one leaves the other alone.
+pub fn clone(show: &Show, ids: &BTreeSet<FunctionId>) -> (Vec<Command>, Vec<FunctionId>) {
+    let mut new = (show.next_function_id().0..).map(FunctionId);
+    let mut next = || new.next().expect("there are more numbers than functions");
+    let (mut commands, mut copies) = (Vec::new(), Vec::new());
+    for (&original, function) in show.functions.iter().filter(|(id, _)| ids.contains(id)) {
+        let mut copy = function.clone();
+        copy.name = format!("{} (Copy)", name_of(original, function));
+        if let FunctionKind::Sequence(sequence) = &mut copy.kind
+            && let Some(scene) = show.functions.get(&sequence.scene)
+        {
+            sequence.scene = next();
+            commands.push(Command::PutFunction(sequence.scene, scene.clone()));
+        }
+        let id = next();
+        commands.push(Command::PutFunction(id, copy));
+        copies.push(id);
+    }
+    (commands, copies)
+}
+
+fn scene_of(kind: &FunctionKind) -> Option<FunctionId> {
+    if let FunctionKind::Sequence(sequence) = kind { Some(sequence.scene) } else { None }
+}
+
+/// What the user can make, in the order of the toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum New {
+    Scene,
+    Chaser,
+    Sequence,
+    Efx,
+    Collection,
+    Matrix,
+}
+
+impl New {
+    pub const ALL: [Self; 6] =
+        [Self::Scene, Self::Chaser, Self::Sequence, Self::Efx, Self::Collection, Self::Matrix];
+
+    /// The ID of its button, its icon, the tooltip and what the edit is called.
+    pub fn look(self) -> (&'static str, QlcIcon, &'static str, &'static str) {
+        match self {
+            Self::Scene => ("new-scene", QlcIcon::Scene, "New scene", "Add scene"),
+            Self::Chaser => ("new-chaser", QlcIcon::Chaser, "New chaser", "Add chaser"),
+            Self::Sequence => ("new-sequence", QlcIcon::Sequence, "New sequence", "Add sequence"),
+            Self::Efx => ("new-efx", QlcIcon::Efx, "New EFX", "Add EFX"),
+            Self::Collection => {
+                ("new-collection", QlcIcon::Collection, "New collection", "Add collection")
+            }
+            Self::Matrix => ("new-matrix", QlcIcon::Matrix, "New RGB matrix", "Add RGB matrix"),
+        }
+    }
+}
+
+/// The pattern of new matrices, as in QLC+.
+pub const FIRST_PATTERN: &str = "Stripes";
+
+/// Makes a function and names it as QLC+ does. A matrix takes the script of [`FIRST_PATTERN`] into the
+/// show, unless it is there or there is none.
+pub fn new(
+    show: &Show,
+    folder: String,
+    new: New,
+    first: Option<Arc<str>>,
+) -> (Vec<Command>, FunctionId) {
+    let mut id = show.next_function_id();
+    let mut commands = Vec::new();
+    let mut speed = Speed::default();
+    let kind = match new {
+        New::Scene => FunctionKind::Scene(Scene::default()),
+        New::Collection => FunctionKind::Collection(Vec::new()),
+        New::Chaser => FunctionKind::Chaser(Chaser { steps: Vec::new(), timing: TIMING }),
+        New::Sequence => {
+            let scene = id;
+            id = FunctionId(scene.0 + 1);
+            let kind = FunctionKind::Scene(Scene::default());
+            commands.push(Command::PutFunction(
+                scene,
+                Function { hidden: true, ..function(format!("New Scene {}", scene.0), kind) },
+            ));
+            FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
+        }
+        New::Efx => {
+            speed.duration = 20_000;
+            FunctionKind::Efx(Efx::default())
+        }
+        New::Matrix => {
+            speed.duration = 500;
+            let put = |script: &Arc<str>| Command::PutScript(FIRST_PATTERN.into(), script.clone());
+            commands.extend(first.as_ref().map(put));
+            FunctionKind::Matrix(Matrix {
+                group: None,
+                pattern: match first.is_some() || show.scripts.contains_key(FIRST_PATTERN) {
+                    true => PatternRef::Script(FIRST_PATTERN.into()),
+                    false => PatternRef::Plain,
+                },
+                properties: Default::default(),
+                colours: vec![Some(0xff_0000)],
+                drives: Default::default(),
+                order: Default::default(),
+                backward: false,
+            })
+        }
+    };
+    let name = format!("New {} {}", kind_of(&kind).name, id.0);
+    let function = Function { folder, speed, ..function(name, kind) };
+    commands.push(Command::PutFunction(id, function));
+    (commands, id)
+}
+
+/// Steps keep the fades of their functions and share a duration.
+const TIMING: Timing = Timing {
+    order: RunOrder::Loop,
+    backward: false,
+    fade_in: SpeedSource::Function,
+    fade_out: SpeedSource::Function,
+    duration: SpeedSource::Common,
+};
+
+fn function(name: String, kind: FunctionKind) -> Function {
+    Function {
+        name,
+        folder: String::new(),
+        hidden: false,
+        speed: Default::default(),
+        tempo: Default::default(),
+        blend: Default::default(),
+        kind,
+    }
+}
+
+/// What a chaser or collection cannot take, because it would start itself: the function and
+/// everything that leads to it.
+pub fn leading_to(show: &Show, id: FunctionId) -> BTreeSet<FunctionId> {
+    let mut found = BTreeSet::from([id]);
+    let mut waiting = vec![id];
+    while let Some(id) = waiting.pop() {
+        for (&user, function) in &show.functions {
+            if function.children().contains(&id) && found.insert(user) {
+                waiting.push(user);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::ChaserStep;
+
+    use super::*;
+
+    fn show(kinds: impl IntoIterator<Item = FunctionKind>) -> Show {
+        let mut show = Show::default();
+        for (id, kind) in (1..).zip(kinds) {
+            let function = Function { folder: "Folder".into(), ..function(format!("F{id}"), kind) };
+            show.apply(&[Command::PutFunction(FunctionId(id), function)]).unwrap();
+        }
+        show
+    }
+
+    fn scene() -> FunctionKind {
+        FunctionKind::Scene(Scene::default())
+    }
+
+    fn ids(ids: &[u32]) -> BTreeSet<FunctionId> {
+        ids.iter().copied().map(FunctionId).collect()
+    }
+
+    #[test]
+    fn a_new_matrix_without_a_script_is_plain() {
+        let mut show = show([]);
+        let (commands, id) = new(&show, String::new(), New::Matrix, None);
+        show.apply(&commands).unwrap();
+        let FunctionKind::Matrix(matrix) = &show.functions[&id].kind else { panic!() };
+        assert_eq!(matrix.pattern, PatternRef::Plain);
+    }
+
+    #[test]
+    fn deleted_functions_leave_the_others() {
+        let step = |id| ChaserStep {
+            function: FunctionId(id),
+            speed: Speed::default(),
+            note: String::new(),
+        };
+        let chaser = Chaser { steps: vec![step(1), step(2), step(1)], ..Chaser::default() };
+        let collection = FunctionKind::Collection(vec![FunctionId(3), FunctionId(2)]);
+        let mut show = show([scene(), scene(), FunctionKind::Chaser(chaser), collection]);
+        show.apply(&delete(&show, &ids(&[1]))).unwrap();
+        assert_eq!(show.functions[&FunctionId(3)].children(), [FunctionId(2)]);
+        // One of them uses the other, whatever their numbers are.
+        show.apply(&delete(&show, &ids(&[2, 3]))).unwrap();
+        assert_eq!(show.functions.keys().copied().collect::<BTreeSet<_>>(), ids(&[4]));
+        assert_eq!(show.functions[&FunctionId(4)].children(), []);
+    }
+
+    #[test]
+    fn a_sequence_that_stays_needs_its_scene() {
+        let sequence = Sequence { scene: FunctionId(1), steps: vec![], timing: Timing::default() };
+        let show = show([scene(), FunctionKind::Sequence(sequence)]);
+        let needed = Some((FunctionId(1), FunctionId(2)));
+        assert_eq!(needed_by_sequence(&show, &ids(&[1])), needed);
+        assert_eq!(needed_by_sequence(&show, &ids(&[2])), None);
+        assert_eq!(needed_by_sequence(&show, &ids(&[1, 2])), None);
+    }
+
+    #[test]
+    fn copies_stay_in_the_folder() {
+        let mut show = show([scene(), scene()]);
+        let (commands, copies) = clone(&show, &ids(&[1, 2]));
+        show.apply(&commands).unwrap();
+        assert_eq!(copies, [FunctionId(3), FunctionId(4)]);
+        let copy = &show.functions[&FunctionId(4)];
+        assert_eq!((copy.name.as_str(), copy.folder.as_str()), ("F2 (Copy)", "Folder"));
+    }
+
+    #[test]
+    fn a_function_cannot_start_itself() {
+        let collection = |id| FunctionKind::Collection(vec![FunctionId(id)]);
+        let show = show([scene(), collection(1), collection(2)]);
+        assert_eq!(leading_to(&show, FunctionId(2)), [FunctionId(2), FunctionId(3)].into());
+    }
+}

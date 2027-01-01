@@ -1,0 +1,34 @@
+name: Retry
+# GitHub gives up on a job when it has no free machine for 15 minutes, which happens with macOS. Such a job never
+# ran, so it gets another chance. A job that ran and failed does not.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
+      && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - run: |
+          # A newer commit has its own run, and this one could push it out of the queue.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [ "$newest" = "$COMMIT" ] || { echo "$newest is newer"; exit 0; }
+          # A job that somebody cancelled looks the same, but did not wait as long.
+          gh api "$RUN/jobs?per_page=100" --jq '
+            .jobs | map(select(.conclusion != "success" and .conclusion != "skipped"))
+            | if length > 0 and all(.conclusion == "cancelled" and (.steps | length) == 0
+              and (.completed_at | fromdate) - (.created_at | fromdate) > 840) then "retry" else "keep" end
+          ' | grep -qx retry || { echo "A job ran and failed"; exit 0; }
+          gh api -X POST "$RUN/rerun-failed-jobs"

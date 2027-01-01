@@ -1,17 +1,17 @@
 //! The window of QLCrs, without the program that opens it, so that tests can open it too.
 
 pub mod app;
+mod console;
 mod devices;
 mod fixtures;
 mod functions;
+mod icons;
 pub mod launch;
-mod look;
-mod parts;
 pub mod session;
+pub mod settings;
+mod shared;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
-#[cfg(test)]
-mod tests;
 pub mod theme;
 
 use gpui_kit::*;
@@ -23,14 +23,17 @@ macro_rules! main_key {
     };
 }
 
+pub(crate) use main_key;
+
 /// Has to run before a window opens.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    settings::load(None, cx);
     theme::init(cx);
-    cx.bind_keys([
-        KeyBinding::new(main_key!("o"), app::OpenProject, None),
-        KeyBinding::new(main_key!("z"), app::Undo, Some("QLCrs")),
-        KeyBinding::new(main_key!("shift-z"), app::Redo, Some("QLCrs")),
-        KeyBinding::new(main_key!("q"), app::Quit, None),
-    ]);
+    cx.bind_keys(
+        // The console comes last, because its keys win where it is open.
+        [app::bindings(), fixtures::bindings(), functions::bindings(), console::bindings()]
+            .into_iter()
+            .flatten(),
+    );
 }

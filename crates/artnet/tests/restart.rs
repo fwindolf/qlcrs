@@ -5,7 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::*;
-use qlcrs_engine::Engine;
+use qlcrs_engine::{Engine, Unsaved};
+use qlcrs_qlc::Original;
 use socket2::{Domain, Socket, Type};
 
 const TICK: Duration = Duration::from_millis(20);
@@ -26,6 +27,11 @@ fn receiver() -> UdpSocket {
     socket
 }
 
+/// The adapter also looks for receivers.
+fn is_search(packet: &[u8]) -> bool {
+    packet[8..10] == [0, 0x20]
+}
+
 /// One dimmer that takes 5 seconds to full.
 fn show() -> Show {
     let dimmer = ChannelDef {
@@ -34,7 +40,7 @@ fn show() -> Show {
         colour: None,
         fine: false,
         default: 0,
-        capabilities: vec![],
+        ..ChannelDef::default()
     };
     let def = FixtureDef {
         manufacturer: "Test".into(),
@@ -46,6 +52,7 @@ fn show() -> Show {
             channels: vec![0],
             ..FixtureMode::default()
         }],
+        ..FixtureDef::default()
     };
     let fixture = Fixture {
         name: "Dimmer".into(),
@@ -105,6 +112,9 @@ fn restart_during_a_fade() -> Duration {
         thread::sleep(TICK);
         let mut packet = [0; 1024];
         while let Ok(length) = socket.recv(&mut packet) {
+            if is_search(&packet) {
+                continue;
+            }
             assert_eq!(length, 18 + 512);
             assert_eq!(packet[14..16], [3, 0], "the universe");
             if before.is_some() && packet[12] == 1 {
@@ -141,28 +151,22 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
         let adapter = env!("CARGO_BIN_EXE_qlcrs-artnet");
         let mut engine = Engine::new(Show::default(), move |_| Some(adapter.into()));
         engine.keep_state_in(folder.join("running.json"));
-        engine.open(Some("show.qxw".into()), show());
+        engine.open(Some("show.qxw".into()), show(), Original::default(), Unsaved::default());
         engine
     };
     // Until enough has come, because a busy computer can be much slower than the ticks.
     let play = |engine: &mut Engine, is_enough: &dyn Fn(&[u8]) -> bool| {
         let mut received = Vec::new();
-        let mut ticks = 0;
         let started = Instant::now();
         while !is_enough(&received) {
             assert!(started.elapsed() < Duration::from_secs(30), "{received:?}");
-            let a = Instant::now();
             engine.tick(TICK);
-            let b = Instant::now();
             thread::sleep(TICK);
-            ticks += 1;
-            if ticks % 25 == 1 || b - a > Duration::from_millis(20) || b.elapsed() > Duration::from_millis(60) {
-                eprintln!("  {ticks} at {:?}: tick {:?}, sleep {:?}, events {:?}", started.elapsed(), b - a, b.elapsed(), engine.events());
-            }
             let mut packet = [0; 1024];
             while socket.recv(&mut packet).is_ok() {
-                received.push(packet[18]);
-                eprintln!("  {ticks} at {:?}: got {}", started.elapsed(), packet[18]);
+                if !is_search(&packet) {
+                    received.push(packet[18]);
+                }
             }
         }
         received
@@ -179,8 +183,10 @@ fn nothing_dark_is_sent_when_the_engine_starts_again() {
     while socket.recv(&mut packet).is_ok() {}
 
     // If the fade has ended by then, a packet only comes every few seconds.
-    eprintln!("SECOND");
     let after = play(&mut engine(), &|received| received.len() >= 5);
     std::fs::remove_dir_all(&folder).unwrap();
-    assert!(after.iter().all(|&value| value.saturating_add(5) >= before), "{before}, then {after:?}");
+    assert!(
+        after.iter().all(|&value| value.saturating_add(5) >= before),
+        "{before}, then {after:?}"
+    );
 }

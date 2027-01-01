@@ -1,0 +1,243 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use qlcrs_core::{
+    BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, FunctionId, FunctionKind,
+    Modifier, Place, Show, TempoMap, Timeline,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::write::{PlaceId, saved_tempo};
+use crate::{read_fixture, write_fixture};
+
+/// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
+/// not know.
+const VERSION: u32 = 4;
+
+/// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Companion {
+    /// The fixture types as they were when the show was saved. The library may change later, and
+    /// then the channels could mean something else.
+    pub definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
+    /// The curves of channels, for the same reason, and because another computer may not have them.
+    pub modifiers: Vec<Arc<Modifier>>,
+    /// What QLC+ 4 forgets about places when it saves, if there is anything.
+    places: Vec<PlaceRest>,
+    /// The tempos of timelines that are more than a whole number of beats per minute.
+    tempos: Vec<TempoRest>,
+    /// The beat of the show, if QLC+ would save another one.
+    beats: Option<Beats>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct TempoRest {
+    /// The number in the project file.
+    function: FunctionId,
+    /// The number can belong to another function later.
+    name: String,
+    tempo: TempoMap,
+}
+
+/// What QLC+ makes of it when it saves.
+fn saved_beats(Beats { source, bpm }: Beats) -> Beats {
+    match source {
+        BeatSource::Off => Beats::default(),
+        _ => Beats { source, bpm: Bpm::whole(bpm.rounded()).unwrap_or_default() },
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PlaceRest {
+    /// The number in the project file.
+    fixture: FixtureId,
+    /// The number can belong to another fixture later. One of these two is still the same, because
+    /// QLC+ turns fixtures into dimmers when it does not know their type.
+    def: DefKey,
+    name: String,
+    head: u16,
+    copy: u16,
+    /// The third coordinate.
+    z: f32,
+    rotation_x: f32,
+    rotation_z: f32,
+    zoom: Option<u16>,
+    is_locked: bool,
+}
+
+impl PlaceRest {
+    fn new(id: FixtureId, fixture: &Fixture, place: &Place) -> Option<Self> {
+        let Place { position: [_, _, z], rotation: [rotation_x, _, rotation_z], .. } = *place;
+        let &Place { head, copy, zoom, is_locked, .. } = place;
+        let is_needed = [z, rotation_x, rotation_z] != [0.0; 3] || zoom.is_some() || is_locked;
+        is_needed.then(|| Self {
+            fixture: id,
+            def: fixture.def.clone(),
+            name: fixture.name.clone(),
+            head,
+            copy,
+            z,
+            rotation_x,
+            rotation_z,
+            zoom,
+            is_locked,
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    version: u32,
+    /// The definitions as `.qxf` files.
+    #[serde(default)]
+    fixtures: Vec<String>,
+    #[serde(default)]
+    modifiers: Vec<Arc<Modifier>>,
+    #[serde(default)]
+    places: Vec<PlaceRest>,
+    #[serde(default)]
+    tempos: Vec<TempoRest>,
+    #[serde(default)]
+    beats: Option<Beats>,
+}
+
+impl Companion {
+    /// The numbers can be others in the file.
+    pub(crate) fn new(
+        show: &Show,
+        fixture_in_file: impl Fn(FixtureId) -> FixtureId,
+        function_in_file: impl Fn(FunctionId) -> FunctionId,
+    ) -> Self {
+        let used = show.fixtures.values().map(|fixture| &fixture.def);
+        let definitions = used.filter_map(|key| Some((key, show.definitions.get(key)?)));
+        let definitions = definitions.filter(|(_, def)| !is_made_up(def));
+        let definitions = definitions.map(|(key, def)| (key.clone(), def.clone())).collect();
+        let places = show.places.iter().filter_map(|(id, places)| {
+            let fixture = show.fixtures.get(id)?;
+            Some(places.iter().filter_map(|at| PlaceRest::new(fixture_in_file(*id), fixture, at)))
+        });
+        let places = places.flatten().collect();
+        let tempos = show.functions.iter().filter_map(|(id, function)| {
+            let FunctionKind::Timeline(timeline) = &function.kind else { return None };
+            let mut saved = Timeline { is_in_bars: timeline.is_in_bars, ..Timeline::default() };
+            let (beats_per_bar, bpm) = saved_tempo(timeline);
+            let first = &mut saved.tempo.first;
+            first.bpm = Bpm::whole(bpm)?;
+            first.beats_per_bar = beats_per_bar
+                .and_then(|beats| beats.try_into().ok())
+                .unwrap_or(first.beats_per_bar);
+            let (function, name) = (function_in_file(*id), function.name.clone());
+            let tempo = timeline.tempo.clone();
+            (tempo != saved.tempo).then_some(TempoRest { function, name, tempo })
+        });
+        let tempos = tempos.collect();
+        let beats = Some(show.beats).filter(|beats| *beats != saved_beats(*beats));
+        let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
+        let modifiers: BTreeSet<_> = modifiers.collect();
+        let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
+        Self { definitions, modifiers: modifiers.collect(), places, tempos, beats }
+    }
+
+    /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
+    pub(crate) fn complete(&self, show: &mut Show, from_qlc4: &BTreeSet<PlaceId>) {
+        for rest in &self.places {
+            let is_known = show
+                .fixtures
+                .get(&rest.fixture)
+                .is_some_and(|fixture| fixture.def == rest.def || fixture.name == rest.name);
+            if !is_known || !from_qlc4.contains(&(rest.fixture, rest.head, rest.copy)) {
+                continue;
+            }
+            let places = show.places.get_mut(&rest.fixture).into_iter().flatten();
+            for at in places.filter(|at| (at.head, at.copy) == (rest.head, rest.copy)) {
+                at.position[2] = rest.z;
+                (at.rotation[0], at.rotation[2]) = (rest.rotation_x, rest.rotation_z);
+                (at.zoom, at.is_locked) = (rest.zoom.filter(|zoom| *zoom > 0), rest.is_locked);
+            }
+        }
+    }
+
+    /// Gives tempos back what QLC+ cannot save, unless somebody has changed them there.
+    pub(crate) fn complete_tempos(&self, show: &mut Show) {
+        for rest in &self.tempos {
+            let function = show.functions.get_mut(&rest.function);
+            let Some(function) = function.filter(|function| function.name == rest.name) else {
+                continue;
+            };
+            let FunctionKind::Timeline(timeline) = &mut function.kind else { continue };
+            let is_in_bars = timeline.is_in_bars;
+            let known = Timeline { tracks: Vec::new(), is_in_bars, tempo: rest.tempo.clone() };
+            if known.tempo.is_valid() && saved_tempo(&known) == saved_tempo(timeline) {
+                timeline.tempo = known.tempo;
+            }
+        }
+        if let Some(beats) = self.beats.filter(|beats| saved_beats(*beats) == show.beats) {
+            show.beats = beats;
+        }
+    }
+
+    /// Where the companion of a project is.
+    pub fn path(project: &Path) -> PathBuf {
+        let mut path = OsString::from(project);
+        path.push(".qlcrs");
+        path.into()
+    }
+
+    pub fn read(file: &str) -> Result<Self, String> {
+        // A newer file can have any content after its version.
+        #[derive(Deserialize)]
+        struct Version {
+            version: u32,
+        }
+        let Version { version } = serde_json::from_str(file).map_err(damaged)?;
+        if version > VERSION {
+            return Err("it needs a newer QLCrs".into());
+        }
+        let file: File = serde_json::from_str(file).map_err(damaged)?;
+        let mut companion = Self {
+            modifiers: file.modifiers,
+            places: file.places,
+            tempos: file.tempos,
+            beats: file.beats,
+            ..Self::default()
+        };
+        for fixture in &file.fixtures {
+            let def = read_fixture(fixture).map_err(|error| format!("it is damaged: {error}"))?;
+            companion.definitions.insert(DefKey::of(&def), Arc::new(def));
+        }
+        Ok(companion)
+    }
+
+    pub fn write(&self) -> String {
+        let fixtures = self.definitions.values().map(|def| write_fixture(def)).collect();
+        let file = File {
+            version: VERSION,
+            fixtures,
+            modifiers: self.modifiers.clone(),
+            places: self.places.clone(),
+            tempos: self.tempos.clone(),
+            beats: self.beats,
+        };
+        serde_json::to_string_pretty(&file).expect("text and numbers can always be written")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.definitions.is_empty()
+            && self.modifiers.is_empty()
+            && self.places.is_empty()
+            && self.tempos.is_empty()
+            && self.beats.is_none()
+    }
+}
+
+fn damaged(error: serde_json::Error) -> String {
+    format!("it is damaged: {error}")
+}
+
+/// The reader makes these to fit the fixture, so there is no file for them.
+fn is_made_up(def: &FixtureDef) -> bool {
+    def.manufacturer == "Unknown"
+        || def.manufacturer == "Generic" && matches!(def.model.as_str(), "Generic" | "RGBPanel")
+}
