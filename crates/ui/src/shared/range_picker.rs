@@ -83,7 +83,8 @@ fn look(
     }
 }
 
-type Pick = Rc<dyn Fn(u8, &mut App)>;
+/// Also with the keys that were held.
+type Pick = Rc<dyn Fn(u8, Modifiers, &mut App)>;
 
 /// What is picked from, and the value at the moment, or none if nothing is set.
 #[derive(Clone)]
@@ -126,7 +127,7 @@ pub fn range_button(
     ranges: Ranges,
     window: &mut Window,
     cx: &mut App,
-    pick: impl Fn(u8, &mut App) + 'static,
+    pick: impl Fn(u8, Modifiers, &mut App) + 'static,
 ) -> AnyElement {
     let name = tr!("Values of {name}", name = ranges.channel().name);
     let trigger = Button::new(id.clone())
@@ -295,7 +296,7 @@ fn tile(
                 ClickEvent::Keyboard(_) => middle,
                 _ => value_under(event.position().x),
             };
-            pick(value, cx);
+            pick(value, event.modifiers(), cx);
         })
 }
 

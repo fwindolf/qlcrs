@@ -207,10 +207,12 @@ fn pad_fixtures() {
         screen.wait(cx, move |session| dimmers(session) == Some([0, 0]));
         open(screen, cx);
         turn_to(screen, TABS, FIXTURES, cx);
+        // The one below goes too, with the keys.
         screen.click(("pad-head", 0_usize), cx);
+        screen.press(&["shift-down"], cx);
         screen.click("remove-heads", cx);
         screen.click("take", cx);
-        screen.wait(cx, |session| now(session).heads.len() == 1);
+        screen.wait(cx, |session| now(session).heads.is_empty());
     });
     let [low, high] =
         [(0.0, 0.5), (0.5, 1.0)].map(|(low, high)| PadAxis { low, high, reverse: false });

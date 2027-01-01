@@ -13,8 +13,10 @@ use qlcrs_language::tr;
 use super::{Desk, Fader, Field, Held, OFF, UNTIL_ANSWER};
 use crate::icons::QlcIcon;
 use crate::shared::duration;
+use crate::shared::marking::Marked;
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{divider, focus_ring, number, play_sign, switch, tool};
+use crate::shared::steady::steady;
 use crate::theme::{colours, sizes};
 
 /// How many playbacks QLC+ 4 shows. A project can use more.
@@ -216,19 +218,11 @@ impl Desk {
     }
 
     fn select(&mut self, row: usize, keys: Modifiers, cx: &mut Context<Self>) {
-        match self.anchor {
-            Some(from) if keys.shift => {
-                self.select_rows((from.min(row)..=from.max(row)).collect(), cx);
-            }
-            _ if keys.secondary(cx) => {
-                self.anchor = Some(row);
-                let mut rows = self.selected.clone();
-                if !rows.remove(&row) {
-                    rows.insert(row);
-                }
-                self.select_rows(rows, cx);
-            }
-            _ => self.select_only(row, cx),
+        let rows: Vec<_> = (0..self.cues(cx).len()).collect();
+        let mut selected = self.selected.clone();
+        Marked { selected: &mut selected, anchor: &mut self.anchor }.click(row, keys, &rows, cx);
+        if selected != self.selected {
+            self.select_rows(selected, cx);
         }
     }
 
@@ -334,32 +328,30 @@ impl Desk {
             (true, Some(last)) => last,
             _ => return false,
         };
-        if key.modifiers.secondary(cx) && key.key == "a" {
-            self.select_rows((0..count).collect(), cx);
+        let rows: Vec<_> = (0..count).collect();
+        let mut selected = self.selected.clone();
+        let mut marked = Marked { selected: &mut selected, anchor: &mut self.anchor };
+        if let Some(shown) = marked.press(key, &rows, cx) {
+            if selected != self.selected {
+                self.select_rows(selected, cx);
+            }
+            if let Some(shown) = shown {
+                self.cues.scroll_to_item(shown, ScrollStrategy::Nearest);
+            }
             return true;
         }
         if key.modifiers.modified() {
             return false;
         }
         let at = self.anchor.filter(|row| *row <= last);
-        let to = match key.key.as_str() {
-            "up" => at.map_or(last, |row| row.saturating_sub(1)),
-            "down" => at.map_or(0, |row| (row + 1).min(last)),
-            "home" => 0,
-            "end" => last,
-            "delete" | "backspace" => {
-                self.delete(cx);
-                return true;
-            }
+        match key.key.as_str() {
+            "delete" | "backspace" => self.delete(cx),
             "enter" => {
                 let Some(row) = at else { return false };
                 self.begin_typing(Field::Cue(row, Column::Name), window, cx);
-                return true;
             }
             _ => return false,
-        };
-        self.select_only(to, cx);
-        self.cues.scroll_to_item(to, ScrollStrategy::Nearest);
+        }
         true
     }
 
@@ -642,6 +634,8 @@ impl Desk {
                         this.select(row, event.modifiers(), cx);
                     }
                 }))
+                .relative()
+                .child(steady())
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                 .can_drop(move |dragged, _, _| {
                     let dragged = dragged.downcast_ref::<Dragged>();

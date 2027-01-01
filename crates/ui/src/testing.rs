@@ -274,6 +274,7 @@ impl Screen {
     }
 
     /// Waits for an answer of the engine.
+    #[track_caller]
     pub fn wait(&self, cx: &mut TestAppContext, wanted: impl Fn(&Session) -> bool) {
         let until = Instant::now() + Duration::from_secs(20);
         loop {

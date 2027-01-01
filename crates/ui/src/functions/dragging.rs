@@ -9,6 +9,7 @@ use qlcrs_language::tr;
 use super::Functions;
 use super::folders::path_of;
 use crate::shared::function_rows::function_of;
+use crate::shared::steady::steady;
 use crate::theme::colours;
 
 /// How long the pointer stays on a closed folder until it opens.
@@ -64,36 +65,39 @@ impl Functions {
         let (carries, asks, drops, holds) =
             (this.clone(), this.clone(), this.clone(), this.clone());
         let (row, into) = (item.clone(), target.clone());
-        line.on_drag(Dragged(item), move |dragged, from, _, cx| {
-            let many = carries.read(cx).moved_with(&dragged.0, cx).count();
-            let text = if many < 2 { label.clone() } else { tr!("{many} items", many).into() };
-            cx.new(|_| Carried(text, from))
-        })
-        .can_drop(move |dragged, _, cx| {
-            let page = asks.read(cx);
-            dragged
-                .downcast_ref::<Dragged>()
-                .is_some_and(|dragged| page.moved_with(&dragged.0, cx).fits(&page.rows.show, &into))
-        })
-        .drag_over::<Dragged>(move |style, _, _, _| style.border_2().border_color(edge))
-        .on_drop(move |dragged: &Dragged, _, cx| {
-            drops.update(cx, |this, cx| {
-                let moved = this.moved_with(&dragged.0, cx);
-                this.move_to(&moved, &target, cx);
-            });
-        })
-        .on_drag_move(move |event: &DragMoveEvent<Dragged>, window, cx| {
-            if event.bounds.contains(&event.event.position) {
-                holds.update(cx, |this, cx| {
-                    let is_at_edge = matches!(this.held, Some((Held::AtTop | Held::AtBottom, _)));
-                    let is_closed =
-                        this.rows.folders.contains_key(&row) && !this.folders.open.contains(&row);
-                    if !is_at_edge {
-                        this.hold(is_closed.then(|| Held::On(row.clone())), window, cx);
-                    }
+        line.relative()
+            .child(steady())
+            .on_drag(Dragged(item), move |dragged, from, _, cx| {
+                let many = carries.read(cx).moved_with(&dragged.0, cx).count();
+                let text = if many < 2 { label.clone() } else { tr!("{many} items", many).into() };
+                cx.new(|_| Carried(text, from))
+            })
+            .can_drop(move |dragged, _, cx| {
+                let page = asks.read(cx);
+                dragged.downcast_ref::<Dragged>().is_some_and(|dragged| {
+                    page.moved_with(&dragged.0, cx).fits(&page.rows.show, &into)
+                })
+            })
+            .drag_over::<Dragged>(move |style, _, _, _| style.border_2().border_color(edge))
+            .on_drop(move |dragged: &Dragged, _, cx| {
+                drops.update(cx, |this, cx| {
+                    let moved = this.moved_with(&dragged.0, cx);
+                    this.move_to(&moved, &target, cx);
                 });
-            }
-        })
+            })
+            .on_drag_move(move |event: &DragMoveEvent<Dragged>, window, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    holds.update(cx, |this, cx| {
+                        let is_at_edge =
+                            matches!(this.held, Some((Held::AtTop | Held::AtBottom, _)));
+                        let is_closed = this.rows.folders.contains_key(&row)
+                            && !this.folders.open.contains(&row);
+                        if !is_at_edge {
+                            this.hold(is_closed.then(|| Held::On(row.clone())), window, cx);
+                        }
+                    });
+                }
+            })
     }
 
     /// Scrolls the list while something is held near its edges.

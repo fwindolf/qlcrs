@@ -41,6 +41,8 @@ def programs():
 
 def main():
     built, qlc, folder = map(Path, sys.argv[1:])
+    # The cache of CI can bring back an old one.
+    shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     for name in programs():
         shutil.copy(built / f"{name}.exe", folder)

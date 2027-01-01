@@ -26,6 +26,7 @@ use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
+use crate::shared::marking::Marked;
 use crate::shared::parts::{focus_ring, number, tool};
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
@@ -104,6 +105,7 @@ struct DialForm {
     selected: BTreeSet<usize>,
     /// Where a range begins that Shift selects.
     anchor: Option<usize>,
+    list: FocusHandle,
     copied: Option<Factors>,
     from: Entity<InputState>,
     to: Entity<InputState>,
@@ -193,6 +195,7 @@ impl DialForm {
             next_entry: 0,
             selected: BTreeSet::new(),
             anchor: None,
+            list: cx.focus_handle(),
             copied: None,
             from: range_input(dial.range.0, window, cx),
             to: range_input(dial.range.1, window, cx),
@@ -274,21 +277,25 @@ impl DialForm {
     }
 
     fn select(&mut self, id: usize, keys: Modifiers, cx: &mut Context<Self>) {
-        let place = |id| self.entries.iter().position(|entry| entry.id == id);
-        let from = self.anchor.and_then(place);
-        if let (true, Some(from), Some(to)) = (keys.shift, from, place(id)) {
-            let range = &self.entries[from.min(to)..=from.max(to)];
-            self.selected = range.iter().map(|entry| entry.id).collect();
-            cx.notify();
-            return;
-        }
-        self.anchor = Some(id);
-        if !keys.secondary(cx) {
-            self.selected = [id].into();
-        } else if !self.selected.remove(&id) {
-            self.selected.insert(id);
-        }
+        let ids: Vec<_> = self.entries.iter().map(|entry| entry.id).collect();
+        let Self { selected, anchor, .. } = self;
+        Marked { selected, anchor }.click(id, keys, &ids, cx);
         cx.notify();
+    }
+
+    /// The keys in the list of functions.
+    fn press_in_list(&mut self, key: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        // The fields in the rows have keys of their own, and Escape closes the dialog.
+        if !self.list.is_focused(window) || key.key == "escape" {
+            return false;
+        }
+        let ids: Vec<_> = self.entries.iter().map(|entry| entry.id).collect();
+        let Self { selected, anchor, .. } = self;
+        let is_known = Marked { selected, anchor }.press(key, &ids, cx).is_some();
+        if is_known {
+            cx.notify();
+        }
+        is_known
     }
 
     fn change_preset(&mut self, change: impl FnOnce(&mut DialPreset), cx: &mut Context<Self>) {
@@ -395,8 +402,6 @@ impl DialForm {
             });
             line()
                 .id(("dial-line", id))
-                .tab_index(0)
-                .focus_visible(|line| line.shadow(focus_ring(cx)))
                 .role(Role::ListBoxOption)
                 .aria_selected(self.selected.contains(&id))
                 .py_1()
@@ -453,13 +458,24 @@ impl DialForm {
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             );
-        let list = v_flex()
-            .flex_1()
-            .min_w_0()
-            .border_1()
-            .border_color(look.line)
-            .child(titles)
-            .children(entries.collect::<Vec<_>>());
+        let list =
+            v_flex().flex_1().min_w_0().border_1().border_color(look.line).child(titles).child(
+                v_flex()
+                    .id("dial-functions")
+                    .role(Role::ListBox)
+                    .aria_label(tr!("Functions"))
+                    .track_focus(&self.list)
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|rows| rows.border_color(look.edit_ink))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if this.press_in_list(&event.keystroke, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .children(entries.collect::<Vec<_>>()),
+            );
         let list = match self.entries.is_empty() {
             true => list.child(line().py_2().text_color(look.ink_muted).child(tr!("No functions"))),
             false => list,

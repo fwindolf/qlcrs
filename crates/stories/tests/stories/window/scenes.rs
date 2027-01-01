@@ -65,8 +65,8 @@ fn scene_copy_selected_channels() {
         type_value(screen, (TWIN, 2), "99", cx);
         screen.wait(cx, |session| value(session, (TWIN, 2)) == Some(99));
         // The second one is selected and then not any more.
-        for at in [1, 2, 3, 2] {
-            click_with(screen, channel("label", (FRONT, at)), CTRL, cx);
+        for (part, at) in [("label", 1), ("fader", 2), ("label", 3), ("fader", 2)] {
+            click_with(screen, channel(part, (FRONT, at)), CTRL, cx);
         }
         screen.click("copy", cx);
         screen.click(("strip", TWIN.0 as usize), cx);
@@ -156,6 +156,15 @@ fn scene_position_tool() {
         let pan_of = |session: &Session| [HEAD, second].map(|id| set(session, id)[&0]);
         screen.session.read_with(cx, |session, _| assert_eq!(pan_of(session), [128, 64]));
         // Back where the first one was is still a place for the other one.
+        screen.click("position-tool", cx);
+        until_there(screen, "position-pad", cx);
+        // It follows small movements too, although the list of functions is below it.
+        let middle = center(screen, "position-pad", cx);
+        pull(screen, middle, &[middle + point(px(6.0), px(0.0))], Modifiers::none(), cx);
+        screen.wait(cx, |session| {
+            session.mirror.frames.first().is_some_and(|frame| frame[300] > 130)
+        });
+        screen.press(&["escape"], cx);
         screen.click("position-tool", cx);
         until_there(screen, "position-pad", cx);
         screen.press(&["right", "left", "enter"], cx);

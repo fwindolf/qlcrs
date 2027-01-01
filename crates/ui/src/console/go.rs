@@ -158,7 +158,7 @@ impl RenderOnce for GoButton {
         }
         match choice {
             Choice::Ranges(ranges) => {
-                let pick = move |value, cx: &mut App| act(DeskAction::Move(id, value), cx);
+                let pick = move |value, _, cx: &mut App| act(DeskAction::Move(id, value), cx);
                 range_button(key, sign, ranges, window, cx, pick)
             }
             Choice::Colours(picked) => {

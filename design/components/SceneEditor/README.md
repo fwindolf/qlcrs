@@ -7,7 +7,7 @@ tree, as in QLC+ 4.
   number and name. "General" lists the fixtures of the scene, to add and remove them.
 - A ticked channel is controlled, also when its value is 0. A channel without a tick is at 45% opacity: the scene leaves
   it to whatever else plays. Moving its fader or typing a value ticks it. Only looking at it does not.
-- Ctrl or Cmd and a click on a checkbox changes the channel on all fixtures of the same type and mode, and on no others.
+- Ctrl or Cmd and a click on a checkbox changes the channel on all fixtures of the same type and mode, and on no others. So does pulling the fader, its keys, Enter after typing, and a range.
 - "Channels" ticks a kind of channel, such as dimmer, colour or position, for the selected fixtures, or for all if none
   is selected. It says "(some)" where only a part is ticked.
 - With several fixtures selected, a change of one changes the same channel of all of them.

@@ -129,10 +129,7 @@ fn shift_click(screen: &Screen, id: WidgetId, cx: &mut TestAppContext) {
 }
 
 fn click_with(screen: &Screen, id: WidgetId, modifiers: Modifiers, cx: &mut TestAppContext) {
-    let position = center(screen, on(id), cx);
-    let button = MouseButton::Left;
-    mouse(screen, MouseDownEvent { button, position, modifiers, ..Default::default() }, cx);
-    mouse(screen, MouseUpEvent { button, position, modifiers, ..Default::default() }, cx);
+    click_by_hand(screen, center(screen, on(id), cx), modifiers, cx);
 }
 
 fn undo(screen: &Screen, cx: &mut TestAppContext) {

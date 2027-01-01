@@ -74,7 +74,7 @@ impl SceneEditor {
         fixture: Option<FixtureId>,
         cx: &mut Context<Self>,
     ) {
-        self.take_typed(false, cx);
+        self.take_typed(None, cx);
         let before = self.tab(cx);
         self.view = view;
         if fixture.is_some() {

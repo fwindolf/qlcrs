@@ -106,7 +106,8 @@ Functions are in folders, collections and chasers contain functions, fixtures ar
 ## Selecting
 
 - A click selects one, Ctrl or Cmd adds, Shift takes the range, dragging over empty space draws a frame around several. Ctrl A takes all that the filter shows. Escape clears.
-- Ctrl or Cmd and a click on a checkbox of a channel changes that channel on all fixtures of the same type and mode in the scene, and on no others.
+- Ctrl or Cmd and a click on a checkbox of a channel changes that channel on all fixtures of the same type and mode in the scene, and on no others. The same goes for pulling its fader, its keys, Enter after typing, and a range. Ctrl or Cmd and a click on the fader only selects the channel for copying, as in QLC+.
+- A press becomes a drag after 10 pixels, as in QLC+. Until then it is a click.
 - One click on a function also opens its editor. Test in the editor starts it.
 - The arrow keys move the selection, F2 renames, Delete deletes.
 - An action on several items is one step for undo.

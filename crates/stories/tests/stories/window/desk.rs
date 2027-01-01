@@ -296,6 +296,13 @@ fn stack_order() {
         screen.wait(cx, names(&["Cue 2"]));
         screen.press(&["main-z"], cx);
         screen.wait(cx, names(&["Cue 1", "Cue 2"]));
+        for (row, modifiers) in [(0, Modifiers::none()), (1, CTRL)] {
+            click_with(screen, cue_part(row, "Name").to_string(), modifiers, cx);
+        }
+        screen.press(&["delete"], cx);
+        screen.wait(cx, names(&[]));
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, names(&["Cue 1", "Cue 2"]));
     });
 }
 

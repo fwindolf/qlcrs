@@ -133,6 +133,13 @@ fn dial_functions() {
         screen.click("remove-functions", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).functions == [wanted(LOOP)]);
+        settle(cx);
+        open(screen, cx);
+        screen.click(("dial-function", 0_usize), cx);
+        screen.press(&["main-a"], cx);
+        screen.click("remove-functions", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| now(session).functions.is_empty());
     });
 }
 

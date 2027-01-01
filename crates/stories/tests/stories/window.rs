@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, ElementId, Modifiers, SharedString, TestAppContext, VisualTestContext, bounds,
-    point, px, run_test, size,
+    AppContext, ElementId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    SharedString, TestAppContext, VisualTestContext, bounds, point, px, run_test, size,
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
@@ -34,6 +34,8 @@ use qlcrs_core::{
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
 use qlcrs_ui::testing::{Screen, open_as, own_library, project};
+
+use console::{center, click_by_hand, pull};
 
 use crate::{Test, media, tests};
 
@@ -74,6 +76,7 @@ pub fn tests() -> Vec<Test> {
         scene_tick_channel,
         scene_untick_channel,
         scene_channel_for_same_type,
+        scene_value_for_same_type,
         scene_tick_all,
         scene_keeps_empty_fixtures,
         scene_fader,
@@ -234,11 +237,8 @@ pub fn row(id: FunctionId) -> (&'static str, usize) {
 }
 
 pub fn click_with(screen: &Screen, id: String, modifiers: Modifiers, cx: &mut TestAppContext) {
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click_with_modifiers(SharedString::from(id), modifiers, cx);
-    })
-    .unwrap();
+    let at = center(screen, SharedString::from(id), cx);
+    click_by_hand(screen, at, modifiers, cx);
 }
 
 pub fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
@@ -980,6 +980,14 @@ fn scene_remove_fixtures() {
         screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
         assert!(!is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
         assert!(is_there(screen, ("scene-fixture", DIMMERS.0 as usize), cx));
+        // Both that are left, with the keys.
+        screen.click(("scene-fixture", DIMMERS.0 as usize), cx);
+        screen.press(&["home", "shift-down"], cx);
+        screen.click("remove-fixtures", cx);
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)).is_none());
+        for id in [DIMMERS, TWIN] {
+            assert!(!is_there(screen, ("scene-fixture", id.0 as usize), cx), "{id:?}");
+        }
     });
 }
 
@@ -1010,6 +1018,70 @@ fn scene_channel_for_same_type() {
                 assert_eq!(value(session, (DIMMERS, 2)), None, "another type");
             });
         }
+    });
+}
+
+fn scene_value_for_same_type() {
+    in_editor("story-value-same-type", |screen, cx| {
+        let all = |wanted: fn(u8) -> bool| {
+            move |session: &Session| {
+                let values = [FRONT, TWIN].map(|id| value(session, (id, 2)));
+                values[0] == values[1] && values[0].is_some_and(wanted)
+            }
+        };
+        let fader = center(screen, SharedString::from(channel("fader", (FRONT, 2))), cx);
+        let up = |by: f32| fader - point(px(0.0), px(by));
+        pull(screen, fader, &[up(50.0)], CTRL, cx);
+        screen.wait(cx, all(|value| value > 30));
+        // The fader that was pulled has the keys.
+        screen.press(&["main-home"], cx);
+        screen.wait(cx, all(|value| value == 255));
+        screen.press(&["main-down"], cx);
+        screen.wait(cx, all(|value| value == 254));
+        screen.press(&["down"], cx);
+        screen.wait(cx, |session| value(session, (FRONT, 2)) == Some(253));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(value(session, (TWIN, 2)), Some(254), "without Ctrl only this one");
+        });
+        screen.click(SharedString::from(channel("value", (FRONT, 2))), cx);
+        screen.write("31", cx);
+        screen.press(&["main-enter"], cx);
+        screen.wait(cx, all(|value| value == 31));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(value(session, (DIMMERS, 2)), None, "another type");
+        });
+    });
+    in_editor("story-value-click", |screen, cx| {
+        // A click with Ctrl selects, and lights nothing while the button is down.
+        watch(screen, cx);
+        for (id, value) in [(FRONT, "12"), (TWIN, "99")] {
+            type_value(screen, (id, 2), value, cx);
+        }
+        let twin = |session: &Session| session.mirror.frames.get(1).map(|frame| frame[202]);
+        screen.wait(cx, move |session| twin(session) == Some(99));
+        let fader = center(screen, SharedString::from(channel("fader", (FRONT, 2))), cx);
+        let (button, modifiers) = (MouseButton::Left, CTRL);
+        let press = MouseDownEvent { button, position: fader, modifiers, ..Default::default() };
+        console::mouse(screen, press, cx);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let renamed = Function { name: "Other".into(), ..show.functions[&LOOP].clone() };
+        apply(screen, vec![Command::PutFunction(LOOP, renamed)], cx);
+        screen.wait(cx, |session| session.now().show.functions[&LOOP].name == "Other");
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| assert_eq!(twin(session), Some(99)));
+        let position = fader + point(px(0.0), px(8.0));
+        let pressed_button = Some(button);
+        console::mouse(screen, MouseMoveEvent { position, pressed_button, modifiers }, cx);
+        console::mouse(screen, MouseUpEvent { button, position, modifiers, click_count: 1 }, cx);
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!([FRONT, TWIN].map(|id| value(session, (id, 2))), [Some(12), Some(99)]);
+        });
+        let picked = cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(SharedString::from(channel("label", (FRONT, 2)))).selected()
+        });
+        assert_eq!(picked.unwrap(), Some(true));
     });
 }
 
@@ -1364,6 +1436,23 @@ fn scene_pick_capability() {
         until_there(screen, tile(1), cx);
         screen.click(tile(1), cx);
         screen.wait(cx, is(1, 150));
+        // With Ctrl, also on the others of this type.
+        let other = FixtureId(HEAD.0 + 1);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let twin = Fixture { address: 320, ..show.fixtures[&HEAD].clone() };
+        let mut scene = show.functions[&PALETTES].clone();
+        if let FunctionKind::Scene(scene) = &mut scene.kind {
+            scene.values.entry(other).or_default();
+        }
+        let both = vec![Command::PutFixture(other, twin), Command::PutFunction(PALETTES, scene)];
+        apply(screen, both, cx);
+        screen.wait(cx, move |session| session.now().show.fixtures.contains_key(&other));
+        let at = center(screen, tile(0), cx);
+        click_by_hand(screen, at, CTRL, cx);
+        screen.wait(cx, move |session| {
+            let set = [HEAD, other].map(|id| value(session, (id, 1)));
+            set[0] == set[1] && set[0].is_some_and(|value| value < 100)
+        });
     });
 }
 
@@ -2213,6 +2302,10 @@ fn arrange_heads() {
         .unwrap();
         // They change places.
         screen.wait(cx, |session| cells(session, GROUP, FRONT) == [(2, 0, 0), (0, 1, 1)]);
+        // A hand that is not quite still selects one and moves nothing.
+        click_with(screen, "cell-2-0".into(), Modifiers::none(), cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| cells(session, GROUP, FRONT) == [(0, 1, 1)]);
     });
 }
 

@@ -9,8 +9,8 @@ pub mod pads;
 mod triggers;
 
 use gpui_kit::{
-    InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollEvent, px,
+    InputEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, px,
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, Frame, Level, Page, Pages, Slider, SliderDrives, Solo,
@@ -221,6 +221,40 @@ pub fn mouse(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .unwrap();
+}
+
+/// A press that ends somewhere else, over some points on the way.
+pub fn pull(
+    screen: &Screen,
+    from: Point<Pixels>,
+    way: &[Point<Pixels>],
+    modifiers: Modifiers,
+    cx: &mut TestAppContext,
+) {
+    let hold = |modifiers, cx: &mut TestAppContext| {
+        mouse(screen, ModifiersChangedEvent { modifiers, ..Default::default() }, cx);
+    };
+    hold(modifiers, cx);
+    let button = MouseButton::Left;
+    let press = MouseDownEvent { button, position: from, modifiers, ..Default::default() };
+    mouse(screen, MouseDownEvent { click_count: 1, ..press }, cx);
+    for position in way {
+        let (position, pressed_button) = (*position, Some(button));
+        mouse(screen, MouseMoveEvent { position, pressed_button, modifiers }, cx);
+    }
+    let position = way.last().copied().unwrap_or(from);
+    mouse(screen, MouseUpEvent { button, position, modifiers, click_count: 1 }, cx);
+    hold(Modifiers::none(), cx);
+}
+
+/// A click by a hand that is not quite still.
+pub fn click_by_hand(
+    screen: &Screen,
+    at: Point<Pixels>,
+    modifiers: Modifiers,
+    cx: &mut TestAppContext,
+) {
+    pull(screen, at, &[at + point(px(3.0), px(2.0))], modifiers, cx);
 }
 
 pub fn down(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {

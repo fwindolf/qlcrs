@@ -20,6 +20,7 @@ use crate::shared::fixture_picker::pick_heads;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, focus_ring, number, tool, toolbar};
+use crate::shared::steady::steady;
 use crate::theme::{colours, sizes};
 
 actions!(
@@ -395,7 +396,7 @@ impl GroupEditor {
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .when(self.can_edit(cx), |look| {
             let dragged = Dragged { group, from: cell, name: name.clone() };
-            look.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            look.child(steady()).on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
         })
         .child(
             v_flex()

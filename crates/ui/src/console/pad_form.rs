@@ -33,6 +33,7 @@ use crate::shared::form::{LABEL, group};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::head_light::{Lit, light};
+use crate::shared::marking::Marked;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{focus_ring, number, tool};
@@ -173,6 +174,7 @@ struct PadForm {
     selected: BTreeSet<usize>,
     /// Where a range begins that Shift selects.
     anchor: Option<usize>,
+    list: FocusHandle,
     unit: Unit,
     /// The start and the end of pan and of tilt.
     ends: [[Entity<NumberField>; 2]; 2],
@@ -259,6 +261,7 @@ impl PadForm {
             heads: pad.heads.clone(),
             selected: BTreeSet::new(),
             anchor: None,
+            list: cx.focus_handle(),
             unit: Unit::Degrees,
             ends,
             _ends,
@@ -451,17 +454,30 @@ impl PadForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let (true, Some(from)) = (keys.shift, self.anchor) {
-            self.selected = (from.min(place)..=from.max(place)).collect();
-        } else {
-            self.anchor = Some(place);
-            if !keys.secondary(cx) {
-                self.selected = [place].into();
-            } else if !self.selected.remove(&place) {
-                self.selected.insert(place);
-            }
-        }
+        let places: Vec<_> = (0..self.heads.len()).collect();
+        let Self { selected, anchor, .. } = self;
+        Marked { selected, anchor }.click(place, keys, &places, cx);
         self.follow_selection(window, cx);
+    }
+
+    /// The keys in the list of fixtures.
+    fn press_in_list(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key == "escape" {
+            // It closes the dialog.
+            return false;
+        }
+        let places: Vec<_> = (0..self.heads.len()).collect();
+        let Self { selected, anchor, .. } = self;
+        let is_known = Marked { selected, anchor }.press(key, &places, cx).is_some();
+        if is_known {
+            self.follow_selection(window, cx);
+        }
+        is_known
     }
 
     fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -920,13 +936,13 @@ impl PadForm {
             line()
                 .id(id)
                 .test_support()
-                .tab_index(0)
-                .focus_visible(|line| line.shadow(focus_ring(cx)))
                 .role(Role::ListBoxOption)
                 .aria_selected(is_on)
                 .when(is_on, |line| line.bg(look.edit_soft))
         };
         let all = choice("all-heads".into(), self.selected.is_empty())
+            .tab_index(0)
+            .focus_visible(|line| line.shadow(focus_ring(cx)))
             .child(tr!("All fixtures"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.selected.clear();
@@ -948,17 +964,28 @@ impl PadForm {
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        let list = v_flex()
+        let rows = v_flex()
             .id("pad-heads")
-            .flex_1()
-            .min_w_0()
+            .role(Role::ListBox)
+            .aria_label(tr!("Fixtures"))
+            .track_focus(&self.list)
+            .tab_index(0)
             .border_1()
-            .border_color(look.line)
-            .child(titles)
-            .map(|list| match self.heads.is_empty() {
-                true => list.child(line().text_color(look.ink_muted).child(tr!("No fixtures"))),
-                false => list.child(all).children(rows),
-            });
+            .border_color(transparent_black())
+            .focus_visible(|rows| rows.border_color(look.edit_ink))
+            .children(rows)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.press_in_list(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }));
+        let list =
+            v_flex().flex_1().min_w_0().border_1().border_color(look.line).child(titles).map(
+                |list| match self.heads.is_empty() {
+                    true => list.child(line().text_color(look.ink_muted).child(tr!("No fixtures"))),
+                    false => list.child(all).child(rows),
+                },
+            );
         let any = !self.selected.is_empty();
         let tools = v_flex()
             .gap_1()

@@ -8,7 +8,7 @@ use gpui_kit::{
 use qlcrs_core::{Command, Function, FunctionId};
 use qlcrs_ui::testing::Screen;
 
-use super::console::{center, down, mouse, up};
+use super::console::{center, click_by_hand, down, mouse, up};
 use super::{BLANK, CTRL, LOOP, PALETTES, act, add_blank, apply, in_window, is_there, row};
 use crate::{Test, tests};
 
@@ -188,11 +188,7 @@ fn move_to_folder() {
 }
 
 fn click_with_row(screen: &Screen, id: FunctionId, modifiers: Modifiers, cx: &mut TestAppContext) {
-    cx.update_window(screen.window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click_with_modifiers(row(id), modifiers, cx);
-    })
-    .unwrap();
+    click_by_hand(screen, center(screen, row(id), cx), modifiers, cx);
 }
 
 /// It opens, and Escape ends the drag without moving anything or losing the selection.

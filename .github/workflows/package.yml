@@ -40,6 +40,7 @@ jobs:
       - run: python tools/package/package.py target/release target/qlcplus target/package/QLCrs
       - run: pip install pillow
       - run: python -X utf8 tools/package/try.py target/package/QLCrs target/pictures
+      - run: python -X utf8 tools/package/hand.py target/package/QLCrs/qlcrs.exe target/pictures/hand
       - if: always()
         uses: actions/upload-artifact@v7
         with:
