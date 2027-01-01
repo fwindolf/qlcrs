@@ -227,18 +227,11 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
             return Err(format!("not saved: {}", changed.join(", ")).into());
         }
     }
+    let folder = path.parent().ok_or("the project has no folder")?;
     let saved = setup.saved.as_ref().map(|folder| folder.join(format!("{index}.qxw")));
     if let Some(saved) = &saved {
         // The pictures stay beside the original.
-        for function in import.show.functions.values_mut() {
-            if let FunctionKind::Matrix(Matrix { pattern: PatternRef::Picture(picture), .. }) =
-                &mut function.kind
-                && !picture.file.is_empty()
-            {
-                let file = path.with_file_name(&picture.file);
-                picture.file = file.to_str().ok_or("the path is not UTF-8")?.into();
-            }
-        }
+        original.leave(folder);
         fs::write(saved, original.write(&import.show))?;
     }
     let path = saved.as_deref().unwrap_or(path);
@@ -295,13 +288,16 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
     if count == 0 {
         return Ok(Outcome::Nothing);
     }
-    let outcome = play_both(setup, path, &import.show, count, &events);
+    let outcome = play_both(setup, (path, folder), &import.show, count, &events);
     if setup.shrink && !matches!(outcome, Ok(Outcome::Same { .. })) {
         let steps = shrink(events, &|steps| {
-            !matches!(play_both(setup, path, &import.show, count, steps), Ok(Outcome::Same { .. }))
+            !matches!(
+                play_both(setup, (path, folder), &import.show, count, steps),
+                Ok(Outcome::Same { .. })
+            )
         });
         println!("{}: {steps:?}", path.display());
-        return play_both(setup, path, &import.show, count, &steps);
+        return play_both(setup, (path, folder), &import.show, count, &steps);
     }
     outcome
 }
@@ -438,9 +434,10 @@ fn shrink(mut steps: Vec<Timed>, differs: &dyn Fn(&[Timed]) -> bool) -> Vec<Time
     steps
 }
 
+/// Plays the project in QLC+, and the show with the pictures in `folder` here.
 fn play_both(
     setup: &Setup,
-    path: &Path,
+    (path, folder): (&Path, &Path),
     show: &Show,
     count: usize,
     events: &[Timed],
@@ -448,7 +445,7 @@ fn play_both(
     let ticks = events.iter().map(|(at, _)| at + TAIL).max().unwrap_or(TAIL);
 
     let theirs = play_reference(setup, show, path, ticks, events)?;
-    let patterns = Patterns::default().in_folder(path.parent().map(Into::into));
+    let patterns = Patterns::default().in_folder(Some(folder.into()));
     let mut playback = Playback::default().with_patterns(Box::new(patterns));
     playback.set_plan(Arc::new(Plan::new(show)));
     let mut lights = console::Lights::new(show, &theirs.lights);
