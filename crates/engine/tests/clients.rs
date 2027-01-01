@@ -1810,9 +1810,21 @@ fn a_layout_is_only_kept_if_it_fits_the_profile() {
             every: [10.0, 0.0],
             shape: ControlShape::Rectangle,
             size: [8.0, 8.0],
+            colour: None,
+            line: None,
+            rim: None,
+            on: Vec::new(),
+            below: Vec::new(),
+            lights: None,
         };
         let profile = profile.into();
-        Arc::new(ControllerLayout { profile, size: [40.0, 20.0], controls: vec![pads] })
+        Arc::new(ControllerLayout {
+            profile,
+            size: [40.0, 20.0],
+            case: ControllerCase::default(),
+            text: Vec::new(),
+            controls: vec![pads],
+        })
     };
 
     let other = anna.ask(Request::SaveLayout(layout("Maker Keys", 1)));

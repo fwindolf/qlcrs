@@ -1,11 +1,16 @@
 {
   "profile": "Akai APC Mini mk2",
   "size": [240, 210],
+  "case": { "colour": "#1b1c20", "sides": "#e5322d", "corner": 4 },
+  "text": [
+    { "text": "AKAI", "at": [7.6, 14], "height": 6, "weight": "bold" },
+    { "text": "APC mini mk2", "at": [207.3, 14], "height": 5, "align": "right" }
+  ],
   "controls": [
-    { "first": 184, "grid": [8, 8], "next": [1, -8], "at": [18.9, 29], "every": [25.3, 14.28], "shape": "rectangle", "size": [22.6, 11.6] },
-    { "first": 228, "grid": [8, 1], "at": [18.9, 143.2], "every": [25.3, 0], "shape": "rectangle", "size": [7.4, 7.4] },
-    { "first": 240, "grid": [1, 8], "next": [0, 1], "at": [221.3, 29], "every": [0, 14.28], "shape": "rectangle", "size": [7.4, 7.4] },
-    { "first": 250, "at": [221.3, 143.2], "shape": "rectangle", "size": [7.4, 7.4] },
-    { "first": 48, "grid": [9, 1], "at": [18.9, 179.3], "every": [25.3, 0], "shape": "fader", "size": [18, 50.7] }
+    { "first": 184, "grid": [8, 8], "next": [1, -8], "at": [18.9, 29], "every": [25.3, 14.28], "shape": "rectangle", "size": [22.6, 11.6], "colour": "#d5dae2" },
+    { "first": 228, "grid": [8, 1], "at": [18.9, 143.2], "every": [25.3, 0], "shape": "rectangle", "size": [7.4, 7.4], "colour": "#b9c0cb", "below": ["VOLUME", "PAN", "SEND", "DEVICE", "▲", "▼", "◀", "▶"], "lights": [{"value": 3, "name": "On", "colour": "#ff2a2a"}, {"value": 5, "name": "Blink", "colour": "#ff2a2a"}] },
+    { "first": 240, "grid": [1, 8], "next": [0, 1], "at": [221.3, 29], "every": [0, 14.28], "shape": "rectangle", "size": [7.4, 7.4], "colour": "#b9c0cb", "below": ["CLIP STOP", "SOLO", "MUTE", "REC ARM", "SELECT", "DRUM", "NOTE", "STOP ALL"], "lights": [{"value": 3, "name": "On", "colour": "#22e05a"}, {"value": 5, "name": "Blink", "colour": "#22e05a"}] },
+    { "first": 250, "at": [221.3, 143.2], "shape": "rectangle", "size": [7.4, 7.4], "colour": "#b9c0cb", "below": ["SHIFT"], "lights": [] },
+    { "first": 48, "grid": [9, 1], "at": [18.9, 179.3], "every": [25.3, 0], "shape": "fader", "size": [18, 50.7], "colour": "#0c0c0e", "line": "#ffffff", "lights": [] }
   ]
 }

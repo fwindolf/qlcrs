@@ -30,12 +30,36 @@ The file stands beside the `.qxi` with the same name and the ending `.layout.jso
   - `shape`: `rectangle`, `round`, `fader` or `knob`. A fader moves along its longer side.
   - `size`: of each control.
 
-Names, types and colours are not repeated, they come from the `.qxi`.
+Names, types, colours of lights, brightness and blinking are not repeated, they come from the `.qxi`.
+
+## What a control can show
+
+The `.qxi` has one list of colours and kinds of light for the whole device. If the controls of an entry can do less,
+`lights` has all that they can do, and the window offers nothing else:
+
+- No `lights`: everything that the `.qxi` says.
+- `"lights": []`: no light, and for a fader also no motor.
+- `"lights": [{ "value": 3, "name": "On", "colour": "#ff2a2a" }]`: only these. `value` counts as in the `ColorTable` of
+  the `.qxi`, which is twice the velocity of a MIDI note or one more.
+
+## How it looks
+
+All of this is optional. Colours are written like `"#ff8800"`.
+
+- `case`: `colour`, `sides` for strips along the left and right edge, and `corner`, how round it is in millimetres.
+- `text`: what is printed on the case. Each has `text`, `at` and `height`, the height of its capital letters. `at` is
+  half way up, at the left end of the text. With `"align": "middle"` or `"right"` it is there instead. `"weight":
+  "bold"` is possible. Names are written as plain text, logos are not drawn.
+- In an entry of `controls`:
+  - `colour`: without light. Of a fader it is that of its handle.
+  - `line`: the mark on the handle of a fader or on a knob.
+  - `rim`: a frame around each control.
+  - `on` and `below`: lists of labels, row by row. An empty text leaves one out.
 
 ## Checks
 
 QLCrs refuses a file with an unknown word, a control outside the controller, one that covers another, or a channel
-with two places. Before a new one is kept, every channel of the profile must have a place, no other channel may be
+with two places. It also refuses more labels than controls and text outside the case. Before a new one is kept, every channel of the profile must have a place, no other channel may be
 there, and only what moves can be a `fader` or a `knob`. All mistakes are listed at once, each with its channel or the
 number of its entry.
 

@@ -45,8 +45,8 @@ struct ButtonForm {
     has_own_lights: bool,
     /// Nothing while its controller has only one kind of light.
     lights: Option<Entity<LightFields>>,
-    /// The universe that `lights` is about.
-    lit: Option<u16>,
+    /// The universe that `lights` is about, and whether the control has lights of its own.
+    lit: Option<(u16, bool)>,
     press: OnPress,
     on_top: bool,
     force: bool,
@@ -127,17 +127,21 @@ impl ButtonForm {
     fn follow_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let control = self.trigger.read(cx).trigger().control;
-        let universe = control.map(|control| control.universe);
-        if let (Some(control), true) = (control, self.lit == universe) {
+        let show = self.session.read(cx).now().show.clone();
+        let lit = control.map(|control| {
+            (control.universe, show.key_lights(control.universe, control.channel).is_some())
+        });
+        if let (Some(control), true) = (control, self.lit == lit) {
             let now = control.feedback.lights();
             if let Some(lights) = &self.lights {
                 lights.update(cx, |lights, cx| lights.show(now, window, cx));
             }
             return;
         }
-        self.lit = universe;
-        self.lights = control.and_then(|control| {
-            let show = self.session.read(cx).now().show.clone();
+        self.lit = lit;
+        // A key with lights of its own does not know the kinds that the others have.
+        let has_kinds = lit.is_some_and(|(_, has_own)| !has_own);
+        self.lights = control.filter(|_| has_kinds).and_then(|control| {
             self.usual = usual_lights(&show, control.universe, cx).unwrap_or_default();
             let kinds = kinds_of_light(profile_of(&show, control.universe));
             let now = control.feedback.lights();

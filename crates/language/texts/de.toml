@@ -1609,6 +1609,7 @@
 "This client has too many open questions to fixtures." = "Dieses Programm hat zu viele offene Fragen an Geräte."
 "This client may not {right}." = "Dieses Programm darf das nicht: {right}."
 "This computer is too busy for that. Try it again in a moment." = "Dieser Computer ist dafür gerade zu beschäftigt. Versuche es gleich noch einmal."
+"This control has no light" = "Dieses Bedienelement hat kein Licht"
 "This edit belongs to another show." = "Diese Änderung gehört zu einer anderen Show."
 "This edit was made for a show from long ago." = "Diese Änderung gehört zu einem viel älteren Stand der Show."
 "This is no time. Write it like 1s500ms." = "Das ist keine Zeit. Schreibe sie wie 1s500ms."

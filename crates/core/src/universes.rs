@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Command, InputProfile, Show, Universe, WidgetKind};
+use crate::{Command, KeyLight, Show, Universe, WidgetKind};
 
 /// QLC+ has as many in a new project.
 const AT_FIRST: u16 = 4;
@@ -22,18 +22,31 @@ impl Show {
         }
     }
 
-    /// The colours that a controller in this universe shows while the functions of its buttons run, as 0xRRGGBB and
-    /// by channel.
-    pub fn pad_colours(&self, universe: u16, profile: &InputProfile) -> BTreeMap<u32, u32> {
+    /// What a control can show, if that is less than the profile of its universe says.
+    pub fn key_lights(&self, universe: u16, channel: u32) -> Option<&[KeyLight]> {
+        let profile = self.universes.get(&universe)?.profile.as_ref()?;
+        self.layouts.get(profile)?.lights(channel)
+    }
+
+    /// The colours that the controller of this universe shows while the functions of its buttons run, as 0xRRGGBB
+    /// and by channel.
+    pub fn pad_colours(&self, universe: u16) -> BTreeMap<u32, u32> {
+        let name = self.universes.get(&universe).and_then(|universe| universe.profile.as_ref());
+        let Some(profile) = name.and_then(|name| self.profiles.get(name)) else {
+            return BTreeMap::new();
+        };
         let buttons = self.console.values().filter_map(|widget| match &widget.kind {
             WidgetKind::Button(button) => button.trigger.control.as_ref(),
             _ => None,
         });
         let here = buttons.filter(|control| control.universe == universe);
         here.filter_map(|control| {
-            let light = profile.feedback(control).on.value;
-            let (_, colour) = profile.colours.get(&light).filter(|_| light > 0)?;
-            Some((control.channel, *colour))
+            let value = Some(profile.feedback(control).on.value).filter(|value| *value > 0)?;
+            let colour = match self.key_lights(universe, control.channel) {
+                Some(lights) => lights.iter().find(|light| light.value == value)?.colour.0,
+                None => profile.colours.get(&value)?.1,
+            };
+            Some((control.channel, colour))
         })
         .collect()
     }

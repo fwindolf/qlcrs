@@ -401,6 +401,9 @@ impl Profiles {
             if show.profiles.contains_key(name) {
                 commands.push(Command::RemoveProfile(name.to_owned()));
             }
+            if show.layouts.contains_key(name) {
+                commands.push(Command::RemoveLayout(name.to_owned()));
+            }
             if !commands.is_empty() {
                 session.edit(tr!("Delete input profile {name}", name), commands, cx);
             }
@@ -422,24 +425,35 @@ impl Profiles {
     fn choose(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         let id = self.universe;
         self.wanted = name.clone().map(|name| (id, name));
-        let Some(name) = name else { return self.put(id, None, None, cx) };
+        let Some(name) = name else { return self.put(id, None, Vec::new(), cx) };
         // The one in the show counts, because the show was made with it.
-        if self.session.read(cx).ahead().profiles.contains_key(&name) {
-            return self.put(id, Some(name), None, cx);
+        let show = self.session.read(cx).ahead();
+        if show.profiles.contains_key(&name) {
+            return self.put(id, Some(name), Vec::new(), cx);
         }
-        let request = Request::LibraryItem(LibraryKey::Profile(name.clone()));
-        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        let key = self.layouts.contains(&name).then(|| LibraryKey::Layout(name.clone()));
+        let (answer, layout) = self.session.update(cx, |session, cx| {
+            let mut ask = |key| session.question(Request::LibraryItem(key), cx);
+            (ask(LibraryKey::Profile(name.clone())), key.map(ask))
+        });
         let opened = self.session.read(cx).opened;
         cx.spawn(async move |this, cx| {
             let Ok(Answer::LibraryItem(LibraryItem::Profile(profile))) = answer.await else {
                 return;
             };
+            let mut commands = vec![Command::PutProfile(profile.clone())];
+            if let Some(layout) = layout
+                && let Ok(Answer::LibraryItem(LibraryItem::Layout(layout))) = layout.await
+                && layout.check(&profile).is_ok()
+            {
+                commands.push(Command::PutLayout(layout));
+            }
             _ = this.update(cx, |this, cx| {
                 // Another one or another project may be open by now.
                 if this.wanted.as_ref() == Some(&(id, name.clone()))
                     && this.session.read(cx).opened == opened
                 {
-                    this.put(id, Some(name), Some(Command::PutProfile(profile)), cx);
+                    this.put(id, Some(name), commands, cx);
                 }
             });
         })
@@ -450,7 +464,7 @@ impl Profiles {
         &mut self,
         id: u16,
         name: Option<String>,
-        profile: Option<Command>,
+        mut commands: Vec<Command>,
         cx: &mut Context<Self>,
     ) {
         self.wanted = None;
@@ -460,8 +474,8 @@ impl Profiles {
                 return;
             }
             let label = tr!("Profile of {universe}", universe = universe_name(&show, id));
-            let commands = show.change_universe(id, |universe| universe.profile = name);
-            session.edit(label, profile.into_iter().chain(commands).collect(), cx);
+            commands.extend(show.change_universe(id, |universe| universe.profile = name));
+            session.edit(label, commands, cx);
         });
         cx.notify();
     }
@@ -550,7 +564,7 @@ impl Render for Profiles {
         let picture = picture.map(|(layout, profile)| {
             // The buttons of the console are for the controller that the universe has.
             let is_chosen = self.chosen().as_ref() == Some(&layout.profile);
-            let lights = is_chosen.then(|| self.show.pad_colours(self.universe, profile));
+            let lights = is_chosen.then(|| self.show.pad_colours(self.universe));
             let lights = lights.unwrap_or_default();
             let used = self.used.as_ref().map(|(channel, _)| *channel);
             let look = |channel| ControlLook {
@@ -567,7 +581,7 @@ impl Render for Profiles {
                 .p_3()
                 .border_t_1()
                 .border_color(colours(cx).line)
-                .child(controller("controller", layout, profile, most, look, cx))
+                .child(controller("controller", layout, profile, most, &look, cx))
         });
         v_flex().size_full().child(bar).children(hint).child(list).children(picture)
     }

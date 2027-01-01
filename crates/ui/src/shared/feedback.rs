@@ -4,7 +4,7 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Feedback, InputProfile, InputProtocol, PadLights, Signal};
+use qlcrs_core::{Feedback, InputProfile, InputProtocol, KeyLight, PadLights, Signal};
 use qlcrs_language::{text, tr, translate};
 
 use crate::shared::choice::{Choice, Choices, choices, show};
@@ -210,9 +210,10 @@ impl Render for FeedbackForm {
 }
 
 /// Asks for the values that the controller gets, and for the kinds of light. Buttons have these in
-/// their own window.
+/// their own window. With `lights`, the control can show nothing else.
 pub fn ask_for_feedback(
     profile: Option<&InputProfile>,
+    lights: Option<&[KeyLight]>,
     now: Feedback,
     states: States,
     window: &mut Window,
@@ -224,17 +225,24 @@ pub fn ask_for_feedback(
     let fields =
         names.map(|(name, value)| number(translate(name), value.into(), 0..=255, window, cx));
     let values: Vec<_> = fields.collect();
-    let kinds = kinds_of_light(profile);
-    let lights = (states != States::Button && !kinds.is_empty())
+    let kinds = if lights.is_some() { Vec::new() } else { kinds_of_light(profile) };
+    let fields_of_lights = (states != States::Button && !kinds.is_empty())
         .then(|| cx.new(|cx| LightFields::new(&kinds, now.lights(), states, window, cx)));
-    let colours = profile.into_iter().flat_map(|profile| &profile.colours);
-    let colours = colours.map(|(value, (name, colour))| (*value, name.clone().into(), *colour));
-    let colours = colours.collect();
+    let colours = match lights {
+        Some(lights) => {
+            let lights = lights.iter();
+            lights.map(|it| (it.value, it.name.clone().into(), it.colour.0)).collect()
+        }
+        None => {
+            let colours = profile.into_iter().flat_map(|profile| &profile.colours);
+            colours.map(|(value, (name, colour))| (*value, name.clone().into(), *colour)).collect()
+        }
+    };
     let form = cx.new(|cx| {
         for field in &values {
             cx.subscribe(field, |_, _, _: &Chosen, cx| cx.notify()).detach();
         }
-        FeedbackForm { states, values, lights, colours, state: 0 }
+        FeedbackForm { states, values, lights: fields_of_lights, colours, state: 0 }
     });
     let first = form.read(cx).values[0].clone();
     let shown = form.clone();

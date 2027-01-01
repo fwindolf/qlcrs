@@ -82,7 +82,9 @@ pub fn usual_lights(show: &Show, universe: u16, cx: &App) -> Option<PadLights> {
 /// A control that was not in use here before. Its light is as usual in the show.
 fn new_control(show: &Show, universe: u16, channel: u32, cx: &App) -> Control {
     let mut feedback = Feedback::default();
-    if let Some(usual) = usual_lights(show, universe, cx) {
+    // A key with lights of its own does not know the kinds that the others have.
+    let usual = usual_lights(show, universe, cx);
+    if let Some(usual) = usual.filter(|_| show.key_lights(universe, channel).is_none()) {
         feedback.set_lights(usual);
     }
     Control { universe, channel, feedback }
@@ -203,15 +205,24 @@ impl TriggerField {
         let this = cx.weak_entity();
         let show = self.session.read(cx).now().show.clone();
         let profile = profile_of(&show, control.universe);
-        ask_for_feedback(profile, control.feedback, self.states, window, cx, move |new, cx| {
-            // The window behind may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                if let Some(control) = &mut this.trigger.control {
-                    control.feedback = new;
-                    this.changed(cx);
-                }
-            });
-        });
+        let lights = show.key_lights(control.universe, control.channel);
+        ask_for_feedback(
+            profile,
+            lights,
+            control.feedback,
+            self.states,
+            window,
+            cx,
+            move |new, cx| {
+                // The window behind may be closed by now.
+                _ = this.update(cx, |this, cx| {
+                    if let Some(control) = &mut this.trigger.control {
+                        control.feedback = new;
+                        this.changed(cx);
+                    }
+                });
+            },
+        );
     }
 
     fn ask_for_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -236,7 +247,10 @@ fn line(name: &'static str, now: impl Into<SharedString>, cx: &App) -> Div {
 impl Render for TriggerField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let control = self.trigger.control;
-        let (universe, channel) = names_of(&self.session.read(cx).now().show, control);
+        let show = &self.session.read(cx).now().show;
+        let (universe, channel) = names_of(show, control);
+        let lights = control.and_then(|it| show.key_lights(it.universe, it.channel));
+        let is_dark = lights.is_some_and(<[_]>::is_empty);
         let key = self.trigger.key.clone();
         let id = |what: &str| SharedString::from(format!("{}-{what}", self.id));
         let clear = |what: &str, name: &'static str, enabled: bool| {
@@ -245,7 +259,8 @@ impl Render for TriggerField {
         let feedback = Button::new(id("feedback"))
             .outline()
             .label(tr!("Custom Feedback…"))
-            .disabled(control.is_none())
+            .disabled(control.is_none() || is_dark)
+            .when(is_dark, |button| button.tooltip(tr!("This control has no light")))
             .on_click(cx.listener(|this, _, window, cx| this.customize(window, cx)));
         let controls = h_flex()
             .gap_2()

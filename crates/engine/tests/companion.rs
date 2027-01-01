@@ -6,8 +6,9 @@ use std::time::Duration;
 use std::{env, fs};
 
 use qlcrs_core::{
-    Command, ControlGrid, ControlShape, ControllerLayout, DefKey, DeviceRef, Fixture, FixtureDef,
-    FixtureId, InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Universe,
+    Command, ControlGrid, ControlShape, ControllerCase, ControllerLayout, DefKey, DeviceRef,
+    Fixture, FixtureDef, FixtureId, InputProfile, InputProtocol, Modifier, Patch, Place,
+    ProfileControl, Show, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
@@ -351,12 +352,17 @@ fn reads_all_versions() {
     let beats = r#""beats": {"source": "Internal", "bpm": 120500}"#;
     let curves = r#""modifiers": [{"name": "Mine", "points": [[0, 0], [255, 9]]}]"#;
     let profiles = r#""profiles": ["<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model></InputProfile>"]"#;
+    let layouts = r##""layouts": [{"profile": "Other Pads", "size": [50, 50], "case": {"colour": "#102030"}, "controls": [
+        {"first": 7, "at": [25, 25], "shape": "round", "size": [20, 20], "lights": []}]}]"##;
     for file in [
         format!(r#"{{"version": 1, {fixtures}}}"#),
         format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
         format!(r#"{{"version": 3, {fixtures}, {places}, {beats}}}"#),
         format!(r#"{{"version": 4, {fixtures}, {places}, {beats}, {curves}}}"#),
         format!(r#"{{"version": 5, {fixtures}, {places}, {beats}, {curves}, {profiles}}}"#),
+        format!(
+            r#"{{"version": 7, {fixtures}, {places}, {beats}, {curves}, {profiles}, {layouts}}}"#
+        ),
     ] {
         let companion = Companion::read(&file).unwrap();
         assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
@@ -367,6 +373,10 @@ fn reads_all_versions() {
         );
         assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
         assert_eq!(companion.profiles.len(), file.matches("Maker").count());
+        assert_eq!(
+            as_json(&companion.write())["layouts"].as_array().unwrap().len(),
+            file.matches("layouts").count()
+        );
         assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
     }
 }
@@ -448,7 +458,15 @@ fn an_own_profile_goes_along_with_the_show() {
             every: [0.0; 2],
             shape: ControlShape::Round,
             size,
+            colour: None,
+            line: None,
+            rim: None,
+            on: Vec::new(),
+            below: Vec::new(),
+            lights: None,
         }],
+        case: ControllerCase::default(),
+        text: Vec::new(),
     };
     let wrong = Command::PutLayout(layout([90.0; 2]).into());
     let error = running.engine.apply("Test", "Draw", vec![wrong]).unwrap_err();
@@ -464,6 +482,17 @@ fn an_own_profile_goes_along_with_the_show() {
     assert_eq!(import.skipped, []);
     assert_eq!(*import.show.profiles["Maker My Pads"], profile);
     assert_eq!(*import.show.layouts["Maker My Pads"], layout);
+
+    // The layout of the project counts more than that of the library, which comes along with the profile otherwise.
+    let usual = ControllerLayout { size: [200.0, 50.0], ..layout.clone() };
+    let mut others = library("Dimmer", &["Small"]);
+    others.add_layout(usual.clone());
+    let shown = |library| folder.open("new.qxw", library).show.layouts["Maker My Pads"].clone();
+    assert_eq!(*shown(&others), layout);
+    running.engine.apply("Test", "Draw", vec![Command::PutLayout(usual.clone().into())]).unwrap();
+    running.save("new.qxw", &others).unwrap();
+    assert!(!folder.read("new.qxw.qlcrs").contains("controls"));
+    assert_eq!(*shown(&others), usual);
 
     // Nobody has to copy what QLC+ has.
     let mut known = library("Dimmer", &["Small"]);

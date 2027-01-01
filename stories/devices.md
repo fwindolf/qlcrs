@@ -54,6 +54,7 @@ In QLC+ 4: `inputoutputmanager.cpp`, `inputoutputpatcheditor.cpp`, `inputprofile
 | profile-extra-press | 4 5 | lets a button that latches send press and release each time | each use is a press |
 | profile-feedback-defaults | 4 5 | sets the feedback for off and on | widgets without their own use them |
 | profile-colours | 4 5 | makes a table of colours and MIDI channels | feedback can be picked from it |
+| controller-picture | own | selects a profile that has a layout | its controller is drawn in the colours that its buttons have, and what somebody uses is marked there |
 | profile-delete | 4 5 | deletes an own profile, after a question | the file is gone |
 
 ## Sound and tempo

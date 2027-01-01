@@ -10,7 +10,7 @@ use qlcrs_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::write::{PlaceId, saved_tempo};
-use crate::{read_fixture, read_profile, write_fixture, write_profile};
+use crate::{Library, read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
@@ -226,7 +226,12 @@ impl Companion {
         }
     }
 
-    /// Gives controllers their layouts, unless these are damaged or their profile has changed too much.
+    /// What the library has does not have to go along, so that the show gets its next version, too.
+    pub fn leave_known_layouts(&mut self, library: &Library) {
+        self.layouts.retain(|layout| library.layout(&layout.profile) != Some(layout));
+    }
+
+    /// Gives controllers their own layouts instead of those of the library, unless these are damaged or their profile has changed too much.
     pub(crate) fn complete_layouts(&self, show: &mut Show) {
         for layout in &self.layouts {
             let profile = show.profiles.get(&layout.profile);

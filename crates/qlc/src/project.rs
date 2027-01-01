@@ -366,6 +366,10 @@ impl Import {
                 let other = companion.profiles.iter().find(|other| other.name() == *name);
                 if let Some(profile) = library.profile(name).or(other) {
                     self.show.profiles.insert(name.clone(), profile.clone());
+                    let layout = library.layout(name);
+                    if let Some(layout) = layout.filter(|it| it.check(profile).is_ok()) {
+                        self.show.layouts.insert(name.clone(), layout.clone());
+                    }
                 } else {
                     self.skipped.push(Skipped::UnknownProfile { profile: name.clone() });
                 }

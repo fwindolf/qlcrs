@@ -122,9 +122,13 @@ impl Command {
         }
     }
 
-    /// What a universe takes by its name, and does without if it is not there.
+    /// What a universe takes by its name, and does without if it is not there. A layout needs its profile.
     pub(crate) fn names(&self) -> Vec<Part> {
-        let Self::PutUniverse(_, universe) = self else { return Vec::new() };
+        let universe = match self {
+            Self::PutUniverse(_, universe) => universe,
+            Self::PutLayout(layout) => return vec![Part::Profile(layout.profile.clone())],
+            _ => return Vec::new(),
+        };
         let patches = universe.outputs.iter().chain(&universe.input).chain(&universe.feedback);
         let templates = patches.filter_map(|patch| patch.options.get("initmessage"));
         let templates = templates.map(|name| Part::MidiTemplate(name.clone()));

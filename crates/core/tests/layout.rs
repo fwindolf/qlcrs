@@ -1,5 +1,8 @@
 //! Layouts of controllers.
 
+mod common;
+
+use common::*;
 use qlcrs_core::*;
 
 fn grid() -> ControlGrid {
@@ -11,11 +14,23 @@ fn grid() -> ControlGrid {
         every: [20.0, 15.0],
         shape: ControlShape::Rectangle,
         size: [10.0, 10.0],
+        colour: None,
+        line: None,
+        rim: None,
+        on: Vec::new(),
+        below: Vec::new(),
+        lights: None,
     }
 }
 
 fn layout(controls: Vec<ControlGrid>) -> ControllerLayout {
-    ControllerLayout { profile: "Maker Pads".into(), size: [50.0, 40.0], controls }
+    ControllerLayout {
+        profile: "Maker Pads".into(),
+        size: [50.0, 40.0],
+        case: ControllerCase::default(),
+        text: Vec::new(),
+        controls,
+    }
 }
 
 fn problems(change: impl Fn(&mut ControllerLayout)) -> Vec<LayoutProblem> {
@@ -50,6 +65,22 @@ fn mistakes_are_named() {
     assert_eq!(problems(|it| it.controls[0].next = [1, 1]), [Twice { channel: 3 }]);
     let close = problems(|it| it.controls[0].every = [20.0, 9.0]);
     assert_eq!(close, [Overlap { channel: 0, other: 2 }, Overlap { channel: 1, other: 3 }]);
+    let label = |text: &str| vec![text.to_owned(); 5];
+    assert_eq!(problems(|it| it.controls[0].on = label("A")), [Labels { entry: 1 }]);
+    assert_eq!(problems(|it| it.controls[0].below = vec!["A\nB".into()]), [Labels { entry: 1 }]);
+    let light = |value| KeyLight { value, name: "On".into(), colour: Paint(0xff0000) };
+    let lights = problems(|it| it.controls[0].lights = Some(vec![light(3), light(5), light(3)]));
+    assert_eq!(lights, [Light { entry: 1, value: 3 }]);
+    assert_eq!(problems(|it| it.case.corner = 21.0), [Corner]);
+    let text = |at| PrintedText {
+        text: "Pads".into(),
+        at,
+        height: 5.0,
+        weight: TextWeight::Bold,
+        align: TextSide::Left,
+    };
+    let texts = problems(|it| it.text = vec![text([5.0, 5.0]), text([51.0, 5.0])]);
+    assert_eq!(texts, [Text { entry: 2 }]);
     // Neighbours may touch.
     assert_eq!(problems(|it| it.controls[0].every = [10.0, 10.0]), []);
 }
@@ -76,4 +107,51 @@ fn every_control_of_the_profile_needs_its_place() {
         LayoutProblem::Missing { channel: 3 },
     ];
     assert_eq!(wrong.misfits(&profile), expected);
+}
+
+#[test]
+fn colours_are_written_as_on_the_web() {
+    assert_eq!(serde_json::to_string(&Paint(0x00_ab_cd)).unwrap(), "\"#00abcd\"");
+    assert_eq!(serde_json::from_str::<Paint>("\"#00ABcd\"").unwrap(), Paint(0x00_ab_cd));
+    for wrong in ["red", "#12345", "#+12345", "123456", "#1234567"] {
+        let error = serde_json::from_str::<Paint>(&format!("\"{wrong}\"")).unwrap_err();
+        assert!(error.to_string().contains("such as \"#ff8800\""), "{error}");
+    }
+}
+
+#[test]
+fn pads_have_the_colours_of_their_buttons() {
+    let button = |channel, value| {
+        let on = Signal { value, variant: None };
+        let feedback = Feedback { on, ..Feedback::default() };
+        let control = Some(Control { universe: 1, channel, feedback });
+        let trigger = Trigger { control, ..Trigger::default() };
+        let action = ButtonAction::StopAll { fade_out: 0 };
+        widget(None, WidgetKind::Button(Button { action, trigger, icon: None }))
+    };
+    let pad = ProfileControl::default();
+    let profile = InputProfile {
+        manufacturer: "Maker".into(),
+        model: "Pads".into(),
+        controls: (0..4).map(|channel| (channel, pad.clone())).collect(),
+        colours: [(0, ("Off".into(), 0)), (3, ("Blue".into(), 0x0000ff))].into(),
+        ..InputProfile::default()
+    };
+    let mut pads = layout(vec![grid(), ControlGrid { first: 1, at: [30.0, 25.0], ..grid() }]);
+    for (entry, it) in pads.controls.iter_mut().enumerate() {
+        it.grid = [1 + u32::from(entry == 0), 1];
+    }
+    pads.controls[1].lights =
+        Some(vec![KeyLight { value: 3, name: "On".into(), colour: Paint(0xff0000) }]);
+    pads.controls[1].first = 1;
+    let mut show = Show::default();
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    show.universes.insert(1, universe);
+    show.profiles.insert(profile.name(), profile.into());
+    show.layouts.insert(pads.profile.clone(), pads.into());
+    for (id, widget) in (1..).zip([button(2, 3), button(1, 3), button(3, 0), button(0, 77)]) {
+        show.console.insert(WidgetId(id), widget);
+    }
+    assert_eq!(show.pad_colours(1), [(1, 0xff0000), (2, 0x0000ff)].into());
+    assert_eq!(show.pad_colours(0), [].into());
 }

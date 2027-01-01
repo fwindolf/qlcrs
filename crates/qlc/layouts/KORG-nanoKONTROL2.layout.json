@@ -1,15 +1,22 @@
 {
   "profile": "KORG nanoKONTROL2",
   "size": [325, 83],
+  "case": { "colour": "#17181b", "corner": 7 },
+  "text": [
+    { "text": "KORG", "at": [11, 12], "height": 4, "weight": "bold" },
+    { "text": "nanoKONTROL2", "at": [11, 21], "height": 5 },
+    { "text": "TRACK", "at": [25.5, 29.5], "height": 2, "align": "middle" },
+    { "text": "MARKER", "at": [63.5, 42.5], "height": 2, "align": "middle" }
+  ],
   "controls": [
-    { "first": 16, "grid": [8, 1], "next": [1, 0], "at": [114, 10], "every": [27.8, 0], "shape": "knob", "size": [12, 12] },
-    { "first": 0, "grid": [8, 1], "next": [1, 0], "at": [114, 49], "every": [27.8, 0], "shape": "fader", "size": [11, 58] },
-    { "first": 32, "grid": [8, 3], "next": [1, 16], "at": [100, 33], "every": [27.8, 15.5], "shape": "rectangle", "size": [9, 9] },
-    { "first": 58, "grid": [2, 1], "next": [1, 0], "at": [18, 35], "every": [15, 0], "shape": "rectangle", "size": [11, 6] },
-    { "first": 46, "at": [17, 48], "shape": "rectangle", "size": [11, 6] },
-    { "first": 60, "grid": [3, 1], "next": [1, 0], "at": [48, 48], "every": [15.5, 0], "shape": "rectangle", "size": [11, 6] },
-    { "first": 43, "grid": [2, 1], "next": [1, 0], "at": [15, 64], "every": [16, 0], "shape": "rectangle", "size": [11, 10] },
-    { "first": 42, "grid": [2, 1], "next": [-1, 0], "at": [47, 64], "every": [16, 0], "shape": "rectangle", "size": [11, 10] },
-    { "first": 45, "at": [79, 64], "shape": "rectangle", "size": [11, 10] }
+    { "first": 16, "grid": [8, 1], "at": [114, 10], "every": [27.8, 0], "shape": "knob", "size": [12, 12], "colour": "#0b0b0d", "line": "#ffffff" },
+    { "first": 0, "grid": [8, 1], "at": [114, 49], "every": [27.8, 0], "shape": "fader", "size": [11, 58], "colour": "#0b0b0d", "line": "#8d939e" },
+    { "first": 32, "grid": [8, 3], "next": [1, 16], "at": [100, 33], "every": [27.8, 15.5], "shape": "rectangle", "size": [9, 9], "colour": "#25272c", "rim": "#ff3d55", "on": ["S", "S", "S", "S", "S", "S", "S", "S", "M", "M", "M", "M", "M", "M", "M", "M", "R", "R", "R", "R", "R", "R", "R", "R"] },
+    { "first": 58, "grid": [2, 1], "at": [18, 35], "every": [15, 0], "shape": "rectangle", "size": [11, 6], "colour": "#25272c", "rim": "#7f8ba3", "on": ["◀", "▶"] },
+    { "first": 46, "at": [17, 48], "shape": "rectangle", "size": [11, 6], "colour": "#25272c", "rim": "#7f8ba3", "on": ["CYCLE"] },
+    { "first": 60, "grid": [3, 1], "at": [48, 48], "every": [15.5, 0], "shape": "rectangle", "size": [11, 6], "colour": "#25272c", "rim": "#7f8ba3", "on": ["SET", "◀", "▶"] },
+    { "first": 43, "grid": [2, 1], "at": [15, 64], "every": [16, 0], "shape": "rectangle", "size": [11, 10], "colour": "#25272c", "rim": "#7f8ba3", "on": ["◀◀", "▶▶"] },
+    { "first": 42, "grid": [2, 1], "next": [-1, 0], "at": [47, 64], "every": [16, 0], "shape": "rectangle", "size": [11, 10], "colour": "#25272c", "rim": "#7f8ba3", "on": ["■", "▶"] },
+    { "first": 45, "at": [79, 64], "shape": "rectangle", "size": [11, 10], "colour": "#25272c", "rim": "#7f8ba3", "on": ["●"] }
   ]
 }
