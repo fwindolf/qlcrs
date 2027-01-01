@@ -491,8 +491,9 @@ fn slider_level() {
         let sends = |value| {
             move |session: &Session| {
                 let front = &session.now().show.fixtures[&FRONT];
-                let frame = &session.mirror.frames[usize::from(front.universe)];
-                frame[usize::from(front.address)] == value
+                // Nothing came yet on a slow computer.
+                let frame = session.mirror.frames.get(usize::from(front.universe));
+                frame.is_some_and(|frame| frame[usize::from(front.address)] == value)
             }
         };
         // A click beside the handle must not change the light.
