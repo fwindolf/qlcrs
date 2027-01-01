@@ -11,10 +11,23 @@ pub enum Found<'a, D> {
 }
 
 /// Finds the device of a patch by its name. Where several have the same one, the option `port` of
-/// the patch tells them apart.
-pub fn find<'a, D: Device>(patch: &Patch, role: Role, devices: &'a [D]) -> Found<'a, D> {
+/// the patch tells them apart. If the device was found by its position before, it has the place and
+/// the name from then.
+pub fn find<'a, D: Device>(
+    patch: &Patch,
+    was_found: bool,
+    role: Role,
+    devices: &'a [D],
+) -> Found<'a, D> {
     let mut usable = devices.iter().filter(|device| device.can(role));
     let wanted = &patch.device;
+    if was_found {
+        let is_same = |device: &&D| {
+            wanted.id.as_deref() == Some(device.place())
+                && wanted.name.as_deref() == Some(device.name())
+        };
+        return usable.find(is_same).map_or(Found::Missing, Found::Device);
+    }
     let Some(name) = wanted.id.as_deref().or(wanted.name.as_deref()) else {
         // Nothing but a position is known.
         let device = wanted.line.and_then(|line| usable.nth(line as usize));
@@ -82,7 +95,8 @@ mod tests {
         ];
         let find = |device, port: &str, role| {
             let options = BTreeMap::from([("port".into(), port.into())]);
-            match find(&Patch { adapter: "Fake".into(), device, options }, role, &devices) {
+            let patch = Patch { adapter: "Fake".into(), device, options };
+            match find(&patch, false, role, &devices) {
                 Found::Device(device) => Ok(device.place),
                 Found::Missing => Err(0),
                 Found::Ambiguous(names) => Err(names.len()),

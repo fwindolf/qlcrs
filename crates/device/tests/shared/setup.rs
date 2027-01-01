@@ -2,11 +2,12 @@
 
 #![allow(dead_code, reason = "no test needs all of it")]
 
+use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 
-use qlcrs_core::Role;
+use qlcrs_core::{DeviceRef, Patch, Role};
 use qlcrs_device::{Frame, LineId};
 pub use rig::LONGEST;
 use rig::{Rig, patch};
@@ -63,6 +64,13 @@ impl Setup {
 
     pub fn open(&self, line: u32, role: Role, name: &str, options: &[(&str, &str)]) {
         self.rig.open(line, line as u16, role, patch("Simulated", name, options));
+    }
+
+    /// Opens an output like an old project, which only knows the position of the device.
+    pub fn open_at(&self, line: u32, position: u32) {
+        let device = DeviceRef { line: Some(position), ..DeviceRef::default() };
+        let patch = Patch { adapter: "Simulated".into(), device, options: BTreeMap::new() };
+        self.rig.open(line, line as u16, Role::Output, patch);
     }
 
     pub fn send_used(&self, line: u32, first: &[u8], used: u16) {

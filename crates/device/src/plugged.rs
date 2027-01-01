@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use qlcrs_core::{DeviceOption, KnownDevice, OptionKind, Patch, Role};
+use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
 
 use crate::plugged::find::{Found, find};
 use crate::{
@@ -118,6 +118,8 @@ struct Line {
     universe: u16,
     role: Role,
     patch: Patch,
+    /// See [`Request::Open`].
+    was_found: bool,
     /// The path of the device, and the number of the output.
     place: Option<(String, usize)>,
     told: Told,
@@ -130,7 +132,7 @@ impl<D: Device> Driver for Plugged<D> {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line: id, universe, role, patch, heard: known, .. } => {
+            Request::Open { line: id, universe, role, patch, heard: known, was_found, .. } => {
                 // Newer than what the engine knew when it wrote the request.
                 let before = self.lines.remove(&id).filter(|line| line.role == Role::Input);
                 let heard = before.map_or_else(
@@ -140,7 +142,16 @@ impl<D: Device> Driver for Plugged<D> {
                 let told = Told::default();
                 self.lines.insert(
                     id,
-                    Line { universe, role, patch, place: None, told, frame: None, heard },
+                    Line {
+                        universe,
+                        role,
+                        patch,
+                        was_found,
+                        place: None,
+                        told,
+                        frame: None,
+                        heard,
+                    },
                 );
                 self.connect(replies);
             }
@@ -213,11 +224,18 @@ impl<D: Device> Plugged<D> {
         let mut wanted = BTreeMap::new();
         for (&id, line) in &mut self.lines {
             line.place = None;
-            let state = match find(&line.patch, line.role, &devices) {
+            let state = match find(&line.patch, line.was_found, line.role, &devices) {
                 _ if line.role == Role::Feedback => {
                     LineState::Failed("Devices of this kind have no lights to control".into())
                 }
                 Found::Device(device) => {
+                    if line.patch.device.id.is_none() && line.patch.device.name.is_none() {
+                        // From now on it has to be this device. Its position means nothing any more.
+                        let (place, name) = (device.place().to_owned(), device.name().to_owned());
+                        let found = DeviceRef { id: Some(place), name: Some(name), line: None };
+                        (line.patch.device, line.was_found) = (found.clone(), true);
+                        replies.send(Reply::Found { line: id, device: found });
+                    }
                     let is_same = |known: &&KnownDevice| known.name.trim() == device.name().trim();
                     let known = known.iter().find(is_same);
                     line.told.uses(id, known.and_then(|it| it.device.id.clone()), replies);

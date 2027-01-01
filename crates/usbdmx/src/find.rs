@@ -20,8 +20,9 @@ pub enum Found {
     Ambiguous(Vec<String>),
 }
 
-/// Finds the cable of a patch by its serial number, or by its name if it has none.
-pub fn find(wanted: &DeviceRef, role: Role, known: &[Known]) -> Found {
+/// Finds the cable of a patch by its serial number, or by its name if it has none. `path` is where the
+/// cable was when its position led to it, for cables that nothing else tells apart.
+pub fn find(wanted: &DeviceRef, path: Option<&str>, role: Role, known: &[Known]) -> Found {
     let widgets = known.iter().map(|it| (it, Widget::new(&it.cable, &it.answers, None)));
     let Some(text) = wanted.id.as_deref().or(wanted.name.as_deref()) else {
         return wanted.line.map_or(Found::Missing, |line| at(line, role, widgets));
@@ -34,15 +35,17 @@ pub fn find(wanted: &DeviceRef, role: Role, known: &[Known]) -> Found {
             || role == Role::Output && port.is_some() && number.is_none();
         // The port may need a mode that only the patch tells, so any number is fine.
         let port = if is_midi { Port::Midi } else { Port::Dmx(number.unwrap_or(1)) };
-        let mut same = known.iter().filter(|known| has_serial(known, serial));
-        return match (same.next(), same.next()) {
-            (None, _) => Found::Missing,
-            (Some(only), None) => Found::Port(only.cable.path.clone(), port),
+        let same: Vec<_> = known.iter().filter(|known| has_serial(known, serial)).collect();
+        let there = same.iter().find(|known| path == Some(&known.cable.path));
+        return match (there, &same[..]) {
+            (Some(known), _) | (None, [known]) => Found::Port(known.cable.path.clone(), port),
+            (None, []) => Found::Missing,
             _ => Found::Ambiguous(vec![text.to_owned()]),
         };
     }
     let mut same = Vec::new();
-    for (known, widget) in widgets {
+    let is_there = |known: &Known| path.is_none_or(|path| path == known.cable.path);
+    for (known, widget) in widgets.filter(|(known, _)| is_there(known)) {
         if widget.port_id(Port::Midi, role == Role::Input).as_deref() == Some(text) {
             same.push((known.cable.path.clone(), Port::Midi));
         } else if role == Role::Input {
@@ -123,7 +126,12 @@ mod tests {
             known("pro", "DMX USB PRO Mk2", "EN1", Some("2087654")),
         ];
         let find = |text: &str, role| {
-            find(&DeviceRef { id: Some(text.into()), name: None, line: Some(0) }, role, &known)
+            find(
+                &DeviceRef { id: Some(text.into()), name: None, line: Some(0) },
+                None,
+                role,
+                &known,
+            )
         };
         assert_eq!(find("FT232R USB UART (S/N: A2)", Role::Output), port("other", 1));
         assert_eq!(find("FT232R USB UART (S/N: A2)", Role::Input), port("other", 1));
@@ -149,12 +157,16 @@ mod tests {
             nano
         };
         let wanted = DeviceRef { id: Some("NanoDMX Interface".into()), ..DeviceRef::default() };
-        assert_eq!(find(&wanted, Role::Output, &[nano("a")]), port("a", 1));
+        assert_eq!(find(&wanted, None, Role::Output, &[nano("a")]), port("a", 1));
         assert!(matches!(
-            find(&wanted, Role::Output, &[nano("a"), nano("b")]),
+            find(&wanted, None, Role::Output, &[nano("a"), nano("b")]),
             Found::Ambiguous(_)
         ));
-        assert_eq!(find(&wanted, Role::Output, &[]), Found::Missing);
+        assert_eq!(find(&wanted, None, Role::Output, &[]), Found::Missing);
+        // Its position has led to the first one before.
+        let find = |known: &[Known]| find(&wanted, Some("a"), Role::Output, known);
+        assert_eq!(find(&[nano("a"), nano("b")]), port("a", 1));
+        assert_eq!(find(&[nano("b")]), Found::Missing);
     }
 
     /// The places are those of `DMXUSBWidget::widgets` in QLC+.
@@ -172,7 +184,7 @@ mod tests {
             let expected = places.iter().chain([&Found::Missing]);
             for (line, expected) in (0..).zip(expected) {
                 let wanted = DeviceRef { line: Some(line), ..DeviceRef::default() };
-                assert_eq!(find(&wanted, role, &known), *expected, "{role:?} {line}");
+                assert_eq!(find(&wanted, None, role, &known), *expected, "{role:?} {line}");
             }
         }
     }

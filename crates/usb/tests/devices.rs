@@ -45,6 +45,25 @@ fn udmx_sends_the_wanted_channels_again_and_again() {
 }
 
 #[test]
+fn a_device_that_only_has_a_position_keeps_its_light_when_another_one_is_unplugged() {
+    let setup = start("position", "udmx");
+    let (first, second) = (setup.device("a"), setup.device("b"));
+    let (first, second) =
+        ((&first, "1-1|uDMX|16c0|05dc|0100"), (&second, "1-2|uDMX|16c0|05dc|0100"));
+    setup.plug(&[first, second]);
+    setup.open_at(0, 0);
+    first.0.opened();
+    setup.send(0, &[7]);
+    setup.plug(&[second]);
+    setup.wait_for(0, |state| *state == LineState::Missing);
+    setup.adapter.restart();
+    setup.wait_for(0, |state| *state == LineState::Missing);
+    setup.plug(&[second, first]);
+    first.0.opened();
+    while first.0.receive() != frame(&[b"write", &[2, 0, 2]], &[7]) {}
+}
+
+#[test]
 fn udmx_refuses_settings_that_make_no_sense() {
     let setup = start("settings", "udmx");
     let device = setup.device("a");
