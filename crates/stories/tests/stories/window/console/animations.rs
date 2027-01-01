@@ -142,7 +142,8 @@ fn animation_pattern() {
         let has = |session: &Session| session.now().show.scripts.contains_key("Rows");
         assert!(!screen.session.read_with(cx, |session, _| has(session)));
         screen.click(part("animation-pattern", A), cx);
-        cx.run_until_parked();
+        // The patterns of QLC+ come from the engine.
+        screen.settle(cx);
         screen.write("rows", cx);
         cx.run_until_parked();
         screen.press(&["down", "enter"], cx);
@@ -195,7 +196,8 @@ fn animation_presets() {
         screen.click("add-preset", cx);
         cx.run_until_parked();
         screen.click("Pattern", cx);
-        cx.run_until_parked();
+        // The patterns of QLC+ come from the engine.
+        screen.settle(cx);
         screen.write("rows", cx);
         cx.run_until_parked();
         screen.press(&["down", "enter"], cx);
