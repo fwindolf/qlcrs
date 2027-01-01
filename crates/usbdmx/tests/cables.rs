@@ -274,6 +274,58 @@ fn the_second_port_of_a_cable_has_its_own_message() {
 }
 
 #[test]
+fn the_second_port_of_a_pro_mk2_can_be_used_for_midi() {
+    let mut device = Device::new("0403|6001|DMX USB PRO MK2|EN1");
+    let setup = Setup::new("midi", &[&device]);
+    let is_listed = |devices: &[qlcrs_core::KnownDevice], port: &str, line| {
+        let is_port = |device: &&qlcrs_core::KnownDevice| device.name.contains(port);
+        devices.iter().find(is_port).is_some_and(|device| device.device.line == Some(line))
+    };
+    let id = |port: &str| format!("DMX USB PRO MK2 - {port} - (S/N: 1000001)");
+    device.answer(10, &[1, 0, 0, 1]);
+    let until = Instant::now() + LONGEST;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let event = setup.events.recv_timeout(left).expect("the list never had these ports");
+        if let Event::Devices(devices) = event
+            && is_listed(&devices, "MIDI Input", 1)
+            && is_listed(&devices, "MIDI Output", 2)
+        {
+            break;
+        }
+    }
+    setup.open(0, Role::Input, &id("MIDI Input"), &[]);
+    setup.connected(0);
+    let use_midi = [message(0x0d, &[0xad, 0x88, 0xd0, 0xc8]), message(0xcb, &[1, 2])].concat();
+    device.expect(&use_midi);
+    setup.open(1, Role::Output, &id("MIDI Output"), &[]);
+    setup.connected(1);
+    setup.open(2, Role::Output, &id("DMX Output 1"), &[]);
+    setup.connected(2);
+    setup.send(1, &[0, 255]);
+    device.expect(&message(0xbe, &[0xb0, 1, 127]));
+    setup.send(2, &[9]);
+    device.expect(&pro_frame(6, &[9]));
+    device.port.write_all(&message(0xe8, &[0x90, 5, 127, 0x80, 5, 0])).unwrap();
+    assert_eq!(setup.inputs(2), [(133, 255), (133, 0)]);
+
+    setup.restart(&device);
+    device.answer(10, &[1, 0, 0, 1]);
+    device.expect(&use_midi);
+    device.expect(&message(0xbe, &[0xb0, 1, 127]));
+
+    setup.open(3, Role::Output, &id("DMX Output 2"), &[]);
+    setup.wait_for(1, |state| matches!(state, LineState::Failed(_)));
+    setup.send(3, &[4]);
+    device.expect(&message(0xcb, &[1, 1]));
+    device.expect(&pro_frame(0xa9, &[4]));
+    setup.adapter.close(LineId(3));
+    setup.connected(1);
+    device.expect(&use_midi);
+    device.expect(&message(0xbe, &[0xb0, 1, 127]));
+}
+
+#[test]
 fn a_dmx4all_cable_gets_single_channels() {
     let mut device = Device::new("03eb|2018|NanoDMX Interface|");
     let setup = Setup::new("dmx4all", &[&device]);

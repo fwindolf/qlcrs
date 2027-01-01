@@ -128,7 +128,11 @@ are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
 | Before the first frame, a cable gets zeros or nothing, depending on its kind. | It gets nothing. |
 | A Vince cable is told to stop when it is closed. | It is not, because after a restart the light would go out. |
 | DMX4ALL cables get only what is not dark at the start. | They get the rest, too, but last. |
-| The MIDI ports of a Pro Mk2 can be used. | Not yet. |
+| The MIDI output of a Pro Mk2 sends every change as control 4. | Each channel has its own control or note, like those of the inputs. |
+| At the start, the MIDI output of a Pro Mk2 sends nothing for a dark channel. | It sends 0 for controls and notes, which can be on from before a restart. |
+| The MIDI input of a Pro Mk2 takes every message of a clock for a beat. | It takes one in 24, like the MIDI adapter. |
+| The MIDI input of a Pro Mk2 reads the value of a program change from a byte that the message does not have. | The value is always 255, like with the MIDI adapter. |
+| The second port of a Pro Mk2 is for DMX or MIDI, whatever was opened last. | DMX comes first, and MIDI fails with that reason. |
 
 ## HID devices
 

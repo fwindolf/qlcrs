@@ -3,10 +3,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use qlcrs_core::{DeviceRef, KnownDevice, Role};
+use qlcrs_device::midi::{self, Clock};
 use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request, Told};
 
 use crate::find::{Found, find};
-use crate::message::{self, Clock, OUTPUTS, Settings};
+use crate::message::{self, OUTPUTS, Settings};
 use crate::ports::{Device, Ports};
 
 pub struct Midi<P: Ports> {
@@ -144,9 +145,8 @@ impl<P: Ports> Midi<P> {
         // The device may have been without power, so it gets everything again.
         let mut messages: Vec<_> = line.init.iter().cloned().collect();
         let lights = line.lights.iter();
-        messages.extend(
-            lights.filter_map(|(&channel, &light)| message::light(channel, light, line.settings)),
-        );
+        messages
+            .extend(lights.filter_map(|(&channel, &light)| line.settings.light(channel, light)));
         messages.extend(line.changed_values());
         self.send(id, &messages)
     }
@@ -229,7 +229,7 @@ fn known_devices(inputs: &[Device], outputs: &[Device]) -> Vec<KnownDevice> {
 fn hear(listeners: &Listeners, message: &[u8], replies: &Replies) {
     let mut listeners = listeners.lock().expect("listening does not panic");
     for (&line, (settings, clock)) in listeners.iter_mut() {
-        if let Some((channel, value)) = message::input(message, *settings, clock) {
+        if let Some((channel, value)) = midi::input(message, settings.midi_channel, clock) {
             replies.send(Reply::Input { line, channel, value });
         }
     }
@@ -299,7 +299,7 @@ impl<P: Ports> Driver for Midi<P> {
             Request::Light { line: id, channel, light } => {
                 let Some(line) = self.lines.get_mut(&id) else { return };
                 line.lights.insert(channel, light);
-                let message = message::light(channel, light, line.settings);
+                let message = line.settings.light(channel, light);
                 self.send_and_report(id, message.as_slice(), replies);
             }
             // The engine sends no sounds here.

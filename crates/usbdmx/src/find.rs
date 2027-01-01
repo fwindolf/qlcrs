@@ -2,7 +2,7 @@ use qlcrs_core::{DeviceRef, Role};
 
 use crate::ask::Answers;
 use crate::cable::Cable;
-use crate::widget::{Protocol, Widget};
+use crate::widget::{Port, Protocol, Widget};
 
 /// A cable that is plugged in and known well enough to be used.
 #[derive(Clone, Debug)]
@@ -13,11 +13,9 @@ pub struct Known {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
-    /// The path of the cable, and the number of the output.
-    Port(String, usize),
+    /// The path of the cable, and its port.
+    Port(String, Port),
     Missing,
-    /// A port that QLC+ has, but this adapter does not support yet.
-    Midi,
     /// Several fit equally well.
     Ambiguous(Vec<String>),
 }
@@ -32,34 +30,33 @@ pub fn find(wanted: &DeviceRef, role: Role, known: &[Known]) -> Found {
         let port = text.rsplit_once(" - (S/N: ").and_then(|(before, _)| before.rsplit_once(" - "));
         let number = port.and_then(|(_, port)| port.rsplit_once(' ')?.1.parse().ok());
         // In any language, an output for DMX has a number and one for MIDI has none.
-        if port.is_some_and(|(_, port)| port.contains("MIDI"))
-            || role == Role::Output && port.is_some() && number.is_none()
-        {
-            return Found::Midi;
-        }
+        let is_midi = port.is_some_and(|(_, port)| port.contains("MIDI"))
+            || role == Role::Output && port.is_some() && number.is_none();
         // The port may need a mode that only the patch tells, so any number is fine.
-        let number = number.unwrap_or(1);
+        let port = if is_midi { Port::Midi } else { Port::Dmx(number.unwrap_or(1)) };
         let mut same = known.iter().filter(|known| has_serial(known, serial));
         return match (same.next(), same.next()) {
             (None, _) => Found::Missing,
-            (Some(only), None) => Found::Port(only.cable.path.clone(), number),
+            (Some(only), None) => Found::Port(only.cable.path.clone(), port),
             _ => Found::Ambiguous(vec![text.to_owned()]),
         };
     }
     let mut same = Vec::new();
     for (known, widget) in widgets {
-        if role == Role::Input {
+        if widget.port_id(Port::Midi, role == Role::Input).as_deref() == Some(text) {
+            same.push((known.cable.path.clone(), Port::Midi));
+        } else if role == Role::Input {
             let can_receive = widget.has_input || widget.protocol == Protocol::Open;
             let is_same = can_receive && widget.input_id() == text;
-            same.extend(is_same.then(|| (known.cable.path.clone(), 1)));
+            same.extend(is_same.then(|| (known.cable.path.clone(), Port::Dmx(1))));
         } else {
             let outputs = widget.outputs.iter().filter(|output| widget.output_id(output) == text);
-            same.extend(outputs.map(|output| (known.cable.path.clone(), output.number)));
+            same.extend(outputs.map(|output| (known.cable.path.clone(), Port::Dmx(output.number))));
         }
     }
     match &same[..] {
         [] => Found::Missing,
-        [(path, number)] => Found::Port(path.clone(), *number),
+        [(path, port)] => Found::Port(path.clone(), *port),
         _ => Found::Ambiguous(vec![text.to_owned(); same.len()]),
     }
 }
@@ -76,8 +73,7 @@ fn at<'a>(line: u32, role: Role, widgets: impl Iterator<Item = (&'a Known, Widge
                 Role::Input => (widget.has_input && place == 0).then_some(1),
                 _ => widget.outputs.get(place).map(|output| output.number),
             };
-            let port = |number| Found::Port(known.cable.path.clone(), number);
-            return number.map_or(Found::Midi, port);
+            return Found::Port(known.cable.path.clone(), number.map_or(Port::Midi, Port::Dmx));
         }
         first += places;
     }
@@ -112,7 +108,11 @@ mod tests {
     }
 
     fn port(path: &str, number: usize) -> Found {
-        Found::Port(path.into(), number)
+        Found::Port(path.into(), Port::Dmx(number))
+    }
+
+    fn midi_port(path: &str) -> Found {
+        Found::Port(path.into(), Port::Midi)
     }
 
     #[test]
@@ -132,9 +132,9 @@ mod tests {
         let german = "DMX USB PRO Mk2 - DMX Ausgang 2 - (S/N: 2087654)";
         assert_eq!(find(german, Role::Output), port("pro", 2));
         let midi = "DMX USB PRO Mk2 - MIDI Output - (S/N: 2087654)";
-        assert_eq!(find(midi, Role::Output), Found::Midi);
-        assert_eq!(find(&midi.replace("Output", "Input"), Role::Input), Found::Midi);
-        assert_eq!(find(&midi.replace("MIDI Output", "Sortie"), Role::Output), Found::Midi);
+        assert_eq!(find(midi, Role::Output), midi_port("pro"));
+        assert_eq!(find(&midi.replace("Output", "Input"), Role::Input), midi_port("pro"));
+        assert_eq!(find(&midi.replace("MIDI Output", "Sortie"), Role::Output), midi_port("pro"));
         assert_eq!(
             find("DMX USB PRO Mk2 - DMX Input - (S/N: 2087654)", Role::Input),
             port("pro", 1)
@@ -166,8 +166,8 @@ mod tests {
             known("pro", "DMX USB PRO", "", Some("2")),
         ];
         let outputs =
-            [port("open", 1), port("mk2", 1), port("mk2", 2), Found::Midi, port("pro", 1)];
-        let inputs = [port("mk2", 1), Found::Midi, port("pro", 1)];
+            [port("open", 1), port("mk2", 1), port("mk2", 2), midi_port("mk2"), port("pro", 1)];
+        let inputs = [port("mk2", 1), midi_port("mk2"), port("pro", 1)];
         for (role, places) in [(Role::Output, &outputs[..]), (Role::Input, &inputs)] {
             let expected = places.iter().chain([&Found::Missing]);
             for (line, expected) in (0..).zip(expected) {

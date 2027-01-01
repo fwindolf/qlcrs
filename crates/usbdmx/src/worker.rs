@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,8 +10,9 @@ use serialport::{ClearBuffer, SerialPort};
 
 use crate::cable::{Cable, read};
 use crate::frames::Frames;
+use crate::midi::MidiPort;
 use crate::pro::{Reader, message};
-use crate::widget::{Protocol, Widget};
+use crate::widget::{Port, Protocol, Widget};
 
 /// The same as in QLC+. The standard asks for at least 92 and 12 microseconds.
 const BREAK: Duration = Duration::from_micros(110);
@@ -27,15 +28,18 @@ const SILENCE: Duration = Duration::from_millis(500);
 const GARBLED: Duration = Duration::from_secs(2);
 /// What a Pro calls the DMX that it receives.
 const RECEIVED: u8 = 5;
+const SEND_MIDI: u8 = 0xbe;
+const RECEIVED_MIDI: u8 = 0xe8;
 
 /// What a cable has to do right now.
 #[derive(Debug)]
 pub struct Orders {
     pub frequency: u32,
-    /// By the number of the output. It is missing until the first frame, because a dark one would
-    /// be seen.
-    pub frames: BTreeMap<usize, Vec<u8>>,
+    /// It is missing until the first frame, because a dark one would be seen.
+    pub frames: BTreeMap<Port, Vec<u8>>,
+    /// For DMX.
     pub listeners: BTreeMap<LineId, Arc<Mutex<Heard>>>,
+    pub midi_listeners: BTreeSet<LineId>,
 }
 
 /// Talks to a cable as long as its worker exists.
@@ -101,9 +105,7 @@ fn talk(
 ) -> io::Result<()> {
     let mut session = match widget.protocol {
         Protocol::Open | Protocol::OpenInput => Session::Open,
-        Protocol::Pro { has_setup } => {
-            Session::Pro { needs_setup: has_setup, reader: Reader::default() }
-        }
+        Protocol::Pro { has_setup } => Session::Pro(Pro { has_setup, ..Pro::default() }),
         Protocol::Dmx4All => {
             // Whether it is there, and how many channels it sends. QLC+ goes on without an
             // answer, too.
@@ -120,15 +122,29 @@ fn talk(
         }
     };
     job.connected();
-    while let Some((frequency, frames)) =
-        job.orders(|orders| (orders.frequency, orders.frames.clone()))
-    {
+    while let Some((frequency, frames, hears_midi)) = job.orders(|orders| {
+        (orders.frequency, orders.frames.clone(), !orders.midi_listeners.is_empty())
+    }) {
         // QLC+ rounds to whole milliseconds, too.
         let period = (1000.0 / f64::from(frequency.max(1))).round();
         let until = Instant::now() + Duration::from_millis(period as u64);
-        if let Some(values) = session.round(port, widget, &frames, until)? {
-            job.orders(|orders| orders.hear(&values, replies));
-        }
+        let received = match &mut session {
+            Session::Pro(pro) => pro.round(port, widget, &frames, hears_midi, until)?,
+            _ => {
+                session.round(port, &frames, until)?;
+                Received::default()
+            }
+        };
+        job.orders(|orders| {
+            if let Some(values) = received.values {
+                orders.hear(&values, replies);
+            }
+            for &(channel, value) in &received.midi {
+                for &line in &orders.midi_listeners {
+                    replies.send(Reply::Input { line, channel, value });
+                }
+            }
+        });
         thread::sleep(until.saturating_duration_since(Instant::now()));
     }
     Ok(())
@@ -147,10 +163,7 @@ impl Orders {
 /// What has to be remembered while a cable is open.
 enum Session {
     Open,
-    Pro {
-        needs_setup: bool,
-        reader: Reader,
-    },
+    Pro(Pro),
     Dmx4All {
         /// What each channel of the cable has, as far as known.
         sent: Box<[Option<u8>; UNIVERSE_SIZE]>,
@@ -161,50 +174,24 @@ enum Session {
 }
 
 impl Session {
-    /// Sends the frames once, and returns what came in meanwhile.
+    /// Sends the frames once.
     fn round(
         &mut self,
         port: &mut dyn SerialPort,
-        widget: &Widget,
-        frames: &BTreeMap<usize, Vec<u8>>,
+        frames: &BTreeMap<Port, Vec<u8>>,
         until: Instant,
-    ) -> io::Result<Option<Vec<u8>>> {
+    ) -> io::Result<()> {
         match self {
             Self::Open => {
                 if let Some(values) = frames.values().next() {
                     send_plain(port, values)?;
                 }
-                Ok(None)
+                Ok(())
             }
-            Self::Pro { needs_setup, reader } => {
-                if *needs_setup && frames.keys().any(|&number| number > 1) {
-                    // The key that QLC+ has for the second port, then both ports for DMX.
-                    port.write_all(&message(0x0d, &[0xad, 0x88, 0xd0, 0xc8]))?;
-                    port.write_all(&message(0xcb, &[1, 1]))?;
-                    *needs_setup = false;
-                }
-                for output in &widget.outputs {
-                    if let Some(values) = frames.get(&output.number) {
-                        port.write_all(&message(output.label, &[&[0], &values[..]].concat()))?;
-                    }
-                }
-                let mut latest = None;
-                while Instant::now() < until {
-                    let mut bytes = [0; 1024];
-                    let length = read(port, &mut bytes, READ_WAIT)?;
-                    reader.add(&bytes[..length]);
-                    while let Some((label, data)) = reader.next() {
-                        // The state of the cable, then the start code. Others than 0 are not for
-                        // lights.
-                        if let (RECEIVED, [_, 0, values @ ..]) = (label, &data[..]) {
-                            latest = Some(values.to_vec());
-                        }
-                    }
-                }
-                Ok(latest)
-            }
+            // It has more to do.
+            Self::Pro(_) => Ok(()),
             Self::Dmx4All { sent, next } => {
-                let Some(values) = frames.values().next() else { return Ok(None) };
+                let Some(values) = frames.values().next() else { return Ok(()) };
                 for channel in outdated(&sent[..], values, *next) {
                     let value = values[channel];
                     let [high, low] = (channel as u16).to_be_bytes();
@@ -218,7 +205,7 @@ impl Session {
                         break;
                     }
                 }
-                Ok(None)
+                Ok(())
             }
             Self::Vince => {
                 if let Some(values) = frames.values().next() {
@@ -226,9 +213,78 @@ impl Session {
                     // It answers each frame, and nothing depends on that.
                     port.clear(ClearBuffer::Input)?;
                 }
-                Ok(None)
+                Ok(())
             }
         }
+    }
+}
+
+#[derive(Default)]
+struct Pro {
+    /// Whether the use of the second port must be chosen.
+    has_setup: bool,
+    /// What the second port was told to be.
+    second: Option<Port>,
+    reader: Reader,
+    midi: MidiPort,
+}
+
+/// What came in.
+#[derive(Default)]
+struct Received {
+    /// Only the latest.
+    values: Option<Vec<u8>>,
+    midi: Vec<(u32, u8)>,
+}
+
+impl Pro {
+    fn round(
+        &mut self,
+        port: &mut dyn SerialPort,
+        widget: &Widget,
+        frames: &BTreeMap<Port, Vec<u8>>,
+        hears_midi: bool,
+        until: Instant,
+    ) -> io::Result<Received> {
+        let second = if frames.contains_key(&Port::Dmx(2)) {
+            Some(Port::Dmx(2))
+        } else {
+            (hears_midi || frames.contains_key(&Port::Midi)).then_some(Port::Midi)
+        };
+        if self.has_setup && second.is_some() && self.second != second {
+            // The key that QLC+ has for the second port. The first one stays for DMX.
+            port.write_all(&message(0x0d, &[0xad, 0x88, 0xd0, 0xc8]))?;
+            let kind = if second == Some(Port::Midi) { 2 } else { 1 };
+            port.write_all(&message(0xcb, &[1, kind]))?;
+            (self.second, self.midi) = (second, MidiPort::default());
+        }
+        for output in &widget.outputs {
+            if let Some(values) = frames.get(&Port::Dmx(output.number)) {
+                port.write_all(&message(output.label, &[&[0], &values[..]].concat()))?;
+            }
+        }
+        if let Some(values) = frames.get(&Port::Midi) {
+            let left = until.saturating_duration_since(Instant::now());
+            for data in self.midi.changes(values, left.as_millis() as usize) {
+                port.write_all(&message(SEND_MIDI, &data))?;
+            }
+        }
+        let mut received = Received::default();
+        while Instant::now() < until {
+            let mut bytes = [0; 1024];
+            let length = read(port, &mut bytes, READ_WAIT)?;
+            self.reader.add(&bytes[..length]);
+            while let Some((label, data)) = self.reader.next() {
+                match (label, &data[..]) {
+                    // The state of the cable, then the start code. Others than 0 are not for
+                    // lights.
+                    (RECEIVED, [_, 0, values @ ..]) => received.values = Some(values.to_vec()),
+                    (RECEIVED_MIDI, bytes) => received.midi.extend(self.midi.hear(bytes)),
+                    _ => {}
+                }
+            }
+        }
+        Ok(received)
     }
 }
 
@@ -245,7 +301,7 @@ pub fn send_plain(port: &mut dyn SerialPort, values: &[u8]) -> io::Result<()> {
 
 /// The channels to send, those first that are certainly wrong. One that is not known yet, like all
 /// of them after a restart, is most likely right if it should be dark.
-fn outdated(sent: &[Option<u8>], values: &[u8], next: usize) -> Vec<usize> {
+pub fn outdated(sent: &[Option<u8>], values: &[u8], next: usize) -> Vec<usize> {
     let wrong =
         (0..).zip(sent.iter().zip(values)).filter(|(_, (sent, value))| **sent != Some(**value));
     let mut channels: Vec<_> = wrong

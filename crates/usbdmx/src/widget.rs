@@ -62,6 +62,15 @@ impl Mode {
     }
 }
 
+/// A socket of a cable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Port {
+    /// Counts from 1.
+    Dmx(usize),
+    /// The second one of a Pro Mk2 can be used for MIDI instead, in both directions.
+    Midi,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     /// Counts from 1.
@@ -154,10 +163,30 @@ impl Widget {
         }
     }
 
+    /// What QLC+ calls a port, in English. `None` if the cable has no such port.
+    pub fn port_id(&self, port: Port, is_input: bool) -> Option<String> {
+        match port {
+            Port::Midi if self.has_midi() => {
+                let direction = if is_input { "Input" } else { "Output" };
+                Some(format!("{} - MIDI {direction} - (S/N: {})", self.name, self.serial))
+            }
+            Port::Midi => None,
+            Port::Dmx(_) if is_input => self.has_input.then(|| self.input_id()),
+            Port::Dmx(number) => {
+                let output = self.outputs.iter().find(|output| output.number == number)?;
+                Some(self.output_id(output))
+            }
+        }
+    }
+
+    pub fn has_midi(&self) -> bool {
+        self.mode == Mode::ProMk2
+    }
+
     /// How many places QLC+ gives the cable in its lists of inputs and outputs. The ports of a Pro
     /// Mk2 for MIDI come after those for DMX.
     pub fn places(&self) -> (u32, u32) {
-        let midi = u32::from(self.mode == Mode::ProMk2);
+        let midi = u32::from(self.has_midi());
         (u32::from(self.has_input) + midi, self.outputs.len() as u32 + midi)
     }
 

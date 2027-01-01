@@ -9,6 +9,7 @@ mod cable;
 mod driver;
 mod find;
 mod frames;
+mod midi;
 mod pro;
 mod uart;
 mod widget;

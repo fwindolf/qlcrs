@@ -9,7 +9,7 @@ use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, To
 use crate::ask::{ANSWER_WITHIN, Answers, ask};
 use crate::cable::Cable;
 use crate::find::{Found, Known, find};
-use crate::widget::{Mode, Protocol, Widget, needs_answers};
+use crate::widget::{Mode, Port, Protocol, Widget, needs_answers};
 use crate::worker::{Orders, start};
 
 /// How often to look for cables that came or went.
@@ -47,8 +47,8 @@ struct Asked {
 struct Line {
     role: Role,
     patch: Patch,
-    /// The path of the cable, and the number of the output.
-    place: Option<(String, usize)>,
+    /// The path of the cable, and its port.
+    place: Option<(String, Port)>,
     settings: BTreeMap<String, String>,
     told: Told,
     frame: Option<Vec<u8>>,
@@ -85,10 +85,10 @@ impl Driver for UsbDmx {
             }
             Request::Frame { line: id, frame } => {
                 let Some(line) = self.lines.get_mut(&id) else { return };
-                if let Some((path, number)) = &line.place
+                if let Some((path, port)) = &line.place
                     && let Some((_, worker)) = self.workers.get(path)
                 {
-                    worker.orders().frames.insert(*number, frame.values.clone());
+                    worker.orders().frames.insert(*port, frame.values.clone());
                 }
                 line.frame = Some(frame.values);
             }
@@ -160,13 +160,13 @@ impl UsbDmx {
                 _ if line.role == Role::Feedback => {
                     LineState::Failed("DMX USB has no lights of controllers".into())
                 }
-                Found::Port(path, number) => {
-                    line.place = Some((path.clone(), number));
+                Found::Port(path, port) => {
+                    line.place = Some((path.clone(), port));
                     let is_path = |plugged: &&Plugged| plugged.cable.path == path;
                     if self.cables.iter().find(is_path).is_some_and(Plugged::is_asking) {
                         continue;
                     }
-                    places.push((id, path.clone(), number));
+                    places.push((id, path.clone(), port));
                     wanted.entry(path).or_default().push(id);
                     continue;
                 }
@@ -179,9 +179,6 @@ impl UsbDmx {
                         self.cables.iter().find_map(|cable| cable.problem(&line.patch.device));
                     problem.map_or(LineState::Missing, LineState::Failed)
                 }
-                Found::Midi => {
-                    LineState::Failed("The MIDI ports of this cable cannot be used yet".into())
-                }
                 Found::Ambiguous(names) => LineState::Ambiguous(names),
             };
             line.told.tell(id, state, replies);
@@ -192,17 +189,11 @@ impl UsbDmx {
                 self.use_cable(known, &ids, replies);
             }
         }
-        for (id, path, number) in places {
+        for (id, path, port) in places {
             let Some(known) = known.iter().find(|known| known.cable.path == path) else { continue };
             let widget = Widget::new(&known.cable, &known.answers, self.chosen_mode(&path));
             let Some(line) = self.lines.get_mut(&id) else { continue };
-            let device = match line.role {
-                Role::Input => Some(widget.input_id()),
-                _ => {
-                    let output = widget.outputs.iter().find(|output| output.number == number);
-                    output.map(|output| widget.output_id(output))
-                }
-            };
+            let device = widget.port_id(port, line.role == Role::Input);
             line.told.uses(id, device, replies);
         }
         if known.len() == self.cables.len() && self.looked.is_some() {
@@ -249,23 +240,30 @@ impl UsbDmx {
             // QLC+ only lets one receive when its user has chosen this, outside of the project.
             widget = Widget::new(&known.cable, &known.answers, Some(Mode::OpenInput));
         }
+        let port = |id: &LineId| {
+            let line = self.lines.get(id)?;
+            line.place.as_ref().map(|(_, port)| (*port, line.role == Role::Input))
+        };
         let (fits, others): (Vec<LineId>, Vec<_>) = ids.iter().partition(|id| {
-            self.lines.get(id).is_some_and(|line| match (line.role, &line.place) {
-                (Role::Input, _) => widget.has_input,
-                (_, Some((_, number))) => widget.outputs.iter().any(|it| it.number == *number),
-                _ => false,
-            })
+            port(id).is_some_and(|(port, is_input)| widget.port_id(port, is_input).is_some())
         });
+        let is_second_dmx = fits.iter().any(|id| port(id) == Some((Port::Dmx(2), false)));
+        let (without_port, fits): (Vec<_>, Vec<_>) = fits
+            .into_iter()
+            .partition(|id| is_second_dmx && port(id).is_some_and(|(port, _)| port == Port::Midi));
         let problem = match widget.protocol {
             Protocol::Open => "An Open cable has one output or one input, not both",
             _ => "This cable cannot do that in this mode",
         };
         self.refuse(&others, problem, replies);
+        let problem =
+            "The second port of this cable is used for DMX, so it cannot be used for MIDI";
+        self.refuse(&without_port, problem, replies);
         let worker = self.workers.get(path).filter(|(used, _)| *used == widget);
         let mut frames =
             worker.map(|(_, worker)| worker.orders().frames.clone()).unwrap_or_default();
         let frequency = frequency.unwrap_or(widget.frequency);
-        let mut listeners = BTreeMap::new();
+        let (mut listeners, mut midi_listeners) = (BTreeMap::new(), BTreeSet::new());
         let settings = BTreeMap::from([
             ("mode".into(), widget.mode.name().into()),
             ("frequency".into(), frequency.to_string()),
@@ -273,19 +271,22 @@ impl UsbDmx {
         let mut used = BTreeSet::new();
         for id in fits {
             let Some(line) = self.lines.get_mut(&id) else { continue };
-            if line.role == Role::Input {
+            let Some((_, port)) = line.place else { continue };
+            if line.role == Role::Input && port == Port::Midi {
+                midi_listeners.insert(id);
+            } else if line.role == Role::Input {
                 listeners.insert(id, line.heard.clone());
-            } else if let (Some((_, number)), Some(values)) = (&line.place, &line.frame) {
-                used.insert(*number);
-                frames.entry(*number).or_insert_with(|| values.clone());
+            } else if let Some(values) = &line.frame {
+                used.insert(port);
+                frames.entry(port).or_insert_with(|| values.clone());
             }
             if line.settings != settings {
                 replies.send(Reply::Settings { line: id, options: settings.clone() });
                 line.settings.clone_from(&settings);
             }
         }
-        frames.retain(|number, _| used.contains(number));
-        let orders = Orders { frequency, frames, listeners };
+        frames.retain(|port, _| used.contains(port));
+        let orders = Orders { frequency, frames, listeners, midi_listeners };
         if let Some((_, worker)) = self.workers.get(path).filter(|(used, _)| *used == widget) {
             *worker.orders() = orders;
             return;
@@ -393,6 +394,14 @@ fn known_devices(known: &[Known], chosen: impl Fn(&str) -> Option<Mode>) -> Vec<
         if widget.has_input || widget.protocol == Protocol::Open {
             let line = widget.has_input.then_some(first_input);
             add(widget.input_id(), Role::Input, line);
+        }
+        for (role, first, dmx) in [
+            (Role::Input, first_input, u32::from(widget.has_input)),
+            (Role::Output, first_output, widget.outputs.len() as u32),
+        ] {
+            if let Some(id) = widget.port_id(Port::Midi, role == Role::Input) {
+                add(id, role, Some(first + dmx));
+            }
         }
         let (inputs, outputs) = detected.places();
         first_input += inputs;
