@@ -227,6 +227,8 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
             return Err(format!("not saved: {}", changed.join(", ")).into());
         }
     }
+    // Whole, because a saved copy in another folder names the pictures in it.
+    let path = &fs::canonicalize(path)?;
     let folder = path.parent().ok_or("the project has no folder")?;
     let saved = setup.saved.as_ref().map(|folder| folder.join(format!("{index}.qxw")));
     if let Some(saved) = &saved {
