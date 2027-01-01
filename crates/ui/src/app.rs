@@ -52,9 +52,23 @@ actions!(
     ]
 );
 
+/// Where most shortcuts work: on every page, but not in dialogs.
+pub const CONTEXT: &str = "QLCrs";
+
+/// A tool whose tooltip names the shortcut, too, unless the page uses that key for something else.
+fn command(
+    id: &'static str,
+    icon: QlcIcon,
+    name: &'static str,
+    (action, context): (&dyn Action, &str),
+    enabled: bool,
+) -> Button {
+    tool(id, icon, name, enabled).tooltip_with_action(name, action, Some(context))
+}
+
 /// The shortcuts that work on every page.
 pub fn bindings() -> Vec<KeyBinding> {
-    let everywhere = Some("QLCrs");
+    let everywhere = Some(CONTEXT);
     vec![
         KeyBinding::new(main_key!("o"), OpenProject, None),
         KeyBinding::new(main_key!("s"), SaveProject, everywhere),
@@ -300,6 +314,15 @@ impl App {
         .detach();
     }
 
+    /// Where the keys that are pressed now belong to.
+    fn context(&self, cx: &gpui_kit::App) -> String {
+        let designs = !self.session.read(cx).now().live.operating;
+        match designs && self.page == Page::Console {
+            true => format!("{CONTEXT} {}", console::CONTEXT),
+            false => CONTEXT.into(),
+        }
+    }
+
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let colours = colours(cx);
@@ -380,6 +403,11 @@ impl App {
         let operating = now.live.operating;
         let project = now.project.as_deref().and_then(|path| path.file_stem());
         let name = project.map_or("QLCrs".into(), |name| name.to_string_lossy().into_owned());
+        let context = &self.context(cx);
+        let switch = match operating {
+            true => "Switch to design mode",
+            false => "Switch to operate mode",
+        };
         let undo =
             now.history.undo.as_ref().map_or("Nothing to undo".into(), |l| format!("Undo: {l}"));
         let redo =
@@ -393,25 +421,38 @@ impl App {
             .border_color(theme.border)
             .bg(theme.title_bar)
             .child(
-                tool("open", QlcIcon::Open, "Open", connected && !operating)
-                    .loading(session.is_opening())
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),
+                command(
+                    "open",
+                    QlcIcon::Open,
+                    "Open",
+                    (&OpenProject, context),
+                    connected && !operating,
+                )
+                .when(operating, |open| open.tooltip("Open, in design mode only"))
+                .loading(session.is_opening())
+                .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),
             )
             .child(
-                tool("save", QlcIcon::Save, "Save", connected)
+                command("save", QlcIcon::Save, "Save", (&SaveProject, context), connected)
                     .loading(session.is_saving())
                     .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
             )
             .child(
-                tool("save-as", QlcIcon::SaveAs, "Save as…", connected)
-                    .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
+                command(
+                    "save-as",
+                    QlcIcon::SaveAs,
+                    "Save as…",
+                    (&SaveProjectAs, context),
+                    connected,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
             )
             .child(divider(cx))
             .child(
                 Button::new("undo")
                     .ghost()
                     .icon(IconName::Undo2)
-                    .tooltip(undo)
+                    .tooltip_with_action(undo, &Undo, Some(context))
                     .disabled(!connected || now.history.undo.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Undo, cx))),
             )
@@ -419,14 +460,20 @@ impl App {
                 Button::new("redo")
                     .ghost()
                     .icon(IconName::Redo2)
-                    .tooltip(redo)
+                    .tooltip_with_action(redo, &Redo, Some(context))
                     .disabled(!connected || now.history.redo.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Redo, cx))),
             )
             .child(divider(cx))
             .child(
-                tool("full-screen", QlcIcon::FullScreen, "Full screen", true)
-                    .on_click(|_, window, _| window.toggle_fullscreen()),
+                command(
+                    "full-screen",
+                    QlcIcon::FullScreen,
+                    "Full screen",
+                    (&SwitchFullScreen, context),
+                    true,
+                )
+                .on_click(|_, window, _| window.toggle_fullscreen()),
             )
             .child(
                 h_flex()
@@ -450,10 +497,8 @@ impl App {
                     .h(sizes().control_lg)
                     // As wide as the longer word.
                     .w(rems(7.5))
-                    .accessibility_label(match operating {
-                        true => "Switch to design mode",
-                        false => "Switch to operate mode",
-                    })
+                    .tooltip_with_action(switch, &SwitchMode, Some(context))
+                    .accessibility_label(switch)
                     .child(match operating {
                         true => QlcIcon::Design.image(),
                         false => QlcIcon::Operate.image(),
@@ -487,19 +532,23 @@ impl App {
         let colours = colours(cx);
         let session = self.session.read(cx);
         let connected = session.status == Status::Connected;
+        let context = &self.context(cx);
         let live = &session.now().live;
         let preview = live.operating && session.is_previewing();
         let running = live.active.len() + usize::from(preview);
         let blackout = session.now().live.blackout;
         let idle = !connected || running == 0;
         let app = cx.entity();
-        let stop = tool("stop-all", QlcIcon::StopAll, "Stop all functions", !idle)
-            .h(sizes().control_lg)
-            // Room for two digits, so that nothing beside it moves.
-            .child(number(if idle { String::new() } else { running.to_string() }).w_6())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.act(LiveAction::StopAll { fade_out: 0 }, cx);
-            }));
+        let stop =
+            command("stop-all", QlcIcon::StopAll, "Stop all functions", (&StopAll, context), !idle)
+                // Windows keeps this key for its Task Manager.
+                .when(cfg!(windows), |stop| stop.tooltip("Stop all functions"))
+                .h(sizes().control_lg)
+                // Room for two digits, so that nothing beside it moves.
+                .child(number(if idle { String::new() } else { running.to_string() }).w_6())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.act(LiveAction::StopAll { fade_out: 0 }, cx);
+                }));
         let fade = Button::new("stop-fading")
             .ghost()
             .compact()
@@ -586,12 +635,7 @@ impl App {
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let mut context = KeyContext::default();
-        context.add("QLCrs");
-        let designs = !self.session.read(cx).now().live.operating;
-        if designs && self.page == Page::Console {
-            context.add(console::CONTEXT);
-        }
+        let context = KeyContext::parse(&self.context(cx)).unwrap_or_default();
         v_flex()
             .track_focus(&self.focus)
             .key_context(context)

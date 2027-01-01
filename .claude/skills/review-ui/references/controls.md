@@ -27,7 +27,7 @@ Folders of functions, scenes in chasers in collections, frames in frames, heads 
 | K6 | Does it remember the last choice? | A picker opens unfiltered each time, a dialog forgets its folder, the next new thing does not start like the last one |
 | K7 | Is mapping hardware direct? | It is not: touch the control on screen, then the one on the device. While it waits, it does not show for what, or Escape does not leave it; an existing mapping is replaced without a word; there is no list of all mappings |
 | K8 | Can the look of a pad be set where the pad is? | Colours for off, on and started by something else are set as numbers, or cannot be tried on the device at once |
-| K9 | Can the frequent things be done with keys? | No shortcut for undo, redo, save, search, duplicate, delete, or the shortcut is not shown beside its action |
+| K9 | Can the frequent things be done with keys? | No shortcut for undo, redo, save, search, duplicate, delete, or the shortcut is not shown beside its action, or the one shown does something else on one page or in one mode |
 | K10 | Is deleting safe rather than asked about? | A question appears for something that undo brings back |
 | K11 | Does everything that looks usable work, and the other way round? | A dead control, a hidden gesture without a visible way, a disabled control that does not say why |
 | K12 | Does it stay fast with a large show? | Typing in a search, scrolling or dragging stutters with hundreds of functions |

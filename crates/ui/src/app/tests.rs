@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, VisualTestContext, point};
 use qlcrs_core::{FunctionId, LiveAction};
 
-use super::Page;
+use super::{Page, SaveProjectAs};
 use crate::session::Status;
 use crate::settings::settings;
 use crate::testing::{Screen, open, start_engine};
@@ -59,6 +60,26 @@ fn all_pages_show_the_project(cx: &mut TestAppContext) {
     }
     screen.click("Fixtures", cx);
     screen.wait(cx, |session| !session.mirror.frames.is_empty());
+}
+
+/// With the console in design mode, the key for "Save as" makes a slider, as in QLC+.
+#[gpui_kit::test]
+fn the_top_bar_names_no_key_that_does_something_else(cx: &mut TestAppContext) {
+    let (screen, _) = open("shown-keys", cx);
+    let is_named = |cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let context = screen.app.read(cx).context(cx);
+            Kbd::binding_for_action(&SaveProjectAs, Some(&context), window).is_some()
+        })
+        .unwrap()
+    };
+    assert!(is_named(cx));
+    screen.click("Virtual Console", cx);
+    assert!(!is_named(cx));
+    screen.click("mode", cx);
+    screen.wait(cx, |session| session.now().live.operating);
+    assert!(is_named(cx));
 }
 
 #[gpui_kit::test]

@@ -31,6 +31,7 @@ use qlcrs_core::{Command, FunctionId};
 
 use self::editor::Editor;
 use self::edits::{FIRST_PATTERN, New};
+use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
@@ -52,7 +53,7 @@ const LIST: &str = "FunctionList";
 
 /// The shortcuts of this page.
 pub fn bindings() -> Vec<KeyBinding> {
-    let (list, page) = (Some(LIST), Some("QLCrs"));
+    let (list, page) = (Some(LIST), Some(app::CONTEXT));
     let mut keys = vec![
         KeyBinding::new(main_key!("c"), CloneFunctions, list),
         KeyBinding::new("delete", DeleteFunctions, list),
