@@ -2,10 +2,11 @@
 //! saving goes, too.
 
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
-use qlcrs_api::{Answer, Client, FromEngine, LibraryItem, LibraryKey, Request, write_whole};
+use qlcrs_api::{Answer, Client, FromEngine, LibraryItem, LibraryKey, Request, write_new};
 use qlcrs_core::DefKey;
 
 use crate::BROWSER;
@@ -65,7 +66,7 @@ pub fn open(
     name: &str,
     content: &[u8],
 ) -> Result<(), Failed> {
-    let (path, is_new) = keep(folder, name, ".qxw", content).map_err(not_stored)?;
+    let (path, is_new) = keep(folder, name, content).map_err(not_stored)?;
     let result =
         Questions::start(socket, level).and_then(|mut it| it.ask(Request::Open(path.clone())));
     if result.is_err() && is_new {
@@ -104,7 +105,12 @@ fn keep_fixture(
     replaces: bool,
 ) -> Result<(), Failed> {
     // The engine reads files, and keeps its own copy.
-    let (path, _) = keep(folder, name, ".qxf", content).map_err(not_stored)?;
+    let mut paths = paths(folder, name, ".qxf");
+    let stored = paths.find_map(|path| match write_new(&path, content) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => None,
+        result => Some(result.map(|()| path)),
+    });
+    let path = stored.expect("there is always another number").map_err(not_stored)?;
     let read = Questions::start(socket, level).and_then(|mut questions| {
         let answer = questions.ask(Request::ReadDefinition(path.clone()))?;
         Ok((questions, answer))
@@ -163,29 +169,28 @@ impl Questions {
 }
 
 /// An older project with this name may have been edited since, so it stays. Also tells whether the file is new.
-fn keep(
-    folder: &Path,
-    name: &str,
-    ending: &str,
-    content: &[u8],
-) -> std::io::Result<(PathBuf, bool)> {
-    let name = clean(name.strip_suffix(ending).unwrap_or(name));
-    let names = (1..).map(|number| match number {
-        1 => format!("{name}{ending}"),
-        number => format!("{name} {number}{ending}"),
-    });
-    for path in names.map(|name| folder.join(name)) {
-        match fs::read(&path) {
-            Ok(old) if old == content => return Ok((path, false)),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                write_whole(&path, content)?;
-                return Ok((path, true));
+fn keep(folder: &Path, name: &str, content: &[u8]) -> io::Result<(PathBuf, bool)> {
+    for path in paths(folder, name, ".qxw") {
+        match write_new(&path, content) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                if fs::read(&path)? == content {
+                    return Ok((path, false));
+                }
             }
-            Err(error) => return Err(error),
+            result => return result.map(|()| (path, true)),
         }
     }
     unreachable!("there is always another number")
+}
+
+/// Where a file with this name can go, with a number if others have the name already.
+fn paths(folder: &Path, name: &str, ending: &str) -> impl Iterator<Item = PathBuf> {
+    let name = clean(name.strip_suffix(ending).unwrap_or(name));
+    let names = (1..).map(move |number| match number {
+        1 => format!("{name}{ending}"),
+        number => format!("{name} {number}{ending}"),
+    });
+    names.map(|name| folder.join(name))
 }
 
 /// A name that is a file name in every system and leads to no other folder.
@@ -206,6 +211,9 @@ fn clean(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -218,6 +226,30 @@ mod tests {
         assert_eq!(found, Some(("My show.qxw".into(), &b"<A>\r\n\r\n</A>"[..])));
         assert_eq!(file("text/plain", body), None);
         assert_eq!(file(kind, &body[..body.len() - 10]), None);
+    }
+
+    #[test]
+    fn projects_with_one_name_that_arrive_together_are_all_kept() {
+        let folder = std::env::temp_dir().join(format!("qlcrs-web-keep-{}", std::process::id()));
+        for round in 0..20 {
+            let name = format!("Concert {round}.qxw");
+            let start = Barrier::new(8);
+            let store = |content: String| {
+                start.wait();
+                let (path, is_new) = keep(&folder, &name, content.as_bytes()).unwrap();
+                (path, is_new, content)
+            };
+            let kept: Vec<_> = thread::scope(|scope| {
+                let all: Vec<_> =
+                    (0..8).map(|it| scope.spawn(move || store(it.to_string()))).collect();
+                all.into_iter().map(|it| it.join().unwrap()).collect()
+            });
+            for (path, is_new, content) in kept {
+                assert!(is_new);
+                assert_eq!(fs::read_to_string(path).unwrap(), content);
+            }
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
