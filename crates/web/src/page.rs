@@ -7,9 +7,9 @@ use std::path::Path;
 
 use qlcrs_api::Snapshot;
 use qlcrs_core::{
-    ButtonAction, ClockKind, FOREVER, FunctionId, FunctionKind, MATRIX_COLOURS, MatrixPart,
-    MatrixSetting, PatternRef, Primary, QtFont, Show, SideFader, Speed, SpeedSource, Style, Tempo,
-    Timing, Widget, WidgetId, WidgetKind, WidgetState, duration,
+    ButtonAction, ClockKind, FunctionId, FunctionKind, MATRIX_COLOURS, MatrixPart, MatrixSetting,
+    PatternRef, Primary, QtFont, Show, SideFader, Speed, Style, Timing, Widget, WidgetId,
+    WidgetKind, WidgetState, duration,
 };
 use qlcrs_language::{ENGLISH, Language, SAID};
 use serde_json::{Value, json};
@@ -230,19 +230,11 @@ fn own(show: &Show, kind: &WidgetKind, state: Option<&WidgetState>) -> Value {
 fn cues(show: &Show, id: FunctionId) -> Vec<Value> {
     let Some(function) = show.functions.get(&id) else { return Vec::new() };
     let row = |timing: &Timing, name: &str, own: Speed, note: &str| {
-        let all = function.speed;
-        let time = |source, all, own| match source {
-            SpeedSource::Function => String::new(),
-            SpeedSource::Common => time(all, function.tempo),
-            SpeedSource::Step => time(own, function.tempo),
-        };
-        json!([
-            name,
-            time(timing.fade_in, all.fade_in, own.fade_in),
-            time(timing.fade_out, all.fade_out, own.fade_out),
-            time(timing.duration, all.duration, own.duration),
-            note,
-        ])
+        let times = timing.times(function.speed, own);
+        let write = |time| duration::write_in(function.tempo, time);
+        // The function of the step decides about what is empty.
+        let fade = |time: Option<u32>| time.map_or(String::new(), write);
+        json!([name, fade(times.fade_in), fade(times.fade_out), write(times.duration), note])
     };
     let name = |id| show.functions.get(&id).map_or("", |function| function.name.as_str());
     match &function.kind {
@@ -257,13 +249,6 @@ fn cues(show: &Show, id: FunctionId) -> Vec<Value> {
             steps.map(|step| row(&sequence.timing, name, step.speed, &step.note)).collect()
         }
         _ => Vec::new(),
-    }
-}
-
-fn time(time: u32, tempo: Tempo) -> String {
-    match tempo {
-        Tempo::Beats if time != FOREVER => (f64::from(time) / 1000.0).to_string(),
-        _ => duration::write(time),
     }
 }
 
@@ -289,12 +274,5 @@ mod tests {
         ] {
             assert_eq!(css_font(font).as_deref(), css);
         }
-    }
-
-    #[test]
-    fn times_are_readable() {
-        assert_eq!(time(62_500, Tempo::Time), "1m02s500ms");
-        assert_eq!(time(1500, Tempo::Beats), "1.5");
-        assert_eq!(time(FOREVER, Tempo::Time), "∞");
     }
 }

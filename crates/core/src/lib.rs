@@ -102,8 +102,8 @@ pub use rig::{
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
-    FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Staged, Tempo,
-    Timing, UNIVERSE_SIZE, Values, Video, VideoPlace, VideoView, is_address,
+    FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Staged,
+    StepTimes, Tempo, Timing, UNIVERSE_SIZE, Values, Video, VideoPlace, VideoView, is_address,
 };
 pub use simple_desk::{
     Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,

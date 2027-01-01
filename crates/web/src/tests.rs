@@ -2,8 +2,9 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request, Snapshot};
 use qlcrs_core::{
-    Command, DefKey, FunctionId, LiveAction, MatrixState, MatrixWidget, PatternRef, Widget,
-    WidgetId, WidgetKind, WidgetState,
+    Chaser, ChaserStep, Command, CueList, DefKey, FunctionId, FunctionKind, LiveAction,
+    MatrixState, MatrixWidget, PatternRef, Speed, SpeedSource, Tempo, Timing, Widget, WidgetId,
+    WidgetKind, WidgetState,
 };
 
 use crate::server::{Found, found};
@@ -59,6 +60,40 @@ fn a_text_chosen_in_a_browser_is_that_of_qlc() {
         }
         _ => false,
     });
+}
+
+#[test]
+fn a_cue_lasts_as_long_as_the_chaser_says_unless_it_has_its_own_time() {
+    let mut page = Page::open("cues", None);
+    let mut browser = page.browser(None);
+    let (chaser, list) = (FunctionId(6), WidgetId(7));
+    page.edit(|show| {
+        let mut function = show.functions[&chaser].clone();
+        function.speed = Speed { fade_in: 100, fade_out: 200, duration: 900 };
+        function.tempo = Tempo::Time;
+        let step =
+            ChaserStep { function: FunctionId(3), speed: Speed::default(), note: String::new() };
+        let timing = Timing {
+            fade_in: SpeedSource::Common,
+            fade_out: SpeedSource::Function,
+            duration: SpeedSource::Function,
+            ..Timing::default()
+        };
+        function.kind = FunctionKind::Chaser(Chaser { steps: vec![step], timing });
+        Command::PutFunction(chaser, function)
+    });
+    page.edit(|show| {
+        let kind = WidgetKind::CueList(CueList { function: Some(chaser), ..CueList::default() });
+        Command::PutWidget(list, Widget { kind, ..show.console[&list].clone() })
+    });
+    browser.ask_until("getWidgetType|7", "7|Cue list");
+    browser.send("QLCRS|SHOW");
+    let show = browser.read_show();
+    let widget =
+        show["widgets"].as_array().unwrap().iter().find(|widget| widget["id"] == 7).unwrap();
+    let times: Vec<_> =
+        (1..4).map(|column| widget["own"]["cues"][0][column].as_str().unwrap()).collect();
+    assert_eq!(times, ["100ms", "", "900ms"]);
 }
 
 #[test]

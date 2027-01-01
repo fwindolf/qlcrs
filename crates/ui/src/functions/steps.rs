@@ -24,11 +24,12 @@ use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
 use self::table::{Cell, Rows};
 use crate::functions::edits::leading_to;
 use crate::functions::scene::SceneEditor;
-use crate::functions::speeds::{self, SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
+use crate::functions::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use crate::functions::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
+use crate::shared::duration;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
@@ -604,7 +605,7 @@ impl StepsEditor {
                     step.note = typed;
                 }
             }),
-            Cell::Time(part) => match speeds::read(&typed, self.tempo(cx)) {
+            Cell::Time(part) => match duration::read_in(self.tempo(cx), &typed) {
                 Some(time) => self.change(tr!("Change the speed"), cx, |steps| {
                     steps.set_time(&[row].into(), part, time);
                 }),

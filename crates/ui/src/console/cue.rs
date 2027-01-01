@@ -21,9 +21,9 @@ use super::dial::{Typed, Typing};
 use super::widgets::{Around, OFF, rim};
 use super::zoom::is_zoom;
 use super::{Console, Held};
-use crate::functions::speeds;
 use crate::functions::steps::rules::{Part, Plays, Step, Steps};
 use crate::icons::QlcIcon;
+use crate::shared::duration;
 use crate::shared::function_tree::name_of;
 use crate::shared::parts::{focus_ring, number};
 use crate::shared::scaled::unit;
@@ -61,7 +61,7 @@ impl Outline {
         let letters = |text: &str| text.chars().count();
         let longest_times = [Time::FadeIn, Time::FadeOut, Time::Duration].map(|time| {
             let all = (0..steps.list.len()).filter_map(|row| steps.time(Some(row), time.part()));
-            all.map(|time| letters(&speeds::write(time, tempo))).max().unwrap_or(0)
+            all.map(|time| letters(&duration::write_in(tempo, time))).max().unwrap_or(0)
         });
         let longest_note = steps.list.iter().map(|step| letters(&step.note)).max().unwrap_or(0);
         Self { steps, tempo, longest_times, longest_note }
@@ -616,7 +616,7 @@ impl Console {
                 Column::Name => name.clone(),
                 Column::Time(time) => {
                     let time = steps.time(Some(row), time.part());
-                    time.map_or(String::new(), |time| speeds::write(time, tempo))
+                    time.map_or(String::new(), |time| duration::write_in(tempo, time))
                 }
                 Column::Notes => step.note.clone(),
             });
@@ -798,7 +798,7 @@ fn progress_bar(
         (_, _, true) => tr!("Fade In"),
         _ => tr!("Hold"),
     };
-    let left = left.map_or(String::new(), |left| format!("−{}", speeds::write(left, tempo)));
+    let left = left.map_or(String::new(), |left| format!("−{}", duration::write_in(tempo, left)));
     let text = format!("{name} {left}").trim().to_owned();
     let filled = div().absolute().top_0().bottom_0().left_0().w(relative(part)).bg(look.live_soft);
     div()

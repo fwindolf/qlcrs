@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::runner::StepList;
+use crate::duration;
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize, CueStack,
     CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Level, Matrix,
@@ -126,6 +126,22 @@ pub struct Speed {
     pub fade_out: u32,
     /// How long a step lasts, including its fade in. Can be [`FOREVER`].
     pub duration: u32,
+}
+
+impl Speed {
+    /// From the end of the fade in to the end of the step.
+    pub fn hold(self) -> u32 {
+        duration::without(self.duration, self.fade_in)
+    }
+
+    /// The hold stays, so the whole gets longer or shorter.
+    pub fn with_fade_in(self, fade_in: u32) -> Self {
+        Self { fade_in, duration: duration::add(fade_in, self.hold()), ..self }
+    }
+
+    pub fn with_hold(self, hold: u32) -> Self {
+        Self { duration: duration::add(self.fade_in, hold), ..self }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +307,36 @@ pub struct Timing {
     pub duration: SpeedSource,
 }
 
+impl Timing {
+    /// The times of a step that has its `own` speed, where all share the `common` one.
+    pub fn times(&self, common: Speed, own: Speed) -> StepTimes {
+        let fade = |source, common, own| match source {
+            SpeedSource::Function => None,
+            SpeedSource::Common => Some(common),
+            SpeedSource::Step => Some(own),
+        };
+        StepTimes {
+            fade_in: fade(self.fade_in, common.fade_in, own.fade_in),
+            fade_out: fade(self.fade_out, common.fade_out, own.fade_out),
+            duration: if self.is_duration_shared() { common.duration } else { own.duration },
+        }
+    }
+
+    pub fn is_duration_shared(&self) -> bool {
+        self.duration != SpeedSource::Step
+    }
+}
+
+/// See [`Timing::times`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepTimes {
+    /// `None` leaves it to the function of the step.
+    pub fade_in: Option<u32>,
+    /// The same.
+    pub fade_out: Option<u32>,
+    pub duration: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunOrder {
     #[default]
@@ -309,6 +355,96 @@ pub enum SpeedSource {
     Common,
     /// Each step has its own speed.
     Step,
+}
+
+/// What chasers and sequences have in common.
+pub(crate) struct StepList<'a> {
+    speed: Speed,
+    kind: StepKind<'a>,
+}
+
+enum StepKind<'a> {
+    Chaser(&'a Chaser),
+    Sequence(&'a Sequence),
+}
+
+impl<'a> StepList<'a> {
+    pub(crate) fn of(function: &'a Function) -> Option<Self> {
+        let kind = match &function.kind {
+            FunctionKind::Chaser(chaser) => StepKind::Chaser(chaser),
+            FunctionKind::Sequence(sequence) => StepKind::Sequence(sequence),
+            _ => return None,
+        };
+        Some(Self { speed: function.speed, kind })
+    }
+
+    pub(crate) fn sequence(&self) -> Option<&'a Sequence> {
+        match self.kind {
+            StepKind::Sequence(sequence) => Some(sequence),
+            StepKind::Chaser(_) => None,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps.len(),
+            StepKind::Sequence(sequence) => sequence.steps.len(),
+        }
+    }
+
+    pub(crate) fn timing(&self) -> Timing {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.timing,
+            StepKind::Sequence(sequence) => sequence.timing,
+        }
+    }
+
+    pub(crate) fn function(&self, index: usize) -> FunctionId {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps[index].function,
+            StepKind::Sequence(sequence) => sequence.scene,
+        }
+    }
+
+    pub(crate) fn times(&self, index: usize) -> StepTimes {
+        self.timing().times(self.speed, self.own_speed(index))
+    }
+
+    fn own_speed(&self, index: usize) -> Speed {
+        match self.kind {
+            StepKind::Chaser(chaser) => chaser.steps[index].speed,
+            StepKind::Sequence(sequence) => sequence.steps[index].speed,
+        }
+    }
+
+    fn durations(&self) -> impl Iterator<Item = u32> {
+        let is_common = self.timing().duration == SpeedSource::Common;
+        (0..self.len()).map(move |index| match is_common {
+            true => self.speed.duration,
+            false => self.own_speed(index).duration,
+        })
+    }
+
+    /// All steps together.
+    fn length(&self) -> u32 {
+        self.durations().fold(0, u32::saturating_add)
+    }
+
+    /// The step that would run if the function had started this long ago, and for how long it would have.
+    pub(crate) fn step_at(&self, start_ms: u32) -> Option<(usize, u32)> {
+        let whole = self.length();
+        let mut late_ms = match self.timing().order {
+            RunOrder::Loop => start_ms.checked_rem(whole)?,
+            _ => start_ms,
+        };
+        for (index, duration) in self.durations().enumerate() {
+            if late_ms < duration {
+                return Some((index, late_ms));
+            }
+            late_ms -= duration;
+        }
+        None
+    }
 }
 
 impl Function {

@@ -37,17 +37,16 @@ impl SpeedPart {
     pub fn of(self, speed: Speed) -> u32 {
         match self {
             Self::FadeIn => speed.fade_in,
-            Self::Hold => duration::without(speed.duration, speed.fade_in),
+            Self::Hold => speed.hold(),
             Self::FadeOut => speed.fade_out,
         }
     }
 
     /// The hold stays when the fade in changes, so the whole gets longer or shorter.
     pub fn put(self, time: u32, speed: Speed) -> Speed {
-        let hold = Self::Hold.of(speed);
         match self {
-            Self::FadeIn => Speed { fade_in: time, duration: duration::add(time, hold), ..speed },
-            Self::Hold => Speed { duration: duration::add(speed.fade_in, time), ..speed },
+            Self::FadeIn => speed.with_fade_in(time),
+            Self::Hold => speed.with_hold(time),
             Self::FadeOut => Speed { fade_out: time, ..speed },
         }
     }
@@ -159,7 +158,7 @@ impl Speeds {
                 field.finite = time;
             }
             let (text, hint) = match field.time {
-                Time::Is(time) => (write(time, tempo), ""),
+                Time::Is(time) => (duration::write_in(tempo, time), ""),
                 Time::Mixed => (String::new(), tr!("Mixed")),
                 Time::Off => (String::new(), ""),
             };
@@ -181,7 +180,7 @@ impl Speeds {
         if text == field.shown {
             return;
         }
-        match read(&text, self.tempo).filter(|_| field.time != Time::Off) {
+        match duration::read_in(self.tempo, &text).filter(|_| field.time != Time::Off) {
             Some(time) => {
                 field.shown = text;
                 self.set(index, time, cx);
@@ -199,7 +198,7 @@ impl Speeds {
         for field in &mut self.fields {
             let text = field.input.read(cx).value().to_string();
             if text != field.shown
-                && let Some(time) = read(&text, self.tempo)
+                && let Some(time) = duration::read_in(self.tempo, &text)
             {
                 field.shown = text;
                 typed.extend(field.set(time));
@@ -278,27 +277,11 @@ impl Render for Speeds {
     }
 }
 
-/// Beats are counted in thousandths.
-pub fn write(time: u32, tempo: Tempo) -> String {
-    match tempo {
-        Tempo::Beats if time != FOREVER => (f64::from(time) / 1000.0).to_string(),
-        _ => duration::write(time),
-    }
-}
-
-pub fn read(text: &str, tempo: Tempo) -> Option<u32> {
-    match (tempo, text.trim().parse::<f64>()) {
-        (Tempo::Beats, Ok(beats)) if beats >= 0.0 => Some((beats * 1000.0).round() as u32),
-        (Tempo::Beats, _) => None,
-        (Tempo::Time, _) => duration::read(text),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{FOREVER, Speed, Tempo};
+    use qlcrs_core::{FOREVER, Speed};
 
-    use super::{SpeedPart, Time, read, write};
+    use super::{SpeedPart, Time};
 
     #[test]
     fn different_times_are_mixed() {
@@ -317,13 +300,5 @@ mod tests {
         let endless = SpeedPart::Hold.put(FOREVER, speed);
         assert_eq!((endless.fade_in, endless.duration), (200, FOREVER));
         assert_eq!(SpeedPart::FadeOut.put(0, speed), Speed { fade_out: 0, ..speed });
-    }
-
-    #[test]
-    fn beats_are_written_as_a_number() {
-        assert_eq!(write(1500, Tempo::Beats), "1.5");
-        assert_eq!(read("1.5", Tempo::Beats), Some(1500));
-        assert_eq!(read("two", Tempo::Beats), None);
-        assert_eq!(read("2", Tempo::Time), Some(2));
     }
 }

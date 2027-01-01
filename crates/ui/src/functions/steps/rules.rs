@@ -7,8 +7,6 @@ use qlcrs_core::{
     SpeedSource, Timing, Values,
 };
 
-use crate::shared::duration;
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plays {
     Function(FunctionId),
@@ -110,9 +108,9 @@ impl Steps {
         match part {
             Part::FadeIn => self.timing.fade_in,
             Part::FadeOut => self.timing.fade_out,
-            Part::Hold | Part::Duration => match self.timing.duration {
-                SpeedSource::Step => SpeedSource::Step,
-                SpeedSource::Function | SpeedSource::Common => SpeedSource::Common,
+            Part::Hold | Part::Duration => match self.timing.is_duration_shared() {
+                true => SpeedSource::Common,
+                false => SpeedSource::Step,
             },
         }
     }
@@ -122,11 +120,11 @@ impl Steps {
         let Some(own) = step.and_then(|step| self.list.get(step)).map(|step| step.speed) else {
             return self.common;
         };
-        let is_common = |part| self.source(part) == SpeedSource::Common;
+        let times = self.timing.times(self.common, own);
         Speed {
-            fade_in: if is_common(Part::FadeIn) { self.common.fade_in } else { own.fade_in },
-            fade_out: if is_common(Part::FadeOut) { self.common.fade_out } else { own.fade_out },
-            duration: if is_common(Part::Duration) { self.common.duration } else { own.duration },
+            fade_in: times.fade_in.unwrap_or(own.fade_in),
+            fade_out: times.fade_out.unwrap_or(own.fade_out),
+            duration: times.duration,
         }
     }
 
@@ -140,7 +138,7 @@ impl Steps {
         }
         Some(match part {
             Part::FadeIn => speed.fade_in,
-            Part::Hold => duration::without(speed.duration, speed.fade_in),
+            Part::Hold => speed.hold(),
             Part::FadeOut => speed.fade_out,
             Part::Duration => speed.duration,
         })
@@ -173,11 +171,10 @@ impl Steps {
                 Part::FadeIn => {
                     target.fade_in = time;
                     if is_together {
-                        let hold = duration::without(speed.duration, speed.fade_in);
-                        target.duration = duration::add(time, hold);
+                        target.duration = speed.with_fade_in(time).duration;
                     }
                 }
-                Part::Hold => target.duration = duration::add(speed.fade_in, time),
+                Part::Hold => target.duration = speed.with_hold(time).duration,
                 Part::FadeOut => target.fade_out = time,
                 Part::Duration => target.duration = time,
             }

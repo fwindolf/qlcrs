@@ -13,8 +13,8 @@ use qlcrs_language::{text, tr, translate};
 
 use super::StepsEditor;
 use super::rules::{Part, Plays, Step, Steps};
-use crate::functions::speeds;
 use crate::icons::QlcIcon;
+use crate::shared::duration;
 use crate::shared::function_rows::hint_sign;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Look, hint_of, hint_of_values};
@@ -123,7 +123,7 @@ impl Rows {
     pub fn text(&self, row: usize, cell: Cell) -> Option<String> {
         match cell {
             Cell::Time(part) => {
-                self.steps.time(Some(row), part).map(|time| speeds::write(time, self.tempo))
+                self.steps.time(Some(row), part).map(|time| duration::write_in(self.tempo, time))
             }
             Cell::Note => self.steps.list.get(row).map(|step| step.note.clone()),
         }

@@ -31,11 +31,12 @@ use self::heads::{Rows, modes_of};
 use self::pace::{Pace, set_pace, write_steps};
 use self::preview::{Place, Preview, Pulled};
 use super::form::{group, label, run_order};
-use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time, read, write};
+use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
+use crate::shared::duration;
 use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
@@ -528,7 +529,7 @@ impl EfxEditor {
 
     fn show_pace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((function, pace)) = self.typed(cx) else { return };
-        let hold = write(SpeedPart::Hold.of(function.speed), function.tempo);
+        let hold = duration::write_in(function.tempo, SpeedPart::Hold.of(function.speed));
         self.hold.show(hold, window, cx);
         let steps = pace.map_or(String::new(), |pace| write_steps(pace.steps));
         self.steps.show(steps, window, cx);
@@ -537,7 +538,7 @@ impl EfxEditor {
     fn take_hold(&mut self, cx: &mut Context<Self>) {
         let Some(typed) = self.hold.take(cx) else { return };
         let Some(function) = self.session.read(cx).draft(self.id) else { return };
-        let Some(hold) = read(&typed, function.tempo) else { return };
+        let Some(hold) = duration::read_in(function.tempo, &typed) else { return };
         self.edit(tr!("Change the speed"), cx, |function| {
             function.speed = SpeedPart::Hold.put(hold, function.speed);
         });

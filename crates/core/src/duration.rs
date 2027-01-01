@@ -1,6 +1,6 @@
 //! Times of functions as QLC+ writes and reads them, such as `1m12s800ms`.
 
-use crate::FOREVER;
+use crate::{FOREVER, Tempo};
 
 const ENDLESS: &str = "\u{221e}";
 /// The longest time first. QLC+ takes everything longer for endless.
@@ -55,6 +55,23 @@ pub fn read(text: &str) -> Option<u32> {
         rest = after.trim_start();
     }
     Some(if ms > f64::from(LONGEST) { FOREVER } else { ms.round() as u32 })
+}
+
+/// The same for a time that is counted in thousandths of a beat if the tempo is in beats. These are plain numbers.
+pub fn write_in(tempo: Tempo, time: u32) -> String {
+    match tempo {
+        Tempo::Beats if time != FOREVER => (f64::from(time) / 1000.0).to_string(),
+        _ => write(time),
+    }
+}
+
+/// Reads what [`write_in`] writes.
+pub fn read_in(tempo: Tempo, text: &str) -> Option<u32> {
+    match (tempo, text.trim().parse::<f64>()) {
+        (Tempo::Beats, Ok(beats)) if beats >= 0.0 => Some((beats * 1000.0).round() as u32),
+        (Tempo::Beats, _) => None,
+        (Tempo::Time, _) => read(text),
+    }
 }
 
 /// Endless if one of them is.
@@ -119,6 +136,15 @@ mod tests {
         for text in ["", "fast", "1x", "s", "1s1m", "1.2.3"] {
             assert_eq!(read(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn beats_are_written_as_a_number() {
+        assert_eq!(write_in(Tempo::Beats, 1500), "1.5");
+        assert_eq!(write_in(Tempo::Beats, FOREVER), ENDLESS);
+        assert_eq!(read_in(Tempo::Beats, "1.5"), Some(1500));
+        assert_eq!(read_in(Tempo::Beats, "two"), None);
+        assert_eq!(read_in(Tempo::Time, "2"), Some(2));
     }
 
     #[test]

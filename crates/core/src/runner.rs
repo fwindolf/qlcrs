@@ -11,13 +11,13 @@ use crate::java_script::{
 use crate::matrix::{Canvas, LoadedMatrix, MatrixRun};
 use crate::playback::{FaderChange, Plan, RunEvent, Stage};
 use crate::script::{Awaited, Instruction, Number, ScriptRun};
+use crate::show::StepList;
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Bpm, Chaser, CueProgress, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels,
-    Listener, ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder, Script,
-    ScriptLanguage, Sequence, Speed, SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values,
-    WidgetId,
+    Bpm, CueProgress, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels, Listener,
+    ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder, Script, ScriptLanguage,
+    SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values, WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -148,6 +148,18 @@ struct Overrides {
     fade_in: Option<u32>,
     fade_out: Option<u32>,
     duration: Option<u32>,
+}
+
+impl Overrides {
+    /// What they leave open comes from the step, or from its function if that is still `None`.
+    fn or_step(self, list: &StepList, index: usize) -> Self {
+        let step = list.times(index);
+        Self {
+            fade_in: self.fade_in.or(step.fade_in),
+            fade_out: self.fade_out.or(step.fade_out),
+            duration: self.duration.or(Some(step.duration)),
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -485,7 +497,7 @@ impl Runner {
                 let list = StepList::of(&functions[&id]).expect("has steps");
                 steps.new_speed = true;
                 for step in &mut steps.running {
-                    let speed = list.speed(step.index, run.overrides);
+                    let speed = run.overrides.or_step(&list, step.index);
                     step.duration = speed.duration.unwrap_or(0);
                 }
             }
@@ -687,7 +699,7 @@ impl Runner {
         was_first: bool,
     ) {
         let list = StepList::of(&functions[&id]).expect("has steps");
-        let is_sequence = matches!(list.kind, StepKind::Sequence(_));
+        let is_sequence = list.sequence().is_some();
         let Some(at) = steps.running.iter().position(|step| step.function == gone.function) else {
             self.stop_from(gone.function, Source::Function(id), false);
             return;
@@ -804,7 +816,13 @@ impl Runner {
             }
             FunctionKind::Chaser(_) | FunctionKind::Sequence(_) => {
                 let list = StepList::of(&functions[&id]).expect("has steps");
-                let request = list.step_at(start_ms).filter(|_| start_ms > 0);
+                let step = list.step_at(start_ms).filter(|_| start_ms > 0);
+                let request = step.map(|(index, late_ms)| StepRequest {
+                    to: StepTarget::Step(index),
+                    level: 1.0,
+                    instant: false,
+                    begun_ms: Some(late_ms),
+                });
                 let run = self.run(id);
                 run.request = run.request.or(request);
                 State::Steps(Steps {
@@ -1072,12 +1090,12 @@ impl Runner {
             State::Steps(steps) => {
                 let list = StepList::of(&functions[&id]).expect("has steps");
                 for step in steps.running {
-                    let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out;
+                    let fade_out = self.runs[&id].overrides.or_step(&list, step.index).fade_out;
                     self.run(step.function).overrides.fade_out = fade_out;
                     // The step may have been started in this tick, and then it still begins. It has to
                     // do that at the level of the sequence.
                     let starts = self.queue.contains(&step.function);
-                    let keep_levels = starts && matches!(list.kind, StepKind::Sequence(_));
+                    let keep_levels = starts && list.sequence().is_some();
                     self.stop_from(step.function, Source::Function(id), keep_levels);
                 }
             }
@@ -1152,7 +1170,7 @@ impl Runner {
                 step.elapsed_ms = step.elapsed_ms.saturating_add(elapsed_ms);
                 step.age_ms = step.age_ms.saturating_add(elapsed_ms);
                 if std::mem::take(&mut steps.new_speed) {
-                    let speed = list.speed(step.index, self.runs[&id].overrides);
+                    let speed = self.runs[&id].overrides.or_step(&list, step.index);
                     let run = self.run(step.function);
                     (run.overrides.fade_in, run.overrides.fade_out) =
                         (speed.fade_in, speed.fade_out);
@@ -1167,7 +1185,7 @@ impl Runner {
         }
         for step in done {
             if steps.running.is_empty() {
-                let keep_levels = matches!(list.kind, StepKind::Sequence(_));
+                let keep_levels = list.sequence().is_some();
                 self.stop_from(step.function, Source::Function(id), keep_levels);
             } else {
                 self.end_share(functions, id, steps, step, true);
@@ -1193,9 +1211,9 @@ impl Runner {
     /// Ends all steps to make room for another one.
     fn end_steps(&mut self, id: FunctionId, list: &StepList, steps: &mut Steps) {
         for step in std::mem::take(&mut steps.running) {
-            let fade_out = list.speed(step.index, self.runs[&id].overrides).fade_out;
+            let fade_out = self.runs[&id].overrides.or_step(list, step.index).fade_out;
             self.run(step.function).overrides.fade_out = fade_out;
-            let keep_levels = matches!(list.kind, StepKind::Sequence(_));
+            let keep_levels = list.sequence().is_some();
             self.stop_from(step.function, Source::Function(id), keep_levels);
             steps.last_scene = step.is_scene.then_some(step.function);
         }
@@ -1241,7 +1259,7 @@ impl Runner {
                 self.run(function).blend_from = Some(from);
             }
         }
-        if let StepKind::Sequence(sequence) = list.kind
+        if let Some(sequence) = list.sequence()
             && !runs
         {
             self.held.remove(&function);
@@ -1251,7 +1269,7 @@ impl Runner {
             }
             self.replaced.insert(function, values);
         }
-        let mut speed = list.speed(index, self.runs[&id].overrides);
+        let mut speed = self.runs[&id].overrides.or_step(list, index);
         if instant {
             (speed.fade_in, speed.fade_out) = (Some(0), Some(0));
         }
@@ -1634,7 +1652,7 @@ impl Runner {
         };
         Some(CueProgress {
             elapsed: elapsed - elapsed % CueProgress::GRAIN,
-            fade_in: StepList::of(function)?.speed(step.index, self.runs[&id].overrides).fade_in,
+            fade_in: self.runs[&id].overrides.or_step(&StepList::of(function)?, step.index).fade_in,
             duration: step.duration,
         })
     }
@@ -2040,7 +2058,7 @@ impl Runner {
                             continue;
                         };
                         kept.push((step.index, index));
-                        let duration = list.speed(index, run.overrides).duration.unwrap_or(0);
+                        let duration = run.overrides.or_step(&list, index).duration.unwrap_or(0);
                         steps.running.push(Step { index, duration, ..step });
                     }
                     let new = kept.iter().find(|(old, _)| last == Some(*old)).or(kept.first());
@@ -2078,106 +2096,5 @@ impl Runner {
 
     fn run(&mut self, id: FunctionId) -> &mut Run {
         self.runs.entry(id).or_default()
-    }
-}
-
-/// What chasers and sequences have in common.
-pub(crate) struct StepList<'a> {
-    speed: Speed,
-    kind: StepKind<'a>,
-}
-
-enum StepKind<'a> {
-    Chaser(&'a Chaser),
-    Sequence(&'a Sequence),
-}
-
-impl<'a> StepList<'a> {
-    pub fn of(function: &'a Function) -> Option<Self> {
-        let kind = match &function.kind {
-            FunctionKind::Chaser(chaser) => StepKind::Chaser(chaser),
-            FunctionKind::Sequence(sequence) => StepKind::Sequence(sequence),
-            _ => return None,
-        };
-        Some(Self { speed: function.speed, kind })
-    }
-
-    fn len(&self) -> usize {
-        match self.kind {
-            StepKind::Chaser(chaser) => chaser.steps.len(),
-            StepKind::Sequence(sequence) => sequence.steps.len(),
-        }
-    }
-
-    fn timing(&self) -> Timing {
-        match self.kind {
-            StepKind::Chaser(chaser) => chaser.timing,
-            StepKind::Sequence(sequence) => sequence.timing,
-        }
-    }
-
-    fn durations(&self) -> impl Iterator<Item = u32> {
-        let is_common = self.timing().duration == SpeedSource::Common;
-        (0..self.len()).map(move |index| match self.kind {
-            _ if is_common => self.speed.duration,
-            StepKind::Chaser(chaser) => chaser.steps[index].speed.duration,
-            StepKind::Sequence(sequence) => sequence.steps[index].speed.duration,
-        })
-    }
-
-    /// All steps together.
-    pub fn length(&self) -> u32 {
-        self.durations().fold(0, u32::saturating_add)
-    }
-
-    /// The step that would run if the function had started this long ago.
-    fn step_at(&self, start_ms: u32) -> Option<StepRequest> {
-        let whole = self.length();
-        let mut late_ms = match self.timing().order {
-            RunOrder::Loop => start_ms.checked_rem(whole)?,
-            _ => start_ms,
-        };
-        for (index, duration) in self.durations().enumerate() {
-            if late_ms < duration {
-                let to = StepTarget::Step(index);
-                let begun_ms = Some(late_ms);
-                return Some(StepRequest { to, level: 1.0, instant: false, begun_ms });
-            }
-            late_ms -= duration;
-        }
-        None
-    }
-
-    fn function(&self, index: usize) -> FunctionId {
-        match self.kind {
-            StepKind::Chaser(chaser) => chaser.steps[index].function,
-            StepKind::Sequence(sequence) => sequence.scene,
-        }
-    }
-
-    /// The speed of a step. `None` leaves it to the function of the step.
-    fn speed(&self, index: usize, overrides: Overrides) -> Overrides {
-        let step = match self.kind {
-            StepKind::Chaser(chaser) => chaser.steps[index].speed,
-            StepKind::Sequence(sequence) => sequence.steps[index].speed,
-        };
-        let timing = self.timing();
-        let choose = |source, common: u32, step: u32| match source {
-            SpeedSource::Function => None,
-            SpeedSource::Common => Some(common),
-            SpeedSource::Step => Some(step),
-        };
-        Overrides {
-            fade_in: overrides
-                .fade_in
-                .or_else(|| choose(timing.fade_in, self.speed.fade_in, step.fade_in)),
-            fade_out: overrides
-                .fade_out
-                .or_else(|| choose(timing.fade_out, self.speed.fade_out, step.fade_out)),
-            duration: overrides
-                .duration
-                .or_else(|| choose(timing.duration, self.speed.duration, step.duration))
-                .or(Some(self.speed.duration)),
-        }
     }
 }
