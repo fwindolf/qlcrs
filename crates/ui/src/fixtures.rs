@@ -37,7 +37,7 @@ use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
 use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Show};
+use qlcrs_core::{Command, FixtureId, GroupId, NewPanel, Part, Scope, Show};
 use qlcrs_language::{count, tr};
 
 pub use self::channel_choice::pick_channels;
@@ -52,6 +52,7 @@ use self::new_panel::ask_for_panel;
 pub use self::options::Channel;
 use self::remap::ask_to_remap;
 use self::rows::{Branch, Row, branches, in_order, members};
+use crate::agents::{lock_item, lock_sign, sign_of, sign_of_all};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::look::Look;
@@ -616,6 +617,10 @@ impl Fixtures {
             .gap_2()
             .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
         let text = || div().flex_1().min_w_0().truncate().child(item.label.clone());
+        let named = |signs: Vec<AnyElement>| {
+            let name = div().min_w_0().truncate().child(item.label.clone());
+            h_flex().flex_1().min_w_0().gap_2().child(name).children(signs)
+        };
         let Some(row) = Row::of(&item.id) else {
             return line.text_sm().text_color(colours.ink_muted).child(text());
         };
@@ -628,12 +633,21 @@ impl Fixtures {
             };
             let below = self.branches.iter().find(|branch| branch.row == row);
             let below = below.map_or(0, |branch| branch.fixtures.len());
+            let fixtures = || {
+                let all = self.branches.iter().find(|branch| branch.row == row)?;
+                let parts = all.fixtures.iter().map(|id| Part::Fixture(*id));
+                sign_of_all(self.session.read(cx), parts, cx)
+            };
+            let marks = if entry.is_expanded() { None } else { fixtures() };
             return line
                 .child(folder_sign(entry, cx))
                 .child(icon.image())
-                .child(text())
+                .child(named(marks.into_iter().collect()))
                 .child(number(below.to_string()).text_sm().text_color(colours.ink_muted));
         };
+        let lock = lock_sign(&self.show, &Scope::Item(Part::Fixture(id)));
+        let mark = sign_of(self.session.read(cx), &Part::Fixture(id), cx);
+        let signs = lock.into_iter().chain(mark).collect();
         let frames = &self.session.read(cx).mirror.frames;
         let look = self.looks.get(&id).filter(|_| has_lamps);
         let lights = look.map_or(Vec::new(), |look| look.lights(frames));
@@ -641,7 +655,7 @@ impl Fixtures {
         let lamps = lights.into_iter().take(LAMPS).map(|light| lamp(light, colours));
         line.pl_6()
             .child(QlcIcon::of_fixture(&self.show, fixture).image())
-            .child(text())
+            .child(named(signs))
             .child(
                 h_flex().flex_shrink_0().gap_1().children(lamps).children(
                     (more > 0).then(|| {
@@ -827,6 +841,8 @@ fn context_menu(
     let delete = item(tr!("Delete"), can_edit && (fixtures || groups), |this, _, cx| {
         this.delete_selected(cx);
     });
+    let locked = page.fixtures().into_iter().map(|id| Scope::Item(Part::Fixture(id))).collect();
+    let lock = fixtures.then(|| lock_item(&page.session, locked, cx));
     let is_one = page.one_fixture().is_some();
     let properties =
         item(tr!("Properties"), can_edit, |this, window, cx| this.change_fixture(window, cx));
@@ -841,6 +857,7 @@ fn context_menu(
     } else {
         menu
     };
+    let menu = lock.into_iter().fold(menu, PopupMenu::item);
     menu.separator().item(delete)
 }
 

@@ -85,7 +85,9 @@ impl App {
         self.let_go(cx);
         let places = self.places(cx);
         let had_monitor = self.monitor.is_some_and(|it| it.update(cx, |_, _, _| ()).is_ok());
+        let had_changes = self.changes.is_some_and(|it| it.update(cx, |_, _, _| ()).is_ok());
         self.close_monitor(cx);
+        self.close_changes(cx);
         self.close_detached(cx);
         let (session, page, selected) = (self.session.clone(), self.page, self.selected(cx));
         let (is_new, known_silent) = (self.is_new, self.known_silent.clone());
@@ -101,6 +103,9 @@ impl App {
                     }
                     if had_monitor {
                         app.open_monitor(cx);
+                    }
+                    if had_changes {
+                        app.open_changes(cx);
                     }
                     app
                 });

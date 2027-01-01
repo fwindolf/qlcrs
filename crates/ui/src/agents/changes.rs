@@ -1,0 +1,513 @@
+//! The window with what agents have changed and want to change. It stays open beside the main window.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    Disableable as _, Icon, Sizable as _, StyledExt as _, VirtualListScrollHandle, h_flex, v_flex,
+    v_virtual_list,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_api::{AgentState, Answer, Request};
+use qlcrs_core::{FixtureId, Part, Show};
+use qlcrs_language::tr;
+
+use super::compare::{Side, looks_of};
+use super::ledger::Mark;
+use super::rows::{
+    ItemRow, Key, Row, TaskRow, Ticks, by_change, names_of_parts, names_of_scopes, rows, to_release,
+};
+use super::{mark_sign, words_of};
+use crate::app::{Redo, Undo};
+use crate::icons::QlcIcon;
+use crate::main_key;
+use crate::monitor::GoBack;
+use crate::session::{Session, Status};
+use crate::shared::function_rows::hint_sign;
+use crate::shared::look::Look;
+use crate::shared::parts::empty;
+use crate::theme::{colours, sizes};
+
+const CONTEXT: &str = "AgentChanges";
+const SIZE: Size<Pixels> = size(px(920.0), px(560.0));
+const SMALLEST: Size<Pixels> = size(px(640.0), px(320.0));
+/// Each of the two columns that are compared.
+const COLUMN: DefiniteLength = relative(0.28);
+
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new(main_key!("z"), Undo, Some(CONTEXT)),
+        KeyBinding::new(main_key!("shift-z"), Redo, Some(CONTEXT)),
+    ]
+}
+
+/// Opens a function or a widget in the main window.
+pub type ShowPart = Rc<dyn Fn(Part, &mut App)>;
+
+pub struct Changes {
+    session: Entity<Session>,
+    go_back: GoBack,
+    show_part: ShowPart,
+    /// What the rows were made from.
+    show: Option<Arc<Show>>,
+    agents: AgentState,
+    looks: BTreeMap<FixtureId, Look>,
+    rows: Rc<Vec<Row>>,
+    ticks: Ticks,
+    /// What the last request led to, and whether it failed.
+    told: Option<(bool, String)>,
+    scroll: VirtualListScrollHandle,
+    focus: FocusHandle,
+    _followed: Subscription,
+}
+
+/// Opens it. The caller keeps the window, to show it again instead of a second one.
+pub fn open(
+    session: Entity<Session>,
+    go_back: GoBack,
+    show_part: ShowPart,
+    cx: &mut App,
+) -> Task<Result<AnyWindowHandle>> {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, SIZE, cx)),
+        window_min_size: Some(SMALLEST),
+        titlebar: Some(TitlebarOptions {
+            title: Some(tr!("Changes by agents").into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        window.observe_window_appearance(|_, cx| crate::theme::apply(cx)).detach();
+        cx.new(|cx| Changes::new(session, go_back, show_part, window, cx))
+    });
+    cx.spawn(async move |_| Ok(opened.await?.0))
+}
+
+impl Changes {
+    fn new(
+        session: Entity<Session>,
+        go_back: GoBack,
+        show_part: ShowPart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let followed = cx.observe(&session, |this, _, cx| {
+            this.follow(cx);
+            cx.notify();
+        });
+        let mut this = Self {
+            session,
+            go_back,
+            show_part,
+            show: None,
+            agents: AgentState::default(),
+            looks: BTreeMap::new(),
+            rows: Rc::default(),
+            ticks: Ticks::default(),
+            told: None,
+            scroll: VirtualListScrollHandle::new(),
+            focus,
+            _followed: followed,
+        };
+        this.follow(cx);
+        this
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let now = session.now();
+        let is_same_show = self.show.as_ref().is_some_and(|show| Arc::ptr_eq(show, &now.show));
+        if is_same_show && self.agents == now.agents {
+            return;
+        }
+        if !is_same_show {
+            self.looks = looks_of(&now.show);
+            self.show = Some(now.show.clone());
+        }
+        self.agents = now.agents.clone();
+        self.ticks.follow(now);
+        self.rows = Rc::new(rows(now, &session.agents, &self.looks));
+    }
+
+    /// Asks for one thing after the other. The first that is refused is told.
+    fn ask(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
+        self.told = None;
+        let answers: Vec<_> = self.session.update(cx, |session, cx| {
+            requests.into_iter().map(|request| session.question_from_window(request, cx)).collect()
+        });
+        cx.spawn(async move |this, cx| {
+            let mut told = None;
+            for answer in answers {
+                match answer.await {
+                    Ok(Answer::TaskUndone { kept }) if !kept.is_empty() => {
+                        told = told.or(Some(Told::Kept(kept)));
+                    }
+                    Ok(_) => {}
+                    Err(error) => told = Some(Told::Failed(error)),
+                }
+            }
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                this.told = told.map(|told| match told {
+                    Told::Failed(error) => (true, error),
+                    Told::Kept(kept) => (false, this.about_kept(&kept, cx)),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn about_kept(&self, kept: &BTreeSet<Part>, cx: &App) -> String {
+        let names = names_of_parts(&self.session.read(cx).now().show, kept);
+        tr!("These stay, because they were changed again since: {names}", names)
+    }
+
+    fn decide(&mut self, decide: impl Fn(Chosen) -> Request, cx: &mut Context<Self>) {
+        let chosen = by_change(self.session.read(cx).now(), &self.ticks.chosen);
+        self.ask(chosen.into_iter().map(decide).collect(), cx);
+    }
+
+    fn accept(&mut self, always: bool, cx: &mut Context<Self>) {
+        self.decide(|(change, parts)| Request::AcceptChange { change, parts, always }, cx);
+    }
+
+    fn undo(&mut self, request: Request, cx: &mut Context<Self>) {
+        let go_back = self.go_back.clone();
+        // The main window may ask this one for something.
+        cx.defer(move |cx| go_back(request, cx));
+    }
+
+    fn can_decide(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        session.status == Status::Connected && !session.now().live.operating
+    }
+
+    fn titles(&self, cx: &App) -> impl IntoElement + use<> {
+        let title = |text: &'static str| div().min_w_0().truncate().child(text);
+        h_flex()
+            .h(sizes(cx).row)
+            .flex_shrink_0()
+            .px_4()
+            .gap_2()
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .text_sm()
+            .text_color(colours(cx).ink_muted)
+            .child(title(tr!("Name")).flex_1())
+            .child(title(tr!("Before")).w(COLUMN))
+            .child(title(tr!("After")).w(COLUMN))
+            // As wide as the button in the rows.
+            .child(div().w(sizes(cx).control_sm).flex_shrink_0())
+    }
+
+    fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let line = h_flex().w_full().h(sizes(cx).row).px_4().gap_2();
+        match row {
+            Row::Waiting => line.child(heading(tr!("Waiting for you"))).into_any_element(),
+            Row::Made => line.child(heading(tr!("Already made"))).into_any_element(),
+            Row::Task(task) => self.task(line, task, cx).into_any_element(),
+            Row::Item(item) => self.item(line, index, item, cx).into_any_element(),
+        }
+    }
+
+    fn tick(
+        &self,
+        id: SharedString,
+        name: String,
+        keys: &BTreeSet<Key>,
+        cx: &mut Context<Self>,
+    ) -> Checkbox {
+        let on = keys.iter().filter(|key| self.ticks.chosen.contains(*key)).count();
+        let is_all = on == keys.len();
+        let keys = keys.clone();
+        Checkbox::new(id)
+            .accessibility_label(name)
+            .checked(is_all)
+            .indeterminate(on > 0 && !is_all)
+            .on_change(cx.listener(move |this, _: &bool, _, cx| {
+                this.ticks.set(&keys, !is_all);
+                cx.notify();
+            }))
+    }
+
+    fn task(&self, line: Div, task: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let number = task.number;
+        let id = match task.waiting {
+            Some(_) => ("waiting-task", number as usize),
+            None => ("made-task", number as usize),
+        };
+        let about = task.name.clone();
+        let tick = task.waiting.as_ref().map(|keys| {
+            self.tick(format!("tick-task-{number}").into(), task.name.to_string(), keys, cx)
+        });
+        let is_designing = self.can_decide(cx);
+        let undo = task.waiting.is_none().then(|| {
+            Button::new(SharedString::from(format!("undo-task-{number}")))
+                .small()
+                .icon(IconName::Undo2)
+                .label(tr!("Undo {count}", count = task.made))
+                .tooltip(match is_designing {
+                    true => tr!("Undo all changes of this task, and reject what waits of it"),
+                    false => tr!("In design mode only"),
+                })
+                .disabled(!is_designing)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ask(vec![Request::UndoTask(number)], cx);
+                }))
+        });
+        line.id(id)
+            .test_support()
+            .bg(colours(cx).ground)
+            .children(tick)
+            .child(div().flex_1().min_w_0().truncate().font_semibold().child(task.name.clone()))
+            .children(undo)
+            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+    }
+
+    fn item(
+        &self,
+        line: Div,
+        index: usize,
+        item: &ItemRow,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (number, part) = (item.task, &item.part);
+        let tick = item.key.clone().map(|key| {
+            let id = format!("tick-{}-{part}", key.0);
+            self.tick(id.into(), item.name.to_string(), &BTreeSet::from([key]), cx)
+        });
+        let mark = Mark { does: item.does, waits: item.waits };
+        let along = item.waits && item.key.is_none();
+        let name = div().min_w_0().truncate().child(item.name.clone());
+        let about: SharedString = match along {
+            true => tr!("{name}, goes along with the rest", name = item.name).into(),
+            false => format!("{}, {}", item.name, words_of(mark)).into(),
+        };
+        let first = h_flex()
+            .id(("about-item", index))
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(match tick {
+                Some(tick) => tick.into_any_element(),
+                // In line with those that have a tick.
+                None => div().size_4().flex_shrink_0().into_any_element(),
+            })
+            .child(mark_sign(mark, cx))
+            .children(item.icon.map(QlcIcon::image))
+            .child(name)
+            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx));
+        let [before, after] = &item.sides;
+        let show = item.is_there.then(|| {
+            let part = part.clone();
+            let name = tr!("Open in the main window");
+            Button::new(("show-part", index))
+                .ghost()
+                .xsmall()
+                .icon(IconName::ArrowRight)
+                .tooltip(name)
+                .accessibility_label(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let show = this.show_part.clone();
+                    // The main window may ask this one for something.
+                    let part = part.clone();
+                    cx.defer(move |cx| show(part, cx));
+                }))
+        });
+        let kind = if item.waits { "waiting" } else { "made" };
+        let words = match before.text.is_empty() && after.text.is_empty() {
+            true => format!("{}, {}", item.name, words_of(mark)),
+            false => tr!(
+                "{name}, before: {before}, after: {after}",
+                name = item.name,
+                before = before.text,
+                after = after.text
+            ),
+        };
+        line.id(SharedString::from(format!("{kind}-{number}-{part}")))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(words)
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .child(first)
+            .child(side(("before", index), before, cx).w(COLUMN).text_color(colours(cx).ink_muted))
+            .child(side(("after", index), after, cx).w(COLUMN))
+            .child(div().w(sizes(cx).control_sm).flex_shrink_0().children(show))
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let session = self.session.read(cx);
+        let count = self.ticks.chosen.len();
+        let can = count > 0 && self.can_decide(cx);
+        let released = to_release(session.now(), &self.ticks.chosen);
+        let released = released.map(|it| names_of_scopes(&session.now().show, &it));
+        let why = session.now().live.operating.then(|| tr!("In design mode only"));
+        let button = |id, label| {
+            Button::new(id).label(label).disabled(!can).when_some(why, |it, why| it.tooltip(why))
+        };
+        let always = released.map(|names| {
+            button("accept-always", tr!("Accept & always allow").to_owned())
+                .when(why.is_none(), |button| {
+                    button.tooltip(tr!("Agents do not ask again for: {names}", names))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.accept(true, cx)))
+        });
+        h_flex()
+            .h(sizes(cx).bar)
+            .flex_shrink_0()
+            .px_4()
+            .gap_2()
+            .border_t_1()
+            .border_color(colours(cx).line)
+            .bg(colours(cx).surface)
+            .child(
+                button(
+                    "reject",
+                    match count {
+                        0 => tr!("Reject").to_owned(),
+                        _ => tr!("Reject {count}", count),
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.decide(|(change, parts)| Request::RejectChange { change, parts }, cx);
+                })),
+            )
+            .child(div().flex_1())
+            .children(always)
+            .child(
+                button(
+                    "accept",
+                    match count {
+                        0 => tr!("Accept").to_owned(),
+                        _ => tr!("Accept {count}", count),
+                    },
+                )
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| this.accept(false, cx))),
+            )
+    }
+
+    fn told(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let is_lost = self.session.read(cx).status != Status::Connected;
+        let (is_failure, text) = match is_lost {
+            true => (true, tr!("No connection to QLCrs. Trying again.").to_owned()),
+            false => self.told.clone()?,
+        };
+        let colours = colours(cx);
+        let (back, ink) = match is_failure {
+            true => (colours.danger_soft, colours.danger_ink),
+            false => (colours.raised, colours.ink),
+        };
+        let close = (!is_lost).then(|| {
+            let close = Button::new("dismiss").small().ghost().icon(IconName::X);
+            close.tooltip(tr!("Close")).on_click(cx.listener(|this, _, _, cx| {
+                this.told = None;
+                cx.notify();
+            }))
+        });
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(colours.line)
+                .px_4()
+                .py_2()
+                .gap_3()
+                .text_sm()
+                .bg(back)
+                .child(Icon::new(IconName::TriangleAlert).small().text_color(ink))
+                .child(
+                    div()
+                        .id("told")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(text.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .child(text),
+                )
+                .children(close),
+        )
+    }
+
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.rows.is_empty() {
+            return empty(tr!("No changes by agents"), None, cx).into_any_element();
+        }
+        let height = sizes(cx).row.to_pixels(window.rem_size());
+        let heights = Rc::new(vec![size(px(0.0), height); self.rows.len()]);
+        let rows = self.rows.clone();
+        let list = v_virtual_list(cx.entity(), "changes", heights, move |this, range, _, cx| {
+            range.map(|index| this.row(index, &rows[index], cx)).collect::<Vec<_>>()
+        });
+        let list = list.track_scroll(&self.scroll).size_full();
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(list)
+            .vertical_scrollbar(&self.scroll)
+            .into_any_element()
+    }
+}
+
+type Chosen = (qlcrs_api::ChangeRef, BTreeSet<Part>);
+
+enum Told {
+    Failed(String),
+    Kept(BTreeSet<Part>),
+}
+
+fn heading(text: &'static str) -> Div {
+    div().text_lg().font_semibold().child(text)
+}
+
+/// A colour where there is one, and otherwise words.
+pub fn side(id: impl Into<ElementId>, side: &Side, cx: &App) -> Stateful<Div> {
+    let text = SharedString::from(side.text.clone());
+    let sign = hint_sign(&side.hint, cx).filter(|_| side.has_colours());
+    let has_text = !text.is_empty();
+    h_flex()
+        .id(id)
+        .min_w_0()
+        .gap_2()
+        .text_sm()
+        .children(sign)
+        .child(div().min_w_0().truncate().child(text.clone()))
+        .when(has_text, |line| {
+            line.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        })
+}
+
+impl Render for Changes {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colours = colours(cx);
+        let waits = !self.agents.waiting.is_empty();
+        v_flex()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(Request::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(Request::Redo, cx)))
+            .size_full()
+            .bg(colours.surface)
+            .text_color(colours.ink)
+            .when(!self.rows.is_empty(), |view| view.child(self.titles(cx)))
+            .child(self.list(window, cx))
+            .children(self.told(cx))
+            .when(waits, |view| view.child(self.footer(cx)))
+    }
+}

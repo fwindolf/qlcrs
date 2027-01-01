@@ -27,7 +27,7 @@ pub(super) struct Place {
 
 impl Place {
     /// Later, because the windows can ask something of each other at the same time.
-    fn then(
+    pub(super) fn then(
         self,
         cx: &mut gpui_kit::App,
         act: impl FnOnce(&mut App, &mut Window, &mut Context<App>) + 'static,

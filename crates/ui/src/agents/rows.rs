@@ -1,0 +1,265 @@
+//! What the window with the changes of agents lists.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use gpui_kit::SharedString;
+use qlcrs_api::{AgentMode, ChangeRef, Snapshot, WaitReason};
+use qlcrs_core::{Command, FixtureId, Part, Scope, Show};
+
+use super::compare::{Lookup, Side, capital, compare, name_in_frame, name_of_part};
+use super::item::{Item, after, coming_functions};
+use super::ledger::{Does, Ledger, own_parts};
+use crate::console::names;
+use crate::icons::QlcIcon;
+use crate::shared::function_tree::kind_of;
+use crate::shared::look::Look;
+
+/// A part of a waiting change.
+pub type Key = (u64, Part);
+
+pub enum Row {
+    Waiting,
+    Made,
+    Task(TaskRow),
+    Item(Box<ItemRow>),
+}
+
+pub struct TaskRow {
+    pub number: u64,
+    pub name: SharedString,
+    /// What waits of it. Nothing for what is made.
+    pub waiting: Option<BTreeSet<Key>>,
+    /// How many things it has changed, for what is made.
+    pub made: usize,
+}
+
+pub struct ItemRow {
+    pub task: u64,
+    pub part: Part,
+    pub name: SharedString,
+    pub icon: Option<QlcIcon>,
+    pub does: Does,
+    pub sides: [Side; 2],
+    /// To accept or reject it. Nothing for what is made, and for what only goes along with another part.
+    pub key: Option<Key>,
+    pub waits: bool,
+    /// Whether it can be looked at in the main window.
+    pub is_there: bool,
+}
+
+/// Whether the main window has a place for it.
+fn can_show(part: &Part) -> bool {
+    match part {
+        Part::InSpare(part) => matches!(**part, Part::Widget(_)),
+        part => matches!(part, Part::Function(_) | Part::Widget(_)),
+    }
+}
+
+fn icon_of(part: &Part, item: Option<&Item>) -> Option<QlcIcon> {
+    Some(match (part, item) {
+        (_, Some(Item::Function(function))) => kind_of(&function.kind).icon,
+        (Part::Fixture(_) | Part::Places(_), _) => QlcIcon::Fixture,
+        (Part::Widget(_) | Part::InSpare(_) | Part::Spare | Part::Consoles, _) => QlcIcon::Console,
+        (Part::Group(_), _) => QlcIcon::Group,
+        (Part::Universe(_), _) => QlcIcon::InputOutput,
+        _ => return None,
+    })
+}
+
+fn item_row(
+    lookup: &Lookup,
+    (task, part, waits): (u64, &Part, bool),
+    does: Does,
+    before: Option<Option<&Item>>,
+    after: Option<&Item>,
+) -> ItemRow {
+    // As the lists beside it call it.
+    let versions = if waits { [before.flatten(), after] } else { [after, before.flatten()] };
+    ItemRow {
+        task,
+        part: part.clone(),
+        name: match versions.into_iter().flatten().next() {
+            // Many of them have the same caption.
+            Some(Item::Widget(widget)) if matches!(part, Part::Widget(_)) => {
+                name_in_frame(lookup.show, widget)
+            }
+            _ => name_of_part(lookup.show, part, versions),
+        }
+        .into(),
+        icon: icon_of(part, versions.into_iter().flatten().next()),
+        does,
+        sides: compare(lookup, before, after),
+        key: None,
+        waits,
+        is_there: can_show(part) && lookup.show.has(part),
+    }
+}
+
+/// What waits, by task, and then what is made, the latest task first.
+pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) -> Vec<Row> {
+    let mut lookup = Lookup { show: &now.show, looks, coming: BTreeMap::new() };
+    let mut rows = Vec::new();
+    let title = |number: u64, waiting, made| {
+        let name = now.agents.tasks.get(&number).map(|info| info.name.clone());
+        Row::Task(TaskRow { number, name: name.unwrap_or_default().into(), waiting, made })
+    };
+    let tasks: BTreeSet<u64> = now.agents.waiting.iter().map(|change| change.task).collect();
+    if !tasks.is_empty() {
+        rows.push(Row::Waiting);
+    }
+    for task in tasks {
+        let (mut keys, mut items) = (BTreeSet::new(), Vec::new());
+        for change in now.agents.waiting.iter().filter(|change| change.task == task) {
+            let after = after(&now.show, change);
+            lookup.coming = coming_functions(change);
+            let own = own_parts(change);
+            // What goes along stands below what can be chosen.
+            let along = change.parts.difference(&own);
+            for part in own.iter().chain(along) {
+                let before = Item::of(&now.show, part);
+                let after = after.get(part).and_then(Option::as_ref);
+                let does = match (&before, after) {
+                    (None, _) => Does::Add,
+                    (Some(_), None) => Does::Remove,
+                    (Some(_), Some(_)) => Does::Change,
+                };
+                let known = Some(before.as_ref());
+                let mut row = item_row(&lookup, (task, part, true), does, known, after);
+                row.key = own.contains(part).then(|| (change.id.number, part.clone()));
+                keys.extend(row.key.clone());
+                items.push(Row::Item(Box::new(row)));
+            }
+        }
+        rows.push(title(task, Some(keys), 0));
+        rows.extend(items);
+    }
+    lookup.coming.clear();
+    let mut made = Vec::new();
+    for (&task, info) in now.agents.tasks.iter().rev() {
+        if info.is_undone || info.edits == 0 {
+            continue;
+        }
+        let done = info.parts.iter().filter_map(|part| Some((part, ledger.made(now, task, part)?)));
+        let items: Vec<_> = done
+            .map(|(part, does)| {
+                let after = Item::of(&now.show, part);
+                let before = ledger.before(task, part);
+                Row::Item(Box::new(item_row(
+                    &lookup,
+                    (task, part, false),
+                    does,
+                    before,
+                    after.as_ref(),
+                )))
+            })
+            .collect();
+        // The user has undone all of it, step by step.
+        if items.is_empty() {
+            continue;
+        }
+        made.push(title(task, None, items.len()));
+        made.extend(items);
+    }
+    if !made.is_empty() {
+        rows.push(Row::Made);
+        rows.extend(made);
+    }
+    rows
+}
+
+/// What was chosen, by change, as the engine wants it.
+pub fn by_change(now: &Snapshot, chosen: &BTreeSet<Key>) -> Vec<(ChangeRef, BTreeSet<Part>)> {
+    let changes = now.agents.waiting.iter().map(|change| {
+        let own = own_parts(change).into_iter();
+        let parts = own.filter(|part| chosen.contains(&(change.id.number, part.clone())));
+        (change.id, parts.collect::<BTreeSet<_>>())
+    });
+    changes.filter(|(_, parts)| !parts.is_empty()).collect()
+}
+
+/// Where agents need not ask any more if the user always allows what is chosen. Nothing if that is not offered,
+/// such as for devices.
+pub fn to_release(now: &Snapshot, chosen: &BTreeSet<Key>) -> Option<BTreeSet<Scope>> {
+    if now.agents.mode != AgentMode::AskForMine {
+        return None;
+    }
+    let mut scopes = BTreeSet::new();
+    for (number, part) in chosen {
+        let change = now.agents.waiting.iter().find(|change| change.id.number == *number)?;
+        match change.reasons.get(part) {
+            Some(WaitReason::Yours) => _ = scopes.insert(Scope::around(&now.show, part)),
+            Some(_) => return None,
+            None => {}
+        }
+    }
+    (!scopes.is_empty()).then_some(scopes)
+}
+
+/// Such as a folder, in words.
+pub fn name_of_scope(show: &Show, scope: &Scope) -> String {
+    let part = match scope {
+        Scope::Folder(path) => return path.clone(),
+        // A page is the whole console for somebody who has only one.
+        Scope::Frame(id) if show.console.contains_key(id) => {
+            return capital(&names(show, &[*id]));
+        }
+        Scope::Frame(id) => &Part::InSpare(Box::new(Part::Widget(*id))),
+        Scope::Item(part) => part,
+    };
+    let item = Item::of(show, part);
+    name_of_part(show, part, [item.as_ref(), None])
+}
+
+pub fn names_of_scopes<'a>(show: &Show, scopes: impl IntoIterator<Item = &'a Scope>) -> String {
+    let names: Vec<_> = scopes.into_iter().map(|scope| name_of_scope(show, scope)).collect();
+    names.join(", ")
+}
+
+pub fn names_of_parts(show: &Show, parts: &BTreeSet<Part>) -> String {
+    let scopes: Vec<_> = parts.iter().cloned().map(Scope::Item).collect();
+    names_of_scopes(show, &scopes)
+}
+
+pub fn icon_of_scope(show: &Show, scope: &Scope) -> Option<QlcIcon> {
+    match scope {
+        Scope::Folder(_) => Some(QlcIcon::Folder),
+        Scope::Frame(_) => Some(QlcIcon::Frame),
+        Scope::Item(part) => icon_of(part, Item::of(show, part).as_ref()),
+    }
+}
+
+/// Which parts are ticked. What comes while something waits already is not, so that nobody accepts what they have
+/// not seen. The same counts for what an agent changes once more.
+#[derive(Default)]
+pub struct Ticks {
+    pub chosen: BTreeSet<Key>,
+    known: BTreeMap<Key, Vec<Command>>,
+}
+
+impl Ticks {
+    pub fn follow(&mut self, now: &Snapshot) {
+        let mut next: BTreeMap<Key, Vec<Command>> = BTreeMap::new();
+        for change in &now.agents.waiting {
+            for command in &change.commands {
+                if let Some(part) = command.part() {
+                    next.entry((change.id.number, part)).or_default().push(command.clone());
+                }
+            }
+        }
+        let before = std::mem::replace(&mut self.known, next);
+        let is_first = before.is_empty();
+        self.chosen.retain(|key| self.known.get(key).is_some_and(|it| before.get(key) == Some(it)));
+        if is_first {
+            self.chosen = self.known.keys().cloned().collect();
+        }
+    }
+
+    pub fn set(&mut self, keys: &BTreeSet<Key>, on: bool) {
+        for key in keys {
+            match on {
+                true => _ = self.chosen.insert(key.clone()),
+                false => _ = self.chosen.remove(key),
+            }
+        }
+    }
+}

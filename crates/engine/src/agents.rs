@@ -43,6 +43,9 @@ impl Agents {
             ..Self::default()
         };
         for revision in history.done() {
+            if revision.parts().contains(&Part::Consoles) {
+                self.name_parts_again();
+            }
             self.add_to_task(revision);
         }
         self.find_undone(history);
@@ -95,15 +98,22 @@ impl Agents {
         let console: BTreeSet<_> = self.made.extract_if(.., in_console).collect();
         // With other edits around it, nobody can tell which console they were for.
         if edit.redo_commands() == [Command::SwapConsoles] {
-            self.made.extend(console.into_iter().filter_map(|part| match part {
-                Part::InSpare(part) => Some(*part),
-                Part::Spare => None,
-                part => Some(Part::InSpare(Box::new(part))),
-            }));
+            let widgets = console.into_iter().filter(|part| *part != Part::Spare);
+            self.made.extend(widgets.map(Part::in_other_console));
         }
+        self.name_parts_again();
         // It was released because it was not in use.
         let in_spare = |scope: &Scope| matches!(scope, Scope::Item(Part::Spare | Part::InSpare(_)));
         self.state.released.retain(|scope| !in_spare(scope));
+    }
+
+    /// After the consoles have changed places.
+    fn name_parts_again(&mut self) {
+        for task in self.state.tasks.values_mut() {
+            let parts = std::mem::take(&mut task.parts);
+            task.parts = parts.into_iter().map(Part::in_other_console).collect();
+        }
+        self.is_changed = true;
     }
 
     /// Keeps what has nothing to do with the edit, which changed `parts`.

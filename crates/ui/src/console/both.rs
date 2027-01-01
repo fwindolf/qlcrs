@@ -6,7 +6,7 @@ use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
-use qlcrs_core::{Command, SpareConsole};
+use qlcrs_core::{Command, Part, SpareConsole};
 use qlcrs_language::{means, text, tr, translate};
 
 use super::Console;
@@ -128,6 +128,19 @@ impl Consoles {
             self.show_on_screen(self.is_on_screen, cx);
         }
         cx.notify();
+    }
+
+    /// Selects a widget in the console that has it.
+    pub fn bring_to_sight(&mut self, part: &Part, window: &mut Window, cx: &mut Context<Self>) {
+        let (is_in_spare, part) = match part {
+            Part::InSpare(part) => (true, &**part),
+            part => (false, part),
+        };
+        let &Part::Widget(id) = part else { return };
+        if !is_in_spare || self.spare.is_some() {
+            self.show(is_in_spare, window, cx);
+            self.shown().clone().update(cx, |console, cx| console.bring_to_sight(id, cx));
+        }
     }
 
     pub fn show_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {

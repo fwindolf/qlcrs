@@ -1,6 +1,7 @@
 //! The window, arranged as QLC+ 4: what affects the whole show on top, the areas as tabs at the
 //! bottom.
 
+mod agents;
 mod detached;
 mod help;
 pub mod languages;
@@ -29,12 +30,14 @@ use qlcrs_api::Request;
 use qlcrs_core::{FunctionKind, LiveAction};
 use qlcrs_language::{means, text, tr, translate};
 
+use self::agents::AgentBar;
 use self::detached::Place;
 use self::help::show_about;
 use self::languages::menu_name;
 use self::notices::{Listed, Silent};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
+use crate::agents::ask_about_agents;
 use crate::arguments::Options;
 use crate::console::{self, Consoles};
 use crate::desk::Desk;
@@ -186,6 +189,10 @@ pub struct App {
     /// The one that was opened last. The user may have closed it.
     monitor: Option<AnyWindowHandle>,
     opens_monitor: bool,
+    /// The window with the changes of agents, as the monitor.
+    changes: Option<AnyWindowHandle>,
+    opens_changes: bool,
+    agent_bar: AgentBar,
     /// The areas in a window of their own, which is missing while it opens.
     detached: Vec<(Page, Option<Place>)>,
     /// The main window, if this is such a window.
@@ -221,6 +228,7 @@ impl App {
                 // Alone, it would keep the program running.
                 _ = app.update(cx, |this, cx| {
                     this.close_monitor(cx);
+                    this.close_changes(cx);
                     this.close_detached(cx);
                 });
             }
@@ -244,6 +252,7 @@ impl App {
     ) -> Self {
         cx.observe(&session, |this, _, cx| {
             this.follow_silent(cx);
+            this.follow_agents(cx);
             cx.notify();
         })
         .detach();
@@ -261,7 +270,7 @@ impl App {
             before.as_ref().unwrap_or(&this.focus).focus(window, cx);
         })
         .detach();
-        Self {
+        let mut app = Self {
             page,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
@@ -273,6 +282,9 @@ impl App {
             monitor: None,
             is_new: false,
             opens_monitor: false,
+            changes: None,
+            opens_changes: false,
+            agent_bar: AgentBar::default(),
             detached: Vec::new(),
             main: None,
             own: Place { window: window.window_handle(), app: cx.weak_entity() },
@@ -280,7 +292,9 @@ impl App {
             known_silent: Vec::new(),
             focus,
             left: None,
-        }
+        };
+        app.follow_agents(cx);
+        app
     }
 
     /// Shows the functions of all types, which are closed at first.
@@ -1204,11 +1218,15 @@ impl Render for App {
             .bg(if is_whole { colours(cx).ground } else { colours(cx).page })
             .text_color(theme.foreground)
             .when(is_whole, |view| view.child(self.bar(window, cx)))
+            .when(is_whole && self.agent_bar == AgentBar::Top, |view| view.child(self.agents(cx)))
             .child(match is_whole {
                 true => framed(self.content(cx), cx),
                 false => v_flex().flex_1().min_h_0().child(self.content(cx)),
             })
             .child(self.notices(window, cx))
+            .when(is_whole && self.agent_bar == AgentBar::Bottom, |view| {
+                view.child(self.agents(cx))
+            })
             .when(is_whole, |view| view.child(self.tabs(window, cx)))
     }
 }
@@ -1216,14 +1234,20 @@ impl Render for App {
 fn help_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
     let app = cx.entity();
     tool("help", QlcIcon::Help, tr!("Help"), true).flex_shrink_0().dropdown_menu(
-        move |menu, _, _| {
+        move |menu, _, cx| {
+            let session = app.read(cx).session.clone();
             let app = app.clone();
             let language = PopupMenuItem::new(menu_name()).on_click(move |_, window, cx| {
                 app.update(cx, |app, cx| app.ask_for_language(window, cx));
             });
+            let agents = PopupMenuItem::new(tr!("Agents…"))
+                .on_click(move |_, window, cx| ask_about_agents(&session, window, cx));
             let about = PopupMenuItem::new(tr!("About QLCrs"))
                 .on_click(|_, window, cx| show_about(window, cx));
-            menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual)).item(about).item(language)
+            menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual))
+                .item(about)
+                .item(language)
+                .item(agents)
         },
     )
 }

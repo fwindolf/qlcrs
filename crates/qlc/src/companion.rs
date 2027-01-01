@@ -469,7 +469,7 @@ const TEMPO: &str = "exact tempo of the show";
 
 const SPARE: &str = "the second console";
 
-const LOCKS: &str = "what is locked for agents";
+const LOCKS: &str = "what is locked";
 
 fn tempo_of(function: &str) -> String {
     format!("exact tempo of {function}")

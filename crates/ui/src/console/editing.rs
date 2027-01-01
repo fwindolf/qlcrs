@@ -167,7 +167,7 @@ impl Console {
 
     /// Where a widget is on the console. `None` while its page or frame is closed, and for what is
     /// the console itself.
-    fn seen_at(&self, id: WidgetId, cx: &App) -> Option<Area> {
+    pub(super) fn seen_at(&self, id: WidgetId, cx: &App) -> Option<Area> {
         let show = &self.session.read(cx).now().show;
         let widget = show.console.get(&id).filter(|widget| !is_page(widget))?;
         let mut area = self.area_of(id, widget);

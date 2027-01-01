@@ -1,6 +1,7 @@
 //! The virtual console: shows it as it was built, and operates it with the mouse and the keyboard.
 //! What a widget does is decided by the engine. In design mode, the same view builds it.
 
+mod agents;
 mod animation;
 mod animation_form;
 mod both;
@@ -54,6 +55,7 @@ pub use self::both::Consoles;
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
+pub use self::editing::{kind_name, names};
 use self::fade::{Fader, SHORTEST};
 use self::pad::{Nudged, Pulling};
 pub use self::tools::{AskWizard, CONTEXT, Edit, bindings};
@@ -431,6 +433,24 @@ impl Console {
         }
     }
 
+    /// Opens the page of the widget, also in frames around it, and selects it.
+    pub fn bring_to_sight(&mut self, id: WidgetId, cx: &mut Context<Self>) {
+        let show = self.session.read(cx).now().show.clone();
+        let Some(mut widget) = show.console.get(&id) else { return };
+        let mut outer = id;
+        while let Some((around, frame)) =
+            widget.parent.and_then(|id| Some((id, show.console.get(&id)?)))
+        {
+            if !widgets::is_page(frame) && self.open_page(Some(around), cx) != widget.page {
+                self.operate(DeskAction::Turn(around, widget.page), cx);
+            }
+            (outer, widget) = (around, frame);
+        }
+        self.open(outer, cx);
+        self.editing.selected = vec![id];
+        cx.notify();
+    }
+
     /// Shows the page that a controller or another window has opened. An answer of the engine that is older
     /// than the last click changes nothing.
     fn follow_page(&mut self, cx: &mut Context<Self>) {
@@ -589,6 +609,7 @@ impl Render for Console {
             .when(!is_connected, |board| board.opacity(OFF))
             .children(self.draw_inside(None, 0, &around, cx))
             .children(self.draw_selection(cx))
+            .children(self.draw_agent_signs(cx))
             .children(self.draw_close_button(cx));
         let tools = self.is_designing().then(|| self.tools(cx));
         let scrolled = div()

@@ -196,6 +196,15 @@ impl Part {
         self == other || covers(self, other) || covers(other, self)
     }
 
+    /// The same thing after the consoles have changed places.
+    pub fn in_other_console(self) -> Self {
+        match self {
+            Self::InSpare(part) => *part,
+            Self::Widget(_) | Self::ConsoleSize => Self::InSpare(Box::new(self)),
+            other => other,
+        }
+    }
+
     /// The first of `parts` that one of `others` changes, too.
     pub fn in_both<'a>(parts: &'a BTreeSet<Self>, others: &BTreeSet<Self>) -> Option<&'a Self> {
         parts.iter().find(|part| others.iter().any(|other| part.overlaps(other)))

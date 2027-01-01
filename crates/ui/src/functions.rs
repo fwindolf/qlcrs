@@ -40,6 +40,7 @@ use self::folders::{
     Folders, Moved, ask_for_folder, ask_for_name, folder_of, parent_of, path_of, renamed,
 };
 use self::media::{Medium, duration_of, look, unplayable};
+use crate::agents::{Band, folder_scope, lock_item, locks_moved};
 use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
@@ -109,6 +110,8 @@ pub struct Functions {
     /// What was selected in the other window that had this page, until the show is here.
     brought: BTreeSet<FunctionId>,
     editor: Option<(FunctionId, Editor)>,
+    /// Above the editor.
+    band: Band,
     /// The rows that this list selected itself after it was made again, which the user did not.
     listed: Option<Vec<usize>>,
     /// [`Session::opened`] of the project in the list.
@@ -132,6 +135,7 @@ impl Functions {
             if !Arc::ptr_eq(&this.rows.show, &session.read(cx).now().show) {
                 this.load(window, cx);
             }
+            this.follow_agents(cx);
             cx.notify();
         })
         .detach();
@@ -167,6 +171,7 @@ impl Functions {
             awaited: BTreeSet::new(),
             brought: BTreeSet::new(),
             editor: None,
+            band: Band::default(),
             reveal: false,
             listed: None,
             opened: 0,
@@ -411,8 +416,10 @@ impl Functions {
                     let to = format!("{parent}{SEPARATOR}{name}");
                     if this.opened == opened && *path != to {
                         let show = this.session.read(cx).ahead();
-                        let commands = folders::rename(&show, &path, &to);
-                        this.folders.change(&show, vec![(path.to_string(), to)]);
+                        let mut commands = folders::rename(&show, &path, &to);
+                        let paths = vec![(path.to_string(), to)];
+                        commands.extend(locks_moved(&show, &paths, &commands));
+                        this.folders.change(&show, paths);
                         if commands.is_empty() {
                             return this.list(cx);
                         }
@@ -461,7 +468,8 @@ impl Functions {
         self.folders.kept.extend(left.filter(|path| parent_of(path).is_some()));
         self.folders.change(&show, moved.paths(target));
         self.folders.open.insert(target.to_owned().into());
-        let commands = moved.commands(&show, target);
+        let mut commands = moved.commands(&show, target);
+        commands.extend(locks_moved(&show, &moved.paths(target), &commands));
         if commands.is_empty() {
             return self.list(cx);
         }
@@ -544,6 +552,30 @@ impl Functions {
         let (session, is_shown) = (self.session.clone(), self.is_shown);
         self.editor = function
             .map(|(id, function)| (id, Editor::open(session, id, function, is_shown, window, cx)));
+        self.follow_agents(cx);
+    }
+
+    fn follow_agents(&mut self, cx: &App) {
+        let open = self.editor.as_ref().map(|(id, _)| *id);
+        self.band.follow(self.session.read(cx), open);
+    }
+
+    /// Selects functions in folders that may be closed or that the search hides.
+    pub fn bring_to_sight(
+        &mut self,
+        ids: BTreeSet<FunctionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_search(window, cx);
+        for function in ids.iter().filter_map(|id| self.rows.show.functions.get(id)) {
+            let path = path_of(function);
+            let around = std::iter::successors(Some(path.as_str()), |path| parent_of(path));
+            self.folders.open.extend(around.map(|path| SharedString::from(path.to_owned())));
+        }
+        self.bring(ids, window, cx);
+        self.reveal = true;
+        self.list(cx);
     }
 
     /// Where the keyboard is when the page opens.
@@ -876,12 +908,15 @@ impl Functions {
                     return menu.item(new_folder);
                 }
                 let one = menu_of.read(cx).own_folder().is_some();
+                let session = menu_of.read(cx).session.clone();
+                let folder = folder_scope(&entry.item().id).filter(|_| one);
                 let rename =
                     item(tr!("Rename…"), |this, window, cx| this.rename_selected(window, cx));
                 return menu
                     .item(rename.disabled(!one))
                     .item(new_folder.disabled(!one))
                     .item(move_to.disabled(!can_move))
+                    .item(lock_item(&session, folder.into_iter().collect(), cx))
                     .separator()
                     .item(delete);
             };
@@ -970,6 +1005,12 @@ impl Functions {
     }
 }
 
+/// An editor with what stands above it.
+fn under(band: Option<AnyElement>, editor: impl IntoElement) -> Div {
+    let editor = div().flex_1().min_h_0().child(editor);
+    v_flex().size_full().children(band).child(editor)
+}
+
 impl Render for Functions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(&id) = self.selected.first().filter(|_| std::mem::take(&mut self.reveal)) {
@@ -991,18 +1032,20 @@ impl Render for Functions {
         let part = if height < rem(40.0) { 0.55 } else { 0.4 };
         let above = if beside.is_some() { (height * part).max(tree) } else { tree };
         let left = (window.viewport_size().width * 0.3).min(rem(30.0));
+        let band = self.band.draw(&self.session, cx).map(IntoElement::into_any_element);
+        let (band_below, band_beside) = if below.is_some() { (band, None) } else { (None, band) };
         let list = match beside {
             None => list,
             Some(editor) => h_resizable("editor-beside")
                 .child(resizable_panel().size(left).child(list))
-                .child(resizable_panel().child(editor))
+                .child(resizable_panel().child(under(band_beside, editor)))
                 .into_any_element(),
         };
         let content = match below {
             None => list,
             Some(editor) => v_resizable("editor-below")
                 .child(resizable_panel().size(above).size_range(px(80.0)..Pixels::MAX).child(list))
-                .child(resizable_panel().child(editor))
+                .child(resizable_panel().child(under(band_below, editor)))
                 .into_any_element(),
         };
         v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))

@@ -7,6 +7,7 @@ use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::edits::New;
+use crate::agents::switch_lock;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Status;
@@ -43,6 +44,9 @@ pub enum Do {
     NoIcon,
     /// By steps of the grid.
     Move(i32, i32),
+    /// Keeps agents from changing the selected frames, or no longer.
+    Lock,
+    Unlock,
     SelectAll,
     Cancel,
 }
@@ -110,6 +114,7 @@ impl Console {
                 // It adds functions, too.
                 Do::Wizard => !session.operates(),
                 Do::SelectAll | Do::Cancel => true,
+                Do::Lock | Do::Unlock => !self.selected_frames(cx).is_empty(),
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
@@ -184,6 +189,7 @@ impl Console {
             Do::Copy => self.copy(false, cx),
             Do::Paste => self.paste(cx),
             Do::Delete => self.delete_selected(cx),
+            Do::Lock | Do::Unlock => switch_lock(&self.session, &self.selected_frames(cx), cx),
             Do::Rename => self.rename(window, cx),
             Do::Properties => {
                 if let Some(&id) = self.editing.selected.last() {
@@ -338,10 +344,19 @@ impl Console {
             (text!("None"), Do::Border(Border::None)),
         ];
         const ICON: &[(&str, Do)] = &[(text!("Choose…"), Do::Icon), (text!("None"), Do::NoIcon)];
+        const LOCK: &[(&str, Do)] = &[(text!("Lock for agents"), Do::Lock)];
+        const UNLOCK: &[(&str, Do)] = &[(text!("Unlock for agents"), Do::Unlock)];
         // The menus beside it are gone when what was chosen there begins.
         let menu = menu.action_context(this.read(cx).focus.clone());
         let menu = with(EDIT, cx)(menu, window, cx).separator();
-        let menu = with(OWN, cx)(menu, window, cx).separator();
+        let menu = with(OWN, cx)(menu, window, cx);
+        let frames = this.read(cx).selected_frames(cx);
+        let menu = match frames.is_subset(&this.read(cx).session.read(cx).now().show.locks) {
+            _ if frames.is_empty() => menu,
+            true => with(UNLOCK, cx)(menu, window, cx),
+            false => with(LOCK, cx)(menu, window, cx),
+        };
+        let menu = menu.separator();
         let below = [
             (tr!("Background"), BACKGROUND),
             (tr!("Foreground"), FOREGROUND),

@@ -10,13 +10,14 @@ use futures::channel::oneshot;
 use futures::executor::block_on;
 use futures::{SinkExt, StreamExt};
 use gpui_kit::*;
-use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
+use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot, Verdict};
 use qlcrs_core::{
     Command, DeskAction, DeskState, FixtureId, Function, FunctionId, LiveAction, LiveState, Plan,
     Playback, Show, Staged, Widget, WidgetState, desk_after_change_over,
 };
 use qlcrs_language::{heard, tr};
 
+use crate::agents::{Ledger, names_of_parts};
 use crate::launch::{Connected, Launch, LaunchError, WebPage};
 
 const RETRY: Duration = Duration::from_secs(2);
@@ -62,6 +63,8 @@ pub struct Session {
     pub mirror: Mirror,
     /// What a session for the console that is not in use sees instead. See [`Self::for_spare`].
     spare: Option<Box<SpareView>>,
+    /// What agents have changed and want to change.
+    pub agents: Ledger,
     /// What went out last before the engine was lost.
     last_frames: Vec<Vec<u8>>,
     /// Something to tell the user, until it is dismissed.
@@ -200,6 +203,7 @@ impl Session {
             status: Status::Connecting,
             mirror: Mirror::default(),
             spare: None,
+            agents: Ledger::default(),
             last_frames: Vec::new(),
             notice: None,
             not_saved: None,
@@ -682,6 +686,8 @@ impl Session {
         let before = self.now().project.clone();
         self.mirror = Mirror::new(snapshot);
         self.follow_spare();
+        self.agents = Ledger::default();
+        self.agents.follow(&self.mirror.now);
         let current = &self.now().project;
         // The next engine may have something else by now.
         if *current != before && current.is_some() {
@@ -817,6 +823,16 @@ impl Session {
                             cx.emit(SoundLevel(f32::from(level) / 255.0));
                         }
                         Event::SoundBands(levels) => cx.emit(SoundBands(levels.clone())),
+                        // The session of the console in use tells it.
+                        Event::Decided(decision)
+                            if decision.verdict == Verdict::Outdated && !self.is_for_spare() =>
+                        {
+                            let names = names_of_parts(&self.now().show, &decision.parts);
+                            self.notice = Some(tr!(
+                                "An agent wanted to change the same. That was dropped: {names}",
+                                names
+                            ));
+                        }
                         Event::Opened(_) => {
                             self.preview = None;
                             self.list_losses = None;
@@ -827,10 +843,16 @@ impl Session {
                         }
                         _ => {}
                     }
-                    let operating = self.mirror.now.live.operating;
+                    let operating = self.now().live.operating;
+                    let is_for_agents =
+                        matches!(event, Event::Opened(_) | Event::Changed(_) | Event::Agents(_));
+                    self.agents.take(&self.mirror.now, &event);
                     let taken = self.mirror.take(event);
                     taken.map_err(|_| tr!("This window missed a change of the show."))?;
-                    if is_opened || operating != self.mirror.now.live.operating {
+                    if is_for_agents {
+                        self.agents.follow(&self.mirror.now);
+                    }
+                    if is_opened || operating != self.now().live.operating {
                         // A show must not begin with it.
                         self.head_light.is_on = false;
                     }
