@@ -6382,7 +6382,6 @@ dependencies = [
  "qlcrs-engine",
  "qlcrs-net",
  "qlcrs-qlc",
- "socket2",
 ]
 
 [[package]]

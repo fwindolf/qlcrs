@@ -2,39 +2,46 @@
 
 #![allow(dead_code, reason = "no test needs all of it")]
 
-use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
 
-use qlcrs_core::{DeviceRef, Patch, Role};
-use qlcrs_device::{Adapter, Event, Frame, LineId, LineSettings, LineState};
+use qlcrs_core::Role;
+use qlcrs_device::{Frame, LineId};
+pub use rig::LONGEST;
+use rig::{Rig, patch};
 
-const LONGEST: Duration = Duration::from_secs(20);
+#[path = "rig.rs"]
+mod rig;
 
 /// An adapter that sees the devices of the test.
 pub struct Setup {
     pub folder: PathBuf,
-    pub adapter: Adapter,
-    events: Receiver<Event>,
+    rig: Rig,
 }
 
 impl Setup {
     /// `simulated` is a program that reads the devices from a list. What it is called here says
     /// which adapter it is.
     pub fn new(name: &str, simulated: &str, adapter: &str) -> Self {
+        Self::prepared(name, simulated, adapter, |_| {})
+    }
+
+    /// `prepare` gets the folder before the adapter starts.
+    pub fn prepared(
+        name: &str,
+        simulated: &str,
+        adapter: &str,
+        prepare: impl FnOnce(&Path),
+    ) -> Self {
         let folder = format!("qlcrs-{adapter}-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         // It looks for the list beside itself.
         let program = folder.join(adapter);
         std::os::unix::fs::symlink(simulated, &program).unwrap();
-        let (sender, events) = mpsc::channel();
-        let adapter = Adapter::start(program, move |event| {
-            let _ = sender.send(event);
-        });
-        Self { folder, adapter, events }
+        prepare(&folder);
+        Self { folder, rig: Rig::new(program) }
     }
 
     /// Plugs in a device, which `about` describes, such as `1-1|Acme Pad|linux`.
@@ -55,15 +62,7 @@ impl Setup {
     }
 
     pub fn open(&self, line: u32, role: Role, name: &str, options: &[(&str, &str)]) {
-        let device = DeviceRef { id: Some(name.into()), ..DeviceRef::default() };
-        let options = options.iter().map(|&(name, value)| (name.into(), value.into())).collect();
-        let patch = Patch { adapter: "Simulated".into(), device, options };
-        let (universe, names) = (line as u16, BTreeMap::new());
-        self.adapter.open(LineId(line), LineSettings { universe, role, patch, init: None, names });
-    }
-
-    pub fn send(&self, line: u32, first: &[u8]) {
-        self.send_used(line, first, 512);
+        self.rig.open(line, line as u16, role, patch("Simulated", name, options));
     }
 
     pub fn send_used(&self, line: u32, first: &[u8], used: u16) {
@@ -72,43 +71,19 @@ impl Setup {
         self.adapter.send(LineId(line), Frame { values, used, patched: used });
     }
 
-    pub fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
-        let until = Instant::now() + LONGEST;
-        let mut others = Vec::new();
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let Ok(event) = self.events.recv_timeout(left) else { panic!("only {others:?}") };
-            match &event {
-                Event::Line { line: found, state } if found.0 == line && is_wanted(state) => return,
-                _ => others.push(event),
-            }
-        }
-    }
-
-    /// The device that the next line to get one has.
-    pub fn used(&self) -> Option<String> {
-        let until = Instant::now() + LONGEST;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            if let Event::Uses { device, .. } = self.events.recv_timeout(left).unwrap() {
-                return device;
-            }
-        }
-    }
-
     /// The next values of inputs: the channel and the value.
+    #[track_caller]
     pub fn inputs(&self, count: usize) -> Vec<(u32, u8)> {
-        let until = Instant::now() + LONGEST;
-        let mut values = Vec::new();
-        while values.len() < count {
-            let left = until.saturating_duration_since(Instant::now());
-            match self.events.recv_timeout(left) {
-                Ok(Event::Input { channel, value, .. }) => values.push((channel, value)),
-                Ok(_) => {}
-                Err(_) => panic!("only {values:?}"),
-            }
-        }
-        values
+        let values = self.rig.inputs(count).into_iter();
+        values.map(|(_, channel, value)| (channel, value)).collect()
+    }
+}
+
+impl Deref for Setup {
+    type Target = Rig;
+
+    fn deref(&self) -> &Rig {
+        &self.rig
     }
 }
 

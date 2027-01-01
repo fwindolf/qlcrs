@@ -1,14 +1,14 @@
 //! Takes the steps of a file and expects the packets and values that QLC+ had for them.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::mpsc::{self, Receiver};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use port::artnet_port;
-use qlcrs_core::{DeviceRef, Patch, Role};
-use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState};
-use socket2::{Domain, Socket, Type};
+use qlcrs_core::{Patch, Role};
+use qlcrs_device::{Event, LineId, LineState};
+use qlcrs_net::bind_shared;
+use rig::{LONGEST, Rig, patch};
 use steps::{Value, bytes};
 
 #[path = "../../device/tests/shared/port.rs"]
@@ -16,77 +16,43 @@ mod port;
 #[cfg(target_os = "linux")]
 #[path = "../../device/tests/shared/rdm.rs"]
 mod rdm;
+#[path = "../../device/tests/shared/rig.rs"]
+mod rig;
 #[path = "../../../tools/reference/packets/steps.rs"]
 mod steps;
 
 const FILE: &str = include_str!("../../../tools/reference/packets/artnet.txt");
 const PORT: u16 = 6454;
-const LONGEST: Duration = Duration::from_secs(30);
 /// An unchanged universe is sent again after 2 seconds, which a busy computer can reach.
 const REFRESH: Duration = Duration::from_millis(1500);
 const DMX: [u8; 2] = [0, 0x50];
 
-fn start() -> (Adapter, Receiver<Event>) {
-    let (sender, events) = mpsc::channel();
-    let adapter = Adapter::start(env!("CARGO_BIN_EXE_qlcrs-artnet").into(), move |event| {
-        let _ = sender.send(event);
-    });
-    (adapter, events)
+fn start() -> Rig {
+    Rig::new(env!("CARGO_BIN_EXE_qlcrs-artnet"))
 }
 
-fn open(adapter: &Adapter, universe: u16, role: Role, patch: Patch) {
-    let names = BTreeMap::new();
-    adapter.open(line(universe), LineSettings { universe, role, patch, init: None, names });
+fn open(rig: &Rig, universe: u16, role: Role, patch: Patch) {
+    rig.open(universe.into(), universe, role, patch);
 }
 
 fn local_patch() -> Patch {
-    let device = DeviceRef { id: Some("127.0.0.1".into()), ..DeviceRef::default() };
-    Patch { adapter: "ArtNet".into(), device, options: BTreeMap::new() }
+    patch("ArtNet", "127.0.0.1", &[])
 }
 
 fn line(universe: u16) -> LineId {
     LineId(universe.into())
 }
 
-fn connected(universe: u16) -> Event {
-    Event::Line { line: line(universe), state: LineState::Connected }
-}
-
-fn wait_for(events: &Receiver<Event>, is_wanted: impl Fn(&Event) -> bool) {
-    let until = Instant::now() + LONGEST;
-    let mut others = Vec::new();
-    loop {
-        let left = until.saturating_duration_since(Instant::now());
-        let Ok(event) = events.recv_timeout(left) else { panic!("only {others:?}") };
-        if is_wanted(&event) {
-            return;
-        }
-        others.push(event);
-    }
-}
-
-fn next_values(events: &Receiver<Event>, count: usize) -> Vec<Value> {
-    let until = Instant::now() + LONGEST;
-    let mut values = Vec::new();
-    while values.len() < count {
-        let left = until.saturating_duration_since(Instant::now());
-        let event = events.recv_timeout(left).unwrap_or_else(|_| panic!("only {values:?}"));
-        if let Event::Input { line, channel, value, .. } = event {
-            values.push(Value { universe: line.0 as u16, channel, value });
-        }
-    }
-    values
+fn next_values(rig: &Rig, count: usize) -> Vec<Value> {
+    let values = rig.inputs(count).into_iter();
+    values.map(|(line, channel, value)| Value { universe: line as u16, channel, value }).collect()
 }
 
 /// Shares the port with the adapter. The more specific address gets the packets.
 fn receiver() -> UdpSocket {
-    let socket = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
-    socket.set_reuse_address(true).unwrap();
-    #[cfg(all(unix, not(target_os = "linux")))]
-    socket.set_reuse_port(true).unwrap();
-    socket.bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT).into()).unwrap();
+    let socket = bind_shared(Ipv4Addr::LOCALHOST, PORT).unwrap();
     socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
-    socket.into()
+    socket
 }
 
 fn receive(socket: &UdpSocket) -> Option<Vec<u8>> {
@@ -122,19 +88,19 @@ fn frames_and_packets_have_the_effect_that_they_have_in_qlc() {
     let _alone = artnet_port();
     let mut socket = Some(receiver());
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let (adapter, events) = start();
+    let rig = start();
     let mut last: BTreeMap<u16, (Vec<u8>, Instant)> = BTreeMap::new();
     let (mut compared, mut heard) = (0, 0);
     // Not every system has more than one address of its own, so both of the file become this one.
     for step in steps::read(&FILE.replace("127.0.0.2", "127.0.0.1")) {
         match step.kind.as_str() {
             "output" => {
-                open(&adapter, step.number, Role::Output, step.patch("ArtNet", &[]));
-                wait_for(&events, |event| *event == connected(step.number));
+                open(&rig, step.number, Role::Output, step.patch("ArtNet", &[]));
+                rig.connected(step.number.into());
             }
             "frame" => {
                 let socket = socket.as_ref().expect("all frames come before the inputs");
-                adapter.send(line(step.number), step.frame());
+                rig.adapter.send(line(step.number), step.frame());
                 // The first frame goes out three times, so that a receiver takes it after a restart.
                 let times = if last.contains_key(&step.number) { 1 } else { 3 };
                 let expected = step.sent.iter().cycle().take(step.sent.len() * times);
@@ -155,15 +121,15 @@ fn frames_and_packets_have_the_effect_that_they_have_in_qlc() {
             "input" => {
                 // From now on, the adapter gets what is sent.
                 socket = None;
-                open(&adapter, step.number, Role::Input, step.patch("ArtNet", &[]));
-                wait_for(&events, |event| *event == connected(step.number));
+                open(&rig, step.number, Role::Input, step.patch("ArtNet", &[]));
+                rig.connected(step.number.into());
             }
             // Searches have a test of their own.
             "receive" if socket.is_some() => {}
             "receive" => {
                 sender.send_to(&bytes(&step.words), (Ipv4Addr::LOCALHOST, PORT)).unwrap();
                 heard += step.values.len();
-                assert_eq!(next_values(&events, step.values.len()), step.values, "{}", step.text);
+                assert_eq!(next_values(&rig, step.values.len()), step.values, "{}", step.text);
             }
             other => panic!("unknown step {other}"),
         }
@@ -175,9 +141,9 @@ fn frames_and_packets_have_the_effect_that_they_have_in_qlc() {
 #[test]
 fn a_restart_reports_only_what_changed_meanwhile() {
     let _alone = artnet_port();
-    let (adapter, events) = start();
-    open(&adapter, 7, Role::Input, local_patch());
-    wait_for(&events, |event| *event == connected(7));
+    let rig = start();
+    open(&rig, 7, Role::Input, local_patch());
+    rig.connected(7);
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let send = |values: [u8; 2]| {
         let packet = [&b"Art-Net\0\0\x50\0\x0e\0\0\x07\0\0\x02"[..], &values].concat();
@@ -185,19 +151,19 @@ fn a_restart_reports_only_what_changed_meanwhile() {
     };
     let value = |channel, value| Value { universe: 7, channel, value };
     send([255, 7]);
-    assert_eq!(next_values(&events, 2), [value(0, 255), value(1, 7)]);
-    adapter.restart();
-    wait_for(&events, |event| *event == connected(7));
+    assert_eq!(next_values(&rig, 2), [value(0, 255), value(1, 7)]);
+    rig.adapter.restart();
+    rig.connected(7);
     send([255, 8]);
-    assert_eq!(next_values(&events, 1), [value(1, 8)]);
+    assert_eq!(next_values(&rig, 1), [value(1, 8)]);
 }
 
 /// A client can look for devices long before an input is opened.
 #[test]
 fn what_came_before_the_input_was_opened_does_not_count() {
     let _alone = artnet_port();
-    let (adapter, events) = start();
-    wait_for(&events, |event| matches!(event, Event::Devices(_)));
+    let rig = start();
+    rig.wait(|event| matches!(event, Event::Devices(_)));
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let send = |packet: &[u8]| sender.send_to(packet, (Ipv4Addr::LOCALHOST, PORT)).unwrap();
     let press = |value| [&b"Art-Net\0\0\x50\0\x0e\0\0\x07\0\0\x02"[..], &[value, 0]].concat();
@@ -206,11 +172,11 @@ fn what_came_before_the_input_was_opened_does_not_count() {
     let mut node = [&b"Art-Net\0\0\x21"[..], &[0; 230]].concat();
     node[26..30].copy_from_slice(b"Test");
     send(&node);
-    wait_for(&events, |event| matches!(event, Event::Nodes(nodes) if !nodes.is_empty()));
-    open(&adapter, 7, Role::Input, local_patch());
-    wait_for(&events, |event| *event == connected(7));
+    rig.wait(|event| matches!(event, Event::Nodes(nodes) if !nodes.is_empty()));
+    open(&rig, 7, Role::Input, local_patch());
+    rig.connected(7);
     send(&press(9));
-    assert_eq!(next_values(&events, 1), [Value { universe: 7, channel: 0, value: 9 }]);
+    assert_eq!(next_values(&rig, 1), [Value { universe: 7, channel: 0, value: 9 }]);
 }
 
 /// Windows lets several programs have a port even if the first did not agree.
@@ -219,14 +185,13 @@ fn what_came_before_the_input_was_opened_does_not_count() {
 fn an_input_works_as_soon_as_another_program_gives_the_port_back() {
     let _alone = artnet_port();
     let other = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).unwrap();
-    let (adapter, events) = start();
-    open(&adapter, 7, Role::Input, local_patch());
-    wait_for(
-        &events,
+    let rig = start();
+    open(&rig, 7, Role::Input, local_patch());
+    rig.wait(
         |event| matches!(event, Event::Line { state: LineState::Failed(reason), .. } if reason.contains("6454")),
     );
     drop(other);
-    wait_for(&events, |event| *event == connected(7));
+    rig.connected(7);
 }
 
 /// Other systems do not have a second address of their own to send to.
@@ -249,17 +214,17 @@ fn both_sides_find_each_other() {
     };
     let steps = steps::read(FILE);
     let [output, search, ..] = &steps[..] else { panic!("too short") };
-    let (adapter, events) = start();
-    open(&adapter, 0, Role::Output, output.patch("ArtNet", &[]));
+    let rig = start();
+    open(&rig, 0, Role::Output, output.patch("ArtNet", &[]));
     let uses = Event::Uses { line: line(0), device: Some("127.0.0.1".into()) };
-    wait_for(&events, |event| *event == uses);
-    wait_for(&events, |event| *event == connected(0));
+    rig.expect(&uses);
+    rig.connected(0);
 
     assert_eq!(next(0x20), output.sent[0]);
     let mut answer = search.sent[0].clone();
     answer[26..34].copy_from_slice(b"Test\0\0\0\0");
     other.send_to(&answer, "127.0.0.2:6454").unwrap();
-    wait_for(&events, |event| match event {
+    rig.wait(|event| match event {
         Event::Nodes(nodes) => nodes.iter().any(|node| {
             node.address == Ipv4Addr::LOCALHOST
                 && node.name == "Test"
@@ -278,14 +243,14 @@ fn both_sides_find_each_other() {
     // It stays in the list when it no longer answers.
     let is_silent =
         |event: &Event| matches!(event, Event::Nodes(nodes) if nodes.iter().any(|it| it.is_silent));
-    wait_for(&events, is_silent);
+    rig.wait(is_silent);
 }
 
 /// Other systems do not have a second address of their own to send to.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_node_passes_questions_to_the_devices_behind_it() {
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
 
     use qlcrs_core::{RdmAnswer, RdmQuestion, Uid};
 
@@ -293,11 +258,11 @@ fn a_node_passes_questions_to_the_devices_behind_it() {
 
     let _alone = artnet_port();
     let node = receiver();
-    let (adapter, events) = start();
+    let rig = start();
     let options = [("outputIP", "127.0.0.1"), ("outputUni", "3")];
     let options = options.map(|(name, value)| (name.into(), value.into())).into();
-    open(&adapter, 0, Role::Output, Patch { options, ..local_patch() });
-    wait_for(&events, |event| *event == connected(0));
+    open(&rig, 0, Role::Output, Patch { options, ..local_patch() });
+    rig.connected(0);
 
     let uids = [0x1234_0000_0001, 0x1234_0000_0002];
     let mut bus = rdm::Bus::new(&uids);
@@ -305,7 +270,7 @@ fn a_node_passes_questions_to_the_devices_behind_it() {
     let mut lost = vec![0x80, 0x83];
     let mut ask = |question| {
         let (sender, answer) = mpsc::channel();
-        adapter.ask(line(0), question, &asker, move |result| _ = sender.send(result));
+        rig.adapter.ask(line(0), question, &asker, move |result| _ = sender.send(result));
         let until = Instant::now() + LONGEST;
         loop {
             assert!(Instant::now() < until, "no answer");

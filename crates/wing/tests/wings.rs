@@ -2,72 +2,16 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceRef, Patch, Role};
-use qlcrs_device::{Adapter, Event, Light, LineId, LineSettings, LineState};
+use qlcrs_device::{Light, LineId, LineState};
 use qlcrs_net::bind_shared;
+use rig::{LONGEST, Rig, patch};
 
-const LONGEST: Duration = Duration::from_secs(20);
-
-struct Rig {
-    adapter: Adapter,
-    events: Receiver<Event>,
-}
-
-impl Rig {
-    fn new() -> Self {
-        let (sender, events) = mpsc::channel();
-        let adapter = Adapter::start(env!("CARGO_BIN_EXE_qlcrs-wing").into(), move |event| {
-            let _ = sender.send(event);
-        });
-        Self { adapter, events }
-    }
-
-    fn open(&self, line: u32, role: Role, device: &str) {
-        let device = DeviceRef { id: Some(device.into()), ..DeviceRef::default() };
-        let patch = Patch { adapter: "ENTTEC Wing".into(), device, options: BTreeMap::new() };
-        let (universe, names) = (line as u16, BTreeMap::new());
-        self.adapter.open(LineId(line), LineSettings { universe, role, patch, init: None, names });
-    }
-
-    fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
-        let until = Instant::now() + LONGEST;
-        loop {
-            match self.next(until) {
-                Event::Line { line: found, state } if found.0 == line && is_wanted(&state) => {
-                    return;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn connected(&self, line: u32) {
-        self.wait_for(line, |state| *state == LineState::Connected);
-    }
-
-    fn next(&self, until: Instant) -> Event {
-        let left = until.saturating_duration_since(Instant::now());
-        self.events.recv_timeout(left).expect("the event comes in time")
-    }
-
-    /// The next values of inputs: the line, the channel and the value.
-    fn inputs(&self, count: usize) -> Vec<(u32, u32, u8)> {
-        let until = Instant::now() + LONGEST;
-        let mut values = Vec::new();
-        while values.len() < count {
-            if let Event::Input { line, channel, value, .. } = self.next(until) {
-                values.push((line.0, channel, value));
-            }
-        }
-        values
-    }
-}
+#[path = "../../device/tests/shared/rig.rs"]
+mod rig;
 
 const PORT: u16 = 3330;
 const WING: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
@@ -107,13 +51,13 @@ static PORT_IS_FREE: Mutex<()> = Mutex::new(());
 #[test]
 fn wings_are_found_and_go_on_after_a_restart() {
     let _guard = PORT_IS_FREE.lock();
-    let rig = Rig::new();
+    let rig = Rig::new(env!("CARGO_BIN_EXE_qlcrs-wing"));
     let light = |channel, value| rig.adapter.light(LineId(1), channel, Light { value, variant: 0 });
     let own = wing(WING);
     // As QLC+ writes it, in German and on a computer with IPv6.
-    rig.open(0, Role::Input, "Playback auf ::ffff:127.0.0.2");
-    rig.open(1, Role::Feedback, "Playback auf 127.0.0.2");
-    rig.open(2, Role::Output, "Playback auf 127.0.0.2");
+    rig.open(0, 0, Role::Input, patch("ENTTEC Wing", "Playback auf ::ffff:127.0.0.2", &[]));
+    rig.open(1, 1, Role::Feedback, patch("ENTTEC Wing", "Playback auf 127.0.0.2", &[]));
+    rig.open(2, 2, Role::Output, patch("ENTTEC Wing", "Playback auf 127.0.0.2", &[]));
     rig.wait_for(0, |state| *state == LineState::Missing);
     rig.wait_for(2, |state| matches!(state, LineState::Failed(_)));
     // Others in the network cannot keep it out.
@@ -160,22 +104,14 @@ fn wings_are_found_and_go_on_after_a_restart() {
 #[test]
 fn a_patch_without_a_name_keeps_its_wing() {
     let _guard = PORT_IS_FREE.lock();
-    let rig = Rig::new();
+    let rig = Rig::new(env!("CARGO_BIN_EXE_qlcrs-wing"));
     let device = DeviceRef { line: Some(0), ..DeviceRef::default() };
-    let patch = Patch { adapter: "ENTTEC Wing".into(), device, options: BTreeMap::new() };
-    let names = BTreeMap::new();
-    let settings = LineSettings { universe: 0, role: Role::Input, patch, init: None, names };
-    rig.adapter.open(LineId(0), settings);
+    let patch = Patch { device, ..patch("ENTTEC Wing", "", &[]) };
+    rig.open(0, 0, Role::Input, patch);
     rig.wait_for(0, |state| *state == LineState::Missing);
     let (first, other) = (wing(Ipv4Addr::new(127, 0, 0, 5)), wing(Ipv4Addr::new(127, 0, 0, 3)));
     send(&first, &playback([0, 0]));
-    let until = Instant::now() + LONGEST;
-    let used = loop {
-        if let Event::Uses { device, .. } = rig.next(until) {
-            break device;
-        }
-    };
-    assert_eq!(used.as_deref(), Some("Playback at 127.0.0.5"));
+    assert_eq!(rig.used().as_deref(), Some("Playback at 127.0.0.5"));
     rig.connected(0);
     rig.adapter.restart();
     rig.wait_for(0, |state| *state == LineState::Missing);

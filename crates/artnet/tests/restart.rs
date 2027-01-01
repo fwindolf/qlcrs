@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use port::artnet_port;
 use qlcrs_core::*;
 use qlcrs_engine::{Engine, Unsaved};
+use qlcrs_net::bind_shared;
 use qlcrs_qlc::Original;
-use socket2::{Domain, Socket, Type};
 
 #[path = "../../device/tests/shared/port.rs"]
 mod port;
@@ -18,12 +18,7 @@ const FADE: FunctionId = FunctionId(1);
 
 /// Shares the port with the adapter. The more specific address gets the packets.
 fn receiver() -> UdpSocket {
-    let socket = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
-    socket.set_reuse_address(true).unwrap();
-    #[cfg(all(unix, not(target_os = "linux")))]
-    socket.set_reuse_port(true).unwrap();
-    socket.bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, 6454).into()).unwrap();
-    let socket = UdpSocket::from(socket);
+    let socket = bind_shared(Ipv4Addr::LOCALHOST, 6454).unwrap();
     socket.set_nonblocking(true).unwrap();
     socket
 }

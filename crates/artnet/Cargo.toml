@@ -14,7 +14,6 @@ workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
 qlcrs-net.workspace = true
-socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 qlcrs-engine.workspace = true
