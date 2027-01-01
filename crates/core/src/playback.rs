@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -252,6 +252,23 @@ impl PlannedEfx {
             })
         };
         Self { relative: efx.relative, drives: efx.fixtures.iter().map(driven).collect() }
+    }
+
+    /// Where its fades begin.
+    fn indices(&self) -> BTreeSet<usize> {
+        let drivers = self.drives.iter().flatten().flat_map(|driven| match driven {
+            Driven::Position { pan, tilt, dimmer } => [*pan, *tilt, *dimmer],
+            Driven::Dimmer(driver) => [Some(*driver), None, None],
+            Driven::Colour(drivers) => drivers.map(Some),
+        });
+        let indices = drivers.flatten().flat_map(|driver| {
+            let fine = match driver.fine {
+                Fine::Elsewhere(index, _) => Some(index),
+                Fine::None | Fine::Next => None,
+            };
+            [Some(driver.index), fine]
+        });
+        indices.flatten().collect()
     }
 
     fn fades(&self, at: Move) -> Vec<Fade> {
@@ -525,6 +542,19 @@ impl Plan {
     fn used_channels(&self, universe: u16) -> usize {
         let slots = self.slots.chunks(UNIVERSE_SIZE).nth(universe as usize).unwrap_or_default();
         slots.iter().rposition(Option::is_some).map_or(0, |last| last + 1)
+    }
+
+    /// Where the values of a matrix or an effect go. `None` for other functions.
+    fn driven_by(&self, id: FunctionId) -> Option<BTreeSet<usize>> {
+        match self.functions[&id].kind {
+            FunctionKind::Matrix(_) => {
+                let pixels = self.matrices.get(&id).into_iter().flatten();
+                let channels = pixels.flat_map(|pixel| &pixel.channels);
+                Some(channels.map(|channel| channel.index).collect())
+            }
+            FunctionKind::Efx(_) => Some(self.efx[&id].indices()),
+            _ => None,
+        }
     }
 
     fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {
@@ -1293,11 +1323,13 @@ impl Playback {
 
         self.runner.change_plan(&self.plan.functions, &plan, blind, self.patterns.as_mut());
         self.faders.retain(|fader| {
-            let Some(function) = fader.owner.function() else { return true };
-            match plan.functions.get(&function).map(|function| &function.kind) {
-                Some(FunctionKind::Efx(efx)) => efx.relative == (fader.priority == Priority::OnTop),
-                other => other.is_some(),
-            }
+            let Some(id) = fader.owner.function() else { return true };
+            let Some(new) = plan.functions.get(&id) else { return false };
+            let has_place = match &new.kind {
+                FunctionKind::Efx(efx) => efx.relative == (fader.priority == Priority::OnTop),
+                _ => true,
+            };
+            has_place && self.plan.functions.get(&id).is_some_and(|old| old.goes_on_as(new))
         });
         for fader in self.faders.iter_mut().filter(|fader| fader.stopping && fader.paused) {
             let function = fader.owner.function();
@@ -1345,11 +1377,10 @@ impl Playback {
             fader.blend = function.blend;
             let is_flash = matches!(fader.owner, Owner::Flash(_));
             if fader.stopping || is_flash || function.scene().is_none() {
-                let pixels = plan.matrices.get(&id).filter(|_| !fader.stopping);
+                let driven = plan.driven_by(id).filter(|_| !fader.stopping);
                 fader.fades.retain(|fade| {
-                    let mut channels = pixels.into_iter().flatten().flat_map(|at| &at.channels);
                     let still_used =
-                        pixels.is_none() || channels.any(|channel| channel.index == fade.index);
+                        driven.as_ref().is_none_or(|driven| driven.contains(&fade.index));
                     let mut slots = fade.index..fade.index + fade.width;
                     still_used && slots.all(|index| slot(&plan, index) == slot(&self.plan, index))
                 });

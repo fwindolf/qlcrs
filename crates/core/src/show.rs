@@ -448,6 +448,17 @@ impl<'a> StepList<'a> {
 }
 
 impl Function {
+    /// Whether it can go on running after an edit that makes `new` of it. Otherwise it ends at once, as if
+    /// it was removed.
+    pub fn goes_on_as(&self, new: &Self) -> bool {
+        match (&self.kind, &new.kind) {
+            (FunctionKind::Script(old), FunctionKind::Script(new)) => {
+                old.language() == new.language()
+            }
+            (old, new) => std::mem::discriminant(old) == std::mem::discriminant(new),
+        }
+    }
+
     pub fn scene(&self) -> Option<&Scene> {
         match &self.kind {
             FunctionKind::Scene(scene) => Some(scene),

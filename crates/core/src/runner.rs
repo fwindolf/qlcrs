@@ -1960,12 +1960,7 @@ impl Runner {
         self.load_matrices(old, plan, patterns);
         let new = &plan.functions;
         let same_kind = |id: &FunctionId| match (old.get(id), new.get(id)) {
-            (Some(old), Some(new)) => match (&old.kind, &new.kind) {
-                (FunctionKind::Script(old), FunctionKind::Script(new)) => {
-                    old.language() == new.language()
-                }
-                (old, new) => std::mem::discriminant(old) == std::mem::discriminant(new),
-            },
+            (Some(old), Some(new)) => old.goes_on_as(new),
             _ => false,
         };
         self.running.retain(same_kind);

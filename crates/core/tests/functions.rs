@@ -234,3 +234,20 @@ fn functions_cannot_start_themselves_or_lose_a_member() {
         assert_eq!(history.show(), &before);
     }
 }
+
+#[test]
+fn a_running_function_that_becomes_another_kind_lets_go_of_its_channels() {
+    let others = [
+        function(FunctionKind::Collection(vec![B])),
+        chaser(RunOrder::Loop, &[]),
+        function(FunctionKind::Efx(Efx::default())),
+    ];
+    for other in others {
+        let (mut history, mut playback) = rig_with(function(FunctionKind::Collection(vec![B])));
+        playback.act(Start(A));
+        assert_eq!(dimmer(&mut playback, 1), [10]);
+        history.apply("test", "Edit", vec![Command::PutFunction(A, other.clone())]).unwrap();
+        playback.set_plan(Arc::new(Plan::new(history.show())));
+        assert_eq!(dimmer(&mut playback, 2), [0, 0], "{other:?}");
+    }
+}

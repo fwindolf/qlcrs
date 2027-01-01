@@ -144,6 +144,28 @@ fn an_edit_keeps_the_position() {
 }
 
 #[test]
+fn what_a_running_effect_no_longer_drives_goes_dark() {
+    let dims = |fixture| EfxFixture { drives: Drives::Dimmer, ..entry(fixture) };
+    let both = Efx { fixtures: vec![dims(HEAD), dims(HEAD_2)], ..line() };
+    let dimmers = |playback: &mut Playback| {
+        let frame = playback.tick(TICK)[0];
+        [frame[103], frame[113]]
+    };
+    let without_second = Efx { fixtures: vec![dims(HEAD)], ..line() };
+    let moves_second = Efx { fixtures: vec![dims(HEAD), entry(HEAD_2)], ..line() };
+    for edited in [without_second, moves_second] {
+        let (mut history, mut playback) = rig_with(both.clone());
+        playback.act(Start(EFX));
+        assert_eq!(dimmers(&mut playback), [126, 126]);
+        let speed = Speed { duration: 4000, ..Speed::default() };
+        let edited = Function { speed, ..function(FunctionKind::Efx(edited)) };
+        history.apply("test", "Edit", vec![Command::PutFunction(EFX, edited)]).unwrap();
+        playback.set_plan(Arc::new(Plan::new(history.show())));
+        assert_eq!(dimmers(&mut playback), [27, 0]);
+    }
+}
+
+#[test]
 fn removing_a_fixture_takes_it_out_of_the_effect_until_undo() {
     let both = Efx { fixtures: vec![entry(HEAD), entry(HEAD_2)], ..line() };
     let (mut history, _) = rig_with(both);

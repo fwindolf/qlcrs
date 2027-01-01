@@ -324,10 +324,15 @@ impl Engine {
     /// Like in QLC+ 4, nothing that plays disappears in operate mode.
     fn check_running(&self, commands: &[Command]) -> Result<(), String> {
         let live = self.playback.state();
-        let removed = commands.iter().find_map(|command| match command {
-            Command::RemoveFunction(id) if live.active.contains(id) => Some(id),
+        let functions = &self.show().functions;
+        let mut removed = commands.iter().filter_map(|command| match command {
+            Command::RemoveFunction(id) => Some(id),
+            Command::PutFunction(id, new) => {
+                functions.get(id).filter(|old| !old.goes_on_as(new)).map(|_| id)
+            }
             _ => None,
         });
+        let removed = removed.find(|id| live.active.contains(id));
         match removed.filter(|_| live.operating) {
             Some(id) => Err(format!("Function {} is running in operate mode.", id.0)),
             None => Ok(()),

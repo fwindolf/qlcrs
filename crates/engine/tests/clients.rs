@@ -858,6 +858,9 @@ fn nothing_that_plays_is_removed_in_operate_mode() {
     anna.until(|now| now.live.active.contains(&unused));
     let error = "Function 4000 is running in operate mode.".to_owned();
     assert_eq!(anna.remove(unused.0), Err(error.clone()));
+    let mut other = anna.mirror.now.show.functions[&unused].clone();
+    other.kind = FunctionKind::Collection(vec![SCENE]);
+    assert_eq!(anna.edit(vec![Command::PutFunction(unused, other)]), Err(error.clone()));
     assert_eq!(anna.ask(Request::Undo), Err(error));
     anna.ask(Request::Act(LiveAction::Stop(unused))).unwrap();
     anna.until(|now| !now.live.active.contains(&unused));
