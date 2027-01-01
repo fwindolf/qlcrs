@@ -8,7 +8,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
-use qlcrs_core::{ChannelDef, FixtureDef, FixtureMode, GenericMode, LiveAction, Modifier, Show};
+use qlcrs_api::{Devices, Event, FromEngine};
+use qlcrs_core::{
+    ChannelDef, FixtureDef, FixtureMode, GenericMode, InputProfile, LiveAction, Modifier,
+    ProfileControl, Show,
+};
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_qlc::Library;
 
@@ -73,6 +77,13 @@ fn library(socket: &str) -> Library {
     {
         library.add_modifier(Modifier { name: name.into(), points });
     }
+    library.add_profile(InputProfile {
+        manufacturer: "Maker".into(),
+        model: "Pads".into(),
+        controls: [(7, ProfileControl { name: "Pad 8".into(), ..ProfileControl::default() })]
+            .into(),
+        ..InputProfile::default()
+    });
     library.keep_own_in(own_library(socket));
     for name in ["Rows", "Stripes"] {
         library.add_script(&FLASH.replace("Flash", name));
@@ -80,17 +91,26 @@ fn library(socket: &str) -> Library {
     library
 }
 
-pub(crate) fn start_engine(socket: &str) {
+pub(crate) fn start_engine(socket: &str, find: fn(&str) -> Option<PathBuf>) {
     let server = Server::listen(socket, library(socket), None).unwrap();
-    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
 }
 
 /// Opens the test project. Also returns the name of the engine's socket.
 pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
+    open_with(test, |_| None, cx)
+}
+
+/// The same with an engine that finds its programs for devices like this.
+pub(crate) fn open_with(
+    test: &str,
+    find: fn(&str) -> Option<PathBuf>,
+    cx: &mut TestAppContext,
+) -> (Screen, String) {
     // Answers come from real threads.
     cx.executor().allow_parking();
     let socket = format!("qlcrs-ui-{test}-{}", std::process::id());
-    start_engine(&socket);
+    start_engine(&socket, find);
     cx.update(crate::init);
     // Dialogs slide in real time, so on a slow computer a click would miss what it is for. One that fades out
     // would still be there, depending on how long the test waited before.
@@ -155,6 +175,13 @@ impl Screen {
             window.input(text, cx);
         })
         .unwrap();
+    }
+
+    /// Shows these devices until the engine tells others, such as after a connection has changed.
+    pub fn plug_in(&self, devices: Devices, cx: &mut TestAppContext) {
+        let told = FromEngine::Event(Event::Devices(Box::new(devices)));
+        self.session.update(cx, |session, cx| session.take(vec![told], cx)).unwrap();
+        cx.run_until_parked();
     }
 
     /// Waits until the engine has done and answered everything that was asked before.

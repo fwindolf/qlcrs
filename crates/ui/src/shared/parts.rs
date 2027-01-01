@@ -13,10 +13,6 @@ use qlcrs_core::{Fixture, Show};
 use crate::icons::QlcIcon;
 use crate::theme::{Colours, colours, sizes, tabular};
 
-pub fn title(text: &'static str) -> Div {
-    div().text_xl().font_semibold().child(text)
-}
-
 /// The ring around what the keyboard is on. It lies outside, so that it hides no other state.
 pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
     let ring = |color: Hsla, width| BoxShadow {
@@ -111,11 +107,6 @@ pub fn empty(title: &'static str, text: Option<&'static str>, cx: &App) -> Div {
         .children(text.map(|text| {
             div().max_w(px(460.0)).text_center().text_color(cx.theme().muted_foreground).child(text)
         }))
-}
-
-pub fn panel(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.colors.list)
 }
 
 /// How wide the labels before the fields of a form are.

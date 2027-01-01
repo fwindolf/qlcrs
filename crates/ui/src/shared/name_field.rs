@@ -6,6 +6,7 @@ use gpui_kit::*;
 use qlcrs_core::{Command, FixtureGroup, Function, FunctionId, GroupId, Show};
 
 use crate::session::Session;
+use crate::shared::parts::universe_name;
 use crate::theme::colours;
 
 /// What is named.
@@ -13,27 +14,35 @@ use crate::theme::colours;
 pub enum Named {
     Function(FunctionId),
     Group(GroupId),
+    Universe(u16),
 }
 
 impl Named {
     /// Nothing once it is gone.
-    fn name(self, show: &Show) -> Option<&str> {
+    fn name(self, show: &Show) -> Option<String> {
         match self {
-            Self::Function(id) => show.functions.get(&id).map(|function| function.name.as_str()),
-            Self::Group(id) => show.groups.get(&id).map(|group| group.name.as_str()),
+            Self::Function(id) => show.functions.get(&id).map(|function| function.name.clone()),
+            Self::Group(id) => show.groups.get(&id).map(|group| group.name.clone()),
+            Self::Universe(id) => {
+                show.universe_range().contains(&id).then(|| universe_name(show, id))
+            }
         }
     }
 
-    fn rename(self, show: &Show, name: String) -> Option<Command> {
+    fn rename(self, show: &Show, name: String) -> Option<Vec<Command>> {
         match self {
             Self::Function(id) => {
                 let function = Function { name, ..show.functions.get(&id)?.clone() };
-                Some(Command::PutFunction(id, function))
+                Some(vec![Command::PutFunction(id, function)])
             }
             Self::Group(id) => {
                 let group = FixtureGroup { name, ..show.groups.get(&id)?.clone() };
-                Some(Command::PutGroup(id, group))
+                Some(vec![Command::PutGroup(id, group)])
             }
+            Self::Universe(id) => show
+                .universe_range()
+                .contains(&id)
+                .then(|| show.change_universe(id, |universe| universe.name = name)),
         }
     }
 }
@@ -71,7 +80,7 @@ impl NameField {
     }
 
     fn name(&self, cx: &App) -> Option<String> {
-        self.named.name(&self.session.read(cx).ahead()).map(str::to_owned)
+        self.named.name(&self.session.read(cx).ahead())
     }
 
     /// Shows the name that others gave, but never while one is typed.
@@ -91,6 +100,7 @@ impl NameField {
     fn takes(&self, name: &str, cx: &App) -> bool {
         match self.named {
             Named::Function(_) => true,
+            Named::Universe(_) => !name.trim().is_empty(),
             Named::Group(_) => !name.trim().is_empty() && !self.is_locked(cx),
         }
     }
@@ -109,9 +119,9 @@ impl NameField {
         self.session.update(cx, |session, cx| {
             let show = &session.ahead();
             if self.named.name(show).is_some_and(|before| before != name)
-                && let Some(command) = self.named.rename(show, name.clone())
+                && let Some(commands) = self.named.rename(show, name.clone())
             {
-                session.edit(format!("Rename to {name}"), vec![command], cx);
+                session.edit(format!("Rename to {name}"), commands, cx);
             }
         });
     }

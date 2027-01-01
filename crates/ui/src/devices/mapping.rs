@@ -1,0 +1,390 @@
+//! Which devices a universe is connected with. All devices are listed by their kind, each with a tick for input,
+//! output and feedback.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_api::{AdapterState, Request};
+use qlcrs_core::{Role, Show};
+
+use super::lines::{DeviceLine, ROLES, Use, connect, full_name, lines, patches, used_by};
+use super::role_name;
+use super::settings::ask_for_settings;
+use crate::session::Session;
+use crate::shared::parts::{count, universe_name};
+use crate::shared::tree::{folder_sign, tree_row};
+use crate::theme::{colours, sizes};
+
+/// The widths of the columns behind the name of a device, in rems.
+const TICK: f32 = 5.5;
+
+pub struct Mapping {
+    session: Entity<Session>,
+    /// What the list was made from.
+    show: Arc<Show>,
+    devices: qlcrs_api::Devices,
+    universe: u16,
+    kinds: Vec<(String, Vec<DeviceLine>)>,
+    tree: Entity<TreeState>,
+    /// Passes the focus on to the tree.
+    way_in: FocusHandle,
+    /// The kinds whose devices are hidden.
+    closed: BTreeSet<SharedString>,
+    /// The row whose details are shown. It stays when others come and go.
+    chosen: Option<SharedString>,
+}
+
+fn kind_row(kind: &str) -> SharedString {
+    format!("kind-{kind}").into()
+}
+
+fn device_row(line: &DeviceLine) -> SharedString {
+    format!("device-{}-{}", line.adapter, line.key).into()
+}
+
+impl Mapping {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&session, |this, session, cx| {
+            let now = session.read(cx).now();
+            if !Arc::ptr_eq(&this.show, &now.show) || this.devices != now.devices {
+                this.list(cx);
+            }
+        })
+        .detach();
+        let tree = cx.new(|cx| TreeState::new(cx));
+        // The tree itself cannot be reached with Tab.
+        let way_in = cx.focus_handle().tab_stop(true);
+        cx.on_focus(&way_in, window, |this, window, cx| {
+            this.tree.update(cx, |tree, cx| {
+                if tree.selected_item().is_none() {
+                    tree.set_selected_index(Some(0), cx);
+                }
+                tree.focus(window, cx);
+            });
+        })
+        .detach();
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, _| {
+            match event {
+                TreeEvent::Expanded(kind) => this.closed.remove(kind),
+                TreeEvent::Collapsed(kind) => this.closed.insert(kind.clone()),
+            };
+        })
+        .detach();
+        cx.observe(&tree, |this, tree, cx| {
+            let chosen = tree.read(cx).selected_item().map(|item| item.id.clone());
+            if chosen.is_some() && this.chosen != chosen {
+                this.chosen = chosen;
+                // The details take room from the list.
+                this.scroll_to_chosen(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        let mut this = Self {
+            show: Arc::default(),
+            devices: qlcrs_api::Devices::default(),
+            universe: 0,
+            kinds: Vec::new(),
+            tree,
+            way_in,
+            closed: BTreeSet::new(),
+            chosen: None,
+            session,
+        };
+        this.list(cx);
+        this
+    }
+
+    pub fn show(&mut self, universe: u16, cx: &mut Context<Self>) {
+        if self.universe != universe {
+            self.universe = universe;
+            self.chosen = None;
+            self.list(cx);
+        }
+    }
+
+    fn list(&mut self, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).now();
+        (self.show, self.devices) = (now.show.clone(), now.devices.clone());
+        self.kinds = lines(&self.show, &self.devices, self.universe);
+        let items = self.kinds.iter().map(|(kind, devices)| {
+            let devices =
+                devices.iter().map(|line| TreeItem::new(device_row(line), line.name.clone()));
+            let row = kind_row(kind);
+            let is_open = !self.closed.contains(&row);
+            TreeItem::new(row, kind.clone()).expanded(is_open).children(devices)
+        });
+        let items: Vec<_> = items.collect();
+        let chosen = self.chosen.clone();
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            let at = chosen.and_then(|row| tree.index_of(&row));
+            tree.set_selected_index(at, cx);
+        });
+        cx.notify();
+    }
+
+    fn scroll_to_chosen(&self, cx: &mut Context<Self>) {
+        self.tree.update(cx, |tree, _| {
+            if let Some(at) = tree.selected_index() {
+                tree.scroll_to_item(at, ScrollStrategy::Nearest);
+            }
+        });
+    }
+
+    fn tick(&mut self, line: &DeviceLine, role: Role, on: bool, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let show = session.ahead();
+        // What was drawn may be older than the last click.
+        let all = lines(&show, &session.now().devices, self.universe);
+        let mut all = all.iter().flat_map(|(_, lines)| lines);
+        let line = all.find(|now| now.adapter == line.adapter && now.key == line.key);
+        let commands = line.and_then(|line| connect(&show, self.universe, line, role, on));
+        if let Some(commands) = commands {
+            let verb = if on { "Connect" } else { "Disconnect" };
+            let universe = universe_name(&show, self.universe);
+            let label = format!("{verb} {} of {universe}", role_name(role));
+            self.session.update(cx, |session, cx| session.edit(label, commands, cx));
+        }
+    }
+
+    fn device(&self, line: &DeviceLine, cx: &Context<Self>) -> AnyElement {
+        let look = colours(cx);
+        let row = device_row(line);
+        let id = |what: &str| SharedString::from(format!("{what}-{}-{}", line.adapter, line.key));
+        let ticks = ROLES.iter().zip(line.uses).map(|(&role, used)| {
+            // The tick keeps its own width, so that a click beside it only selects the row.
+            let cell = h_flex().w(rems(TICK)).flex_shrink_0();
+            let why = match used {
+                Use::Never => return cell.into_any_element(),
+                Use::Free | Use::Here(_) => None,
+                Use::Elsewhere(other) => {
+                    Some(format!("In use by {}", universe_name(&self.show, other)))
+                }
+                Use::OtherRole if role == Role::Output => Some("In use for feedback".into()),
+                Use::OtherRole => Some("In use as the output".into()),
+            };
+            let line = line.clone();
+            let name = format!("{}, {}", role_name(role), line.name);
+            let tick = Checkbox::new(id(role_name(role)))
+                .checked(matches!(used, Use::Here(_)))
+                .disabled(why.is_some())
+                .accessibility_label(name)
+                .on_change(
+                    cx.listener(move |this, &on: &bool, _, cx| this.tick(&line, role, on, cx)),
+                );
+            cell.id(id(&format!("{}-cell", role_name(role))))
+                .child(tick)
+                .when_some(why, |cell, why| {
+                    cell.tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
+                })
+                .into_any_element()
+        });
+        let ticks: Vec<_> = ticks.collect();
+        let whole = match &line.place {
+            Some(place) => format!("{}, {place}", line.name),
+            None => line.name.clone(),
+        };
+        let place = line.place.clone().map(|place| {
+            div().min_w_0().truncate().text_sm().text_color(look.ink_muted).child(place)
+        });
+        let name = h_flex()
+            .id(id("name"))
+            .flex_1()
+            .min_w_0()
+            .pl_6()
+            .gap_2()
+            .child(div().min_w_0().truncate().child(line.name.clone()))
+            .children(place)
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+        let bad = line.problem.clone().map(|text| {
+            div()
+                .id(id("problem"))
+                .max_w(relative(0.3))
+                .truncate()
+                .text_sm()
+                .text_color(look.danger_ink)
+                .child(text.clone())
+                .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        });
+        h_flex()
+            .id(row)
+            .test_support()
+            .w_full()
+            .gap_2()
+            .child(name)
+            .children(bad)
+            .children(ticks)
+            .into_any_element()
+    }
+
+    fn kind(&self, entry: &TreeEntry, kind: &str, cx: &Context<Self>) -> AnyElement {
+        let look = colours(cx);
+        let state = self.devices.adapters.get(kind);
+        let bad = match state {
+            Some(AdapterState::Restarting { reason }) => Some(format!("Restarts: {reason}")),
+            Some(AdapterState::Unsupported) => Some("Not supported by QLCrs yet".into()),
+            _ => None,
+        };
+        let can_set = patches_of_kind(&self.show, kind) > 0;
+        let configured = kind.to_owned();
+        let universe = self.universe;
+        let configure = Button::new(SharedString::from(format!("configure-{kind}")))
+            .ghost()
+            .small()
+            .icon(IconName::Settings)
+            .tooltip(if can_set { "Configure" } else { "Nothing is connected" })
+            .accessibility_label(format!("Configure {kind}"))
+            .disabled(!can_set)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // The row would open or close.
+                cx.stop_propagation();
+                ask_for_settings(this.session.clone(), &configured, universe, window, cx);
+            }));
+        let can_restart = !matches!(state, None | Some(AdapterState::Starting));
+        let restarted = kind.to_owned();
+        let restart = Button::new(SharedString::from(format!("restart-{kind}")))
+            .ghost()
+            .small()
+            .icon(IconName::RotateCw)
+            .tooltip(format!("Restart all {kind} devices"))
+            .accessibility_label(format!("Restart all {kind} devices"))
+            .disabled(!can_restart)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let request = Request::RestartAdapter(restarted.clone());
+                this.session.update(cx, |session, cx| _ = session.ask(request, cx));
+            }));
+        let is_empty = !entry.is_folder() && bad.is_none();
+        h_flex()
+            .id(entry.item().id.clone())
+            .test_support()
+            .w_full()
+            .gap_2()
+            .child(match entry.is_folder() {
+                true => folder_sign(entry, cx).into_any_element(),
+                false => div().size_4().flex_shrink_0().into_any_element(),
+            })
+            .child(div().font_medium().child(kind.to_owned()))
+            .child(configure)
+            .child(restart)
+            .children(is_empty.then(|| div().text_color(look.ink_muted).child("None")))
+            .children(bad.map(|text| {
+                h_flex()
+                    .id(SharedString::from(format!("problem-{kind}")))
+                    .test_support()
+                    .min_w_0()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(look.danger_ink)
+                    .child(Icon::new(IconName::TriangleAlert).small())
+                    .child(div().min_w_0().truncate().child(text.clone()))
+                    .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            }))
+            .into_any_element()
+    }
+
+    fn row(&self, entry: &TreeEntry, cx: &Context<Self>) -> AnyElement {
+        let row = &entry.item().id;
+        for (kind, devices) in &self.kinds {
+            if kind_row(kind) == *row {
+                return self.kind(entry, kind, cx);
+            }
+            if let Some(line) = devices.iter().find(|line| device_row(line) == *row) {
+                return self.device(line, cx);
+            }
+        }
+        div().into_any_element()
+    }
+
+    /// Where the device is used, and what else answers in its network.
+    fn details(&self, line: &DeviceLine, cx: &App) -> AnyElement {
+        let look = colours(cx);
+        let used = used_by(&self.show, &self.devices, line).into_iter();
+        let mut used: Vec<_> = used
+            .map(|(id, role)| format!("{} of {}", role_name(role), universe_name(&self.show, id)))
+            .collect();
+        if used.is_empty() {
+            used.push("Not used".into());
+        }
+        let nodes = self.devices.nodes.get(&line.adapter).into_iter().flatten();
+        let nodes: Vec<_> = nodes
+            .map(|node| h_flex().gap_3().child(node.address.to_string()).child(node.name.clone()))
+            .collect();
+        let many = nodes.len();
+        let name = full_name(&line.adapter, &line.name);
+        v_flex()
+            .id("device-details")
+            .test_support()
+            .max_h(rems(11.0))
+            .flex_shrink_0()
+            .overflow_y_scroll()
+            .px_4()
+            .py_3()
+            .gap_1()
+            .border_t_1()
+            .border_color(look.line)
+            .text_sm()
+            .child(div().min_w_0().truncate().text_base().font_semibold().child(name))
+            .children(
+                line.problem.clone().map(|text| div().text_color(look.danger_ink).child(text)),
+            )
+            .children(used)
+            .when(many > 0, |details| {
+                let heading = div().pt_2().text_color(look.ink_muted).child(count(many, "node"));
+                details.child(heading).children(nodes)
+            })
+            .into_any_element()
+    }
+}
+
+fn patches_of_kind(show: &Show, kind: &str) -> usize {
+    let all = show.universes.iter().flat_map(|(&id, universe)| patches(id, universe));
+    all.filter(|(_, _, patch)| patch.adapter == kind).count()
+}
+
+impl Render for Mapping {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = colours(cx);
+        let titles = h_flex()
+            .h(sizes().row_sm)
+            .flex_shrink_0()
+            .px_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(look.line)
+            .text_sm()
+            .text_color(look.ink_muted)
+            .child(div().flex_1().child("Device"))
+            .children(ROLES.map(|role| div().w(rems(TICK)).flex_shrink_0().child(role_name(role))));
+        let this = cx.entity();
+        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+            tree_row(row).child(this.update(cx, |this, cx| this.row(entry, cx)))
+        });
+        let mut all = self.kinds.iter().flat_map(|(_, devices)| devices);
+        let chosen = all.find(|line| Some(device_row(line)) == self.chosen);
+        let details = chosen.map(|line| self.details(line, cx));
+        v_flex()
+            .size_full()
+            .child(titles)
+            .child(
+                div()
+                    // Shift and Tab would come back to the tree otherwise.
+                    .when(!self.tree.focus_handle(cx).contains_focused(window, cx), |list| {
+                        list.track_focus(&self.way_in)
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .child(list),
+            )
+            .children(details)
+    }
+}

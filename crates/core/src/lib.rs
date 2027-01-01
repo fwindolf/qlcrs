@@ -34,6 +34,7 @@ mod sound;
 mod stage;
 mod timeline;
 mod triggers;
+mod universes;
 
 pub use beat::{BeatSource, Beats, Bpm};
 pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};

@@ -1,6 +1,7 @@
 //! Stories through the real window, with clicks and keys, and a real engine behind its socket.
 
 mod console;
+mod devices;
 
 use std::panic::RefUnwindSafe;
 use std::sync::Arc;
@@ -107,6 +108,7 @@ pub fn tests() -> Vec<Test> {
         delete_channel_group,
     ];
     all.extend(console::tests());
+    all.extend(devices::tests());
     all
 }
 

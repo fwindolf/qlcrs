@@ -8,7 +8,7 @@ In QLC+ 4: `inputoutputmanager.cpp`, `inputoutputpatcheditor.cpp`, `inputprofile
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
 | universe-add | 4 5 | adds a universe | fixtures can use it |
-| universe-delete | 4 5 | deletes the last universe | the program asks if fixtures or devices use it |
+| universe-delete | 4 5 | deletes the last universe | it is gone, and a notice says how many fixtures still have an address there |
 | universe-rename | 4 5 | names a universe | the name is everywhere |
 | universe-output | 4 5 | connects an output | its values go there at once |
 | universe-several-outputs | 5 | connects several outputs | each gets the values |

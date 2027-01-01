@@ -32,8 +32,14 @@ pub fn init(cx: &mut App) {
     theme::init(cx);
     cx.bind_keys(
         // The console comes last, because its keys win where it is open.
-        [app::bindings(), fixtures::bindings(), functions::bindings(), console::bindings()]
-            .into_iter()
-            .flatten(),
+        [
+            app::bindings(),
+            fixtures::bindings(),
+            functions::bindings(),
+            devices::bindings(),
+            console::bindings(),
+        ]
+        .into_iter()
+        .flatten(),
     );
 }

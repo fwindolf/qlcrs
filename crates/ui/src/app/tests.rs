@@ -67,7 +67,7 @@ fn a_new_engine_gets_the_same_project(cx: &mut TestAppContext) {
     screen.wait(cx, |session| matches!(session.status, Status::Lost(_)));
     // The listening thread keeps the first socket, because it is the same program here.
     let socket = format!("{socket}-next");
-    start_engine(&socket);
+    start_engine(&socket, |_| None);
     screen.session.update(cx, |session, _| session.launch.socket = socket);
     screen
         .wait(cx, |session| session.status == Status::Connected && session.now().project.is_some());

@@ -75,6 +75,7 @@ pub struct Session {
     /// Opened if the next engine has no project, because the last one ended.
     reopen: Option<PathBuf>,
     watching: bool,
+    watches_devices: bool,
     _connection: Task<()>,
 }
 
@@ -111,6 +112,7 @@ impl Session {
             open_next: project,
             reopen: None,
             watching: false,
+            watches_devices: false,
             _connection: Self::keep_connected(cx),
         }
     }
@@ -260,6 +262,14 @@ impl Session {
         }
     }
 
+    /// Looks for all devices, also those that the show does not use.
+    pub fn watch_devices(&mut self, watching: bool, cx: &mut Context<Self>) {
+        if self.watches_devices != watching {
+            self.watches_devices = watching;
+            self.ask(Request::WatchDevices(watching), cx);
+        }
+    }
+
     pub fn use_resources(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.launch.resources = Some(folder);
         self.status = Status::Connecting;
@@ -344,6 +354,9 @@ impl Session {
         if self.watching {
             self.ask(Request::WatchFrames(true), cx);
         }
+        if self.watches_devices {
+            self.ask(Request::WatchDevices(true), cx);
+        }
         let current = self.now().project.clone();
         let reopen = self.reopen.take().filter(|_| current.is_none());
         let next = self.open_next.take().filter(|project| current.as_ref() != Some(project));
@@ -406,7 +419,11 @@ impl Session {
     }
 
     /// Fails with the reason if the connection cannot go on.
-    fn take(&mut self, messages: Vec<FromEngine>, cx: &mut Context<Self>) -> Result<(), String> {
+    pub(crate) fn take(
+        &mut self,
+        messages: Vec<FromEngine>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         cx.notify();
         for message in messages {
             match message {

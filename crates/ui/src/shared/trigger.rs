@@ -317,12 +317,10 @@ impl ControlChoice {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        /// QLC+ shows as many, even if none of them is in use.
-        const LEAST: u16 = 4;
         let show_now = session.read(cx).now().show.clone();
         let (universe, channel) = now.map_or((0, 0), |now| (now.universe, now.channel));
-        let last = show_now.universes.keys().last().copied().unwrap_or(0);
-        let all = (0..=last.max(LEAST - 1).max(universe)).map(|value| Choice {
+        let end = show_now.universe_range().end.max(universe.saturating_add(1));
+        let all = (0..end).map(|value| Choice {
             value,
             title: format!("{}: {}", u32::from(value) + 1, universe_name(&show_now, value)).into(),
         });

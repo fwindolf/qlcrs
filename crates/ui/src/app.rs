@@ -168,7 +168,7 @@ impl App {
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
-            devices: cx.new(|cx| Devices::new(session.clone(), cx)),
+            devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
             grand_master,
             open_list: None,
@@ -186,6 +186,7 @@ impl App {
     fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.functions.update(cx, |functions, cx| functions.finish_typing(cx));
         self.fixtures.update(cx, |fixtures, cx| fixtures.finish_typing(cx));
+        self.devices.update(cx, |devices, cx| devices.finish_typing(cx));
     }
 
     /// Undo and redo, after what is still on its way, because that is the last edit.
@@ -207,8 +208,10 @@ impl App {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
             }
             Page::Fixtures => self.fixtures.update(cx, |fixtures, cx| fixtures.focus(window, cx)),
+            Page::Devices => self.devices.update(cx, |devices, cx| devices.focus(window, cx)),
             _ => self.focus.focus(window, cx),
         }
+        self.devices.update(cx, |devices, cx| devices.open(page == Page::Devices, cx));
         self.session.update(cx, |session, cx| session.watch(page == Page::Fixtures, cx));
         cx.notify();
     }

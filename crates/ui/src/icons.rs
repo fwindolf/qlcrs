@@ -33,6 +33,7 @@ icons! {
     Console = "virtualconsole",
     Desk = "slidermatrix",
     InputOutput = "input_output",
+    Input = "input",
     Scene = "scene",
     Chaser = "chaser",
     Sequence = "sequence",

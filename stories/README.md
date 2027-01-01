@@ -34,7 +34,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
-| `delete-functions`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete` | a question comes first | it is done at once | undo brings everything back |
+| `delete-functions`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete` | a question comes first | it is done at once | undo brings everything back |
 | `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
@@ -47,6 +47,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `effect-preview` | the preview only shows | Ctrl and a click points all heads there until somebody ends it, in design mode only | a place on the grid can be looked at on stage |
 | `effect-lissajous` | its fields are grey for other shapes | they are only there for Lissajous | the others stay in sight without scrolling |
 | `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
+| `device-same-model` | a device that another universe uses is not in the list | it is there without a tick to set, and says which universe has it | it must be clear where a controller is |
+| `universe-delete` | also works in operate mode | only works in design mode | the lights of the universe would go out in the middle of a show |
 | `input-detect` | "Auto Detect" goes on after the first control, also in several fields at once | it takes one control and ends, and only one field waits | the next control that is touched must not replace the one just connected |
 | `dump-to-widget` | all ticked widgets get the name of the scene | only those that start a function | a blackout button must not be labelled as a scene |
 | `dial-turn-type` | hours, minutes, seconds and milliseconds have a field each, and plus, minus and the dial change the one used last, by 1 | one field for the whole time, such as `1m12s800ms`; plus, minus and the dial change the smallest unit that is shown, milliseconds by 100 and 10 | it fits into small dials, the fade times of functions are typed the same way, and 1 ms is too little to see |
