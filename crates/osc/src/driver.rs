@@ -54,6 +54,21 @@ struct Memory {
     parts: BTreeMap<String, Vec<u8>>,
 }
 
+impl Memory {
+    /// Takes over what an adapter before this one has heard.
+    fn restore_parts(&mut self, names: &BTreeMap<u32, String>, heard: &BTreeMap<u32, u8>) {
+        let mut restored = BTreeMap::new();
+        for (channel, &value) in heard {
+            if let Some((whole, index)) = names.get(channel).and_then(|path| part(path)) {
+                set_part(&mut restored, whole, index, value);
+            }
+        }
+        for (whole, values) in restored {
+            self.parts.entry(whole).or_insert(values);
+        }
+    }
+}
+
 type Memories = BTreeMap<u16, Memory>;
 
 fn lock(memories: &Mutex<Memories>) -> MutexGuard<'_, Memories> {
@@ -65,11 +80,12 @@ impl Driver for Osc {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line: id, universe, role, patch, names, .. } => {
+            Request::Open { line: id, universe, role, patch, names, heard, .. } => {
                 if role == Role::Input {
                     let mut memories = lock(&self.memories);
                     let memory = memories.entry(universe).or_default();
                     memory.paths.extend(names.clone());
+                    memory.restore_parts(&names, &heard);
                 }
                 self.stop_listening(id);
                 let line = Line {
@@ -303,13 +319,30 @@ impl Line {
 
 /// The packet for a light, with the other values of the same path.
 fn write_light(path: &str, value: u8, parts: &mut BTreeMap<String, Vec<u8>>) -> Vec<u8> {
-    let part = path.rsplit_once('_').filter(|(path, part)| path.len() > 1 && part.len() == 1);
-    let part = part.and_then(|(path, part)| Some((path, part.parse::<usize>().ok()?)));
-    let Some((whole, index)) = part else { return message::write(path, &[value]) };
+    match part(path) {
+        Some((whole, index)) => message::write(whole, set_part(parts, whole, index, value)),
+        None => message::write(path, &[value]),
+    }
+}
+
+/// The path that a control shares with others, and its number there.
+fn part(path: &str) -> Option<(&str, usize)> {
+    let (whole, part) = path.rsplit_once('_')?;
+    let index = part.parse().ok().filter(|_| part.len() == 1)?;
+    (whole.len() > 1).then_some((whole, index))
+}
+
+/// Returns all values of the path.
+fn set_part<'a>(
+    parts: &'a mut BTreeMap<String, Vec<u8>>,
+    whole: &str,
+    index: usize,
+    value: u8,
+) -> &'a [u8] {
     let values = parts.entry(whole.to_owned()).or_insert_with(|| vec![0; FEWEST_PARTS]);
     values.resize(values.len().max(index + 1), 0);
     values[index] = value;
-    message::write(whole, values)
+    values
 }
 
 fn hear(

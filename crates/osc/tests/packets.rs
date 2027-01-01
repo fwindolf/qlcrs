@@ -164,6 +164,22 @@ fn a_restart_does_not_forget_the_paths_of_controls() {
 }
 
 #[test]
+fn a_restart_does_not_move_the_other_axis_of_a_control() {
+    let setup = Setup::new();
+    let steps = steps::read(FILE);
+    setup.open_controller(steps.iter().find(|step| step.kind == "input").unwrap());
+    let feedback = LineId(4 + FEEDBACK);
+    let axes =
+        |x: f32, y: f32| [b"/xy\0,ff\0".as_slice(), &x.to_be_bytes(), &y.to_be_bytes()].concat();
+    setup.send(&axes(1.0, 1.0));
+    let (_, x, _) = setup.rig.inputs(2)[0];
+    setup.rig.adapter.restart();
+    setup.rig.wait(|event| matches!(event, Event::Stopped { .. }));
+    setup.rig.adapter.light(feedback, x, Light { value: 0, variant: 0 });
+    assert_eq!(setup.receive(), axes(0.0, 1.0));
+}
+
+#[test]
 fn a_name_for_people_is_not_taken_for_a_path() {
     let setup = Setup::new();
     let steps = steps::read(FILE);
