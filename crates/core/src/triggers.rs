@@ -45,6 +45,16 @@ pub enum BandScale {
     Decibels,
 }
 
+impl BandScale {
+    /// The frequency in Hz at a part of all bands, from 0 to 1.
+    pub fn frequency(self, part: f64) -> f64 {
+        match self {
+            Self::Linear => 5000.0 * part,
+            Self::Decibels => 40.0 * 250_f64.powf(part),
+        }
+    }
+}
+
 /// How loud it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Levels {

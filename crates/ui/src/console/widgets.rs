@@ -220,11 +220,11 @@ impl Console {
             WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
             WidgetKind::CueList(list) => self.draw_cues(id, widget, list, around, cx),
             WidgetKind::XyPad(pad) => self.draw_pad(id, widget, pad, around, cx),
-            WidgetKind::AudioTriggers(_) => {
-                self.not_yet(id, widget, QlcIcon::AudioInput, around, cx)
+            WidgetKind::AudioTriggers(triggers) => {
+                self.draw_triggers(id, widget, triggers, around, cx)
             }
             WidgetKind::Matrix(_) => self.not_yet(id, widget, QlcIcon::Matrix, around, cx),
-            WidgetKind::Clock(_) => self.not_yet(id, widget, QlcIcon::Clock, around, cx),
+            WidgetKind::Clock(clock) => self.draw_clock(id, widget, clock, around, cx),
         }
     }
 

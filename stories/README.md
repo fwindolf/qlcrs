@@ -100,6 +100,11 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `add-type-channel`, `edit-mode` | removing a channel or a mode asks first | it is done at once | the editor has undo for every step |
 | `open-fixture-type` | there is one definition for all shows | it asks which one to edit if the show has another one than the library | the newer one must not get lost |
 | `capabilities-overlap` | the editor says so, and still saves | it does not save | QLC+ leaves out the second one when it reads the file |
+| `slider-click-and-go` | the colour and the level close their menu after one click | they stay open until a click beside them | the next shade is one click away |
+| `clock-schedule` | the window only asks for the time; until when, the days and repeating came with version 5 | all of them are there, and "Start the functions" switches the schedule off | a show of either version can be edited |
+| `clock-stopwatch` | hours, minutes and seconds of a countdown have a field each | one field, which also takes "1:30" | less to click |
+| `trigger-target` | the window for choosing a widget lists them in a table | a list with search | a large console has hundreds |
+| `trigger-on-off` | a control can only turn them on or off | another one can move the input volume, as in version 5 | a show of either version can be edited |
 | `audio-change-file`, `video-address` | the function is renamed after the new file | only if it still has the name of the old one | a name that the user typed is not lost |
 | `matrix-dimmer-control` | a box that only shows for old shows which have it on, and goes away with the tick | the control mode is "Dimmer" | the box does nothing else |
 

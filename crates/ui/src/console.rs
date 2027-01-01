@@ -3,15 +3,17 @@
 
 mod button;
 mod channel_ticks;
+mod clock;
+mod clock_form;
 mod cue;
 mod cue_form;
 mod dial;
 mod dial_form;
 mod editing;
 pub mod edits;
+mod fade;
 mod frame;
 mod go;
-
 mod looks;
 mod master;
 mod matrix;
@@ -24,6 +26,8 @@ mod slider;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod triggers;
+mod triggers_form;
 mod widgets;
 mod zoom;
 
@@ -125,7 +129,7 @@ enum Held {
         /// Finer than what is sent.
         value: f32,
     },
-    /// The side fader of a cue list.
+    /// The small fader in a cue list or in audio triggers.
     Fade {
         id: WidgetId,
         at: Pixels,

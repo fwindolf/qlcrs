@@ -11,7 +11,8 @@ use qlcrs_core::{ClickAndGo, Colour, DeskAction, Level, Show, WidgetId, level_sh
 
 use super::Console;
 use crate::shared::colour_dialog::ColourChoice;
-use crate::shared::parts::number;
+use crate::shared::fader::stepped;
+use crate::shared::parts::{focus_ring, number};
 use crate::shared::range_picker::{Ranges, opens, range_button};
 use crate::shared::scaled::unit;
 use crate::theme::{colours, sizes};
@@ -30,6 +31,7 @@ enum Choice {
         to: u32,
         low: u8,
         high: u8,
+        now: u8,
     },
 }
 
@@ -97,7 +99,8 @@ impl Console {
             }
             ClickAndGo::Single => {
                 let (from, to) = ends(show.level_colour(level));
-                let choice = Choice::Shades { from, to, low: level.low, high: level.high };
+                let choice =
+                    Choice::Shades { from, to, low: level.low, high: level.high, now: value };
                 (choice, square(shade(from, to, value)))
             }
         };
@@ -169,11 +172,11 @@ impl RenderOnce for GoButton {
                     div().p_1().child(choice.read(cx).clone()).into_any_element()
                 })
             }
-            Choice::Shades { from, to, low, high } => {
+            Choice::Shades { from, to, low, high, now } => {
                 let trigger = button("Pick a level", sign);
-                opens(key, trigger, window, cx, move |_, _, _| {
+                opens(key, trigger, window, cx, move |_, _, cx| {
                     let act = act.clone();
-                    shades((from, to), move |part, cx| {
+                    shades((from, to), now, cx, move |part, cx| {
                         act(DeskAction::Move(id, level_at(part, low, high)), cx);
                     })
                     .into_any_element()
@@ -184,8 +187,15 @@ impl RenderOnce for GoButton {
 }
 
 /// A bar from one colour to the other. Gives the part of the way that is clicked or dragged to.
-fn shades((from, to): (u32, u32), pick: impl Fn(f32, &mut App) + 'static) -> impl IntoElement {
+fn shades(
+    (from, to): (u32, u32),
+    now: u8,
+    cx: &App,
+    pick: impl Fn(f32, &mut App) + 'static,
+) -> impl IntoElement {
     let place = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let pick = Rc::new(pick);
+    let step = pick.clone();
     let pick = Rc::new({
         let place = place.clone();
         move |x: Pixels, cx: &mut App| {
@@ -194,6 +204,10 @@ fn shades((from, to): (u32, u32), pick: impl Fn(f32, &mut App) + 'static) -> imp
         }
     });
     let drag = pick.clone();
+    let focus = focus_ring(cx);
+    // White on dark and dark on white, whatever the colour is.
+    let mark = div().absolute().top_0().bottom_0().left(relative(f32::from(now) / 255.0));
+    let mark = mark.ml(px(-2.0)).w(px(4.0)).bg(white()).border_1().border_color(black());
     let ends = [(from, 0.0), (to, 1.0)].map(|(colour, at)| linear_color_stop(rgb(colour), at));
     let [first, last] = ends;
     v_flex().p_1().child(
@@ -202,6 +216,24 @@ fn shades((from, to): (u32, u32), pick: impl Fn(f32, &mut App) + 'static) -> imp
             .test_support()
             .role(Role::Slider)
             .aria_label("Level")
+            .aria_numeric_value(f64::from(now))
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(255.0)
+            .tab_index(0)
+            .focus_visible(|style| style.shadow(focus))
+            .on_key_down(move |event, _, cx| {
+                let key = match event.keystroke.key.as_str() {
+                    "right" => "up",
+                    "left" => "down",
+                    key => key,
+                };
+                if let Some(level) = stepped(now, key) {
+                    cx.stop_propagation();
+                    step(f32::from(level) / 255.0, cx);
+                }
+            })
+            .relative()
+            .child(mark)
             .on_prepaint(move |bounds, _, _| place.set(bounds))
             .w(rems(16.0))
             .h(rems(2.5))

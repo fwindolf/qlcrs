@@ -114,15 +114,16 @@ impl Render for ChannelChoice {
     }
 }
 
-/// Asks for channels. `then` gets at least one, by fixture.
+/// Asks for channels, with a tick at those already `chosen`. `then` gets at least one, by fixture.
 pub fn pick_channels(
     session: Entity<Session>,
     title: &'static str,
+    chosen: BTreeSet<Channel>,
     window: &mut Window,
     cx: &mut App,
     then: impl Fn(Vec<Channel>, &mut Window, &mut App) + 'static,
 ) {
-    let choice = cx.new(|cx| ChannelChoice::new(session, "Selected", BTreeSet::new(), window, cx));
+    let choice = cx.new(|cx| ChannelChoice::new(session, "Selected", chosen, window, cx));
     let (asked, filled) = (choice.clone(), choice.clone());
     let ready = move |cx: &App| !filled.read(cx).chosen(cx).is_empty();
     let width = rems(WIDTH).to_pixels(window.rem_size());

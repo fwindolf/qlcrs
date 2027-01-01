@@ -163,6 +163,14 @@ fn starts_a_function_at_midnight() {
 }
 
 #[test]
+fn midnight_is_no_end() {
+    let mut playback = planned(ClockEntry { stop: Some(0), ..entry() });
+    assert!(!at(&mut playback, EVENING - 1, MONDAY));
+    assert!(at(&mut playback, EVENING, MONDAY));
+    assert!(at(&mut playback, 0, MONDAY + 1));
+}
+
+#[test]
 fn a_function_with_an_end_also_starts_late() {
     let stop = Some(EVENING + 100);
     let days = [true, false, false, false, false, false, false];

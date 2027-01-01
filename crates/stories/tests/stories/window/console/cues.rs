@@ -334,7 +334,10 @@ fn cue_steps_fader() {
 
 fn note(session: &Session, row: usize) -> String {
     match &session.now().show.functions[&CUES].kind {
-        FunctionKind::Chaser(chaser) => chaser.steps[row].note.clone(),
+        // The step may be on its way to the engine.
+        FunctionKind::Chaser(chaser) => {
+            chaser.steps.get(row).map_or(String::new(), |step| step.note.clone())
+        }
         other => panic!("{other:?}"),
     }
 }

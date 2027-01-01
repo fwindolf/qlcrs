@@ -197,9 +197,11 @@ impl ClockRun {
     ) {
         let since = |time: u32| (now.seconds + DAY - time) % DAY;
         for (entry, planned) in entries.iter().zip(&mut self.planned) {
+            // Like in QLC+ 5, midnight is no end.
+            let stop = entry.stop.filter(|stop| *stop > 0);
             let is_day = !entry.days.contains(&true)
                 || entry.days.get(usize::from(now.weekday)) == Some(&true);
-            if entry.stop.is_none() && !entry.repeats {
+            if stop.is_none() && !entry.repeats {
                 // The clock can jump ahead, for example to summer time. After a small step back, it
                 // seems to be almost a day later.
                 let passed = last.map_or(0, since);
@@ -209,8 +211,8 @@ impl ClockRun {
                     playback.act(LiveAction::Start(entry.function));
                     planned.owned = true;
                 }
-            } else if !(entry.start..entry.stop.unwrap_or(DAY)).contains(&now.seconds) {
-                if entry.stop.is_some() {
+            } else if !(entry.start..stop.unwrap_or(DAY)).contains(&now.seconds) {
+                if stop.is_some() {
                     planned.stop(entry.function, playback);
                 }
                 planned.served = false;

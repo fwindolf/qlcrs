@@ -1,9 +1,11 @@
 //! Using the virtual console with the mouse and the keyboard.
 
+mod clocks;
 mod cues;
 mod dials;
 pub mod editing;
 pub mod pads;
+mod triggers;
 
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -47,8 +49,10 @@ pub fn tests() -> Vec<Test> {
         label_text,
     ];
     all.extend(cues::tests());
+    all.extend(clocks::tests());
     all.extend(dials::tests());
     all.extend(pads::tests());
+    all.extend(triggers::tests());
     all.extend(editing::tests());
     all
 }
@@ -125,7 +129,18 @@ fn on_console(
     widgets: Vec<(WidgetId, Widget)>,
     story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
 ) {
-    in_window(name, |screen, cx| {
+    on_console_with(|_| None, name, frame, widgets, story);
+}
+
+/// The same with an engine that finds its programs for devices like this.
+fn on_console_with(
+    find: fn(&str) -> Option<PathBuf>,
+    name: &str,
+    frame: Frame,
+    widgets: Vec<(WidgetId, Widget)>,
+    story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe,
+) {
+    in_window_with(find, name, |screen, cx| {
         let around = place(720, 10, 400, 300);
         let around = Widget { parent: None, ..widget(around, WidgetKind::Frame(frame.clone())) };
         let mut commands = vec![Command::PutWidget(FRAME, around)];

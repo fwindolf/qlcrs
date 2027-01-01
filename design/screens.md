@@ -17,7 +17,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 10 | 8 | 1 | 17 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 7 |
-| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 32 |
+| [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 37 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
@@ -112,7 +112,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Key combination | dialog | assignhotkey | `input-key` | Virtual Console: button properties | yes |
 | Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | yes |
 | Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | yes |
-| Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | Virtual Console: audio triggers, partly: without `dump-to-widget` | no |
+| Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | Virtual Console: audio triggers, partly: without `dump-to-widget` | yes |
 | Button in operation | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-icon` | no | yes |
 | Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | yes |
 | Slider or knob in operation, with its click and go menu | widget | virtualconsole/vcslider<br>clickandgowidget | `slider-level`, `slider-playback`, `slider-playback-flash`, `slider-submaster`, `slider-click-and-go`, `slider-monitor`, `slider-override`, `slider-wheel`, `slider-catch-up` | no | yes |
@@ -133,10 +133,10 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Animation in operation | widget | virtualconsole/vcmatrix | `animation-level`, `animation-colours`, `animation-pattern`, `animation-presets` | no | no |
 | Animation properties: General, Custom Controls | dialog | virtualconsole/vcmatrixproperties | `animation-presets`, `animation-at-once`, `animation-parts` | no | no |
 | Select an animation preset | dialog | virtualconsole/vcmatrixpresetselection | `animation-presets` | no | no |
-| Audio triggers in operation | widget | virtualconsole/vcaudiotriggers<br>audiotriggerwidget | `trigger-on-off` | Virtual Console: audio triggers | no |
-| Audio triggers properties: Triggers, Input | dialog | virtualconsole/vcaudiotriggersproperties | `trigger-bars`, `trigger-target`, `trigger-thresholds`, `trigger-divisor`, `trigger-on-off` | Virtual Console: audio triggers | no |
-| Clock in operation | widget | virtualconsole/vcclock | `clock-time`, `clock-stopwatch` | Virtual Console: clock | no |
-| Clock properties: General, Input | dialog | virtualconsole/vcclockproperties | `clock-time`, `clock-stopwatch`, `clock-schedule` | Virtual Console: clock | no |
+| Audio triggers in operation | widget | virtualconsole/vcaudiotriggers<br>audiotriggerwidget | `trigger-on-off` | Virtual Console: audio triggers | yes |
+| Audio triggers properties: Triggers, Input | dialog | virtualconsole/vcaudiotriggersproperties | `trigger-bars`, `trigger-target`, `trigger-thresholds`, `trigger-divisor`, `trigger-on-off` | Virtual Console: audio triggers | yes |
+| Clock in operation | widget | virtualconsole/vcclock | `clock-time`, `clock-stopwatch` | Virtual Console: clock | yes |
+| Clock properties: General, Input | dialog | virtualconsole/vcclockproperties | `clock-time`, `clock-stopwatch`, `clock-schedule` | Virtual Console: clock | yes |
 | Label | widget | virtualconsole/vclabel | `label-text` | no | yes |
 
 ## Simple Desk and monitor

@@ -57,7 +57,8 @@ impl Spectrum {
     /// From 0 to 32767 for the whole, and the bands in parts of the loudest one.
     fn linear(&self, volume: f64, bands: usize) -> (f64, Vec<f64>) {
         const NOISE: usize = 5;
-        let width = (BLOCK as f64 * 5000.0 / self.rate) as usize / bands.max(1);
+        let width =
+            (BLOCK as f64 * BandScale::Linear.frequency(1.0) / self.rate) as usize / bands.max(1);
         let width = width.max(1);
         let strength = |bin: usize| match self.bins.get(bin) {
             Some(value) if bin >= NOISE => value.norm() * volume,
@@ -76,7 +77,6 @@ impl Spectrum {
 
     /// Like [`Self::linear`], but every band has its own level from 0 to 1.
     fn decibels(&self, volume: f64, bands: usize) -> (f64, Vec<f64>) {
-        const LOWEST: f64 = 40.0;
         const QUIET: f64 = -68.0;
         const LOUD: f64 = -38.0;
         /// Music gets quieter towards high frequencies.
@@ -89,8 +89,9 @@ impl Spectrum {
         }
         let last = BLOCK / 2;
         let size = BLOCK as f64;
-        let highest = (self.rate / 2.0).min(10_000.0);
-        let range = (highest / LOWEST).ln();
+        let lowest = BandScale::Decibels.frequency(0.0);
+        let highest = (self.rate / 2.0).min(BandScale::Decibels.frequency(1.0));
+        let range = (highest / lowest).ln();
         let end_of_all = ((highest * size / self.rate).ceil() as usize).clamp(1, last + 1);
         let noise = ((NOISE_BELOW * size / self.rate).round() as usize).clamp(1, last);
         let count = bands.max(1) as f64;
@@ -98,7 +99,7 @@ impl Spectrum {
         let mut total = 0.0;
         let mut levels = Vec::with_capacity(bands);
         for band in 0..bands.max(1) {
-            let edge = |band: usize| LOWEST * (range * band as f64 / count).exp();
+            let edge = |band: usize| lowest * (range * band as f64 / count).exp();
             let (from, to) = (edge(band), edge(band + 1));
             let start = ((from * size / self.rate).floor() as usize).clamp(1, last);
             let end = ((to * size / self.rate).ceil() as usize).clamp(1, end_of_all);

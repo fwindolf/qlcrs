@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use qlcrs_core::Elsewhere;
+use qlcrs_core::{BandScale, Elsewhere};
 
 use super::properties::{choose, settle};
 use super::*;
@@ -157,6 +157,15 @@ fn solo_ignore_monitored() {
         screen.click("solo-frame", cx);
         screen.click("take", cx);
         screen.wait(cx, move |session| stopping(session) == before + 2);
+        // And new audio triggers hear as there.
+        settle(cx);
+        screen.click("new-triggers", cx);
+        screen.wait(cx, |session| {
+            session.now().show.console.values().any(|widget| match &widget.kind {
+                WidgetKind::AudioTriggers(triggers) => triggers.scale == BandScale::Decibels,
+                _ => false,
+            })
+        });
         std::fs::remove_file(path).unwrap();
     });
 }

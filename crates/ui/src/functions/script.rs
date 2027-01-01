@@ -3,6 +3,7 @@
 mod commands;
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -245,6 +246,7 @@ impl ScriptEditor {
         pick_channels(
             self.session.clone(),
             "Set fixture",
+            BTreeSet::new(),
             window,
             cx,
             move |channels, window, cx| {

@@ -19,7 +19,7 @@ use qlcrs_core::{
 use super::dial::{Typed, Typing};
 use super::widgets::{Around, OFF, rim};
 use super::zoom::is_zoom;
-use super::{Console, FADER_STEPS, FINE, Held, Wheel, is_same_turn, notches};
+use super::{Console, Held};
 use crate::functions::speeds;
 use crate::functions::steps::rules::{Part, Plays, Step, Steps};
 use crate::icons::QlcIcon;
@@ -328,51 +328,6 @@ impl Console {
         self.session.update(cx, |session, cx| {
             session.edit(label, vec![Command::PutFunction(function, changed)], cx);
         });
-    }
-
-    /// Where the side fader is, for the hand that holds it before the answers are here.
-    fn fade_of(&self, id: WidgetId, list: &CueList, state: Option<CueState>) -> u8 {
-        match self.held {
-            Some(Held::Fade { id: held, value, .. }) if held == id => value.round() as u8,
-            _ => state.map_or(list.side_fader.top(), |state| state.fader),
-        }
-    }
-
-    pub(super) fn drag_fade(&mut self, to: Pixels, fine: bool, cx: &mut Context<Self>) {
-        let Some(Held::Fade { id, at, value }) = self.held else { return };
-        let Some(list) = self.cue_list(id, cx).filter(|list| list.side_fader != SideFader::None)
-        else {
-            // Somebody has deleted it.
-            self.held = None;
-            return;
-        };
-        let top = f32::from(list.side_fader.top());
-        let travel = self.lengths.borrow().get(&id).copied().unwrap_or(px(1.0)).max(px(1.0));
-        let part = (at - to) / travel / if fine { FINE } else { 1.0 };
-        let new = (value + part * top).clamp(0.0, top);
-        self.held = Some(Held::Fade { id, at: to, value: new });
-        if new.round() != value.round() {
-            self.use_cues(id, CueAction::Fade(new.round() as u8), cx);
-        }
-        cx.notify();
-    }
-
-    fn wheel_fade(
-        &mut self,
-        id: WidgetId,
-        (shown, top): (u8, u8),
-        event: &ScrollEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let (step, step_with_ctrl) = FADER_STEPS;
-        let step = if event.modifiers.secondary(cx) { step_with_ctrl } else { step };
-        let last = self.wheel.take().filter(|last| last.id == id && is_same_turn(last.at, cx));
-        let before = last.map_or(f32::from(shown), |last| last.value);
-        let value = (before + notches(event) * step).clamp(0.0, f32::from(top));
-        self.wheel = Some(Wheel { id, value, at: cx.background_executor().now() });
-        if value.round() != before.round() {
-            self.use_cues(id, CueAction::Fade(value.round() as u8), cx);
-        }
     }
 
     pub(super) fn widen_column(&mut self, to: Pixels, cx: &mut Context<Self>) {
@@ -711,7 +666,7 @@ impl Console {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = colours(cx);
-        let value = self.fade_of(id, list, state);
+        let value = self.faded(id, state.map_or(list.side_fader.top(), |state| state.fader));
         let top = list.side_fader.top();
         let running = state.filter(|state| state.playing != Playing::Stopped);
         // The cue that an end of the fader belongs to.
@@ -760,31 +715,7 @@ impl Console {
             .children(above)
             .child(track)
             .children(below)
-            .when(works, |fader| {
-                fader
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            let value = f32::from(value);
-                            this.held = Some(Held::Fade { id, at: event.position.y, value });
-                            cx.notify();
-                        }),
-                    )
-                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
-                        if *hovered {
-                            this.under = Some(id);
-                        } else if this.under == Some(id) {
-                            this.under = None;
-                        }
-                    }))
-                    .on_scroll(cx.listener(move |this, event, _, cx| {
-                        if this.takes_wheel(id, event, cx) {
-                            cx.stop_propagation();
-                            this.wheel_fade(id, (value, top), event, cx);
-                        }
-                    }))
-            })
+            .when(works, |fader| self.with_fade(fader, id, value, cx))
             .into_any_element()
     }
 }

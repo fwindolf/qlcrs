@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, Command, ConsoleSize, CueList, DialPart, Elsewhere, Frame,
-    Show, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
-    XyPad,
+    Area, AudioTriggers, BandScale, Border, Button, ButtonAction, Clock, ClockKind, Command,
+    ConsoleSize, CueList, DialPart, Elsewhere, Frame, Show, Slider, SliderDrives, Solo, SpeedDial,
+    Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::widgets::is_page;
@@ -41,9 +41,11 @@ pub enum New {
     Dial,
     Pad,
     Cues,
+    Clock,
     Frame,
     SoloFrame,
     Label,
+    Triggers,
 }
 
 impl New {
@@ -56,9 +58,11 @@ impl New {
             Self::Dial => "dial",
             Self::Pad => "pad",
             Self::Cues => "cue-list",
+            Self::Clock => "clock",
             Self::Frame => "frame",
             Self::SoloFrame => "solo-frame",
             Self::Label => "label",
+            Self::Triggers => "audio-triggers",
         }
     }
 
@@ -71,8 +75,10 @@ impl New {
             Self::Dial => (200, 175),
             Self::Pad => (230, 230),
             Self::Cues => (300, 240),
+            Self::Clock => (150, 50),
             Self::Frame | Self::SoloFrame => (200, 200),
             Self::Label => (100, 30),
+            Self::Triggers => (300, 200),
         }
     }
 }
@@ -96,13 +102,15 @@ fn front(show: &Show, frame: Option<WidgetId>) -> u32 {
     inside.map(|widget| widget.layer + 1).max().unwrap_or(0)
 }
 
-/// New solo frames of QLC+ 5 stop what something else has started.
+/// New solo frames of QLC+ 5 stop what something else has started, and new audio triggers hear
+/// differently.
 pub fn suit_qlc5(commands: &mut [Command]) {
     for command in commands {
-        if let Command::PutWidget(_, Widget { kind: WidgetKind::Frame(frame), .. }) = command
-            && let Some(solo) = &mut frame.solo
-        {
-            solo.elsewhere = Elsewhere::Stops;
+        let Command::PutWidget(_, widget) = command else { continue };
+        match &mut widget.kind {
+            WidgetKind::Frame(Frame { solo: Some(solo), .. }) => solo.elsewhere = Elsewhere::Stops,
+            WidgetKind::AudioTriggers(triggers) => triggers.scale = BandScale::Decibels,
+            _ => {}
         }
     }
 }
@@ -178,9 +186,22 @@ pub fn new(
         New::Dial => ("Duration".into(), WidgetKind::SpeedDial(dial())),
         New::Pad => ("XY Pad".into(), WidgetKind::XyPad(XyPad::default())),
         New::Cues => ("Cue list".into(), WidgetKind::CueList(CueList::default())),
+        New::Clock => {
+            let clock = Clock {
+                kind: ClockKind::TimeOfDay,
+                enabled: true,
+                entries: Vec::new(),
+                play: Trigger::default(),
+                reset: Trigger::default(),
+            };
+            (String::new(), WidgetKind::Clock(clock))
+        }
         New::Frame => (String::new(), WidgetKind::Frame(frame(false))),
         New::SoloFrame => (String::new(), WidgetKind::Frame(frame(true))),
         New::Label => ("Label".into(), WidgetKind::Label),
+        New::Triggers => {
+            ("Audio Triggers".into(), WidgetKind::AudioTriggers(AudioTriggers::default()))
+        }
     };
     let border = match kind {
         WidgetKind::Button(_) | WidgetKind::Label => Border::None,

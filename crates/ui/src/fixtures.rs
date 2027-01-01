@@ -2,7 +2,7 @@
 //! opens as its grid.
 
 pub mod address_tool;
-mod channel_choice;
+pub mod channel_choice;
 mod channel_group_form;
 mod channel_groups;
 mod channel_list;

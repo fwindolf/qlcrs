@@ -63,6 +63,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         (main_key!("shift-f"), Do::Add(New::Frame)),
         (main_key!("shift-o"), Do::Add(New::SoloFrame)),
         (main_key!("shift-l"), Do::Add(New::Label)),
+        (main_key!("shift-t"), Do::Add(New::Clock)),
+        (main_key!("shift-a"), Do::Add(New::Triggers)),
         (main_key!("x"), Do::Cut),
         (main_key!("c"), Do::Copy),
         (main_key!("v"), Do::Paste),
@@ -130,7 +132,9 @@ impl Console {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
         last.is_some_and(|last| {
-            use WidgetKind::{CueList, Frame, Label, Slider, SpeedDial, XyPad};
+            use WidgetKind::{
+                AudioTriggers, Clock, CueList, Frame, Label, Slider, SpeedDial, XyPad,
+            };
             matches!(
                 last.kind,
                 WidgetKind::Button(_)
@@ -138,6 +142,8 @@ impl Console {
                     | SpeedDial(_)
                     | XyPad(_)
                     | CueList(_)
+                    | Clock(_)
+                    | AudioTriggers(_)
                     | Frame(_)
                     | Label
             )
@@ -160,6 +166,8 @@ impl Console {
             Some(WidgetKind::SpeedDial(_)) => self.ask_about_dial(id, window, cx),
             Some(WidgetKind::XyPad(_)) => self.ask_about_pad(id, window, cx),
             Some(WidgetKind::CueList(_)) => self.ask_about_cues(id, window, cx),
+            Some(WidgetKind::Clock(_)) => self.ask_about_clock(id, window, cx),
+            Some(WidgetKind::AudioTriggers(_)) => self.ask_about_triggers(id, window, cx),
             Some(WidgetKind::Frame(_)) => self.ask_about_frame(id, window, cx),
             // It only has a caption.
             Some(WidgetKind::Label) => self.rename_these(vec![id], window, cx),
@@ -247,8 +255,13 @@ impl Console {
             button("new-frame", QlcIcon::Frame, "New frame", add(New::Frame)),
             button("new-solo", QlcIcon::SoloFrame, "New solo frame", add(New::SoloFrame)),
             button("new-label", QlcIcon::Label, "New label", add(New::Label)),
-            later("new-triggers", QlcIcon::AudioTriggers, "New audio triggers: not in QLCrs yet"),
-            later("new-clock", QlcIcon::Clock, "New clock: not in QLCrs yet"),
+            button(
+                "new-triggers",
+                QlcIcon::AudioTriggers,
+                "New audio triggers",
+                add(New::Triggers),
+            ),
+            button("new-clock", QlcIcon::Clock, "New clock", add(New::Clock)),
             line(),
             button("cut", QlcIcon::Cut, "Cut", Do::Cut),
             button("copy", QlcIcon::Copy, "Copy", Do::Copy),
@@ -302,6 +315,8 @@ impl Console {
             ("New frame", Do::Add(New::Frame)),
             ("New solo frame", Do::Add(New::SoloFrame)),
             ("New label", Do::Add(New::Label)),
+            ("New clock", Do::Add(New::Clock)),
+            ("New audio triggers", Do::Add(New::Triggers)),
         ];
         const EDIT: &[(&str, Do)] =
             &[("Cut", Do::Cut), ("Copy", Do::Copy), ("Paste", Do::Paste), ("Delete", Do::Delete)];
