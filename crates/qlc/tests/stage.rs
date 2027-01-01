@@ -384,6 +384,18 @@ fn a_picture_follows_a_function_with_another_number() {
 }
 
 #[test]
+fn a_project_in_another_folder_keeps_the_lens_of_moving_heads() {
+    let import = read(
+        r#"<Monitor DisplayMode="0"><LightEmitter Res="moving_head.dae" XPos="0.5" YPos="0.25" ZPos="-1"/>
+        </Monitor>"#,
+    );
+    let mut original = import.original.clone();
+    original.leave(std::path::Path::new("/shows"));
+    let back = read_project(&original.write(&import.show), &Library::default()).unwrap();
+    assert_eq!(back.show.stage.lens, Some([0.5, 0.25, -1.0]));
+}
+
+#[test]
 fn a_project_in_another_folder_still_finds_its_pictures() {
     let import = read(SETTINGS);
     let mut original = import.original.clone();

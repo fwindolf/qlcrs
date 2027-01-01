@@ -367,8 +367,10 @@ fn relocate(element: &mut Element, folder: &Path) {
     {
         element.text = full(&element.text);
     }
+    // A lens belongs to a lamp of QLC+, which it names.
+    let is_lens = element.name == "LightEmitter";
     for (name, value) in &mut element.attributes {
-        if ["Icon", "Res"].contains(&name.as_str()) && is_file(value) {
+        if ["Icon", "Res"].contains(&name.as_str()) && !is_lens && is_file(value) {
             *value = full(value);
         }
     }
