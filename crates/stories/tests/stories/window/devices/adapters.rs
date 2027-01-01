@@ -8,8 +8,8 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use port::artnet_port;
 use qlcrs_api::Connection;
 use qlcrs_core::{
-    ClickAndGo, Control, DeskAction, Feedback, Level, Slider, SliderDrives, Trigger, Values,
-    Widget, WidgetId, WidgetKind, WidgetState,
+    Button, ButtonAction, ClickAndGo, Control, DeskAction, Feedback, FunctionId, FunctionKind,
+    Level, Slider, SliderDrives, Trigger, Values, Widget, WidgetId, WidgetKind, WidgetState,
 };
 use socket2::{Domain, Socket, Type};
 
@@ -108,6 +108,7 @@ fn set(
 }
 
 const SLIDER: WidgetId = WidgetId(900);
+const BUTTON: WidgetId = WidgetId(901);
 
 /// Puts a slider on the console that is at 0 and follows this control.
 fn put_slider(screen: &Screen, universe: u16, channel: u32, cx: &mut TestAppContext) {
@@ -138,6 +139,24 @@ fn put_slider(screen: &Screen, universe: u16, channel: u32, cx: &mut TestAppCont
         apply(screen, commands, cx);
         screen.settle(cx);
     }
+}
+
+/// A button that this control presses. Returns the function that it starts and stops.
+fn put_button(screen: &Screen, channel: u32, cx: &mut TestAppContext) -> FunctionId {
+    let (any, function) = screen.session.read_with(cx, |session, _| {
+        let show = &session.now().show;
+        let mut functions = show.functions.iter();
+        let scene = functions.find(|(_, it)| matches!(it.kind, FunctionKind::Scene(_)));
+        (show.console.values().next().unwrap().clone(), *scene.unwrap().0)
+    });
+    let control = Control { universe: 0, channel, feedback: Feedback::default() };
+    let action = ButtonAction::Toggle { function: Some(function), level: None };
+    let trigger = Trigger { control: Some(control), key: None };
+    let button = WidgetKind::Button(Button { action, trigger, icon: None });
+    let button = Widget { parent: None, page: 0, kind: button, ..any };
+    apply(screen, vec![Command::PutWidget(BUTTON, button)], cx);
+    screen.settle(cx);
+    function
 }
 
 fn is_at(session: &Session, wanted: u8) -> bool {
@@ -293,10 +312,12 @@ pub fn midi_clock() {
         connect(screen, 0, &format!("Input-MIDI-{}", pad.id), cx);
         until_connected(screen, Connection::Input(0), cx);
         // Start, a beat after 23 more messages, and stop, with the controls that QLC+ makes of them.
-        for (message, times, control) in [("250", 1, 529), ("248", 23, 530), ("252", 1, 531)] {
-            put_slider(screen, 0, control, cx);
+        // Each is a press and a release, so the button turns the function on and off.
+        let messages = [("250", 1, 529, true), ("248", 23, 530, false), ("252", 1, 531, true)];
+        for (message, times, control, runs) in messages {
+            let function = put_button(screen, control, cx);
             (0..times).for_each(|_| pad.send(message));
-            until_slider(screen, 127, cx);
+            screen.wait(cx, |session| session.now().live.active.contains(&function) == runs);
         }
     });
 }
@@ -485,7 +506,7 @@ pub fn osc() {
 pub fn os2l() {
     /// What QLC+ makes of a beat, and of a button called "123456789".
     const BEAT: u32 = 8341;
-    const BUTTON: u32 = 0x906e;
+    const PAD: u32 = 0x906e;
     with_adapter(only!("OS2L", "story-os2l"), "story-os2l", |screen, cx| {
         // Nobody else has this port, and the adapter tries again until it is free.
         let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
@@ -502,7 +523,7 @@ pub fn os2l() {
         let mut program = program.into_inner().unwrap();
         for (control, message) in [
             (BEAT, r#"{"evt":"beat","pos":0}"#),
-            (BUTTON, r#"{"evt":"btn","name":"123456789","state":"on"}"#),
+            (PAD, r#"{"evt":"btn","name":"123456789","state":"on"}"#),
         ] {
             put_slider(screen, 0, control, cx);
             program.write_all(message.as_bytes()).unwrap();

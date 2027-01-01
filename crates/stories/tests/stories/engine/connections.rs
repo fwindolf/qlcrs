@@ -395,10 +395,11 @@ fn midi_clock() {
         let mut stage = with_devices();
         stage.put_button(0, channel);
         stage.connect(0, input(device.patch("MIDI")));
-        device.sends(&format!("{channel} 127\n"));
+        // The release comes at once.
+        let pressed = format!("{channel} 127\n{channel} 0\n");
+        device.sends(&pressed);
         stage.until_runs(true);
-        // There is no release in between.
-        device.sends(&format!("{channel} 127\n{channel} 127\n"));
+        device.sends(&pressed.repeat(2));
         stage.until_runs(false);
     }
 }
