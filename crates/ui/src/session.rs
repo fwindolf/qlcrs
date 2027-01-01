@@ -13,7 +13,7 @@ use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Sn
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
 use qlcrs_language::{heard, tr};
 
-use crate::launch::{Launch, LaunchError, WebPage};
+use crate::launch::{Connected, Launch, LaunchError, WebPage};
 
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -777,7 +777,7 @@ enum Asker {
 
 /// Like [`Launch::connect`], but the messages can be awaited.
 fn connect(launch: &Launch) -> Result<(Client, Snapshot, Messages), LaunchError> {
-    let (client, snapshot, messages) = launch.connect()?;
+    let Connected { client, snapshot, messages, .. } = launch.connect()?;
     let (forward, awaited) = unbounded();
     std::thread::spawn(move || {
         messages.into_iter().try_for_each(|message| forward.unbounded_send(message))

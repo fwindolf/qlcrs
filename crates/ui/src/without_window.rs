@@ -10,7 +10,7 @@ use qlcrs_core::LiveAction;
 use qlcrs_language::tr;
 
 use crate::arguments::Options;
-use crate::launch::{Launch, LaunchError};
+use crate::launch::{Connected, Launch, LaunchError};
 use crate::session::Operate;
 
 /// How often it looks whether it has to stop.
@@ -37,8 +37,10 @@ pub fn run(options: Options, stops: &AtomicBool) -> Result<(), String> {
         None => Ok(()),
     });
     if started.is_err() {
-        // There is no window where somebody could end it.
-        engine.end()?;
+        if !engine.was_running {
+            // There is no window where somebody could end it.
+            engine.end()?;
+        }
         return started;
     }
     println!("Ctrl+C ends the show.");
@@ -70,17 +72,19 @@ struct Engine {
     client: Client,
     messages: Receiver<FromEngine>,
     mirror: Mirror,
+    was_running: bool,
 }
 
 impl Engine {
     fn join(launch: &Launch) -> Result<Self, String> {
-        let (client, now, messages) = launch.connect().map_err(|error| match error {
+        let connected = launch.connect().map_err(|error| match error {
             LaunchError::NoResources => {
                 "The fixtures of QLC+ are missing. Say where it is with --resources.".into()
             }
             LaunchError::Failed(reason) => reason,
         })?;
-        Ok(Self { client, messages, mirror: Mirror::new(now) })
+        let Connected { client, snapshot, messages, was_running } = connected;
+        Ok(Self { client, messages, mirror: Mirror::new(snapshot), was_running })
     }
 
     /// Waits for the answer.
@@ -132,5 +136,47 @@ impl Engine {
             Some(_) => Ok(()),
             None => self.ask(Request::Shutdown),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use qlcrs_api::Right;
+    use qlcrs_core::FunctionId;
+
+    use super::*;
+    use crate::arguments;
+    use crate::testing::{end_engines, project, start_engine};
+
+    /// Of the test project.
+    const SCENE: FunctionId = FunctionId(3);
+
+    #[test]
+    fn a_project_that_cannot_be_opened_leaves_a_running_show_alone() {
+        let socket = format!("qlcrs-ui-missing-project-{}", std::process::id());
+        start_engine(&socket, |_| None);
+        let connect = |name| Client::connect(&socket, name, Right::ALL.into()).unwrap();
+        let (mut browser, _, messages) = connect(WEB_CLIENTS[0]);
+        let mut ask = |request| {
+            let asked = browser.ask(request).unwrap();
+            messages.iter().find_map(|message| match message {
+                FromEngine::Answer { id, result } if id == asked => Some(result),
+                _ => None,
+            })
+        };
+        ask(Request::Open(project())).unwrap().unwrap();
+        ask(Request::Act(LiveAction::Start(SCENE))).unwrap().unwrap();
+
+        let missing = OsString::from("/missing/show.qxw");
+        let line = ["--nogui".into(), "--socket".into(), socket.clone().into(), missing];
+        let options = arguments::parse(line).unwrap();
+        run(options, &AtomicBool::new(false)).unwrap_err();
+
+        assert!(ask(Request::StageValues).is_some(), "the engine has ended");
+        let (_client, now, _messages) = connect("After");
+        assert!(now.live.active.contains(&SCENE));
+        end_engines();
     }
 }

@@ -60,12 +60,25 @@ impl From<io::Error> for LaunchError {
     }
 }
 
-type Connected = (Client, Snapshot, Receiver<FromEngine>);
+pub struct Connected {
+    pub client: Client,
+    pub snapshot: Snapshot,
+    pub messages: Receiver<FromEngine>,
+    /// The engine was running already, perhaps with a show that somebody else needs.
+    pub was_running: bool,
+}
+
+impl Connected {
+    fn to(socket: &str, was_running: bool) -> io::Result<Self> {
+        let (client, snapshot, messages) = Client::connect(socket, CLIENT, Right::ALL.into())?;
+        Ok(Self { client, snapshot, messages, was_running })
+    }
+}
 
 impl Launch {
     /// Joins the running engine, so a show survives a restart of the user interface.
     pub fn connect(&self) -> Result<Connected, LaunchError> {
-        match Client::connect(&self.socket, CLIENT, Right::ALL.into()) {
+        match Connected::to(&self.socket, true) {
             Ok(connected) => return Ok(connected),
             // It runs, but it does not accept this client.
             Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
@@ -81,7 +94,7 @@ impl Launch {
         let until = Instant::now() + START;
         loop {
             thread::sleep(Duration::from_millis(50));
-            match Client::connect(&self.socket, CLIENT, Right::ALL.into()) {
+            match Connected::to(&self.socket, false) {
                 Ok(connected) => {
                     // Collects the program when it ends. It is not ended with this one.
                     thread::spawn(move || engine.wait());

@@ -544,7 +544,7 @@ fn write_log() {
     options.launch.resources = Some(folder.join("qlc"));
     options.launch.socket = format!("qlcrs-story-log-{}", std::process::id());
     options.check_log();
-    let (mut client, ..) = options.launch.connect().unwrap();
+    let mut client = options.launch.connect().unwrap().client;
     client.ask(Request::Shutdown).unwrap();
     assert!(fs::read_to_string(&log).unwrap().contains("Broken.qxf"));
     fs::remove_dir_all(folder).unwrap();
