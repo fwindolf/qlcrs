@@ -8,6 +8,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::ControlKind;
+use qlcrs_language::tr;
 
 use super::profile_draft::{MESSAGE_NAMES, Message, Midi, note_name};
 use crate::shared::choice::{Choices, choices, named, show};
@@ -67,7 +68,7 @@ impl ChannelForm {
     ) -> Self {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(if now.channel.is_none() { "Mixed" } else { "" })
+                .placeholder(if now.channel.is_none() { tr!("Mixed") } else { "" })
                 .default_value(now.name)
         });
         let (kinds, hears_kind) =
@@ -87,14 +88,15 @@ impl ChannelForm {
             }));
             field
         };
-        let number = now.channel.map(|channel| field("Number", channel + 1, 1..=65535, window, cx));
+        let number =
+            now.channel.map(|channel| field(tr!("Number"), channel + 1, 1..=65535, window, cx));
         let midi = now.channel.filter(|_| is_midi).map(|channel| {
             let midi = Midi::of(channel);
             let midi =
                 midi.unwrap_or(Midi { channel: 0, message: Message::ControlChange, parameter: 0 });
             (
-                field("MIDI channel", midi.channel + 1, 1..=16, window, cx),
-                field("Parameter", midi.parameter, 0..=127, window, cx),
+                field(tr!("MIDI channel"), midi.channel + 1, 1..=16, window, cx),
+                field(tr!("Parameter"), midi.parameter, 0..=127, window, cx),
                 midi.message,
             )
         });
@@ -180,32 +182,34 @@ impl ChannelForm {
 impl Render for ChannelForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = div().id("channel-name").test_support();
-        let name = name.child(Input::new(&self.name).aria_label("Name"));
+        let name = name.child(Input::new(&self.name).aria_label(tr!("Name")));
         let kinds = div().id("channel-kind").test_support();
-        let kinds =
-            kinds.child(Select::new(&self.kinds).placeholder("Mixed").accessibility_label("Type"));
+        let kinds = kinds.child(
+            Select::new(&self.kinds).placeholder(tr!("Mixed")).accessibility_label(tr!("Type")),
+        );
         let midi = self.midi.as_ref().map(|midi| {
             let message = div().id("midi-message").test_support();
-            let message = message.child(Select::new(&midi.message).accessibility_label("Message"));
+            let message =
+                message.child(Select::new(&midi.message).accessibility_label(tr!("Message")));
             let note = midi.chosen.has_note().then(|| note_name(midi.parameter.read(cx).value(cx)));
             v_flex()
                 .gap_2()
                 .pt_2()
                 .child(midi.channel.clone())
-                .child(line("Message", message, cx))
+                .child(line(tr!("Message"), message, cx))
                 .child(midi.parameter.clone())
-                .children(note.map(|note| line("Note", note, cx)))
+                .children(note.map(|note| line(tr!("Note"), note, cx)))
         });
         let taken = self.is_taken(cx).then(|| {
-            let text = format!("Channel {} exists already.", self.channel(cx) + 1);
+            let text = tr!("Channel {number} exists already.", number = self.channel(cx) + 1);
             let text = div().id("channel-taken").test_support().text_sm().child(text);
             text.text_color(colours(cx).danger_ink)
         });
         v_flex()
             .gap_2()
-            .child(line("Name", name, cx))
+            .child(line(tr!("Name"), name, cx))
             .children(self.number.clone())
-            .child(line("Type", kinds, cx))
+            .child(line(tr!("Type"), kinds, cx))
             .children(midi)
             .child(div().h_5().children(taken))
     }
@@ -224,7 +228,7 @@ pub fn ask_for_channel(
     let (asked, filled) = (form.clone(), form.clone());
     let ready = move |cx: &App| !filled.read(cx).is_taken(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |window, cx| {
+    ask_when(title, form.clone(), (tr!("OK"), ready), width, window, cx, move |window, cx| {
         let form = asked.read(cx);
         if form.is_taken(cx) {
             return false;
@@ -258,13 +262,13 @@ struct EntryForm {
 impl Render for EntryForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = div().id("entry-label").test_support();
-        let label = label.child(Input::new(&self.label).aria_label("Label"));
+        let label = label.child(Input::new(&self.label).aria_label(tr!("Label")));
         let colour = self.colour.map(|colour| {
             let swatch = div()
                 .id("entry-colour")
                 .test_support()
                 .role(Role::Button)
-                .aria_label(format!("Color #{colour:06x}"))
+                .aria_label(tr!("Color #{colour}", colour = format!("{colour:06x}")))
                 .tab_index(0)
                 .focus_visible(|swatch| swatch.shadow(focus_ring(cx)))
                 .w_16()
@@ -276,7 +280,7 @@ impl Render for EntryForm {
                 .cursor_pointer()
                 .on_click(cx.listener(move |_, _, window, cx| {
                     let this = cx.weak_entity();
-                    pick_colour("Color", colour, window, cx, move |colour, cx| {
+                    pick_colour(tr!("Color"), colour, window, cx, move |colour, cx| {
                         // The window may be closed by now.
                         _ = this.update(cx, |this, cx| {
                             this.colour = Some(colour);
@@ -284,9 +288,13 @@ impl Render for EntryForm {
                         });
                     });
                 }));
-            line("Color", swatch, cx)
+            line(tr!("Color"), swatch, cx)
         });
-        v_flex().gap_2().child(self.value.clone()).child(line("Label", label, cx)).children(colour)
+        v_flex()
+            .gap_2()
+            .child(self.value.clone())
+            .child(line(tr!("Label"), label, cx))
+            .children(colour)
     }
 }
 
@@ -307,7 +315,7 @@ pub fn ask_for_entry(
     let (asked, then) = (form.clone(), Rc::new(then));
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let ready = |_: &App| true;
-    ask_when(title, form.clone(), ("OK", ready), width, window, cx, move |_, cx| {
+    ask_when(title, form.clone(), (tr!("OK"), ready), width, window, cx, move |_, cx| {
         let form = asked.read(cx);
         let entry = Entry {
             value: form.value.read(cx).value(cx),

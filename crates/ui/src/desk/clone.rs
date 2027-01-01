@@ -3,6 +3,7 @@
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_core::CueStackId;
+use qlcrs_language::tr;
 
 use super::Desk;
 use crate::session::Session;
@@ -25,7 +26,8 @@ impl Render for CloneForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stacks = &self.session.read(cx).now().show.cue_stacks;
         let has_cues = stacks.get(&self.playback(cx)).is_some_and(|stack| !stack.cues.is_empty());
-        let warning = has_cues.then_some("This playback has cues already. They will be replaced.");
+        let warning =
+            has_cues.then_some(tr!("This playback has cues already. They will be replaced."));
         v_flex()
             .gap_2()
             .child(self.playback.clone())
@@ -40,7 +42,7 @@ impl Desk {
         // The first other one, as in QLC+.
         let next = if self.stack.0 == 0 { 2 } else { 1 };
         let playback = cx.new(|cx| {
-            NumberField::new("clone-to", "Clone to playback", next, 1..=count, window, cx)
+            NumberField::new("clone-to", tr!("Clone to playback"), next, 1..=count, window, cx)
         });
         let session = self.session.clone();
         let form = cx.new(|cx| {
@@ -50,7 +52,7 @@ impl Desk {
         let this = cx.weak_entity();
         let shown = form.clone();
         let width = rems(26.0).to_pixels(window.rem_size());
-        ask("Clone cue stack", form, "Clone", width, window, cx, move |window, cx| {
+        ask(tr!("Clone cue stack"), form, tr!("Clone"), width, window, cx, move |window, cx| {
             let to = shown.read(cx).playback(cx);
             // The desk may be closed by now.
             _ = this.update(cx, |this, cx| this.clone_to(to, window, cx));

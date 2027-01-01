@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, ControlKind, InputProfile, InputProtocol, ProfileControl, Show};
+use qlcrs_language::{text, tr, translate};
 
 use super::profile_draft::{Detection, moves, set_kind};
 use super::profile_forms::{ChannelEntry, Entry, LABEL, ask_for_channel, ask_for_entry, line};
@@ -43,10 +44,10 @@ enum Tab {
 }
 
 const TABS: [(Tab, &str); 4] = [
-    (Tab::General, "General"),
-    (Tab::Mapping, "Input Mapping"),
-    (Tab::Colours, "Colors"),
-    (Tab::Variants, "MIDI Channels"),
+    (Tab::General, text!("General")),
+    (Tab::Mapping, text!("Input Mapping")),
+    (Tab::Colours, text!("Colors")),
+    (Tab::Variants, text!("MIDI Channels")),
 ];
 
 /// The fields for what the selected channels do.
@@ -90,7 +91,7 @@ struct ProfileEditor {
 }
 
 fn variants(profile: &InputProfile) -> Vec<Choice<Option<u8>>> {
-    let usual = Choice { value: None, title: "From plugin settings".into() };
+    let usual = Choice { value: None, title: tr!("From plugin settings").into() };
     let others = profile.variants.iter().map(|(&value, name)| Choice {
         value: Some(value),
         title: match name.is_empty() {
@@ -139,7 +140,7 @@ impl ProfileEditor {
         show(&protocols, &draft.protocol, window, cx);
         hears.push(hears_protocol);
         let (relative, hears_relative) = choices(
-            named(&[(false, "Absolute"), (true, "Relative")]),
+            named(&[(false, text!("Absolute")), (true, text!("Relative"))]),
             window,
             cx,
             |this: &mut Self, relative, window, cx| {
@@ -172,10 +173,10 @@ impl ProfileEditor {
         };
         let behaviour = Behaviour {
             relative,
-            sensitivity: field("sensitivity", "Sensitivity", 10..=100, cx),
-            step: field("encoder-sensitivity", "Sensitivity", 1..=20, cx),
-            off: field("lower-value", "Lower value", 0..=255, cx),
-            on: field("upper-value", "Upper value", 0..=255, cx),
+            sensitivity: field("sensitivity", tr!("Sensitivity"), 10..=100, cx),
+            step: field("encoder-sensitivity", tr!("Sensitivity"), 1..=20, cx),
+            off: field("lower-value", tr!("Lower value"), 0..=255, cx),
+            on: field("upper-value", tr!("Upper value"), 0..=255, cx),
             variant: variant_field(&draft, window, cx),
         };
         hears.push(cx.subscribe(&session, |this, _, used: &ControlUsed, cx| {
@@ -273,11 +274,11 @@ impl ProfileEditor {
         let extra = self
             .common(|control| (control.kind == ControlKind::Button).then_some(control.extra_press));
         [
-            ("Type", self.common(|control| Some(control.kind)).is_none()),
-            ("Sensitivity", has_sensitivity && sensitivity.is_none()),
-            ("Extra Press/Release", is_button && extra.is_none()),
-            ("Lower value", is_button && button(|it| it.off).is_none()),
-            ("Upper value", is_button && button(|it| it.on).is_none()),
+            (tr!("Type"), self.common(|control| Some(control.kind)).is_none()),
+            (tr!("Sensitivity"), has_sensitivity && sensitivity.is_none()),
+            (tr!("Extra Press/Release"), is_button && extra.is_none()),
+            (tr!("Lower value"), is_button && button(|it| it.off).is_none()),
+            (tr!("Upper value"), is_button && button(|it| it.on).is_none()),
         ]
         .into_iter()
         .filter_map(|(name, is_mixed)| is_mixed.then_some(name))
@@ -449,7 +450,7 @@ impl ProfileEditor {
         let now =
             ChannelEntry { channel: Some(0), name: String::new(), kind: Some(ControlKind::Button) };
         let rest = (self.draft.protocol == InputProtocol::Midi, self.taken(None));
-        ask_for_channel("Add channel", now, rest, window, cx, move |entry, window, cx| {
+        ask_for_channel(tr!("Add channel"), now, rest, window, cx, move |entry, window, cx| {
             // The window may be closed by now.
             _ = this.update(cx, |this, cx| {
                 let Some(channel) = entry.channel else { return };
@@ -476,7 +477,7 @@ impl ProfileEditor {
         let only = only.and_then(|channel| Some((channel, self.draft.controls.get(&channel)?)));
         let (title, now) = match only {
             Some((channel, control)) => (
-                "Edit channel".to_owned(),
+                tr!("Edit channel").to_owned(),
                 ChannelEntry {
                     channel: Some(channel),
                     name: control.name.clone(),
@@ -487,7 +488,7 @@ impl ProfileEditor {
             None => {
                 let name = self.common(|control| Some(control.name.clone())).unwrap_or_default();
                 let kind = self.common(|control| Some(control.kind));
-                let title = format!("Edit {} channels", self.selected.len());
+                let title = tr!("Edit {count} channels", count = self.selected.len());
                 (title, ChannelEntry { channel: None, name, kind })
             }
         };
@@ -524,8 +525,8 @@ impl ProfileEditor {
             self.remove_channels(&gone, window, cx);
             return;
         }
-        let question = format!("Delete all {} selected channels?", gone.len());
-        let answer = choose(question, None, (&["Delete", "Cancel"], 1), window, cx);
+        let question = tr!("Delete all {count} selected channels?", count = gone.len());
+        let answer = choose(question, None, (&[text!("Delete"), text!("Cancel")], 1), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 _ = this.update_in(cx, |this, window, cx| {
@@ -563,21 +564,28 @@ impl ProfileEditor {
     fn add_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let now = Entry { value: 0, label: String::new(), colour: Some(0xff_ffff) };
-        ask_for_entry("Add color", ("Value", 0..=255), now, window, cx, move |entry, cx| {
-            _ = this.update(cx, |this, cx| {
-                let value = entry.value as u8;
-                this.draft.colours.insert(value, (entry.label, entry.colour.unwrap_or(0)));
-                this.colour = Some(value);
-                cx.notify();
-            });
-        });
+        ask_for_entry(
+            tr!("Add color"),
+            (tr!("Value"), 0..=255),
+            now,
+            window,
+            cx,
+            move |entry, cx| {
+                _ = this.update(cx, |this, cx| {
+                    let value = entry.value as u8;
+                    this.draft.colours.insert(value, (entry.label, entry.colour.unwrap_or(0)));
+                    this.colour = Some(value);
+                    cx.notify();
+                });
+            },
+        );
     }
 
     fn add_variant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let now = Entry { value: 1, label: String::new(), colour: None };
-        let (title, window_handle) = ("Add MIDI channel", window.window_handle());
-        ask_for_entry(title, ("MIDI channel", 1..=16), now, window, cx, move |entry, cx| {
+        let (title, window_handle) = (tr!("Add MIDI channel"), window.window_handle());
+        ask_for_entry(title, (tr!("MIDI channel"), 1..=16), now, window, cx, move |entry, cx| {
             let this = this.clone();
             // The window is busy with the one that asks.
             cx.defer(move |cx| {
@@ -637,8 +645,9 @@ impl ProfileEditor {
         if now == self.original {
             return true;
         }
-        let question = "Discard the changes to this input profile?";
-        let answer = choose(question, None, (&["Discard", "Keep editing"], 1), window, cx);
+        let question = tr!("Discard the changes to this input profile?");
+        let answer =
+            choose(question, None, (&[text!("Discard"), text!("Keep editing")], 1), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 // It may be saved by now.
@@ -689,7 +698,11 @@ impl ProfileEditor {
         self.session.update(cx, |session, cx| {
             let commands = follow(&session.ahead(), self.before.as_deref(), profile);
             if !commands.is_empty() {
-                session.edit(format!("Change input profile {}", profile.name()), commands, cx);
+                session.edit(
+                    tr!("Change input profile {name}", name = profile.name()),
+                    commands,
+                    cx,
+                );
             }
         });
     }
@@ -825,27 +838,28 @@ impl ProfileEditor {
             div().id(id).test_support().child(Input::new(field).aria_label(label))
         };
         let protocols = div().id("profile-type").test_support();
-        let protocols = protocols.child(Select::new(&self.protocols).accessibility_label("Type"));
+        let protocols =
+            protocols.child(Select::new(&self.protocols).accessibility_label(tr!("Type")));
         let midi = (self.draft.protocol == InputProtocol::Midi).then(|| {
             let note_off = Checkbox::new("note-off")
-                .label("When MIDI notes are used, send a Note Off when value is 0")
+                .label(tr!("When MIDI notes are used, send a Note Off when value is 0"))
                 .checked(self.draft.note_off)
                 .on_change(cx.listener(|this, &on: &bool, _, cx| {
                     this.draft.note_off = on;
                     cx.notify();
                 }));
-            let title = div().text_sm().font_semibold().child("MIDI Global Settings");
+            let title = div().text_sm().font_semibold().child(tr!("MIDI Global Settings"));
             v_flex().pt_2().gap_2().child(title).child(note_off)
         });
         v_flex()
             .gap_2()
             .child(line(
-                "Manufacturer",
-                text("manufacturer", "Manufacturer", &self.manufacturer),
+                tr!("Manufacturer"),
+                text("manufacturer", tr!("Manufacturer"), &self.manufacturer),
                 cx,
             ))
-            .child(line("Model", text("model", "Model", &self.model), cx))
-            .child(line("Type", protocols, cx))
+            .child(line(tr!("Model"), text("model", tr!("Model"), &self.model), cx))
+            .child(line(tr!("Type"), protocols, cx))
             .children(midi)
     }
 
@@ -890,19 +904,24 @@ impl ProfileEditor {
             .flex_shrink_0()
             .gap_1()
             .child(
-                tool("add-channel", QlcIcon::Add, "Add a new channel description", true)
+                tool("add-channel", QlcIcon::Add, tr!("Add a new channel description"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool("remove-channel", QlcIcon::Remove, "Remove the selected channels", is_any)
-                    .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
+                tool(
+                    "remove-channel",
+                    QlcIcon::Remove,
+                    tr!("Remove the selected channels"),
+                    is_any,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
             .child(
-                tool("edit-channel", QlcIcon::Edit, "Edit the selected channel", is_any)
+                tool("edit-channel", QlcIcon::Edit, tr!("Edit the selected channel"), is_any)
                     .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
             )
             .child({
-                let name = "Automatically add channels to the list when you use the controls";
+                let name = tr!("Automatically add channels to the list when you use the controls");
                 switch("detect", QlcIcon::Wizard, name, true, detects, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.detect(cx)))
             });
@@ -915,11 +934,11 @@ impl ProfileEditor {
             }),
         );
         let columns = [
-            first_column().child("Channel"),
-            div().flex_1().child("Name"),
-            last_column().child("Type"),
+            first_column().child(tr!("Channel")),
+            div().flex_1().child(tr!("Name")),
+            last_column().child(tr!("Type")),
         ];
-        let list = frame("profile-channel-list", "Channels", cx)
+        let list = frame("profile-channel-list", tr!("Channels"), cx)
             .track_focus(&self.list)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.press(&event.keystroke, window, cx) {
@@ -930,7 +949,7 @@ impl ProfileEditor {
             .child(titles(columns, cx))
             .children((count == 0 && !detects).then(|| {
                 let text =
-                    "No channels. Turn on the wizard and use the controls, or add them here.";
+                    tr!("No channels. Turn on the wizard and use the controls, or add them here.");
                 div().p_2().text_sm().text_color(colours(cx).ink_muted).child(text)
             }))
             .child(rows.flex_1().min_h_0().track_scroll(&self.scroll));
@@ -950,20 +969,20 @@ impl ProfileEditor {
         };
         let (count, mixed) = (self.selected.len(), self.mixed());
         let mut text = match count {
-            1 => "Behaviour".to_owned(),
-            _ => format!("Behaviour of {count} channels"),
+            1 => tr!("Behaviour").to_owned(),
+            _ => tr!("Behaviour of {count} channels", count),
         };
         if !mixed.is_empty() {
-            text = format!("{text}. Mixed: {}", mixed.join(", "));
+            text = tr!("{text}. Mixed: {fields}", text, fields = mixed.join(", "));
         }
         let title = div().id("behaviour").test_support().min_w_0().truncate().text_sm();
         let title = title.font_semibold().child(text);
         match lead.kind {
             ControlKind::Slider | ControlKind::Knob => {
                 let movement = Select::new(&fields.relative)
-                    .placeholder("Mixed")
-                    .accessibility_label("Movement");
-                let movement = select("movement", "Movement", movement.into_any_element());
+                    .placeholder(tr!("Mixed"))
+                    .accessibility_label(tr!("Movement"));
+                let movement = select("movement", tr!("Movement"), movement.into_any_element());
                 view.child(title).child(
                     h_flex()
                         .gap_4()
@@ -976,19 +995,19 @@ impl ProfileEditor {
                 .child(h_flex().gap_4().child(half().child(fields.step.clone())).child(half())),
             ControlKind::Button => {
                 let extra = Checkbox::new("extra-press")
-                    .label("Generate an extra Press/Release when toggled")
+                    .label(tr!("Generate an extra Press/Release when toggled"))
                     .checked(lead.extra_press)
                     .on_change(cx.listener(|this, &on: &bool, _, cx| {
                         this.change_buttons(cx, |control| control.extra_press = on);
                     }));
                 let variant = has_variants.then(|| {
                     let field = Select::new(&fields.variant.0)
-                        .placeholder("Mixed")
-                        .accessibility_label("MIDI channel");
-                    select("button-midi-channel", "MIDI channel", field.into_any_element())
+                        .placeholder(tr!("Mixed"))
+                        .accessibility_label(tr!("MIDI channel"));
+                    select("button-midi-channel", tr!("MIDI channel"), field.into_any_element())
                 });
                 view.child(h_flex().gap_4().justify_between().child(title).child(extra))
-                    .child(div().text_sm().child("Custom feedback"))
+                    .child(div().text_sm().child(tr!("Custom feedback")))
                     .child(
                         h_flex()
                             .gap_4()
@@ -1006,14 +1025,14 @@ impl ProfileEditor {
             .flex_shrink_0()
             .gap_1()
             .child(
-                tool("add-colour", QlcIcon::Add, "Add a new color", true)
+                tool("add-colour", QlcIcon::Add, tr!("Add a new color"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add_colour(window, cx))),
             )
             .child(
                 tool(
                     "remove-colour",
                     QlcIcon::Remove,
-                    "Remove the selected color",
+                    tr!("Remove the selected color"),
                     self.colour.is_some(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.remove_colour(cx))),
@@ -1033,11 +1052,11 @@ impl ProfileEditor {
         });
         let rows: Vec<_> = rows.collect();
         let columns = [
-            first_column().child("Value"),
-            div().flex_1().child("Label"),
-            last_column().child("Color"),
+            first_column().child(tr!("Value")),
+            div().flex_1().child(tr!("Label")),
+            last_column().child(tr!("Color")),
         ];
-        let list = frame("profile-colours", "Colors", cx)
+        let list = frame("profile-colours", tr!("Colors"), cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let values: Vec<_> = this.draft.colours.keys().copied().collect();
                 if let Some(value) = step(&event.keystroke.key, this.colour, &values) {
@@ -1060,14 +1079,14 @@ impl ProfileEditor {
             .flex_shrink_0()
             .gap_1()
             .child(
-                tool("add-midi-channel", QlcIcon::Add, "Add a new MIDI channel", true)
+                tool("add-midi-channel", QlcIcon::Add, tr!("Add a new MIDI channel"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add_variant(window, cx))),
             )
             .child(
                 tool(
                     "remove-midi-channel",
                     QlcIcon::Remove,
-                    "Remove the selected MIDI channel",
+                    tr!("Remove the selected MIDI channel"),
                     self.variant.is_some(),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.remove_variant(window, cx))),
@@ -1085,8 +1104,8 @@ impl ProfileEditor {
                 .test_support()
         });
         let rows: Vec<_> = rows.collect();
-        let columns = [first_column().child("Channel"), div().flex_1().child("Name")];
-        let list = frame("profile-midi-channels", "MIDI channels", cx)
+        let columns = [first_column().child(tr!("Channel")), div().flex_1().child(tr!("Name"))];
+        let list = frame("profile-midi-channels", tr!("MIDI channels"), cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let values: Vec<_> = this.draft.variants.keys().copied().collect();
                 if let Some(value) = step(&event.keystroke.key, this.variant, &values) {
@@ -1113,7 +1132,7 @@ impl Render for ProfileEditor {
         let tabs = TabBar::new("profile-tabs")
             .segmented()
             .selected_index(self.tab as usize)
-            .children(TABS.map(|(_, name)| name))
+            .children(TABS.map(|(_, name)| translate(name)))
             .on_click(cx.listener(|this, &tab: &usize, window, cx| {
                 this.take_numbers(cx);
                 this.show_lead(window, cx);
@@ -1129,15 +1148,16 @@ impl Render for ProfileEditor {
         let show = &self.session.read(cx).now().show;
         let hears = show.universes.values().any(|universe| universe.input.is_some());
         let (is_problem, note) = match self.replaces(cx) {
-            Some(name) => (true, format!("{name} exists already. OK replaces it.")),
+            Some(name) => (true, tr!("{name} exists already. OK replaces it.", name)),
             None if self.detection.is_none() || self.tab != Tab::Mapping => (false, String::new()),
             None if !hears => {
-                let text = "No universe has an input. Choose one in \u{201c}Mapping\u{201d} first.";
+                let text = tr!("No universe has an input. Choose one in “Mapping” first.");
                 (true, text.into())
             }
             None => {
-                let text =
-                    "Use every control once. Knobs are added as sliders, so change their type.";
+                let text = tr!(
+                    "Use every control once. Knobs are added as sliders, so change their type."
+                );
                 (false, text.into())
             }
         };
@@ -1175,8 +1195,8 @@ pub fn edit_profile(
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
     let title = match &editor.read(cx).before {
-        Some(name) => format!("Input Profile Editor: {name}"),
-        None => "Input Profile Editor".into(),
+        Some(name) => tr!("Input Profile Editor: {name}", name),
+        None => tr!("Input Profile Editor").into(),
     };
     let left = editor.clone();
     let take = move |window: &mut Window, cx: &mut App| {
@@ -1187,7 +1207,7 @@ pub fn edit_profile(
     let leave = move |window: &mut Window, cx: &mut App| {
         left.update(cx, |editor, cx| editor.leave(window, cx))
     };
-    ask_and_keep(title, editor.clone(), ("OK", ready), width, window, cx, (take, leave));
+    ask_and_keep(title, editor.clone(), (tr!("OK"), ready), width, window, cx, (take, leave));
     let editor = editor.read(cx);
     if is_new {
         editor.manufacturer.clone().update(cx, |field, cx| field.focus(window, cx));

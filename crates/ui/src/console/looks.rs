@@ -7,6 +7,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 use qlcrs_core::{Widget, WidgetId, WidgetKind};
+use qlcrs_language::tr;
 
 use super::editing::names;
 use super::widgets::Around;
@@ -70,33 +71,34 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let asked = self.ask_about_these(ids, "Rename widget", cx);
+        let asked = self.ask_about_these(ids, tr!("Rename widget"), cx);
         let Some((ids, last, title)) = asked else { return };
         let console = &self.session.read(cx).now().show.console;
         let name = console.get(&last).map_or(String::new(), |widget| widget.caption.clone());
         let is_same = |id| console.get(id).is_none_or(|widget| widget.caption == name);
-        let (name, hint) = if ids.iter().all(is_same) { (name, "") } else { ("".into(), "Mixed") };
+        let (name, hint) =
+            if ids.iter().all(is_same) { (name, "") } else { ("".into(), tr!("Mixed")) };
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(name.clone()));
         let shown = input.clone();
         let form = cx.new(|_| {
             Form::new(move |_, _| {
-                let input = Input::new(&shown).aria_label("Caption");
-                let line = h_flex().gap_2().child("Caption");
+                let input = Input::new(&shown).aria_label(tr!("Caption"));
+                let line = h_flex().gap_2().child(tr!("Caption"));
                 line.child(div().id("caption").test_support().flex_1().child(input))
                     .into_any_element()
             })
         });
         let this = cx.weak_entity();
         let typed = input.clone();
-        ask(title, form, "OK", WIDTH, window, cx, move |_, cx| {
+        ask(title, form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
             let new = typed.read(cx).value().to_string();
             if new == name {
                 return true;
             }
             // The console may be closed by now.
             _ = this.update(cx, |this, cx| {
-                this.change_all("Rename", &ids, |widget| widget.caption.clone_from(&new), cx);
+                this.change_all(tr!("Rename"), &ids, |widget| widget.caption.clone_from(&new), cx);
             });
             true
         });
@@ -107,7 +109,7 @@ impl Console {
     }
 
     pub(super) fn choose_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about("Background colour", cx) else { return };
+        let Some((ids, last, title)) = self.ask_about(tr!("Background colour"), cx) else { return };
         let now = code(self.seen_look(last, cx).background);
         let this = cx.weak_entity();
         pick_colour(title, now, window, cx, move |colour, cx| {
@@ -117,12 +119,13 @@ impl Console {
                 widget.style.picture = None;
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Background colour", &ids, set, cx));
+            _ = this
+                .update(cx, |this, cx| this.change_all(tr!("Background colour"), &ids, set, cx));
         });
     }
 
     pub(super) fn choose_text_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about("Font colour", cx) else { return };
+        let Some((ids, last, title)) = self.ask_about(tr!("Font colour"), cx) else { return };
         let widget = self.session.read(cx).now().show.console.get(&last);
         let own = widget.and_then(|widget| widget.style.foreground);
         let now = own.unwrap_or_else(|| code(readable_on(self.seen_look(last, cx).background)));
@@ -130,14 +133,14 @@ impl Console {
         pick_colour(title, now, window, cx, move |colour, cx| {
             let set = |widget: &mut Widget| widget.style.foreground = Some(colour);
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Font colour", &ids, set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Font colour"), &ids, set, cx));
         });
     }
 
     pub(super) fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.looked_at();
         let opened = self.opened;
-        pick_file("Select background image", window, cx, move |this, path, _, cx| {
+        pick_file(tr!("Select background image"), window, cx, move |this, path, _, cx| {
             if this.opened == opened && this.is_designing() {
                 this.set_picture(&ids, &path, cx);
             }
@@ -151,13 +154,13 @@ impl Console {
             // As in QLC+, only one of them is set.
             widget.style.background = None;
         };
-        self.change_all("Background image", ids, set, cx);
+        self.change_all(tr!("Background image"), ids, set, cx);
     }
 
     pub(super) fn choose_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.editing.selected.clone();
         let opened = self.opened;
-        pick_file("Select button icon", window, cx, move |this, path, _, cx| {
+        pick_file(tr!("Select button icon"), window, cx, move |this, path, _, cx| {
             if this.opened == opened && this.is_designing() {
                 this.set_icon(&ids, Some(&path), cx);
             }
@@ -177,7 +180,7 @@ impl Console {
                 button.icon.clone_from(&icon);
             }
         };
-        self.change_all("Icon", ids, set, cx);
+        self.change_all(tr!("Icon"), ids, set, cx);
     }
 
     fn font_of(&self, id: WidgetId, cx: &App) -> QtFont {
@@ -186,7 +189,7 @@ impl Console {
     }
 
     pub(super) fn choose_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about("Font", cx) else { return };
+        let Some((ids, last, title)) = self.ask_about(tr!("Font"), cx) else { return };
         let before = self.font_of(last, cx);
         let this = cx.weak_entity();
         pick_font(title, before.clone(), window, cx, move |chosen, cx| {
@@ -216,7 +219,7 @@ impl Console {
         let commands = edits::change(show, ids.iter().copied(), |id, widget| {
             widget.style.font.clone_from(&fonts[&id]);
         });
-        let label = format!("Font: {}", names(show, ids));
+        let label = tr!("Font: {names}", names = names(show, ids));
         self.edit(label, commands, cx);
     }
 }

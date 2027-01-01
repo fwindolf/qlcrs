@@ -10,6 +10,7 @@ use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, h_virtual_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{DmxChannel, FixtureId, UNIVERSE_SIZE};
+use qlcrs_language::tr;
 
 use super::{Desk, Fader, Field, OFF, PER_PAGE};
 use crate::shared::channel_mark::channel_mark;
@@ -38,7 +39,7 @@ fn reset_button(fader: Fader, is_held: bool, what: &'static str, title: &str) ->
         .flex_shrink_0()
         .icon(Icon::new(IconName::X))
         .tooltip(what)
-        .accessibility_label(format!("{what} {title}"))
+        .accessibility_label(tr!("{what} {name}", what, name = title))
         .when(!is_held, |button| button.invisible())
 }
 
@@ -82,7 +83,9 @@ impl Desk {
     pub(super) fn by_fixture(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let show = self.show(cx).clone();
         if self.patched.fixtures.is_empty() {
-            return empty("No fixtures in this universe", None, cx).size_full().into_any_element();
+            return empty(tr!("No fixtures in this universe"), None, cx)
+                .size_full()
+                .into_any_element();
         }
         let fixtures = Rc::new(self.patched.fixtures.clone());
         let rem = window.rem_size();
@@ -146,7 +149,7 @@ impl Desk {
         });
         let about = match &known {
             Some((fixture, def)) => format!("{fixture}, {}", def.name),
-            None => "No fixture".into(),
+            None => tr!("No fixture").into(),
         };
         let title = SharedString::from(format!("{}: {about}", channel + 1));
         let mark = match known {
@@ -154,7 +157,7 @@ impl Desk {
             None => div().size_5().into_any_element(),
         };
         let is_held = self.is_held(fader, cx);
-        let reset = reset_button(fader, is_held, "Reset channel", &title)
+        let reset = reset_button(fader, is_held, tr!("Reset channel"), &title)
             .on_click(cx.listener(move |this, _, _, cx| this.reset(dmx, cx)));
         self.column(fader, title, None, cx)
             .id(fader.key("column"))
@@ -225,8 +228,8 @@ impl Desk {
     pub(super) fn groups(&self, cx: &mut Context<Self>) -> AnyElement {
         let show = self.show(cx).clone();
         if show.channels_groups.is_empty() {
-            let how = "They are made on the page Fixtures.";
-            return empty("No channel groups", Some(how), cx).into_any_element();
+            let how = tr!("They are made on the page Fixtures.");
+            return empty(tr!("No channel groups"), Some(how), cx).into_any_element();
         }
         let groups = show.channels_groups.iter().map(|(id, group)| {
             let fader = Fader::Group(*id);
@@ -235,7 +238,7 @@ impl Desk {
             let shown = SharedString::from(format!("{percent}%"));
             let is_held = self.is_held(fader, cx);
             let id = *id;
-            let reset = reset_button(fader, is_held, "Reset all channels of the group", &name)
+            let reset = reset_button(fader, is_held, tr!("Reset all channels of the group"), &name)
                 .on_click(cx.listener(move |this, _, _, cx| this.reset_group(id, cx)));
             // What names of groups differ in is often at their end.
             let title = div()

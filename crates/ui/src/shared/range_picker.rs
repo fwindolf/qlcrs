@@ -14,6 +14,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Capability, ChannelDef, FixtureDef, Shows};
+use qlcrs_language::tr;
 
 use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
@@ -127,7 +128,7 @@ pub fn range_button(
     cx: &mut App,
     pick: impl Fn(u8, &mut App) + 'static,
 ) -> AnyElement {
-    let name = format!("Values of {}", ranges.channel().name);
+    let name = tr!("Values of {name}", name = ranges.channel().name);
     let trigger = Button::new(id.clone())
         .outline()
         .small()

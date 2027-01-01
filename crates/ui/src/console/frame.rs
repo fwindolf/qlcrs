@@ -7,6 +7,7 @@ use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Elsewhere, Frame, Page, Pages, Trigger, Widget, WidgetId};
+use qlcrs_language::{count, text, tr};
 
 use super::button::{PROPERTIES, name_line, tab_page};
 use super::edits::{MOST, change_frame, clones, count_behind};
@@ -17,7 +18,6 @@ use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group, number};
 use crate::shared::number_field::{Chosen, NumberField};
-use crate::shared::parts::count;
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
@@ -25,7 +25,7 @@ const MOST_PAGES: u32 = 100;
 
 /// The name in QLC+ of a page that nobody named.
 fn new_page(number: usize) -> Page {
-    Page { name: format!("Page: {}", number + 1), open: Trigger::default() }
+    Page { name: tr!("Page: {number}", number = number + 1), open: Trigger::default() }
 }
 
 struct FrameForm {
@@ -72,15 +72,17 @@ impl FrameForm {
             let (session, trigger) = (session.clone(), trigger.clone());
             cx.new(|cx| TriggerField::new(session, id, title, trigger, States::Other, cx))
         };
-        let enable = field("enable-input", "External input - Enable", &frame.enable);
-        let next = field("next-input", "External input - Next page", &pages.next);
-        let previous = field("previous-input", "External input - Previous page", &pages.previous);
-        let open = field("page-input", "External input - This page", &pages.pages[0].open);
+        let enable = field("enable-input", tr!("External input - Enable"), &frame.enable);
+        let next = field("next-input", tr!("External input - Next page"), &pages.next);
+        let previous =
+            field("previous-input", tr!("External input - Previous page"), &pages.previous);
+        let open = field("page-input", tr!("External input - This page"), &pages.pages[0].open);
         cx.subscribe(&open, |this, open, _: &TriggerChanged, cx| {
             this.pages.pages[this.page].open = open.read(cx).trigger().clone();
         })
         .detach();
-        let count = number("Number of pages", pages.pages.len() as u32, 1..=MOST_PAGES, window, cx);
+        let count =
+            number(text!("Number of pages"), pages.pages.len() as u32, 1..=MOST_PAGES, window, cx);
         cx.observe(&count, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&count, window, |this, _, Chosen(count), window, cx| {
             this.set_count(*count as usize, window, cx);
@@ -209,17 +211,17 @@ impl FrameForm {
         let form = v_flex()
             .pb_2()
             .gap_1()
-            .child(name_line("Frame name", &self.caption, cx))
+            .child(name_line(tr!("Frame name"), &self.caption, cx))
             .child(self.tick(
                 "allows-widgets",
-                "Accept child widgets",
+                tr!("Accept child widgets"),
                 allows_widgets,
                 |this, on| this.frame.allows_widgets = on,
                 cx,
             ))
             .child(self.tick(
                 "allows-resizing",
-                "Allow resizing",
+                tr!("Allow resizing"),
                 allows_resizing,
                 |this, on| this.frame.allows_resizing = on,
                 cx,
@@ -227,7 +229,7 @@ impl FrameForm {
             .child(
                 self.tick(
                     "show-header",
-                    "Show header",
+                    tr!("Show header"),
                     show_header || self.paged,
                     |this, on| this.frame.show_header = on,
                     cx,
@@ -236,7 +238,7 @@ impl FrameForm {
             )
             .child(self.tick(
                 "show-enable-button",
-                "Show enable button",
+                tr!("Show enable button"),
                 show_enable_button,
                 |this, on| this.frame.show_enable_button = on,
                 cx,
@@ -244,7 +246,7 @@ impl FrameForm {
             .children(self.frame.solo.map(|solo| {
                 self.tick(
                     "mixing",
-                    "Mix sliders in playback mode",
+                    tr!("Mix sliders in playback mode"),
                     solo.mixing,
                     |this, on| {
                         if let Some(solo) = &mut this.frame.solo {
@@ -257,7 +259,7 @@ impl FrameForm {
             .children(excludes.map(|excludes| {
                 self.tick(
                     "exclude-monitored",
-                    "Exclude monitored functions",
+                    tr!("Exclude monitored functions"),
                     excludes,
                     |this, on| {
                         if let Some(solo) = &mut this.frame.solo {
@@ -275,27 +277,37 @@ impl FrameForm {
     fn warning(&self, cx: &App) -> Option<(String, bool)> {
         let clones = self.clones(cx);
         if clones > MOST as usize {
-            return Some((format!("{clones} clones, but {MOST} are the most"), true));
+            return Some((
+                tr!("{clones} clones, but {most} are the most", clones, most = MOST),
+                true,
+            ));
         }
         let pages = if self.paged { self.count.read(cx).value(cx) as usize } else { 1 };
         let hidden = count_behind(&self.session.read(cx).ahead(), self.id, pages);
-        let widgets = count(hidden, "widget");
         let text = match self.paged {
-            true => format!("No page shows {widgets} then"),
-            false => format!("OK deletes {widgets} on the other pages"),
+            true => count!(
+                hidden,
+                "No page shows {count} widget then",
+                "No page shows {count} widgets then"
+            ),
+            false => count!(
+                hidden,
+                "OK deletes {count} widget on the other pages",
+                "OK deletes {count} widgets on the other pages"
+            ),
         };
         (hidden > 0).then_some((text, false))
     }
 
     fn pages(&self, cx: &Context<Self>) -> Div {
         let look = colours(cx);
-        let form = group("Pages")
-            .child(self.tick("paged", "Enable", self.paged, |this, on| this.paged = on, cx))
+        let form = group(tr!("Pages"))
+            .child(self.tick("paged", tr!("Enable"), self.paged, |this, on| this.paged = on, cx))
             .children(self.paged.then(|| self.count.clone()))
             .children(self.paged.then(|| {
                 self.tick(
                     "clone",
-                    "Clone first page widgets",
+                    tr!("Clone first page widgets"),
                     self.clone,
                     |this, on| this.clone = on,
                     cx,
@@ -305,7 +317,7 @@ impl FrameForm {
             .children(self.paged.then(|| {
                 self.tick(
                     "wrap",
-                    "Pages circular scrolling",
+                    tr!("Pages circular scrolling"),
                     self.pages.wrap,
                     |this, on| this.pages.wrap = on,
                     cx,
@@ -319,11 +331,11 @@ impl FrameForm {
             let name = div().w(LABEL).text_sm().text_color(look.ink_muted).child(name);
             h_flex().gap_2().child(name).child(div().id(id).test_support().flex_1().child(field))
         };
-        let choice = Select::new(&self.choice).accessibility_label("Page");
-        let name = Input::new(&self.page_name).aria_label("Page name");
-        let shortcuts = group("Shortcuts")
-            .child(line("Page", "page", choice.into_any_element()))
-            .child(line("Page name", "page-name", name.into_any_element()));
+        let choice = Select::new(&self.choice).accessibility_label(tr!("Page"));
+        let name = Input::new(&self.page_name).aria_label(tr!("Page name"));
+        let shortcuts = group(tr!("Shortcuts"))
+            .child(line(tr!("Page"), "page", choice.into_any_element()))
+            .child(line(tr!("Page name"), "page-name", name.into_any_element()));
         let column = || v_flex().gap_3().flex_1().min_w(rems(22.0));
         h_flex()
             .items_start()
@@ -349,7 +361,7 @@ impl Render for FrameForm {
         let tabs = TabBar::new("frame-tabs")
             .segmented()
             .selected_index(self.on_pages.into())
-            .children(["General", "Pages"])
+            .children([tr!("General"), tr!("Pages")])
             .on_click(cx.listener(|this, open: &usize, _, cx| {
                 this.on_pages = *open == 1;
                 cx.notify();
@@ -374,8 +386,8 @@ impl Console {
         let form = cx.new(|cx| FrameForm::new(session, id, widget, frame, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("Frame properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Frame properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let clones = form.clones(cx);
             if clones > MOST as usize {
@@ -387,7 +399,7 @@ impl Console {
             _ = this.update(cx, |this, cx| {
                 let show = &this.session.read(cx).ahead();
                 let commands = change_frame(show, id, &caption, &frame, clones > 0);
-                let label = format!("Properties: {}", names(show, &[id]));
+                let label = tr!("Properties: {names}", names = names(show, &[id]));
                 this.edit(label, commands, cx);
             });
             true

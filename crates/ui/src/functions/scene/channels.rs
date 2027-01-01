@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Values, inks};
+use qlcrs_language::tr;
 
 use crate::session::CopiedChannels;
 use crate::shared::head_light::part;
@@ -40,15 +41,15 @@ impl Aspect {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Dimmer => "Dimmer",
-            Self::Colour => "Colour",
-            Self::Position => "Position",
-            Self::Shutter => "Shutter",
-            Self::Gobo => "Gobo",
-            Self::Beam => "Beam and prism",
-            Self::Speed => "Speed",
-            Self::Effect => "Effect",
-            Self::Other => "Other",
+            Self::Dimmer => tr!("Dimmer"),
+            Self::Colour => tr!("Colour"),
+            Self::Position => tr!("Position"),
+            Self::Shutter => tr!("Shutter"),
+            Self::Gobo => tr!("Gobo"),
+            Self::Beam => tr!("Beam and prism"),
+            Self::Speed => tr!("Speed"),
+            Self::Effect => tr!("Effect"),
+            Self::Other => tr!("Other"),
         }
     }
 

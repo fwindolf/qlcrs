@@ -10,17 +10,26 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Drives, EfxFixture, FixtureId, Show};
+use qlcrs_language::{text, tr, translate};
 
 use super::EfxEditor;
 use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
 
-const MODES: [(Drives, &str); 3] =
-    [(Drives::Position, "Position"), (Drives::Dimmer, "Dimmer"), (Drives::Colour, "RGB")];
+const MODES: [(Drives, &str); 3] = [
+    (Drives::Position, text!("Position")),
+    (Drives::Dimmer, text!("Dimmer")),
+    (Drives::Colour, text!("RGB")),
+];
 
 /// The columns with the names of QLC+. Widths are in parts of the text size.
-const COLUMNS: [(&str, f32); 5] =
-    [("Step", 3.5), ("Fixture", 14.0), ("Mode", 7.5), ("Reverse", 5.5), ("Start Offset", 9.5)];
+const COLUMNS: [(&str, f32); 5] = [
+    (text!("Step"), 3.5),
+    (text!("Fixture"), 14.0),
+    (text!("Mode"), 7.5),
+    (text!("Reverse"), 5.5),
+    (text!("Start Offset"), 9.5),
+];
 const FIXTURE: usize = 1;
 
 /// What an effect can do with a head, in the order of QLC+.
@@ -56,7 +65,7 @@ impl Rows {
     pub fn show(&mut self, show: &Show, entries: &[EfxFixture]) {
         let row = |entry: &EfxFixture| {
             let name = match show.fixtures.get(&entry.fixture) {
-                None => "Missing".into(),
+                None => tr!("Missing").into(),
                 Some(fixture) if show.head_count(fixture) > 1 => {
                     format!("{} [{}]", fixture.name, u32::from(entry.head) + 1).into()
                 }
@@ -71,21 +80,21 @@ impl Rows {
     fn mode(&self, row: usize) -> Option<impl IntoElement + use<>> {
         let Row { entry, modes, name } = self.rows.get(row)?;
         let (now, modes, editor) = (entry.drives, modes.clone(), self.editor.clone());
-        let title = MODES.iter().find(|(mode, _)| *mode == now)?.1;
+        let title = translate(MODES.iter().find(|(mode, _)| *mode == now)?.1);
         Some(
             Button::new(("mode", row))
                 .outline()
                 .small()
                 .w_full()
                 .label(title)
-                .accessibility_label(format!("Mode of {name}: {title}"))
+                .accessibility_label(tr!("Mode of {name}: {title}", name, title))
                 .dropdown_caret(true)
                 .disabled(modes.is_empty())
                 .dropdown_menu(move |menu, _, _| {
                     let offered = MODES.iter().filter(|(mode, _)| modes.contains(mode));
                     offered.fold(menu, |menu, &(mode, title)| {
                         let editor = editor.clone();
-                        let item = PopupMenuItem::new(title).checked(mode == now);
+                        let item = PopupMenuItem::new(translate(title)).checked(mode == now);
                         menu.item(item.on_click(move |_, _, cx| {
                             // The editor may be closed by now.
                             _ = editor.update(cx, |editor, cx| {
@@ -113,7 +122,7 @@ impl TableDelegate for Rows {
         let right = if index == COLUMNS.len() - 1 { 16.0 } else { 8.0 };
         let paddings = Edges { left: px(8.0), right: px(right), ..Edges::default() };
         let least = if index == FIXTURE { 7.0 } else { width };
-        Column::new(name, name)
+        Column::new(name, translate(name))
             .width(rems(width).to_pixels(self.rem))
             .min_width(rems(least).to_pixels(self.rem))
             .paddings(paddings)
@@ -128,9 +137,9 @@ impl TableDelegate for Rows {
         Some(match index {
             0 => (row + 1).to_string().into(),
             FIXTURE => name.clone(),
-            2 => MODES.iter().find(|(mode, _)| *mode == entry.drives)?.1.into(),
-            3 => if entry.backward { "Reverse" } else { "" }.into(),
-            _ => format!("{}\u{b0}", entry.start_offset).into(),
+            2 => translate(MODES.iter().find(|(mode, _)| *mode == entry.drives)?.1).into(),
+            3 => if entry.backward { tr!("Reverse") } else { "" }.into(),
+            _ => format!("{}°", entry.start_offset).into(),
         })
     }
 
@@ -162,11 +171,11 @@ impl TableDelegate for Rows {
             2 => div().w_full().children(self.mode(row)).into_any_element(),
             3 => Checkbox::new(("reverse", row))
                 .checked(entry.backward)
-                .accessibility_label(format!("Reverse {name}"))
+                .accessibility_label(tr!("Reverse {name}", name))
                 .on_click(move |backward, _, cx| {
                     let backward = *backward;
                     _ = editor.update(cx, |editor, cx| {
-                        editor.change_head(row, "Reverse a head", cx, |entry| {
+                        editor.change_head(row, tr!("Reverse a head"), cx, |entry| {
                             entry.backward = backward;
                         });
                     });
@@ -174,15 +183,19 @@ impl TableDelegate for Rows {
                 .into_any_element(),
             _ if self.typing == Some(row) => NumberInput::new(&self.offset)
                 .small()
-                .suffix("\u{b0}")
-                .accessibility_label(format!("Start offset of {name}"))
+                .suffix("°")
+                .accessibility_label(tr!("Start offset of {name}", name))
                 .into_any_element(),
             // Looks like the field that it becomes.
             _ => h_flex()
                 .id(("offset", row))
                 .test_support()
                 .role(Role::Button)
-                .aria_label(format!("Start offset of {name}: {}\u{b0}", entry.start_offset))
+                .aria_label(tr!(
+                    "Start offset of {name}: {degrees}°",
+                    name,
+                    degrees = entry.start_offset
+                ))
                 .tab_index(0)
                 .focus_visible(|cell| cell.shadow(focus_ring(cx)))
                 .w_full()
@@ -192,7 +205,7 @@ impl TableDelegate for Rows {
                 .border_1()
                 .border_color(colours(cx).edge)
                 .cursor_text()
-                .child(number(format!("{}\u{b0}", entry.start_offset)))
+                .child(number(format!("{}°", entry.start_offset)))
                 .on_click(move |_, window, cx| {
                     _ = editor.update(cx, |editor, cx| editor.type_offset(row, window, cx));
                 })

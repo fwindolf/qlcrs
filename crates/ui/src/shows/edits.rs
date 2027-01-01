@@ -7,6 +7,7 @@ use qlcrs_core::{
     Audio, Command, FOREVER, Function, FunctionId, FunctionKind, RunOrder, Sequence, SequenceStep,
     Show, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track, Video, VideoView,
 };
+use qlcrs_language::{text, tr};
 
 use crate::functions::edits::{New, new};
 use crate::functions::steps::rules::{Part, Steps};
@@ -33,8 +34,8 @@ pub struct Edit {
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 /// As QLC+ says it.
-pub const OVERLAPS: &str = "Overlapping not allowed. Operation canceled.";
-pub const NO_SCENE: &str = "The scene of this sequence is missing.";
+pub const OVERLAPS: &str = text!("Overlapping not allowed. Operation canceled.");
+pub const NO_SCENE: &str = text!("The scene of this sequence is missing.");
 /// A scene becomes a sequence of this length.
 const SCENE_MS: u32 = 10_000;
 /// A new sequence has no steps yet, but they need some room.
@@ -217,7 +218,7 @@ impl Board {
     ) -> Option<Edit> {
         let function = self.item(spot)?.function;
         let name = name_of(function, self.show.functions.get(&function)?);
-        let edit = self.edit(format!("{what} {name}"), |timeline| {
+        let edit = self.edit(tr!("{what} {name}", what, name), |timeline| {
             change(&mut timeline.tracks[spot.track].items[spot.item]);
         })?;
         Some(Edit { item: Some(spot), track: Some(spot.track), ..edit })
@@ -230,29 +231,30 @@ impl Board {
         change: impl FnOnce(&mut Track),
     ) -> Option<Edit> {
         let name = &self.timeline()?.tracks.get(track)?.name;
-        let edit = self.edit(format!("{what} {name}"), |it| change(&mut it.tracks[track]))?;
+        let edit =
+            self.edit(tr!("{what} {name}", what, name), |it| change(&mut it.tracks[track]))?;
         Some(Edit { track: Some(track), ..edit })
     }
 
     pub fn change_grid(&self, change: impl FnOnce(&mut Timeline)) -> Option<Edit> {
-        self.edit(format!("Change the grid of {}", self.name()), change)
+        self.edit(tr!("Change the grid of {name}", name = self.name()), change)
     }
 
     pub fn add_track(&self) -> Option<Edit> {
         let count = self.timeline()?.tracks.len();
-        let name = format!("Track {}", count + 1);
+        let name = tr!("Track {number}", number = count + 1);
         let track = Track { name, ..Track::default() };
-        let edit = self.edit(format!("Add {}", track.name), |it| it.tracks.push(track))?;
+        let edit = self.edit(tr!("Add {name}", name = track.name), |it| it.tracks.push(track))?;
         Some(Edit { track: Some(count), ..edit })
     }
 
     pub fn rename_track(&self, track: usize, name: String) -> Option<Edit> {
-        self.edit_track("Rename", track, |track| track.name = name)
+        self.edit_track(tr!("Rename"), track, |track| track.name = name)
     }
 
     pub fn move_track(&self, track: usize, towards: Towards) -> Option<Edit> {
         let mut then = None;
-        let edit = self.edit_track("Move", track, |_| {})?;
+        let edit = self.edit_track(tr!("Move"), track, |_| {})?;
         let moved = self.edit(edit.label, |timeline| {
             then = shift(&mut timeline.tracks, &[track].into(), towards);
         })?;
@@ -261,7 +263,7 @@ impl Board {
 
     /// Its functions stay in the project, as in QLC+.
     pub fn delete_track(&self, track: usize) -> Option<Edit> {
-        let label = self.edit_track("Delete", track, |_| {})?.label;
+        let label = self.edit_track(tr!("Delete"), track, |_| {})?.label;
         let edit = self.edit(label, |timeline| _ = timeline.tracks.remove(track))?;
         let left = self.timeline()?.tracks.len() - 1;
         Some(Edit { track: left.checked_sub(1).map(|last| last.min(track)), ..edit })
@@ -269,7 +271,7 @@ impl Board {
 
     pub fn mute_track(&self, track: usize) -> Option<Edit> {
         let is_muted = self.timeline()?.tracks.get(track)?.is_muted;
-        let what = if is_muted { "Unmute" } else { "Mute" };
+        let what = if is_muted { tr!("Unmute") } else { tr!("Mute") };
         self.edit_track(what, track, |track| track.is_muted = !is_muted)
     }
 
@@ -284,7 +286,7 @@ impl Board {
     /// Mutes all others, or none any more.
     pub fn solo_track(&self, track: usize) -> Option<Edit> {
         let is_solo = self.is_solo(track);
-        let what = if is_solo { "End solo of" } else { "Solo" };
+        let what = if is_solo { tr!("End solo of") } else { tr!("Solo") };
         let label = self.edit_track(what, track, |_| {})?.label;
         let edit = self.edit(label, |timeline| {
             for (at, other) in timeline.tracks.iter_mut().enumerate() {
@@ -295,16 +297,16 @@ impl Board {
     }
 
     pub fn lock(&self, spot: Spot, is_locked: bool) -> Option<Edit> {
-        let what = if is_locked { "Lock" } else { "Unlock" };
+        let what = if is_locked { tr!("Lock") } else { tr!("Unlock") };
         self.edit_item(what, spot, |item| item.is_locked = is_locked)
     }
 
     pub fn colour(&self, spot: Spot, colour: u32) -> Option<Edit> {
-        self.edit_item("Change the colour of", spot, |item| item.colour = Some(colour))
+        self.edit_item(tr!("Change the colour of"), spot, |item| item.colour = Some(colour))
     }
 
     pub fn delete_item(&self, spot: Spot) -> Option<Edit> {
-        let label = self.edit_item("Delete", spot, |_| {})?.label;
+        let label = self.edit_item(tr!("Delete"), spot, |_| {})?.label;
         let edit = self.edit(label, |timeline| {
             timeline.tracks[spot.track].items.remove(spot.item);
         })?;
@@ -323,7 +325,7 @@ impl Board {
             return Err(OVERLAPS);
         }
         let start = self.units(self.tempo(item.function), start);
-        Ok(self.edit_item("Move", spot, |item| item.start = start))
+        Ok(self.edit_item(tr!("Move"), spot, |item| item.start = start))
     }
 
     /// Whether the duration of an item can be typed, and if so, whether the user can choose between
@@ -387,7 +389,7 @@ impl Board {
                 _ => {}
             }
         }
-        let edit = self.edit_item("Change the times of", spot, |item| {
+        let edit = self.edit_item(tr!("Change the times of"), spot, |item| {
             (item.start, item.duration) = (start, duration);
         });
         Ok(edit.map(|mut edit| {
@@ -418,12 +420,12 @@ impl Board {
                 };
                 let name = name_of(id, function);
                 let made = self.sequence(function.clone(), vec![step], timing);
-                let label = format!("Add {name}");
+                let label = tr!("Add {name}", name);
                 Ok(self.put(label, made, (None, Some(name)), cursor, SCENE_MS)?)
             }
-            FunctionKind::Sequence(_) => self.put_copy("Add", (function, None), track, cursor),
+            FunctionKind::Sequence(_) => self.put_copy(tr!("Add"), (function, None), track, cursor),
             _ => {
-                let label = format!("Add {}", name_of(id, function));
+                let label = tr!("Add {name}", name = name_of(id, function));
                 let own = function.leading_length().is_none().then(|| self.raw_length(id));
                 let own = own.filter(|length| *length > 0);
                 let length = self.length(id);
@@ -443,7 +445,7 @@ impl Board {
     ) -> Result<Option<Edit>> {
         let mut copy = function.clone();
         let label = format!("{what} {}", copy.name);
-        copy.name = format!("{} (Copy)", copy.name);
+        copy.name = tr!("{name} (Copy)", name = copy.name);
         let raw = duration.or_else(|| copy.own_length()).unwrap_or(0);
         let length = self.in_ms(copy.tempo, raw);
         let mut scene = None;
@@ -481,7 +483,7 @@ impl Board {
     fn sequence(&self, scene: Function, steps: Vec<SequenceStep>, timing: Timing) -> Made {
         let scene_id = self.show.next_function_id();
         let id = FunctionId(scene_id.0 + 1);
-        let (name, folder) = (format!("New Sequence {}", id.0), String::new());
+        let (name, folder) = (tr!("New Sequence {id}", id = id.0), String::new());
         let kind = FunctionKind::Sequence(Sequence { scene: scene_id, steps, timing });
         let sequence = Function {
             name,
@@ -511,7 +513,11 @@ impl Board {
             match &mut function.kind {
                 FunctionKind::Scene(_) => {
                     scene_id = scene_id.or(Some(*id));
-                    function.name = format!("Scene for {} - Track {}", self.name(), track + 1);
+                    function.name = tr!(
+                        "Scene for {name} - Track {number}",
+                        name = self.name(),
+                        number = track + 1
+                    );
                 }
                 FunctionKind::Sequence(sequence) => {
                     sequence.timing.order = RunOrder::Once;
@@ -525,7 +531,7 @@ impl Board {
             commands.retain(is_it);
         }
         let made = Made { commands, function: id, duration: None, scene: scene_id };
-        self.put("Add sequence".into(), made, (Some(track), None), cursor, NEW_MS)
+        self.put(tr!("Add sequence").into(), made, (Some(track), None), cursor, NEW_MS)
     }
 
     /// Plays a file once. `file` is the path for the project.
@@ -550,7 +556,7 @@ impl Board {
                 loops: false,
             }),
         };
-        let label = format!("Add {name}");
+        let label = tr!("Add {name}", name);
         let function = Function {
             name,
             folder: String::new(),
@@ -601,7 +607,7 @@ impl Board {
         let mut place = 0;
         let edit = self.edit(label, |timeline| {
             if track.is_none() {
-                let name = name.unwrap_or_else(|| format!("Track {}", count + 1));
+                let name = name.unwrap_or_else(|| tr!("Track {number}", number = count + 1));
                 timeline.tracks.push(Track { name, ..Track::default() });
             }
             let track = &mut timeline.tracks[at];
@@ -670,7 +676,7 @@ pub fn new_show(show: &Show, name: String) -> (Edit, FunctionId) {
         kind: FunctionKind::Timeline(Timeline::default()),
     };
     let commands = vec![Command::PutFunction(id, function)];
-    (Edit { label: "Add show".into(), commands, item: None, track: None }, id)
+    (Edit { label: tr!("Add show").into(), commands, item: None, track: None }, id)
 }
 
 /// The colour that QLC+ gives items of this type.

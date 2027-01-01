@@ -31,6 +31,7 @@ use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
+use qlcrs_language::{count, tr};
 
 use self::dragging::Held;
 use self::editor::Editor;
@@ -47,7 +48,7 @@ use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of};
 use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
-use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
+use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::shared::patterns;
 use crate::shared::tree::{item_of, search_field, tree_row};
 use crate::theme::colours;
@@ -120,7 +121,7 @@ pub struct Functions {
 
 impl Functions {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search functions"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search functions")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.list(cx);
@@ -347,16 +348,16 @@ impl Functions {
         let Some(parent) = self.place() else { return };
         self.clear_search(window, cx);
         let others = self.names_in(&parent);
-        let mut names = (1..).map(|number| format!("New folder {number}"));
-        let name = match others.contains("New folder") {
-            false => "New folder".to_owned(),
+        let mut names = (1..).map(|number| tr!("New folder {number}", number));
+        let name = match others.contains(tr!("New folder")) {
+            false => tr!("New folder").to_owned(),
             true => {
                 names.find(|name| !others.contains(name)).expect("there is always another number")
             }
         };
         let (this, opened) = (cx.weak_entity(), self.opened);
         ask_for_name(
-            ("New folder", "Create"),
+            (tr!("New folder"), tr!("Create")),
             &name,
             others,
             window,
@@ -391,21 +392,28 @@ impl Functions {
         let mut others = self.names_in(&parent);
         others.remove(&name);
         let (this, opened) = (cx.weak_entity(), self.opened);
-        ask_for_name(("Rename folder", "Rename"), &name, others, window, cx, move |name, _, cx| {
-            // The page may be gone by now.
-            _ = this.update(cx, |this, cx| {
-                let to = format!("{parent}{SEPARATOR}{name}");
-                if this.opened == opened && *path != to {
-                    let show = this.session.read(cx).ahead();
-                    let commands = folders::rename(&show, &path, &to);
-                    this.folders.change(&show, vec![(path.to_string(), to)]);
-                    if commands.is_empty() {
-                        return this.list(cx);
+        ask_for_name(
+            (tr!("Rename folder"), tr!("Rename")),
+            &name,
+            others,
+            window,
+            cx,
+            move |name, _, cx| {
+                // The page may be gone by now.
+                _ = this.update(cx, |this, cx| {
+                    let to = format!("{parent}{SEPARATOR}{name}");
+                    if this.opened == opened && *path != to {
+                        let show = this.session.read(cx).ahead();
+                        let commands = folders::rename(&show, &path, &to);
+                        this.folders.change(&show, vec![(path.to_string(), to)]);
+                        if commands.is_empty() {
+                            return this.list(cx);
+                        }
+                        this.edit(tr!("Rename folder").into(), commands, cx);
                     }
-                    this.edit("Rename folder".into(), commands, cx);
-                }
-            });
-        });
+                });
+            },
+        );
     }
 
     /// What goes along with a row: itself, or everything that is selected together with it.
@@ -450,7 +458,7 @@ impl Functions {
         if commands.is_empty() {
             return self.list(cx);
         }
-        self.edit("Move to folder".into(), commands, cx);
+        self.edit(tr!("Move to folder").into(), commands, cx);
     }
 
     /// What a menu or key moves.
@@ -544,8 +552,11 @@ impl Functions {
     fn label(&self, what: &str, ids: &BTreeSet<FunctionId>) -> String {
         let one = ids.first().filter(|_| ids.len() == 1);
         match one.and_then(|id| Some((id, self.rows.show.functions.get(id)?))) {
-            Some((&id, function)) => format!("{what} {}", name_of(id, function)),
-            None => format!("{what} {}", count(ids.len(), "function")),
+            Some((&id, function)) => tr!("{what} {name}", what, name = name_of(id, function)),
+            None => {
+                let name = count!(ids.len(), "{count} function", "{count} functions");
+                tr!("{what} {name}", what, name)
+            }
         }
     }
 
@@ -570,9 +581,9 @@ impl Functions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (title, what) = match medium {
-            Medium::Sound => ("Open audio files", "audio function"),
-            Medium::Video => ("Open video files", "video"),
+        let title = match medium {
+            Medium::Sound => tr!("Open audio files"),
+            Medium::Video => tr!("Open video files"),
         };
         let opened = self.opened;
         pick_files(title, window, cx, move |this: &mut Self, paths, window, cx| {
@@ -603,7 +614,16 @@ impl Functions {
                         tell(unplayable(refused.len()), refused, window, cx);
                     }
                     if !files.is_empty() {
-                        let label = format!("Add {}", count(files.len(), what));
+                        let label = match medium {
+                            Medium::Sound => count!(
+                                files.len(),
+                                "Add {count} audio function",
+                                "Add {count} audio functions"
+                            ),
+                            Medium::Video => {
+                                count!(files.len(), "Add {count} video", "Add {count} videos")
+                            }
+                        };
                         let (commands, ids) = edits::media(&this.rows.show, &folder, medium, files);
                         // As in QLC+, which opens the last one.
                         this.awaited = ids.last().copied().into_iter().collect();
@@ -653,7 +673,7 @@ impl Functions {
         let (commands, copies) = edits::clone(&self.rows.show, &targets);
         if !copies.is_empty() {
             self.awaited = copies.into_iter().collect();
-            self.edit(self.label("Clone", &targets), commands, cx);
+            self.edit(self.label(tr!("Clone"), &targets), commands, cx);
         }
     }
 
@@ -676,10 +696,10 @@ impl Functions {
         };
         if let Some((scene, user)) = edits::needed_by_sequence(&self.rows.show, &targets) {
             let name = |id| name_of(id, &self.rows.show.functions[&id]);
-            let why = format!(
-                "\u{201c}{}\u{201d} cannot be deleted, because the sequence \u{201c}{}\u{201d} uses it.",
-                name(scene),
-                name(user)
+            let why = tr!(
+                "“{name}” cannot be deleted, because the sequence “{user}” uses it.",
+                name = name(scene),
+                user = name(user)
             );
             self.session.update(cx, |session, cx| session.tell(why, cx));
             return;
@@ -691,7 +711,11 @@ impl Functions {
             self.list(cx);
         }
         if !targets.is_empty() {
-            self.edit(self.label("Delete", &targets), edits::delete(&self.rows.show, &targets), cx);
+            self.edit(
+                self.label(tr!("Delete"), &targets),
+                edits::delete(&self.rows.show, &targets),
+                cx,
+            );
         }
     }
 
@@ -707,8 +731,8 @@ impl Functions {
     /// The function that starts with the show. Choosing it again takes it back.
     fn switch_startup(&mut self, id: FunctionId, cx: &mut Context<Self>) {
         let (label, startup) = match self.rows.show.startup == Some(id) {
-            true => ("Clear startup function", None),
-            false => ("Choose startup function", Some(id)),
+            true => (tr!("Clear startup function"), None),
+            false => (tr!("Choose startup function"), Some(id)),
         };
         self.edit(label.into(), vec![Command::SetStartup(startup)], cx);
     }
@@ -728,12 +752,16 @@ impl Functions {
             }))
             .child(divider(cx))
             .child(
-                tool("new-folder", QlcIcon::Folder, "New folder", self.place().is_some())
+                tool("new-folder", QlcIcon::Folder, tr!("New folder"), self.place().is_some())
                     .map(|button| match self.place() {
-                        Some(_) => {
-                            button.tooltip_with_action("New folder", &NewFolder, Some(app::CONTEXT))
+                        Some(_) => button.tooltip_with_action(
+                            tr!("New folder"),
+                            &NewFolder,
+                            Some(app::CONTEXT),
+                        ),
+                        None => {
+                            button.tooltip(tr!("New folder, after you select a type or folder"))
                         }
-                        None => button.tooltip("New folder, after you select a type or folder"),
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx))),
             )
@@ -742,7 +770,7 @@ impl Functions {
                 switch(
                     "startup",
                     QlcIcon::Startup,
-                    "Startup function",
+                    tr!("Startup function"),
                     one.is_some(),
                     is_startup,
                     cx,
@@ -758,9 +786,9 @@ impl Functions {
                     "wizard",
                     QlcIcon::Wizard,
                     if operating {
-                        "Function wizard, in design mode only"
+                        tr!("Function wizard, in design mode only")
                     } else {
-                        "Function wizard"
+                        tr!("Function wizard")
                     },
                     !operating,
                 )
@@ -768,7 +796,7 @@ impl Functions {
             )
             .child(divider(cx))
             .child(
-                tool("clone", QlcIcon::Copy, "Clone", !none)
+                tool("clone", QlcIcon::Copy, tr!("Clone"), !none)
                     .on_click(cx.listener(|this, _, _, cx| this.clone_selected(cx))),
             )
             .child(divider(cx))
@@ -777,9 +805,9 @@ impl Functions {
                     "delete",
                     QlcIcon::Delete,
                     if operating {
-                        "Functions cannot be deleted in operate mode"
+                        tr!("Functions cannot be deleted in operate mode")
                     } else {
-                        "Delete"
+                        tr!("Delete")
                     },
                     self.can_delete(cx),
                 )
@@ -789,8 +817,8 @@ impl Functions {
 
     fn list_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let nothing = match () {
-            _ if self.rows.show.functions.is_empty() => Some("No functions"),
-            _ if self.rows.folders.is_empty() => Some("No function fits"),
+            _ if self.rows.show.functions.is_empty() => Some(tr!("No functions")),
+            _ if self.rows.folders.is_empty() => Some(tr!("No function fits")),
             _ => None,
         };
         let this = cx.entity();
@@ -829,18 +857,20 @@ impl Functions {
                 let operating = page.session.read(cx).now().live.operating;
                 !operating && !page.places_for(&page.to_move(cx)).is_empty()
             };
-            let new_folder = item("New folder…", |this, window, cx| this.new_folder(window, cx));
-            let rename = item("Rename", |this, window, cx| this.rename_selected(window, cx));
+            let new_folder =
+                item(tr!("New folder…"), |this, window, cx| this.new_folder(window, cx));
+            let rename = item(tr!("Rename"), |this, window, cx| this.rename_selected(window, cx));
             let move_to =
-                item("Move to folder…", |this, window, cx| this.ask_where_to(window, cx));
+                item(tr!("Move to folder…"), |this, window, cx| this.ask_where_to(window, cx));
             let delete =
-                item("Delete", |this, _, cx| this.delete_selected(cx)).disabled(!can_delete);
+                item(tr!("Delete"), |this, _, cx| this.delete_selected(cx)).disabled(!can_delete);
             let Some(id) = function else {
                 if parent_of(&entry.item().id).is_none() {
                     return menu.item(new_folder);
                 }
                 let one = menu_of.read(cx).own_folder().is_some();
-                let rename = item("Rename…", |this, window, cx| this.rename_selected(window, cx));
+                let rename =
+                    item(tr!("Rename…"), |this, window, cx| this.rename_selected(window, cx));
                 return menu
                     .item(rename.disabled(!one))
                     .item(new_folder.disabled(!one))
@@ -851,13 +881,13 @@ impl Functions {
             let is_startup = menu_of.read(cx).rows.show.startup == Some(id);
             let startup = {
                 let this = menu_of.clone();
-                PopupMenuItem::new("Startup function").checked(is_startup).on_click(
+                PopupMenuItem::new(tr!("Startup function")).checked(is_startup).on_click(
                     move |_, _, cx| this.update(cx, |this, cx| this.switch_startup(id, cx)),
                 )
             };
             let one = menu_of.read(cx).selected.len() == 1;
             menu.item(rename.disabled(!one))
-                .item(item("Clone", |this, _, cx| this.clone_selected(cx)))
+                .item(item(tr!("Clone"), |this, _, cx| this.clone_selected(cx)))
                 .item(startup.disabled(!one))
                 .separator()
                 .item(new_folder)
@@ -883,7 +913,7 @@ impl Functions {
                     )
                     .when(targets > 1, |line| {
                         let text = div().text_sm().text_color(colours(cx).ink_muted);
-                        line.child(text.child(format!("{targets} selected")))
+                        line.child(text.child(tr!("{targets} selected", targets)))
                     }),
             )
             .child(match nothing {

@@ -11,6 +11,7 @@ use qlcrs_core::{
     Aimed, Area, DeskAction, FunctionKind, PadAction, PadHead, PadPoint, PadRange, PadState,
     PresetAction, Show, Widget, WidgetId, WidgetKind, WidgetState, XyPad,
 };
+use qlcrs_language::tr;
 
 use super::dial::{dial_button, lines_of};
 use super::pad_picture::{Part, Picture, spot};
@@ -120,16 +121,27 @@ fn alike<'a>(show: &Show, pad: &'a XyPad) -> Option<&'a PadHead> {
 /// Where the heads are sent, and the range that they have if it is only a part.
 fn in_words(show: &Show, pad: &XyPad, at: PadPoint) -> (String, Option<String>) {
     if pad.heads.is_empty() {
-        return ("No fixtures".into(), None);
+        return (tr!("No fixtures").into(), None);
     }
     let Some(head) = alike(show, pad) else {
         let (x, y) = spot(at);
-        return (format!("Pan {:.1} %, tilt {:.1} %", x * 100.0, y * 100.0), None);
+        return (
+            tr!(
+                "Pan {pan} %, tilt {tilt} %",
+                pan = format!("{:.1}", x * 100.0),
+                tilt = format!("{:.1}", y * 100.0)
+            ),
+            None,
+        );
     };
     let (pan, tilt) = degrees(show, head.fixture);
     let (x, y) = head.aim(at, pad.inverted);
     let angle = |value: u16, all: u16| f64::from(value) / 65535.0 * f64::from(all);
-    let position = format!("Pan {:.1}°, tilt {:.1}°", angle(x, pan), angle(y, tilt));
+    let position = tr!(
+        "Pan {pan}°, tilt {tilt}°",
+        pan = format!("{:.1}", angle(x, pan)),
+        tilt = format!("{:.1}", angle(y, tilt))
+    );
     let is_part = [head.x, head.y].iter().any(|axis| axis.low > 0.0 || axis.high < 1.0);
     let range = is_part.then(|| {
         let part = |low: f64, high: f64, all: u16| {
@@ -137,7 +149,7 @@ fn in_words(show: &Show, pad: &XyPad, at: PadPoint) -> (String, Option<String>) 
             format!("{:.0}–{:.0}°", low * all, high * all)
         };
         let (x, y) = (part(head.x.low, head.x.high, pan), part(head.y.low, head.y.high, tilt));
-        format!("Range: pan {x}, tilt {y}")
+        tr!("Range: pan {x}, tilt {y}", x, y)
     });
     (position, range)
 }
@@ -375,10 +387,10 @@ impl Console {
             }
         });
         let title = match (grip, is_wide) {
-            (Grip::Range(..), true) => "Live range of pan",
-            (Grip::Range(..), false) => "Live range of tilt",
-            (_, true) => "Only pan",
-            (_, false) => "Only tilt",
+            (Grip::Range(..), true) => tr!("Live range of pan"),
+            (Grip::Range(..), false) => tr!("Live range of tilt"),
+            (_, true) => tr!("Only pan"),
+            (_, false) => tr!("Only tilt"),
         };
         // Larger than what is drawn, because nobody aims during a show.
         let (beside, beyond) = (unit(-BESIDE), unit(-BEYOND));

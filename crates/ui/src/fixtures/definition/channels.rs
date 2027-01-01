@@ -222,6 +222,7 @@ impl ChannelPage {
         // It says everything else.
         let has_preset = !channel.preset.is_empty();
         let preset = Select::new(&self.preset)
+            .search_placeholder(tr!("Search"))
             .id("channel-preset")
             .accessibility_label(tr!("Preset"))
             .search_placeholder(tr!("Search presets"));

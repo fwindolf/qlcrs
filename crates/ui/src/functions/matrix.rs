@@ -17,6 +17,7 @@ use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
     MatrixPreview, NoSteps, PatternRef, Show, matrix_steps,
 };
+use qlcrs_language::{text, tr};
 use qlcrs_patterns::Patterns;
 use qlcrs_script::{Description, Property};
 
@@ -43,18 +44,18 @@ const NARROW: Rems = rems(64.0);
 const PATTERNS: Rems = rems(18.5);
 
 const DRIVES: [(MatrixDrives, &str); 6] = [
-    (MatrixDrives::Colour, "Default (RGB)"),
-    (MatrixDrives::White, "White"),
-    (MatrixDrives::Amber, "Amber"),
-    (MatrixDrives::Uv, "UV"),
-    (MatrixDrives::Dimmer, "Dimmer"),
-    (MatrixDrives::Shutter, "Shutter"),
+    (MatrixDrives::Colour, text!("Default (RGB)")),
+    (MatrixDrives::White, text!("White")),
+    (MatrixDrives::Amber, text!("Amber")),
+    (MatrixDrives::Uv, text!("UV")),
+    (MatrixDrives::Dimmer, text!("Dimmer")),
+    (MatrixDrives::Shutter, text!("Shutter")),
 ];
 const BLENDS: [(Blend, &str); 4] = [
-    (Blend::Normal, "Default (HTP)"),
-    (Blend::Mask, "Mask"),
-    (Blend::Add, "Additive"),
-    (Blend::Subtract, "Subtractive"),
+    (Blend::Normal, text!("Default (HTP)")),
+    (Blend::Mask, text!("Mask")),
+    (Blend::Add, text!("Additive")),
+    (Blend::Subtract, text!("Subtractive")),
 ];
 pub struct MatrixEditor {
     session: Entity<Session>,
@@ -102,12 +103,12 @@ impl MatrixEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = cx.new(|cx| {
-            NameField::new(session.clone(), Named::Function(id), "RGB matrix name", window, cx)
+            NameField::new(session.clone(), Named::Function(id), tr!("RGB matrix name"), window, cx)
         });
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
         let speeds = cx.new(|cx| Speeds::new(window, cx));
         let (group, on_group) = choices(Vec::new(), window, cx, |this: &mut Self, group, _, cx| {
-            this.change("Change the fixture group", cx, |_, matrix| matrix.group = group);
+            this.change(tr!("Change the fixture group"), cx, |_, matrix| matrix.group = group);
         });
         let (pattern, on_pattern) =
             choices(Vec::new(), window, cx, |this: &mut Self, new, window, cx| {
@@ -116,7 +117,7 @@ impl MatrixEditor {
         let (drives, on_drives) =
             choices(named(&DRIVES), window, cx, |this: &mut Self, drives, _, cx| {
                 let accepted = this.accepted();
-                this.change("Change the control mode", cx, |blend, matrix| {
+                this.change(tr!("Change the control mode"), cx, |blend, matrix| {
                     matrix.drives = drives;
                     fit_colours(matrix, *blend, accepted);
                 });
@@ -124,7 +125,7 @@ impl MatrixEditor {
         let (blend, on_blend) =
             choices(named(&BLENDS), window, cx, |this: &mut Self, blend, _, cx| {
                 let accepted = this.accepted();
-                this.change("Change the blend mode", cx, |old, matrix| {
+                this.change(tr!("Change the blend mode"), cx, |old, matrix| {
                     *old = blend;
                     fit_colours(matrix, blend, accepted);
                 });
@@ -236,7 +237,7 @@ impl MatrixEditor {
         let Some(matrix) = matrix_of(&function) else { return };
 
         if before.groups != now.groups || old.is_none() {
-            let none = Choice { value: None, title: "None".into() };
+            let none = Choice { value: None, title: tr!("None").into() };
             let group = |(&id, group): (_, &qlcrs_core::FixtureGroup)| Choice {
                 value: Some(id),
                 title: format!("{}, {} \u{d7} {}", group.name, group.width, group.height).into(),
@@ -420,7 +421,7 @@ impl MatrixEditor {
                 fit_colours(matrix, function.blend, accepted);
             };
             _ = this.update(cx, |this, cx| {
-                this.edit_after(new.into_iter().collect(), "Change the pattern", cx, use_it);
+                this.edit_after(new.into_iter().collect(), tr!("Change the pattern"), cx, use_it);
             });
         }));
     }
@@ -441,7 +442,7 @@ impl MatrixEditor {
         let mut new = old.clone();
         change(&mut new);
         if new != *old {
-            let label = format!("{what} of {}", new.name);
+            let label = tr!("{what} of {name}", what, name = new.name);
             commands.push(Command::PutFunction(self.id, new));
             self.session.update(cx, |session, cx| session.edit(label, commands, cx));
         }
@@ -488,10 +489,10 @@ impl MatrixEditor {
         }
         let accepted = self.accepted();
         let what = match (colours.is_empty(), is_drawn, &pattern) {
-            (false, ..) => "Change the colours",
-            (_, true, PatternRef::Picture(_)) => "Change the picture",
-            (_, true, _) => "Change the text",
-            _ => "Change the properties",
+            (false, ..) => tr!("Change the colours"),
+            (_, true, PatternRef::Picture(_)) => tr!("Change the picture"),
+            (_, true, _) => tr!("Change the text"),
+            _ => tr!("Change the properties"),
         };
         self.change(what, cx, |blend, matrix| {
             colours.into_iter().for_each(|(index, new)| set_colour(matrix, index, new));
@@ -503,7 +504,7 @@ impl MatrixEditor {
 
     fn take_speeds(&mut self, cx: &mut Context<Self>) {
         for SpeedSet(part, time) in self.speeds.update(cx, |speeds, cx| speeds.typed(cx)) {
-            self.edit("Change the speed", cx, |function| {
+            self.edit(tr!("Change the speed"), cx, |function| {
                 function.speed = part.put(time, function.speed);
             });
         }
@@ -532,15 +533,15 @@ impl MatrixEditor {
                 let commands = steps
                     .and_then(|steps| to_sequence(&show, id, steps).ok_or(NoSteps::DrawsNothing));
                 match commands {
-                    Ok(commands) => session.edit("Add Sequence".into(), commands, cx),
+                    Ok(commands) => session.edit(tr!("Add Sequence").into(), commands, cx),
                     Err(NoSteps::DrawsNothing) => {
-                        session.tell("The pattern draws nothing that can be saved.", cx);
+                        session.tell(tr!("The pattern draws nothing that can be saved."), cx);
                     }
                     Err(NoSteps::TooMany) => {
-                        session.tell("The pattern has too many steps for a sequence.", cx);
+                        session.tell(tr!("The pattern has too many steps for a sequence."), cx);
                     }
                     Err(NoSteps::Fails) => {
-                        session.tell("The pattern failed, so there is no sequence.", cx);
+                        session.tell(tr!("The pattern failed, so there is no sequence."), cx);
                     }
                 }
             });
@@ -555,25 +556,32 @@ impl MatrixEditor {
         let squares = self.preview.read(cx).squares;
         toolbar(cx)
             .child(
-                switch("speeds", QlcIcon::Speed, "Speed dial", true, self.shows_speeds, cx)
+                switch("speeds", QlcIcon::Speed, tr!("Speed dial"), true, self.shows_speeds, cx)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shows_speeds = !this.shows_speeds;
                         cx.notify();
                     })),
             )
             .child(
-                tool("save-as-sequence", QlcIcon::Sequence, "Save as sequence", has_group)
+                tool("save-as-sequence", QlcIcon::Sequence, tr!("Save as sequence"), has_group)
                     .on_click(cx.listener(|this, _, _, cx| this.save_as_sequence(cx))),
             )
             .child(
-                switch("squares", QlcIcon::Square, "Squares in the preview", true, squares, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.preview.update(cx, |preview, cx| {
-                            preview.squares = !preview.squares;
-                            cx.notify();
-                        });
+                switch(
+                    "squares",
+                    QlcIcon::Square,
+                    tr!("Squares in the preview"),
+                    true,
+                    squares,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview.update(cx, |preview, cx| {
+                        preview.squares = !preview.squares;
                         cx.notify();
-                    })),
+                    });
+                    cx.notify();
+                })),
             )
             .child(test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
                 this.tester.update(cx, |tester, cx| match runs {
@@ -581,14 +589,14 @@ impl MatrixEditor {
                     false => tester.start(cx),
                 });
             })))
-            .child(label("Fixture group", cx).ml_2())
+            .child(label(tr!("Fixture group"), cx).ml_2())
             .child(
                 div()
                     .id("fixture-group")
                     .test_support()
                     .flex_1()
                     .min_w_0()
-                    .child(Select::new(&self.group).accessibility_label("Fixture group")),
+                    .child(Select::new(&self.group).accessibility_label(tr!("Fixture group"))),
             )
     }
 
@@ -597,7 +605,7 @@ impl MatrixEditor {
         let is_mask = self.function.as_ref().is_some_and(|function| function.blend == Blend::Mask);
         let matrix = self.matrix();
         let field = |(index, picker): (usize, &Entity<ColorPickerState>)| {
-            let name = format!("Color {}", index + 1);
+            let name = tr!("Color {number}", number = index + 1);
             let is_set = matrix.is_some_and(|matrix| colour(matrix, index).is_some());
             h_flex()
                 .gap_1()
@@ -611,7 +619,7 @@ impl MatrixEditor {
                                 .bg(white())
                                 .into_any_element(),
                             false => ColorSelect::new(picker)
-                                .placeholder("None")
+                                .placeholder(tr!("None"))
                                 .featured_colors(LAMPS.map(|lamp| rgb(lamp).into()).to_vec())
                                 .accessibility_label(name)
                                 .into_any_element(),
@@ -620,13 +628,12 @@ impl MatrixEditor {
                 )
                 .when(index > 0, |line| {
                     line.child(
-                        tool(RESETS[index - 1], QlcIcon::Close, "Reset color", is_set).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.change("Reset a color", cx, |_, matrix| {
+                        tool(RESETS[index - 1], QlcIcon::Close, tr!("Reset color"), is_set)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change(tr!("Reset a color"), cx, |_, matrix| {
                                     set_colour(matrix, index, None);
                                 });
-                            }),
-                        ),
+                            })),
                     )
                 })
         };
@@ -634,15 +641,15 @@ impl MatrixEditor {
     }
 
     fn options(&self, cx: &mut Context<Self>) -> Div {
-        let drives = Select::new(&self.drives).accessibility_label("Control mode");
-        let blend = Select::new(&self.blend).accessibility_label("Blend mode");
+        let drives = Select::new(&self.drives).accessibility_label(tr!("Control mode"));
+        let blend = Select::new(&self.blend).accessibility_label(tr!("Blend mode"));
         let has_colours = self.accepted() > 0;
-        let pattern = group("Pattern")
+        let pattern = group(tr!("Pattern"))
             .child(div().id("pattern").test_support().child(
-                Select::new(&self.pattern).accessibility_label("Pattern").menu_max_h(PATTERNS),
+                Select::new(&self.pattern).accessibility_label(tr!("Pattern")).menu_max_h(PATTERNS),
             ))
-            .child(line("Control mode".into(), drives, cx))
-            .when(has_colours, |group| group.child(line("Blend mode".into(), blend, cx)));
+            .child(line(tr!("Control mode").into(), drives, cx))
+            .when(has_colours, |group| group.child(line(tr!("Blend mode").into(), blend, cx)));
         let settings: Vec<_> = (self.settings.iter())
             .map(|setting| {
                 let name = SharedString::from(setting.property.label.clone());
@@ -668,7 +675,9 @@ impl MatrixEditor {
             .child(pattern.children(colours))
             .children(drawn)
             .children(problem)
-            .when(!settings.is_empty(), |all| all.child(group("Properties").children(settings)))
+            .when(!settings.is_empty(), |all| {
+                all.child(group(tr!("Properties")).children(settings))
+            })
     }
 
     fn order(&self, cx: &mut Context<Self>) -> Div {
@@ -676,10 +685,12 @@ impl MatrixEditor {
             self.matrix().map(|matrix| (matrix.order, matrix.backward)),
             cx,
             |this, order, cx| {
-                this.change("Change the run order", cx, |_, matrix| matrix.order = order);
+                this.change(tr!("Change the run order"), cx, |_, matrix| matrix.order = order);
             },
             |this, backward, cx| {
-                this.change("Change the direction", cx, |_, matrix| matrix.backward = backward);
+                this.change(tr!("Change the direction"), cx, |_, matrix| {
+                    matrix.backward = backward
+                });
             },
         )
     }
@@ -718,7 +729,7 @@ impl Render for MatrixEditor {
             dark.child(why).into_any_element()
         };
         let stage = match group {
-            None => dark("No fixture group to control"),
+            None => dark(tr!("No fixture group to control")),
             Some(_) => self.preview.clone().into_any_element(),
         };
         let stage = div()

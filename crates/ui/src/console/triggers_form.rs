@@ -13,6 +13,7 @@ use qlcrs_core::{
     AudioBar, AudioTriggers, BandScale, BarDrives, MOST_BANDS, Show, Trigger, Widget, WidgetId,
     WidgetKind,
 };
+use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, name_line, tab_page};
@@ -29,7 +30,7 @@ use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::trigger::TriggerField;
 use crate::theme::colours;
 
-const TABS: [&str; 2] = ["Triggers", "Input"];
+const TABS: [&str; 2] = [text!("Triggers"), text!("Input")];
 /// The thresholds of a new bar in QLC+, 20% and 80%.
 const LOW: u8 = 51;
 const HIGH: u8 = 204;
@@ -37,7 +38,7 @@ const MOST_DIVISOR: u32 = 64;
 
 const NAME: Rems = rems(10.5);
 const KIND: Rems = rems(7.0);
-const ASSIGN: Rems = rems(3.5);
+const ASSIGN: Rems = rems(5.0);
 const FIELD: Rems = rems(7.0);
 /// As high with number fields as without them.
 const ROW: Rems = rems(2.25);
@@ -51,10 +52,10 @@ enum Kind {
 }
 
 const KINDS: [(Kind, &str); 4] = [
-    (Kind::None, "None"),
-    (Kind::Channels, "DMX"),
-    (Kind::Function, "Function"),
-    (Kind::Widget, "VC Widget"),
+    (Kind::None, text!("None")),
+    (Kind::Channels, text!("DMX")),
+    (Kind::Function, text!("Function")),
+    (Kind::Widget, text!("VC Widget")),
 ];
 
 fn kind_of(drives: Option<&BarDrives>) -> Kind {
@@ -112,14 +113,14 @@ impl TriggersForm {
             let (session, trigger) = (session.clone(), trigger.clone());
             cx.new(|cx| TriggerField::new(session, id, title, trigger, states, cx))
         };
-        let toggle = field("toggle", "Enable control", &triggers.toggle, States::Other);
-        let volume = field("volume", "Input volume", &triggers.volume, States::Slider);
+        let toggle = field("toggle", tr!("Enable control"), &triggers.toggle, States::Other);
+        let volume = field("volume", tr!("Input volume"), &triggers.volume, States::Slider);
         volume.update(cx, |field, _| {
             field.hide_key();
             field.hide_feedback();
         });
         let bands = number(
-            "Number of spectrum bars",
+            tr!("Number of spectrum bars"),
             triggers.bands.into(),
             1..=MOST_BANDS.into(),
             window,
@@ -169,9 +170,9 @@ impl TriggersForm {
             cx.new(|cx| NumberField::new(name, name, value, range, window, cx).without_label())
         };
         let fields = [
-            field("Disable threshold in percent", percent(low), 0..=100),
-            field("Enable threshold in percent", percent(high), 0..=100),
-            field("Divisor", divisor, 1..=MOST_DIVISOR.max(divisor)),
+            field(tr!("Disable threshold in percent"), percent(low), 0..=100),
+            field(tr!("Enable threshold in percent"), percent(high), 0..=100),
+            field(tr!("Divisor"), divisor, 1..=MOST_DIVISOR.max(divisor)),
         ];
         Line { drives, low, high, kind, fields, _kind }
     }
@@ -183,11 +184,16 @@ impl TriggersForm {
     /// As QLC+ calls them, with the frequencies of the band.
     fn name(&self, number: u8, cx: &App) -> String {
         if number == 0 {
-            return "Volume Bar".into();
+            return tr!("Volume Bar").into();
         }
         let bands = f64::from(self.bands(cx));
         let edge = |band: u8| self.scale.frequency(f64::from(band) / bands);
-        format!("#{number} ({:.0}Hz - {:.0}Hz)", edge(number - 1), edge(number))
+        tr!(
+            "#{number} ({from}Hz - {to}Hz)",
+            number,
+            from = format!("{:.0}", edge(number - 1)),
+            to = format!("{:.0}", edge(number))
+        )
     }
 
     fn triggers(&self, cx: &App) -> AudioTriggers {
@@ -228,14 +234,21 @@ impl TriggersForm {
             None => {}
             Some(BarDrives::Channels(channels)) => {
                 let chosen = channels.iter().copied().collect();
-                pick_channels(session, "Select channels", chosen, window, cx, move |all, _, cx| {
-                    set(BarDrives::Channels(all), cx);
-                });
+                pick_channels(
+                    session,
+                    tr!("Select channels"),
+                    chosen,
+                    window,
+                    cx,
+                    move |all, _, cx| {
+                        set(BarDrives::Channels(all), cx);
+                    },
+                );
             }
             Some(BarDrives::Function(_)) => {
                 let pick = Pick {
                     session,
-                    title: "Select function".into(),
+                    title: tr!("Select function").into(),
                     several: false,
                     fits: |_| true,
                     without: BTreeSet::new(),
@@ -258,17 +271,16 @@ impl TriggersForm {
         match &line.drives {
             None => String::new(),
             Some(BarDrives::Channels(channels)) => match channels.len() {
-                0 => "No channels".into(),
-                1 => "1 channel".into(),
-                many => format!("{many} channels"),
+                0 => tr!("No channels").into(),
+                some => count!(some, "{count} channel", "{count} channels"),
             },
             Some(BarDrives::Function(function)) => {
                 let function = function.and_then(|id| Some((id, show.functions.get(&id)?)));
-                function.map_or("No function".into(), |(id, it)| name_of(id, it).to_string())
+                function.map_or(tr!("No function").into(), |(id, it)| name_of(id, it).to_string())
             }
             Some(BarDrives::Widget(widget)) => {
                 let widget = widget.filter(|id| show.console.contains_key(id));
-                widget.map_or("No widget".into(), |id| names(show, &[id]))
+                widget.map_or(tr!("No widget").into(), |id| names(show, &[id]))
             }
         }
     }
@@ -279,13 +291,13 @@ impl TriggersForm {
         let titles = row()
             .pt_2()
             .text_color(muted)
-            .child(div().w(NAME).child("Name"))
-            .child(div().w(KIND).child("Type"))
-            .child(div().w(ASSIGN).child("Assign"))
-            .child(div().flex_1().child("Info"))
-            .child(div().w(FIELD).child("Disable at %"))
-            .child(div().w(FIELD).child("Enable at %"))
-            .child(div().w(FIELD).child("Divisor"));
+            .child(div().w(NAME).child(tr!("Name")))
+            .child(div().w(KIND).child(tr!("Type")))
+            .child(div().w(ASSIGN).child(tr!("Assign")))
+            .child(div().flex_1().child(tr!("Info")))
+            .child(div().w(FIELD).child(tr!("Disable at %")))
+            .child(div().w(FIELD).child(tr!("Enable at %")))
+            .child(div().w(FIELD).child(tr!("Divisor")));
         let show = self.session.read(cx).now().show.clone();
         let count = usize::from(self.bands(cx)) + 1;
         let lines: Vec<_> = (0_u8..)
@@ -308,13 +320,14 @@ impl TriggersForm {
                     let field = is_used.then(|| field.clone());
                     div().id((key, at)).test_support().w(FIELD).children(field)
                 });
-                let kind =
-                    Select::new(&line.kind).small().accessibility_label(format!("Type of {name}"));
+                let kind = Select::new(&line.kind)
+                    .small()
+                    .accessibility_label(tr!("Type of {name}", name));
                 let assign = Button::new(("assign", at))
                     .outline()
                     .small()
                     .label("…")
-                    .accessibility_label(format!("Assign {name}"))
+                    .accessibility_label(tr!("Assign {name}", name))
                     .disabled(line.drives.is_none())
                     .on_click(cx.listener(move |this, _, window, cx| this.assign(at, window, cx)));
                 let text = SharedString::from(self.info(line, &show));
@@ -348,14 +361,14 @@ impl Render for TriggersForm {
         let tabs = TabBar::new("triggers-tabs")
             .segmented()
             .selected_index(self.tab)
-            .children(TABS)
+            .children(TABS.map(translate))
             .on_click(cx.listener(|this, open: &usize, _, cx| {
                 this.tab = *open;
                 cx.notify();
             }));
         v_flex()
             .gap_3()
-            .child(name_line("Widget name", &self.caption, cx))
+            .child(name_line(tr!("Widget name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(tab_page(page, window))
     }
@@ -368,20 +381,24 @@ struct WidgetChoice {
 
 impl Render for WidgetChoice {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let field = Select::new(&self.field).accessibility_label("Widget");
+        let field = Select::new(&self.field)
+            .search_placeholder(tr!("Search"))
+            .accessibility_label(tr!("Widget"));
         div().id("widget-choice").test_support().child(field)
     }
 }
 
-/// The frame around a widget and its page there, to tell widgets with the same name apart.
-pub fn place_of(show: &Show, widget: &Widget) -> String {
+/// With the frame around the widget and its page there, to tell widgets with the same name apart.
+pub fn with_place(show: &Show, widget: &Widget, name: String) -> String {
     let frame = widget.parent.and_then(|id| Some((id, show.console.get(&id)?)));
-    let Some((id, frame)) = frame.filter(|(_, frame)| !frame.is_page()) else {
-        return String::new();
-    };
-    let has_pages = frame.frame().is_some_and(|frame| frame.pages.is_some());
-    let page = if has_pages { format!(", page {}", widget.page + 1) } else { String::new() };
-    format!(" in {}{page}", names(show, &[id]))
+    let Some((id, frame)) = frame.filter(|(_, frame)| !frame.is_page()) else { return name };
+    let around = names(show, &[id]);
+    match frame.frame().is_some_and(|frame| frame.pages.is_some()) {
+        true => {
+            tr!("{name} in {frame}, page {number}", name, frame = around, number = widget.page + 1)
+        }
+        false => tr!("{name} in {frame}", name, frame = around),
+    }
 }
 
 /// Asks for a widget that audio triggers can use.
@@ -398,8 +415,11 @@ fn pick_widget(
     };
     let widgets = all.console.iter().filter(|(_, widget)| fits(&widget.kind));
     let widgets = widgets.map(|(&id, widget)| {
-        let title =
-            format!("{} ({}{})", names(all, &[id]), kind_name(&widget.kind), place_of(all, widget));
+        let title = format!(
+            "{} ({})",
+            names(all, &[id]),
+            with_place(all, widget, kind_name(&widget.kind).into())
+        );
         Choice { value: id, title: title.into() }
     });
     let mut widgets: Vec<_> = widgets.collect();
@@ -414,11 +434,19 @@ fn pick_widget(
     }
     let (filled, first) = (field.clone(), field.clone());
     let ready = move |cx: &App| filled.read(cx).selected_value().is_some();
-    ask_when("Select widget", choice, ("OK", ready), px(420.0), window, cx, move |_, cx| {
-        let Some(&widget) = field.read(cx).selected_value() else { return false };
-        then(widget, cx);
-        true
-    });
+    ask_when(
+        tr!("Select widget"),
+        choice,
+        (tr!("OK"), ready),
+        px(420.0),
+        window,
+        cx,
+        move |_, cx| {
+            let Some(&widget) = field.read(cx).selected_value() else { return false };
+            then(widget, cx);
+            true
+        },
+    );
     first.update(cx, |field, cx| field.focus(window, cx));
 }
 
@@ -437,8 +465,8 @@ impl Console {
         let form = cx.new(|cx| TriggersForm::new(session, widget, triggers, window, cx));
         let shown = form.clone();
         let this = cx.weak_entity();
-        let title = format!("Audio triggers properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Audio triggers properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let triggers = form.triggers(cx);
@@ -447,7 +475,7 @@ impl Console {
                 widget.caption.clone_from(&caption);
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
     }

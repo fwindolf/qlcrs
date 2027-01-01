@@ -11,6 +11,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Clock, ClockEntry, ClockKind, FunctionId, Trigger, Widget, WidgetId, WidgetKind};
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, name_line, tab_page};
@@ -27,19 +28,19 @@ use crate::shared::parts::tool;
 use crate::shared::trigger::TriggerField;
 use crate::theme::colours;
 
-const TABS: [&str; 2] = ["General", "Input"];
-const KINDS: [&str; 3] = ["Clock", "Stopwatch", "Countdown"];
+const TABS: [&str; 2] = [text!("General"), text!("Input")];
+const KINDS: [&str; 3] = [text!("Clock"), text!("Stopwatch"), text!("Countdown")];
 const TIME_OF_DAY: usize = 0;
 const STOPWATCH: usize = 1;
 const COUNTDOWN: usize = 2;
 const DAYS: [(&str, &str); 7] = [
-    ("Mo", "Monday"),
-    ("Tu", "Tuesday"),
-    ("We", "Wednesday"),
-    ("Th", "Thursday"),
-    ("Fr", "Friday"),
-    ("Sa", "Saturday"),
-    ("Su", "Sunday"),
+    (text!("Mo"), text!("Monday")),
+    (text!("Tu"), text!("Tuesday")),
+    (text!("We"), text!("Wednesday")),
+    (text!("Th"), text!("Thursday")),
+    (text!("Fr"), text!("Friday")),
+    (text!("Sa"), text!("Saturday")),
+    (text!("Su"), text!("Sunday")),
 ];
 const TIME: Rems = rems(6.5);
 
@@ -120,7 +121,7 @@ impl TimeField {
 
     fn draw(&self, id: impl Into<ElementId>, name: &'static str, cx: &App) -> Stateful<Div> {
         let wrong = (!self.is_valid(cx))
-            .then(|| div().text_xs().text_color(colours(cx).danger_ink).child("Not a time"));
+            .then(|| div().text_xs().text_color(colours(cx).danger_ink).child(tr!("Not a time")));
         v_flex().id(id).w(TIME).child(Input::new(&self.input).aria_label(name)).children(wrong)
     }
 }
@@ -137,8 +138,8 @@ impl ClockForm {
             let (session, trigger) = (session.clone(), trigger.clone());
             cx.new(|cx| TriggerField::new(session, id, title, trigger, States::Other, cx))
         };
-        let play = field("play", "Play/Pause control", &clock.play);
-        let reset = field("reset", "Reset control", &clock.reset);
+        let play = field("play", tr!("Play/Pause control"), &clock.play);
+        let reset = field("reset", tr!("Reset control"), &clock.reset);
         let (kind, from) = match clock.kind {
             ClockKind::TimeOfDay => (TIME_OF_DAY, 0),
             ClockKind::Stopwatch => (STOPWATCH, 0),
@@ -213,7 +214,7 @@ impl ClockForm {
     fn add_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select functions".into(),
+            title: tr!("Select functions").into(),
             several: true,
             fits: |_| true,
             // The same function can start at several times.
@@ -241,17 +242,17 @@ impl ClockForm {
 
     fn general(&self, cx: &mut Context<Self>) -> Div {
         let kinds = RadioGroup::vertical("clock-kind")
-            .children(KINDS.map(|name| Radio::new(name).label(name)))
+            .children(KINDS.map(|name| Radio::new(name).label(translate(name))))
             .selected_index(Some(self.kind))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
                 this.kind = *index;
                 cx.notify();
             }));
         let from = (self.kind == COUNTDOWN)
-            .then(|| self.from.draw("countdown-from", "Countdown from", cx).test_support());
+            .then(|| self.from.draw("countdown-from", tr!("Countdown from"), cx).test_support());
         v_flex()
             .gap_3()
-            .child(group("Clock type").child(v_flex().gap_2().child(kinds).children(from)))
+            .child(group(tr!("Clock type")).child(v_flex().gap_2().child(kinds).children(from)))
             .children((self.kind != STOPWATCH).then(|| self.schedule(cx)))
     }
 
@@ -262,12 +263,12 @@ impl ClockForm {
         let line = || h_flex().w_full().gap_2().text_sm();
         let titles = line()
             .text_color(muted)
-            .child(div().flex_1().child("Function"))
+            .child(div().flex_1().child(tr!("Function")))
             .when(has_times, |line| {
-                line.child(div().w(TIME).child("Time"))
-                    .child(div().w(TIME).child("Until"))
-                    .child(div().w(rems(14.0)).child("Days (none for every day)"))
-                    .child(div().w(rems(4.0)).child("Repeat"))
+                line.child(div().w(TIME).child(tr!("Time")))
+                    .child(div().w(TIME).child(tr!("Until")))
+                    .child(div().w(rems(14.0)).child(tr!("Days (none for every day)")))
+                    .child(div().w(rems(4.0)).child(tr!("Repeat")))
             })
             .child(div().w_8());
         let functions = self.session.read(cx).now().show.functions.clone();
@@ -285,24 +286,30 @@ impl ClockForm {
                     .w(rems(1.75))
                     .toggled(on)
                     .when(on, |day| day.bg(look.edit_soft).text_color(look.edit_ink))
-                    .label(*short)
-                    .tooltip(*name)
-                    .accessibility_label(*name)
+                    .label(translate(short))
+                    .tooltip(translate(name))
+                    .accessibility_label(translate(name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change(id, |line| line.days[day] ^= true, cx);
                     }))
             });
             let repeat = Checkbox::new(("repeat", id))
                 .checked(entry.repeats)
-                .accessibility_label("Repeat")
+                .accessibility_label(tr!("Repeat"))
                 .on_click(cx.listener(move |this, on: &bool, _, cx| {
                     this.change(id, |line| line.repeats = *on, cx);
                 }));
             line()
-                .child(div().flex_1().min_w_0().truncate().child(name.unwrap_or("Missing".into())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(name.unwrap_or(tr!("Missing").into())),
+                )
                 .when(has_times, |line| {
-                    line.child(field("start", "Time", &entry.start))
-                        .child(field("stop", "Until", &entry.stop))
+                    line.child(field("start", tr!("Time"), &entry.start))
+                        .child(field("stop", tr!("Until"), &entry.stop))
                         .child(h_flex().w(rems(14.0)).gap_1().children(days))
                         .child(div().w(rems(4.0)).child(repeat))
                 })
@@ -311,8 +318,8 @@ impl ClockForm {
                         Button::new(("remove", id))
                             .ghost()
                             .small()
-                            .tooltip("Remove function")
-                            .accessibility_label("Remove function")
+                            .tooltip(tr!("Remove function"))
+                            .accessibility_label(tr!("Remove function"))
                             .child(QlcIcon::Remove.image())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lines.retain(|line| line.id != id);
@@ -323,15 +330,15 @@ impl ClockForm {
         });
         let lines: Vec<_> = lines.collect();
         let enabled = Checkbox::new("enabled")
-            .label("Start the functions")
+            .label(tr!("Start the functions"))
             .checked(self.enabled)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
                 this.enabled = *on;
                 cx.notify();
             }));
-        let add = tool("add-functions", QlcIcon::Add, "Add functions", true)
+        let add = tool("add-functions", QlcIcon::Add, tr!("Add functions"), true)
             .on_click(cx.listener(|this, _, window, cx| this.add_functions(window, cx)));
-        group("Schedule").child(
+        group(tr!("Schedule")).child(
             v_flex()
                 .gap_2()
                 .child(h_flex().justify_between().child(enabled).child(add))
@@ -349,7 +356,7 @@ impl ClockForm {
 
     fn input(&self, cx: &App) -> Div {
         if self.kind == TIME_OF_DAY {
-            let text = "No input control available for Clock type";
+            let text = tr!("No input control available for Clock type");
             return div().text_sm().text_color(colours(cx).ink_muted).child(text);
         }
         v_flex().gap_3().child(self.play.clone()).child(self.reset.clone())
@@ -362,16 +369,17 @@ impl Render for ClockForm {
             0 => self.general(cx),
             _ => self.input(cx),
         };
-        let tabs =
-            TabBar::new("clock-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, open: &usize, _, cx| {
-                    this.tab = *open;
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("clock-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, open: &usize, _, cx| {
+                this.tab = *open;
+                cx.notify();
+            }));
         v_flex()
             .gap_3()
-            .child(name_line("Clock name", &self.caption, cx))
+            .child(name_line(tr!("Clock name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(tab_page(page, window))
     }
@@ -392,10 +400,10 @@ impl Console {
         let form = cx.new(|cx| ClockForm::new(session, widget, clock, window, cx));
         let shown = form.clone();
         let this = cx.weak_entity();
-        let title = format!("Clock properties: {}", names(&show, &[id]));
+        let title = tr!("Clock properties: {names}", names = names(&show, &[id]));
         let filled = form.clone();
         let ready = move |cx: &App| filled.read(cx).is_ready(cx);
-        ask_when(title, form, ("OK", ready), PROPERTIES, window, cx, move |_, cx| {
+        ask_when(title, form, (tr!("OK"), ready), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let clock = form.clock(cx);
@@ -404,7 +412,7 @@ impl Console {
                 widget.caption.clone_from(&caption);
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
     }

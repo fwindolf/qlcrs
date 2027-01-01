@@ -8,10 +8,11 @@ use qlcrs_core::{
     PatternRef, RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing, Video,
     VideoView,
 };
+use qlcrs_language::tr;
 
 use super::media::{Medium, name_of_file};
 use crate::icons::QlcIcon;
-use crate::shared::function_tree::{kind_of, name_of};
+use crate::shared::function_tree::name_of;
 
 /// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
 /// the hidden scene of a sequence goes with the last sequence that uses it.
@@ -75,7 +76,7 @@ pub fn clone(show: &Show, ids: &BTreeSet<FunctionId>) -> (Vec<Command>, Vec<Func
     let (mut commands, mut copies) = (Vec::new(), Vec::new());
     for (&original, function) in show.functions.iter().filter(|(id, _)| ids.contains(id)) {
         let mut copy = function.clone();
-        copy.name = format!("{} (Copy)", name_of(original, function));
+        copy.name = tr!("{name} (Copy)", name = name_of(original, function));
         if let FunctionKind::Sequence(sequence) = &mut copy.kind
             && let Some(scene) = show.functions.get(&sequence.scene)
         {
@@ -139,17 +140,41 @@ impl New {
     /// The ID of its button, its icon, the tooltip and what the edit is called.
     pub fn look(self) -> (&'static str, QlcIcon, &'static str, &'static str) {
         match self {
-            Self::Scene => ("new-scene", QlcIcon::Scene, "New scene", "Add scene"),
-            Self::Chaser => ("new-chaser", QlcIcon::Chaser, "New chaser", "Add chaser"),
-            Self::Sequence => ("new-sequence", QlcIcon::Sequence, "New sequence", "Add sequence"),
-            Self::Efx => ("new-efx", QlcIcon::Efx, "New EFX", "Add EFX"),
-            Self::Collection => {
-                ("new-collection", QlcIcon::Collection, "New collection", "Add collection")
+            Self::Scene => ("new-scene", QlcIcon::Scene, tr!("New scene"), tr!("Add scene")),
+            Self::Chaser => ("new-chaser", QlcIcon::Chaser, tr!("New chaser"), tr!("Add chaser")),
+            Self::Sequence => {
+                ("new-sequence", QlcIcon::Sequence, tr!("New sequence"), tr!("Add sequence"))
             }
-            Self::Matrix => ("new-matrix", QlcIcon::Matrix, "New RGB matrix", "Add RGB matrix"),
-            Self::Script => ("new-script", QlcIcon::Script, "New script", "Add script"),
-            Self::Audio => ("new-audio", QlcIcon::Audio, "New audio", "Add audio"),
-            Self::Video => ("new-video", QlcIcon::Video, "New video", "Add video"),
+            Self::Efx => ("new-efx", QlcIcon::Efx, tr!("New EFX"), tr!("Add EFX")),
+            Self::Collection => (
+                "new-collection",
+                QlcIcon::Collection,
+                tr!("New collection"),
+                tr!("Add collection"),
+            ),
+            Self::Matrix => {
+                ("new-matrix", QlcIcon::Matrix, tr!("New RGB matrix"), tr!("Add RGB matrix"))
+            }
+            Self::Script => ("new-script", QlcIcon::Script, tr!("New script"), tr!("Add script")),
+            Self::Audio => ("new-audio", QlcIcon::Audio, tr!("New audio"), tr!("Add audio")),
+            Self::Video => ("new-video", QlcIcon::Video, tr!("New video"), tr!("Add video")),
+        }
+    }
+}
+
+impl New {
+    /// As in QLC+.
+    fn first_name(self, FunctionId(id): FunctionId) -> String {
+        match self {
+            Self::Scene => tr!("New Scene {id}", id),
+            Self::Chaser => tr!("New Chaser {id}", id),
+            Self::Sequence => tr!("New Sequence {id}", id),
+            Self::Efx => tr!("New EFX {id}", id),
+            Self::Collection => tr!("New Collection {id}", id),
+            Self::Matrix => tr!("New RGB Matrix {id}", id),
+            Self::Script => tr!("New Script {id}", id),
+            Self::Audio => tr!("New Audio {id}", id),
+            Self::Video => tr!("New Video {id}", id),
         }
     }
 }
@@ -178,7 +203,7 @@ pub fn new(
             let kind = FunctionKind::Scene(Scene::default());
             commands.push(Command::PutFunction(
                 scene,
-                Function { hidden: true, ..function(format!("New Scene {}", scene.0), kind) },
+                Function { hidden: true, ..function(New::Scene.first_name(scene), kind) },
             ));
             FunctionKind::Sequence(Sequence { scene, steps: Vec::new(), timing: TIMING })
         }
@@ -201,7 +226,7 @@ pub fn new(
             kind
         }
     };
-    let name = format!("New {} {}", kind_of(&kind).name, id.0);
+    let name = new.first_name(id);
     let function = Function { folder, speed, ..function(name, kind) };
     commands.push(Command::PutFunction(id, function));
     (commands, id)

@@ -7,13 +7,14 @@ use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, StagePlan};
+use qlcrs_language::{count, tr};
 
 use super::{Stage, named_all, place_of};
 use crate::icons::QlcIcon;
 use crate::monitor::plan;
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
-use crate::shared::parts::{count, tool};
+use crate::shared::parts::tool;
 use crate::theme::{colours, sizes};
 
 /// Always there, or the plan would move under the mouse with the first click.
@@ -72,8 +73,8 @@ impl Stage {
         let size = self.selected.first().and_then(|id| self.area(*id)).map_or([0.0; 2], |it| it.1);
         let most = plan::limit(&stage, size).map(|way| thousandths(way, &stage));
         let names = match stage.is_in_feet {
-            true => ["Horizontal (ft)", "Vertical (ft)"],
-            false => ["Horizontal (m)", "Vertical (m)"],
+            true => [tr!("Horizontal (ft)"), tr!("Vertical (ft)")],
+            false => [tr!("Horizontal (m)"), tr!("Vertical (m)")],
         };
         let spot = spot.map(|spot| {
             [(0, "place-horizontal"), (1, "place-vertical")].map(|(axis, id): (usize, _)| {
@@ -88,7 +89,7 @@ impl Stage {
                 let ids = self.selected.clone();
                 chosen.push(cx.subscribe(&field, move |this, _, event: &Chosen, cx| {
                     let way = event.0 as f32 / 1000.0;
-                    this.change_places("Move", &ids, cx, &mut |stage, _, place| {
+                    this.change_places(tr!("Move"), &ids, cx, &mut |stage, _, place| {
                         let mut spot = plan::spot(stage, place);
                         spot[axis] = way * plan::unit(stage);
                         plan::put(stage, place, spot);
@@ -99,7 +100,7 @@ impl Stage {
         });
         let field = cx.new(|cx| {
             let mut field =
-                NumberField::new("place-rotation", "Rotation (°)", turn, 0..=359, window, cx)
+                NumberField::new("place-rotation", tr!("Rotation (°)"), turn, 0..=359, window, cx)
                     .aligned_to(LABEL);
             field.follow_mixed(is_mixed, window, cx);
             field.disable(is_operating, window, cx);
@@ -108,14 +109,14 @@ impl Stage {
         let ids = self.selected.clone();
         chosen.push(cx.subscribe(&field, move |this, _, event: &Chosen, cx| {
             let degrees = event.0 as f32;
-            this.change_places("Turn", &ids, cx, &mut |stage, _, place| {
+            this.change_places(tr!("Turn"), &ids, cx, &mut |stage, _, place| {
                 place.rotation[plan::turns(stage)] = degrees;
             });
         }));
         let ids = self.selected.clone();
         chosen.push(cx.subscribe(&field, move |this, _, event: &Stepped, cx| {
             let degrees = event.0 as f32;
-            this.change_places("Turn", &ids, cx, &mut |stage, _, place| {
+            this.change_places(tr!("Turn"), &ids, cx, &mut |stage, _, place| {
                 let turn = &mut place.rotation[plan::turns(stage)];
                 *turn = (*turn + degrees).rem_euclid(360.0);
             });
@@ -160,11 +161,11 @@ impl Stage {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(muted().w(LABEL).child("Gel color"))
+                    .child(muted().w(LABEL).child(tr!("Gel color")))
                     .child(
                         Button::new("place-gel")
-                            .accessibility_label("Gel color")
-                            .tooltip("Gel color")
+                            .accessibility_label(tr!("Gel color"))
+                            .tooltip(tr!("Gel color"))
                             .disabled(!edits)
                             .child(sample)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -175,14 +176,14 @@ impl Stage {
                         tool(
                             "place-gel-reset",
                             QlcIcon::Close,
-                            "Reset gel color",
+                            tr!("Reset gel color"),
                             edits && has_gel,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.set_gel(&this.selected.clone(), None, cx);
                         })),
                     )
-                    .children((has_gel && gel.is_none()).then(|| muted().child("Mixed"))),
+                    .children((has_gel && gel.is_none()).then(|| muted().child(tr!("Mixed")))),
             )
             .children(self.outside_button(cx))
     }
@@ -193,21 +194,21 @@ impl Stage {
         (outside > 0).then(|| {
             Button::new("stage-outside")
                 .mt_auto()
-                .label(format!("Bring back {}", count(outside, "fixture")))
-                .tooltip("They are outside of the plan")
+                .label(count!(outside, "Bring back {count} fixture", "Bring back {count} fixtures"))
+                .tooltip(tr!("They are outside of the plan"))
                 .on_click(cx.listener(|this, _, window, cx| this.bring_back(window, cx)))
         })
     }
 
     fn choose_gel(&mut self, now: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         let (this, ids) = (cx.weak_entity(), self.selected.clone());
-        pick_colour("Gel color", now.unwrap_or(0xff_ffff), window, cx, move |gel, cx| {
+        pick_colour(tr!("Gel color"), now.unwrap_or(0xff_ffff), window, cx, move |gel, cx| {
             // The window may be closed by now.
             _ = this.update(cx, |this, cx| this.set_gel(&ids, Some(gel), cx));
         });
     }
 
     fn set_gel(&mut self, ids: &BTreeSet<FixtureId>, gel: Option<u32>, cx: &mut Context<Self>) {
-        self.change_places("Change the gel of", ids, cx, &mut |_, _, place| place.gel = gel);
+        self.change_places(tr!("Change the gel of"), ids, cx, &mut |_, _, place| place.gel = gel);
     }
 }

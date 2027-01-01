@@ -7,6 +7,7 @@ use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{FunctionKind, Timeline};
+use qlcrs_language::{text, tr, translate};
 
 use super::edits::{Spot, new_show};
 use super::lengths::measure;
@@ -120,8 +121,12 @@ const fn bars(beats: u8) -> Grid {
 }
 
 impl Grid {
-    pub const ALL: [(Self, &'static str); 4] =
-        [(Self::Time, "Time"), (bars(4), "BPM 4/4"), (bars(3), "BPM 3/4"), (bars(2), "BPM 2/4")];
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Time, text!("Time")),
+        (bars(4), text!("BPM 4/4")),
+        (bars(3), text!("BPM 3/4")),
+        (bars(2), text!("BPM 2/4")),
+    ];
 
     pub fn put(self, timeline: &mut Timeline) {
         timeline.is_in_bars = self != Self::Time;
@@ -143,13 +148,15 @@ struct NewTrack(WeakEntity<Shows>);
 
 impl Render for NewTrack {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().child(Button::new("new-track").outline().label("Create a new track").on_click(
-            cx.listener(|this, _, window, cx| {
-                window.close_dialog(cx);
-                // The page may be closed by now.
-                _ = this.0.update(cx, |shows, cx| shows.act_on(Do::AddTrack, window, cx));
-            }),
-        ))
+        h_flex().child(
+            Button::new("new-track").outline().label(tr!("Create a new track")).on_click(
+                cx.listener(|this, _, window, cx| {
+                    window.close_dialog(cx);
+                    // The page may be closed by now.
+                    _ = this.0.update(cx, |shows, cx| shows.act_on(Do::AddTrack, window, cx));
+                }),
+            ),
+        )
     }
 }
 
@@ -217,7 +224,7 @@ impl Shows {
             }
             (Do::Paste, ..) => match &self.copied {
                 Some((function, duration)) => {
-                    board.put_copy("Paste", (function, *duration), track, cursor)
+                    board.put_copy(tr!("Paste"), (function, *duration), track, cursor)
                 }
                 None => return,
             },
@@ -282,15 +289,22 @@ impl Shows {
 
     fn ask_for_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.session.read(cx).ahead();
-        let name = format!("New Show {}", show.next_function_id().0);
+        let name = tr!("New Show {id}", id = show.next_function_id().0);
         let this = cx.weak_entity();
-        ask_name(("New show", "Name", "Add"), name, window, cx, move |name, _, cx| {
-            _ = this.update(cx, |this, cx| {
-                let (edit, id) = new_show(&this.session.read(cx).ahead(), name);
-                this.awaited = Some(id);
-                this.session.update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
-            });
-        });
+        ask_name(
+            (tr!("New show"), tr!("Name"), tr!("Add")),
+            name,
+            window,
+            cx,
+            move |name, _, cx| {
+                _ = this.update(cx, |this, cx| {
+                    let (edit, id) = new_show(&this.session.read(cx).ahead(), name);
+                    this.awaited = Some(id);
+                    this.session
+                        .update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
+                });
+            },
+        );
     }
 
     fn ask_for_track(&mut self, track: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -298,20 +312,26 @@ impl Shows {
         let Some(known) = timeline.tracks.get(track) else { return };
         let name = known.name.clone();
         let (this, before) = (cx.weak_entity(), name.clone());
-        ask_name(("Rename track", "Name", "Rename"), name, window, cx, move |name, window, cx| {
-            _ = this.update(cx, |this, cx| {
-                let Some(board) = &this.board else { return };
-                // Somebody else may have moved it meanwhile.
-                let is_same = board
-                    .timeline()
-                    .and_then(|it| it.tracks.get(track))
-                    .is_some_and(|track| track.name == before);
-                if is_same && name != before {
-                    let edit = Ok(board.rename_track(track, name));
-                    this.take(edit, window, cx);
-                }
-            });
-        });
+        ask_name(
+            (tr!("Rename track"), tr!("Name"), tr!("Rename")),
+            name,
+            window,
+            cx,
+            move |name, window, cx| {
+                _ = this.update(cx, |this, cx| {
+                    let Some(board) = &this.board else { return };
+                    // Somebody else may have moved it meanwhile.
+                    let is_same = board
+                        .timeline()
+                        .and_then(|it| it.tracks.get(track))
+                        .is_some_and(|track| track.name == before);
+                    if is_same && name != before {
+                        let edit = Ok(board.rename_track(track, name));
+                        this.take(edit, window, cx);
+                    }
+                });
+            },
+        );
     }
 
     fn ask_for_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -319,7 +339,7 @@ impl Shows {
         let Some(board) = &self.board else { return };
         let pick = Pick {
             session: self.session.clone(),
-            title: "Add function".into(),
+            title: tr!("Add function").into(),
             several: false,
             fits: |kind| {
                 matches!(
@@ -383,7 +403,7 @@ impl Shows {
         cx: &mut Context<Self>,
     ) {
         let Some(on) = self.board.as_ref().map(|board| board.id) else { return };
-        let title = if is_video { "New video" } else { "New audio" };
+        let title = if is_video { tr!("New video") } else { tr!("New audio") };
         pick_file(title, window, cx, move |this, path, window, cx| {
             let request = match is_video {
                 true => Request::VideoInfo(path.to_string_lossy().into_owned()),
@@ -415,7 +435,7 @@ impl Shows {
     fn ask_for_colour(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let Some(look) = self.look(spot) else { return };
         let this = cx.weak_entity();
-        pick_colour("Item colour", look.colour, window, cx, move |colour, cx| {
+        pick_colour(tr!("Item colour"), look.colour, window, cx, move |colour, cx| {
             _ = this.update(cx, |this, cx| {
                 // The selection follows the item if others change the show.
                 let edit = this.spot().and_then(|spot| this.board.as_ref()?.colour(spot, colour));
@@ -435,7 +455,7 @@ impl Shows {
             return;
         };
         let times = Times { start: look.start, length: look.end - look.start, stretches: false };
-        let title = format!("{} times", look.name);
+        let title = tr!("{name} times", name = look.name);
         let this = cx.weak_entity();
         let fields = Fields { is_locked: item.is_locked, duration: board.durations(item) };
         ask_for_times(title, times, fields, window, cx, move |times, window, cx| {
@@ -465,7 +485,7 @@ impl Shows {
                 _ => PAGE,
             };
             let about = match self.is_operating && !matches!(what, Do::Play | Do::Stop | Do::Copy) {
-                true => SharedString::from(format!("{name}, in design mode only")),
+                true => SharedString::from(tr!("{name}, in design mode only", name)),
                 false => name.into(),
             };
             tool(id, icon, name, self.can(what))
@@ -473,12 +493,16 @@ impl Shows {
                 .on_click(cx.listener(move |this, _, window, cx| this.act_on(what, window, cx)))
         };
         let is_locked = self.selected.as_ref().is_some_and(|(_, item)| item.is_locked);
-        let lock =
-            if is_locked { ("Unlock item", QlcIcon::Unlock) } else { ("Lock item", QlcIcon::Lock) };
+        let lock = if is_locked {
+            (tr!("Unlock item"), QlcIcon::Unlock)
+        } else {
+            (tr!("Lock item"), QlcIcon::Lock)
+        };
         let is_paused = self.position(cx).is_some_and(|position| position.is_paused);
         let runs = self.is_running(cx);
         let plays = runs && !is_paused;
-        let play = if plays { ("Pause", QlcIcon::Pause) } else { ("Play", QlcIcon::Play) };
+        let play =
+            if plays { (tr!("Pause"), QlcIcon::Pause) } else { (tr!("Play"), QlcIcon::Play) };
         let has_show = self.board.is_some();
         let time = clock(self.cursor, runs);
         // Two rows in a narrow window.
@@ -486,25 +510,31 @@ impl Shows {
             .h_auto()
             .min_h(crate::theme::sizes(cx).row)
             .flex_wrap()
-            .child(button("new-show", QlcIcon::Show, "New show", Do::NewShow))
-            .child(div().id("show").test_support().w(rems(11.0)).child(
-                Select::new(&self.shows).small().accessibility_label("Show").disabled(!has_show),
-            ))
-            .child(divider(cx))
-            .child(button("add-function", QlcIcon::Add, "Add function", Do::AddFunction))
-            .child(button("new-sequence", QlcIcon::Sequence, "New sequence", Do::NewSequence))
-            .child(button("new-audio", QlcIcon::Audio, "New audio", Do::NewAudio))
-            .child(button("new-video", QlcIcon::Video, "New video", Do::NewVideo))
-            .child(divider(cx))
-            .child(button("copy-item", QlcIcon::Copy, "Copy", Do::Copy))
-            .child(button("paste-item", QlcIcon::Paste, "Paste", Do::Paste))
-            .child(button("delete-item", QlcIcon::Delete, "Delete", Do::Delete))
-            .child(divider(cx))
-            .child(button("item-colour", QlcIcon::Colour, "Item colour…", Do::Colour))
-            .child(button("lock-item", lock.1, lock.0, Do::Lock))
-            .child(button("item-times", QlcIcon::Speed, "Item times…", Do::Times))
+            .child(button("new-show", QlcIcon::Show, tr!("New show"), Do::NewShow))
             .child(
-                switch("snap", QlcIcon::Grid, "Snap to grid", has_show, self.snaps, cx)
+                div().id("show").test_support().w(rems(11.0)).child(
+                    Select::new(&self.shows)
+                        .small()
+                        .placeholder("")
+                        .accessibility_label(tr!("Show"))
+                        .disabled(!has_show),
+                ),
+            )
+            .child(divider(cx))
+            .child(button("add-function", QlcIcon::Add, tr!("Add function"), Do::AddFunction))
+            .child(button("new-sequence", QlcIcon::Sequence, tr!("New sequence"), Do::NewSequence))
+            .child(button("new-audio", QlcIcon::Audio, tr!("New audio"), Do::NewAudio))
+            .child(button("new-video", QlcIcon::Video, tr!("New video"), Do::NewVideo))
+            .child(divider(cx))
+            .child(button("copy-item", QlcIcon::Copy, tr!("Copy"), Do::Copy))
+            .child(button("paste-item", QlcIcon::Paste, tr!("Paste"), Do::Paste))
+            .child(button("delete-item", QlcIcon::Delete, tr!("Delete"), Do::Delete))
+            .child(divider(cx))
+            .child(button("item-colour", QlcIcon::Colour, tr!("Item colour…"), Do::Colour))
+            .child(button("lock-item", lock.1, lock.0, Do::Lock))
+            .child(button("item-times", QlcIcon::Speed, tr!("Item times…"), Do::Times))
+            .child(
+                switch("snap", QlcIcon::Grid, tr!("Snap to grid"), has_show, self.snaps, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::Snap, window, cx))),
             )
             .child(divider(cx))
@@ -533,10 +563,10 @@ impl Shows {
                             .text_xs()
                             .line_height(rems(0.8))
                             .text_color(colours(cx).live_ink)
-                            .child("Paused")
+                            .child(tr!("Paused"))
                     })),
             )
-            .child(button("stop-show", QlcIcon::Stop, "Stop", Do::Stop))
+            .child(button("stop-show", QlcIcon::Stop, tr!("Stop"), Do::Stop))
             .child(button("play-show", play.1, play.0, Do::Play))
             .child(
                 h_flex()
@@ -546,7 +576,8 @@ impl Shows {
                         div().id("show-grid").test_support().w(rems(7.0)).child(
                             Select::new(&self.grid)
                                 .small()
-                                .accessibility_label("Time division")
+                                .placeholder("")
+                                .accessibility_label(tr!("Time division"))
                                 .disabled(!has_show || self.is_operating),
                         ),
                     )
@@ -564,43 +595,51 @@ impl Shows {
         let page = this.read(cx);
         let Some((_, item)) = &page.selected else {
             return menu.menu_with_disabled(
-                "Paste",
+                tr!("Paste"),
                 Box::new(Change(Do::Paste)),
                 !page.can(Do::Paste),
             );
         };
-        let lock = if item.is_locked { "Unlock item" } else { "Lock item" };
+        let lock = if item.is_locked { tr!("Unlock item") } else { tr!("Lock item") };
         let id = item.function;
         let kind = page.board.as_ref().and_then(|board| board.show.functions.get(&id));
         let is_audio = kind.is_some_and(|it| matches!(it.kind, FunctionKind::Audio(_)));
         let now = page.previews.get(&id).copied();
         let menu = menu
             .menu_with_disabled(
-                "Align to cursor",
+                tr!("Align to cursor"),
                 Box::new(Change(Do::Align)),
                 !page.can(Do::Align),
             )
             .menu_with_disabled(lock, Box::new(Change(Do::Lock)), !page.can(Do::Lock))
             .separator()
-            .menu("Copy", Box::new(Change(Do::Copy)))
-            .menu_with_disabled("Delete", Box::new(Change(Do::Delete)), !page.can(Do::Delete))
+            .menu(tr!("Copy"), Box::new(Change(Do::Copy)))
+            .menu_with_disabled(tr!("Delete"), Box::new(Change(Do::Delete)), !page.can(Do::Delete))
             .separator()
-            .menu_with_disabled("Item colour…", Box::new(Change(Do::Colour)), !page.can(Do::Colour))
-            .menu_with_disabled("Item times…", Box::new(Change(Do::Times)), !page.can(Do::Times));
+            .menu_with_disabled(
+                tr!("Item colour…"),
+                Box::new(Change(Do::Colour)),
+                !page.can(Do::Colour),
+            )
+            .menu_with_disabled(
+                tr!("Item times…"),
+                Box::new(Change(Do::Times)),
+                !page.can(Do::Times),
+            );
         if !is_audio {
             return menu;
         }
         let this = this.clone();
-        menu.separator().submenu("Waveform", window, cx, move |menu, _, _| {
+        menu.separator().submenu(tr!("Waveform"), window, cx, move |menu, _, _| {
             const CHOICES: [(&str, Option<Sides>); 4] = [
-                ("None", None),
-                ("Left channel", Some(Sides::Left)),
-                ("Right channel", Some(Sides::Right)),
-                ("Stereo", Some(Sides::Both)),
+                (text!("None"), None),
+                (text!("Left channel"), Some(Sides::Left)),
+                (text!("Right channel"), Some(Sides::Right)),
+                (text!("Stereo"), Some(Sides::Both)),
             ];
             CHOICES.iter().fold(menu, |menu, &(name, sides)| {
                 let this = this.clone();
-                menu.item(PopupMenuItem::new(name).checked(now == sides).on_click(
+                menu.item(PopupMenuItem::new(translate(name)).checked(now == sides).on_click(
                     move |_, _, cx| this.update(cx, |this, cx| this.preview(id, sides, cx)),
                 ))
             })
@@ -611,15 +650,15 @@ impl Shows {
         let can = |what| this.read(cx).can(what);
         let (up, down) = (Do::MoveTrack(Towards::Start), Do::MoveTrack(Towards::End));
         menu.menu_with_disabled(
-            "Rename track…",
+            tr!("Rename track…"),
             Box::new(Change(Do::RenameTrack)),
             !can(Do::RenameTrack),
         )
-        .menu_with_disabled("Move up", Box::new(Change(up)), !can(up))
-        .menu_with_disabled("Move down", Box::new(Change(down)), !can(down))
+        .menu_with_disabled(tr!("Move up"), Box::new(Change(up)), !can(up))
+        .menu_with_disabled(tr!("Move down"), Box::new(Change(down)), !can(down))
         .separator()
         .menu_with_disabled(
-            "Delete track",
+            tr!("Delete track"),
             Box::new(Change(Do::DeleteTrack)),
             !can(Do::DeleteTrack),
         )

@@ -29,6 +29,7 @@ use qlcrs_core::{
     ChannelDef, ChannelsGroupId, Command, FixtureId, Function, FunctionId, FunctionKind, Scene,
     Sequence, Show, Staged, Values,
 };
+use qlcrs_language::{count, text, tr, translate};
 
 use self::channels::{Aspect, Channel, Ticked};
 use crate::app;
@@ -41,9 +42,7 @@ use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_bu
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::head_light::{Dark, Lit, light};
 use crate::shared::name_field::{NameField, Named};
-use crate::shared::parts::{
-    address_of, count, divider, empty, focus_ring, number, switch, tool, toolbar,
-};
+use crate::shared::parts::{address_of, divider, empty, focus_ring, number, switch, tool, toolbar};
 use crate::shared::range_picker::{Ranges, has_choice, range_button};
 use crate::theme::{colours, sizes};
 
@@ -231,7 +230,8 @@ impl SceneEditor {
         let (Edited::Scene(id) | Edited::Step { sequence: id, .. }) = edited;
         let runs = session.read(cx).is_active(id);
         let named = Named::Function(id);
-        let name = cx.new(|cx| NameField::new(session.clone(), named, "Scene name", window, cx));
+        let name =
+            cx.new(|cx| NameField::new(session.clone(), named, tr!("Scene name"), window, cx));
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
@@ -370,15 +370,15 @@ impl SceneEditor {
     /// Why no head can be lit.
     fn no_light(&self, cx: &App) -> Option<&'static str> {
         if !self.is_live {
-            Some("Light the heads: not while Blind is on")
+            Some(tr!("Light the heads: not while Blind is on"))
         } else if !self.is_on_stage(cx) {
-            Some("Light the heads: not while the sequence runs")
+            Some(tr!("Light the heads: not while the sequence runs"))
         } else if self.runs_in_show {
-            Some("Light the heads: not while the scene runs in a show")
+            Some(tr!("Light the heads: not while the scene runs in a show"))
         } else if self.lit.is_empty() {
-            Some("Light the heads: no pan or tilt is set here")
+            Some(tr!("Light the heads: no pan or tilt is set here"))
         } else if self.lit.values().all(|lit| lit.values.is_empty()) {
-            Some("Light the heads: everything else is set here, too")
+            Some(tr!("Light the heads: everything else is set here, too"))
         } else {
             None
         }
@@ -389,9 +389,9 @@ impl SceneEditor {
         let wanted = self.session.read(cx).head_light;
         let problem = self.no_light(cx);
         let name =
-            problem.unwrap_or("Light the heads whose position is set here, without saving it");
+            problem.unwrap_or(tr!("Light the heads whose position is set here, without saving it"));
         let button = switch("light", QlcIcon::Intensity, name, problem.is_none(), wanted.is_on, cx)
-            .child("Light on")
+            .child(tr!("Light on"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.change_light(|light| light.is_on = !light.is_on, cx);
             }));
@@ -400,7 +400,7 @@ impl SceneEditor {
             return tools;
         }
         let colours = Checkbox::new("light-colours")
-            .label("A colour for each")
+            .label(tr!("A colour for each"))
             .ml_2()
             .checked(wanted.has_colours)
             .disabled(problem.is_some())
@@ -411,11 +411,15 @@ impl SceneEditor {
         let dark = self.lit.values().filter_map(|lit| lit.dark).collect::<Vec<_>>();
         if problem.is_none() && !dark.is_empty() {
             let why = if dark.contains(&Dark::Set) {
-                "Their dimmer, shutter or colours are closed in this scene"
+                tr!("Their dimmer, shutter or colours are closed in this scene")
             } else {
-                "Their fixture definition does not say what opens the dimmer or shutter"
+                tr!("Their fixture definition does not say what opens the dimmer or shutter")
             };
-            let text = format!("{} of {} may stay dark", dark.len(), count(self.lit.len(), "head"));
+            let text = tr!(
+                "{count} of {heads} may stay dark",
+                count = dark.len(),
+                heads = count!(self.lit.len(), "{count} head", "{count} heads")
+            );
             tools.push(
                 div()
                     .id("light-dark")
@@ -559,7 +563,7 @@ impl SceneEditor {
             let kind = FunctionKind::Scene(with_values(scene.clone(), values));
             vec![Command::PutFunction(id, Function { kind, ..function.clone() })]
         };
-        self.send(format!("{what} in {}", function.name), commands, cx);
+        self.send(tr!("{what} in {name}", what, name = function.name), commands, cx);
     }
 
     /// The same for the groups of channels with a fader here, too.
@@ -585,7 +589,7 @@ impl SceneEditor {
             return;
         }
         *scene = with_values(std::mem::take(scene), values);
-        let label = format!("{what} in {}", function.name);
+        let label = tr!("{what} in {name}", what, name = function.name);
         self.send(label, vec![Command::PutFunction(id, function)], cx);
     }
 
@@ -628,8 +632,13 @@ impl SceneEditor {
             return;
         }
         let label = match step {
-            Some(step) => format!("{what} in step {} of {}", step + 1, function.name),
-            None => format!("{what} in {}", function.name),
+            Some(step) => tr!(
+                "{what} in step {number} of {name}",
+                what,
+                number = step + 1,
+                name = function.name
+            ),
+            None => tr!("{what} in {name}", what, name = function.name),
         };
         let bound_id = sequence.scene;
         set_values(sequence, bound, step, values);
@@ -673,23 +682,23 @@ impl SceneEditor {
     fn tick(&mut self, channels: &[Channel], on: bool, cx: &mut Context<Self>) {
         if on {
             let last = self.last.clone();
-            self.change("Tick channels", cx, |_, values| {
+            self.change(tr!("Tick channels"), cx, |_, values| {
                 channels::tick(values, channels, |channel| last.get(channel).copied());
             });
             return;
         }
         self.remember(channels, cx);
-        self.change("Untick channels", cx, |_, values| channels::set(values, channels, None));
+        self.change(tr!("Untick channels"), cx, |_, values| channels::set(values, channels, None));
     }
 
     fn set(&mut self, fader: Fader, value: u8, cx: &mut Context<Self>) {
-        const WHAT: &str = "Change values";
+        const WHAT: &str = text!("Change values");
         let channels = self.moved_by(fader, cx);
         match fader {
-            Fader::Channel(_) => self.change(WHAT, cx, |_, values| {
+            Fader::Channel(_) => self.change(translate(WHAT), cx, |_, values| {
                 channels::set(values, &channels, Some(value));
             }),
-            Fader::Group(id) => self.change_groups(WHAT, cx, |_, values, groups| {
+            Fader::Group(id) => self.change_groups(translate(WHAT), cx, |_, values, groups| {
                 channels::set(values, &channels, Some(value));
                 groups
                     .iter_mut()
@@ -898,7 +907,7 @@ impl SceneEditor {
         pick_fixtures(show, without, window, cx, move |chosen, cx| {
             // The editor may be closed by now.
             _ = this.update(cx, |this, cx| {
-                this.change("Add fixtures", cx, |_, values| {
+                this.change(tr!("Add fixtures"), cx, |_, values| {
                     chosen.iter().for_each(|id| _ = values.entry(*id).or_default());
                 });
                 // They are in the scene as soon as the engine has answered.
@@ -909,7 +918,7 @@ impl SceneEditor {
 
     fn remove_fixtures(&mut self, cx: &mut Context<Self>) {
         let selected = std::mem::take(&mut self.selected);
-        self.change("Remove fixtures", cx, |_, values| {
+        self.change(tr!("Remove fixtures"), cx, |_, values| {
             values.retain(|id, _| !selected.contains(id));
         });
     }
@@ -948,7 +957,7 @@ impl SceneEditor {
 
     fn paste(&mut self, cx: &mut Context<Self>) {
         let (Some(copied), to) = (self.copied(cx).cloned(), self.chosen(cx)) else { return };
-        self.change("Paste values", cx, |show, values| {
+        self.change(tr!("Paste values"), cx, |show, values| {
             to.iter().for_each(|&to| channels::copy(show, values, &copied, to));
         });
     }
@@ -956,7 +965,7 @@ impl SceneEditor {
     fn copy_to_all(&mut self, cx: &mut Context<Self>) {
         let Some(wanted) = self.to_copy(cx) else { return };
         let to = self.fixtures(cx);
-        self.change("Copy to all fixtures", cx, |show, values| {
+        self.change(tr!("Copy to all fixtures"), cx, |show, values| {
             let copied = channels::copied(values, wanted);
             to.iter().for_each(|&to| channels::copy(show, values, &copied, to));
         });
@@ -967,10 +976,13 @@ impl SceneEditor {
         // The list of channel groups has buttons like these beside it, as in QLC+.
         let none = scope.is_empty() || self.view == View::General && self.selected.is_empty();
         let (copy, copy_to_all) = match self.picked.is_empty() {
-            true => ("Copy the values of the selected fixture", "Copy the values to all fixtures"),
+            true => (
+                tr!("Copy the values of the selected fixture"),
+                tr!("Copy the values to all fixtures"),
+            ),
             false => (
-                "Copy the values of the selected channels",
-                "Copy the values of the selected channels to all fixtures",
+                tr!("Copy the values of the selected channels"),
+                tr!("Copy the values of the selected channels to all fixtures"),
             ),
         };
         let can_copy = self.to_copy(cx).is_some_and(|channels| !channels.is_empty());
@@ -982,11 +994,11 @@ impl SceneEditor {
         };
         toolbar(cx)
             .child(
-                tool("tick-all", QlcIcon::Check, "Enable all channels", !none)
+                tool("tick-all", QlcIcon::Check, tr!("Enable all channels"), !none)
                     .on_click(cx.listener(tick_all(true))),
             )
             .child(
-                tool("untick-all", QlcIcon::Uncheck, "Disable all channels", !none)
+                tool("untick-all", QlcIcon::Uncheck, tr!("Disable all channels"), !none)
                     .on_click(cx.listener(tick_all(false))),
             )
             .child(self.aspects(&scope, cx))
@@ -999,7 +1011,7 @@ impl SceneEditor {
                 tool(
                     "paste",
                     QlcIcon::Paste,
-                    "Paste values to the selected fixtures",
+                    tr!("Paste values to the selected fixtures"),
                     self.copied(cx).is_some() && !self.chosen(cx).is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
@@ -1009,7 +1021,7 @@ impl SceneEditor {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_to_all(cx))),
             )
             .child(divider(cx))
-            .child(switch("blind", QlcIcon::Blind, "Blind", true, !self.is_live, cx).on_click(
+            .child(switch("blind", QlcIcon::Blind, tr!("Blind"), true, !self.is_live, cx).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.is_live = !this.is_live;
                     this.put_on_stage(cx);
@@ -1033,8 +1045,8 @@ impl SceneEditor {
                 .text_sm()
                 .text_color(colours(cx).ink_muted)
                 .child(match step {
-                    Some(step) => format!("Values of step {}", step + 1),
-                    None => "Values of new steps".into(),
+                    Some(step) => tr!("Values of step {number}", number = step + 1),
+                    None => tr!("Values of new steps").into(),
                 })
                 .into_any_element(),
         }
@@ -1043,13 +1055,13 @@ impl SceneEditor {
     /// Ticks one kind of channel for several fixtures at once.
     fn aspects(&self, scope: &[FixtureId], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let title = match self.chosen(cx).is_empty() {
-            true => "All fixtures".to_owned(),
+            true => tr!("All fixtures").to_owned(),
             false => self.name_of_all(scope, cx),
         };
         let this = cx.entity();
         Button::new("aspects")
             .ghost()
-            .label("Channels")
+            .label(tr!("Channels"))
             .dropdown_caret(true)
             .disabled(scope.is_empty())
             .dropdown_menu(move |menu, _, cx| {
@@ -1064,7 +1076,7 @@ impl SceneEditor {
                     let ticked = channels::ticked(&values, &found);
                     let (this, on) = (this.clone(), ticked != Ticked::All);
                     let name = match ticked {
-                        Ticked::Some => format!("{} (some)", aspect.name()),
+                        Ticked::Some => tr!("{name} (some)", name = aspect.name()),
                         _ => aspect.name().into(),
                     };
                     menu.item(PopupMenuItem::new(name).checked(!on).on_click(move |_, _, cx| {
@@ -1105,7 +1117,7 @@ impl SceneEditor {
         });
         let rows: Vec<_> = rows.collect();
         let list = match rows.is_empty() {
-            true => empty("No fixtures", None, cx).into_any_element(),
+            true => empty(tr!("No fixtures"), None, cx).into_any_element(),
             false => v_flex()
                 .id("scene-fixtures")
                 .role(Role::ListBox)
@@ -1122,14 +1134,14 @@ impl SceneEditor {
                 .border_l_1()
                 .border_color(colours.line)
                 .child(
-                    tool("add-fixtures", QlcIcon::Add, "Add fixtures", true)
+                    tool("add-fixtures", QlcIcon::Add, tr!("Add fixtures"), true)
                         .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
                 )
                 .child(
                     tool(
                         "remove-fixtures",
                         QlcIcon::Remove,
-                        "Remove the selected fixtures",
+                        tr!("Remove the selected fixtures"),
                         !self.selected.is_empty(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.remove_fixtures(cx))),
@@ -1143,11 +1155,11 @@ impl SceneEditor {
         let fixtures = self.tab(cx).map_or_else(|| self.fixtures(cx), |id| vec![id]);
         let fixtures = Rc::new(fixtures);
         if fixtures.is_empty() {
-            return empty("No fixtures", None, cx)
+            return empty(tr!("No fixtures"), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-fixtures")
-                        .label("Add fixtures")
+                        .label(tr!("Add fixtures"))
                         .primary()
                         .mt_2()
                         .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
@@ -1354,7 +1366,7 @@ impl SceneEditor {
         };
         let shown = match self.shown_value(fader, cx) {
             Some(value) => SharedString::from(value.to_string()),
-            None => "Mixed".into(),
+            None => tr!("Mixed").into(),
         };
         let value = self.value_of(fader, cx);
         let name = SharedString::from(name.to_owned());
@@ -1438,10 +1450,10 @@ impl SceneEditor {
         let hint = match (fader, cfg!(target_os = "macos")) {
             (Fader::Group(_), _) => title.clone(),
             (Fader::Channel(_), true) => {
-                format!("{title} (Cmd+click to select for copying)").into()
+                tr!("{title} (Cmd+click to select for copying)", title).into()
             }
             (Fader::Channel(_), false) => {
-                format!("{title} (Ctrl+click to select for copying)").into()
+                tr!("{title} (Ctrl+click to select for copying)", title).into()
             }
         };
         let picked = matches!(fader, Fader::Channel(channel) if self.picked.contains(&channel));

@@ -14,6 +14,7 @@ use qlcrs_core::{
     DialFunction, DialPart, DialPreset, FunctionId, FunctionKind, SpeedDial, Trigger, Widget,
     WidgetId, WidgetKind,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, name_line, tab_page};
@@ -31,11 +32,17 @@ use crate::shared::parts::{focus_ring, number, tool};
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
-const TABS: [&str; 5] = ["Functions", "Input", "Appearance", "Multiplier", "Presets"];
+const TABS: [&str; 5] = [
+    text!("Functions"),
+    text!("Input"),
+    text!("Appearance"),
+    text!("Multiplier"),
+    text!("Presets"),
+];
 
 /// In thousandths, as QLC+ rounds them. Nothing leaves the time of the function alone.
 const FACTORS: [(Option<u32>, &str); 11] = [
-    (None, "(Not Sent)"),
+    (None, text!("(Not Sent)")),
     (Some(0), "0"),
     (Some(62), "1/16"),
     (Some(125), "1/8"),
@@ -49,18 +56,19 @@ const FACTORS: [(Option<u32>, &str); 11] = [
 ];
 
 /// The times of a function, in the order of [`DialFunction`].
-const TIMES: [&str; 3] = ["Fade In factor", "Fade Out factor", "Duration factor (+tap)"];
+const TIMES: [&str; 3] =
+    [text!("Fade In factor"), text!("Fade Out factor"), text!("Duration factor (+tap)")];
 
 const PARTS: [(DialPart, &str); 9] = [
-    (DialPart::PlusMinus, "Show plus and minus buttons"),
-    (DialPart::Dial, "Show the central dial"),
-    (DialPart::Tap, "Show the tap button"),
-    (DialPart::Hours, "Show the hours field"),
-    (DialPart::Minutes, "Show the minutes field"),
-    (DialPart::Seconds, "Show the seconds field"),
-    (DialPart::Milliseconds, "Show the milliseconds field"),
-    (DialPart::Factor, "Show multiplier and divisor buttons"),
-    (DialPart::Apply, "Show the apply button"),
+    (DialPart::PlusMinus, text!("Show plus and minus buttons")),
+    (DialPart::Dial, text!("Show the central dial")),
+    (DialPart::Tap, text!("Show the tap button")),
+    (DialPart::Hours, text!("Show the hours field")),
+    (DialPart::Minutes, text!("Show the minutes field")),
+    (DialPart::Seconds, text!("Show the seconds field")),
+    (DialPart::Milliseconds, text!("Show the milliseconds field")),
+    (DialPart::Factor, text!("Show multiplier and divisor buttons")),
+    (DialPart::Apply, text!("Show the apply button")),
 ];
 
 /// The time of a new preset.
@@ -146,13 +154,13 @@ impl DialForm {
             let (session, trigger) = (session.clone(), trigger.clone());
             cx.new(|cx| TriggerField::new(session, id, title, trigger, states, cx))
         };
-        let fader = field("fader", "External input", &dial.fader, States::Slider);
-        let tap = field("tap", "Tap", &dial.tap, States::Other);
-        let apply = field("apply", "Apply", &dial.apply, States::Other);
-        let double = field("double", "Multiply by 2 input", &dial.double, States::Other);
-        let halve = field("halve", "Divide by 2 input", &dial.halve, States::Other);
-        let reset = field("reset", "Factor reset input", &dial.reset, States::Other);
-        let trigger = field("preset", "External input", &Trigger::default(), States::Other);
+        let fader = field("fader", tr!("External input"), &dial.fader, States::Slider);
+        let tap = field("tap", tr!("Tap"), &dial.tap, States::Other);
+        let apply = field("apply", tr!("Apply"), &dial.apply, States::Other);
+        let double = field("double", tr!("Multiply by 2 input"), &dial.double, States::Other);
+        let halve = field("halve", tr!("Divide by 2 input"), &dial.halve, States::Other);
+        let reset = field("reset", tr!("Factor reset input"), &dial.reset, States::Other);
+        let trigger = field("preset", tr!("External input"), &Trigger::default(), States::Other);
         fader.update(cx, |field, _| field.hide_key());
         cx.subscribe(&trigger, |this, field, _: &TriggerChanged, cx| {
             let trigger = field.read(cx).trigger().clone();
@@ -238,7 +246,7 @@ impl DialForm {
     fn add_functions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select functions".into(),
+            title: tr!("Select functions").into(),
             several: true,
             fits: |kind| !matches!(kind, FunctionKind::Timeline(_)),
             without: self.entries.iter().map(|entry| entry.function).collect(),
@@ -377,13 +385,13 @@ impl DialForm {
         let titles = line()
             .h(sizes(cx).row_sm)
             .text_color(look.ink_muted)
-            .child(div().flex_1().child("Function"))
-            .children(TIMES.map(|name| column().child(name)));
+            .child(div().flex_1().child(tr!("Function")))
+            .children(TIMES.map(|name| column().child(translate(name))));
         let entries = self.entries.iter().map(|entry| {
             let id = entry.id;
             let name = functions.get(&entry.function).map(|it| name_of(entry.function, it));
             let fields = entry.fields.iter().zip(TIMES).enumerate().map(|(part, (field, name))| {
-                let field = Select::new(field).accessibility_label(name);
+                let field = Select::new(field).accessibility_label(translate(name));
                 let key = ElementId::from(format!("factor-{id}-{part}"));
                 column().id(key).test_support().child(field)
             });
@@ -413,11 +421,11 @@ impl DialForm {
         let tools = v_flex()
             .gap_1()
             .child(
-                tool("add-functions", QlcIcon::Add, "Add functions to be controlled", true)
+                tool("add-functions", QlcIcon::Add, tr!("Add functions to be controlled"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add_functions(window, cx))),
             )
             .child(
-                tool("remove-functions", QlcIcon::Remove, "Remove selected functions", any)
+                tool("remove-functions", QlcIcon::Remove, tr!("Remove selected functions"), any)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let selected = std::mem::take(&mut this.selected);
                         this.entries.retain(|entry| !selected.contains(&entry.id));
@@ -428,7 +436,7 @@ impl DialForm {
                 tool(
                     "copy-factors",
                     QlcIcon::Copy,
-                    "Copy the factors of the selected function",
+                    tr!("Copy the factors of the selected function"),
                     self.selected.len() == 1,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -442,7 +450,7 @@ impl DialForm {
                 tool(
                     "paste-factors",
                     QlcIcon::Paste,
-                    "Paste the copied factors to the selected functions",
+                    tr!("Paste the copied factors to the selected functions"),
                     any && self.copied.is_some(),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
@@ -455,7 +463,7 @@ impl DialForm {
             .child(titles)
             .children(entries.collect::<Vec<_>>());
         let list = match self.entries.is_empty() {
-            true => list.child(line().py_2().text_color(look.ink_muted).child("No functions")),
+            true => list.child(line().py_2().text_color(look.ink_muted).child(tr!("No functions"))),
             false => list,
         };
         h_flex().items_start().gap_2().child(list).child(tools)
@@ -468,13 +476,13 @@ impl DialForm {
         let range = h_flex()
             .gap_2()
             .text_sm()
-            .child(div().w(LABEL).text_color(colours(cx).ink_muted).child("Range"))
-            .child(field("range-from", &self.from, "Lowest time"))
-            .child("to")
-            .child(field("range-to", &self.to, "Highest time"));
+            .child(div().w(LABEL).text_color(colours(cx).ink_muted).child(tr!("Range")))
+            .child(field("range-from", &self.from, tr!("Lowest time")))
+            .child(tr!("from one value to another" => "to"))
+            .child(field("range-to", &self.to, tr!("Highest time")));
         v_flex()
             .gap_3()
-            .child(group("Absolute value").child(range))
+            .child(group(tr!("Absolute value")).child(range))
             .child(self.fader.clone())
             .child(columns([&self.tap, &self.apply]))
     }
@@ -482,7 +490,7 @@ impl DialForm {
     fn appearance(&self, cx: &Context<Self>) -> Div {
         let parts = PARTS.iter().enumerate().map(|(place, &(part, name))| {
             Checkbox::new(("dial-part", place))
-                .label(name)
+                .label(translate(name))
                 .checked(self.parts.contains(&part))
                 .on_change(cx.listener(move |this, on, _, cx| {
                     match *on {
@@ -492,8 +500,9 @@ impl DialForm {
                     cx.notify();
                 }))
         });
-        let about = "All units share one field. The smallest one sets how far plus, minus and the \
-                     dial go.";
+        let about =
+            tr!("All units share one field. The smallest one sets how far plus, minus and the \
+                     dial go.");
         v_flex()
             .gap_2()
             .children(parts)
@@ -502,7 +511,7 @@ impl DialForm {
 
     fn multiplier(&self, cx: &Context<Self>) -> Div {
         let resets = Checkbox::new("resets-factor")
-            .label("Reset multiplier factor when the dial value changes")
+            .label(tr!("Reset multiplier factor when the dial value changes"))
             .checked(self.resets_factor)
             .on_change(cx.listener(|this, on, _, cx| {
                 this.resets_factor = *on;
@@ -520,8 +529,8 @@ impl DialForm {
         let line = || h_flex().w_full().px_2().gap_2().h(sizes(cx).row_sm).text_sm();
         let titles = line()
             .text_color(look.ink_muted)
-            .child(div().flex_1().child("Name"))
-            .child(div().w_24().child("Value"));
+            .child(div().flex_1().child(tr!("Name")))
+            .child(div().w_24().child(tr!("Value")));
         let rows = self.presets.iter().enumerate().map(|(place, preset)| {
             line()
                 .id(("preset", place))
@@ -544,9 +553,9 @@ impl DialForm {
             .border_color(look.line)
             .child(titles)
             .children(rows.collect::<Vec<_>>());
-        let add = Button::new("add-preset").outline().label("Add preset");
+        let add = Button::new("add-preset").outline().label(tr!("Add preset"));
         let add = add.on_click(cx.listener(|this, _, window, cx| this.add_preset(window, cx)));
-        let remove = Button::new("remove-preset").outline().label("Remove");
+        let remove = Button::new("remove-preset").outline().label(tr!("Remove"));
         let remove =
             remove.on_click(cx.listener(|this, _, window, cx| this.remove_preset(window, cx)));
         let PresetFields { name, time, trigger } = &self.preset_fields;
@@ -558,8 +567,8 @@ impl DialForm {
         };
         let own = v_flex()
             .gap_2()
-            .child(field("preset-name", "Preset name", name))
-            .child(field("preset-time", "Value", time))
+            .child(field("preset-name", tr!("Preset name"), name))
+            .child(field("preset-time", tr!("Value"), time))
             .child(trigger.clone());
         let has_one = self.preset.is_some();
         let buttons = h_flex().gap_2().child(add).children(has_one.then_some(remove));
@@ -590,16 +599,17 @@ impl Render for DialForm {
             3 => self.multiplier(cx),
             _ => self.presets(cx),
         };
-        let tabs =
-            TabBar::new("dial-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, open: &usize, _, cx| {
-                    this.tab = *open;
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("dial-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, open: &usize, _, cx| {
+                this.tab = *open;
+                cx.notify();
+            }));
         v_flex()
             .gap_3()
-            .child(name_line("Speed dial name", &self.caption, cx))
+            .child(name_line(tr!("Speed dial name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(tab_page(page, window))
     }
@@ -620,8 +630,8 @@ impl Console {
         let form = cx.new(|cx| DialForm::new(session, widget, dial, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("Speed dial properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Speed dial properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let dial = form.dial(cx);
@@ -630,7 +640,7 @@ impl Console {
                 widget.caption.clone_from(&caption);
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
         caption.update(cx, |caption, cx| {

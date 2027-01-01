@@ -8,6 +8,7 @@ use qlcrs_core::{
     Function, FunctionId, FunctionKind, GroupId, Head, PatternRef, Scene, Show, Shows, Speed,
     SpeedSource, Timing, Values,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::widgets::{self, Look};
 use crate::functions::edits::{function, matrix};
@@ -29,11 +30,11 @@ impl Kind {
     /// As in QLC+.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Colours => "Colours",
-            Self::Shutter => "Shutter macros",
-            Self::Gobos => "Gobo macros",
-            Self::ColourMacros => "Colour macros",
-            Self::Animations => "Animations",
+            Self::Colours => tr!("Colours"),
+            Self::Shutter => tr!("Shutter macros"),
+            Self::Gobos => tr!("Gobo macros"),
+            Self::ColourMacros => tr!("Colour macros"),
+            Self::Animations => tr!("Animations"),
         }
     }
 
@@ -52,19 +53,19 @@ impl Kind {
 pub const COLOURS: [(&str, u32); 12] = [
     (WHITE, 0xff_ffff),
     (AMBER, 0xff_5500),
-    ("Red", 0xff_0000),
-    ("Magenta", 0xff_00ff),
-    ("Blue", 0x00_55ff),
-    ("Cyan", 0x00_ffff),
-    ("Green", 0x00_ff00),
-    ("Yellow", 0xff_ff00),
-    ("Orange", 0xff_8800),
-    ("Purple", 0x88_00ff),
-    ("Turquoise", 0x00_ffaa),
-    ("Light pink", 0xff_88cc),
+    (text!("Red"), 0xff_0000),
+    (text!("Magenta"), 0xff_00ff),
+    (text!("Blue"), 0x00_55ff),
+    (text!("Cyan"), 0x00_ffff),
+    (text!("Green"), 0x00_ff00),
+    (text!("Yellow"), 0xff_ff00),
+    (text!("Orange"), 0xff_8800),
+    (text!("Purple"), 0x88_00ff),
+    (text!("Turquoise"), 0x00_ffaa),
+    (text!("Light pink"), 0xff_88cc),
 ];
-const WHITE: &str = "White";
-const AMBER: &str = "Amber";
+const WHITE: &str = text!("White");
+const AMBER: &str = text!("Amber");
 pub const USUAL: usize = 8;
 
 /// Fixtures of one type.
@@ -196,8 +197,8 @@ impl Choice {
                         let parts = mixers.iter().map(|it| (it.fixture, mixed(it, name, colour)));
                         let parts = parts.collect();
                         Coloured {
-                            name: format!("{name} scene"),
-                            short: name,
+                            name: tr!("{name} scene", name = translate(name)),
+                            short: translate(name),
                             parts,
                             colour: Some(colour),
                         }
@@ -215,20 +216,20 @@ impl Choice {
             let scene = Makes::Scene(values(&parts));
             functions.push(planned(name.clone(), short.into(), scene, colour));
             if halves {
-                for (half_name, is_odd) in [("Even", false), ("Odd", true)] {
+                for (half_name, is_odd) in [(tr!("Even"), false), (tr!("Odd"), true)] {
                     let [name, short] = [&*name, short].map(|it| format!("{it} ({half_name})"));
                     functions.push(planned(name, short, Makes::Scene(half(is_odd)), colour));
                 }
             }
         }
         if !functions.is_empty() {
-            let name = format!("{} chaser", kind.name());
+            let name = tr!("{name} chaser", name = kind.name());
             functions.push(planned(name.clone(), name, Makes::Chaser, None));
         }
         if kind == Kind::Animations {
             let animation = |name: &String| {
                 let makes = Makes::Matrix(name.clone());
-                planned(format!("Animation {name}"), name.clone(), makes, None)
+                planned(tr!("Animation {name}", name), name.clone(), makes, None)
             };
             functions.extend(self.patterns.iter().map(animation));
         }
@@ -472,7 +473,7 @@ fn line(show: &Show, palette: &Palette) -> FixtureGroup {
     let mixers = mixers(show, &palette.fixtures).into_iter();
     let heads: Vec<_> = mixers.map(|it| (it.fixture, it.head)).collect();
     let mut group = FixtureGroup {
-        name: format!("{} - RGB Group", palette.model),
+        name: tr!("{model} - RGB Group", model = palette.model),
         width: heads.len() as u32,
         height: 1,
         heads: Vec::new(),

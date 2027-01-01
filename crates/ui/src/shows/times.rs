@@ -5,6 +5,7 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_language::{tr, translate};
 
 use crate::shared::dialog::ask;
 use crate::shared::duration;
@@ -50,18 +51,18 @@ impl TimesForm {
                 return Ok(before);
             }
             duration::read(&text)
-                .ok_or_else(|| format!("\u{201c}{text}\u{201d} is not a time.").into())
+                .ok_or_else(|| tr!("“{typed}” is not a time.", typed = text).into())
         };
         let start = read(&self.start, self.shown.start)?;
         if start != self.shown.start && start > LATEST {
-            return Err("The start must be within the first 24 hours.".into());
+            return Err(tr!("The start must be within the first 24 hours.").into());
         }
         let length = match &self.length {
             Some(field) => read(field, self.shown.length)?,
             None => self.shown.length,
         };
         if length == 0 && self.shown.length > 0 {
-            return Err("The duration must be longer than 0.".into());
+            return Err(tr!("The duration must be longer than 0.").into());
         }
         // Without another duration there is nothing to stretch.
         let stretches = self.can_stretch && self.shown.stretches && length != self.shown.length;
@@ -75,23 +76,27 @@ impl Render for TimesForm {
             let input = Input::new(input).aria_label(name).disabled(is_off);
             div().id(id).test_support().child(input)
         };
-        let start = field("item-start", "Start time", &self.start, self.is_locked);
+        let start = field("item-start", tr!("Start time"), &self.start, self.is_locked);
         v_flex()
             .gap_3()
-            .child(form_line("Start time", start, cx))
+            .child(form_line(tr!("Start time"), start, cx))
             .children(self.length.as_ref().map(|input| {
-                form_line("Duration", field("item-duration", "Duration", input, false), cx)
+                form_line(
+                    tr!("Duration"),
+                    field("item-duration", tr!("Duration"), input, false),
+                    cx,
+                )
             }))
             .when(self.can_stretch, |form| {
                 form.child(
                     RadioGroup::vertical("item-longer")
                         .child(
                             Radio::new("item-stretch")
-                                .label("Stretch the original function duration"),
+                                .label(tr!("Stretch the original function duration")),
                         )
                         .child(
                             Radio::new("item-loop")
-                                .label("Loop function until duration is reached"),
+                                .label(tr!("Loop function until duration is reached")),
                         )
                         .selected_index(Some(usize::from(!self.shown.stretches)))
                         .on_change(cx.listener(|this, index: &usize, _, cx| {
@@ -105,7 +110,7 @@ impl Render for TimesForm {
                     div()
                         .text_sm()
                         .text_color(colours(cx).ink_muted)
-                        .child("The item is locked, so its start stays."),
+                        .child(tr!("The item is locked, so its start stays.")),
                 )
             })
             .children(self.problem.clone().map(|problem| {
@@ -154,9 +159,9 @@ pub fn ask_for_times(
     });
     let asked = form.clone();
     let width = rems(28.0).to_pixels(window.rem_size());
-    ask(title, form.clone(), "Apply", width, window, cx, move |window, cx| {
+    ask(title, form.clone(), tr!("Apply"), width, window, cx, move |window, cx| {
         let taken = match asked.read(cx).typed(cx) {
-            Ok(times) => take(times, window, cx).map_err(SharedString::from),
+            Ok(times) => take(times, window, cx).map_err(|why| translate(why).into()),
             Err(problem) => Err(problem),
         };
         let is_taken = taken.is_ok();

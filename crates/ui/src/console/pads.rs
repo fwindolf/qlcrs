@@ -8,6 +8,7 @@ use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Command, PadLights, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::editing::names;
@@ -93,7 +94,7 @@ impl PadForm {
             let give_up = Button::new(("use-common", id.0))
                 .outline()
                 .small()
-                .label("Use the common settings")
+                .label(tr!("Use the common settings"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.common.insert(id);
                     cx.notify();
@@ -105,9 +106,13 @@ impl PadForm {
         let lines: Vec<_> = own.map(line).collect();
         let list = v_flex().id("own-settings").text_sm().gap_1().max_h(rems(14.0));
         match lines.is_empty() {
-            true => {
-                list.child(div().text_color(colours(cx).ink_muted).child("None")).into_any_element()
-            }
+            true => list
+                .child(
+                    div()
+                        .text_color(colours(cx).ink_muted)
+                        .child(tr!("nothing in a list" => "None")),
+                )
+                .into_any_element(),
             false => list.overflow_y_scrollbar().children(lines).into_any_element(),
         }
     }
@@ -122,11 +127,14 @@ struct Settings {
     master: Entity<MasterFields>,
 }
 
-const TABS: [&str; 4] = ["General", "Widgets", "Pads", "Grand Master"];
+const TABS: [&str; 4] = [text!("General"), text!("Widgets"), text!("Pads"), text!("Grand Master")];
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = TabBar::new("settings-tabs").segmented().selected_index(self.tab).children(TABS);
+        let tabs = TabBar::new("settings-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate));
         let tabs = tabs.on_click(cx.listener(|this, tab: &usize, _, cx| {
             this.tab = *tab;
             cx.notify();
@@ -147,11 +155,11 @@ impl Render for PadForm {
         let muted =
             |text: SharedString| div().text_sm().text_color(colours(cx).ink_muted).child(text);
         let Some(lights) = self.lights.clone() else {
-            let text = "No button is connected to a pad with several kinds of light.";
+            let text = tr!("No button is connected to a pad with several kinds of light.");
             return v_flex().child(muted(text.into()));
         };
-        let common = group("Pad lights").child(lights);
-        let own = group("Buttons with their own settings").child(self.draw_own(cx));
+        let common = group(tr!("Pad lights")).child(lights);
+        let own = group(tr!("Buttons with their own settings")).child(self.draw_own(cx));
         v_flex().gap_3().child(common).child(own)
     }
 }
@@ -174,28 +182,36 @@ impl Console {
         let form = cx.new(|_| Settings { tab: 0, size, widgets, pads, master });
         let shown = form.clone();
         let this = cx.weak_entity();
-        ask("Virtual Console settings", form, "OK", px(560.0), window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let pads = form.pads.read(cx);
-            let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
-            let common = pads.common.clone();
-            let master = form.master.read(cx).now(cx);
-            let size = form.size.read(cx).changed(cx);
-            let widgets = form.widgets.clone();
-            widgets.update(cx, |widgets, cx| widgets.keep(cx));
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                let page = this.sized_page(cx);
-                let show = &this.session.read(cx).ahead();
-                let pads = new.map(|new| change_pads(show, usual, new, &common));
-                let mut commands = pads.unwrap_or_default();
-                // Without a change, somebody else may have made one.
-                let changed = (master != before).then_some(Command::SetGrandMaster(master));
-                commands.extend(changed);
-                commands.extend(size.and_then(|size| resize(show, page, size)));
-                this.edit("Virtual Console settings".into(), commands, cx);
-            });
-            true
-        });
+        ask(
+            tr!("Virtual Console settings"),
+            form,
+            tr!("OK"),
+            px(560.0),
+            window,
+            cx,
+            move |_, cx| {
+                let form = shown.read(cx);
+                let pads = form.pads.read(cx);
+                let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
+                let common = pads.common.clone();
+                let master = form.master.read(cx).now(cx);
+                let size = form.size.read(cx).changed(cx);
+                let widgets = form.widgets.clone();
+                widgets.update(cx, |widgets, cx| widgets.keep(cx));
+                // The console may be closed by now.
+                _ = this.update(cx, |this, cx| {
+                    let page = this.sized_page(cx);
+                    let show = &this.session.read(cx).ahead();
+                    let pads = new.map(|new| change_pads(show, usual, new, &common));
+                    let mut commands = pads.unwrap_or_default();
+                    // Without a change, somebody else may have made one.
+                    let changed = (master != before).then_some(Command::SetGrandMaster(master));
+                    commands.extend(changed);
+                    commands.extend(size.and_then(|size| resize(show, page, size)));
+                    this.edit(tr!("Virtual Console settings").into(), commands, cx);
+                });
+                true
+            },
+        );
     }
 }

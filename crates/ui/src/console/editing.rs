@@ -7,6 +7,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, WidgetState};
+use qlcrs_language::{count, tr};
 
 use super::Console;
 use super::cue::CueViews;
@@ -14,7 +15,6 @@ use super::edits::{self, Copied, GRID, New, Place};
 use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
 use crate::settings::settings;
-use crate::shared::parts::count;
 use crate::shared::scaled::unit;
 use crate::theme::{colours, sizes};
 
@@ -276,8 +276,8 @@ impl Console {
         let Some(drag) = self.editing.drag.take().filter(|drag| drag.moves) else { return };
         cx.notify();
         let what = match drag.what {
-            Dragged::Widgets { .. } => "Move",
-            Dragged::Corner(_) => "Resize",
+            Dragged::Widgets { .. } => tr!("Move"),
+            Dragged::Corner(_) => tr!("Resize"),
             Dragged::Selection => {
                 let band = self.band(&drag, cx);
                 let page = self.page;
@@ -332,7 +332,7 @@ impl Console {
             true => session.edit(label, commands, cx),
             // A window was still open when the mode changed.
             false => session.tell(
-                "In operate mode, the virtual console only changes while live edit is on.",
+                tr!("In operate mode, the virtual console only changes while live edit is on."),
                 cx,
             ),
         });
@@ -396,7 +396,7 @@ impl Console {
             dial.time = settings(cx).new_dial_time;
         }
         self.editing.awaited = vec![id];
-        let label = format!("Add {}", kind_name(&widget.kind));
+        let label = tr!("Add {name}", name = kind_name(&widget.kind));
         commands.push(Command::PutWidget(id, widget));
         self.edit_new(label, commands, cx);
     }
@@ -418,7 +418,8 @@ impl Console {
         self.editing.awaited = vec![show.next_widget_id()];
         let place = edits::free_place(&show, place);
         commands.extend(edits::matrix(&show, matrix, functions, place));
-        let label = if matrix.sliders { "Add slider matrix" } else { "Add button matrix" };
+        let label =
+            if matrix.sliders { tr!("Add slider matrix") } else { tr!("Add button matrix") };
         self.edit_new(label.into(), commands, cx);
     }
 
@@ -431,9 +432,10 @@ impl Console {
     pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
         let count_of_all = self.editing.copied.len();
         if !self.editing.is_cut && count_of_all > edits::MOST as usize {
-            let text = format!(
-                "These are {count_of_all} widgets, but {} can be pasted at once.",
-                edits::MOST
+            let text = tr!(
+                "These are {widgets} widgets, but {most} can be pasted at once.",
+                widgets = count_of_all,
+                most = edits::MOST
             );
             self.session.update(cx, |session, cx| session.tell(text, cx));
             return;
@@ -453,21 +455,22 @@ impl Console {
             self.editing.copied = Copied::default();
         }
         self.editing.awaited = ids;
-        let what = count(self.editing.awaited.len(), "widget");
-        self.edit(format!("Paste {what}"), commands, cx);
+        let label =
+            count!(self.editing.awaited.len(), "Paste {count} widget", "Paste {count} widgets");
+        self.edit(label, commands, cx);
     }
 
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let show = &self.session.read(cx).ahead();
         let commands = edits::delete(show, &self.editing.selected);
-        let label = label(show, "Delete", &self.editing.selected);
+        let label = label(show, tr!("Delete"), &self.editing.selected);
         self.edit(label, commands, cx);
     }
 
     pub(super) fn stack_selected(&mut self, to_front: bool, cx: &mut Context<Self>) {
         let show = &self.session.read(cx).ahead();
         let commands = edits::stack(show, &self.editing.selected, to_front);
-        let what = if to_front { "Bring to front" } else { "Send to back" };
+        let what = if to_front { tr!("Bring to front") } else { tr!("Send to back") };
         let label = format!("{what}: {}", names(show, &self.editing.selected));
         self.edit(label, commands, cx);
     }
@@ -477,7 +480,7 @@ impl Console {
         let show = self.session.read(cx).ahead();
         let by = (x * GRID, y * GRID);
         let areas = edits::moved(&show, &self.editing.selected, last, by, GRID);
-        self.place("Move", &areas, cx);
+        self.place(tr!("Move"), &areas, cx);
         self.editing.areas = areas;
     }
 
@@ -590,18 +593,18 @@ fn is_collapsed(widget: &Widget) -> bool {
 
 pub fn kind_name(kind: &WidgetKind) -> &'static str {
     match kind {
-        WidgetKind::Frame(frame) if frame.solo.is_some() => "solo frame",
-        WidgetKind::Frame(_) => "frame",
-        WidgetKind::Button(_) => "button",
-        WidgetKind::Slider(slider) if slider.knob => "knob",
-        WidgetKind::Slider(_) => "slider",
-        WidgetKind::SpeedDial(_) => "speed dial",
-        WidgetKind::CueList(_) => "cue list",
-        WidgetKind::XyPad(_) => "XY pad",
-        WidgetKind::Label => "label",
-        WidgetKind::Clock(_) => "clock",
-        WidgetKind::AudioTriggers(_) => "audio triggers",
-        WidgetKind::Matrix(_) => "animation",
+        WidgetKind::Frame(frame) if frame.solo.is_some() => tr!("solo frame"),
+        WidgetKind::Frame(_) => tr!("frame"),
+        WidgetKind::Button(_) => tr!("button"),
+        WidgetKind::Slider(slider) if slider.knob => tr!("knob"),
+        WidgetKind::Slider(_) => tr!("slider"),
+        WidgetKind::SpeedDial(_) => tr!("speed dial"),
+        WidgetKind::CueList(_) => tr!("cue list"),
+        WidgetKind::XyPad(_) => tr!("XY pad"),
+        WidgetKind::Label => tr!("label"),
+        WidgetKind::Clock(_) => tr!("clock"),
+        WidgetKind::AudioTriggers(_) => tr!("audio triggers"),
+        WidgetKind::Matrix(_) => tr!("animation"),
     }
 }
 
@@ -609,14 +612,14 @@ pub fn kind_name(kind: &WidgetKind) -> &'static str {
 pub fn names(show: &Show, ids: &[WidgetId]) -> String {
     match ids {
         [id] => show.console.get(id).map_or(String::new(), |widget| match widget {
-            page if is_page(page) => "console".into(),
+            page if is_page(page) => tr!("console").into(),
             widget if widget.caption.trim().is_empty() => kind_name(&widget.kind).into(),
             widget => widget.caption.replace('\n', " "),
         }),
-        _ => count(ids.len(), "widget"),
+        _ => count!(ids.len(), "{count} widget", "{count} widgets"),
     }
 }
 
 pub fn label(show: &Show, what: &str, ids: &[WidgetId]) -> String {
-    format!("{what} {}", names(show, ids))
+    tr!("{what} {name}", what, name = names(show, ids))
 }

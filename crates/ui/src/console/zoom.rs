@@ -3,6 +3,7 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use super::{Console, Held};
 use crate::settings::{change, settings};
@@ -124,14 +125,14 @@ impl Console {
             let button = Button::new(id).outline().small().px_0().label(label).tooltip(name);
             if low { button.flex_1().min_w_0() } else { button.w_full() }
         };
-        let larger = button("zoom-in", "+", "Zoom in (Ctrl+Shift+wheel)")
+        let larger = button("zoom-in", "+", tr!("Zoom in (Ctrl+Shift+wheel)"))
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) * STEP, cx)));
-        let smaller = button("zoom-out", "−", "Zoom out (Ctrl+Shift+wheel)")
+        let smaller = button("zoom-out", "−", tr!("Zoom out (Ctrl+Shift+wheel)"))
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) / STEP, cx)));
-        let fit = button("zoom-fit", "Fit", "Fit to window")
+        let fit = button("zoom-fit", tr!("Fit"), tr!("Fit to window"))
             .selected(fits)
             .on_click(cx.listener(|this, _, _, cx| this.fit(cx)));
-        let original = button("zoom-original", "1:1", "Original size")
+        let original = button("zoom-original", "1:1", tr!("Original size"))
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1.0, cx)));
         let percent = number(format!("{}%", (zoom * 100.0).round()))
             .id("zoom")

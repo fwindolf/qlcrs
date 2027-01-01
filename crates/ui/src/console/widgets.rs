@@ -16,6 +16,7 @@ use qlcrs_core::{
     self as core, Area, Border, ButtonAction, ButtonState, ConsoleSize, DeskAction, FunctionId,
     Pages, Show, SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
 };
+use qlcrs_language::tr;
 
 use super::Console;
 use super::edits::size_now;
@@ -176,7 +177,7 @@ impl Console {
         let button = Button::new("close-program")
             .size_full()
             .icon(IconName::X)
-            .tooltip("Close the program")
+            .tooltip(tr!("Close the program"))
             .on_click(cx.listener(|this, _, window, cx| {
                 if may_close(&this.session, window, cx) {
                     cx.quit();
@@ -349,17 +350,17 @@ impl Console {
         let button = |part: &'static str| Button::new(key(part)).outline().size(HEADER_BUTTON);
         let collapse = button("collapse")
             .icon(if frame.collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
-            .tooltip(if frame.collapsed { "Expand" } else { "Collapse" })
+            .tooltip(if frame.collapsed { tr!("Expand") } else { tr!("Collapse") })
             .on_click(cx.listener(move |this, _, _, cx| this.collapse(id, cx)));
         let enable = frame.show_enable_button.then(|| {
             button("enable")
                 .px_0()
-                .label(if enabled { "On" } else { "Off" })
+                .label(if enabled { tr!("On") } else { tr!("Off") })
                 .toggled(enabled)
                 // It has to stand out from any colour of the frame.
                 .bg(if enabled { colours.edit_soft } else { colours.raised })
                 .text_color(if enabled { colours.edit_ink } else { colours.ink })
-                .tooltip(if enabled { "Turn the frame off" } else { "Turn the frame on" })
+                .tooltip(if enabled { tr!("Turn the frame off") } else { tr!("Turn the frame on") })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.operate(DeskAction::Enable(id, !enabled), cx);
                 }))
@@ -418,7 +419,7 @@ impl Console {
                     .children(runs_elsewhere.then(|| play_sign(colours(cx))))
                     .child(div().min_w_0().truncate().child(name)),
             )
-            .tooltip("Page")
+            .tooltip(tr!("Page"))
             .dropdown_menu(move |menu, _, _| {
                 (0..).zip(&names).fold(menu, |menu, (number, (name, runs))| {
                     let this = this.clone();
@@ -435,9 +436,9 @@ impl Console {
         h_flex()
             .gap(unit(2.0))
             .flex_shrink_0()
-            .child(step("page-back", IconName::ChevronLeft, "Previous page", back))
+            .child(step("page-back", IconName::ChevronLeft, tr!("Previous page"), back))
             .child(list)
-            .child(step("page-on", IconName::ChevronRight, "Next page", on))
+            .child(step("page-on", IconName::ChevronRight, tr!("Next page"), on))
     }
 
     /// Whether something runs that has a widget in the frame, on a page that `counts`.
@@ -572,7 +573,7 @@ impl Console {
                         .outline()
                         .xsmall()
                         .icon(IconName::X)
-                        .tooltip("Follow the channels again")
+                        .tooltip(tr!("Follow the channels again"))
                         .when(holds, |button| button.bg(colours(cx).danger_soft))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.use_widget(DeskAction::LetGo(id), cx);
@@ -584,7 +585,7 @@ impl Console {
             SliderDrives::Function { flash: Some(_), .. } => {
                 let button = small("flash")
                     .role(Role::Button)
-                    .aria_label("Flash")
+                    .aria_label(tr!("Flash"))
                     .rounded(sizes(cx).radius_sm)
                     .border_1()
                     .border_color(colours(cx).edge)
@@ -593,7 +594,7 @@ impl Console {
                     .items_center()
                     .justify_center()
                     .child(QlcIcon::Flash.image().size_4())
-                    .tooltip(|window, cx| Tooltip::new("Flash").build(window, cx))
+                    .tooltip(|window, cx| Tooltip::new(tr!("Flash")).build(window, cx))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {

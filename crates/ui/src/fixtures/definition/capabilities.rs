@@ -373,6 +373,7 @@ impl CapabilityList {
     /// What the preset of the selected capability needs besides the values.
     fn details(&self, it: &Capability, cx: &mut Context<Self>) -> Div {
         let preset = Select::new(&self.preset)
+            .search_placeholder(tr!("Search"))
             .id("capability-preset")
             .accessibility_label(tr!("Capability preset"))
             .search_placeholder(tr!("Search presets"));
@@ -409,7 +410,7 @@ impl CapabilityList {
             }
             Needs::Values(unit) => parts
                 .child(value("first-value", tr!("From"), &self.first))
-                .child("to")
+                .child(tr!("from one value to another" => "to"))
                 .child(value("second-value", tr!("To"), &self.second))
                 .child(unit),
             Needs::Picture => {

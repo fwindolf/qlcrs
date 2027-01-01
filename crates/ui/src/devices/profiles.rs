@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, ProfileEntry, Request};
 use qlcrs_core::{Command, InputProfile, InputProtocol, Show};
+use qlcrs_language::{text, tr, translate};
 
 use super::lines::universe;
 use super::profile_editor::edit_profile;
@@ -23,7 +24,7 @@ use crate::theme::colours;
 actions!(profiles, [PressProfile]);
 
 const LIST: &str = "ProfileList";
-const NONE: &str = "None";
+const NONE: &str = text!("None");
 
 pub fn bindings() -> Vec<KeyBinding> {
     ["space", "enter"].map(|key| KeyBinding::new(key, PressProfile, Some(LIST))).into()
@@ -139,7 +140,10 @@ impl Profiles {
         let items = self.rows.iter().enumerate();
         let items: Vec<_> = items
             .map(|(at, name)| {
-                TreeItem::new(at.to_string(), name.clone().unwrap_or_else(|| NONE.into()))
+                TreeItem::new(
+                    at.to_string(),
+                    name.clone().unwrap_or_else(|| translate(NONE).into()),
+                )
             })
             .collect();
         self.tree.update(cx, |tree, cx| {
@@ -248,12 +252,12 @@ impl Profiles {
         let uses = show.universes.iter();
         let uses = uses.filter(|(_, universe)| universe.profile.as_ref() == Some(&name));
         let uses: Vec<_> = uses.map(|(&id, _)| universe_name(&show, id)).collect();
-        let mut question =
-            format!("Do you wish to permanently delete profile \u{201c}{name}\u{201d}?");
+        let mut question = tr!("Do you wish to permanently delete profile “{name}”?", name);
         if !uses.is_empty() {
-            question = format!("{question} Used by: {}.", uses.join(", "));
+            question =
+                tr!("{question} Used by: {universes}.", question, universes = uses.join(", "));
         }
-        let answer = choose(question, None, (&["Delete", "Cancel"], 1), window, cx);
+        let answer = choose(question, None, (&[text!("Delete"), text!("Cancel")], 1), window, cx);
         let opened = self.session.read(cx).opened;
         cx.spawn_in(window, async move |this, cx| {
             if answer.await != Ok(0) {
@@ -294,7 +298,7 @@ impl Profiles {
                 commands.push(Command::RemoveProfile(name.to_owned()));
             }
             if !commands.is_empty() {
-                session.edit(format!("Delete input profile {name}"), commands, cx);
+                session.edit(tr!("Delete input profile {name}", name), commands, cx);
             }
         });
     }
@@ -351,7 +355,7 @@ impl Profiles {
             if universe(&show, id).profile == name {
                 return;
             }
-            let label = format!("Profile of {}", universe_name(&show, id));
+            let label = tr!("Profile of {universe}", universe = universe_name(&show, id));
             let commands = show.change_universe(id, |universe| universe.profile = name);
             session.edit(label, profile.into_iter().chain(commands).collect(), cx);
         });
@@ -406,7 +410,7 @@ impl Render for Profiles {
             )
         });
         let hint = (!can_choose).then(|| {
-            let text = "A profile needs an input. Choose one in \"Mapping\".";
+            let text = tr!("A profile needs an input. Choose one in “Mapping”.");
             div().px_3().py_2().text_sm().text_color(colours(cx).ink_muted).child(text)
         });
         let list = div()
@@ -422,12 +426,12 @@ impl Render for Profiles {
         let is_any = self.selected(cx).is_some();
         let can_delete = self.can_delete(cx);
         let why_not = match is_any && !can_delete {
-            true => "Only profiles that were made here can be deleted",
-            false => "Delete the selected input profile",
+            true => tr!("Only profiles that were made here can be deleted"),
+            false => tr!("Delete the selected input profile"),
         };
         let bar = toolbar(cx)
             .child(
-                tool("add-profile", QlcIcon::Add, "Create a new input profile", true)
+                tool("add-profile", QlcIcon::Add, tr!("Create a new input profile"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
             )
             .child(
@@ -435,7 +439,7 @@ impl Render for Profiles {
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
             )
             .child(
-                tool("edit-profile", QlcIcon::Edit, "Edit the selected input profile", is_any)
+                tool("edit-profile", QlcIcon::Edit, tr!("Edit the selected input profile"), is_any)
                     .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
             );
         v_flex().size_full().child(bar).children(hint).child(list)

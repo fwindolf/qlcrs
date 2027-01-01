@@ -25,6 +25,7 @@ use qlcrs_core::{
     Command, Drives, Efx, EfxFixture, Function, FunctionId, FunctionKind, Shape, Show, Spread,
     Tempo, Values,
 };
+use qlcrs_language::{text, tr, translate};
 
 use self::heads::{Rows, modes_of};
 use self::pace::{Pace, set_pace, write_steps};
@@ -66,21 +67,21 @@ const NARROW: Rems = rems(64.0);
 const MOST_DEGREES: u16 = 359;
 
 const SHAPES: [(Shape, &str); 10] = [
-    (Shape::Circle, "Circle"),
-    (Shape::Eight, "Eight"),
-    (Shape::Line, "Line"),
-    (Shape::OneWayLine, "Line 2"),
-    (Shape::Diamond, "Diamond"),
-    (Shape::Square, "Square"),
-    (Shape::SquareChoppy, "Square Choppy"),
-    (Shape::SquareJump, "Square True"),
-    (Shape::Leaf, "Leaf"),
-    (Shape::Lissajous, "Lissajous"),
+    (Shape::Circle, text!("Circle")),
+    (Shape::Eight, text!("Eight")),
+    (Shape::Line, text!("Line")),
+    (Shape::OneWayLine, text!("Line 2")),
+    (Shape::Diamond, text!("Diamond")),
+    (Shape::Square, text!("Square")),
+    (Shape::SquareChoppy, text!("Square Choppy")),
+    (Shape::SquareJump, text!("Square True")),
+    (Shape::Leaf, text!("Leaf")),
+    (Shape::Lissajous, text!("Lissajous")),
 ];
 const SPREADS: [(Spread, &str); 3] = [
-    (Spread::Parallel, "Parallel"),
-    (Spread::Serial, "Serial"),
-    (Spread::Asymmetric, "Asymmetric"),
+    (Spread::Parallel, text!("Parallel")),
+    (Spread::Serial, text!("Serial")),
+    (Spread::Asymmetric, text!("Asymmetric")),
 ];
 
 struct Parameter {
@@ -106,13 +107,23 @@ const fn lissajous(parameter: Parameter) -> Parameter {
 
 /// With the limits that QLC+ keeps to. Its fields take a phase of 360, but it becomes 359.
 const PARAMETERS: [Parameter; 10] = [
-    parameter("Width", 127, |efx| efx.width.into(), |efx, new| efx.width = new as u8),
-    parameter("Height", 127, |efx| efx.height.into(), |efx, new| efx.height = new as u8),
-    parameter("X offset", 255, |efx| efx.x.offset.into(), |efx, new| efx.x.offset = new as u8),
-    parameter("Y offset", 255, |efx| efx.y.offset.into(), |efx, new| efx.y.offset = new as u8),
-    parameter("Rotation", MOST_DEGREES, |efx| efx.rotation, |efx, new| efx.rotation = new),
+    parameter(text!("Width"), 127, |efx| efx.width.into(), |efx, new| efx.width = new as u8),
+    parameter(text!("Height"), 127, |efx| efx.height.into(), |efx, new| efx.height = new as u8),
     parameter(
-        "Start Offset",
+        text!("X offset"),
+        255,
+        |efx| efx.x.offset.into(),
+        |efx, new| efx.x.offset = new as u8,
+    ),
+    parameter(
+        text!("Y offset"),
+        255,
+        |efx| efx.y.offset.into(),
+        |efx, new| efx.y.offset = new as u8,
+    ),
+    parameter(text!("Rotation"), MOST_DEGREES, |efx| efx.rotation, |efx, new| efx.rotation = new),
+    parameter(
+        text!("Start Offset"),
         MOST_DEGREES,
         |efx| efx.start_offset,
         |efx, new| {
@@ -120,7 +131,7 @@ const PARAMETERS: [Parameter; 10] = [
         },
     ),
     lissajous(parameter(
-        "X frequency",
+        text!("X frequency"),
         32,
         |efx| efx.x.frequency.into(),
         |efx, new| {
@@ -128,15 +139,25 @@ const PARAMETERS: [Parameter; 10] = [
         },
     )),
     lissajous(parameter(
-        "Y frequency",
+        text!("Y frequency"),
         32,
         |efx| efx.y.frequency.into(),
         |efx, new| {
             efx.y.frequency = new as u8;
         },
     )),
-    lissajous(parameter("X phase", MOST_DEGREES, |efx| efx.x.phase, |efx, new| efx.x.phase = new)),
-    lissajous(parameter("Y phase", MOST_DEGREES, |efx| efx.y.phase, |efx, new| efx.y.phase = new)),
+    lissajous(parameter(
+        text!("X phase"),
+        MOST_DEGREES,
+        |efx| efx.x.phase,
+        |efx, new| efx.x.phase = new,
+    )),
+    lissajous(parameter(
+        text!("Y phase"),
+        MOST_DEGREES,
+        |efx| efx.y.phase,
+        |efx, new| efx.y.phase = new,
+    )),
 ];
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -239,13 +260,14 @@ impl EfxEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx
-            .new(|cx| NameField::new(session.clone(), Named::Function(id), "EFX name", window, cx));
+        let name = cx.new(|cx| {
+            NameField::new(session.clone(), Named::Function(id), tr!("EFX name"), window, cx)
+        });
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
         let speeds = cx.new(|cx| Speeds::new(window, cx));
         let (shape, on_shape) =
             choices(named(&SHAPES), window, cx, |this: &mut Self, shape, _, cx| {
-                this.change("Change the pattern", cx, |efx| efx.shape = shape);
+                this.change(tr!("Change the pattern"), cx, |efx| efx.shape = shape);
             });
         let mut number = |most: u16, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).min(0.0).max(f64::from(most)).step(1.0))
@@ -461,7 +483,7 @@ impl EfxEditor {
         let mut new = old.clone();
         change(&mut new);
         if new != *old {
-            let label = format!("{what} of {}", name_of(self.id, old));
+            let label = tr!("{what} of {name}", what, name = name_of(self.id, old));
             let command = Command::PutFunction(self.id, new);
             self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
         }
@@ -516,7 +538,7 @@ impl EfxEditor {
         let Some(typed) = self.hold.take(cx) else { return };
         let Some(function) = self.session.read(cx).draft(self.id) else { return };
         let Some(hold) = read(&typed, function.tempo) else { return };
-        self.edit("Change the speed", cx, |function| {
+        self.edit(tr!("Change the speed"), cx, |function| {
             function.speed = SpeedPart::Hold.put(hold, function.speed);
         });
     }
@@ -524,7 +546,7 @@ impl EfxEditor {
     fn take_steps(&mut self, cx: &mut Context<Self>) {
         let Some(typed) = self.steps.take(cx) else { return };
         let Some(typed) = typed.trim().parse().ok().filter(|typed| *typed > 0.0) else { return };
-        self.edit("Change the speed", cx, |function| set_pace(function, typed));
+        self.edit(tr!("Change the speed"), cx, |function| set_pace(function, typed));
     }
 
     /// The fields follow the mouse, and the edit comes with the release.
@@ -600,7 +622,7 @@ impl EfxEditor {
 
     fn change_mode(&mut self, row: usize, mode: Drives, cx: &mut Context<Self>) {
         let show = self.show.clone();
-        self.change_head(row, "Change the mode", cx, |entry| {
+        self.change_head(row, tr!("Change the mode"), cx, |entry| {
             if modes_of(&show, entry.fixture, entry.head).contains(&mode) {
                 entry.drives = mode;
             }
@@ -634,7 +656,7 @@ impl EfxEditor {
         // The same head may be in it several times, such as for its position and its dimmer.
         let without = heads.filter(|&(id, head)| modes_of(&show, id, head).is_empty()).collect();
         let this = cx.weak_entity();
-        pick_heads("Add fixtures", show, without, window, cx, move |heads, cx| {
+        pick_heads(tr!("Add fixtures"), show, without, window, cx, move |heads, cx| {
             // The editor may be closed by now.
             _ = this.update(cx, |this, cx| this.add(&heads, cx));
         });
@@ -646,17 +668,17 @@ impl EfxEditor {
             EfxFixture { fixture, head, drives, backward: false, start_offset: 0 }
         };
         let new: Vec<_> = heads.iter().map(entry).collect();
-        self.change_heads("Add heads", cx, |entries, _| Some(insert(entries, new)));
+        self.change_heads(tr!("Add heads"), cx, |entries, _| Some(insert(entries, new)));
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
-        self.change_heads("Remove heads", cx, |entries, marked| {
+        self.change_heads(tr!("Remove heads"), cx, |entries, marked| {
             (!take(entries, marked).is_empty()).then(BTreeSet::new)
         });
     }
 
     fn shift(&mut self, towards: Towards, cx: &mut Context<Self>) {
-        self.change_heads("Change the order", cx, |entries, marked| {
+        self.change_heads(tr!("Change the order"), cx, |entries, marked| {
             shift(entries, marked, towards)
         });
     }
@@ -704,7 +726,7 @@ impl EfxEditor {
         if let Some(Typing { before, now, .. }) = self.typing.take()
             && before != now
         {
-            self.change("Change a start offset", cx, |efx| efx.fixtures = before);
+            self.change(tr!("Change a start offset"), cx, |efx| efx.fixtures = before);
         }
         self.leave_offset(window, cx);
     }
@@ -761,9 +783,9 @@ impl EfxEditor {
 
     fn take_parameters(&mut self, before: &Efx, typed: Efx, cx: &mut Context<Self>) {
         let what = if typed.fixtures == before.fixtures {
-            "Change the parameters"
+            tr!("Change the parameters")
         } else {
-            "Change a start offset"
+            tr!("Change a start offset")
         };
         if let Some(typing) = &mut self.typing {
             typing.now = typed.fixtures.clone();
@@ -783,7 +805,7 @@ impl EfxEditor {
 
     fn take_speeds(&mut self, cx: &mut Context<Self>) {
         for SpeedSet(part, time) in self.speeds.update(cx, |speeds, cx| speeds.typed(cx)) {
-            self.edit("Change the speed", cx, |function| {
+            self.edit(tr!("Change the speed"), cx, |function| {
                 function.speed = part.put(time, function.speed);
             });
         }
@@ -813,11 +835,18 @@ impl EfxEditor {
         let views = [View::General, View::Movement];
         toolbar(cx)
             .child(
-                switch("speeds", QlcIcon::Speed, "Speed dial", true, self.look.shows_speeds, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.look.shows_speeds = !this.look.shows_speeds;
-                        this.keep_look(cx);
-                    })),
+                switch(
+                    "speeds",
+                    QlcIcon::Speed,
+                    tr!("Speed dial"),
+                    true,
+                    self.look.shows_speeds,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.look.shows_speeds = !this.look.shows_speeds;
+                    this.keep_look(cx);
+                })),
             )
             .child(
                 test_switch(can_test, runs, cx)
@@ -828,7 +857,7 @@ impl EfxEditor {
                     .segmented()
                     .ml_2()
                     .selected_index(usize::from(self.look.view == View::Movement))
-                    .children(["General", "Movement"])
+                    .children([tr!("General"), tr!("Movement")])
                     .on_click(cx.listener(move |this, index: &usize, _, cx| {
                         this.end_offset(cx);
                         this.look.view = views[*index];
@@ -846,19 +875,19 @@ impl EfxEditor {
         let down = any && !selected.contains(&entries.saturating_sub(1));
         let row = sizes(cx).row.to_pixels(window.rem_size());
         let list = match entries {
-            0 => empty("No fixtures", None, cx)
+            0 => empty(tr!("No fixtures"), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-heads")
                         .primary()
-                        .label("Add fixtures")
+                        .label(tr!("Add fixtures"))
                         .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
                 )
                 .into_any_element(),
             _ => DataTable::new(&self.heads)
                 .bordered(false)
                 .with_size(Size::Size(row))
-                .accessibility_label("Fixtures of the effect")
+                .accessibility_label(tr!("Fixtures of the effect"))
                 .into_any_element(),
         };
         let side = v_flex()
@@ -869,19 +898,19 @@ impl EfxEditor {
             .border_color(colours(cx).line)
             .bg(colours(cx).surface)
             .child(
-                tool("add-heads", QlcIcon::Add, "Add fixtures", true)
+                tool("add-heads", QlcIcon::Add, tr!("Add fixtures"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
             )
             .child(
-                tool("remove-heads", QlcIcon::Remove, "Remove", any)
+                tool("remove-heads", QlcIcon::Remove, tr!("Remove"), any)
                     .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
             )
             .child(
-                tool("head-up", QlcIcon::Up, "Move up", up)
+                tool("head-up", QlcIcon::Up, tr!("Move up"), up)
                     .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::Start, cx))),
             )
             .child(
-                tool("head-down", QlcIcon::Down, "Move down", down)
+                tool("head-down", QlcIcon::Down, tr!("Move down"), down)
                     .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::End, cx))),
             );
         let spread = self.efx().map(|efx| efx.spread);
@@ -902,18 +931,18 @@ impl EfxEditor {
             .min_w_0()
             .child(list);
         v_flex().child(h_flex().flex_1().min_h_0().items_stretch().child(list).child(side)).child(
-            group("Fixture order")
+            group(tr!("Fixture order"))
                 .flex_shrink_0()
                 .p_3()
                 .border_t_1()
                 .border_color(colours(cx).line)
                 .child(
                     RadioGroup::horizontal("fixture-order")
-                        .children(SPREADS.map(|(_, name)| Radio::new(name).label(name)))
+                        .children(SPREADS.map(|(_, name)| Radio::new(name).label(translate(name))))
                         .selected_index(spread)
                         .on_change(cx.listener(|this, index: &usize, _, cx| {
                             let spread = SPREADS[*index].0;
-                            this.change("Change the fixture order", cx, |efx| {
+                            this.change(tr!("Change the fixture order"), cx, |efx| {
                                 efx.spread = spread;
                             });
                         })),
@@ -925,13 +954,13 @@ impl EfxEditor {
         let is_lissajous = self.efx().is_some_and(|efx| efx.shape == Shape::Lissajous);
         let parameter = |(parameter, field): (&Parameter, &Entity<InputState>)| {
             let field = NumberInput::new(field)
-                .accessibility_label(parameter.name)
-                .when(parameter.most == MOST_DEGREES, |field| field.suffix("\u{b0}"));
+                .accessibility_label(translate(parameter.name))
+                .when(parameter.most == MOST_DEGREES, |field| field.suffix("°"));
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(label(parameter.name, cx))
+                .child(label(translate(parameter.name), cx))
                 .child(div().id(parameter.name).test_support().child(field))
         };
         let parameters = PARAMETERS.iter().zip(&self.parameters);
@@ -950,32 +979,32 @@ impl EfxEditor {
             .flex_shrink_0()
             .gap_4()
             .child(
-                group("Pattern").child(
+                group(tr!("Pattern")).child(
                     div()
                         .id("pattern")
                         .test_support()
-                        .child(Select::new(&self.shape).accessibility_label("Pattern")),
+                        .child(Select::new(&self.shape).accessibility_label(tr!("Pattern"))),
                 ),
             )
             .child(self.speed(cx))
             .child(
-                group("Parameters").children(pairs).child(
+                group(tr!("Parameters")).children(pairs).child(
                     h_flex()
                         .gap_4()
                         .child(
                             Checkbox::new("relative")
-                                .label("Relative")
+                                .label(tr!("Relative"))
                                 .checked(self.efx().is_some_and(|efx| efx.relative))
                                 .on_click(cx.listener(|this, relative: &bool, _, cx| {
                                     let relative = *relative;
-                                    this.change("Change relative", cx, |efx| {
+                                    this.change(tr!("Change relative"), cx, |efx| {
                                         efx.relative = relative;
                                     });
                                 })),
                         )
                         .child(
                             Checkbox::new("color-background")
-                                .label("Color Background")
+                                .label(tr!("Color Background"))
                                 .checked(has_colours)
                                 .on_click(cx.listener(|this, has_colours: &bool, _, cx| {
                                     let has_colours = *has_colours;
@@ -993,24 +1022,24 @@ impl EfxEditor {
     fn speed(&self, cx: &mut Context<Self>) -> Div {
         let keeps = !cx.default_global::<Looks>().lets_pace_change;
         let counts_time = self.function.as_ref().is_some_and(|it| it.tempo == Tempo::Time);
-        let hold = Input::new(&self.hold.input).aria_label("Hold");
+        let hold = Input::new(&self.hold.input).aria_label(tr!("Hold"));
         let steps = NumberInput::new(&self.steps.input)
-            .accessibility_label("DMX steps per s")
+            .accessibility_label(tr!("DMX steps per s"))
             .disabled(self.pace.is_none());
         let field = |name: &'static str, field: AnyElement| {
             let field = div().id(name).test_support().child(field);
             v_flex().flex_1().min_w_0().gap_1().child(label(name, cx)).child(field)
         };
-        group("Speed")
+        group(tr!("Speed"))
             .child(
                 h_flex()
                     .gap_3()
-                    .child(field("Hold", hold.into_any_element()))
-                    .child(field("DMX steps per s", steps.into_any_element())),
+                    .child(field(tr!("Hold"), hold.into_any_element()))
+                    .child(field(tr!("DMX steps per s"), steps.into_any_element())),
             )
             .child(
                 Checkbox::new("keep-pace")
-                    .label("Same speed for every shape")
+                    .label(tr!("Same speed for every shape"))
                     .checked(keeps && counts_time)
                     .disabled(!counts_time)
                     .on_click(cx.listener(|_, keeps: &bool, _, cx| {
@@ -1023,21 +1052,21 @@ impl EfxEditor {
     /// Where the heads point, or how to do that.
     fn aiming(&self, cx: &mut Context<Self>) -> Div {
         let line = h_flex().h(sizes(cx).control).gap_3().text_sm();
-        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        let key = if cfg!(target_os = "macos") { tr!("Cmd") } else { tr!("Ctrl") };
         match self.preview.read(cx).aim {
             Some((x, y)) => {
-                let place = format!("Live at pan {}, tilt {}", x as u8, y as u8);
+                let place = tr!("Live at pan {pan}, tilt {tilt}", pan = x as u8, tilt = y as u8);
                 line.child(div().min_w_0().truncate().child(place)).child(
                     Button::new("end-aim")
                         .small()
-                        .label("End")
+                        .label(tr!("End"))
                         .on_click(cx.listener(|this, _, _, cx| this.end_aim(cx))),
                 )
             }
             None if !self.can_aim(cx) => line,
             None => line
                 .text_color(colours(cx).ink_muted)
-                .child(format!("{key} and click points all fixtures there")),
+                .child(tr!("{key} and click points all fixtures there", key)),
         }
     }
 
@@ -1052,9 +1081,9 @@ impl EfxEditor {
         let order = run_order(
             self.efx().map(|efx| (efx.order, efx.backward)),
             cx,
-            |this, order, cx| this.change("Change the run order", cx, |efx| efx.order = order),
+            |this, order, cx| this.change(tr!("Change the run order"), cx, |efx| efx.order = order),
             |this, backward, cx| {
-                this.change("Change the direction", cx, |efx| efx.backward = backward);
+                this.change(tr!("Change the direction"), cx, |efx| efx.backward = backward);
             },
         );
         let (options, aiming) = (self.options(cx), self.aiming(cx));

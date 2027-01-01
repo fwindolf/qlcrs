@@ -8,6 +8,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{ClickAndGo, Colour, DeskAction, Level, Show, WidgetId, level_shade};
+use qlcrs_language::tr;
 
 use super::Console;
 use crate::shared::colour_dialog::ColourChoice;
@@ -153,7 +154,7 @@ impl RenderOnce for GoButton {
             button.accessibility_label(name).tooltip(name).child(sign)
         };
         if !works {
-            return button("Click & Go", sign).disabled(true).into_any_element();
+            return button(tr!("Click & Go"), sign).disabled(true).into_any_element();
         }
         match choice {
             Choice::Ranges(ranges) => {
@@ -161,12 +162,12 @@ impl RenderOnce for GoButton {
                 range_button(key, sign, ranges, window, cx, pick)
             }
             Choice::Colours(picked) => {
-                let trigger = button("Pick a colour", sign);
+                let trigger = button(tr!("Pick a colour"), sign);
                 let pick = move |colour, cx: &mut App| act(DeskAction::Pick(id, colour), cx);
                 opens_colours(key, trigger, picked, window, cx, pick)
             }
             Choice::Shades { from, to, low, high, now } => {
-                let trigger = button("Pick a level", sign);
+                let trigger = button(tr!("Pick a level"), sign);
                 opens(key, trigger, window, cx, move |_, _, cx| {
                     let act = act.clone();
                     shades((from, to), now, cx, move |part, cx| {
@@ -227,7 +228,7 @@ fn shades(
             .id("shades")
             .test_support()
             .role(Role::Slider)
-            .aria_label("Level")
+            .aria_label(tr!("Level"))
             .aria_numeric_value(f64::from(now))
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(255.0)

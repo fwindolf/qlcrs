@@ -3,6 +3,7 @@
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
 use qlcrs_core::{Border, Button, Style, Widget, WidgetId, WidgetKind};
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::edits::New;
@@ -199,19 +200,19 @@ impl Console {
                 let reset = |widget: &mut Widget| {
                     (widget.style.background, widget.style.picture) = (None, None);
                 };
-                self.change_all("Default background", &self.looked_at(), reset, cx);
+                self.change_all(tr!("Default background"), &self.looked_at(), reset, cx);
             }
             Do::NoTextColour => {
                 let reset = |widget: &mut Widget| widget.style.foreground = None;
-                self.change_all("Default font colour", &self.looked_at(), reset, cx);
+                self.change_all(tr!("Default font colour"), &self.looked_at(), reset, cx);
             }
             Do::NoFont => {
                 let reset = |widget: &mut Widget| widget.style.font = None;
-                self.change_all("Default font", &self.looked_at(), reset, cx);
+                self.change_all(tr!("Default font"), &self.looked_at(), reset, cx);
             }
             Do::Border(border) => {
                 let set = |widget: &mut Widget| widget.style.border = border;
-                self.change_all("Border", &self.editing.selected.clone(), set, cx);
+                self.change_all(tr!("Border"), &self.editing.selected.clone(), set, cx);
             }
             Do::Icon => self.choose_icon(window, cx),
             Do::NoIcon => self.set_icon(&self.editing.selected.clone(), None, cx),
@@ -234,45 +235,45 @@ impl Console {
         let add = |kind| Do::Add(kind);
         // In a small window, it needs a second line.
         toolbar(cx).h_auto().min_h(sizes(cx).row).flex_wrap().gap_0().children([
-            button("new-button", QlcIcon::Button, "New button", add(New::Button)),
-            button("new-buttons", QlcIcon::ButtonMatrix, "New button matrix", Do::AddButtons),
-            button("new-slider", QlcIcon::Slider, "New slider", add(New::Slider)),
-            button("new-sliders", QlcIcon::Desk, "New slider matrix", Do::AddSliders),
-            button("new-knob", QlcIcon::Knob, "New knob", add(New::Knob)),
-            button("new-dial", QlcIcon::Speed, "New speed dial", add(New::Dial)),
-            button("new-pad", QlcIcon::XyPad, "New XY pad", add(New::Pad)),
-            button("new-cues", QlcIcon::CueList, "New cue list", add(New::Cues)),
-            button("new-animation", QlcIcon::Animation, "New animation", add(New::Animation)),
-            button("new-frame", QlcIcon::Frame, "New frame", add(New::Frame)),
-            button("new-solo", QlcIcon::SoloFrame, "New solo frame", add(New::SoloFrame)),
-            button("new-label", QlcIcon::Label, "New label", add(New::Label)),
+            button("new-button", QlcIcon::Button, tr!("New button"), add(New::Button)),
+            button("new-buttons", QlcIcon::ButtonMatrix, tr!("New button matrix"), Do::AddButtons),
+            button("new-slider", QlcIcon::Slider, tr!("New slider"), add(New::Slider)),
+            button("new-sliders", QlcIcon::Desk, tr!("New slider matrix"), Do::AddSliders),
+            button("new-knob", QlcIcon::Knob, tr!("New knob"), add(New::Knob)),
+            button("new-dial", QlcIcon::Speed, tr!("New speed dial"), add(New::Dial)),
+            button("new-pad", QlcIcon::XyPad, tr!("New XY pad"), add(New::Pad)),
+            button("new-cues", QlcIcon::CueList, tr!("New cue list"), add(New::Cues)),
+            button("new-animation", QlcIcon::Animation, tr!("New animation"), add(New::Animation)),
+            button("new-frame", QlcIcon::Frame, tr!("New frame"), add(New::Frame)),
+            button("new-solo", QlcIcon::SoloFrame, tr!("New solo frame"), add(New::SoloFrame)),
+            button("new-label", QlcIcon::Label, tr!("New label"), add(New::Label)),
             button(
                 "new-triggers",
                 QlcIcon::AudioTriggers,
-                "New audio triggers",
+                tr!("New audio triggers"),
                 add(New::Triggers),
             ),
-            button("new-clock", QlcIcon::Clock, "New clock", add(New::Clock)),
+            button("new-clock", QlcIcon::Clock, tr!("New clock"), add(New::Clock)),
             line(),
-            button("cut", QlcIcon::Cut, "Cut", Do::Cut),
-            button("copy", QlcIcon::Copy, "Copy", Do::Copy),
-            button("paste", QlcIcon::Paste, "Paste", Do::Paste),
+            button("cut", QlcIcon::Cut, tr!("Cut"), Do::Cut),
+            button("copy", QlcIcon::Copy, tr!("Copy"), Do::Copy),
+            button("paste", QlcIcon::Paste, tr!("Paste"), Do::Paste),
             line(),
-            button("delete", QlcIcon::Delete, "Delete", Do::Delete),
+            button("delete", QlcIcon::Delete, tr!("Delete"), Do::Delete),
             line(),
-            button("properties", QlcIcon::Edit, "Widget properties", Do::Properties),
-            button("rename", QlcIcon::Rename, "Rename widget", Do::Rename),
+            button("properties", QlcIcon::Edit, tr!("Widget properties"), Do::Properties),
+            button("rename", QlcIcon::Rename, tr!("Rename widget"), Do::Rename),
             line(),
-            button("to-front", QlcIcon::Up, "Bring to front", Do::ToFront),
-            button("to-back", QlcIcon::Down, "Send to back", Do::ToBack),
+            button("to-front", QlcIcon::Up, tr!("Bring to front"), Do::ToFront),
+            button("to-back", QlcIcon::Down, tr!("Send to back"), Do::ToBack),
             line(),
-            button("background", QlcIcon::Colour, "Background colour", Do::Background),
-            button("picture", QlcIcon::Picture, "Background image", Do::Picture),
-            button("text-colour", QlcIcon::TextColour, "Font colour", Do::TextColour),
-            button("font", QlcIcon::Font, "Font", Do::Font),
+            button("background", QlcIcon::Colour, tr!("Background colour"), Do::Background),
+            button("picture", QlcIcon::Picture, tr!("Background image"), Do::Picture),
+            button("text-colour", QlcIcon::TextColour, tr!("Font colour"), Do::TextColour),
+            button("font", QlcIcon::Font, tr!("Font"), Do::Font),
             line(),
-            button("wizard", QlcIcon::Wizard, "Fixture widget wizard", Do::Wizard),
-            button("settings", QlcIcon::Maintenance, "Virtual Console settings", Do::Settings),
+            button("wizard", QlcIcon::Wizard, tr!("Fixture widget wizard"), Do::Wizard),
+            button("settings", QlcIcon::Maintenance, tr!("Virtual Console settings"), Do::Settings),
         ])
     }
 
@@ -290,64 +291,68 @@ impl Console {
             let can: Vec<_> = names.iter().map(|(_, what)| this.read(cx).can(*what, cx)).collect();
             move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 names.iter().zip(&can).fold(menu, |menu, ((name, what), can)| {
-                    menu.menu_with_disabled(*name, Box::new(Edit(*what)), !can)
+                    menu.menu_with_disabled(translate(name), Box::new(Edit(*what)), !can)
                 })
             }
         };
         const ADD: &[(&str, Do)] = &[
-            ("New button", Do::Add(New::Button)),
-            ("New button matrix", Do::AddButtons),
-            ("New slider", Do::Add(New::Slider)),
-            ("New slider matrix", Do::AddSliders),
-            ("New knob", Do::Add(New::Knob)),
-            ("New speed dial", Do::Add(New::Dial)),
-            ("New XY pad", Do::Add(New::Pad)),
-            ("New cue list", Do::Add(New::Cues)),
-            ("New animation", Do::Add(New::Animation)),
-            ("New frame", Do::Add(New::Frame)),
-            ("New solo frame", Do::Add(New::SoloFrame)),
-            ("New label", Do::Add(New::Label)),
-            ("New clock", Do::Add(New::Clock)),
-            ("New audio triggers", Do::Add(New::Triggers)),
+            (text!("New button"), Do::Add(New::Button)),
+            (text!("New button matrix"), Do::AddButtons),
+            (text!("New slider"), Do::Add(New::Slider)),
+            (text!("New slider matrix"), Do::AddSliders),
+            (text!("New knob"), Do::Add(New::Knob)),
+            (text!("New speed dial"), Do::Add(New::Dial)),
+            (text!("New XY pad"), Do::Add(New::Pad)),
+            (text!("New cue list"), Do::Add(New::Cues)),
+            (text!("New animation"), Do::Add(New::Animation)),
+            (text!("New frame"), Do::Add(New::Frame)),
+            (text!("New solo frame"), Do::Add(New::SoloFrame)),
+            (text!("New label"), Do::Add(New::Label)),
+            (text!("New clock"), Do::Add(New::Clock)),
+            (text!("New audio triggers"), Do::Add(New::Triggers)),
         ];
-        const EDIT: &[(&str, Do)] =
-            &[("Cut", Do::Cut), ("Copy", Do::Copy), ("Paste", Do::Paste), ("Delete", Do::Delete)];
+        const EDIT: &[(&str, Do)] = &[
+            (text!("Cut"), Do::Cut),
+            (text!("Copy"), Do::Copy),
+            (text!("Paste"), Do::Paste),
+            (text!("Delete"), Do::Delete),
+        ];
         const OWN: &[(&str, Do)] =
-            &[("Widget properties", Do::Properties), ("Rename widget", Do::Rename)];
+            &[(text!("Widget properties"), Do::Properties), (text!("Rename widget"), Do::Rename)];
         const BACKGROUND: &[(&str, Do)] = &[
-            ("Background colour", Do::Background),
-            ("Background image", Do::Picture),
-            ("Default", Do::NoBackground),
+            (text!("Background colour"), Do::Background),
+            (text!("Background image"), Do::Picture),
+            (text!("Default"), Do::NoBackground),
         ];
         const FOREGROUND: &[(&str, Do)] =
-            &[("Font colour", Do::TextColour), ("Default", Do::NoTextColour)];
-        const FONT: &[(&str, Do)] = &[("Font", Do::Font), ("Default", Do::NoFont)];
+            &[(text!("Font colour"), Do::TextColour), (text!("Default"), Do::NoTextColour)];
+        const FONT: &[(&str, Do)] = &[(text!("Font"), Do::Font), (text!("Default"), Do::NoFont)];
         const ORDER: &[(&str, Do)] =
-            &[("Bring to front", Do::ToFront), ("Send to back", Do::ToBack)];
+            &[(text!("Bring to front"), Do::ToFront), (text!("Send to back"), Do::ToBack)];
         const BORDER: &[(&str, Do)] = &[
-            ("Sunken", Do::Border(Border::Sunken)),
-            ("Raised", Do::Border(Border::Raised)),
-            ("None", Do::Border(Border::None)),
+            (text!("Sunken"), Do::Border(Border::Sunken)),
+            (text!("Raised"), Do::Border(Border::Raised)),
+            (text!("None"), Do::Border(Border::None)),
         ];
-        const ICON: &[(&str, Do)] = &[("Choose…", Do::Icon), ("None", Do::NoIcon)];
+        const ICON: &[(&str, Do)] = &[(text!("Choose…"), Do::Icon), (text!("None"), Do::NoIcon)];
         // The menus beside it are gone when what was chosen there begins.
         let menu = menu.action_context(this.read(cx).focus.clone());
         let menu = with(EDIT, cx)(menu, window, cx).separator();
         let menu = with(OWN, cx)(menu, window, cx).separator();
         let below = [
-            ("Background", BACKGROUND),
-            ("Foreground", FOREGROUND),
-            ("Font", FONT),
-            ("Border", BORDER),
-            ("Stacking order", ORDER),
+            (tr!("Background"), BACKGROUND),
+            (tr!("Foreground"), FOREGROUND),
+            (tr!("Font"), FONT),
+            (tr!("Border"), BORDER),
+            (tr!("Stacking order"), ORDER),
         ];
         let has_icon = this.read(cx).can(Do::Icon, cx);
-        let below = below.into_iter().chain(has_icon.then_some(("Icon", ICON)));
+        let below = below.into_iter().chain(has_icon.then_some((tr!("Icon"), ICON)));
         let menu = below.fold(menu, |menu, (name, items)| {
             let items = with(items, cx);
             menu.submenu(name, window, cx, items)
         });
         let add = with(ADD, cx);
-        menu.separator().submenu("Add", window, cx, add)
+        menu.separator().submenu(tr!("Add"), window, cx, add)
     }
 }

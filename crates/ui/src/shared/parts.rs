@@ -36,10 +36,6 @@ pub fn play_sign(colours: &Colours) -> Icon {
     Icon::new(IconName::Play).xsmall().text_color(colours.ok_ink)
 }
 
-pub fn count(number: usize, what: &str) -> String {
-    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
-}
-
 pub fn universe_name(show: &Show, universe: u16) -> String {
     show.universe_name(universe)
 }

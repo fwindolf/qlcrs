@@ -12,6 +12,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Button, ButtonAction, FunctionId, PadLights, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_language::{text, tr};
 
 use super::Console;
 use super::editing::names;
@@ -73,7 +74,7 @@ impl ButtonForm {
             TriggerField::new(
                 session.clone(),
                 "input",
-                "External input",
+                tr!("External input"),
                 trigger,
                 States::Button,
                 cx,
@@ -102,7 +103,8 @@ impl ButtonForm {
         let fade_out =
             cx.new(|cx| InputState::new(window, cx).default_value(duration::write(fade_out)));
         cx.observe(&fade_out, |_, _, cx| cx.notify()).detach();
-        let level_field = number("Level in %", level.unwrap_or(100).into(), 0..=100, window, cx);
+        let level_field =
+            number(text!("Level in %"), level.unwrap_or(100).into(), 0..=100, window, cx);
         let mut this = Self {
             session,
             id,
@@ -173,7 +175,7 @@ impl ButtonForm {
             Form::new(move |_, _| {
                 let shown = shown.clone();
                 Checkbox::new("takes-name")
-                    .label("Use the function name as label")
+                    .label(tr!("Use the function name as label"))
                     .checked(shown.get())
                     .on_change(move |on, window, cx| {
                         shown.set(*on);
@@ -185,7 +187,7 @@ impl ButtonForm {
         });
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select function".into(),
+            title: tr!("Select function").into(),
             several: false,
             fits: |_| true,
             without: BTreeSet::new(),
@@ -231,10 +233,10 @@ impl ButtonForm {
                 cx.listener(move |this, _, window, cx| this.use_own_lights(own, window, cx)),
             )
         };
-        let common = choice("usual-lights", "As most buttons of this project", false);
-        let own = choice("own-lights", "Own settings for this button", true);
+        let common = choice("usual-lights", tr!("As most buttons of this project"), false);
+        let own = choice("own-lights", tr!("Own settings for this button"), true);
         Some(
-            group("Pad lights")
+            group(tr!("Pad lights"))
                 .child(common)
                 .child(own)
                 .children(self.has_own_lights.then_some(lights)),
@@ -252,7 +254,7 @@ impl ButtonForm {
         };
         let flashes = self.press == OnPress::Flash;
         let on_top = Checkbox::new("on-top")
-            .label("Override priority")
+            .label(tr!("Override priority"))
             .checked(self.on_top)
             .disabled(!flashes)
             .on_change(cx.listener(|this, on, _, cx| {
@@ -260,7 +262,7 @@ impl ButtonForm {
                 cx.notify();
             }));
         let force = Checkbox::new("force")
-            .label("Force LTP")
+            .label(tr!("Force LTP"))
             .checked(self.force)
             .disabled(!flashes)
             .on_change(cx.listener(|this, on, _, cx| {
@@ -269,17 +271,19 @@ impl ButtonForm {
             }));
         let stops = self.press == OnPress::StopAll;
         let is_wrong = stops && self.fade_out(cx).is_none();
-        let fade_out = Input::new(&self.fade_out).aria_label("Fade time").disabled(!stops);
-        group("On button press")
-            .child(choice("toggle", "Toggle function on/off", OnPress::Toggle))
-            .child(choice("flash", "Flash function (only for scenes)", OnPress::Flash))
+        let fade_out = Input::new(&self.fade_out).aria_label(tr!("Fade time")).disabled(!stops);
+        group(tr!("On button press"))
+            .child(choice("toggle", tr!("Toggle function on/off"), OnPress::Toggle))
+            .child(choice("flash", tr!("Flash function (only for scenes)"), OnPress::Flash))
             .child(h_flex().pl_6().gap_4().child(on_top).child(force))
-            .child(choice("blackout-press", "Toggle Blackout", OnPress::Blackout))
+            .child(choice("blackout-press", tr!("Toggle Blackout"), OnPress::Blackout))
             .child(
                 h_flex()
                     .gap_2()
-                    .child(choice("stop-all-press", "Stop All Functions", OnPress::StopAll))
-                    .child(div().text_sm().text_color(colours(cx).ink_muted).child("Fade time"))
+                    .child(choice("stop-all-press", tr!("Stop All Functions"), OnPress::StopAll))
+                    .child(
+                        div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Fade time")),
+                    )
                     .child(
                         div()
                             .id("fade-out")
@@ -290,7 +294,7 @@ impl ButtonForm {
                     )
                     .children(is_wrong.then(|| {
                         let text = div().text_sm().text_color(colours(cx).danger_ink);
-                        text.child("Such as 1s500ms")
+                        text.child(tr!("Such as 1s500ms"))
                     })),
             )
     }
@@ -300,14 +304,14 @@ impl Render for ButtonForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_function = matches!(self.press, OnPress::Toggle | OnPress::Flash);
         let level = Checkbox::new("has-level")
-            .label("Adjust function intensity when it is running")
+            .label(tr!("Adjust function intensity when it is running"))
             .checked(self.has_level)
             .disabled(!has_function)
             .on_change(cx.listener(|this, on, _, cx| {
                 this.has_level = *on;
                 cx.notify();
             }));
-        let level = group("Function intensity")
+        let level = group(tr!("Function intensity"))
             .child(level)
             .children((self.has_level && has_function).then(|| self.level.clone()));
         let function = function_line(
@@ -321,8 +325,9 @@ impl Render for ButtonForm {
             }),
             cx,
         );
-        let general =
-            group("General").child(name_line("Button label", &self.caption, cx)).child(function);
+        let general = group(tr!("General"))
+            .child(name_line(tr!("Button label"), &self.caption, cx))
+            .child(function);
         let column = || v_flex().gap_3().flex_1().min_w(rems(22.0));
         // Below each other in a small window.
         let parts = h_flex()
@@ -347,8 +352,9 @@ pub fn function_line(
     cx: &App,
 ) -> Div {
     let known = function.and_then(|id| Some((id, show.functions.get(&id)?)));
-    let name = known
-        .map_or(SharedString::from("No function"), |(id, function)| name_of(id, function).into());
+    let name = known.map_or(SharedString::from(tr!("No function")), |(id, function)| {
+        name_of(id, function).into()
+    });
     let whole = name.clone();
     let name = div()
         .id("function")
@@ -361,13 +367,13 @@ pub fn function_line(
     let button =
         |id: &'static str, name: &'static str| button::Button::new(id).outline().label(name);
     let label = |text| div().w(LABEL).text_color(colours(cx).ink_muted).child(text);
-    let attach = button("attach", "Attach…").disabled(!enabled).on_click(attach);
+    let attach = button("attach", tr!("Attach…")).disabled(!enabled).on_click(attach);
     let detach =
-        button("detach", "Detach").disabled(!enabled || function.is_none()).on_click(detach);
+        button("detach", tr!("Detach")).disabled(!enabled || function.is_none()).on_click(detach);
     v_flex()
         .gap_2()
         .text_sm()
-        .child(h_flex().gap_2().child(label("Function")).child(name))
+        .child(h_flex().gap_2().child(label(tr!("Function"))).child(name))
         .child(h_flex().gap_2().child(label("")).child(attach).child(detach))
 }
 
@@ -418,8 +424,8 @@ impl Console {
         let form = cx.new(|cx| ButtonForm::new(session, id, widget, button, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("Button properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Button properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let Some(action) = form.action(cx) else { return false };
             let caption = form.caption.read(cx).value().to_string();
@@ -432,7 +438,7 @@ impl Console {
                 }
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
         caption.update(cx, |caption, cx| {

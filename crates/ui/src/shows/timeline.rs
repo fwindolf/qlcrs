@@ -11,6 +11,7 @@ use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FOREVER, FunctionKind, TimelineItem, Waveform};
+use qlcrs_language::tr;
 
 use super::edits::{Look, Spot};
 use super::scale::{Line, clock};
@@ -440,7 +441,7 @@ impl Shows {
             .tab_index(0)
             .focus_visible(|it| it.shadow(focus_ring(cx)))
             .role(Role::Group)
-            .aria_label("Timeline")
+            .aria_label(tr!("Timeline"))
             .key_context(TIMELINE)
             .size_full()
             .items_stretch()
@@ -569,10 +570,10 @@ impl Shows {
             .gap_1()
             .border_b_1()
             .border_color(colours(cx).line)
-            .child(button("add-track", QlcIcon::Add, "Add track", Do::AddTrack))
+            .child(button("add-track", QlcIcon::Add, tr!("Add track"), Do::AddTrack))
             .child(div().flex_1())
-            .child(zoom("zoom-out", "−", "Zoom out (Ctrl+wheel)", false))
-            .child(zoom("zoom-in", "+", "Zoom in (Ctrl+wheel)", true));
+            .child(zoom("zoom-out", "−", tr!("Zoom out (Ctrl+wheel)"), false))
+            .child(zoom("zoom-in", "+", tr!("Zoom in (Ctrl+wheel)"), true));
         let headers: Vec<_> = (0..self.looks.len())
             .filter_map(|track| self.draw_header(track, has_tooltips, cx))
             .collect();
@@ -599,7 +600,7 @@ impl Shows {
                             .w_full()
                             .top(self.scroll.offset().y)
                             .role(Role::ListBox)
-                            .aria_label("Tracks")
+                            .aria_label(tr!("Tracks"))
                             .children(headers),
                     )
                     .context_menu(move |menu, _, cx| Self::track_menu(&this, menu, cx)),
@@ -629,8 +630,8 @@ impl Shows {
                     it.bg(colours(cx).edit_soft).border_1().border_color(colours(cx).edit_ink)
                 })
         };
-        let solo = letter(format!("solo-{track}"), "S", format!("Solo {name}"), is_solo);
-        let mute = letter(format!("mute-{track}"), "M", format!("Mute {name}"), known.is_muted);
+        let solo = letter(format!("solo-{track}"), "S", tr!("Solo {name}", name), is_solo);
+        let mute = letter(format!("mute-{track}"), "M", tr!("Mute {name}", name), known.is_muted);
         let whole = name.clone();
         let choose = move |this: &mut Self,
                            event: &MouseDownEvent,
@@ -719,11 +720,12 @@ impl Shows {
             Some(start) => clock(start, false).into(),
             None => look.name.clone().into(),
         };
-        let about = SharedString::from(format!(
-            "{}\nStart: {}\nDuration: {}",
-            look.name,
-            clock(start, false),
-            duration::write(if look.end >= FOREVER { FOREVER } else { look.end - look.start }),
+        let about = SharedString::from(tr!(
+            "{name}\nStart: {start}\nDuration: {duration}",
+            name = look.name,
+            start = clock(start, false),
+            duration =
+                duration::write(if look.end >= FOREVER { FOREVER } else { look.end - look.start })
         ));
         let step = self
             .editor

@@ -10,10 +10,10 @@ use crate::{Language, OTHERS};
 /// What is wrong with the texts in these folders and in their translations. Empty if nothing is.
 pub fn problems(folders: &[&Path]) -> io::Result<String> {
     let mut texts = BTreeMap::new();
-    for folder in folders {
-        read(folder, &mut texts)?;
-    }
     let mut problems = String::new();
+    for folder in folders {
+        read(folder, &mut texts, &mut problems)?;
+    }
     for language in OTHERS {
         let file = format!("crates/language/texts/{}.toml", language.code);
         let found = match toml::from_str::<BTreeMap<String, String>>(language.file) {
@@ -36,7 +36,10 @@ pub fn problems(folders: &[&Path]) -> io::Result<String> {
             if names(text) != names(translation) {
                 _ = writeln!(problems, "{file}: {text:?} has other names in braces");
             }
-            if shortcut(translation).is_some_and(|key| shortcut(text) != Some(key)) {
+            if text.lines().count() != translation.lines().count() {
+                _ = writeln!(problems, "{file}: {text:?} has other lines in its translation");
+            }
+            if shortcut(text).is_none() && shortcut(translation).is_some() {
                 _ = writeln!(problems, "{file}: {text:?} has a shortcut in its translation");
             }
         }
@@ -62,18 +65,27 @@ fn names(text: &str) -> BTreeSet<&str> {
 fn shortcut(text: &str) -> Option<&str> {
     let (_, inside) = text.rsplit_once('(')?;
     let (key, _) = inside.split_once(')')?;
-    let is_letter = key.len() == 1 && key.starts_with(|it: char| it.is_ascii_uppercase());
+    let is_letter = key.len() == 1 && key.starts_with(|it: char| it.is_ascii_alphabetic());
     (is_letter || key.contains('+')).then_some(key)
 }
 
-/// Adds the texts in a folder, each with the place of one of them.
-fn read(folder: &Path, texts: &mut BTreeMap<String, String>) -> io::Result<()> {
+/// Adds the texts in a folder, each with the place of one of them, and what is not marked as one.
+fn read(
+    folder: &Path,
+    texts: &mut BTreeMap<String, String>,
+    problems: &mut String,
+) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         if path.is_dir() {
-            read(&path, texts)?;
+            read(&path, texts, problems)?;
         } else if path.extension().is_some_and(|it| it == "rs") {
             let code = fs::read_to_string(&path)?;
+            if !path.ends_with("tests.rs") {
+                for text in unmarked(&code) {
+                    _ = writeln!(problems, "{}: {text:?} is not inside tr!", path.display());
+                }
+            }
             for text in marked(&code) {
                 texts.entry(text).or_insert_with(|| path.display().to_string());
             }
@@ -112,6 +124,41 @@ fn marked(code: &str) -> Vec<String> {
     found
 }
 
+/// What takes a text for the user. Others do too, but these show nearly all.
+const SHOW: [&str; 12] = [
+    ".label(",
+    ".tooltip(",
+    ".aria_label(",
+    ".accessibility_label(",
+    ".child(",
+    ".placeholder(",
+    ".title(",
+    ".menu(",
+    ".menu_with_disabled(",
+    ".submenu(",
+    ".tell(",
+    ".edit(",
+];
+
+/// The texts that are shown without a translation, outside the tests of a file.
+fn unmarked(code: &str) -> Vec<String> {
+    let code = code.split_once("#[cfg(test)]\nmod ").map_or(code, |(code, _)| code);
+    let shown = SHOW.iter().flat_map(|name| code.match_indices(name));
+    let shown = shown.filter_map(|(at, name)| {
+        let inside = code[at + name.len()..].trim_start();
+        let text = inside.strip_prefix("format!(").map_or(inside, str::trim_start);
+        literal(text).map(|(text, _)| text)
+    });
+    shown.filter(|text| has_words(text)).collect()
+}
+
+/// Whether anything is left to translate without the names in braces.
+fn has_words(text: &str) -> bool {
+    let outside = text.split('{').map(|part| part.split_once('}').map_or(part, |(_, after)| after));
+    let mut parts = outside.flat_map(|part| part.split(|it: char| !it.is_alphabetic()));
+    parts.any(|word| word.chars().count() > 1)
+}
+
 /// Reads the string that the code begins with. Gives what follows, too.
 fn literal(code: &str) -> Option<(String, &str)> {
     let mut rest = code.strip_prefix('"')?;
@@ -140,7 +187,7 @@ fn literal(code: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{marked, shortcut};
+    use super::{marked, shortcut, unmarked};
 
     #[test]
     fn texts_are_found_as_the_compiler_reads_them() {
@@ -169,5 +216,16 @@ mod tests {
         assert_eq!(shortcut("Fein (LSB)"), None);
         // Both the text and its translation have it.
         assert_eq!(shortcut("Leistung (W)"), shortcut("Power (W)"));
+    }
+
+    #[test]
+    fn shown_texts_without_a_translation_are_found() {
+        let code = r#"
+            one.label("Delete").child(
+                format!("{count} heads")).child(tr!("Fine")).child("x").child(format!("{name}: {now}"))
+            #[cfg(test)]
+mod tests { two.label("Only a test"); }
+        "#;
+        assert_eq!(unmarked(code), ["Delete", "{count} heads"]);
     }
 }

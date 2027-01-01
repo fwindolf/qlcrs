@@ -46,6 +46,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
+use qlcrs_language::tr;
 
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
@@ -499,7 +500,7 @@ impl Console {
             *collapsed = !*collapsed;
             return cx.notify();
         }
-        let what = if frame.collapsed { "Collapse" } else { "Expand" };
+        let what = if frame.collapsed { tr!("Collapse") } else { tr!("Expand") };
         let label = format!("{what} {}", widget.caption);
         self.session.update(cx, |session, cx| {
             session.edit(label, vec![Command::PutWidget(id, widget)], cx);
@@ -637,6 +638,9 @@ impl Render for Console {
 
 /// The name of a widget and where it is, to tell those with the same name apart.
 pub fn widget_title(show: &Show, id: WidgetId) -> String {
-    let place = show.console.get(&id).map(|widget| triggers_form::place_of(show, widget));
-    format!("{}{}", editing::names(show, &[id]), place.unwrap_or_default())
+    let name = editing::names(show, &[id]);
+    match show.console.get(&id) {
+        Some(widget) => triggers_form::with_place(show, widget, name),
+        None => name,
+    }
 }

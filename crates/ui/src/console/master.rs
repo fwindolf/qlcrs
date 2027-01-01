@@ -7,6 +7,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Control, Feedback, GrandMaster, LiveAction, Trigger};
+use qlcrs_language::{text, tr, translate};
 
 use super::dial::Typed;
 use super::{Console, Held};
@@ -54,20 +55,26 @@ impl Console {
         let inverted = session.now().show.grand_master.inverted;
         let value = self.master(cx);
         let place = f32::from(value) / 255.0;
-        let track =
-            fader("grand-master", "Grand master".into(), value, &self.master_travel, inverted, cx)
-                .test_support()
-                .tooltip(|window, cx| Tooltip::new("Grand master").build(window, cx))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                    let key = &event.keystroke;
-                    if works
-                        && !key.modifiers.modified()
-                        && let Some(new) = stepped(this.master(cx), &key.key)
-                    {
-                        this.set_master(new, cx);
-                        cx.stop_propagation();
-                    }
-                }));
+        let track = fader(
+            "grand-master",
+            tr!("Grand master").into(),
+            value,
+            &self.master_travel,
+            inverted,
+            cx,
+        )
+        .test_support()
+        .tooltip(|window, cx| Tooltip::new(tr!("Grand master")).build(window, cx))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            let key = &event.keystroke;
+            if works
+                && !key.modifiers.modified()
+                && let Some(new) = stepped(this.master(cx), &key.key)
+            {
+                this.set_master(new, cx);
+                cx.stop_propagation();
+            }
+        }));
         // Only the handle can be held, because a slip beside it must not change the light.
         let handle = div()
             .id("grand-master-handle")
@@ -92,11 +99,11 @@ impl Console {
                 )
             });
         let reach = div().absolute().top(CAP).bottom_0().left_0().right_0().child(handle);
-        let number = match self.typed_field(Typed::Master, "Grand master", cx) {
+        let number = match self.typed_field(Typed::Master, tr!("Grand master"), cx) {
             Some(field) => field.w_full().flex_shrink_0().into_any_element(),
             None => value_button(
                 "grand-master-value",
-                "Grand master",
+                tr!("Grand master"),
                 percent(value).into(),
                 value < u8::MAX,
                 cx,
@@ -122,7 +129,9 @@ impl Console {
             .child(v_flex().relative().w_full().flex_1().min_h_0().child(track).child(reach))
             .when(!low, |master| {
                 let name = div().text_xs().text_center().text_color(colours(cx).ink_muted);
-                master.child(name.child("Grand master"))
+                master.child(name.child(
+                    tr!("with a space where a narrow column may break it" => "Grand master"),
+                ))
             })
     }
 
@@ -148,7 +157,7 @@ impl MasterFields {
         });
         let trigger = Trigger { control, key: None };
         let control = cx.new(|cx| {
-            let title = "External input";
+            let title = tr!("External input");
             let mut field =
                 TriggerField::new(session, "master-input", title, trigger, States::Other, cx);
             field.hide_key();
@@ -173,28 +182,38 @@ impl Render for MasterFields {
                 cx.notify();
             });
             let radios = RadioGroup::vertical(title)
-                .children(names.map(|name| Radio::new(name).label(name)))
+                .children(names.map(|name| Radio::new(name).label(translate(name))))
                 .selected_index(Some(usize::from(now)))
                 .on_change(choose);
-            group(title).child(radios)
+            group(translate(title)).child(radios)
         };
         v_flex()
             .gap_2()
-            .child(choice("Values", ["Reduce", "Limit"], self.now.limits, |it, on| it.limits = on))
             .child(choice(
-                "Channels",
-                ["Intensity", "All channels"],
+                text!("Values"),
+                [text!("Reduce"), text!("Limit")],
+                self.now.limits,
+                |it, on| it.limits = on,
+            ))
+            .child(choice(
+                text!("Channels"),
+                [text!("Intensity"), text!("All channels")],
                 self.now.all_channels,
                 |it, on| it.all_channels = on,
             ))
-            .child(choice("Movement", ["Normal", "Inverted"], self.now.inverted, |it, on| {
-                it.inverted = on;
-            }))
+            .child(choice(
+                text!("Movement"),
+                [text!("Normal"), text!("Inverted")],
+                self.now.inverted,
+                |it, on| {
+                    it.inverted = on;
+                },
+            ))
             .child(
                 // As far from its neighbours as the groups.
                 div().pb_2().child(
                     Checkbox::new("master-shown")
-                        .label("Show it beside the console")
+                        .label(tr!("Show it beside the console"))
                         .checked(!self.now.hidden)
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
                             this.now.hidden = !on;

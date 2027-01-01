@@ -7,6 +7,7 @@ use qlcrs_core::{
     ConsoleSize, CueList, DialPart, Elsewhere, Frame, MatrixPart, MatrixWidget, Show, Slider,
     SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
+use qlcrs_language::tr;
 
 use super::widgets::is_page;
 
@@ -159,7 +160,7 @@ pub fn free_place(show: &Show, place: Place) -> Place {
 
 /// The name of a new animation.
 pub fn animation_name(id: WidgetId) -> String {
-    format!("Animation {}", id.0)
+    tr!("Animation {id}", id = id.0)
 }
 
 /// A new widget, with the name it has in QLC+ 4.
@@ -187,13 +188,13 @@ pub fn new(
                 trigger: Trigger::default(),
                 icon: None,
             };
-            (format!("Button {}", id.0), WidgetKind::Button(button))
+            (tr!("Button {id}", id = id.0), WidgetKind::Button(button))
         }
-        New::Slider => (format!("Slider {}", id.0), slider(false)),
-        New::Knob => (format!("Knob {}", id.0), slider(true)),
-        New::Dial => ("Duration".into(), WidgetKind::SpeedDial(dial())),
-        New::Pad => ("XY Pad".into(), WidgetKind::XyPad(XyPad::default())),
-        New::Cues => ("Cue list".into(), WidgetKind::CueList(CueList::default())),
+        New::Slider => (tr!("Slider {id}", id = id.0), slider(false)),
+        New::Knob => (tr!("Knob {id}", id = id.0), slider(true)),
+        New::Dial => (tr!("Duration").into(), WidgetKind::SpeedDial(dial())),
+        New::Pad => (tr!("XY Pad").into(), WidgetKind::XyPad(XyPad::default())),
+        New::Cues => (tr!("Cue list").into(), WidgetKind::CueList(CueList::default())),
         New::Clock => {
             let clock = Clock {
                 kind: ClockKind::TimeOfDay,
@@ -206,9 +207,9 @@ pub fn new(
         }
         New::Frame => (String::new(), WidgetKind::Frame(frame(false))),
         New::SoloFrame => (String::new(), WidgetKind::Frame(frame(true))),
-        New::Label => ("Label".into(), WidgetKind::Label),
+        New::Label => (tr!("Label").into(), WidgetKind::Label),
         New::Triggers => {
-            ("Audio Triggers".into(), WidgetKind::AudioTriggers(AudioTriggers::default()))
+            (tr!("Audio Triggers").into(), WidgetKind::AudioTriggers(AudioTriggers::default()))
         }
         New::Animation => {
             let parts = MatrixPart::all().collect();
@@ -536,7 +537,10 @@ pub fn matrix(
         let (_, mut widget) = new(show, kind, (width, height), place);
         let own = WidgetId(id.0 + 1 + number);
         (widget.parent, widget.page, widget.layer) = (Some(id), 0, number);
-        widget.caption = format!("{} {}", if sliders { "Slider" } else { "Button" }, own.0);
+        widget.caption = match sliders {
+            true => tr!("Slider {id}", id = own.0),
+            false => tr!("Button {id}", id = own.0),
+        };
         widget.area = Area {
             x: (MATRIX_EDGE + column * width) as i32,
             y: (MATRIX_EDGE + row * height) as i32,

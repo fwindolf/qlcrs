@@ -10,6 +10,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{SelectionChange, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Command, Function, FunctionId, FunctionKind, Show};
+use qlcrs_language::{count, tr};
 
 use super::edits::leading_to;
 use super::tester::Tester;
@@ -21,7 +22,7 @@ use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Look, hint_of};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
-use crate::shared::parts::{count, empty, test_switch, tool, toolbar};
+use crate::shared::parts::{empty, test_switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 
 actions!(collection_editor, [RemoveMembers]);
@@ -55,7 +56,7 @@ impl CollectionEditor {
             NameField::new(
                 session.clone(),
                 Named::Function(function),
-                "Collection name",
+                tr!("Collection name"),
                 window,
                 cx,
             )
@@ -95,10 +96,15 @@ impl CollectionEditor {
         self.list.read(cx).selected_rows(cx).into_iter().collect()
     }
 
-    fn put(&mut self, what: String, members: Vec<FunctionId>, cx: &mut Context<Self>) {
+    fn put(
+        &mut self,
+        members: Vec<FunctionId>,
+        cx: &mut Context<Self>,
+        label: impl FnOnce(&str) -> String,
+    ) {
         let session = self.session.read(cx);
         let Some(function) = session.draft(self.function) else { return };
-        let label = format!("{what} {}", name_of(self.function, function));
+        let label = label(&name_of(self.function, function));
         let kind = FunctionKind::Collection(members);
         let command = Command::PutFunction(self.function, Function { kind, ..function.clone() });
         self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
@@ -114,15 +120,15 @@ impl CollectionEditor {
             }
         }
         if members.len() > before {
-            let added = count(members.len() - before, "function");
-            self.put(format!("Add {added} to"), members, cx);
+            let added = count!(members.len() - before, "{count} function", "{count} functions");
+            self.put(members, cx, |name| tr!("Add {added} to {name}", added, name));
         }
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Add functions".into(),
+            title: tr!("Add functions").into(),
             several: true,
             fits: |_| true,
             without: leading_to(&self.show, self.function),
@@ -139,7 +145,8 @@ impl CollectionEditor {
         let mut members = self.members.clone();
         let taken = take(&mut members, &self.selected(cx));
         if !taken.is_empty() {
-            self.put(format!("Remove {} from", count(taken.len(), "function")), members, cx);
+            let taken = count!(taken.len(), "{count} function", "{count} functions");
+            self.put(members, cx, |name| tr!("Remove {taken} from {name}", taken, name));
         }
     }
 
@@ -147,7 +154,7 @@ impl CollectionEditor {
     fn shift(&mut self, towards: Towards, cx: &mut Context<Self>) {
         let mut members = self.members.clone();
         if shift(&mut members, &self.selected(cx), towards).is_some() {
-            self.put("Change the order in".into(), members, cx);
+            self.put(members, cx, |name| tr!("Change the order in {name}", name));
         }
     }
 
@@ -172,19 +179,19 @@ impl CollectionEditor {
                 });
             })))
             .child(
-                tool("add-members", QlcIcon::Add, "Add functions", true)
+                tool("add-members", QlcIcon::Add, tr!("Add functions"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
             )
             .child(
-                tool("remove-members", QlcIcon::Remove, "Remove", any)
+                tool("remove-members", QlcIcon::Remove, tr!("Remove"), any)
                     .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
             )
             .child(
-                tool("member-up", QlcIcon::Up, "Move up", up)
+                tool("member-up", QlcIcon::Up, tr!("Move up"), up)
                     .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::Start, cx))),
             )
             .child(
-                tool("member-down", QlcIcon::Down, "Move down", down)
+                tool("member-down", QlcIcon::Down, tr!("Move down"), down)
                     .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::End, cx))),
             )
     }
@@ -194,19 +201,19 @@ impl Render for CollectionEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let list = match self.members.is_empty() {
-            true => empty("No functions", None, cx)
+            true => empty(tr!("No functions"), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-members")
                         .primary()
-                        .label("Add functions")
+                        .label(tr!("Add functions"))
                         .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
                 )
                 .into_any_element(),
             false => DataTable::new(&self.list)
                 .bordered(false)
                 .with_size(Size::Size(row))
-                .accessibility_label("Functions of the collection")
+                .accessibility_label(tr!("Functions of the collection"))
                 .into_any_element(),
         };
         v_flex().size_full().child(toolbar(cx).child(self.name.clone())).child(
@@ -246,7 +253,8 @@ impl Members {
             Member {
                 id,
                 icon: function.map(|function| kind_of(&function.kind).icon),
-                name: function.map_or("Missing".into(), |function| name_of(id, function).into()),
+                name: function
+                    .map_or(tr!("Missing").into(), |function| name_of(id, function).into()),
                 hint: hint_of(show, &looks, id),
             }
         };
@@ -264,7 +272,7 @@ impl TableDelegate for Members {
     }
 
     fn column(&self, _: usize, _: &App) -> Column {
-        Column::new("function", "Function").paddings(Edges {
+        Column::new("function", tr!("Function")).paddings(Edges {
             left: px(8.0),
             right: px(8.0),
             ..Edges::default()

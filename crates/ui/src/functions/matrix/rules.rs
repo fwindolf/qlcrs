@@ -6,6 +6,7 @@ use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, Matrix, MatrixDrives, RunOrder, Scene,
     Sequence, SequenceStep, Show, SpeedSource, Timing, Values,
 };
+use qlcrs_language::tr;
 
 pub const MOST_COLOURS: usize = 5;
 const RED: u32 = 0xff_0000;
@@ -94,7 +95,7 @@ pub fn to_sequence(show: &Show, id: FunctionId, steps: Vec<Values>) -> Option<Ve
         folder: String::new(),
     };
     let saved = Function {
-        name: format!("{} Sequence", function.name),
+        name: tr!("{name} Sequence", name = function.name),
         blend: Default::default(),
         kind: FunctionKind::Sequence(Sequence { scene, steps, timing }),
         ..function.clone()

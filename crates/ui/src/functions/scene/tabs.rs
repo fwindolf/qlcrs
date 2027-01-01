@@ -11,10 +11,11 @@ use gpui_kit::component::{h_flex, h_virtual_list};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::FixtureId;
+use qlcrs_language::{count, tr};
 
 use super::{SceneEditor, View};
 use crate::icons::QlcIcon;
-use crate::shared::parts::{count, switch};
+use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
 
 /// How wide the tab of a fixture can be, in rems.
@@ -60,9 +61,10 @@ impl SceneEditor {
 
     /// As in QLC+, there is no tab for channel groups without any.
     pub(super) fn views(&self, cx: &App) -> Vec<(View, &'static str)> {
-        let fixtures = if self.has_tabs(cx) { "Fixtures" } else { "All fixtures" };
-        let groups = (!self.group_ids(cx).is_empty()).then_some((View::Groups, "Channels Groups"));
-        let first = [(View::General, "General")].into_iter();
+        let fixtures = if self.has_tabs(cx) { tr!("Fixtures") } else { tr!("All fixtures") };
+        let groups =
+            (!self.group_ids(cx).is_empty()).then_some((View::Groups, tr!("Channels Groups")));
+        let first = [(View::General, tr!("General"))].into_iter();
         first.chain(groups).chain([(View::Fixtures, fixtures)]).collect()
     }
 
@@ -113,11 +115,15 @@ impl SceneEditor {
         let picked = self.picked.first().and_then(|(id, _)| self.show(cx).fixtures.get(id));
         let selected = match picked {
             Some(fixture) => {
-                let channels = count(self.picked.len(), "channel");
-                Some(format!("{channels} of {} selected", fixture.name))
+                let channels = count!(self.picked.len(), "{count} channel", "{count} channels");
+                Some(tr!("{channels} of {name} selected", channels, name = fixture.name))
             }
-            None => (!self.selected.is_empty() && self.tab(cx).is_none())
-                .then(|| format!("{} selected", count(self.selected.len(), "fixture"))),
+            None => (!self.selected.is_empty() && self.tab(cx).is_none()).then(|| {
+                tr!(
+                    "{fixtures} selected",
+                    fixtures = count!(self.selected.len(), "{count} fixture", "{count} fixtures")
+                )
+            }),
         };
         let selected = selected.map(|text| {
             let text = div().max_w(rems(16.0)).truncate().child(text);
@@ -130,7 +136,7 @@ impl SceneEditor {
             let fixture = this.selected.first().copied().filter(|_| this.view != view);
             this.show_view(view, fixture, cx);
         }));
-        let name = "A tab for each fixture";
+        let name = tr!("A tab for each fixture");
         let each = switch("fixture-tabs", QlcIcon::Tabs, name, true, has_tabs, cx);
         let each = each.on_click(cx.listener(|this, _, _, cx| {
             this.session.update(cx, |session, _| {

@@ -21,6 +21,7 @@ use qlcrs_api::{Answer, Request};
 use qlcrs_core::{
     Bpm, Function, FunctionId, FunctionKind, LiveAction, Position, Timeline, TimelineItem, Waveform,
 };
+use qlcrs_language::{tr, translate};
 
 use self::edits::{Board, Edit, Look, OVERLAPS, Spot};
 use self::lengths::measure;
@@ -118,7 +119,7 @@ impl Shows {
                 this.change_grid(move |timeline| grid.put(timeline), cx);
                 this.focus(window, cx);
             });
-        let bpm = cx.new(|cx| NumberField::new("show-bpm", "BPM", 120, 10..=240, window, cx));
+        let bpm = cx.new(|cx| NumberField::new("show-bpm", tr!("BPM"), 120, 10..=240, window, cx));
         let typed = cx.subscribe(&bpm, |this, _, &Chosen(bpm): &Chosen, cx| {
             if let Some(bpm) = u16::try_from(bpm).ok().and_then(Bpm::whole) {
                 this.change_grid(move |timeline| timeline.tempo.first.bpm = bpm, cx);
@@ -366,9 +367,9 @@ impl Shows {
     ) {
         match edit {
             Ok(None) => {}
-            Err(why) => self.session.update(cx, |session, cx| session.tell(why, cx)),
+            Err(why) => self.session.update(cx, |session, cx| session.tell(translate(why), cx)),
             Ok(Some(edit)) => {
-                if self.session.read(cx).notice.as_deref() == Some(OVERLAPS) {
+                if self.session.read(cx).notice.as_deref() == Some(translate(OVERLAPS)) {
                     self.session.update(cx, |session, cx| session.dismiss_notice(cx));
                 }
                 let Edit { label, commands, item, track } = edit;
@@ -561,12 +562,12 @@ fn looks(board: &Board, timeline: &Timeline) -> Vec<Vec<Arc<Look>>> {
 impl Render for Shows {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.board {
-            None => empty("No shows", None, cx)
+            None => empty(tr!("No shows"), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-show")
                         .primary()
-                        .label("New show…")
+                        .label(tr!("New show…"))
                         .disabled(!self.can(Do::NewShow))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.act_on(Do::NewShow, window, cx);

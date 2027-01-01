@@ -21,6 +21,7 @@ use qlcrs_core::{
     ChannelsGroup, ChannelsGroupId, Cue, CueStackId, DmxChannel, FixtureId, Show, SimpleDeskAction,
     UNIVERSE_SIZE,
 };
+use qlcrs_language::{count, text, tr, translate};
 
 use self::cues::Column;
 use crate::icons::QlcIcon;
@@ -28,7 +29,7 @@ use crate::session::{Session, Status};
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
 use crate::shared::fader::{Travel, moved, stepped};
 use crate::shared::number_field::{Chosen, NumberField};
-use crate::shared::parts::{count, divider, switch, tool, toolbar, universe_name};
+use crate::shared::parts::{divider, switch, tool, toolbar, universe_name};
 use crate::theme::colours;
 
 actions!(desk, [NextField, PreviousField, CancelField]);
@@ -44,7 +45,7 @@ const UNTIL_ANSWER: Duration = Duration::from_millis(300);
 const OFF: f32 = 0.45;
 /// From this width on, the playbacks and their cues are beside each other.
 const SIDE_BY_SIDE: Rems = rems(74.0);
-const TABS: [&str; 2] = ["Cue Stack", "Channel groups"];
+const TABS: [&str; 2] = [text!("Cue Stack"), text!("Channel groups")];
 
 pub fn bindings() -> Vec<KeyBinding> {
     // The kit takes Tab for the next control. This is the same place, and what comes later wins.
@@ -184,7 +185,7 @@ impl Desk {
                 this.follow(window, cx);
             });
         let page_field =
-            cx.new(|cx| NumberField::new("desk-page", "Page", 1, 1..=PAGES, window, cx));
+            cx.new(|cx| NumberField::new("desk-page", tr!("Page"), 1, 1..=PAGES, window, cx));
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = [
             chosen,
@@ -583,16 +584,23 @@ impl Desk {
         let elsewhere = held.len() - here;
         let about = match (here, elsewhere) {
             (0, 0) => None,
-            (_, 0) => Some(format!("{} held", count(here, "channel"))),
-            (0, _) => Some(format!("{} held in other universes", count(elsewhere, "channel"))),
-            _ => {
-                Some(format!("{} held, and {elsewhere} in other universes", count(here, "channel")))
-            }
+            (_, 0) => Some(count!(here, "{count} channel held", "{count} channels held")),
+            (0, _) => Some(count!(
+                elsewhere,
+                "{count} channel held in other universes",
+                "{count} channels held in other universes"
+            )),
+            _ => Some(count!(
+                here,
+                "{count} channel held, and {elsewhere} in other universes",
+                "{count} channels held, and {elsewhere} in other universes",
+                elsewhere
+            )),
         };
         let pages = !self.by_fixture;
         toolbar(cx)
             .child(
-                switch("desk-view", QlcIcon::Tabs, "View mode", true, self.by_fixture, cx)
+                switch("desk-view", QlcIcon::Tabs, tr!("View mode"), true, self.by_fixture, cx)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.end_typing(false, window, cx);
                         this.by_fixture = !this.by_fixture;
@@ -603,36 +611,38 @@ impl Desk {
             .when(pages, |tools| {
                 tools
                     .child(
-                        tool("desk-back", QlcIcon::Left, "Previous page", self.page > 0).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        tool("desk-back", QlcIcon::Left, tr!("Previous page"), self.page > 0)
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_page(this.page.saturating_sub(1), window, cx);
-                            }),
-                        ),
+                            })),
                     )
                     .child(self.page_field.clone())
                     .child(
-                        tool("desk-forward", QlcIcon::Right, "Next page", self.page + 1 < PAGES)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_page(this.page + 1, window, cx);
-                            })),
+                        tool(
+                            "desk-forward",
+                            QlcIcon::Right,
+                            tr!("Next page"),
+                            self.page + 1 < PAGES,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_page(this.page + 1, window, cx);
+                        })),
                     )
                     .child(divider(cx))
             })
             .child(
-                tool("desk-reset", QlcIcon::Close, "Reset universe", here > 0)
+                tool("desk-reset", QlcIcon::Close, tr!("Reset universe"), here > 0)
                     .on_click(cx.listener(|this, _, _, cx| this.reset_universe(cx))),
             )
             .children(about.map(|about| {
                 div().text_sm().truncate().text_color(colours(cx).ink_muted).child(about)
             }))
             .child(div().flex_1())
-            .child(div().text_sm().text_color(colours(cx).ink_muted).child("Universe"))
+            .child(div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Universe")))
             .child(
-                div()
-                    .id("desk-universe")
-                    .test_support()
-                    .w_56()
-                    .child(Select::new(&self.universes).small().accessibility_label("Universe")),
+                div().id("desk-universe").test_support().w_56().child(
+                    Select::new(&self.universes).small().accessibility_label(tr!("Universe")),
+                ),
             )
     }
 
@@ -676,14 +686,15 @@ impl Render for Desk {
             0 => self.cue_stacks(is_narrow, cx).into_any_element(),
             _ => self.groups(cx).into_any_element(),
         };
-        let tabs =
-            TabBar::new("desk-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, tab: &usize, window, cx| {
-                    this.end_typing(false, window, cx);
-                    this.tab = *tab;
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("desk-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, tab: &usize, window, cx| {
+                this.end_typing(false, window, cx);
+                this.tab = *tab;
+                cx.notify();
+            }));
         v_flex()
             .size_full()
             .track_focus(&self.focus)

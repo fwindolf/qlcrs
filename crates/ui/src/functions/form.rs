@@ -7,12 +7,16 @@ use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Devices;
 use qlcrs_core::{FunctionId, RunOrder};
+use qlcrs_language::{text, tr, translate};
 
 use crate::shared::parts::form_line;
 use crate::theme::colours;
 
-const ORDERS: [(RunOrder, &str); 3] =
-    [(RunOrder::Loop, "Loop"), (RunOrder::Once, "Single Shot"), (RunOrder::PingPong, "Ping Pong")];
+const ORDERS: [(RunOrder, &str); 3] = [
+    (RunOrder::Loop, text!("Loop")),
+    (RunOrder::Once, text!("Single Shot")),
+    (RunOrder::PingPong, text!("Ping Pong")),
+];
 
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     div().flex_shrink_0().text_sm().text_color(colours(cx).ink_muted).child(text.into())
@@ -60,9 +64,9 @@ pub fn run_order<V: 'static>(
         .items_stretch()
         .gap_3()
         .child(
-            group("Run Order").flex_1().child(
+            group(tr!("Run Order")).flex_1().child(
                 RadioGroup::vertical("run-order")
-                    .children(ORDERS.map(|(_, name)| Radio::new(name).label(name)))
+                    .children(ORDERS.map(|(_, name)| Radio::new(name).label(translate(name))))
                     .selected_index(order)
                     .on_change(cx.listener(move |this, index: &usize, _, cx| {
                         set_order(this, ORDERS[*index].0, cx);
@@ -70,9 +74,12 @@ pub fn run_order<V: 'static>(
             ),
         )
         .child(
-            group("Direction").flex_1().child(
+            group(tr!("Direction")).flex_1().child(
                 RadioGroup::vertical("direction")
-                    .children(["Forward", "Backward"].map(|name| Radio::new(name).label(name)))
+                    .children(
+                        [text!("Forward"), text!("Backward")]
+                            .map(|name| Radio::new(name).label(translate(name))),
+                    )
                     .selected_index(now.map(|(_, backward)| usize::from(backward)))
                     .on_change(cx.listener(move |this, index: &usize, _, cx| {
                         set_backward(this, *index == 1, cx);

@@ -15,6 +15,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Backdrop, Command, FixtureId, FunctionId, Place, Show, StagePlan};
+use qlcrs_language::{count, text, tr};
 
 use super::backdrop::pick_backdrop;
 use super::draw::{Drawn, paint};
@@ -25,7 +26,7 @@ use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show as show_choice};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::number_field::{Chosen, NumberField};
-use crate::shared::parts::{count, divider, switch, tool, toolbar};
+use crate::shared::parts::{divider, switch, tool, toolbar};
 use crate::theme::{on_dark, sizes};
 pub use hold::bindings;
 use hold::{
@@ -91,23 +92,24 @@ fn place_of(show: &Show, id: FixtureId) -> Option<&Place> {
 
 impl Stage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let size = [("stage-width", "Width"), ("stage-height", "Height")].map(|(id, name)| {
-            cx.new(|cx| NumberField::new(id, name, 1, 1..=StagePlan::LARGEST, window, cx))
-        });
+        let size =
+            [("stage-width", tr!("Width")), ("stage-height", tr!("Height"))].map(|(id, name)| {
+                cx.new(|cx| NumberField::new(id, name, 1, 1..=StagePlan::LARGEST, window, cx))
+            });
         let resized = [0, 1].map(|axis: usize| {
             cx.subscribe(&size[axis], move |this: &mut Self, _, event: &Chosen, cx| {
                 let cells = event.0;
-                this.change_plan("Change the size of the stage", cx, |plan| {
+                this.change_plan(tr!("Change the size of the stage"), cx, |plan| {
                     plan.size[plan::sides(plan)[axis]] = cells;
                 });
             })
         });
         let (units, chosen) = choices(
-            named(&[(false, "Meters"), (true, "Feet")]),
+            named(&[(false, text!("Meters")), (true, text!("Feet"))]),
             window,
             cx,
             |this: &mut Self, is_in_feet, _, cx| {
-                this.change_plan("Change the unit of the stage", cx, |plan| {
+                this.change_plan(tr!("Change the unit of the stage"), cx, |plan| {
                     plan.is_in_feet = is_in_feet;
                 });
             },
@@ -266,7 +268,11 @@ impl Stage {
                 commands.push(Command::PutPlaces(id, places));
             }
             if !commands.is_empty() {
-                session.edit(format!("{what} {}", named_all(&show, ids)), commands, cx);
+                session.edit(
+                    tr!("{what} {name}", what, name = named_all(&show, ids)),
+                    commands,
+                    cx,
+                );
             }
         });
     }
@@ -304,7 +310,7 @@ impl Stage {
             commands.push(Command::PutPlaces(id, vec![place]));
         }
         self.session.update(cx, |session, cx| {
-            session.edit("Add fixtures to the stage".into(), commands, cx);
+            session.edit(tr!("Add fixtures to the stage").into(), commands, cx);
         });
     }
 
@@ -312,7 +318,8 @@ impl Stage {
         if self.is_operating || self.selected.is_empty() {
             return;
         }
-        let label = format!("Take {} off the stage", named_all(&self.show, &self.selected));
+        let label =
+            tr!("Take {fixtures} off the stage", fixtures = named_all(&self.show, &self.selected));
         let commands = self.selected.iter().map(|id| Command::PutPlaces(*id, Vec::new())).collect();
         self.session.update(cx, |session, cx| session.edit(label, commands, cx));
     }
@@ -349,7 +356,7 @@ impl Stage {
             taken.push((spot, size));
             spots.insert(id, spot);
         }
-        self.change_places("Bring back", &all, cx, &mut |stage, id, place| {
+        self.change_places(tr!("Bring back"), &all, cx, &mut |stage, id, place| {
             if let Some(spot) = spots.get(&id) {
                 plan::put(stage, place, *spot);
             }
@@ -373,11 +380,11 @@ impl Stage {
         let has_names = self.show.monitor.shows_names;
         let edits = !self.is_operating;
         let [add, remove, picture] = match edits {
-            true => ["Add fixture", "Remove fixture", "Set a background picture"],
+            true => [tr!("Add fixture"), tr!("Remove fixture"), tr!("Set a background picture")],
             false => [
-                "Add fixture, in design mode only",
-                "Remove fixture, in design mode only",
-                "Set a background picture, in design mode only",
+                tr!("Add fixture, in design mode only"),
+                tr!("Remove fixture, in design mode only"),
+                tr!("Set a background picture, in design mode only"),
             ],
         };
         let group = || h_flex().flex_shrink_0().gap_x_2().child(divider(cx));
@@ -399,7 +406,7 @@ impl Stage {
                         Select::new(&self.units)
                             .small()
                             .disabled(self.is_operating)
-                            .accessibility_label("Unit of the size"),
+                            .accessibility_label(tr!("Unit of the size")),
                     ),
                 ),
             )
@@ -431,7 +438,7 @@ impl Stage {
                         switch(
                             "stage-names",
                             QlcIcon::Label,
-                            "Show/hide labels",
+                            tr!("Show/hide labels"),
                             true,
                             has_names,
                             cx,
@@ -455,7 +462,7 @@ impl Stage {
             Some(folder) => folder.join(picture),
             None => picture.into(),
         };
-        let missing = format!("The picture {picture} cannot be shown.");
+        let missing = tr!("The picture {picture} cannot be shown.", picture);
         let shown = img(path).size_full().object_fit(ObjectFit::Fill).with_fallback(move || {
             div().p_2().text_sm().text_color(white()).child(missing.clone()).into_any_element()
         });
@@ -636,7 +643,7 @@ impl Stage {
 fn named_all(show: &Show, ids: &BTreeSet<FixtureId>) -> String {
     match ids.first().filter(|_| ids.len() == 1).and_then(|id| show.fixtures.get(id)) {
         Some(fixture) => fixture.name.clone(),
-        None => count(ids.len(), "fixture"),
+        None => count!(ids.len(), "{count} fixture", "{count} fixtures"),
     }
 }
 
@@ -687,7 +694,7 @@ impl Render for Stage {
                 room.child(ring.border_color(on_dark(cx).edit_ink))
             })
             .when(self.lamps.is_empty(), |room| {
-                let text = div().text_color(white()).child("No fixtures on the stage");
+                let text = div().text_color(white()).child(tr!("No fixtures on the stage"));
                 room.child(
                     div().absolute().inset_0().flex().items_center().justify_center().child(text),
                 )

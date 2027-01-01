@@ -15,6 +15,7 @@ use qlcrs_core::{
     FunctionKind, PlayButtons, Playing, QtFont, SideFader, Tempo, Widget, WidgetId, WidgetKind,
     WidgetState,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::dial::{Typed, Typing};
 use super::widgets::{Around, OFF, rim};
@@ -111,10 +112,10 @@ impl Time {
 const COLUMNS: [(Column, &str); 6] = [
     (Column::Number, "#"),
     (Column::Name, ""),
-    (Column::Time(Time::FadeIn), "Fade In"),
-    (Column::Time(Time::FadeOut), "Fade Out"),
-    (Column::Time(Time::Duration), "Duration"),
-    (Column::Notes, "Notes"),
+    (Column::Time(Time::FadeIn), text!("Fade In")),
+    (Column::Time(Time::FadeOut), text!("Fade Out")),
+    (Column::Time(Time::Duration), text!("Duration")),
+    (Column::Notes, text!("Notes")),
 ];
 
 /// What is left of a column that the user hides, to get it back.
@@ -159,7 +160,11 @@ impl Columns {
         let shown = COLUMNS.iter().zip(usual);
         let shown = shown.filter(|((column, _), _)| !is_sequence || *column != Column::Name);
         let all = shown.map(|(&(column, name), usual)| {
-            let name = if column == Column::Name { caption.to_owned() } else { name.to_owned() };
+            let name = if column == Column::Name {
+                caption.to_owned()
+            } else {
+                translate(name).to_owned()
+            };
             let kept = views.widths.get(&(id, column)).copied();
             (column, name.into(), (column != fills).then(|| kept.unwrap_or(usual)))
         });
@@ -180,11 +185,18 @@ fn usual_widths(outline: &Outline, room: f32, has_names: bool) -> [f32; 6] {
     const AROUND: f32 = 8.0;
     const PLAY_SIGN: f32 = 14.0;
     const TITLE: f32 = 62.0;
+    const MOST: f32 = 90.0;
     const LEAST: f32 = 24.0;
     let name = if has_names { 80.0 } else { 0.0 };
     let text = |letters: usize| letters as f32 * LETTER + AROUND;
     let number = text(outline.steps.list.len().to_string().len()) + PLAY_SIGN;
-    let times = outline.longest_times.map(|longest| text(longest).clamp(TITLE, 90.0));
+    // Enough for the names of QLC+ in English. Other languages have longer ones.
+    let longest_title = COLUMNS.iter().map(|(_, title)| translate(title).chars().count()).max();
+    let title = match longest_title.unwrap_or_default() {
+        ..=8 => TITLE,
+        longer => text(longer).min(MOST),
+    };
+    let times = outline.longest_times.map(|longest| text(longest).clamp(title, MOST));
     let notes = text(outline.longest_note).clamp(TITLE, 150.0);
     let wanted: f32 = times.iter().sum();
     let room = room - number - name;
@@ -324,7 +336,7 @@ impl Console {
         };
         let Some(old) = old else { return };
         note.clone_into(old);
-        let label = format!("Note of {}", changed.name);
+        let label = tr!("Note of {name}", name = changed.name);
         self.session.update(cx, |session, cx| {
             session.edit(label, vec![Command::PutFunction(function, changed)], cx);
         });
@@ -396,15 +408,15 @@ impl Console {
         let pauses_first = list.buttons == PlayButtons::PlayPause;
         let (play, stop) = match list.buttons {
             PlayButtons::PlayPause => (
-                (if runs { QlcIcon::Pause } else { QlcIcon::Play }, "Play/Pause cue list"),
-                (QlcIcon::Stop, "Stop cue list"),
+                (if runs { QlcIcon::Pause } else { QlcIcon::Play }, tr!("Play/Pause cue list")),
+                (QlcIcon::Stop, tr!("Stop cue list")),
             ),
             PlayButtons::PlayStop => (
                 (
                     if runs || is_paused { QlcIcon::Stop } else { QlcIcon::Play },
-                    "Play/Stop cue list",
+                    tr!("Play/Stop cue list"),
                 ),
-                (QlcIcon::Pause, "Pause cue list"),
+                (QlcIcon::Pause, tr!("Pause cue list")),
             ),
         };
         let button = |key: &'static str, (icon, name), on, action| {
@@ -422,7 +434,7 @@ impl Console {
         let shows = list.side_fader != SideFader::None;
         let fader = shows.then(|| {
             let is_shown = !self.cues.hidden.contains(&id);
-            let name = "Show or hide the side fader";
+            let name = tr!("Show or hide the side fader");
             let key = ElementId::from(("cue-fader-shown", id.0 as usize));
             let works = self.operating;
             cue_button(key, QlcIcon::Slider, name, works, is_shown, cx)
@@ -438,7 +450,7 @@ impl Console {
                 })
                 .test_support()
         });
-        let (back, on) = ("Previous cue", "Next cue");
+        let (back, on) = (tr!("Previous cue"), tr!("Next cue"));
         h_flex()
             .gap_1()
             .flex_shrink_0()
@@ -526,7 +538,7 @@ impl Console {
         .size_full();
         let body = match (count, list.function.is_some()) {
             (0, has_chaser) => {
-                let text = if has_chaser { "No steps" } else { "No chaser" };
+                let text = if has_chaser { tr!("No steps") } else { tr!("No chaser") };
                 div().p_2().text_color(look.ink_muted).child(text).into_any_element()
             }
             _ => {
@@ -592,7 +604,9 @@ impl Console {
         let name = match step.plays {
             Plays::Function(function) => {
                 let show = &self.session.read(cx).now().show;
-                show.functions.get(&function).map_or("Missing".into(), |it| name_of(function, it))
+                show.functions
+                    .get(&function)
+                    .map_or(tr!("Missing").into(), |it| name_of(function, it))
             }
             Plays::Values(_) => String::new(),
         };
@@ -608,7 +622,9 @@ impl Console {
             });
             let key = format!("cue-{}-{row}-{column:?}", id.0);
             let typed = match column {
-                Column::Notes => self.typed_field(Typed::Note(id, cue), "Note", cx),
+                Column::Notes => {
+                    self.typed_field(Typed::Note(id, cue), tr!("a remark" => "Note"), cx)
+                }
                 _ => None,
             };
             let is_typed = typed.is_some();
@@ -621,9 +637,12 @@ impl Console {
                     let sign = if is_paused { IconName::Pause } else { IconName::Play };
                     Icon::new(sign).xsmall().text_color(look.live_ink)
                 })),
-                _ if width.is_none() && is_next => content
-                    .gap_1()
-                    .child(div().flex_shrink_0().text_color(look.live_ink).child("Next")),
+                _ if width.is_none() && is_next => content.gap_1().child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(look.live_ink)
+                        .child(tr!("the cue that comes next" => "Next")),
+                ),
                 _ => content,
             };
             let has_tooltip = !is_typed && column != Column::Number;
@@ -644,7 +663,10 @@ impl Console {
         h_flex()
             .id(SharedString::from(format!("cue-{}-{row}", id.0)))
             .role(Role::ListItem)
-            .aria_label(format!("{} {name}{}", row + 1, if is_next { ", next" } else { "" }))
+            .aria_label(match is_next {
+                true => tr!("{number} {name}, next", number = row + 1, name),
+                false => format!("{} {name}", row + 1),
+            })
             .aria_selected(is_selected)
             .w_full()
             .map(|row| if is_current { row.border_2() } else { row.border_1().p(px(1.0)) })
@@ -705,7 +727,7 @@ impl Console {
             .id(("cue-fader", id.0 as usize))
             .test_support()
             .role(Role::Slider)
-            .aria_label("Side fader")
+            .aria_label(tr!("Side fader"))
             .aria_numeric_value(f64::from(value))
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(f64::from(top))
@@ -772,9 +794,9 @@ fn progress_bar(
     let (fades, left, part) = progress.map_or((false, None, 0.0), phase);
     let name = match (progress, is_paused, fades) {
         (None, ..) => "",
-        (_, true, _) => "Paused",
-        (_, _, true) => "Fade In",
-        _ => "Hold",
+        (_, true, _) => tr!("Paused"),
+        (_, _, true) => tr!("Fade In"),
+        _ => tr!("Hold"),
     };
     let left = left.map_or(String::new(), |left| format!("−{}", speeds::write(left, tempo)));
     let text = format!("{name} {left}").trim().to_owned();

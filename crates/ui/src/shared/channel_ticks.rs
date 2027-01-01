@@ -408,9 +408,11 @@ impl Render for ChannelTicks {
             .child(button("tick-all", tr!("All")).on_click(cx.listener(|this, _, _, cx| {
                 this.tick(this.found.clone(), true, cx);
             })))
-            .child(button("tick-none", tr!("None")).on_click(cx.listener(|this, _, _, cx| {
-                this.tick(this.found.clone(), false, cx);
-            })))
+            .child(button("tick-none", tr!("nothing in a list" => "None")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tick(this.found.clone(), false, cx);
+                },
+            )))
             .child(
                 button("tick-invert", tr!("Invert"))
                     .on_click(cx.listener(|this, _, _, cx| this.invert(cx))),

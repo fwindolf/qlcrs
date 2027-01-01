@@ -9,6 +9,7 @@ use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Show, Tempo};
+use qlcrs_language::{text, tr, translate};
 
 use super::StepsEditor;
 use super::rules::{Part, Plays, Step, Steps};
@@ -30,11 +31,11 @@ pub enum Cell {
 const FUNCTION: usize = 1;
 /// The columns from the third one on, with the names of QLC+. Widths are in parts of the text size.
 const CELLS: [(Cell, &str, f32); 5] = [
-    (Cell::Time(Part::FadeIn), "Fade In", 5.0),
-    (Cell::Time(Part::Hold), "Hold", 5.0),
-    (Cell::Time(Part::FadeOut), "Fade Out", 5.0),
-    (Cell::Time(Part::Duration), "Duration", 5.0),
-    (Cell::Note, "Notes", 7.0),
+    (Cell::Time(Part::FadeIn), text!("Fade In"), 6.5),
+    (Cell::Time(Part::Hold), text!("Hold"), 5.0),
+    (Cell::Time(Part::FadeOut), text!("Fade Out"), 6.5),
+    (Cell::Time(Part::Duration), text!("Duration"), 5.0),
+    (Cell::Note, text!("Notes"), 7.0),
 ];
 
 struct Row {
@@ -80,7 +81,7 @@ impl Rows {
                 let function = show.functions.get(id);
                 Row {
                     icon: function.map(|function| kind_of(&function.kind).icon),
-                    name: function.map_or("Missing".into(), |it| name_of(*id, it).into()),
+                    name: function.map_or(tr!("Missing").into(), |it| name_of(*id, it).into()),
                     hint: hint_of(show, &looks, *id),
                 }
             }
@@ -150,14 +151,14 @@ impl TableDelegate for Rows {
     fn column(&self, index: usize, _: &App) -> Column {
         let (name, width) = match self.cell(index) {
             Some((_, name, width)) => (name, width),
-            None if index == FUNCTION => ("Function", 14.0),
-            None => ("Step", 4.0),
+            None if index == FUNCTION => (text!("Function"), 14.0),
+            None => (text!("Step"), 4.0),
         };
         let paddings = Edges { left: px(8.0), right: px(8.0), ..Edges::default() };
         let kept = self.widths.get(index).copied().flatten().filter(|_| !self.fills(index));
         let width = kept.unwrap_or(rems(width).to_pixels(self.rem));
         let least = if index == FUNCTION { rems(9.0).to_pixels(self.rem) } else { px(20.0) };
-        Column::new(name, name).width(width).min_width(least).paddings(paddings)
+        Column::new(name, translate(name)).width(width).min_width(least).paddings(paddings)
     }
 
     fn fill_column(&self, index: usize, _: &App) -> bool {
@@ -206,7 +207,7 @@ impl TableDelegate for Rows {
                 .into_any_element();
         };
         if self.typing == Some((row, cell)) {
-            let label = format!("{name} of step {}", row + 1);
+            let label = tr!("{name} of step {number}", name = translate(name), number = row + 1);
             return Input::new(&self.input).small().px_0().aria_label(label).into_any_element();
         }
         let editor = self.editor.clone();

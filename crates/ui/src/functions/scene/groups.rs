@@ -6,6 +6,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{ChannelsGroup, ChannelsGroupId, GroupInput, Show};
+use qlcrs_language::tr;
 
 use super::channels::{self, Channel};
 use super::{Fader, Groups, SceneEditor};
@@ -40,7 +41,7 @@ impl SceneEditor {
             ids.iter().for_each(|&id| self.remember(&channels_of(&show, id), cx));
         }
         let last = self.last.clone();
-        let what = if on { "Tick channels groups" } else { "Untick channels groups" };
+        let what = if on { tr!("Tick channels groups") } else { tr!("Untick channels groups") };
         let change = |show: &Show, values: &mut _, groups: &mut Groups| {
             for &id in ids {
                 let is_in = groups.iter().any(|(known, _)| *known == id);
@@ -88,15 +89,25 @@ impl SceneEditor {
             }
         };
         let tools = toolbar(cx)
-            .child(div().px_2().text_sm().font_medium().child("Channels Groups"))
+            .child(div().px_2().text_sm().font_medium().child(tr!("Channels Groups")))
             .child(divider(cx))
             .child(
-                tool("tick-groups", QlcIcon::Check, "Select all groups", ticked.len() < all.len())
-                    .on_click(cx.listener(tick_all(true))),
+                tool(
+                    "tick-groups",
+                    QlcIcon::Check,
+                    tr!("Select all groups"),
+                    ticked.len() < all.len(),
+                )
+                .on_click(cx.listener(tick_all(true))),
             )
             .child(
-                tool("untick-groups", QlcIcon::Uncheck, "Deselect all groups", !ticked.is_empty())
-                    .on_click(cx.listener(tick_all(false))),
+                tool(
+                    "untick-groups",
+                    QlcIcon::Uncheck,
+                    tr!("Deselect all groups"),
+                    !ticked.is_empty(),
+                )
+                .on_click(cx.listener(tick_all(false))),
             );
         Some(
             v_flex()
@@ -156,7 +167,7 @@ impl SceneEditor {
         if moved.is_empty() {
             return;
         }
-        self.change_groups("Change values", cx, |_, values, groups| {
+        self.change_groups(tr!("Change values"), cx, |_, values, groups| {
             for (moved, channels, value) in moved {
                 channels::set(values, &channels, Some(value));
                 groups.iter_mut().filter(|(id, _)| *id == moved).for_each(|group| group.1 = value);

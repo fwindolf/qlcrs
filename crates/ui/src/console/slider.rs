@@ -13,6 +13,7 @@ use qlcrs_core::{
     ClickAndGo, FunctionId, FunctionKind, Level, Slider, SliderDrives, Trigger, Widget, WidgetId,
     WidgetKind,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, function_line, name_line, tab_page};
@@ -36,18 +37,18 @@ enum Tab {
 }
 
 const TABS: [(Tab, &str); 4] = [
-    (Tab::General, "General"),
-    (Tab::Level, "Level"),
-    (Tab::Playback, "Playback"),
-    (Tab::Submaster, "Submaster"),
+    (Tab::General, text!("General")),
+    (Tab::Level, text!("Level")),
+    (Tab::Playback, text!("Playback")),
+    (Tab::Submaster, text!("Submaster")),
 ];
 
 const CLICK_AND_GO: [(ClickAndGo, &str); 5] = [
-    (ClickAndGo::Nothing, "None"),
-    (ClickAndGo::Single, "Intensity"),
-    (ClickAndGo::Rgb, "RGB"),
-    (ClickAndGo::Cmy, "CMY"),
-    (ClickAndGo::Preset, "Gobo/Effect/Macro"),
+    (ClickAndGo::Nothing, text!("None")),
+    (ClickAndGo::Single, text!("Intensity")),
+    (ClickAndGo::Rgb, text!("RGB")),
+    (ClickAndGo::Cmy, text!("CMY")),
+    (ClickAndGo::Preset, text!("Gobo/Effect/Macro")),
 ];
 
 /// What a level slider starts with when it was another kind of slider before.
@@ -115,16 +116,16 @@ impl SliderForm {
             let (session, trigger) = (session.clone(), trigger.clone());
             cx.new(|cx| TriggerField::new(session, id, title, trigger, states, cx))
         };
-        let trigger = field("input", "External input", &slider.trigger, States::Slider);
+        let trigger = field("input", tr!("External input"), &slider.trigger, States::Slider);
         let follows = level.follows.is_some();
         let own = level.follows.unwrap_or_default();
-        let let_go = field("let-go", "Override reset control", &own, States::Other);
+        let let_go = field("let-go", tr!("Override reset control"), &own, States::Other);
         let flashes = flash.is_some();
         let own = flash.unwrap_or_default();
-        let flash = field("flash-input", "External input", &own, States::Other);
+        let flash = field("flash-input", tr!("External input"), &own, States::Other);
         trigger.update(cx, |field, _| field.hide_key());
-        let low = number("Low limit", level.low.into(), 0..=254, window, cx);
-        let high = number("High limit", level.high.into(), 1..=255, window, cx);
+        let low = number(text!("Low limit"), level.low.into(), 0..=254, window, cx);
+        let high = number(text!("High limit"), level.high.into(), 1..=255, window, cx);
         for field in [&low, &high] {
             cx.subscribe_in(field, window, |this, _, _: &Chosen, window, cx| {
                 let (low, high) = this.limits(cx);
@@ -181,7 +182,7 @@ impl SliderForm {
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select function".into(),
+            title: tr!("Select function").into(),
             several: false,
             fits: |kind| !matches!(kind, FunctionKind::Timeline(_)),
             without: BTreeSet::new(),
@@ -277,20 +278,20 @@ impl SliderForm {
             h_flex().gap_4().child(name).child(one).child(other)
         };
         let looks = [
-            radio("slider", "Slider", !self.knob, |this| this.knob = false),
-            radio("knob", "Knob", self.knob, |this| this.knob = true),
+            radio("slider", tr!("Slider"), !self.knob, |this| this.knob = false),
+            radio("knob", tr!("Knob"), self.knob, |this| this.knob = true),
         ];
         let values = [
-            radio("actual", "Actual", !self.percent, |this| this.percent = false),
-            radio("percentage", "Percentage", self.percent, |this| this.percent = true),
+            radio("actual", tr!("Actual"), !self.percent, |this| this.percent = false),
+            radio("percentage", tr!("Percentage"), self.percent, |this| this.percent = true),
         ];
         let movement = [
-            radio("normal", "Normal", !self.inverted, |this| this.inverted = false),
-            radio("inverted", "Inverted", self.inverted, |this| this.inverted = true),
+            radio("normal", tr!("Normal"), !self.inverted, |this| this.inverted = false),
+            radio("inverted", tr!("Inverted"), self.inverted, |this| this.inverted = true),
         ];
         let catch = self.tick(
             "catch",
-            "Catch up with the external controller input value",
+            tr!("Catch up with the external controller input value"),
             self.catch,
             |this, on| this.catch = on,
             cx,
@@ -298,26 +299,27 @@ impl SliderForm {
         let form = v_flex()
             .pb_2()
             .gap_2()
-            .child(name_line("Widget name", &self.caption, cx))
-            .child(line("Widget appearance", looks))
-            .child(line("Value display style", values))
-            .child(line("Slider movement", movement))
+            .child(name_line(tr!("Widget name"), &self.caption, cx))
+            .child(line(tr!("Widget appearance"), looks))
+            .child(line(tr!("Value display style"), values))
+            .child(line(tr!("Slider movement"), movement))
             .child(catch);
         v_flex().gap_3().child(form).child(self.trigger.clone())
     }
 
     fn level_page(&self, cx: &Context<Self>) -> Div {
         let colour = |(place, (colour, name)): (usize, (ClickAndGo, &'static str))| {
-            Radio::new(("click-and-go", place)).label(name).checked(self.colour == colour).on_click(
-                cx.listener(move |this, _, _, cx| {
+            Radio::new(("click-and-go", place))
+                .label(translate(name))
+                .checked(self.colour == colour)
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.colour = colour;
                     cx.notify();
-                }),
-            )
+                }))
         };
         let follows = self.tick(
             "follows",
-            "Monitor the selected channels and update the slider level",
+            tr!("Monitor the selected channels and update the slider level"),
             self.follows,
             |this, on| this.follows = on,
             cx,
@@ -326,9 +328,9 @@ impl SliderForm {
         let colours = CLICK_AND_GO.into_iter().enumerate().map(colour);
         v_flex()
             .gap_3()
-            .child(group("Value range").child(limits))
+            .child(group(tr!("Value range")).child(limits))
             .child(self.channels.clone())
-            .child(group("Click & Go").child(h_flex().gap_4().flex_wrap().children(colours)))
+            .child(group(tr!("Click & Go")).child(h_flex().gap_4().flex_wrap().children(colours)))
             .child(follows)
             .children(self.follows.then(|| self.let_go.clone()))
     }
@@ -347,14 +349,14 @@ impl SliderForm {
         );
         let flashes = self.tick(
             "flashes",
-            "Show flash button",
+            tr!("Show flash button"),
             self.flashes,
             |this, on| this.flashes = on,
             cx,
         );
         v_flex()
             .gap_3()
-            .child(group("Function").child(function))
+            .child(group(tr!("Function")).child(function))
             .child(flashes)
             .children(self.flashes.then(|| self.flash.clone()))
     }
@@ -377,17 +379,17 @@ impl Render for SliderForm {
             Tab::Level if is_on => self.level_page(cx),
             Tab::Playback if is_on => self.playback(cx),
             Tab::Submaster if is_on => {
-                div().text_sm().child("The slider sets the level of everything in its frame.")
+                div().text_sm().child(tr!("The slider sets the level of everything in its frame."))
             }
-            Tab::Level => self.switch(Tab::Level, "Switch to Level Mode", cx),
-            Tab::Playback => self.switch(Tab::Playback, "Switch to Playback Mode", cx),
-            Tab::Submaster => self.switch(Tab::Submaster, "Switch to Submaster Mode", cx),
+            Tab::Level => self.switch(Tab::Level, tr!("Switch to Level Mode"), cx),
+            Tab::Playback => self.switch(Tab::Playback, tr!("Switch to Playback Mode"), cx),
+            Tab::Submaster => self.switch(Tab::Submaster, tr!("Switch to Submaster Mode"), cx),
         };
         let open = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0);
         let tabs = TabBar::new("slider-tabs")
             .segmented()
             .selected_index(open)
-            .children(TABS.map(|(_, name)| name))
+            .children(TABS.map(|(_, name)| translate(name)))
             .on_click(cx.listener(|this, open: &usize, _, cx| {
                 this.tab = TABS[*open].0;
                 cx.notify();
@@ -412,8 +414,8 @@ impl Console {
         let form = cx.new(|cx| SliderForm::new(session, widget, slider, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("Slider properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Slider properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let slider = form.slider(cx);
@@ -422,7 +424,7 @@ impl Console {
                 widget.caption.clone_from(&caption);
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
         caption.update(cx, |caption, cx| {

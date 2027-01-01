@@ -16,6 +16,7 @@ use qlcrs_core::{
     Audio, Command, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo,
     is_address,
 };
+use qlcrs_language::{count, text, tr, translate};
 
 use super::form::{form_of_field, group, label, problem, problems_of, text_field};
 use super::tester::Tester;
@@ -29,7 +30,7 @@ use crate::shared::form::Form;
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
-use crate::shared::parts::{count, divider, test_switch, tool, toolbar};
+use crate::shared::parts::{divider, test_switch, tool, toolbar};
 use crate::theme::colours;
 
 const LABEL: Rems = rems(8.0);
@@ -81,7 +82,7 @@ pub fn look(
         match answer.await? {
             Answer::SoundInfo(sound) => Ok(Found::Sound(sound)),
             Answer::VideoInfo(video) => Ok(Found::Video(video)),
-            _ => Err("The engine gave another answer.".into()),
+            _ => Err(tr!("The engine gave another answer.").into()),
         }
     }
 }
@@ -135,23 +136,26 @@ impl MediaEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let title = match medium {
-            Medium::Sound => "Audio name",
-            Medium::Video => "Video name",
+            Medium::Sound => tr!("Audio name"),
+            Medium::Video => tr!("Video name"),
         };
         let name =
             cx.new(|cx| NameField::new(session.clone(), Named::Function(id), title, window, cx));
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
         let fades = [(); 2].map(|()| (cx.new(|cx| InputState::new(window, cx)), String::new()));
         let volume = cx.new(|cx| {
-            NumberField::new("volume", "Volume (%)", 100, 0..=100, window, cx).aligned_to(LABEL)
+            NumberField::new("volume", tr!("Volume (%)"), 100, 0..=100, window, cx)
+                .aligned_to(LABEL)
         });
         let (devices, device_chosen) =
             choices(Vec::new(), window, cx, |this: &mut Self, device: String, _, cx| {
-                this.change_sound("Change the audio device", cx, |audio| audio.device = device);
+                this.change_sound(tr!("Change the audio device"), cx, |audio| {
+                    audio.device = device
+                });
             });
         let (screens, screen_chosen) =
             choices(Vec::new(), window, cx, |this: &mut Self, screen: u32, _, cx| {
-                this.change_video("Change the screen", cx, |video| video.view.screen = screen);
+                this.change_video(tr!("Change the screen"), cx, |video| video.view.screen = screen);
             });
         let mut subscriptions = vec![
             device_chosen,
@@ -267,8 +271,8 @@ impl MediaEditor {
         let mut names: Vec<_> = known.map(|device| device.name.clone()).collect();
         names.dedup();
         let is_missing = !now.is_empty() && !names.iter().any(|name| name == now);
-        let missing = is_missing.then(|| (now.to_owned(), format!("Missing: {now}")));
-        let all = [(String::new(), "Default device".to_owned())].into_iter();
+        let missing = is_missing.then(|| (now.to_owned(), tr!("Missing: {now}", now)));
+        let all = [(String::new(), tr!("Default device").to_owned())].into_iter();
         let all = all.chain(names.into_iter().map(|name| (name.clone(), name))).chain(missing);
         let all: Vec<_> = all.collect();
         if self.offered_devices != all {
@@ -284,8 +288,8 @@ impl MediaEditor {
         // The one of the video stays in the list while it is unplugged.
         let count = there.max(now.saturating_add(1)).min(MOST_SCREENS);
         let all = (0..count).map(|screen| {
-            let missing = if screen < there.max(1) { "" } else { "Missing: " };
-            (screen, format!("{missing}Screen {}", screen + 1))
+            let now = tr!("Screen {number}", number = screen + 1);
+            (screen, if screen < there.max(1) { now } else { tr!("Missing: {now}", now) })
         });
         let all: Vec<_> = all.collect();
         if self.offered_screens != all {
@@ -302,7 +306,7 @@ impl MediaEditor {
 
     fn set_volume(&self, volume: u32, cx: &mut Context<Self>) {
         let volume = u8::try_from(volume).unwrap_or(100);
-        self.change_sound("Change the volume", cx, |audio| audio.volume = volume);
+        self.change_sound(tr!("Change the volume"), cx, |audio| audio.volume = volume);
     }
 
     fn change_sound(&self, what: &str, cx: &mut Context<Self>, set: impl FnOnce(&mut Audio)) {
@@ -330,7 +334,7 @@ impl MediaEditor {
         }
         *shown = typed.clone();
         let Some(time) = duration::read(&typed) else { return };
-        let what = if at == 0 { "Change the fade in" } else { "Change the fade out" };
+        let what = if at == 0 { tr!("Change the fade in") } else { tr!("Change the fade out") };
         self.change(what, cx, |function| match at {
             0 => function.speed.fade_in = time,
             _ => function.speed.fade_out = time,
@@ -348,8 +352,8 @@ impl MediaEditor {
 
     fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = match self.medium {
-            Medium::Sound => "Open audio file",
-            Medium::Video => "Open video file",
+            Medium::Sound => tr!("Open audio file"),
+            Medium::Video => tr!("Open video file"),
         };
         pick_file(title, window, cx, |this: &mut Self, path, window, cx| {
             let source = this.in_project(&path, cx);
@@ -394,7 +398,7 @@ impl MediaEditor {
                 if let (Medium::Sound, Err(error)) = (medium, &found) {
                     return tell(unplayable(1), vec![error.clone()], window, cx);
                 }
-                change(&session, id, "Change the file", cx, |function| {
+                change(&session, id, tr!("Change the file"), cx, |function| {
                     // A name that the user gave it stays.
                     if before.is_empty() || function.name == name_of_file(&before) {
                         function.name = name_of_file(&source);
@@ -415,16 +419,24 @@ impl MediaEditor {
         let now = if is_address(&self.source) { self.source.clone() } else { "http://".into() };
         let field = text_field(now, window, cx);
         let (typed, ready) = (field.clone(), field.clone());
-        let form = cx.new(|_| Form::new(form_of_field("URL", field)));
+        let form = cx.new(|_| Form::new(form_of_field(tr!("URL"), field)));
         let this = cx.weak_entity();
         let width = DIALOG.to_pixels(window.rem_size());
         let ready = move |cx: &App| is_whole_address(ready.read(cx).value().trim());
-        ask_when("Video source URL", form, ("OK", ready), width, window, cx, move |window, cx| {
-            let address = typed.read(cx).value().trim().to_owned();
-            // The editor may be closed by now.
-            _ = this.update(cx, |this, cx| this.take_source(address, window, cx));
-            true
-        });
+        ask_when(
+            tr!("Video source URL"),
+            form,
+            (tr!("OK"), ready),
+            width,
+            window,
+            cx,
+            move |window, cx| {
+                let address = typed.read(cx).value().trim().to_owned();
+                // The editor may be closed by now.
+                _ = this.update(cx, |this, cx| this.take_source(address, window, cx));
+                true
+            },
+        );
     }
 
     fn test(&mut self, runs: bool, cx: &mut Context<Self>) {
@@ -436,8 +448,8 @@ impl MediaEditor {
     fn file(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let source = SharedString::from(self.source.clone());
         let shown = match &self.next {
-            Some(next) => format!("Reading {}", name_of_file(next)).into(),
-            None if source.is_empty() => "No file".into(),
+            Some(next) => tr!("Reading {file}", file = name_of_file(next)).into(),
+            None if source.is_empty() => tr!("No file").into(),
             None => source.clone(),
         };
         let name = div().id("media-file").test_support().min_w_0().truncate().child(shown);
@@ -445,26 +457,27 @@ impl MediaEditor {
             true => name,
             false => name.tooltip(move |window, cx| Tooltip::new(source.clone()).build(window, cx)),
         };
-        let open = tool("open-media", QlcIcon::Open, "Open file", true)
+        let open = tool("open-media", QlcIcon::Open, tr!("Open file"), true)
             .on_click(cx.listener(|this, _, window, cx| this.choose_file(window, cx)));
         let address = (self.medium == Medium::Video).then(|| {
-            tool("open-address", QlcIcon::Global, "Set a URL", true)
+            tool("open-address", QlcIcon::Global, tr!("Set a URL"), true)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_address(window, cx)))
         });
         h_flex()
             .gap_2()
             .text_sm()
-            .child(label("File name", cx).w(LABEL))
+            .child(label(tr!("File name"), cx).w(LABEL))
             .child(div().flex_1().min_w_0().child(name))
             .child(open)
             .children(address)
     }
 
     fn facts(&self, function: &Function, cx: &App) -> Vec<Div> {
-        let none = || "None".to_owned();
+        let none = || tr!("None").to_owned();
         let known = |text: &str| if text.is_empty() { none() } else { text.to_owned() };
         // Nothing while the engine still looks, so that no wrong word flashes up.
-        let unread = || if self.found.is_some() { "Unknown".to_owned() } else { String::new() };
+        let unread =
+            || if self.found.is_some() { tr!("Unknown").to_owned() } else { String::new() };
         let of_sound = |fact: fn(&SoundInfo) -> String| match &self.found {
             Some(Ok(Found::Sound(sound))) => fact(sound),
             _ => unread(),
@@ -480,17 +493,17 @@ impl MediaEditor {
             (_, 0) => unread(),
             (_, time) => duration::write(time),
         };
-        let mut facts = vec![("Duration", duration)];
+        let mut facts = vec![(tr!("Duration"), duration)];
         facts.extend(match self.medium {
             Medium::Sound => [
-                ("Channels", of_sound(|sound| sound.channels.to_string())),
-                ("Sample rate", of_sound(|sound| format!("{} Hz", sound.sample_rate))),
-                ("Bitrate", of_sound(|sound| format!("{} kb/s", sound.bitrate))),
+                (tr!("Channels"), of_sound(|sound| sound.channels.to_string())),
+                (tr!("Sample rate"), of_sound(|sound| tr!("{rate} Hz", rate = sound.sample_rate))),
+                (tr!("Bitrate"), of_sound(|sound| tr!("{bitrate} kb/s", bitrate = sound.bitrate))),
             ],
             Medium::Video => [
-                ("Resolution", of_video(|video| format!("{}x{}", video.width, video.height))),
-                ("Video codec", of_video(|video| video.video_codec.clone())),
-                ("Audio codec", of_video(|video| video.audio_codec.clone())),
+                (tr!("Resolution"), of_video(|video| format!("{}x{}", video.width, video.height))),
+                (tr!("Video codec"), of_video(|video| video.video_codec.clone())),
+                (tr!("Audio codec"), of_video(|video| video.audio_codec.clone())),
             ],
         });
         let line = |(name, fact): (&'static str, String)| {
@@ -502,52 +515,61 @@ impl MediaEditor {
     }
 
     fn of_sound(&self, cx: &App) -> Div {
-        let fades = self.fades.iter().zip([("fade-in", "Fade in"), ("fade-out", "Fade out")]);
+        let fades =
+            self.fades.iter().zip([("fade-in", tr!("Fade in")), ("fade-out", tr!("Fade out"))]);
         let fades = fades.map(|((field, _), (id, name))| {
             let field =
                 div().id(id).test_support().w_24().child(Input::new(field).aria_label(name));
             line(name, field, cx)
         });
-        let devices = Select::new(&self.devices).accessibility_label("Audio device");
+        let devices = Select::new(&self.devices).accessibility_label(tr!("Audio device"));
         let devices = div().id("audio-device").test_support().flex_1().min_w_0().child(devices);
         v_flex().gap_2().children(fades.collect::<Vec<_>>()).child(self.volume.clone()).child(line(
-            "Audio device",
+            tr!("Audio device"),
             devices,
             cx,
         ))
     }
 
     fn of_video(&self, video: &Video, cx: &mut Context<Self>) -> Div {
-        let screens = Select::new(&self.screens).accessibility_label("Output screen");
+        let screens = Select::new(&self.screens).accessibility_label(tr!("Output screen"));
         let screens = div().id("video-screen").test_support().w_48().child(screens);
         let output = RadioGroup::vertical("video-output")
-            .children(["Windowed", "Fullscreen"].map(|name| Radio::new(name).label(name)))
+            .children(
+                [text!("Windowed"), text!("Fullscreen")]
+                    .map(|name| Radio::new(name).label(translate(name))),
+            )
             .selected_index(Some(usize::from(video.view.full_screen)))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
                 let full_screen = *index == 1;
-                this.change_video("Change the output", cx, |video| {
+                this.change_video(tr!("Change the output"), cx, |video| {
                     video.view.full_screen = full_screen;
                 });
             }));
         v_flex()
             .gap_4()
-            .child(line("Output screen", screens, cx))
-            .child(group("Video output").child(output))
+            .child(line(tr!("Output screen"), screens, cx))
+            .child(group(tr!("Video output")).child(output))
     }
 
     fn mode(&self, loops: bool, cx: &mut Context<Self>) -> Div {
         let mode = RadioGroup::vertical("playback-mode")
-            .children(["Single shot", "Loop"].map(|name| Radio::new(name).label(name)))
+            .children(
+                [text!("Single shot"), text!("Loop")]
+                    .map(|name| Radio::new(name).label(translate(name))),
+            )
             .selected_index(Some(usize::from(loops)))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
                 let now = *index == 1;
-                this.change("Change the playback mode", cx, |function| match &mut function.kind {
-                    FunctionKind::Audio(audio) => audio.loops = now,
-                    FunctionKind::Video(video) => video.loops = now,
-                    _ => {}
+                this.change(tr!("Change the playback mode"), cx, |function| {
+                    match &mut function.kind {
+                        FunctionKind::Audio(audio) => audio.loops = now,
+                        FunctionKind::Video(video) => video.loops = now,
+                        _ => {}
+                    }
                 });
             }));
-        group("Playback mode").child(mode)
+        group(tr!("Playback mode")).child(mode)
     }
 }
 
@@ -555,7 +577,10 @@ impl MediaEditor {
 const MOST_SCREENS: u32 = 64;
 
 pub fn unplayable(files: usize) -> String {
-    format!("{} cannot be played", count(files, "audio file"))
+    tr!(
+        "{files} cannot be played",
+        files = count!(files, "{count} audio file", "{count} audio files")
+    )
 }
 
 fn is_whole_address(text: &str) -> bool {
@@ -583,7 +608,7 @@ fn change(
     let mut new = old.clone();
     set(&mut new);
     if new != *old {
-        let label = format!("{what} of {}", name_of(id, old));
+        let label = tr!("{what} of {name}", what, name = name_of(id, old));
         let command = Command::PutFunction(id, new);
         session.update(cx, |session, cx| session.edit(label, vec![command], cx));
     }

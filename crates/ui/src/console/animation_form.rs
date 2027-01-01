@@ -17,6 +17,7 @@ use qlcrs_core::{
     Command, FunctionId, FunctionKind, MatrixControl, MatrixPart, MatrixSetting, MatrixText,
     MatrixWidget, PatternRef, Primary, Trigger, Widget, WidgetId, WidgetKind,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::animation::{lamp, title_of};
 use super::button::{PROPERTIES, function_line, name_line, tab_height, tab_page};
@@ -37,19 +38,24 @@ use crate::shared::range_picker::swatch;
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
-const TABS: [&str; 2] = ["General", "Custom controls"];
+const TABS: [&str; 2] = [text!("General"), text!("Custom controls")];
 const PARTS: [(MatrixPart, &str); 8] = [
-    (MatrixPart::Fader, "Show Slider"),
-    (MatrixPart::Caption, "Show Label"),
-    (MatrixPart::Patterns, "Show Preset Combo"),
-    (MatrixPart::Colour(0), "Show Color 1 Button"),
-    (MatrixPart::Colour(1), "Show Color 2 Button"),
-    (MatrixPart::Colour(2), "Show Color 3 Button"),
-    (MatrixPart::Colour(3), "Show Color 4 Button"),
-    (MatrixPart::Colour(4), "Show Color 5 Button"),
+    (MatrixPart::Fader, text!("Show Slider")),
+    (MatrixPart::Caption, text!("Show Label")),
+    (MatrixPart::Patterns, text!("Show Preset Combo")),
+    (MatrixPart::Colour(0), text!("Show Color 1 Button")),
+    (MatrixPart::Colour(1), text!("Show Color 2 Button")),
+    (MatrixPart::Colour(2), text!("Show Color 3 Button")),
+    (MatrixPart::Colour(3), text!("Show Color 4 Button")),
+    (MatrixPart::Colour(4), text!("Show Color 5 Button")),
 ];
-const COLOURS: [(u8, &str); 5] =
-    [(0, "Color 1"), (1, "Color 2"), (2, "Color 3"), (3, "Color 4"), (4, "Color 5")];
+const COLOURS: [(u8, &str); 5] = [
+    (0, text!("Color 1")),
+    (1, text!("Color 2")),
+    (2, text!("Color 3")),
+    (3, text!("Color 4")),
+    (4, text!("Color 5")),
+];
 const PRIMARIES: [Primary; 3] = [Primary::Red, Primary::Green, Primary::Blue];
 const TYPE: Rems = rems(8.0);
 
@@ -100,9 +106,9 @@ impl AnimationForm {
             cx.new(|cx| TriggerField::new(session, id, title, trigger, states, cx))
         };
         let none = Trigger::default();
-        let fader = field("fader", "Slider external input", &matrix.fader, States::Slider);
-        let button = field("control", "External input", &none, States::Other);
-        let knob = field("knob", "External input", &none, States::Slider);
+        let fader = field("fader", tr!("Slider external input"), &matrix.fader, States::Slider);
+        let button = field("control", tr!("External input"), &none, States::Other);
+        let knob = field("knob", tr!("External input"), &none, States::Slider);
         for field in [&fader, &knob] {
             field.update(cx, |field, _| {
                 field.hide_key();
@@ -200,7 +206,7 @@ impl AnimationForm {
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select an RGB matrix".into(),
+            title: tr!("Select an RGB matrix").into(),
             several: false,
             fits: |kind| matches!(kind, FunctionKind::Matrix(_)),
             without: BTreeSet::new(),
@@ -238,14 +244,14 @@ impl AnimationForm {
             cx,
         );
         let at_once = Checkbox::new("at-once")
-            .label("Apply color and preset changes immediately")
+            .label(tr!("Apply color and preset changes immediately"))
             .checked(!self.waits)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
                 this.waits = !on;
                 cx.notify();
             }));
         let parts = PARTS.map(|(part, name)| {
-            Checkbox::new(name).label(name).checked(self.parts.contains(&part)).on_click(
+            Checkbox::new(name).label(translate(name)).checked(self.parts.contains(&part)).on_click(
                 cx.listener(move |this, on: &bool, _, cx| {
                     if *on {
                         this.parts.insert(part)
@@ -262,10 +268,10 @@ impl AnimationForm {
             .gap_4()
             .child(
                 column()
-                    .child(group("RGB matrix function").child(function).child(at_once))
+                    .child(group(tr!("RGB matrix function")).child(function).child(at_once))
                     .child(self.fader.clone()),
             )
-            .child(column().child(group("Visible parts").children(parts)))
+            .child(column().child(group(tr!("Visible parts")).children(parts)))
     }
 
     fn line(&self, line: &Line, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -278,18 +284,24 @@ impl AnimationForm {
         };
         let (kind, value) = match &line.control.sets {
             MatrixSetting::Colour(index, Some(rgb)) => {
-                (format!("Color {}", index + 1), colour(*rgb))
+                (tr!("Color {number}", number = index + 1), colour(*rgb))
             }
             MatrixSetting::Colour(index, None) => {
-                (format!("Color {} reset", index + 1), div().into_any_element())
+                (tr!("Color {number} reset", number = index + 1), div().into_any_element())
             }
             MatrixSetting::Knob(index, part) => {
                 let name = lamp(*part).1;
-                (format!("Color {} knob", index + 1), div().child(name).into_any_element())
+                (
+                    tr!("Color {number} knob", number = index + 1),
+                    div().child(name).into_any_element(),
+                )
             }
             MatrixSetting::Pattern(pattern, settings) => {
-                let kind =
-                    if matches!(pattern, PatternRef::Text(_)) { "Text" } else { "Animation" };
+                let kind = if matches!(pattern, PatternRef::Text(_)) {
+                    tr!("Text")
+                } else {
+                    tr!("Animation")
+                };
                 let title = SharedString::from(title_of(pattern, settings.values().cloned()));
                 let named = settings.iter().map(|(name, value)| format!("{name}: {value}"));
                 let tip = SharedString::from(title_of(pattern, named));
@@ -322,46 +334,51 @@ impl AnimationForm {
         let button =
             |id: &'static str, name: &'static str| Button::new(id).outline().small().label(name);
         let colour = self.colour.read(cx).selected_value().copied().unwrap_or(0);
-        let for_colours = group("Colors").child(
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .id("colour")
-                        .test_support()
-                        .w(TYPE)
-                        .child(Select::new(&self.colour).small().accessibility_label("Color")),
-                )
-                .child(button("add-colour", "Add color…").on_click(cx.listener(
-                    move |_, _, window, cx| {
-                        let this = cx.weak_entity();
-                        pick_colour("Select a color", 0xff_0000, window, cx, move |rgb, cx| {
-                            // The window behind may be closed by now.
-                            _ = this.update(cx, |this, cx| {
-                                this.add(MatrixSetting::Colour(colour, Some(rgb)), cx);
-                            });
-                        });
-                    },
-                )))
-                .child(button("add-knobs", "Add color knobs").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        for part in PRIMARIES {
-                            this.add(MatrixSetting::Knob(colour, part), cx);
-                        }
-                    },
-                )))
-                .child(
-                    button("add-reset", "Add color reset")
-                        // A matrix always has the first one.
-                        .disabled(colour == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.add(MatrixSetting::Colour(colour, None), cx);
-                        })),
-                ),
-        );
-        let preset =
-            button("add-preset", "Add preset…").on_click(cx.listener(|this, _, window, cx| {
+        let for_colours =
+            group(tr!("Colors")).child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div().id("colour").test_support().w(TYPE).child(
+                            Select::new(&self.colour).small().accessibility_label(tr!("Color")),
+                        ),
+                    )
+                    .child(button("add-colour", tr!("Add color…")).on_click(cx.listener(
+                        move |_, _, window, cx| {
+                            let this = cx.weak_entity();
+                            pick_colour(
+                                tr!("Select a color"),
+                                0xff_0000,
+                                window,
+                                cx,
+                                move |rgb, cx| {
+                                    // The window behind may be closed by now.
+                                    _ = this.update(cx, |this, cx| {
+                                        this.add(MatrixSetting::Colour(colour, Some(rgb)), cx);
+                                    });
+                                },
+                            );
+                        },
+                    )))
+                    .child(button("add-knobs", tr!("Add color knobs")).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            for part in PRIMARIES {
+                                this.add(MatrixSetting::Knob(colour, part), cx);
+                            }
+                        },
+                    )))
+                    .child(
+                        button("add-reset", tr!("Add color reset"))
+                            // A matrix always has the first one.
+                            .disabled(colour == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add(MatrixSetting::Colour(colour, None), cx);
+                            })),
+                    ),
+            );
+        let preset = button("add-preset", tr!("Add preset…")).on_click(cx.listener(
+            |this, _, window, cx| {
                 let form = cx.weak_entity();
                 ask_for_preset(this.session.clone(), window, cx, move |preset, cx| {
                     // The window behind may be closed by now.
@@ -374,23 +391,25 @@ impl AnimationForm {
                         this.add(MatrixSetting::Pattern(preset.pattern, preset.settings), cx);
                     });
                 });
-            }));
-        let text = button("add-text", "Add text…").on_click(cx.listener(|_, _, window, cx| {
-            let this = cx.weak_entity();
-            let names = ("Enter a text", "Text", "OK");
-            ask_text(names, MatrixText::new().text, window, cx, move |text, _, cx| {
-                // The window behind may be closed by now.
-                _ = this.update(cx, |this, cx| {
-                    let text = PatternRef::Text(MatrixText { text, ..MatrixText::new() });
-                    this.add(MatrixSetting::Pattern(text, BTreeMap::new()), cx);
+            },
+        ));
+        let text =
+            button("add-text", tr!("Add text…")).on_click(cx.listener(|_, _, window, cx| {
+                let this = cx.weak_entity();
+                let names = (tr!("Enter a text"), tr!("Text"), tr!("OK"));
+                ask_text(names, MatrixText::new().text, window, cx, move |text, _, cx| {
+                    // The window behind may be closed by now.
+                    _ = this.update(cx, |this, cx| {
+                        let text = PatternRef::Text(MatrixText { text, ..MatrixText::new() });
+                        this.add(MatrixSetting::Pattern(text, BTreeMap::new()), cx);
+                    });
                 });
-            });
-        }));
-        let remove = button("remove-control", "Remove")
+            }));
+        let remove = button("remove-control", tr!("Remove"))
             .disabled(self.selected.is_none())
             .on_click(cx.listener(|this, _, _, cx| this.remove(cx)));
         let titles = h_flex().px_2().gap_2().text_sm().text_color(colours(cx).ink_muted);
-        let titles = titles.child(div().w(TYPE).child("Type")).child("Value");
+        let titles = titles.child(div().w(TYPE).child(tr!("Type"))).child(tr!("Value"));
         let lines: Vec<_> = self.lines.iter().map(|line| self.line(line, cx)).collect();
         let selected = self.lines.iter().find(|line| Some(line.id) == self.selected);
         let input = selected.map(|line| match is_knob(&line.control) {
@@ -428,7 +447,7 @@ impl AnimationForm {
                     .id("new-controls")
                     .overflow_y_scroll()
                     .child(for_colours)
-                    .child(group("Presets").child(h_flex().gap_2().child(preset).child(text)))
+                    .child(group(tr!("Presets")).child(h_flex().gap_2().child(preset).child(text)))
                     .children(input),
             )
     }
@@ -444,14 +463,14 @@ impl Render for AnimationForm {
         let tabs = TabBar::new("animation-tabs")
             .segmented()
             .selected_index(self.tab)
-            .children(TABS)
+            .children(TABS.map(translate))
             .on_click(cx.listener(|this, open: &usize, _, cx| {
                 this.tab = *open;
                 cx.notify();
             }));
         v_flex()
             .gap_3()
-            .child(name_line("Widget name", &self.caption, cx))
+            .child(name_line(tr!("Widget name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(page)
     }
@@ -472,8 +491,8 @@ impl Console {
         let form = cx.new(|cx| AnimationForm::new(session, id, widget, matrix, window, cx));
         let shown = form.clone();
         let this = cx.weak_entity();
-        let title = format!("Animation properties: {}", names(&all, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Animation properties: {names}", names = names(&all, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let matrix = form.matrix(cx);
@@ -495,7 +514,7 @@ impl Console {
                 let mut commands: Vec<_> =
                     scripts.map(|(name, script)| Command::PutScript(name, script)).collect();
                 commands.extend(edits::change(&all, [id], set));
-                this.edit(format!("Properties: {}", names(&all, &[id])), commands, cx);
+                this.edit(tr!("Properties: {names}", names = names(&all, &[id])), commands, cx);
             });
             true
         });

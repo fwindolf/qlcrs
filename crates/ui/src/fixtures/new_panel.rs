@@ -269,7 +269,7 @@ impl Render for PanelForm {
             .child(self.rows.clone())
             .child(form_line(tr!("Total pixels"), number(pixels.to_string()), cx));
         let millimetres = |field: &Entity<NumberField>| {
-            h_flex().gap_2().child(field.clone()).child(div().text_sm().child("mm"))
+            h_flex().gap_2().child(field.clone()).child(div().text_sm().child(tr!("mm")))
         };
         let physical =
             v_flex().gap_2().child(millimetres(&self.width)).child(millimetres(&self.height));

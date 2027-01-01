@@ -72,7 +72,9 @@ impl Render for FontChoice {
                 },
             ))
         };
-        let select = Select::new(&self.family).accessibility_label(tr!("Font"));
+        let select = Select::new(&self.family)
+            .search_placeholder(tr!("Search"))
+            .accessibility_label(tr!("Font"));
         let font = self.chosen(cx);
         let sample = div()
             .h_16()

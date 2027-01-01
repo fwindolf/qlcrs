@@ -32,11 +32,12 @@ use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session};
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
-use crate::shared::parts::{count, divider, tool, toolbar, universe_name};
+use crate::shared::parts::{divider, tool, toolbar, universe_name};
 use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
 use crate::theme::colours;
 use qlcrs_api::lines::{self, full_name, name_of, patches, problem};
+use qlcrs_language::{count, text, tr, translate};
 
 /// How long a signal stays in sight, as in QLC+.
 const SIGNAL: Duration = Duration::from_millis(300);
@@ -96,10 +97,10 @@ pub fn problems(now: &Snapshot) -> usize {
 
 /// Only QLC+ 5 knows all of them.
 const PASSTHROUGH: &[(Option<Passthrough>, &str)] = &[
-    (None, "Off"),
-    (Some(Passthrough::Highest), "HTP"),
-    (Some(Passthrough::Latest), "LTP"),
-    (Some(Passthrough::Input), "Overwrite"),
+    (None, text!("Off")),
+    (Some(Passthrough::Highest), text!("HTP")),
+    (Some(Passthrough::Latest), text!("LTP")),
+    (Some(Passthrough::Input), text!("Overwrite")),
 ];
 
 impl Devices {
@@ -237,7 +238,7 @@ impl Devices {
     fn add(&mut self, cx: &mut Context<Self>) {
         let show = self.session.read(cx).ahead();
         if let Some((id, commands)) = show.add_universe() {
-            self.edit(format!("Add {}", universe_name(&show, id)), commands, cx);
+            self.edit(tr!("Add {universe}", universe = universe_name(&show, id)), commands, cx);
             self.awaited = Some(id);
         }
     }
@@ -262,11 +263,14 @@ impl Devices {
         };
         let name = universe_name(&show, last);
         let fixtures = show.fixtures.values().filter(|fixture| fixture.universe == last).count();
-        self.edit(format!("Delete {name}"), commands, cx);
+        self.edit(tr!("Delete {name}", name), commands, cx);
         if fixtures > 0 {
-            let (verb, fixtures) =
-                (if fixtures == 1 { "has" } else { "have" }, count(fixtures, "fixture"));
-            let text = format!("{name} is deleted. {fixtures} still {verb} an address there.");
+            let text = count!(
+                fixtures,
+                "{name} is deleted. {count} fixture still has an address there.",
+                "{name} is deleted. {count} fixtures still have an address there.",
+                name
+            );
             self.session.update(cx, |session, cx| session.tell(text.clone(), cx));
             self.told = Some((last, text));
         }
@@ -280,8 +284,8 @@ impl Devices {
         let commands = show.change_universe(self.selected, |universe| universe.passthrough = mode);
         let name = universe_name(&show, self.selected);
         let label = match mode {
-            Some(_) => format!("Turn on passthrough of {name}"),
-            None => format!("Turn off passthrough of {name}"),
+            Some(_) => tr!("Turn on passthrough of {name}", name),
+            None => tr!("Turn off passthrough of {name}", name),
         };
         self.edit(label, commands, cx);
     }
@@ -291,17 +295,17 @@ impl Devices {
         let now = self.session.read(cx).now();
         let mode = lines::universe(&self.show, self.selected).passthrough;
         if now.is_qlc5 {
-            let field = Select::new(&self.passthrough.0).accessibility_label("Passthrough");
+            let field = Select::new(&self.passthrough.0).accessibility_label(tr!("Passthrough"));
             let field = div().id("passthrough").test_support().w(rems(10.0)).child(field);
             return h_flex()
                 .gap_2()
                 .text_sm()
-                .child(div().text_color(colours(cx).ink_muted).child("Passthrough"))
+                .child(div().text_color(colours(cx).ink_muted).child(tr!("Passthrough")))
                 .child(field)
                 .into_any_element();
         }
         Checkbox::new("passthrough")
-            .label("Passthrough")
+            .label(tr!("Passthrough"))
             .checked(mode.is_some())
             .on_change(cx.listener(|this, &on: &bool, _, cx| {
                 this.pass_through(on.then_some(Passthrough::Highest), cx);
@@ -326,7 +330,9 @@ impl Devices {
                 .pr_2()
                 .text_sm()
                 .text_color(look.ink_muted)
-                .child(div().w_20().flex_shrink_0().child(format!("{name}:")))
+                .child(
+                    div().w_24().flex_shrink_0().truncate().child(format!("{}:", translate(name))),
+                )
                 .children(problem.is_some().then_some(sign))
                 .child(
                     div()
@@ -345,10 +351,10 @@ impl Devices {
                     (name, problem(&now.devices, connection, patch))
                 })
                 .unzip();
-            let names = if names.is_empty() { "None".into() } else { names.join(", ") };
+            let names = if names.is_empty() { tr!("None").into() } else { names.join(", ") };
             fact(role_name(role), names, problems.into_iter().flatten().next())
         };
-        let profile = universe.profile.clone().unwrap_or_else(|| "None".into());
+        let profile = universe.profile.clone().unwrap_or_else(|| tr!("None").into());
         let signal = self.signals.get(&id).map(|signal| {
             let feedback = Feedback::default();
             let control = Control { universe: id, channel: signal.channel, feedback };
@@ -361,7 +367,7 @@ impl Devices {
                 .gap_2()
                 .child(QlcIcon::Input.image())
                 .child(div().min_w_0().truncate().child(match name.parse::<u32>() {
-                    Ok(channel) => format!("Channel {channel}"),
+                    Ok(channel) => tr!("Channel {channel}", channel),
                     Err(_) => name,
                 }))
         });
@@ -378,16 +384,21 @@ impl Devices {
                     .children(signal),
             )
             .child(h_flex().child(connected(Role::Input)).child(connected(Role::Output)))
-            .child(h_flex().child(fact("Profile", profile, None)).child(connected(Role::Feedback)))
+            .child(
+                h_flex()
+                    .child(fact(text!("Profile"), profile, None))
+                    .child(connected(Role::Feedback)),
+            )
             .into_any_element()
     }
 }
 
+/// Marked for translation, and the id of its elements.
 pub fn role_name(role: Role) -> &'static str {
     match role {
-        Role::Input => "Input",
-        Role::Output => "Output",
-        Role::Feedback => "Feedback",
+        Role::Input => text!("Input"),
+        Role::Output => text!("Output"),
+        Role::Feedback => text!("Feedback"),
     }
 }
 
@@ -398,22 +409,22 @@ fn name_field(
     cx: &mut Context<Devices>,
 ) -> Entity<NameField> {
     let (session, named) = (session.clone(), Named::Universe(id));
-    cx.new(|cx| NameField::new(session, named, "Universe name", window, cx))
+    cx.new(|cx| NameField::new(session, named, tr!("Universe name"), window, cx))
 }
 
 impl Render for Devices {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let last = self.show.universe_range().end - 1;
         let why_not = match (self.selected == last, last) {
-            (_, 0) => "The last universe stays",
-            (false, _) => "Only the last universe can be deleted",
-            _ if self.session.read(cx).now().live.operating => "Not in operate mode",
-            (true, _) => "Delete universe",
+            (_, 0) => tr!("The last universe stays"),
+            (false, _) => tr!("Only the last universe can be deleted"),
+            _ if self.session.read(cx).now().live.operating => tr!("Not in operate mode"),
+            (true, _) => tr!("Delete universe"),
         };
         let can_delete = self.can_delete(cx);
         let bar = toolbar(cx)
             .child(
-                tool("add-universe", QlcIcon::Add, "Add universe", true)
+                tool("add-universe", QlcIcon::Add, tr!("Add universe"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
             )
             .child(
@@ -439,7 +450,7 @@ impl Render for Devices {
         let tabs = TabBar::new("device-tabs")
             .segmented()
             .selected_index(self.tab as usize)
-            .children(["Mapping", "Profile", "Audio"])
+            .children([tr!("Mapping"), tr!("Profile"), tr!("Audio")])
             .on_click(cx.listener(|this, &tab: &usize, _, cx| {
                 this.tab = [Tab::Mapping, Tab::Profile, Tab::Audio][tab.min(2)];
                 if this.tab != Tab::Audio {

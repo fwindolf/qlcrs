@@ -18,6 +18,7 @@ use qlcrs_core::{
     ChannelGroup, FixtureId, FunctionId, FunctionKind, PadAxis, PadHead, PadPoint, PadPreset,
     PresetAction, Show, Staged, Trigger, Widget, WidgetId, WidgetKind, WidgetState, XyPad,
 };
+use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, name_line, tab_page};
@@ -34,12 +35,12 @@ use crate::shared::function_tree::name_of;
 use crate::shared::head_light::{Lit, light};
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
 use crate::shared::order::{Towards, shift, take};
-use crate::shared::parts::{count, focus_ring, number, tool};
+use crate::shared::parts::{focus_ring, number, tool};
 use crate::shared::position_dialog::degrees;
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
-const TABS: [&str; 3] = ["General", "Fixtures", "Presets"];
+const TABS: [&str; 3] = [text!("General"), text!("Fixtures"), text!("Presets")];
 const FIXTURES: usize = 1;
 const PRESETS: usize = 2;
 
@@ -51,8 +52,11 @@ enum Unit {
     Dmx,
 }
 
-const UNITS: [(Unit, &str); 3] =
-    [(Unit::Degrees, "Degrees"), (Unit::Percent, "Percentage"), (Unit::Dmx, "DMX")];
+const UNITS: [(Unit, &str); 3] = [
+    (Unit::Degrees, text!("Degrees")),
+    (Unit::Percent, text!("Percentage")),
+    (Unit::Dmx, text!("DMX")),
+];
 
 impl Unit {
     /// What the whole way of pan and of tilt is.
@@ -108,7 +112,7 @@ fn brief(axis: PadAxis, most: u16, unit: Unit) -> String {
     let at = |part: f64| format!("{:.0}{}", part * f64::from(most), unit.sign());
     match axis.reverse {
         false => format!("{} - {}", at(axis.low), at(axis.high)),
-        true => format!("Reversed: {} - {}", at(axis.high), at(axis.low)),
+        true => tr!("Reversed: {from} - {to}", from = at(axis.high), to = at(axis.low)),
     }
 }
 
@@ -214,15 +218,16 @@ impl PadForm {
             cx.new(|cx| TriggerField::new(session, id, title, trigger, states, cx))
         };
         let triggers = [
-            ("pan", "Pan / Horizontal Axis", &pad.pan),
-            ("tilt", "Tilt / Vertical Axis", &pad.tilt),
-            ("pan-fine", "Pan Fine", &pad.pan_fine),
-            ("tilt-fine", "Tilt Fine", &pad.tilt_fine),
-            ("width", "Width", &pad.width),
-            ("height", "Height", &pad.height),
+            ("pan", tr!("Pan / Horizontal Axis"), &pad.pan),
+            ("tilt", tr!("Tilt / Vertical Axis"), &pad.tilt),
+            ("pan-fine", tr!("Pan Fine"), &pad.pan_fine),
+            ("tilt-fine", tr!("Tilt Fine"), &pad.tilt_fine),
+            ("width", tr!("Width"), &pad.width),
+            ("height", tr!("Height"), &pad.height),
         ]
         .map(|(id, title, trigger)| field(id, title, trigger, States::Slider));
-        let preset_trigger = field("preset", "External input", &Trigger::default(), States::Other);
+        let preset_trigger =
+            field("preset", tr!("External input"), &Trigger::default(), States::Other);
         for trigger in &triggers {
             trigger.update(cx, |field, _| field.hide_key());
         }
@@ -283,8 +288,8 @@ impl PadForm {
     ) -> ([[Entity<NumberField>; 2]; 2], Vec<Subscription>) {
         let mut subscriptions = Vec::new();
         let names = [
-            [("pan-from", "Pan from"), ("pan-to", "Pan to")],
-            [("tilt-from", "Tilt from"), ("tilt-to", "Tilt to")],
+            [("pan-from", tr!("Pan from")), ("pan-to", tr!("Pan to"))],
+            [("tilt-from", tr!("Tilt from")), ("tilt-to", tr!("Tilt to"))],
         ];
         let fields = [PAN, TILT].map(|axis| {
             [false, true].map(|is_end| {
@@ -479,7 +484,7 @@ impl PadForm {
         let without = without.collect();
         let this = cx.weak_entity();
         let own = window.window_handle();
-        pick_heads("Add fixtures", show, without, window, cx, move |heads, cx| {
+        pick_heads(tr!("Add fixtures"), show, without, window, cx, move |heads, cx| {
             later(own, &this, cx, move |this, window, cx| {
                 let (x, y) = (PadAxis::default(), PadAxis::default());
                 let new = heads.iter().map(|&(fixture, head)| PadHead { fixture, head, x, y });
@@ -632,7 +637,7 @@ impl PadForm {
     fn add_function(&mut self, is_scene: bool, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: if is_scene { "Select a scene" } else { "Select an EFX" }.into(),
+            title: if is_scene { tr!("Select a scene") } else { tr!("Select an EFX") }.into(),
             several: false,
             fits: match is_scene {
                 true => |kind| matches!(kind, FunctionKind::Scene(_)),
@@ -653,8 +658,8 @@ impl PadForm {
                     false => PresetAction::Effect(Some(id)),
                 };
                 if is_scene && !moves_heads(&show, id) {
-                    let text = "The scene sets no pan or tilt, so a pad cannot move it.";
-                    return tell("Scene without a position", vec![text.into()], window, cx);
+                    let text = tr!("The scene sets no pan or tilt, so a pad cannot move it.");
+                    return tell(tr!("Scene without a position"), vec![text.into()], window, cx);
                 }
                 this.add_preset(name_of(id, function), action, window, cx);
             });
@@ -671,10 +676,10 @@ impl PadForm {
         let without = all.filter(|head| !own.contains(head)).collect();
         let this = cx.weak_entity();
         let own = window.window_handle();
-        pick_heads("Add fixture group", show, without, window, cx, move |heads, cx| {
+        pick_heads(tr!("Add fixture group"), show, without, window, cx, move |heads, cx| {
             later(own, &this, cx, move |this, window, cx| {
                 let action = PresetAction::Heads(heads);
-                this.add_preset("Fixture Group".into(), action, window, cx);
+                this.add_preset(tr!("Fixture Group").into(), action, window, cx);
             });
         });
     }
@@ -719,9 +724,9 @@ impl PadForm {
                 },
             ))
         };
-        let way = h_flex().gap_4().child(radio("tilt-normal", "Normal", false)).child(radio(
+        let way = h_flex().gap_4().child(radio("tilt-normal", tr!("Normal"), false)).child(radio(
             "tilt-inverted",
-            "Inverted",
+            tr!("Inverted"),
             true,
         ));
         let [pan, tilt, pan_fine, tilt_fine, width, height] = &self.triggers;
@@ -731,7 +736,7 @@ impl PadForm {
             };
             h_flex().items_start().flex_wrap().gap_4().children(pair.map(column))
         });
-        v_flex().gap_3().child(group("Y-Axis slider movement").child(way)).children(pairs)
+        v_flex().gap_3().child(group(tr!("Y-Axis slider movement")).child(way)).children(pairs)
     }
 
     fn range_picture(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -748,7 +753,7 @@ impl PadForm {
             others: others.map(|head| self.part_of(head, false)).collect(),
             ..Picture::default()
         };
-        let text = "Pull an edge to change the range, or the point to try it out";
+        let text = tr!("Pull an edge to change the range, or the point to try it out");
         self.square("pad-range", picture, &self.range_square, cx)
             .w(rems(18.0))
             .h(rems(12.0))
@@ -786,16 +791,16 @@ impl PadForm {
     fn range(&self, cx: &mut Context<Self>) -> Div {
         let show = self.show(cx);
         let title = match (self.selected.len(), self.first()) {
-            (0, _) => "Range of all fixtures".to_owned(),
-            (1, Some(head)) => format!("Range of {}", name_of_head(&show, head)),
-            (many, _) => format!("Range of {many} fixtures"),
+            (0, _) => tr!("Range of all fixtures").to_owned(),
+            (1, Some(head)) => tr!("Range of {name}", name = name_of_head(&show, head)),
+            (many, _) => tr!("Range of {many} fixtures", many),
         };
         let Some(first) = self.first().copied() else { return group(title) };
         let affected: Vec<_> = self.affected().iter().map(|&place| self.heads[place]).collect();
         let most = self.unit.most(&show, &first);
         let reverse = |axis: usize, id: &'static str, name: &'static str| {
             Checkbox::new(id)
-                .label("Reverse")
+                .label(tr!("Reverse"))
                 .accessibility_label(name)
                 .checked(affected.iter().all(|head| axes(head)[axis].reverse))
                 .on_change(cx.listener(move |this, on, _, cx| {
@@ -813,7 +818,11 @@ impl PadForm {
         let angle = |value: u16, most: u16| {
             format!("{:.0}{}", f64::from(value) / 65535.0 * f64::from(most), self.unit.sign())
         };
-        let position = format!("Pan {}, tilt {}", angle(pan, most[PAN]), angle(tilt, most[TILT]));
+        let position = tr!(
+            "Pan {pan}, tilt {tilt}",
+            pan = angle(pan, most[PAN]),
+            tilt = angle(tilt, most[TILT])
+        );
         let is_mixed = affected.iter().any(|head| (head.x, head.y) != (first.x, first.y));
         let look = colours(cx);
         let label = || div().text_sm().text_color(look.ink_muted);
@@ -822,24 +831,24 @@ impl PadForm {
             .gap_2()
             .flex_1()
             .min_w_0()
-            .child(line(PAN, reverse(PAN, "pan-reverse", "Reverse pan")))
-            .child(line(TILT, reverse(TILT, "tilt-reverse", "Reverse tilt")))
+            .child(line(PAN, reverse(PAN, "pan-reverse", tr!("Reverse pan"))))
+            .child(line(TILT, reverse(TILT, "tilt-reverse", tr!("Reverse tilt"))))
             .child(
                 h_flex()
                     .gap_2()
-                    .child(label().child("Position to try out"))
+                    .child(label().child(tr!("Position to try out")))
                     .child(number(position).text_sm().text_color(position_ink)),
             )
             .children(self.switches(cx))
             .when(is_mixed, |fields| {
-                let text = "The ranges are different. Only what you change becomes the same.";
+                let text = tr!("The ranges are different. Only what you change becomes the same.");
                 fields.child(label().child(text))
             })
             .when(!self.unfit.is_empty(), |fields| {
                 let names = self.unfit.iter().map(|&place| name_of_head(&show, &self.heads[place]));
                 let names = names.collect::<Vec<_>>().join(", ");
                 let text =
-                    format!("Not changed, because nothing of the range would be left: {names}");
+                    tr!("Not changed, because nothing of the range would be left: {names}", names);
                 fields.child(
                     div().id("unfit").test_support().text_sm().text_color(look.ink).child(text),
                 )
@@ -858,7 +867,7 @@ impl PadForm {
     fn switches(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let wanted = self.session.read(cx).head_light;
         let moves = Checkbox::new("move-heads")
-            .label("Move the heads on stage while trying out")
+            .label(tr!("Move the heads on stage while trying out"))
             .checked(self.moves_heads)
             .on_change(cx.listener(|this, on, _, cx| {
                 this.moves_heads = *on;
@@ -866,7 +875,7 @@ impl PadForm {
                 cx.notify();
             }));
         let lights = Checkbox::new("light")
-            .label("Light on")
+            .label(tr!("Light on"))
             .checked(wanted.is_on)
             .disabled(!self.moves_heads)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
@@ -874,7 +883,7 @@ impl PadForm {
                 this.change_light(|light| light.is_on = on, cx);
             }));
         let colours = Checkbox::new("light-colours")
-            .label("A colour for each")
+            .label(tr!("A colour for each"))
             .checked(wanted.has_colours)
             .disabled(!self.moves_heads)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
@@ -884,9 +893,11 @@ impl PadForm {
         let light = h_flex().gap_4().child(lights).when(wanted.is_on, |line| line.child(colours));
         let dark = self.lit.values().filter(|lit| lit.dark.is_some()).count();
         let dark = (wanted.is_on && self.moves_heads && dark > 0).then(|| {
-            let heads = count(self.lit.len(), "fixture");
-            let text = format!(
-                "{dark} of {heads} may stay dark, because nothing says what opens the dimmer or shutter."
+            let text = count!(
+                self.lit.len(),
+                "{dark} of {count} fixture may stay dark, because nothing says what opens the dimmer or shutter.",
+                "{dark} of {count} fixtures may stay dark, because nothing says what opens the dimmer or shutter.",
+                dark
             );
             div().id("light-dark").test_support().text_sm().child(text).into_any_element()
         });
@@ -902,9 +913,9 @@ impl PadForm {
         let column = || div().w(rems(11.0)).flex_shrink_0().truncate();
         let titles = line()
             .text_color(look.ink_muted)
-            .child(div().flex_1().child("Fixture"))
-            .child(column().child("X-Axis"))
-            .child(column().child("Y-Axis"));
+            .child(div().flex_1().child(tr!("Fixture")))
+            .child(column().child(tr!("X-Axis")))
+            .child(column().child(tr!("Y-Axis")));
         let choice = |id: ElementId, is_on: bool| {
             line()
                 .id(id)
@@ -916,7 +927,7 @@ impl PadForm {
                 .when(is_on, |line| line.bg(look.edit_soft))
         };
         let all = choice("all-heads".into(), self.selected.is_empty())
-            .child("All fixtures")
+            .child(tr!("All fixtures"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.selected.clear();
                 this.anchor = None;
@@ -945,22 +956,22 @@ impl PadForm {
             .border_color(look.line)
             .child(titles)
             .map(|list| match self.heads.is_empty() {
-                true => list.child(line().text_color(look.ink_muted).child("No fixtures")),
+                true => list.child(line().text_color(look.ink_muted).child(tr!("No fixtures"))),
                 false => list.child(all).children(rows),
             });
         let any = !self.selected.is_empty();
         let tools = v_flex()
             .gap_1()
             .child(
-                tool("add-heads", QlcIcon::Add, "Add fixtures to the pad", true)
+                tool("add-heads", QlcIcon::Add, tr!("Add fixtures to the pad"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add_heads(window, cx))),
             )
             .child(
-                tool("remove-heads", QlcIcon::Remove, "Remove the selected fixtures", any)
+                tool("remove-heads", QlcIcon::Remove, tr!("Remove the selected fixtures"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.remove_heads(window, cx))),
             );
         let units = UNITS.iter().enumerate().map(|(place, &(unit, name))| {
-            Radio::new(("unit", place)).label(name).checked(self.unit == unit).on_click(
+            Radio::new(("unit", place)).label(translate(name)).checked(self.unit == unit).on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.unit = unit;
                     this.make_ends(window, cx);
@@ -973,7 +984,7 @@ impl PadForm {
             .gap_3()
             .children(range)
             .child(h_flex().items_start().gap_2().child(list).child(tools))
-            .child(group("Range display mode").child(units))
+            .child(group(tr!("Range display mode")).child(units))
     }
 
     fn presets(&self, cx: &mut Context<Self>) -> Div {
@@ -1007,26 +1018,30 @@ impl PadForm {
             .min_w(rems(14.0))
             .border_1()
             .border_color(look.line)
-            .child(line().text_color(look.ink_muted).child("Name"))
+            .child(line().text_color(look.ink_muted).child(tr!("Name")))
             .children(rows);
         let add = |id: &'static str, name: &'static str| Button::new(id).outline().label(name);
         let adds = h_flex()
             .flex_wrap()
             .gap_2()
-            .child(add("add-position", "Add position").on_click(cx.listener(
+            .child(add("add-position", tr!("Add position")).on_click(cx.listener(
                 |this, _, window, cx| {
                     let (name, action) = (position_name(this.at), PresetAction::Position(this.at));
                     this.add_preset(name, action, window, cx);
                 },
             )))
-            .child(add("add-effect", "Add EFX").on_click(cx.listener(|this, _, window, cx| {
-                this.add_function(false, window, cx);
-            })))
-            .child(add("add-scene", "Add scene").on_click(cx.listener(|this, _, window, cx| {
-                this.add_function(true, window, cx);
-            })))
+            .child(add("add-effect", tr!("Add EFX")).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.add_function(false, window, cx);
+                },
+            )))
+            .child(add("add-scene", tr!("Add scene")).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.add_function(true, window, cx);
+                },
+            )))
             .children((!self.heads.is_empty()).then(|| {
-                add("add-group", "Add fixture group")
+                add("add-group", tr!("Add fixture group"))
                     .on_click(cx.listener(|this, _, window, cx| this.add_group(window, cx)))
             }));
         let place = self.preset;
@@ -1034,20 +1049,26 @@ impl PadForm {
         let order = v_flex()
             .gap_1()
             .child(
-                tool("remove-preset", QlcIcon::Remove, "Remove the selected preset", any)
+                tool("remove-preset", QlcIcon::Remove, tr!("Remove the selected preset"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.remove_preset(window, cx))),
             )
             .child(
-                tool("preset-up", QlcIcon::Up, "Move up", place.is_some_and(|place| place > 0))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.move_preset(Towards::Start, window, cx);
-                    })),
+                tool(
+                    "preset-up",
+                    QlcIcon::Up,
+                    tr!("Move up"),
+                    place.is_some_and(|place| place > 0),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.move_preset(Towards::Start, window, cx);
+                })),
             )
-            .child(tool("preset-down", QlcIcon::Down, "Move down", any && place != last).on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.move_preset(Towards::End, window, cx);
-                }),
-            ));
+            .child(
+                tool("preset-down", QlcIcon::Down, tr!("Move down"), any && place != last)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.move_preset(Towards::End, window, cx);
+                    })),
+            );
         let name = h_flex()
             .gap_2()
             .child(
@@ -1056,7 +1077,7 @@ impl PadForm {
                     .flex_shrink_0()
                     .text_sm()
                     .text_color(look.ink_muted)
-                    .child("Preset name"),
+                    .child(tr!("Preset name")),
             )
             .child(
                 div()
@@ -1064,13 +1085,13 @@ impl PadForm {
                     .test_support()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.preset_name).aria_label("Preset name")),
+                    .child(Input::new(&self.preset_name).aria_label(tr!("Preset name"))),
             );
         let position = self.preset_position().map(|at| {
             let picture = Picture { at: Some(spot(at)), ..Picture::default() };
             self.square("preset-position", picture, &self.preset_square, cx)
                 .size(rems(13.0))
-                .aria_label("Position of the preset")
+                .aria_label(tr!("Position of the preset"))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -1165,20 +1186,21 @@ impl Render for PadForm {
             PRESETS => self.presets(cx),
             _ => self.general(cx),
         };
-        let tabs =
-            TabBar::new("pad-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, open: &usize, _, cx| {
-                    this.tab = *open;
-                    // What was tried out belongs to the other tab.
-                    this.has_tried = false;
-                    this.move_heads(cx);
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("pad-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, open: &usize, _, cx| {
+                this.tab = *open;
+                // What was tried out belongs to the other tab.
+                this.has_tried = false;
+                this.move_heads(cx);
+                cx.notify();
+            }));
         v_flex()
             .gap_3()
             .child(self.follow_pointer(cx))
-            .child(name_line("XY pad name", &self.caption, cx))
+            .child(name_line(tr!("XY pad name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(tab_page(page, window))
     }
@@ -1199,8 +1221,8 @@ impl Console {
         let form = cx.new(|cx| PadForm::new(session, id, widget, pad, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("XY pad properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("XY pad properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             // A number that is still being typed counts, too.
             let ends = shown.read(cx).ends.clone();
             for field in ends.iter().flatten() {
@@ -1217,7 +1239,7 @@ impl Console {
                     widget.caption.clone_from(&caption);
                 };
                 // The console may be closed by now.
-                _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+                _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             });
             true
         });

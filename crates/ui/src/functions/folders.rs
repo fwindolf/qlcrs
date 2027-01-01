@@ -8,6 +8,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_core::{Command, Function, FunctionId, Show};
+use qlcrs_language::tr;
 
 use crate::shared::choice::{Choice, ManyChoices, many_choices};
 use crate::shared::dialog::ask_when;
@@ -189,10 +190,10 @@ impl FolderName {
     fn read(&self, cx: &App) -> Result<String, Option<&'static str>> {
         let name = self.name.read(cx).value().trim().to_owned();
         if name.contains(SEPARATOR) {
-            return Err(Some("A name cannot have a slash"));
+            return Err(Some(tr!("A name cannot have a slash")));
         }
         if self.others.contains(&name) {
-            return Err(Some("There is another folder with this name"));
+            return Err(Some(tr!("There is another folder with this name")));
         }
         if name.is_empty() { Err(None) } else { Ok(name) }
     }
@@ -202,10 +203,10 @@ impl Render for FolderName {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = colours(cx);
         let problem = self.read(cx).err().flatten();
-        let name = Input::new(&self.name).aria_label("Folder name");
+        let name = Input::new(&self.name).aria_label(tr!("Folder name"));
         v_flex()
             .gap_1()
-            .child(div().text_sm().text_color(look.ink_muted).child("Folder name"))
+            .child(div().text_sm().text_color(look.ink_muted).child(tr!("Folder name")))
             .child(div().id("folder-name").test_support().child(name))
             // Always there, so that the dialog keeps its size.
             .child(
@@ -258,10 +259,11 @@ struct Target {
 
 impl Render for Target {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("target-folder")
-            .test_support()
-            .child(Select::new(&self.field).accessibility_label("Folder"))
+        div().id("target-folder").test_support().child(
+            Select::new(&self.field)
+                .search_placeholder(tr!("Search"))
+                .accessibility_label(tr!("Folder")),
+        )
     }
 }
 
@@ -285,8 +287,8 @@ pub fn ask_for_folder(
     let (asked, filled) = (form.clone(), form.clone());
     let ready = move |cx: &App| filled.read(cx).chosen.is_some();
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    let action = ("Move", ready);
-    ask_when("Move to folder", form.clone(), action, width, window, cx, move |_, cx| {
+    let action = (tr!("Move"), ready);
+    ask_when(tr!("Move to folder"), form.clone(), action, width, window, cx, move |_, cx| {
         let chosen = asked.read(cx).chosen.clone();
         if let Some(path) = &chosen {
             then(path, cx);

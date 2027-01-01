@@ -2,6 +2,7 @@
 
 use qlcrs_core::ScriptLanguage::{self, Commands, JavaScript};
 use qlcrs_core::{FunctionId, Script, Show};
+use qlcrs_language::{count, text, tr, translate};
 use qlcrs_patterns::{check_script, check_script_in_program};
 
 use crate::launch::script_program;
@@ -9,7 +10,6 @@ use crate::launch::script_program;
 use crate::fixtures::Channel;
 use crate::shared::duration;
 use crate::shared::function_tree::name_of;
-use crate::shared::parts::count;
 
 /// A name from the show, which must not end the line.
 fn comment(text: &str) -> String {
@@ -108,7 +108,7 @@ fn in_quotes(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-const NO_MISTAKES: &str = "No syntax errors found in the script";
+const NO_MISTAKES: &str = text!("No syntax errors found in the script");
 
 /// What the check of a script in JavaScript says, which finds one mistake at a time. Can take a second.
 pub fn check_java_script(text: &str) -> Vec<String> {
@@ -116,7 +116,7 @@ pub fn check_java_script(text: &str) -> Vec<String> {
         Some(program) => check_script_in_program(&program, text),
         None => check_script(text),
     };
-    vec![mistake.unwrap_or_else(|| NO_MISTAKES.into())]
+    vec![mistake.unwrap_or_else(|| translate(NO_MISTAKES).into())]
 }
 
 /// What the check of a script says.
@@ -124,20 +124,20 @@ pub fn check(text: &str) -> Vec<String> {
     let lines: Vec<_> = text.lines().collect();
     let wrong = Script::new(text).wrong_lines().into_iter();
     let wrong = wrong.map(|line| {
-        format!("Syntax error at line {line}:\n{}", lines.get(line - 1).unwrap_or(&""))
+        tr!("Syntax error at line {line}:\n{text}", line, text = lines.get(line - 1).unwrap_or(&""))
     });
     let mut wrong: Vec<_> = wrong.collect();
     // Scripts of QLC+ 5, or of its manual, are in the other language.
     let is_other =
         !wrong.is_empty() && lines.iter().any(|it| it.trim_start().starts_with("Engine."));
     match wrong.len() {
-        0 => wrong.push(NO_MISTAKES.into()),
+        0 => wrong.push(translate(NO_MISTAKES).into()),
         1 => {}
         // They may not all fit into the window.
-        number => wrong.insert(0, count(number, "syntax error")),
+        number => wrong.insert(0, count!(number, "{count} syntax error", "{count} syntax errors")),
     }
     if is_other {
-        wrong.insert(0, "This script is in the language of QLC+ 4, not in JavaScript.".into());
+        wrong.insert(0, tr!("This script is in the language of QLC+ 4, not in JavaScript.").into());
     }
     wrong
 }

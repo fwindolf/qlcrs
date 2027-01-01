@@ -6,13 +6,12 @@ use std::sync::Arc;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request};
 use qlcrs_core::{MatrixPicture, MatrixText, PatternRef, Show};
+use qlcrs_language::tr;
 use qlcrs_patterns::Patterns;
 
 use super::choice::Choice;
 use crate::launch::script_program;
 use crate::session::Session;
-
-const PLAIN: &str = "Plain Color";
 
 /// Draws patterns in this program. Their scripts run in one of their own.
 pub fn drawing() -> Patterns {
@@ -22,13 +21,13 @@ pub fn drawing() -> Patterns {
     }
 }
 
-/// The name that QLC+ has for a pattern.
+/// The name that QLC+ has for a pattern. Those of scripts are the same in every language.
 pub fn name_of(pattern: &PatternRef) -> &str {
     match pattern {
-        PatternRef::Plain => PLAIN,
-        PatternRef::Text(_) => "Text",
-        PatternRef::Picture(_) => "Image",
-        PatternRef::Sound => "Audio Spectrum",
+        PatternRef::Plain => tr!("Plain Color"),
+        PatternRef::Text(_) => tr!("Text"),
+        PatternRef::Picture(_) => tr!("Image"),
+        PatternRef::Sound => tr!("Audio Spectrum"),
         PatternRef::Script(name) => name,
     }
 }

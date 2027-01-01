@@ -15,6 +15,7 @@ use qlcrs_core::{
     MatrixPicture, MatrixSetting, MatrixState, MatrixWidget, PatternRef, Primary, Show, Widget,
     WidgetId, WidgetKind, WidgetState,
 };
+use qlcrs_language::tr;
 
 use super::Console;
 use super::fade::Fader;
@@ -35,9 +36,9 @@ const NAME: f32 = 80.0;
 
 pub(super) fn lamp(part: Primary) -> (u32, &'static str) {
     match part {
-        Primary::Red => (0xff_0000, "Red"),
-        Primary::Green => (0x00_ff00, "Green"),
-        Primary::Blue => (0x00_00ff, "Blue"),
+        Primary::Red => (0xff_0000, tr!("Red")),
+        Primary::Green => (0x00_ff00, tr!("Green")),
+        Primary::Blue => (0x00_00ff, tr!("Blue")),
     }
 }
 
@@ -53,10 +54,10 @@ pub(super) fn title_of(pattern: &PatternRef, settings: impl Iterator<Item = Stri
 
 fn name_of(setting: &MatrixSetting) -> String {
     match setting {
-        MatrixSetting::Colour(index, Some(_)) => format!("Color {}", index + 1),
-        MatrixSetting::Colour(index, None) => format!("Color {} Reset", index + 1),
+        MatrixSetting::Colour(index, Some(_)) => tr!("Color {number}", number = index + 1),
+        MatrixSetting::Colour(index, None) => tr!("Color {number} Reset", number = index + 1),
         MatrixSetting::Knob(index, part) => {
-            format!("Color {} {} component", index + 1, lamp(*part).1)
+            tr!("Color {number} {lamp} component", number = index + 1, lamp = lamp(*part).1)
         }
         MatrixSetting::Pattern(pattern, settings) => title_of(pattern, settings.values().cloned()),
     }
@@ -89,7 +90,7 @@ impl Console {
                 .id(("animation-fader", id.0 as usize))
                 .test_support()
                 .role(Role::Slider)
-                .aria_label("Intensity")
+                .aria_label(tr!("Intensity"))
                 .aria_numeric_value(f64::from(value))
                 .aria_min_numeric_value(0.0)
                 .aria_max_numeric_value(255.0)
@@ -272,8 +273,8 @@ impl RenderOnce for ColourButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { key, index, colour, works, pick } = self;
         let name = match colour {
-            Some(_) => format!("Color {}", index + 1),
-            None => format!("Color {}: none", index + 1),
+            Some(_) => tr!("Color {number}", number = index + 1),
+            None => tr!("Color {number}: none", number = index + 1),
         };
         let sign = div().w_full().h(unit(HEIGHT - 8.0)).rounded(sizes(cx).radius_sm);
         let sign = sign.when_some(colour, |sign, colour| {
@@ -422,7 +423,7 @@ impl PatternChoice {
                 // Without a script, the matrix keeps the pattern that it has.
                 let Some(script) = script else { return this.follow(window, cx) };
                 // The engine only plays scripts that are in the show.
-                let label = format!("Add the pattern {new}");
+                let label = tr!("Add the pattern {new}", new);
                 let commands = vec![Command::PutScript(new, script)];
                 this.session.update(cx, |session, cx| session.edit(label, commands, cx));
                 this.send(pattern, cx);
@@ -447,7 +448,10 @@ fn own_of(all: &Show, widget: WidgetId, chosen: &PatternRef) -> Option<PatternRe
 
 impl Render for PatternChoice {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let field = Select::new(&self.field).small().accessibility_label("Pattern");
+        let field = Select::new(&self.field)
+            .search_placeholder(tr!("Search"))
+            .small()
+            .accessibility_label(tr!("Pattern"));
         let element = div().id(("animation-pattern", self.id.0 as usize)).test_support();
         element.w_full().flex_shrink_0().child(field.disabled(!self.works))
     }

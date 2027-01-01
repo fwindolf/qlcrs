@@ -7,6 +7,7 @@ use qlcrs_core::{
     CueList, FixtureId, FunctionId, Level, PadAxis, PadHead, Page, Pages, Show, Slider,
     SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad, console_pages,
 };
+use qlcrs_language::tr;
 
 use super::plan::{Choice, FixtureType, Kind, Makes, Palette, heads, mixers, range_places};
 use super::ticks::Node;
@@ -94,9 +95,12 @@ impl Item {
         let inside = match &self.kind {
             ItemKind::Frame { inside, .. } => nodes(inside),
             ItemKind::Paged { all, has_heads, single } => {
-                let each = if *has_heads { "Page for each head" } else { "Page for each fixture" };
-                let all =
-                    all.iter().map(|items| page("all", "Page \u{201c}All\u{201d}".into(), items));
+                let each = if *has_heads {
+                    tr!("Page for each head")
+                } else {
+                    tr!("Page for each fixture")
+                };
+                let all = all.iter().map(|items| page("all", tr!("Page “All”").into(), items));
                 let each = single.first().map(|(_, items)| page("each", each.into(), items));
                 all.chain(each).collect()
             }
@@ -139,7 +143,7 @@ fn of_palette(show: &Show, palette: &Palette) -> Item {
     let has_scenes = !buttons.is_empty();
     inside.push(Item::named(
         format!("{key} presets"),
-        "Presets solo frame".into(),
+        tr!("Presets solo frame").into(),
         ItemKind::Frame { solo: true, inside: buttons },
     ));
     inside.extend(cues);
@@ -152,12 +156,12 @@ fn of_palette(show: &Show, palette: &Palette) -> Item {
                     .iter()
                     .flat_map(|it| it.parts.iter().flatten().map(|at| (it.fixture, *at)));
                 match is_cmy {
-                    true => ("Click & Go CMY", channels.collect(), ClickAndGo::Cmy),
-                    false => ("Click & Go RGB", channels.collect(), ClickAndGo::Rgb),
+                    true => (tr!("Click & Go CMY"), channels.collect(), ClickAndGo::Cmy),
+                    false => (tr!("Click & Go RGB"), channels.collect(), ClickAndGo::Rgb),
                 }
             }
             Kind::Shutter | Kind::Gobos | Kind::ColourMacros | Kind::Animations => {
-                ("Click & Go Macro", range_places(show, palette), ClickAndGo::Preset)
+                (tr!("Click & Go Macro"), range_places(show, palette), ClickAndGo::Preset)
             }
         };
         let kind = ItemKind::Slider { channels, colour, knob: false, follows: false };
@@ -199,14 +203,14 @@ fn of_channels(show: &Show, of: &FixtureType, look: Look) -> Option<Item> {
         let single = pages.map(|(fixtures, &head)| {
             let fixture = fixtures.first().filter(|_| look.each_fixture);
             let fixture = fixture.and_then(|id| show.fixtures.get(id)).map(|it| it.name.clone());
-            let head_name = head.map(|head| format!("Head {}", u32::from(head) + 1));
+            let head_name = head.map(|head| tr!("Head {number}", number = u32::from(head) + 1));
             let name = fixture.into_iter().chain(head_name).collect::<Vec<_>>().join(", ");
             (name, controls(show, Part { key: &each, fixtures, head, follows: look.all }))
         });
         let all = look.all.then(|| controls(show, all));
         ItemKind::Paged { all, has_heads: by_head, single: single.collect() }
     };
-    let item = Item::named(key, format!("Channels - {}", of.model), kind);
+    let item = Item::named(key, tr!("Channels - {model}", model = of.model), kind);
     let has_any = !item.node().inside.iter().all(|node| {
         // A page without channels has nothing to tick.
         matches!(item.kind, ItemKind::Paged { .. }) && node.inside.is_empty()
@@ -275,7 +279,7 @@ fn controls(show: &Show, part: Part) -> Vec<Item> {
                 let axis = PadAxis::default();
                 let heads =
                     heads.map(|(fixture, head, _)| PadHead { fixture, head, x: axis, y: axis });
-                ("XY pad".into(), ItemKind::Pad(heads.collect()))
+                (tr!("XY pad").into(), ItemKind::Pad(heads.collect()))
             }
             (ChannelGroup::Intensity, Some(Colour::Red | Colour::Green | Colour::Blue))
                 if has_rgb =>
@@ -284,7 +288,7 @@ fn controls(show: &Show, part: Part) -> Vec<Item> {
                     continue;
                 }
                 let all = mixing.iter().flat_map(|it| same_channels(show, part, it));
-                ("RGB - Click & Go".into(), slider(all.collect(), ClickAndGo::Rgb, false))
+                (tr!("RGB - Click & Go").into(), slider(all.collect(), ClickAndGo::Rgb, false))
             }
             (ChannelGroup::Intensity, _) => {
                 let kind = slider(places(), ClickAndGo::Nothing, false);
@@ -296,7 +300,7 @@ fn controls(show: &Show, part: Part) -> Vec<Item> {
             }
             _ => {
                 let kind = slider(places(), ClickAndGo::Preset, false);
-                (format!("{} - Click & Go", channel.name), kind)
+                (tr!("{name} - Click & Go", name = channel.name), kind)
             }
         };
         // The unit has no place on a narrow slider.
@@ -388,7 +392,7 @@ impl Maker<'_> {
                 (size, WidgetKind::Frame(frame(*solo)))
             }
             ItemKind::Paged { all, single, .. } => {
-                let all = all.iter().map(|items| ("All", items));
+                let all = all.iter().map(|items| (tr!("All"), items));
                 let single = single.iter().map(|(name, items)| (name.as_str(), items));
                 let (mut pages, mut size) = (Vec::new(), None);
                 for (name, items) in all.chain(single) {

@@ -10,6 +10,7 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Backdrop, FunctionId};
+use qlcrs_language::tr;
 
 use super::change;
 use crate::icons::QlcIcon;
@@ -44,7 +45,7 @@ pub fn pick_backdrop(session: Entity<Session>, window: &mut Window, cx: &mut App
     });
     let chosen = choice.clone();
     let width = WIDTH.to_pixels(window.rem_size());
-    ask("Background Picture Selection", choice, "OK", width, window, cx, move |_, cx| {
+    ask(tr!("Background Picture Selection"), choice, tr!("OK"), width, window, cx, move |_, cx| {
         let new = chosen.read(cx).backdrop();
         if new != now {
             change(&session, cx, |monitor| monitor.backdrop = new);
@@ -67,7 +68,7 @@ impl Choice {
     }
 
     fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_file("Select background image", window, cx, |this, path, _, cx| {
+        pick_file(tr!("Select background image"), window, cx, |this, path, _, cx| {
             this.picture = this.for_project(&path, cx);
             cx.notify();
         });
@@ -76,7 +77,7 @@ impl Choice {
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select function".into(),
+            title: tr!("Select function").into(),
             several: false,
             fits: |_| true,
             without: self.pictures.keys().copied().collect(),
@@ -88,7 +89,7 @@ impl Choice {
             // The window behind may be closed by now.
             _ = this.update(cx, |_, cx| {
                 pick_file(
-                    "Select background image",
+                    tr!("Select background image"),
                     window,
                     cx,
                     move |this: &mut Self, path, _, cx| {
@@ -113,7 +114,7 @@ impl Choice {
         let look = colours(cx);
         let show = self.session.read(cx).now().show.clone();
         let rows = self.pictures.iter().map(|(&id, picture)| {
-            let name = show.functions.get(&id).map_or("Missing", |function| &function.name);
+            let name = show.functions.get(&id).map_or(tr!("Missing"), |function| &function.name);
             h_flex()
                 .id(("backdrop-row", id.0 as usize))
                 .test_support()
@@ -147,20 +148,25 @@ impl Choice {
                             .gap_2()
                             .text_sm()
                             .font_semibold()
-                            .child(div().w(rems(12.0)).child("Function"))
-                            .child("Background"),
+                            .child(div().w(rems(12.0)).child(tr!("Function")))
+                            .child(tr!("Background")),
                     )
                     .child(div().flex_1().min_h_0().overflow_y_scrollbar().child(rows)),
             )
             .child(
                 v_flex()
                     .child(
-                        tool("backdrop-add", QlcIcon::Add, "Add", true)
+                        tool("backdrop-add", QlcIcon::Add, tr!("Add"), true)
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     )
                     .child(
-                        tool("backdrop-remove", QlcIcon::Remove, "Remove", self.selected.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                        tool(
+                            "backdrop-remove",
+                            QlcIcon::Remove,
+                            tr!("Remove"),
+                            self.selected.is_some(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                     ),
             )
     }
@@ -168,7 +174,7 @@ impl Choice {
 
 impl Render for Choice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let names = ["No background", "Common background", "Custom background list"];
+        let names = [tr!("No background"), tr!("Common background"), tr!("Custom background list")];
         v_flex()
             .gap_3()
             .child(
@@ -184,7 +190,7 @@ impl Render for Choice {
                 form.child(
                     h_flex()
                         .gap_2()
-                        .child(Button::new("backdrop-choose").label("Choose…").on_click(
+                        .child(Button::new("backdrop-choose").label(tr!("Choose…")).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.choose_picture(window, cx);
                             }),

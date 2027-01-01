@@ -9,6 +9,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::PatternRef;
+use qlcrs_language::tr;
 use qlcrs_patterns::Patterns;
 
 use crate::session::Session;
@@ -121,14 +122,19 @@ impl Render for PresetForm {
                 .child(div().w(LABEL).text_sm().text_color(muted).child(name.clone()))
                 .child(div().id(name).test_support().flex_1().min_w_0().child(field))
         };
-        let pattern = Select::new(&self.field).accessibility_label("Pattern").into_any_element();
+        let pattern = Select::new(&self.field)
+            .search_placeholder(tr!("Search"))
+            .accessibility_label(tr!("Pattern"))
+            .into_any_element();
         let settings = self.settings.iter();
         let settings = settings.map(|it| line(it.property.label.clone().into(), it.element()));
         let settings: Vec<_> = settings.collect();
         v_flex()
             .gap_4()
-            .child(line("Pattern".into(), pattern))
-            .when(!settings.is_empty(), |all| all.child(group("Properties").children(settings)))
+            .child(line(tr!("Pattern").into(), pattern))
+            .when(!settings.is_empty(), |all| {
+                all.child(group(tr!("Properties")).children(settings))
+            })
     }
 }
 
@@ -142,8 +148,8 @@ pub(super) fn ask_for_preset(
     let (filled, chosen) = (form.clone(), form.clone());
     let first = form.read(cx).field.clone();
     let ready = move |cx: &App| filled.read(cx).preset(cx).is_some();
-    let title = "Select an animation preset";
-    ask_when(title, form, ("OK", ready), px(460.0), window, cx, move |_, cx| {
+    let title = tr!("Select an animation preset");
+    ask_when(title, form, (tr!("OK"), ready), px(460.0), window, cx, move |_, cx| {
         let preset = chosen.read(cx).preset(cx);
         preset.map(|preset| then(preset, cx)).is_some()
     });

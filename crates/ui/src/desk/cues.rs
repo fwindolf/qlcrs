@@ -8,6 +8,7 @@ use gpui_kit::component::{Selectable as _, Sizable as _, StyledExt as _, h_flex,
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, Cue, CueStack, CueStackId, DmxChannel, SimpleDeskAction, Speed};
+use qlcrs_language::tr;
 
 use super::{Desk, Fader, Field, Held, OFF, UNTIL_ANSWER};
 use crate::icons::QlcIcon;
@@ -33,10 +34,10 @@ impl Column {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Name => "Name",
-            Self::FadeIn => "Fade In",
-            Self::Hold => "Hold",
-            Self::FadeOut => "Fade Out",
+            Self::Name => tr!("Name"),
+            Self::FadeIn => tr!("Fade In"),
+            Self::Hold => tr!("Hold"),
+            Self::FadeOut => tr!("Fade Out"),
         }
     }
 
@@ -182,7 +183,7 @@ impl Desk {
             change(&mut cues.get_mut(row)?.values);
             Some([row].into())
         };
-        self.change_cues("Change cue", change, cx);
+        self.change_cues(tr!("Change cue"), change, cx);
     }
 
     pub(super) fn keep_in_cue(&mut self, fader: Fader, value: u8, cx: &mut Context<Self>) {
@@ -253,7 +254,7 @@ impl Desk {
                 cues.get_mut(row)?.name = typed.trim().to_owned();
                 Some(selected)
             };
-            return self.change_cues("Rename cue", rename, cx);
+            return self.change_cues(tr!("Rename cue"), rename, cx);
         }
         let Some(time) = duration::read(typed) else { return };
         // A time is for all that are selected.
@@ -264,7 +265,7 @@ impl Desk {
             }
             Some(selected)
         };
-        self.change_cues("Change cue", set, cx);
+        self.change_cues(tr!("Change cue"), set, cx);
     }
 
     /// Makes a cue of what the faders hold, after the selected one or at the end.
@@ -280,11 +281,11 @@ impl Desk {
         let after = self.selected.last().copied();
         let record = |cues: &mut Vec<Cue>| {
             let at = after.map_or(cues.len(), |row| row + 1).min(cues.len());
-            let name = format!("Cue {}", cues.len() + 1);
+            let name = tr!("Cue {number}", number = cues.len() + 1);
             cues.insert(at, Cue { name, values, ..Cue::default() });
             Some([at].into())
         };
-        self.change_cues("Record cue", record, cx);
+        self.change_cues(tr!("Record cue"), record, cx);
         self.anchor = self.selected.first().copied();
         if let Some(&row) = self.selected.first() {
             self.cues.scroll_to_item(row, ScrollStrategy::Nearest);
@@ -299,7 +300,7 @@ impl Desk {
             take(cues, &rows);
             Some(cues.len().checked_sub(1).map(|last| first.min(last)).into_iter().collect())
         };
-        self.change_cues("Delete cues", delete, cx);
+        self.change_cues(tr!("Delete cues"), delete, cx);
         self.anchor = self.selected.first().copied();
         self.show_edited_cue(cx);
     }
@@ -315,7 +316,7 @@ impl Desk {
     fn shift(&mut self, towards: Towards, cx: &mut Context<Self>) {
         self.finish_typing(cx);
         let marked = self.selected.clone();
-        self.change_cues("Move cues", |cues| shift(cues, &marked, towards), cx);
+        self.change_cues(tr!("Move cues"), |cues| shift(cues, &marked, towards), cx);
     }
 
     /// The keys of the list.
@@ -376,8 +377,8 @@ impl Desk {
                 .label(place.to_string())
                 .selected(id == self.stack)
                 .when(id == self.stack, |button| button.primary())
-                .tooltip(format!("Select playback {place}"))
-                .accessibility_label(format!("Select playback {place}"))
+                .tooltip(tr!("Select playback {place}", place))
+                .accessibility_label(tr!("Select playback {place}", place))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_playback(id, window, cx);
                 }));
@@ -390,8 +391,8 @@ impl Desk {
                 .tab_index(0)
                 .role(Role::Button)
                 .focus_visible(|button| button.shadow(focus_ring(cx)))
-                .aria_label(format!("Flash playback {place}"))
-                .tooltip(|window, cx| Tooltip::new("Flash").build(window, cx))
+                .aria_label(tr!("Flash playback {place}", place))
+                .tooltip(|window, cx| Tooltip::new(tr!("Flash")).build(window, cx))
                 .w_full()
                 .h(sizes(cx).control_sm)
                 .flex()
@@ -417,7 +418,7 @@ impl Desk {
                     }
                 }));
             let runs = div().h_4().children(playback.cue.map(|_| play_sign(look)));
-            let column = self.column(fader, format!("Playback {place}").into(), None, cx);
+            let column = self.column(fader, tr!("Playback {place}", place).into(), None, cx);
             let column = column.w(rems(2.625)).child(runs).child(select);
             column.child(flash.when(!has_cues, |flash| flash.opacity(OFF))).into_any_element()
         });
@@ -427,7 +428,7 @@ impl Desk {
             .min_w_0()
             .max_w_full()
             .gap_1()
-            .child(div().text_sm().font_semibold().child("Playback"))
+            .child(div().text_sm().font_semibold().child(tr!("Playback")))
             .child(
                 h_flex()
                     .id("desk-playbacks")
@@ -456,27 +457,29 @@ impl Desk {
         };
         let tools = h_flex()
             .gap_1()
-            .child(div().text_sm().font_semibold().child(format!("Playback {}", id.0 + 1)))
+            .child(
+                div().text_sm().font_semibold().child(tr!("Playback {number}", number = id.0 + 1)),
+            )
             .child(div().flex_1())
             .child(
-                tool("desk-previous", QlcIcon::Left, "Previous cue", any)
+                tool("desk-previous", QlcIcon::Left, tr!("Previous cue"), any)
                     .on_click(act(SimpleDeskAction::PreviousCue(id))),
             )
             .child(
-                tool("desk-stop", QlcIcon::Stop, "Stop cue stack", runs)
+                tool("desk-stop", QlcIcon::Stop, tr!("Stop cue stack"), runs)
                     .on_click(act(SimpleDeskAction::StopCues(id))),
             )
             .child(
-                tool("desk-next", QlcIcon::Right, "Next cue", any)
+                tool("desk-next", QlcIcon::Right, tr!("Next cue"), any)
                     .on_click(act(SimpleDeskAction::NextCue(id))),
             )
             .child(divider(cx))
             .child(
-                tool("desk-clone", QlcIcon::Copy, "Clone cue stack", any)
+                tool("desk-clone", QlcIcon::Copy, tr!("Clone cue stack"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.ask_to_clone(window, cx))),
             )
             .child(
-                switch("desk-edit", QlcIcon::Edit, "Edit cue stack", any, self.edits_cue, cx)
+                switch("desk-edit", QlcIcon::Edit, tr!("Edit cue stack"), any, self.edits_cue, cx)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.finish_typing(cx);
                         this.edits_cue = !this.edits_cue;
@@ -485,16 +488,20 @@ impl Desk {
                     })),
             )
             .child(
-                tool("desk-record", QlcIcon::Record, "Record cue", true)
+                tool("desk-record", QlcIcon::Record, tr!("Record cue"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.record(cx))),
             )
             .child(divider(cx))
-            .child(tool("desk-up", QlcIcon::Up, "Move up", some).on_click(move_to(Towards::Start)))
             .child(
-                tool("desk-down", QlcIcon::Down, "Move down", some).on_click(move_to(Towards::End)),
+                tool("desk-up", QlcIcon::Up, tr!("Move up"), some)
+                    .on_click(move_to(Towards::Start)),
             )
             .child(
-                tool("desk-delete", QlcIcon::Delete, "Delete the selected cues", some)
+                tool("desk-down", QlcIcon::Down, tr!("Move down"), some)
+                    .on_click(move_to(Towards::End)),
+            )
+            .child(
+                tool("desk-delete", QlcIcon::Delete, tr!("Delete the selected cues"), some)
                     .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
             );
         let titles = h_flex()
@@ -506,7 +513,7 @@ impl Desk {
             .text_color(colours(cx).ink_muted)
             .border_b_1()
             .border_color(colours(cx).line)
-            .child(number_cell().child("No."))
+            .child(number_cell().child(tr!("No.")))
             .children(Column::ALL.map(|column| cell(column).child(column.title())));
         let rows = uniform_list(
             "desk-cues",
@@ -521,7 +528,7 @@ impl Desk {
                 .p_2()
                 .text_sm()
                 .text_color(colours(cx).ink_muted)
-                .child("No cues. Set the faders above, then record a cue.")
+                .child(tr!("No cues. Set the faders above, then record a cue."))
                 .into_any_element(),
         };
         v_flex().flex_1().min_w(rems(32.0)).min_h(rems(14.0)).gap_1().child(tools).child(
@@ -530,7 +537,7 @@ impl Desk {
                 .track_focus(&self.list)
                 .tab_index(0)
                 .role(Role::ListBox)
-                .aria_label("Cues")
+                .aria_label(tr!("Cues"))
                 .flex_1()
                 .min_h_0()
                 .border_1()
@@ -556,14 +563,15 @@ impl Desk {
         let rows = if on { self.selected.clone() } else { [row].into() };
         let name = match rows.len() {
             1 => SharedString::from(cue.name.clone()),
-            several => format!("{several} cues").into(),
+            several => tr!("{several} cues", several).into(),
         };
         let dragged = Dragged { stack, rows, name };
         let cells = Column::ALL.map(|column| {
             let field = Field::Cue(row, column);
             let text = SharedString::from(column.text(&cue));
             if self.is_typing(field) {
-                let label = format!("{} of cue {}", column.title(), row + 1);
+                let label =
+                    tr!("{title} of cue {number}", title = column.title(), number = row + 1);
                 return cell(column).child(self.typed_field(label.into(), cx)).into_any_element();
             }
             let title = text.clone();
@@ -635,7 +643,7 @@ impl Desk {
                 })
                 .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
                     let rows = dragged.rows.clone();
-                    this.change_cues("Move cues", |cues| drop_at(cues, &rows, row), cx);
+                    this.change_cues(tr!("Move cues"), |cues| drop_at(cues, &rows, row), cx);
                     this.anchor = this.selected.first().copied();
                 }))
                 .into_any_element(),
@@ -647,7 +655,8 @@ impl Desk {
         let Some(stack) = show.cue_stacks.get(&self.stack) else { return };
         let stack: CueStack = stack.clone();
         let commands = vec![Command::PutCueStack(to, stack)];
-        self.session.update(cx, |session, cx| session.edit("Clone cue stack".into(), commands, cx));
+        self.session
+            .update(cx, |session, cx| session.edit(tr!("Clone cue stack").into(), commands, cx));
         self.select_playback(to, window, cx);
     }
 }

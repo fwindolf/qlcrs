@@ -11,6 +11,7 @@ use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Connection, Devices, LibraryItem, LibraryKey, Request};
 use qlcrs_core::{Command, DeviceOption, DeviceRef, OptionKind, Show};
+use qlcrs_language::{tr, translate};
 
 use super::lines::{self, name_of, options_of, patch_mut, patches, problem};
 use super::role_name;
@@ -31,26 +32,26 @@ const ALL_CHANNELS: u32 = 16;
 /// The words of QLC+ for a setting.
 fn label_of(option: &str) -> String {
     let known = match option {
-        "outputIP" | "feedbackIP" | "ucastIP" => "IP address",
-        "outputUni" | "inputUni" => "Art-Net universe",
-        "transmitMode" => "Transmission mode",
-        "multicast" => "Multicast",
-        "mcastFullIP" => "Multicast address",
-        "ucastPort" | "hostPort" => "Port",
-        "universe" => "E1.31 universe",
-        "priority" => "Priority",
-        "inputPort" => "Input port",
-        "outputPort" => "Output port",
-        "feedbackPort" => "Feedback port",
-        "midichannel" => "MIDI channel",
-        "initmessage" => "Init message",
-        "mode" => "Mode",
-        "frequency" => "Output frequency",
-        "channels" => "Channels",
-        "merger" => "Merger mode",
-        "port" => "USB port",
+        "outputIP" | "feedbackIP" | "ucastIP" => tr!("IP address"),
+        "outputUni" | "inputUni" => tr!("Art-Net universe"),
+        "transmitMode" => tr!("Transmission mode"),
+        "multicast" => tr!("Multicast"),
+        "mcastFullIP" => tr!("Multicast address"),
+        "ucastPort" | "hostPort" => tr!("Port"),
+        "universe" => tr!("E1.31 universe"),
+        "priority" => tr!("Priority"),
+        "inputPort" => tr!("Input port"),
+        "outputPort" => tr!("Output port"),
+        "feedbackPort" => tr!("Feedback port"),
+        "midichannel" => tr!("MIDI channel"),
+        "initmessage" => tr!("Init message"),
+        "mode" => tr!("Mode"),
+        "frequency" => tr!("Output frequency"),
+        "channels" => tr!("Channels"),
+        "merger" => tr!("Merger mode"),
+        "port" => tr!("USB port"),
         other => match other.strip_prefix("pinUsage-") {
-            Some(pin) => return format!("GPIO {pin}"),
+            Some(pin) => return tr!("GPIO {pin}", pin),
             None => other,
         },
     };
@@ -58,7 +59,7 @@ fn label_of(option: &str) -> String {
 }
 
 fn choice_name(value: &str) -> String {
-    if value == "NotUsed" { "Not used".into() } else { value.into() }
+    if value == "NotUsed" { tr!("Not used").into() } else { value.into() }
 }
 
 /// Whether a text is a value of the setting.
@@ -91,7 +92,7 @@ fn values_of(option: &DeviceOption, templates: &[String]) -> Option<Vec<(String,
             Some(all.collect())
         }
         OptionKind::MidiTemplate => {
-            let none = [(String::new(), "None".into())];
+            let none = [(String::new(), tr!("None").into())];
             let all = templates.iter().map(|name| (name.clone(), name.clone()));
             Some(none.into_iter().chain(all).collect())
         }
@@ -157,7 +158,12 @@ fn found(show: &Show, devices: &Devices, kind: &str) -> Vec<(Group, Vec<(DeviceO
             let value = value.cloned().unwrap_or_default();
             (option, value)
         };
-        let name = format!("{}, {}: {}", universe_name(show, id), role_name(role), name_of(patch));
+        let name = format!(
+            "{}, {}: {}",
+            universe_name(show, id),
+            translate(role_name(role)),
+            name_of(patch)
+        );
         let (device, problem) = (patch.device.clone(), problem(devices, connection, patch));
         let group = Group { connection, name, device, problem };
         (group, options.into_iter().map(value).collect())
@@ -361,8 +367,8 @@ impl Form {
         let wrong =
             (field.now != field.before && !is_valid(&field.option.kind, &field.now)).then(|| {
                 match field.option.kind {
-                    OptionKind::Number { min, max } => format!("From {min} to {max}"),
-                    _ => "Not an IP address".into(),
+                    OptionKind::Number { min, max } => tr!("From {min} to {max}", min, max),
+                    _ => tr!("Not an IP address").into(),
                 }
             });
         let id = SharedString::from(format!("option {} {at}", field.option.name));
@@ -398,7 +404,7 @@ impl Render for Form {
                 .filter(|&at| self.fields[at].connection == group.connection)
                 .collect::<Vec<_>>();
             let nothing = fields.is_empty().then(|| {
-                let text = "Its settings are only known while it is plugged in.";
+                let text = tr!("Its settings are only known while it is plugged in.");
                 div().text_sm().text_color(muted).child(text)
             });
             let fields: Vec<_> =
@@ -443,9 +449,9 @@ pub fn ask_for_settings(
         });
     let ready = move |cx: &App| filled.read(cx).is_ready(cx);
     let width = rems(WIDTH).to_pixels(window.rem_size());
-    let title = format!("Configure {kind}");
+    let title = tr!("Configure {kind}", kind);
     let label = title.clone();
-    ask_when(title, form, ("OK", ready), width, window, cx, move |_, cx| {
+    ask_when(title, form, (tr!("OK"), ready), width, window, cx, move |_, cx| {
         let form = asked.read(cx);
         if !form.is_ready(cx) {
             return false;
@@ -459,7 +465,7 @@ pub fn ask_for_settings(
             }
             if !lost.is_empty() {
                 session.tell(
-                    format!("Not changed, because the connection is another one now: {lost}"),
+                    tr!("Not changed, because the connection is another one now: {lost}", lost),
                     cx,
                 );
             }

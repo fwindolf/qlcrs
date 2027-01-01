@@ -9,6 +9,7 @@ use gpui_kit::component::{Disableable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FOREVER, Speed, Tapping, Tempo};
+use qlcrs_language::tr;
 
 use crate::shared::duration;
 use crate::theme::colours;
@@ -27,9 +28,9 @@ impl SpeedPart {
 
     fn name(self) -> &'static str {
         match self {
-            Self::FadeIn => "Fade in",
-            Self::Hold => "Hold",
-            Self::FadeOut => "Fade out",
+            Self::FadeIn => tr!("Fade in"),
+            Self::Hold => tr!("Hold"),
+            Self::FadeOut => tr!("Fade out"),
         }
     }
 
@@ -159,7 +160,7 @@ impl Speeds {
             }
             let (text, hint) = match field.time {
                 Time::Is(time) => (write(time, tempo), ""),
-                Time::Mixed => (String::new(), "Mixed"),
+                Time::Mixed => (String::new(), tr!("Mixed")),
                 Time::Off => (String::new(), ""),
             };
             field.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
@@ -238,8 +239,8 @@ impl Speeds {
             )
             .child(
                 Checkbox::new(("endless", index))
-                    .label("Infinite")
-                    .accessibility_label(format!("{name}, infinite"))
+                    .label(tr!("Infinite"))
+                    .accessibility_label(tr!("{name}, infinite", name))
                     .checked(is_endless)
                     .disabled(is_off)
                     .on_click(cx.listener(move |this, endless, _, cx| {
@@ -250,8 +251,8 @@ impl Speeds {
             .when(can_tap, |line| {
                 line.child(
                     Button::new(("tap", index))
-                        .label("Tap")
-                        .accessibility_label(format!("{name}, tap"))
+                        .label(tr!("Tap"))
+                        .accessibility_label(tr!("{name}, tap", name))
                         .disabled(is_off || is_endless)
                         .on_click(cx.listener(move |this, _, _, cx| this.tap(index, cx))),
                 )

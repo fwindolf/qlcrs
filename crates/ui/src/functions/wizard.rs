@@ -16,6 +16,7 @@ use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{Disableable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{DefKey, FixtureId, Show};
+use qlcrs_language::{count, text, tr, translate};
 
 use self::plan::{COLOURS, Choice, FixtureType, Kind, Makes, Palette};
 use self::ticks::{Node, Ticked, Ticks};
@@ -27,12 +28,13 @@ use crate::session::Session;
 use crate::shared::dialog::{ask_in_steps, choose};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::number_field::{Chosen, NumberField};
-use crate::shared::parts::{count, empty};
+use crate::shared::parts::empty;
 use crate::shared::patterns;
 use crate::shared::tree::{folder_sign, id_of, item_of, replace_items, tree_row};
 use crate::theme::{colours, sizes};
 
-const TABS: [&str; 4] = ["Introduction", "Fixtures", "Functions", "Virtual Console"];
+const TABS: [&str; 4] =
+    [text!("Introduction"), text!("Fixtures"), text!("Functions"), text!("Virtual Console")];
 
 const WIDTH: Rems = rems(60.0);
 
@@ -60,12 +62,12 @@ impl Wizard {
     fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let look = Look::default();
         let mut number = |label, value, range| {
-            cx.new(|cx| NumberField::new(label, label, value, range, window, cx))
+            cx.new(|cx| NumberField::new(label, translate(label), value, range, window, cx))
         };
         let numbers = [
-            number("Slider height", look.height, 100..=9999),
-            number("Slider width", look.width, 20..=9999),
-            number("Widgets per line", look.per_line, 1..=50),
+            number(text!("Slider height"), look.height, 100..=9999),
+            number(text!("Slider width"), look.width, 20..=9999),
+            number(text!("Widgets per line"), look.per_line, 1..=50),
         ];
         for field in &numbers {
             cx.subscribe(field, |this, _, _: &Chosen, cx| this.refresh(cx)).detach();
@@ -186,8 +188,9 @@ impl Wizard {
         if self.choice.fixtures.is_empty() {
             return true;
         }
-        let question = "Discard what you have chosen?";
-        let answer = choose(question, None, (&["Discard", "Keep editing"], 1), window, cx);
+        let question = tr!("Discard what you have chosen?");
+        let answer =
+            choose(question, None, (&[text!("Discard"), text!("Keep editing")], 1), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 // It may be closed by now.
@@ -235,8 +238,10 @@ impl Wizard {
     }
 
     fn introduction(&self) -> Div {
-        let text = "Creates scenes, chasers and matrices for the fixtures you choose, and buttons for \
-                    them on the virtual console.";
+        let text = tr!(
+            "Creates scenes, chasers and matrices for the fixtures you choose, and buttons for \
+                    them on the virtual console."
+        );
         h_flex()
             .size_full()
             .gap_6()
@@ -247,7 +252,7 @@ impl Wizard {
                 v_flex()
                     .max_w(rems(28.0))
                     .gap_2()
-                    .child(div().text_lg().font_semibold().child("Function Wizard"))
+                    .child(div().text_lg().font_semibold().child(tr!("Function Wizard")))
                     .child(text),
             )
     }
@@ -259,7 +264,9 @@ impl Wizard {
             let wizard = this.read(cx);
             let of = wizard.types.iter().find(|of| of.def.0 == *item.id);
             let kinds = of.map(|of| match of.kinds.is_empty() {
-                true => div().text_color(colours(cx).ink_muted).child("None"),
+                true => div()
+                    .text_color(colours(cx).ink_muted)
+                    .child(tr!("nothing in a list" => "None")),
                 false => {
                     let names: Vec<_> = of.kinds.iter().map(|kind| kind.name()).collect();
                     div().child(names.join(", "))
@@ -280,26 +287,26 @@ impl Wizard {
             tree_row(row, cx).child(line.w_full().gap_3().child(name).child(kinds))
         });
         let list = match self.types.is_empty() {
-            true => empty("Add the fixtures that need functions", None, cx).into_any_element(),
+            true => empty(tr!("Add the fixtures that need functions"), None, cx).into_any_element(),
             false => div().flex_1().min_h_0().text_sm().child(list).into_any_element(),
         };
         let titles = title(cx)
             .gap_3()
-            .child(div().flex_1().child("Fixtures"))
-            .child(div().flex_1().child("Supported capabilities"));
+            .child(div().flex_1().child(tr!("Fixtures")))
+            .child(div().flex_1().child(tr!("Supported capabilities")));
         let none = self.selected(cx).is_empty();
         let tools = h_flex()
             .gap_2()
             .child(
                 Button::new("wizard-add")
                     .outline()
-                    .label("Add…")
+                    .label(tr!("Add…"))
                     .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
             )
             .child(
                 Button::new("wizard-remove")
                     .outline()
-                    .label("Remove")
+                    .label(tr!("Remove"))
                     .disabled(none)
                     .on_click(cx.listener(|this, _, _, cx| this.remove_fixtures(cx))),
             );
@@ -325,7 +332,7 @@ impl Wizard {
             },
         ));
         let halves = Checkbox::new(id("halves"))
-            .accessibility_label(format!("{} for odd and even fixtures", kind.name()))
+            .accessibility_label(tr!("{name} for odd and even fixtures", name = kind.name()))
             .checked(self.choice.odd_even.contains(&key))
             .disabled(!on)
             .on_change(cx.listener(move |this, on: &bool, _, cx| {
@@ -337,7 +344,7 @@ impl Wizard {
             .h(sizes(cx).row_sm)
             .px_2()
             .child(div().flex_1().child(tick))
-            .child(div().w_20().children(can_halve.then_some(halves)))
+            .child(div().w_32().children(can_halve.then_some(halves)))
     }
 
     fn colour_ticks(&self, def: &DefKey, cx: &mut Context<Self>) -> Div {
@@ -358,7 +365,7 @@ impl Wizard {
                 .bg(rgb(colour))
                 .on_click(cx.listener(move |this, _, _, cx| by_swatch(this, cx)));
             let tick = Checkbox::new(SharedString::from(format!("colour {} {name}", def.0)))
-                .label(name)
+                .label(translate(name))
                 .checked(self.choice.has_colour(def, at))
                 .on_change(cx.listener(move |this, _: &bool, _, cx| switch(this, cx)));
             h_flex().w(relative(0.5)).h(sizes(cx).row_sm).gap_2().child(swatch).child(tick)
@@ -373,7 +380,7 @@ impl Wizard {
             lines.push(name.into_any_element());
             if of.kinds.is_empty() {
                 let none = div().px_2().text_color(colours(cx).ink_muted);
-                lines.push(none.child("No supported capability").into_any_element());
+                lines.push(none.child(tr!("No supported capability")).into_any_element());
             }
             for &kind in &of.kinds {
                 lines.push(self.kind_line(of, kind, cx).into_any_element());
@@ -383,14 +390,14 @@ impl Wizard {
                 }
             }
         }
-        let available = title(cx).child(div().flex_1().child("Available"));
-        let available = available.child(div().w_20().child("Odd/Even"));
+        let available = title(cx).child(div().flex_1().child(tr!("Available")));
+        let available = available.child(div().w_32().child(tr!("Odd/Even")));
         let (all, wanted, _) = self.counts;
         let results = title(cx).id("wizard-results").test_support();
-        let results = results.child(format!("Results ({wanted} of {all})"));
+        let results = results.child(tr!("Results ({wanted} of {all})", wanted, all));
         let list = div().id("wizard-kinds").flex_1().min_h_0().overflow_y_scroll().children(lines);
         let left = match self.types.is_empty() {
-            true => empty("Add fixtures first", None, cx).into_any_element(),
+            true => empty(tr!("Add fixtures first"), None, cx).into_any_element(),
             false => list.into_any_element(),
         };
         h_flex()
@@ -426,21 +433,30 @@ impl Wizard {
         let muted = colours(cx).ink_muted;
         let pages = h_flex()
             .gap_4()
-            .child(div().text_sm().text_color(muted).child("Pages of frames for channels"))
-            .child(self.page_tick("pages-all", "All", |look| &mut look.all, cx))
-            .child(self.page_tick("pages-heads", "Heads", |look| &mut look.each_head, cx))
-            .child(self.page_tick("pages-fixtures", "Fixtures", |look| &mut look.each_fixture, cx));
+            .child(div().text_sm().text_color(muted).child(tr!("Pages of frames for channels")))
+            .child(self.page_tick("pages-all", tr!("All"), |look| &mut look.all, cx))
+            .child(self.page_tick("pages-heads", tr!("Heads"), |look| &mut look.each_head, cx))
+            .child(self.page_tick(
+                "pages-fixtures",
+                tr!("Fixtures"),
+                |look| &mut look.each_fixture,
+                cx,
+            ));
         let widgets = self.counts.2;
         let too_many = (widgets > MOST as usize).then(|| {
-            let text = format!("These are {widgets} widgets, but {MOST} can be made at once.");
+            let text = tr!(
+                "These are {widgets} widgets, but {most} can be made at once.",
+                widgets,
+                most = MOST
+            );
             div().text_sm().text_color(colours(cx).danger_ink).child(text)
         });
         let list = match self.types.is_empty() {
-            true => empty("Add fixtures first", None, cx).into_any_element(),
+            true => empty(tr!("Add fixtures first"), None, cx).into_any_element(),
             false => div().flex_1().min_h_0().child(self.widgets.clone()).into_any_element(),
         };
         let (ticked, all) = self.widgets.read(cx).count();
-        let titles = title(cx).child(format!("Widgets ({ticked} of {all})"));
+        let titles = title(cx).child(tr!("Widgets ({ticked} of {all})", ticked, all));
         v_flex()
             .size_full()
             .gap_2()
@@ -485,7 +501,7 @@ fn type_item(show: &Show, of: &FixtureType, folded: &BTreeSet<SharedString>) -> 
         .fixtures
         .iter()
         .filter_map(|id| Some(TreeItem::new(item_of(id.0), show.fixtures.get(id)?.name.clone())));
-    TreeItem::new(of.def.0.clone(), format!("{} group", of.title()))
+    TreeItem::new(of.def.0.clone(), tr!("{title} group", title = of.title()))
         .expanded(!folded.contains(&*of.def.0))
         .children(fixtures)
 }
@@ -493,9 +509,9 @@ fn type_item(show: &Show, of: &FixtureType, folded: &BTreeSet<SharedString>) -> 
 /// Like in QLC+, by what the functions are.
 fn by_kind(palettes: Vec<Palette>) -> Vec<Node> {
     let mut folders = [
-        ("Scene", QlcIcon::Scene, Vec::new()),
-        ("Chaser", QlcIcon::Chaser, Vec::new()),
-        ("RGB Matrix", QlcIcon::Matrix, Vec::new()),
+        (tr!("Scene"), QlcIcon::Scene, Vec::new()),
+        (tr!("Chaser"), QlcIcon::Chaser, Vec::new()),
+        (tr!("RGB Matrix"), QlcIcon::Matrix, Vec::new()),
     ];
     for planned in palettes.into_iter().flat_map(|palette| palette.functions) {
         let (_, icon, inside) = &mut folders[match planned.makes {
@@ -517,7 +533,7 @@ impl Render for Wizard {
         let tabs = TabBar::new("wizard-tabs")
             .segmented()
             .selected_index(self.tab)
-            .children(TABS)
+            .children(TABS.map(translate))
             .on_click(cx.listener(|this, open: &usize, window, cx| this.open(*open, window, cx)));
         let page = match self.tab {
             0 => self.introduction(),
@@ -550,9 +566,10 @@ impl Functions {
         let step = move |cx: &App| {
             let next = next.clone();
             let is_last = next.read(cx).is_last();
-            let button = Button::new("wizard-next").label("Next").on_click(move |_, window, cx| {
-                next.update(cx, |this, cx| this.open(this.tab + 1, window, cx));
-            });
+            let button =
+                Button::new("wizard-next").label(tr!("Next")).on_click(move |_, window, cx| {
+                    next.update(cx, |this, cx| this.open(this.tab + 1, window, cx));
+                });
             (!is_last).then_some(button)
         };
         let ready = move |cx: &App| shown.read(cx).is_ready();
@@ -573,7 +590,16 @@ impl Functions {
         };
         let focus = wizard.read(cx).focus.clone();
         let end = (take, leave);
-        ask_in_steps("Function Wizard", wizard, step, ("OK", ready), width, window, cx, end);
+        ask_in_steps(
+            tr!("Function Wizard"),
+            wizard,
+            step,
+            (tr!("OK"), ready),
+            width,
+            window,
+            cx,
+            end,
+        );
         focus.focus(window, cx);
     }
 
@@ -606,7 +632,7 @@ impl Functions {
         let session = self.session.read(cx);
         if session.now().live.operating {
             // It changed while the wizard was open.
-            let text = "The function wizard cannot change the show in operate mode.";
+            let text = tr!("The function wizard cannot change the show in operate mode.");
             return self.session.update(cx, |session, cx| session.tell(text, cx));
         }
         let mut made = choice.make(&session.ahead(), scripts);
@@ -614,8 +640,11 @@ impl Functions {
             suit_qlc5(&mut made.commands);
         }
         let label = match made.functions.len() {
-            0 => "Add widgets".into(),
-            functions => format!("Add {}", count(functions, "function")),
+            0 => tr!("Add widgets").into(),
+            functions => tr!(
+                "Add {functions}",
+                functions = count!(functions, "{count} function", "{count} functions")
+            ),
         };
         self.awaited = made.functions.into_iter().collect();
         self.edit(label, made.commands, cx);

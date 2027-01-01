@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::*;
 use qlcrs_core::{Command, FixtureId, FunctionId, FunctionKind, Show, Values};
+use qlcrs_language::{count, tr};
 
 use super::channels::{self, Channel};
 use super::{Edited, Fader, SceneEditor};
@@ -14,13 +15,16 @@ use crate::session::OpenFunction;
 use crate::shared::colour_dialog::try_colours;
 use crate::shared::function_picker::{Pick, pick_functions_from};
 use crate::shared::function_tree::name_of;
-use crate::shared::parts::{count, switch, tool};
+use crate::shared::parts::{switch, tool};
 
 impl SceneEditor {
     pub(super) fn name_of_all(&self, fixtures: &[FixtureId], cx: &App) -> String {
         let only = <[_; 1]>::try_from(fixtures).ok();
         let only = only.and_then(|[id]| self.show(cx).fixtures.get(&id));
-        only.map_or_else(|| count(fixtures.len(), "fixture"), |only| only.name.clone())
+        only.map_or_else(
+            || count!(fixtures.len(), "{count} fixture", "{count} fixtures"),
+            |only| only.name.clone(),
+        )
     }
 
     /// The fixtures that the colour is for and that can mix it.
@@ -34,10 +38,10 @@ impl SceneEditor {
     pub(super) fn colour_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_mix = !self.mixing(cx).is_empty();
         let name = match (can_mix, self.tab(cx).is_some(), self.chosen(cx).is_empty()) {
-            (false, ..) => "Colour: no fixture here mixes red, green and blue",
-            (true, true, _) => "Colour of this fixture",
-            (true, false, true) => "Colour of all fixtures",
-            (true, false, false) => "Colour of the selected fixtures",
+            (false, ..) => tr!("Colour: no fixture here mixes red, green and blue"),
+            (true, true, _) => tr!("Colour of this fixture"),
+            (true, false, true) => tr!("Colour of all fixtures"),
+            (true, false, false) => tr!("Colour of the selected fixtures"),
         };
         tool("colour-tool", QlcIcon::ColourWheel, name, can_mix)
             .on_click(cx.listener(|this, _, window, cx| this.choose_colour(window, cx)))
@@ -50,8 +54,8 @@ impl SceneEditor {
         let Some(first) = fixtures.first() else { return };
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
         let now = channels::colour_of(self.show(cx), *first, value).unwrap_or(0);
-        let title = format!("Colour of {}", self.name_of_all(&fixtures, cx));
-        let show = self.trying("Change the colour", cx, move |show, colour| {
+        let title = tr!("Colour of {fixtures}", fixtures = self.name_of_all(&fixtures, cx));
+        let show = self.trying(tr!("Change the colour"), cx, move |show, colour| {
             channels::mixed(show, fixtures.iter().copied(), colour)
         });
         try_colours(title, now, window, cx, show);
@@ -86,14 +90,14 @@ impl SceneEditor {
         let Edited::Scene(_) = self.edited else { return None };
         let has_chaser = self.show(cx).functions.values().any(|function| is_chaser(&function.kind));
         let name = match has_chaser {
-            true => "Add a copy of this scene to a chaser",
-            false => "Add a copy of this scene to a chaser: there is none",
+            true => tr!("Add a copy of this scene to a chaser"),
+            false => tr!("Add a copy of this scene to a chaser: there is none"),
         };
         let button = tool("add-to-chaser", QlcIcon::Record, name, has_chaser);
         Some(button.on_click(cx.listener(|this, _, window, cx| {
             let pick = Pick {
                 session: this.session.clone(),
-                title: "Add a copy to a chaser".into(),
+                title: tr!("Add a copy to a chaser").into(),
                 several: false,
                 fits: is_chaser,
                 without: BTreeSet::new(),
@@ -113,7 +117,7 @@ impl SceneEditor {
         self.finish_typing(cx);
         let show = self.session.read(cx).ahead();
         let Some((commands, copy)) = edits::add_copy(&show, scene, chaser) else { return };
-        let label = format!("Add a copy to {}", name_of(chaser, &show.functions[&chaser]));
+        let label = tr!("Add a copy to {name}", name = name_of(chaser, &show.functions[&chaser]));
         self.send(label, commands, cx);
         self.session.update(cx, |session, cx| {
             session.scene_tools.chaser = Some(chaser);
@@ -127,7 +131,7 @@ impl SceneEditor {
             switch(
                 "speeds",
                 QlcIcon::Speed,
-                "Speed dial",
+                tr!("Speed dial"),
                 true,
                 self.session.read(cx).shows_fades,
                 cx,
@@ -162,7 +166,7 @@ impl SceneEditor {
                 SpeedPart::FadeOut => function.speed.fade_out = time,
                 SpeedPart::Hold => {}
             }
-            let label = format!("Change the speed of {}", function.name);
+            let label = tr!("Change the speed of {name}", name = function.name);
             self.send(label, vec![Command::PutFunction(id, function)], cx);
         }
     }

@@ -5,6 +5,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{PatternRef, PictureMotion, TextMotion};
+use qlcrs_language::{text, tr};
 
 use super::{MatrixEditor, line};
 use crate::functions::form::group;
@@ -19,15 +20,15 @@ use crate::shared::parts::tool;
 const FARTHEST: i32 = 255;
 
 const TEXT_MOTIONS: [(TextMotion, &str); 3] = [
-    (TextMotion::Letters, "Letters"),
-    (TextMotion::Horizontal, "Horizontal"),
-    (TextMotion::Vertical, "Vertical"),
+    (TextMotion::Letters, text!("Letters")),
+    (TextMotion::Horizontal, text!("Horizontal")),
+    (TextMotion::Vertical, text!("Vertical")),
 ];
 const PICTURE_MOTIONS: [(PictureMotion, &str); 4] = [
-    (PictureMotion::Still, "Static"),
-    (PictureMotion::Horizontal, "Horizontal"),
-    (PictureMotion::Vertical, "Vertical"),
-    (PictureMotion::Pages, "Animation"),
+    (PictureMotion::Still, text!("Static")),
+    (PictureMotion::Horizontal, text!("Horizontal")),
+    (PictureMotion::Vertical, text!("Vertical")),
+    (PictureMotion::Pages, text!("Animation")),
 ];
 
 pub struct Drawn {
@@ -44,7 +45,7 @@ pub struct Drawn {
 impl Drawn {
     pub fn new(window: &mut Window, cx: &mut Context<MatrixEditor>) -> Self {
         let text = cx.new(|cx| InputState::new(window, cx));
-        let file = cx.new(|cx| InputState::new(window, cx).placeholder("No image selected"));
+        let file = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("No image selected")));
         let shift = [0; 2].map(|start| {
             let farthest = f64::from(FARTHEST);
             cx.new(|cx| {
@@ -157,24 +158,25 @@ impl Drawn {
     pub fn groups(&self, pattern: &PatternRef, cx: &mut Context<MatrixEditor>) -> Vec<Div> {
         let own = match pattern {
             PatternRef::Text(_) => {
-                let text = Input::new(&self.text).aria_label("Text");
-                let font = tool("font", QlcIcon::Font, "Choose the font", true)
+                let text = Input::new(&self.text).aria_label(tr!("Text"));
+                let font = tool("font", QlcIcon::Font, tr!("Choose the font"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_font(window, cx)));
-                let motion = Select::new(&self.text_motion).accessibility_label("Animation style");
-                group("Animated Text").child(beside("text", text, font)).child(line(
-                    "Animation".into(),
+                let motion =
+                    Select::new(&self.text_motion).accessibility_label(tr!("Animation style"));
+                group(tr!("Animated Text")).child(beside("text", text, font)).child(line(
+                    tr!("Animation").into(),
                     motion,
                     cx,
                 ))
             }
             PatternRef::Picture(_) => {
-                let file = Input::new(&self.file).aria_label("File");
-                let open = tool("open-picture", QlcIcon::Open, "Select image", true)
+                let file = Input::new(&self.file).aria_label(tr!("File"));
+                let open = tool("open-picture", QlcIcon::Open, tr!("Select image"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_picture(window, cx)));
                 let motion =
-                    Select::new(&self.picture_motion).accessibility_label("Animation style");
-                group("Image").child(beside("picture", file, open)).child(line(
-                    "Animation".into(),
+                    Select::new(&self.picture_motion).accessibility_label(tr!("Animation style"));
+                group(tr!("Image")).child(beside("picture", file, open)).child(line(
+                    tr!("Animation").into(),
                     motion,
                     cx,
                 ))
@@ -187,7 +189,8 @@ impl Drawn {
         let [x, y] = &self.shift;
         vec![
             own,
-            group("Offset").child(v_flex().gap_2().child(offset("X", x)).child(offset("Y", y))),
+            group(tr!("Offset"))
+                .child(v_flex().gap_2().child(offset("X", x)).child(offset("Y", y))),
         ]
     }
 }
@@ -208,13 +211,13 @@ impl MatrixEditor {
         // Without a font, it is the one of the system, which has no name here.
         let before = (!text.font.is_empty()).then(|| now.clone());
         let this = cx.weak_entity();
-        pick_font("Choose the font", now, window, cx, move |font, cx| {
+        pick_font(tr!("Choose the font"), now, window, cx, move |font, cx| {
             if before.as_ref() == Some(&font) {
                 return;
             }
             // The editor may be closed by now.
             _ = this.update(cx, |this, cx| {
-                this.change("Change the font", cx, |_, matrix| {
+                this.change(tr!("Change the font"), cx, |_, matrix| {
                     if let PatternRef::Text(text) = &mut matrix.pattern {
                         text.font = font.write();
                     }
@@ -224,9 +227,9 @@ impl MatrixEditor {
     }
 
     fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_file("Select image", window, cx, |this, path, _, cx| {
+        pick_file(tr!("Select image"), window, cx, |this, path, _, cx| {
             let file = for_project(&path, this.session.read(cx).now().folder.as_deref());
-            this.change("Change the picture", cx, |_, matrix| {
+            this.change(tr!("Change the picture"), cx, |_, matrix| {
                 if let PatternRef::Picture(picture) = &mut matrix.pattern {
                     picture.file = file;
                 }

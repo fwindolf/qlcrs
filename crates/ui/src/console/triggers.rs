@@ -7,6 +7,7 @@ use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{AudioTriggers, DeskAction, Levels, Widget, WidgetId, WidgetState};
+use qlcrs_language::tr;
 
 use super::Console;
 use super::widgets::{Around, rim};
@@ -65,13 +66,17 @@ impl Console {
                 .id(("triggers-volume", id.0 as usize))
                 .test_support()
                 .role(Role::Meter)
-                .aria_label("Volume")
+                .aria_label(tr!("Volume"))
                 .aria_numeric_value(f64::from(levels.volume)),
         );
         let marks = (widget.area.width >= WIDE).then(|| {
             let marks = (1..=MARKS).map(|mark| {
                 let hertz = triggers.scale.frequency(f64::from(mark) / f64::from(MARKS));
-                number(format!("{hertz:.0} Hz")).flex_1().min_w_0().truncate().text_right()
+                number(tr!("{hertz} Hz", hertz = format!("{hertz:.0}")))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
             });
             h_flex().w_full().flex_shrink_0().pr(unit(60.0)).children(marks)
         });
@@ -79,13 +84,17 @@ impl Console {
             .outline()
             .size(unit(BUTTON))
             .px_0()
-            .label(if enabled { "On" } else { "Off" })
+            .label(if enabled { tr!("On") } else { tr!("Off") })
             .toggled(enabled)
             // As the one of frames, it has to stand out from any colour of the widget.
             .bg(if enabled { look.edit_soft } else { look.raised })
             .text_color(if enabled { look.edit_ink } else { look.ink })
             .disabled(!works)
-            .tooltip(if enabled { "Turn audio triggers off" } else { "Turn audio triggers on" })
+            .tooltip(if enabled {
+                tr!("Turn audio triggers off")
+            } else {
+                tr!("Turn audio triggers on")
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.use_widget(DeskAction::Enable(id, !enabled), cx);
             }));
@@ -103,7 +112,7 @@ impl Console {
             .id(("triggers-fader", id.0 as usize))
             .test_support()
             .role(Role::Slider)
-            .aria_label("Input volume")
+            .aria_label(tr!("Input volume"))
             .aria_numeric_value(f64::from(volume))
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(100.0)

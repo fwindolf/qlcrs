@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{ControlKind, InputProfile, ProfileControl};
+use qlcrs_language::{text, tr};
 
 /// As in QLC+, another kind starts with its usual sensitivity.
 pub fn set_kind(control: &mut ProfileControl, kind: ControlKind) {
@@ -35,7 +36,7 @@ impl Detection {
         let number = u64::from(channel) + 1;
         let name_as = |kind: &str| name.map_or(format!("{kind} {number}"), ToOwned::to_owned);
         let Some(control) = profile.controls.get_mut(&channel) else {
-            let name = name_as("Button");
+            let name = name_as(tr!("Button"));
             let control = ProfileControl { name, ..ProfileControl::default() };
             profile.controls.insert(channel, control);
             self.0.insert(channel, [value].into());
@@ -45,7 +46,7 @@ impl Detection {
         let is_third = values.len() < 3 && values.insert(value) && values.len() == 3;
         if is_third && control.kind == ControlKind::Button {
             set_kind(control, ControlKind::Slider);
-            control.name = name_as("Slider");
+            control.name = name_as(tr!("Slider"));
         }
     }
 }
@@ -78,15 +79,15 @@ const MESSAGES: [(Message, u32); 9] = [
 ];
 
 pub const MESSAGE_NAMES: [(Message, &str); 9] = [
-    (Message::ControlChange, "Control Change"),
-    (Message::Note, "Note On/Off"),
-    (Message::NoteAftertouch, "Note Aftertouch"),
-    (Message::ProgramChange, "Program Change"),
-    (Message::ChannelAftertouch, "Channel Aftertouch"),
-    (Message::PitchWheel, "Pitch Wheel"),
-    (Message::ClockStart, "Beat Clock: Start/Continue"),
-    (Message::ClockBeat, "Beat Clock: Beat"),
-    (Message::ClockStop, "Beat Clock: Stop"),
+    (Message::ControlChange, text!("Control Change")),
+    (Message::Note, text!("Note On/Off")),
+    (Message::NoteAftertouch, text!("Note Aftertouch")),
+    (Message::ProgramChange, text!("Program Change")),
+    (Message::ChannelAftertouch, text!("Channel Aftertouch")),
+    (Message::PitchWheel, text!("Pitch Wheel")),
+    (Message::ClockStart, text!("Beat Clock: Start/Continue")),
+    (Message::ClockBeat, text!("Beat Clock: Beat")),
+    (Message::ClockStop, text!("Beat Clock: Stop")),
 ];
 
 /// The numbers of one MIDI channel.

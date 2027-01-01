@@ -18,6 +18,7 @@ use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
+use qlcrs_language::{count, text, tr, translate};
 
 use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
 use self::table::{Cell, Rows};
@@ -32,7 +33,7 @@ use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, insert, shift, take};
-use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
+use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 
 actions!(
@@ -101,6 +102,8 @@ struct Choice {
     id: &'static str,
     title: &'static str,
     /// As in QLC+, and what each sets.
+    /// What the edit is called.
+    edit: &'static str,
     options: &'static [(&'static str, Set)],
 }
 
@@ -116,43 +119,51 @@ enum Set {
 const CHOICES: [Choice; 5] = [
     Choice {
         id: "run-order",
-        title: "Run Order",
+        title: text!("Run Order"),
+        edit: text!("Change the run order"),
         options: &[
-            ("Loop", Set::Order(RunOrder::Loop)),
-            ("Single Shot", Set::Order(RunOrder::Once)),
-            ("Ping Pong", Set::Order(RunOrder::PingPong)),
-            ("Random", Set::Order(RunOrder::Random)),
+            (text!("Loop"), Set::Order(RunOrder::Loop)),
+            (text!("Single Shot"), Set::Order(RunOrder::Once)),
+            (text!("Ping Pong"), Set::Order(RunOrder::PingPong)),
+            (text!("Random"), Set::Order(RunOrder::Random)),
         ],
     },
     Choice {
         id: "direction",
-        title: "Direction",
-        options: &[("Forward", Set::Backward(false)), ("Backward", Set::Backward(true))],
+        title: text!("Direction"),
+        edit: text!("Change the direction"),
+        options: &[
+            (text!("Forward"), Set::Backward(false)),
+            (text!("Backward"), Set::Backward(true)),
+        ],
     },
     Choice {
         id: "fade-in-speed",
-        title: "Fade In Speed",
+        title: text!("Fade In Speed"),
+        edit: text!("Change the fade in speed"),
         options: &[
-            ("Common", Set::FadeIn(SpeedSource::Common)),
-            ("Per Step", Set::FadeIn(SpeedSource::Step)),
-            ("Default", Set::FadeIn(SpeedSource::Function)),
+            (text!("Common"), Set::FadeIn(SpeedSource::Common)),
+            (text!("Per Step"), Set::FadeIn(SpeedSource::Step)),
+            (text!("Default"), Set::FadeIn(SpeedSource::Function)),
         ],
     },
     Choice {
         id: "fade-out-speed",
-        title: "Fade Out Speed",
+        title: text!("Fade Out Speed"),
+        edit: text!("Change the fade out speed"),
         options: &[
-            ("Common", Set::FadeOut(SpeedSource::Common)),
-            ("Per Step", Set::FadeOut(SpeedSource::Step)),
-            ("Default", Set::FadeOut(SpeedSource::Function)),
+            (text!("Common"), Set::FadeOut(SpeedSource::Common)),
+            (text!("Per Step"), Set::FadeOut(SpeedSource::Step)),
+            (text!("Default"), Set::FadeOut(SpeedSource::Function)),
         ],
     },
     Choice {
         id: "step-duration",
-        title: "Step Duration",
+        title: text!("Step Duration"),
+        edit: text!("Change the step duration"),
         options: &[
-            ("Common", Set::Duration(SpeedSource::Common)),
-            ("Per Step", Set::Duration(SpeedSource::Step)),
+            (text!("Common"), Set::Duration(SpeedSource::Common)),
+            (text!("Per Step"), Set::Duration(SpeedSource::Step)),
         ],
     },
 ];
@@ -200,7 +211,7 @@ impl StepsEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
-        let label = if values.is_some() { "Sequence name" } else { "Chaser name" };
+        let label = if values.is_some() { tr!("Sequence name") } else { tr!("Chaser name") };
         let named = Named::Function(id);
         let name = cx.new(|cx| NameField::new(session.clone(), named, label, window, cx));
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
@@ -313,7 +324,9 @@ impl StepsEditor {
     fn take_speeds(&mut self, cx: &mut Context<Self>) {
         for SpeedSet(part, time) in self.speeds.update(cx, |speeds, cx| speeds.typed(cx)) {
             let steps = self.dialled.clone();
-            self.change("Change the speed", cx, |all| all.set_time(&steps, part_of(part), time));
+            self.change(tr!("Change the speed"), cx, |all| {
+                all.set_time(&steps, part_of(part), time)
+            });
         }
     }
 
@@ -379,7 +392,7 @@ impl StepsEditor {
         let mut new = old.clone();
         steps.put_into(&mut new);
         if new != *old {
-            let label = format!("{what} of {}", name_of(self.id, old));
+            let label = tr!("{what} of {name}", what, name = name_of(self.id, old));
             let command = Command::PutFunction(self.id, new);
             self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
         }
@@ -411,7 +424,7 @@ impl StepsEditor {
         let plays = copied.cloned().or_else(|| Some(Plays::Values(self.channels(cx)?)));
         let Some(plays) = plays else { return };
         let step = self.steps.new_step(plays);
-        self.change_list("Add a step", window, cx, |list, marked| {
+        self.change_list(tr!("Add a step"), window, cx, |list, marked| {
             Some(insert(list, marked, vec![step]))
         });
     }
@@ -423,7 +436,7 @@ impl StepsEditor {
         self.finish_typing(cx);
         let pick = Pick {
             session: self.session.clone(),
-            title: "Add functions".into(),
+            title: tr!("Add functions").into(),
             several: true,
             fits: |_| true,
             without: leading_to(&self.show, self.id),
@@ -435,7 +448,7 @@ impl StepsEditor {
             _ = this.update(cx, |this, cx| {
                 let step = |id| this.steps.new_step(Plays::Function(id));
                 let steps: Vec<_> = functions.into_iter().map(step).collect();
-                this.change_list("Add steps", window, cx, |list, marked| {
+                this.change_list(tr!("Add steps"), window, cx, |list, marked| {
                     Some(insert(list, marked, steps))
                 });
             });
@@ -466,7 +479,7 @@ impl StepsEditor {
     }
 
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_list("Remove steps", window, cx, |list, marked| {
+        self.change_list(tr!("Remove steps"), window, cx, |list, marked| {
             take(list, marked);
             Some(BTreeSet::new())
         });
@@ -500,22 +513,22 @@ impl StepsEditor {
             Some(channels) => fit(copied, &channels),
         };
         let Some(steps) = steps else {
-            let text = "The copied steps have channels that this sequence does not have.";
+            let text = tr!("The copied steps have channels that this sequence does not have.");
             return self.session.update(cx, |session, cx| session.tell(text, cx));
         };
-        self.change_list("Paste steps", window, cx, |list, marked| {
+        self.change_list(tr!("Paste steps"), window, cx, |list, marked| {
             Some(insert(list, marked, steps))
         });
     }
 
     fn shift(&mut self, towards: Towards, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_list("Change the order", window, cx, |list, marked| {
+        self.change_list(tr!("Change the order"), window, cx, |list, marked| {
             shift(list, marked, towards)
         });
     }
 
     fn shuffle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_list("Shuffle steps", window, cx, |list, marked| {
+        self.change_list(tr!("Shuffle steps"), window, cx, |list, marked| {
             shuffle(list, marked, |below| fastrand::usize(..below));
             Some(marked.clone())
         });
@@ -586,17 +599,17 @@ impl StepsEditor {
             return;
         }
         match cell {
-            Cell::Note => self.change("Change a note", cx, |steps| {
+            Cell::Note => self.change(tr!("Change a note"), cx, |steps| {
                 if let Some(step) = steps.list.get_mut(row) {
                     step.note = typed;
                 }
             }),
             Cell::Time(part) => match speeds::read(&typed, self.tempo(cx)) {
-                Some(time) => self.change("Change the speed", cx, |steps| {
+                Some(time) => self.change(tr!("Change the speed"), cx, |steps| {
                     steps.set_time(&[row].into(), part, time);
                 }),
                 None => self.session.update(cx, |session, cx| {
-                    session.tell(format!("\u{201c}{typed}\u{201d} is not a time."), cx);
+                    session.tell(tr!("“{typed}” is not a time.", typed), cx);
                 }),
             },
         }
@@ -630,7 +643,7 @@ impl StepsEditor {
         let can_shuffle = selected != 1 && self.steps.list.len() > 1;
         toolbar(cx)
             .child(
-                switch("speeds", QlcIcon::Speed, "Speed dial", true, self.shows_speeds, cx)
+                switch("speeds", QlcIcon::Speed, tr!("Speed dial"), true, self.shows_speeds, cx)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shows_speeds = !this.shows_speeds;
                         cx.notify();
@@ -638,43 +651,46 @@ impl StepsEditor {
             )
             .child(divider(cx))
             .child(
-                tool("test", QlcIcon::Play, "Test", can_test && !runs)
+                tool("test", QlcIcon::Play, tr!("Test"), can_test && !runs)
                     .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
             )
-            .child(tool("stop-test", QlcIcon::Stop, "Stop", runs).on_click(
+            .child(tool("stop-test", QlcIcon::Stop, tr!("Stop"), runs).on_click(
                 cx.listener(|this, _, _, cx| this.tester.update(cx, |tester, cx| tester.stop(cx))),
             ))
-            .child(tool("previous-step", QlcIcon::Left, "Previous step", can_skip).on_click(
+            .child(tool("previous-step", QlcIcon::Left, tr!("Previous step"), can_skip).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.tester.update(cx, |tester, cx| tester.previous_step(cx));
                 }),
             ))
-            .child(tool("next-step", QlcIcon::Right, "Next step", can_skip).on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(tool("next-step", QlcIcon::Right, tr!("Next step"), can_skip).on_click(
+                cx.listener(|this, _, _, cx| {
                     this.tester.update(cx, |tester, cx| tester.next_step(cx));
-                },
-            )))
+                }),
+            ))
             .child(divider(cx))
             .child(
-                tool("cut-steps", QlcIcon::Cut, "Cut", selected > 0)
+                tool("cut-steps", QlcIcon::Cut, tr!("Cut"), selected > 0)
                     .on_click(cx.listener(|this, _, window, cx| this.cut(window, cx))),
             )
             .child(
-                tool("copy-steps", QlcIcon::Copy, "Copy", selected > 0)
+                tool("copy-steps", QlcIcon::Copy, tr!("Copy"), selected > 0)
                     .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
             )
             .child(
-                tool("paste-steps", QlcIcon::Paste, "Paste", !self.copied(cx).is_empty())
+                tool("paste-steps", QlcIcon::Paste, tr!("Paste"), !self.copied(cx).is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
             .child(divider(cx))
             .child(
-                tool("shuffle", QlcIcon::Shuffle, "Shuffle the steps", can_shuffle)
+                tool("shuffle", QlcIcon::Shuffle, tr!("Shuffle the steps"), can_shuffle)
                     .on_click(cx.listener(|this, _, window, cx| this.shuffle(window, cx))),
             )
             .when(selected > 1, |bar| {
                 let text = div().ml_2().text_sm().text_color(colours(cx).ink_muted);
-                bar.child(text.child(format!("{} selected", count(selected, "step"))))
+                bar.child(text.child(tr!(
+                    "{steps} selected",
+                    steps = count!(selected, "{count} step", "{count} steps")
+                )))
             })
     }
 
@@ -697,14 +713,14 @@ impl StepsEditor {
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool("remove-steps", QlcIcon::Remove, "Remove", any)
+                tool("remove-steps", QlcIcon::Remove, tr!("Remove"), any)
                     .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
-            .child(tool("step-up", QlcIcon::Up, "Move up", up).on_click(
+            .child(tool("step-up", QlcIcon::Up, tr!("Move up"), up).on_click(
                 cx.listener(|this, _, window, cx| this.shift(Towards::Start, window, cx)),
             ))
             .child(
-                tool("step-down", QlcIcon::Down, "Move down", down).on_click(
+                tool("step-down", QlcIcon::Down, tr!("Move down"), down).on_click(
                     cx.listener(|this, _, window, cx| this.shift(Towards::End, window, cx)),
                 ),
             )
@@ -712,11 +728,11 @@ impl StepsEditor {
 
     /// What the button to add something says.
     fn adds(&self) -> &'static str {
-        if self.values.is_some() { "Add a step" } else { "Add functions" }
+        if self.values.is_some() { tr!("Add a step") } else { tr!("Add functions") }
     }
 
-    fn choose(&mut self, title: &str, set: Set, cx: &mut Context<Self>) {
-        self.change(&format!("Change the {}", title.to_lowercase()), cx, |steps| {
+    fn choose(&mut self, edit: &'static str, set: Set, cx: &mut Context<Self>) {
+        self.change(translate(edit), cx, |steps| {
             set.put_into(&mut steps.timing);
         });
     }
@@ -733,16 +749,18 @@ impl StepsEditor {
                 v_flex()
                     .flex_1()
                     .gap_2()
-                    .child(div().text_sm().font_semibold().truncate().child(choice.title))
+                    .child(
+                        div().text_sm().font_semibold().truncate().child(translate(choice.title)),
+                    )
                     .child(
                         RadioGroup::vertical(choice.id)
                             .children(choice.options.iter().map(|(name, _)| {
                                 Radio::new(SharedString::from(format!("{}-{name}", choice.id)))
-                                    .label(*name)
+                                    .label(translate(name))
                             }))
                             .selected_index(chosen(choice))
                             .on_change(cx.listener(move |this, index: &usize, _, cx| {
-                                this.choose(choice.title, choice.options[*index].1, cx);
+                                this.choose(choice.edit, choice.options[*index].1, cx);
                             })),
                     )
             };
@@ -762,19 +780,20 @@ impl StepsEditor {
         let this = cx.entity();
         let button = |choice: &'static Choice| {
             let chosen = chosen(choice);
-            let now = chosen.map_or("", |index| choice.options[index].0);
+            let now = chosen.map_or("", |index| translate(choice.options[index].0));
             let this = this.clone();
             Button::new(choice.id)
                 .ghost()
                 .small()
-                .label(format!("{}: {now}", choice.title))
+                .label(format!("{}: {now}", translate(choice.title)))
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
                     choice.options.iter().enumerate().fold(menu, |menu, (index, &(name, set))| {
                         let this = this.clone();
-                        let item = PopupMenuItem::new(name).checked(chosen == Some(index));
+                        let item =
+                            PopupMenuItem::new(translate(name)).checked(chosen == Some(index));
                         menu.item(item.on_click(move |_, _, cx| {
-                            this.update(cx, |this, cx| this.choose(choice.title, set, cx));
+                            this.update(cx, |this, cx| this.choose(choice.edit, set, cx));
                         }))
                     })
                 })
@@ -797,7 +816,7 @@ impl Render for StepsEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = sizes(cx).row_sm.to_pixels(window.rem_size());
         let list = match self.steps.list.is_empty() {
-            true => empty("No steps", None, cx)
+            true => empty(tr!("No steps"), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-steps")
@@ -809,7 +828,7 @@ impl Render for StepsEditor {
             false => DataTable::new(&self.list)
                 .bordered(false)
                 .with_size(component::Size::Size(row))
-                .accessibility_label("Steps")
+                .accessibility_label(tr!("Steps"))
                 .into_any_element(),
         };
         v_flex()

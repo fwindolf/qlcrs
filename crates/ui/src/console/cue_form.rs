@@ -12,6 +12,7 @@ use qlcrs_core::{
     CueList, FunctionId, FunctionKind, PlayButtons, SideFader, SkipWhenStopped, Trigger, Widget,
     WidgetId, WidgetKind,
 };
+use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::button::{PROPERTIES, function_line, name_line, tab_page};
@@ -24,20 +25,31 @@ use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::trigger::TriggerField;
 
-const TABS: [&str; 5] = ["Cue List", "Playback", "Next Cue", "Previous Cue", "Side Fader"];
-
-const BUTTONS: [(PlayButtons, &str); 2] =
-    [(PlayButtons::PlayPause, "Play/Pause + Stop"), (PlayButtons::PlayStop, "Play/Stop + Pause")];
-
-const SKIPS: [(SkipWhenStopped, &str); 4] = [
-    (SkipWhenStopped::PlayFirst, "Run chaser from first/last step (default)"),
-    (SkipWhenStopped::PlayNext, "Run chaser from next/previous step"),
-    (SkipWhenStopped::Select, "Select next/previous step"),
-    (SkipWhenStopped::Nothing, "Do nothing"),
+const TABS: [&str; 5] = [
+    text!("Cue List"),
+    text!("Playback"),
+    text!("Next Cue"),
+    text!("Previous Cue"),
+    text!("Side Fader"),
 ];
 
-const FADERS: [(SideFader, &str); 3] =
-    [(SideFader::None, "None"), (SideFader::Crossfade, "Crossfade"), (SideFader::Steps, "Steps")];
+const BUTTONS: [(PlayButtons, &str); 2] = [
+    (PlayButtons::PlayPause, text!("Play/Pause + Stop")),
+    (PlayButtons::PlayStop, text!("Play/Stop + Pause")),
+];
+
+const SKIPS: [(SkipWhenStopped, &str); 4] = [
+    (SkipWhenStopped::PlayFirst, text!("Run chaser from first/last step (default)")),
+    (SkipWhenStopped::PlayNext, text!("Run chaser from next/previous step")),
+    (SkipWhenStopped::Select, text!("Select next/previous step")),
+    (SkipWhenStopped::Nothing, text!("Do nothing")),
+];
+
+const FADERS: [(SideFader, &str); 3] = [
+    (SideFader::None, text!("None")),
+    (SideFader::Crossfade, text!("Crossfade")),
+    (SideFader::Steps, text!("Steps")),
+];
 
 struct CueForm {
     session: Entity<Session>,
@@ -70,9 +82,10 @@ impl CueForm {
         };
         let play = field("play", "", &list.play, States::Other);
         let stop = field("stop", "", &list.stop, States::Other);
-        let next = field("next", "Next Cue control", &list.next, States::Other);
-        let previous = field("previous", "Previous Cue control", &list.previous, States::Other);
-        let fader = field("fader", "External Input", &list.fader, States::Slider);
+        let next = field("next", tr!("Next Cue control"), &list.next, States::Other);
+        let previous =
+            field("previous", tr!("Previous Cue control"), &list.previous, States::Other);
+        let fader = field("fader", tr!("External Input"), &list.fader, States::Slider);
         fader.update(cx, |field, _| {
             field.hide_key();
             field.hide_feedback();
@@ -103,8 +116,8 @@ impl CueForm {
 
     fn name_buttons(&self, cx: &mut Context<Self>) {
         let (play, stop) = match self.buttons {
-            PlayButtons::PlayPause => ("Play/Pause control", "Stop control"),
-            PlayButtons::PlayStop => ("Play/Stop control", "Pause control"),
+            PlayButtons::PlayPause => (tr!("Play/Pause control"), tr!("Stop control")),
+            PlayButtons::PlayStop => (tr!("Play/Stop control"), tr!("Pause control")),
         };
         self.play.update(cx, |field, cx| field.set_title(play, cx));
         self.stop.update(cx, |field, cx| field.set_title(stop, cx));
@@ -128,7 +141,7 @@ impl CueForm {
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = Pick {
             session: self.session.clone(),
-            title: "Select chaser".into(),
+            title: tr!("Select chaser").into(),
             several: false,
             fits: |kind| matches!(kind, FunctionKind::Chaser(_) | FunctionKind::Sequence(_)),
             without: BTreeSet::new(),
@@ -156,26 +169,26 @@ impl CueForm {
             }),
             cx,
         );
-        let buttons = radios("Playback buttons layout", &BUTTONS, self.buttons).on_change(
+        let buttons = radios(text!("Playback buttons layout"), &BUTTONS, self.buttons).on_change(
             cx.listener(|this, index: &usize, _, cx| {
                 this.buttons = BUTTONS[*index].0;
                 this.name_buttons(cx);
                 cx.notify();
             }),
         );
-        let skips = Select::new(&self.skips).accessibility_label("Next and previous");
+        let skips = Select::new(&self.skips).accessibility_label(tr!("Next and previous"));
         v_flex()
             .gap_3()
-            .child(group("Chaser").child(function))
-            .child(group("Playback buttons layout").child(buttons))
+            .child(group(tr!("Chaser")).child(function))
+            .child(group(tr!("Playback buttons layout")).child(buttons))
             .child(
-                group("Next and previous buttons while the chaser is not active")
+                group(tr!("Next and previous buttons while the chaser is not active"))
                     .child(div().id("skips").test_support().max_w(rems(24.0)).child(skips)),
             )
     }
 
     fn fader(&self, cx: &mut Context<Self>) -> Div {
-        let kinds = radios("Side fader", &FADERS, self.side_fader).on_change(cx.listener(
+        let kinds = radios(text!("Side fader"), &FADERS, self.side_fader).on_change(cx.listener(
             |this, index: &usize, _, cx| {
                 this.side_fader = FADERS[*index].0;
                 cx.notify();
@@ -183,7 +196,7 @@ impl CueForm {
         ));
         v_flex()
             .gap_3()
-            .child(group("Behaviour").child(kinds))
+            .child(group(tr!("Behaviour")).child(kinds))
             .children((self.side_fader != SideFader::None).then(|| self.fader.clone()))
     }
 }
@@ -194,7 +207,7 @@ fn radios<T: Copy + PartialEq>(
     now: T,
 ) -> RadioGroup {
     RadioGroup::vertical(name)
-        .children(all.iter().map(|(_, name)| Radio::new(*name).label(*name)))
+        .children(all.iter().map(|(_, name)| Radio::new(*name).label(translate(name))))
         .selected_index(all.iter().position(|(one, _)| *one == now))
 }
 
@@ -207,16 +220,17 @@ impl Render for CueForm {
             3 => v_flex().child(self.previous.clone()),
             _ => self.fader(cx),
         };
-        let tabs =
-            TabBar::new("cue-tabs").segmented().selected_index(self.tab).children(TABS).on_click(
-                cx.listener(|this, open: &usize, _, cx| {
-                    this.tab = *open;
-                    cx.notify();
-                }),
-            );
+        let tabs = TabBar::new("cue-tabs")
+            .segmented()
+            .selected_index(self.tab)
+            .children(TABS.map(translate))
+            .on_click(cx.listener(|this, open: &usize, _, cx| {
+                this.tab = *open;
+                cx.notify();
+            }));
         v_flex()
             .gap_3()
-            .child(name_line("Cue list name", &self.caption, cx))
+            .child(name_line(tr!("Cue list name"), &self.caption, cx))
             .child(h_flex().child(tabs))
             .child(tab_page(page, window))
     }
@@ -237,8 +251,8 @@ impl Console {
         let form = cx.new(|cx| CueForm::new(session, widget, list, window, cx));
         let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
         let this = cx.weak_entity();
-        let title = format!("Cue list properties: {}", names(&show, &[id]));
-        ask(title, form, "OK", PROPERTIES, window, cx, move |_, cx| {
+        let title = tr!("Cue list properties: {names}", names = names(&show, &[id]));
+        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
             let form = shown.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let list = form.cues(cx);
@@ -247,7 +261,7 @@ impl Console {
                 widget.caption.clone_from(&caption);
             };
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all("Properties", &[id], set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
             true
         });
         caption.update(cx, |caption, cx| {

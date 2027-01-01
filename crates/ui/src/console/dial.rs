@@ -12,6 +12,7 @@ use qlcrs_core::{
     Area, DeskAction, DialAction, DialPart, FOREVER, SpeedDial, Widget, WidgetId, WidgetKind,
     WidgetState,
 };
+use qlcrs_language::tr;
 
 use super::widgets::{Around, OFF, caption, rim};
 use super::{Console, FINE, Held, is_same_turn};
@@ -378,9 +379,9 @@ impl Console {
         // An endless time has nothing to count from.
         let counts = |button: Stateful<Div>| {
             button.when(is_endless, |button| {
-                button
-                    .opacity(OFF)
-                    .tooltip(|window, cx| Tooltip::new("The time is endless").build(window, cx))
+                button.opacity(OFF).tooltip(|window, cx| {
+                    Tooltip::new(tr!("The time is endless")).build(window, cx)
+                })
             })
         };
         let step = |name, label, up| {
@@ -430,7 +431,7 @@ impl Console {
             }
         };
         let tap = has(DialPart::Tap).then(|| {
-            let tap = counts(wide(act(key("dial-tap"), "Tap".into(), DialAction::Tap)));
+            let tap = counts(wide(act(key("dial-tap"), tr!("Tap").into(), DialAction::Tap)));
             row(1.0).child(tap.font_weight(FontWeight::BOLD).test_support())
         });
         let factors = has(DialPart::Factor).then(|| {
@@ -442,7 +443,7 @@ impl Console {
         });
         let apply = has(DialPart::Apply).then(|| {
             row(1.0).child(
-                wide(act(key("dial-apply"), "Apply".into(), DialAction::Apply)).test_support(),
+                wide(act(key("dial-apply"), tr!("Apply").into(), DialAction::Apply)).test_support(),
             )
         });
         let presets = (0..).zip(&dial.presets).map(|(place, preset)| {
@@ -516,7 +517,7 @@ impl Console {
         works: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(field) = self.typed_field(Typed::Time(id), "Time", cx) {
+        if let Some(field) = self.typed_field(Typed::Time(id), tr!("Time"), cx) {
             return field.flex_1().into_any_element();
         }
         let colours = colours(cx);
@@ -524,7 +525,7 @@ impl Console {
             .id(("dial-time", id.0 as usize))
             .test_support()
             .role(Role::TextInput)
-            .aria_label("Time")
+            .aria_label(tr!("Time"))
             .flex_1()
             .min_w_0()
             .flex()

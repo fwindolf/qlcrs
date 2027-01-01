@@ -2,6 +2,7 @@
 
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Head, Show};
+use qlcrs_language::tr;
 
 use super::channels::Channel;
 use super::{Fader, SceneEditor};
@@ -65,10 +66,10 @@ impl SceneEditor {
     pub(super) fn position_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_turn = !self.turning(cx).is_empty();
         let name = match (can_turn, self.tab(cx).is_some(), self.chosen(cx).is_empty()) {
-            (false, ..) => "Position: no fixture here has pan or tilt",
-            (true, true, _) => "Position of this fixture",
-            (true, false, true) => "Position of all fixtures",
-            (true, false, false) => "Position of the selected fixtures",
+            (false, ..) => tr!("Position: no fixture here has pan or tilt"),
+            (true, true, _) => tr!("Position of this fixture"),
+            (true, false, true) => tr!("Position of all fixtures"),
+            (true, false, false) => tr!("Position of the selected fixtures"),
         };
         tool("position-tool", QlcIcon::XyPad, name, can_turn)
             .on_click(cx.listener(|this, _, window, cx| this.choose_position(window, cx)))
@@ -82,9 +83,9 @@ impl SceneEditor {
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
         let (at, is_mixed) = now(show, &fixtures, value);
         let start = Start { at, is_mixed, degrees: degrees(show, first) };
-        let title = format!("Position of {}", self.name_of_all(&fixtures, cx));
+        let title = tr!("Position of {fixtures}", fixtures = self.name_of_all(&fixtures, cx));
         let show =
-            self.trying("Change the position", cx, move |show, at| aimed(show, &fixtures, at));
+            self.trying(tr!("Change the position"), cx, move |show, at| aimed(show, &fixtures, at));
         try_positions(title, start, window, cx, show);
     }
 }

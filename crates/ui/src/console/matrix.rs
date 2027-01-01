@@ -10,6 +10,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::FunctionId;
+use qlcrs_language::{count, text, tr};
 
 use super::Console;
 use super::edits::{MOST, Matrix};
@@ -19,7 +20,6 @@ use crate::shared::form::{Form, number};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::NumberField;
-use crate::shared::parts::count;
 use crate::theme::colours;
 
 const WIDTH: Pixels = px(460.0);
@@ -36,7 +36,7 @@ fn function_list(session: &Entity<Session>, chosen: &Chosen, cx: &App) -> impl I
             .ghost()
             .xsmall()
             .icon(IconName::X)
-            .tooltip("Remove")
+            .tooltip(tr!("Remove"))
             .on_click(move |_, window, _| {
                 chosen.borrow_mut().remove(place);
                 window.refresh();
@@ -50,7 +50,7 @@ fn function_list(session: &Entity<Session>, chosen: &Chosen, cx: &App) -> impl I
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             let pick = Pick {
                 session: session.clone(),
-                title: "Select functions".into(),
+                title: tr!("Select functions").into(),
                 several: true,
                 fits: |_| true,
                 without: chosen.borrow().iter().copied().collect(),
@@ -68,12 +68,15 @@ fn function_list(session: &Entity<Session>, chosen: &Chosen, cx: &App) -> impl I
         .child(
             h_flex()
                 .gap_2()
-                .child(div().w_40().text_sm().child("Functions"))
-                .child(Button::new("add-functions").outline().label("Add…").on_click(add))
-                .children(
-                    (!lines.is_empty())
-                        .then(|| div().text_sm().child(count(lines.len(), "function"))),
-                ),
+                .child(div().w_40().text_sm().child(tr!("Functions")))
+                .child(Button::new("add-functions").outline().label(tr!("Add…")).on_click(add))
+                .children((!lines.is_empty()).then(|| {
+                    div().text_sm().child(count!(
+                        lines.len(),
+                        "{count} function",
+                        "{count} functions"
+                    ))
+                })),
         )
         .children((!lines.is_empty()).then(|| {
             v_flex()
@@ -97,12 +100,18 @@ fn how_many(
     let buttons = columns.read(cx).value(cx) * rows.read(cx).value(cx);
     let colours = colours(cx);
     let (text, colour) = match buttons {
-        _ if buttons > MOST => {
-            (format!("{buttons} buttons, but {MOST} are the most"), colours.danger_ink)
-        }
+        _ if buttons > MOST => (
+            tr!("{buttons} buttons, but {most} are the most", buttons, most = MOST),
+            colours.danger_ink,
+        ),
         _ if functions > buttons as usize => {
-            let without = count(functions - buttons as usize, "function");
-            (format!("Not enough buttons for {without}"), colours.ink)
+            let without = functions - buttons as usize;
+            let text = count!(
+                without,
+                "Not enough buttons for {count} function",
+                "Not enough buttons for {count} functions"
+            );
+            (text, colours.ink)
         }
         _ => return None,
     };
@@ -115,9 +124,9 @@ impl Console {
         let functions = Chosen::default();
         let solo = Rc::new(Cell::new(false));
         // The numbers that QLC+ starts with.
-        let columns = number("Horizontal button count", 5, 1..=MOST, window, cx);
-        let rows = number("Vertical button count", 5, 1..=MOST, window, cx);
-        let size = number("Button size", 50, 10..=999, window, cx);
+        let columns = number(text!("Horizontal button count"), 5, 1..=MOST, window, cx);
+        let rows = number(text!("Vertical button count"), 5, 1..=MOST, window, cx);
+        let size = number(text!("Button size"), 50, 10..=999, window, cx);
         let first = columns.clone();
         let session = self.session.clone();
         let form = {
@@ -141,16 +150,16 @@ impl Console {
                     .child(
                         h_flex()
                             .gap_4()
-                            .child(div().w_40().text_sm().child("Frame type"))
-                            .child(kind("normal-frame", "Normal", false))
-                            .child(kind("solo-frame", "Solo", true)),
+                            .child(div().w_40().text_sm().child(tr!("Frame type")))
+                            .child(kind("normal-frame", tr!("Normal"), false))
+                            .child(kind("solo-frame", tr!("Solo"), true)),
                     )
                     .into_any_element()
             }
         };
         let form = cx.new(|_| Form::new(form));
         let this = cx.weak_entity();
-        ask("Add button matrix", form, "OK", WIDTH, window, cx, move |_, cx| {
+        ask(tr!("Add button matrix"), form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
             let [columns, rows, size] = [&columns, &rows, &size].map(|it| it.read(cx).value(cx));
             if columns * rows > MOST {
                 return false;
@@ -168,16 +177,16 @@ impl Console {
 
     pub(super) fn ask_for_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.has_asked = true;
-        let columns = number("Quantity", 1, 1..=MOST, window, cx);
-        let height = number("Height", 100, 10..=999, window, cx);
-        let width = number("Width", 60, 10..=999, window, cx);
+        let columns = number(text!("Quantity"), 1, 1..=MOST, window, cx);
+        let height = number(text!("Height"), 100, 10..=999, window, cx);
+        let width = number(text!("Width"), 60, 10..=999, window, cx);
         let fields = [columns.clone(), height.clone(), width.clone()];
         let form = cx.new(|_| {
             Form::new(move |_, _| v_flex().gap_3().children(fields.clone()).into_any_element())
         });
         let first = columns.clone();
         let this = cx.weak_entity();
-        ask("Add slider matrix", form, "OK", WIDTH, window, cx, move |_, cx| {
+        ask(tr!("Add slider matrix"), form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
             let [columns, width, height] =
                 [&columns, &width, &height].map(|it| it.read(cx).value(cx));
             let size = (width, height);

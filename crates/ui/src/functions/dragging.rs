@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
+use qlcrs_language::tr;
 
 use super::Functions;
 use super::folders::path_of;
@@ -65,7 +66,7 @@ impl Functions {
         let (row, into) = (item.clone(), target.clone());
         line.on_drag(Dragged(item), move |dragged, from, _, cx| {
             let many = carries.read(cx).moved_with(&dragged.0, cx).count();
-            let text = if many < 2 { label.clone() } else { format!("{many} items").into() };
+            let text = if many < 2 { label.clone() } else { tr!("{many} items", many).into() };
             cx.new(|_| Carried(text, from))
         })
         .can_drop(move |dragged, _, cx| {

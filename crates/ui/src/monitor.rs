@@ -23,6 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{ChannelDef, Command, Fixture, FixtureId, Monitor as Options, Show};
+use qlcrs_language::tr;
 
 use crate::app::{Redo, Undo};
 use crate::icons::QlcIcon;
@@ -178,7 +179,7 @@ pub fn open(
         window_bounds: Some(WindowBounds::centered(None, SIZE, cx)),
         window_min_size: Some(SMALLEST),
         titlebar: Some(TitlebarOptions {
-            title: Some("Fixture Monitor".into()),
+            title: Some(tr!("Fixture Monitor").into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -195,7 +196,7 @@ fn change(session: &Entity<Session>, cx: &mut App, set: impl FnOnce(&mut Options
     session.update(cx, |session, cx| {
         let mut options = session.ahead().monitor.clone();
         set(&mut options);
-        session.edit("Change the monitor".into(), vec![Command::SetMonitor(options)], cx);
+        session.edit(tr!("Change the monitor").into(), vec![Command::SetMonitor(options)], cx);
     });
 }
 
@@ -204,8 +205,10 @@ fn dimmed_sign(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement +
     let live = &session.read(cx).now().live;
     let master = live.grand_master;
     let text = match live.blackout {
-        true => "Blackout is on".to_owned(),
-        false if master < u8::MAX => format!("Grand master {}", fader::percent(master)),
+        true => tr!("Blackout is on").to_owned(),
+        false if master < u8::MAX => {
+            tr!("Grand master {percent}", percent = fader::percent(master))
+        }
         false => return None,
     };
     let ink = if live.blackout { colours(cx).danger_ink } else { colours(cx).ink };
@@ -218,7 +221,7 @@ fn view_switch(
     shows_stage: bool,
     go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let name = if shows_stage { "DMX View" } else { "2D View" };
+    let name = if shows_stage { tr!("DMX View") } else { tr!("2D View") };
     Button::new("monitor-view").label(name).small().on_click(go)
 }
 
@@ -281,7 +284,7 @@ impl Monitor {
             value: Some(universe),
             title: universe_name(&self.show, universe).into(),
         });
-        let every = Choice { value: None, title: "All universes".into() };
+        let every = Choice { value: None, title: tr!("All universes").into() };
         let items: Vec<_> = std::iter::once(every).chain(named).collect();
         self.universes.update(cx, |field, cx| field.set_items(items, window, cx));
         show_choice(&self.universes, &self.universe, window, cx);
@@ -322,7 +325,7 @@ impl Monitor {
     fn choose_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.font(cx);
         let this = cx.weak_entity();
-        pick_font("Monitor font", now.clone(), window, cx, move |font, cx| {
+        pick_font(tr!("Monitor font"), now.clone(), window, cx, move |font, cx| {
             if font == now {
                 return;
             }
@@ -358,18 +361,18 @@ impl Monitor {
             ))
             .child(divider(cx))
             .child(
-                tool("monitor-font", QlcIcon::Font, "Font", true)
+                tool("monitor-font", QlcIcon::Font, tr!("Font"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_font(window, cx))),
             )
             .child(choice(
                 "monitor-numbers",
-                ["DMX Channels", "Relative Channels"],
+                [tr!("DMX Channels"), tr!("Relative Channels")],
                 options.counts_in_fixture,
                 |options, on| options.counts_in_fixture = on,
             ))
             .child(choice(
                 "monitor-values",
-                ["DMX Values", "Percent Values"],
+                [tr!("DMX Values"), tr!("Percent Values")],
                 options.is_in_percent,
                 |options, on| options.is_in_percent = on,
             ))
@@ -378,9 +381,9 @@ impl Monitor {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().text_sm().text_color(colours(cx).ink_muted).child("Universe"))
+                    .child(div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Universe")))
                     .child(div().id("monitor-universe").test_support().w(rems(13.0)).child(
-                        Select::new(&self.universes).small().accessibility_label("Universe"),
+                        Select::new(&self.universes).small().accessibility_label(tr!("Universe")),
                     )),
             )
     }
@@ -388,8 +391,8 @@ impl Monitor {
     fn channels(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.strips.is_empty() {
             let text = match self.show.fixtures.is_empty() {
-                true => "No fixtures",
-                false => "No fixtures in this universe",
+                true => tr!("No fixtures"),
+                false => tr!("No fixtures in this universe"),
             };
             return empty(text, None, cx).flex_1().into_any_element();
         }
@@ -457,7 +460,7 @@ impl Monitor {
                 .id(("monitor-channel", id * 512 + offset))
                 .test_support()
                 .role(Role::Label)
-                .aria_label(format!("{about}, channel {place}, value {shown}"))
+                .aria_label(tr!("{about}, channel {place}, value {shown}", about, place, shown))
                 .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
                 .w(px(column))
                 .h(px(symbol + 2.0 * line + gap))
@@ -543,7 +546,7 @@ impl Render for Monitor {
                     .bg(colours.danger_soft)
                     .text_color(colours.danger_ink)
                     .child(Icon::new(IconName::TriangleAlert).small())
-                    .child("No connection to the engine. These are the last values.")
+                    .child(tr!("No connection to the engine. These are the last values."))
             }))
     }
 }

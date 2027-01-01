@@ -8,6 +8,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{FOREVER, FunctionId, FunctionKind};
+use qlcrs_language::{text, tr, translate};
 
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -21,8 +22,13 @@ use crate::shows::lengths::measure;
 use crate::theme::sizes;
 
 /// As in QLC+, and the track. Widths are in parts of the text size.
-const COLUMNS: [(&str, f32); 5] =
-    [("Function", 12.0), ("Steps", 4.0), ("Start time", 7.0), ("Duration", 7.0), ("Track", 8.0)];
+const COLUMNS: [(&str, f32); 5] = [
+    (text!("Function"), 12.0),
+    (text!("Steps"), 4.0),
+    (text!("Start time"), 7.0),
+    (text!("Duration"), 7.0),
+    (text!("Track"), 8.0),
+];
 const TRACK: usize = 4;
 /// How much further in a row is than the one that it belongs to.
 const INDENT: Rems = rems(1.25);
@@ -46,7 +52,8 @@ impl ShowEditor {
     ) -> Self {
         cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
         let named = Named::Function(id);
-        let name = cx.new(|cx| NameField::new(session.clone(), named, "Show name", window, cx));
+        let name =
+            cx.new(|cx| NameField::new(session.clone(), named, tr!("Show name"), window, cx));
         let tester = cx.new(|cx| Tester::new(session.clone(), id, cx));
         let rem = window.rem_size();
         let list = cx.new(|cx| {
@@ -120,7 +127,7 @@ impl Render for ShowEditor {
                     DataTable::new(&self.list)
                         .bordered(false)
                         .with_size(Size::Size(row))
-                        .accessibility_label("Functions of the show"),
+                        .accessibility_label(tr!("Functions of the show")),
                 ),
             )
     }
@@ -151,7 +158,7 @@ fn rows_of(board: &Board) -> Vec<Row> {
         Row {
             depth,
             icon: function.map(|function| kind_of(&function.kind).icon),
-            name: function.map_or("Missing".into(), |function| name_of(id, function).into()),
+            name: function.map_or(tr!("Missing").into(), |function| name_of(id, function).into()),
             steps,
             start: None,
             duration: None,
@@ -208,7 +215,7 @@ impl TableDelegate for Rows {
         // The bar for scrolling lies on the last column.
         let right = if index == COLUMNS.len() - 1 { 16.0 } else { 8.0 };
         let width = rems(width).to_pixels(self.rem);
-        Column::new(name, name).width(width).min_width(width).paddings(Edges {
+        Column::new(name, translate(name)).width(width).min_width(width).paddings(Edges {
             left: px(8.0),
             right: px(right),
             ..Edges::default()

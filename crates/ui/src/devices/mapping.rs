@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Request};
 use qlcrs_core::{Node, Role, Show};
+use qlcrs_language::{tr, translate};
 
 use super::lines::{
     DeviceLine, ROLES, Use, connect, full_name, lines, patches, sent_to, universe, used_by,
@@ -134,7 +135,7 @@ impl Mapping {
                 devices.iter().map(|line| TreeItem::new(device_row(line), line.name.clone()));
             let nodes = self.devices.nodes.get(kind).map_or(&[][..], |nodes| nodes);
             let heading = (!nodes.is_empty()).then(|| nodes_row(kind));
-            let heading = heading.map(|row| TreeItem::new(row, "Nodes").disabled(true));
+            let heading = heading.map(|row| TreeItem::new(row, tr!("Nodes")).disabled(true));
             let nodes =
                 nodes.iter().map(|node| TreeItem::new(node_row(kind, node), node.name.clone()));
             let inside = devices.chain(heading).chain(nodes);
@@ -176,9 +177,12 @@ impl Mapping {
         let several = self.several.1.contains(&self.universe);
         let commands = line.and_then(|line| connect(&show, self.universe, line, role, on, several));
         if let Some(commands) = commands {
-            let verb = if on { "Connect" } else { "Disconnect" };
             let universe = universe_name(&show, self.universe);
-            let label = format!("{verb} {} of {universe}", role_name(role));
+            let role = translate(role_name(role));
+            let label = match on {
+                true => tr!("Connect {role} of {universe}", role, universe),
+                false => tr!("Disconnect {role} of {universe}", role, universe),
+            };
             self.session.update(cx, |session, cx| session.edit(label, commands, cx));
         }
     }
@@ -194,13 +198,13 @@ impl Mapping {
                 Use::Never => return cell.into_any_element(),
                 Use::Free | Use::Here(_) => None,
                 Use::Elsewhere(other) => {
-                    Some(format!("In use by {}", universe_name(&self.show, other)))
+                    Some(tr!("In use by {universe}", universe = universe_name(&self.show, other)))
                 }
-                Use::OtherRole if role == Role::Output => Some("In use for feedback".into()),
-                Use::OtherRole => Some("In use as the output".into()),
+                Use::OtherRole if role == Role::Output => Some(tr!("In use for feedback").into()),
+                Use::OtherRole => Some(tr!("In use as the output").into()),
             };
             let line = line.clone();
-            let name = format!("{}, {}", role_name(role), line.name);
+            let name = format!("{}, {}", translate(role_name(role)), line.name);
             let tick = Checkbox::new(id(role_name(role)))
                 .checked(matches!(used, Use::Here(_)))
                 .disabled(why.is_some())
@@ -257,8 +261,8 @@ impl Mapping {
         let look = colours(cx);
         let state = self.devices.adapters.get(kind);
         let bad = match state {
-            Some(AdapterState::Restarting { reason }) => Some(format!("Restarts: {reason}")),
-            Some(AdapterState::Unsupported) => Some("Not supported by QLCrs yet".into()),
+            Some(AdapterState::Restarting { reason }) => Some(tr!("Restarts: {reason}", reason)),
+            Some(AdapterState::Unsupported) => Some(tr!("Not supported by QLCrs yet").into()),
             _ => None,
         };
         let can_set = patches_of_kind(&self.show, kind) > 0;
@@ -268,8 +272,8 @@ impl Mapping {
             .ghost()
             .small()
             .icon(IconName::Settings)
-            .tooltip(if can_set { "Configure" } else { "Nothing is connected" })
-            .accessibility_label(format!("Configure {kind}"))
+            .tooltip(if can_set { tr!("Configure") } else { tr!("Nothing is connected") })
+            .accessibility_label(tr!("Configure {kind}", kind))
             .disabled(!can_set)
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The row would open or close.
@@ -284,10 +288,10 @@ impl Mapping {
             .small()
             .icon(IconName::RotateCw)
             .tooltip(match state {
-                Some(AdapterState::Unsupported) => "Not supported by QLCrs yet".into(),
-                _ => format!("Restart all {kind} devices"),
+                Some(AdapterState::Unsupported) => tr!("Not supported by QLCrs yet").into(),
+                _ => tr!("Restart all {kind} devices", kind),
             })
-            .accessibility_label(format!("Restart all {kind} devices"))
+            .accessibility_label(tr!("Restart all {kind} devices", kind))
             .disabled(!can_restart)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -307,7 +311,9 @@ impl Mapping {
             .child(div().font_medium().child(kind.to_owned()))
             .child(configure)
             .child(restart)
-            .children(is_empty.then(|| div().text_color(look.ink_muted).child("None")))
+            .children(is_empty.then(|| {
+                div().text_color(look.ink_muted).child(tr!("nothing in a list" => "None"))
+            }))
             .children(bad.map(|text| {
                 h_flex()
                     .id(SharedString::from(format!("problem-{kind}")))
@@ -334,19 +340,19 @@ impl Mapping {
             node.universes.iter().filter(|number| !numbers.contains(number)).collect();
         let open = match open[..] {
             [] => String::new(),
-            [number] => format!("Art-Net universe {number}"),
+            [number] => tr!("Art-Net universe {number}", number),
             _ => {
                 let numbers: Vec<_> = open.iter().map(ToString::to_string).collect();
-                format!("Art-Net universes {}", numbers.join(", "))
+                tr!("Art-Net universes {numbers}", numbers = numbers.join(", "))
             }
         };
         let missing = match !got.is_empty() && !open.is_empty() {
-            true => format!("Nothing is sent to {open}"),
+            true => tr!("Nothing is sent to {open}", open),
             false => String::new(),
         };
         let gets = if got.is_empty() { open } else { got.join(", ") };
         let name = [&node.name, &node.description].into_iter().find(|name| !name.is_empty());
-        let shown = name.cloned().unwrap_or_else(|| "No name".into());
+        let shown = name.cloned().unwrap_or_else(|| tr!("No name").into());
         let whole = [&shown, &node.description, &gets, &missing].map(String::as_str);
         let mut whole = whole.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
         whole.dedup();
@@ -358,7 +364,7 @@ impl Mapping {
                 .test_support()
                 .flex_shrink_0()
                 .text_color(look.danger_ink)
-                .child("No answer")
+                .child(tr!("No answer"))
         });
         h_flex()
             .id(row)
@@ -406,7 +412,7 @@ impl Mapping {
             }
             if nodes_row(kind) == *row {
                 let text = div().pl_6().text_sm().text_color(colours(cx).ink_muted);
-                return text.child("Nodes").into_any_element();
+                return text.child(tr!("Nodes")).into_any_element();
             }
             let mut nodes = self.devices.nodes.get(kind).into_iter().flatten();
             if let Some(node) = nodes.find(|node| node_row(kind, node) == *row) {
@@ -421,10 +427,13 @@ impl Mapping {
         let look = colours(cx);
         let used = used_by(&self.show, &self.devices, line).into_iter();
         let mut used: Vec<_> = used
-            .map(|(id, role)| format!("{} of {}", role_name(role), universe_name(&self.show, id)))
+            .map(|(id, role)| {
+                let universe = universe_name(&self.show, id);
+                tr!("{role} of {universe}", role = translate(role_name(role)), universe)
+            })
             .collect();
         if used.is_empty() {
-            used.push("Not used".into());
+            used.push(tr!("Not used").into());
         }
         let name = full_name(&line.adapter, &line.name);
         v_flex()
@@ -456,17 +465,20 @@ fn patches_of_kind(show: &Show, kind: &str) -> usize {
 impl Render for Mapping {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = colours(cx);
-        let titles = h_flex()
-            .h(sizes(cx).row_sm)
-            .flex_shrink_0()
-            .px_2()
-            .gap_2()
-            .border_b_1()
-            .border_color(look.line)
-            .text_sm()
-            .text_color(look.ink_muted)
-            .child(div().flex_1().child("Device"))
-            .children(ROLES.map(|role| div().w(rems(TICK)).flex_shrink_0().child(role_name(role))));
+        let titles =
+            h_flex()
+                .h(sizes(cx).row_sm)
+                .flex_shrink_0()
+                .px_2()
+                .gap_2()
+                .border_b_1()
+                .border_color(look.line)
+                .text_sm()
+                .text_color(look.ink_muted)
+                .child(div().flex_1().child(tr!("Device")))
+                .children(ROLES.map(|role| {
+                    div().w(rems(TICK)).flex_shrink_0().child(translate(role_name(role)))
+                }));
         let this = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             tree_row(row, cx).child(this.update(cx, |this, cx| this.row(entry, cx)))

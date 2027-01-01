@@ -15,6 +15,7 @@ use crate::session::{Session, SoundLevel};
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
 use qlcrs_api::lines::{SOUND, key_of};
+use qlcrs_language::{tr, translate};
 
 /// The widths of the columns behind the name of a device, in rems, as in the other list.
 const TICK: f32 = 5.5;
@@ -87,7 +88,7 @@ impl Audio {
             .border_t_1()
             .border_color(look.line)
             .text_sm()
-            .child(div().flex_shrink_0().child("Level monitor"))
+            .child(div().flex_shrink_0().child(tr!("Level monitor")))
             .child(
                 div()
                     .id("sound-level")
@@ -100,7 +101,7 @@ impl Audio {
                     .child(bar),
             )
             .child(
-                switch("monitor-level", QlcIcon::AudioInput, "Level monitor", true, is_on, cx)
+                switch("monitor-level", QlcIcon::AudioInput, tr!("Level monitor"), true, is_on, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.monitor(this.level.is_none(), cx))),
             )
     }
@@ -121,7 +122,7 @@ impl Audio {
             cell.child(
                 Checkbox::new(id)
                     .checked(is_chosen)
-                    .accessibility_label(format!("{}, {}", role_name(role), line.name))
+                    .accessibility_label(format!("{}, {}", translate(role_name(role)), line.name))
                     .on_change(cx.listener(move |this, &on: &bool, _, cx| {
                         this.choose(device.clone(), role, on, cx);
                     })),
@@ -139,7 +140,7 @@ impl Audio {
                 .text_sm()
                 .text_color(look.danger_ink)
                 .child(Icon::new(IconName::Unplug).small())
-                .child("Not plugged in")
+                .child(tr!("Not plugged in"))
         });
         h_flex()
             .h(sizes(cx).row_sm)
@@ -167,8 +168,8 @@ impl Render for Audio {
         let look = colours(cx);
         let devices = &self.session.read(cx).now().devices;
         let bad = match devices.adapters.get(SOUND) {
-            Some(AdapterState::Restarting { reason }) => Some(format!("Restarts: {reason}")),
-            Some(AdapterState::Unsupported) => Some("QLCrs cannot play sound here".into()),
+            Some(AdapterState::Restarting { reason }) => Some(tr!("Restarts: {reason}", reason)),
+            Some(AdapterState::Unsupported) => Some(tr!("QLCrs cannot play sound here").into()),
             _ => None,
         };
         let problems: Vec<_> = bad.into_iter().chain(devices.settings_problem.clone()).collect();
@@ -183,11 +184,10 @@ impl Render for Audio {
             .border_color(look.line)
             .text_sm()
             .text_color(look.ink_muted)
-            .child(div().flex_1().min_w_0().child("Device"))
-            .children(
-                SOUND_ROLES
-                    .map(|role| h_flex().w(rems(TICK)).flex_shrink_0().child(role_name(role))),
-            );
+            .child(div().flex_1().min_w_0().child(tr!("Device")))
+            .children(SOUND_ROLES.map(|role| {
+                h_flex().w(rems(TICK)).flex_shrink_0().child(translate(role_name(role)))
+            }));
         v_flex()
             .size_full()
             .child(titles)
