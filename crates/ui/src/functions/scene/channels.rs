@@ -137,10 +137,10 @@ pub fn all_of(show: &Show, among: impl IntoIterator<Item = FixtureId>) -> Vec<Ch
 /// without any channel, as in QLC+.
 pub fn set(values: &mut Values, channels: &[Channel], value: Option<u8>) {
     for (fixture, channel) in channels {
-        let fixture = values.entry(*fixture).or_default();
         match value {
-            Some(value) => _ = fixture.insert(*channel, value),
-            None => _ = fixture.remove(channel),
+            Some(value) => _ = values.entry(*fixture).or_default().insert(*channel, value),
+            // Leaving a channel alone brings no fixture into the scene.
+            None => _ = values.get_mut(fixture).and_then(|fixture| fixture.remove(channel)),
         }
     }
 }

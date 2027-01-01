@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    ChannelGroup, Colour, Command, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupId,
-    LiveAction, Merge, Modifier, PatternRef, Scene,
+    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureId, Function,
+    FunctionId, FunctionKind, GroupId, LiveAction, Merge, Modifier, PatternRef, Scene,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::{Screen, open, own_library};
@@ -59,6 +59,8 @@ pub fn tests() -> Vec<Test> {
         scene_copy_paste,
         scene_copy_to_all,
         scene_several_fixtures,
+        scene_channel_groups,
+        scene_channel_group_fader,
         scene_name,
         scene_live,
         scene_blind,
@@ -126,6 +128,7 @@ const FRONT: FixtureId = FixtureId(0);
 pub const DIMMERS: FixtureId = FixtureId(1);
 /// Of the same type and mode as [`FRONT`]. Only tests that add it have it.
 const TWIN: FixtureId = FixtureId(50);
+const REDS: ChannelsGroupId = ChannelsGroupId(0);
 
 /// Opens the test project in a window. The name keeps the engines of the tests apart.
 pub fn in_window(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
@@ -691,6 +694,77 @@ fn scene_keeps_empty_fixtures() {
         click_with(screen, channel("tick", (FRONT, 1)), Modifiers::none(), cx);
         screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
         assert!(is_there(screen, ("strip", FRONT.0 as usize), cx));
+    });
+}
+
+/// Opens the test scene with a group of channels in the show, of a fixture that is in the scene and
+/// of one that is not.
+fn with_group(name: &str, story: fn(&Screen, &mut TestAppContext)) {
+    in_window(name, move |screen, cx| {
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let mut twin = show.fixtures[&FRONT].clone();
+        twin.address = 200;
+        let channels = vec![(FRONT, 1), (TWIN, 1), (TWIN, 2)];
+        let group = ChannelsGroup { name: "Reds".into(), channels, level: 0, input: None };
+        let commands =
+            vec![Command::PutFixture(TWIN, twin), Command::PutChannelsGroup(REDS, group)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| !session.now().show.channels_groups.is_empty());
+        screen.click(row(PALETTES), cx);
+        view(screen, 0, cx);
+        screen.click(("scene-group", REDS.0 as usize), cx);
+        screen.wait(cx, |session| value(session, (TWIN, 2)) == Some(0));
+        story(screen, cx);
+    });
+}
+
+fn scene_channel_groups() {
+    with_group("story-channel-groups", |screen, cx| {
+        screen.session.read_with(cx, |session, _| {
+            // Ticking alone changes no value that was there.
+            assert_eq!(value(session, (FRONT, 1)), Some(9));
+            assert_eq!(value(session, (TWIN, 1)), Some(0));
+            assert_eq!(value(session, (TWIN, 0)), None, "not in the group");
+        });
+        assert!(is_there(screen, ("scene-fixture", TWIN.0 as usize), cx));
+        screen.click("untick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            assert!(scene.channels_groups.is_empty());
+            assert!(scene.values.contains_key(&TWIN), "fixtures stay");
+        });
+        // The value comes back with the tick.
+        screen.click("tick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)) == Some(9));
+        screen.click(("scene-fixture", TWIN.0 as usize), cx);
+        screen.click("remove-fixtures", cx);
+        screen.wait(cx, |session| value(session, (TWIN, 1)).is_none());
+        screen.click("untick-groups", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        assert!(!is_there(screen, ("scene-fixture", TWIN.0 as usize), cx));
+    });
+}
+
+fn scene_channel_group_fader() {
+    with_group("story-group-fader", |screen, cx| {
+        view(screen, 1, cx);
+        screen.click(SharedString::from(format!("value-group-{}", REDS.0)), cx);
+        screen.write("120", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            [(FRONT, 1), (TWIN, 1), (TWIN, 2)].iter().all(|&at| value(session, at) == Some(120))
+        });
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            assert_eq!(scene.channels_groups, [(REDS, 120)]);
+            assert_eq!(value(session, (FRONT, 2)), None, "not in the group");
+        });
+        // One step back takes all of it back.
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| {
+            value(session, (FRONT, 1)) == Some(9) && value(session, (TWIN, 1)) == Some(0)
+        });
     });
 }
 

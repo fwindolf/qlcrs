@@ -1,0 +1,143 @@
+//! The groups of channels that have a fader in a scene.
+
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::*;
+use qlcrs_core::{ChannelsGroup, ChannelsGroupId, Show};
+
+use super::channels::{self, Channel};
+use super::{Fader, Groups, SceneEditor};
+use crate::icons::QlcIcon;
+use crate::shared::channel_mark::channel_mark;
+use crate::shared::parts::{divider, tool, toolbar};
+use crate::theme::{colours, sizes};
+
+/// In rems. Names of groups are longer than those of channels.
+pub const COLUMN: f32 = 7.0;
+
+fn find(show: &Show, id: ChannelsGroupId) -> Option<&ChannelsGroup> {
+    show.channels_groups.iter().find(|(known, _)| *known == id).map(|(_, group)| group)
+}
+
+pub fn channels_of(show: &Show, id: ChannelsGroupId) -> Vec<Channel> {
+    let channels = find(show, id).into_iter().flat_map(|group| group.channels.iter().copied());
+    channels.filter(|(fixture, _)| show.fixtures.contains_key(fixture)).collect()
+}
+
+impl SceneEditor {
+    /// Lets the scene control the channels of these groups, or leaves them to other functions.
+    /// Fixtures that are not in the scene yet are added, as in QLC+.
+    fn tick_groups(&mut self, ids: &[ChannelsGroupId], on: bool, cx: &mut Context<Self>) {
+        if !on {
+            let show = self.show(cx).clone();
+            ids.iter().for_each(|&id| self.remember(&channels_of(&show, id), cx));
+        }
+        let last = self.last.clone();
+        let what = if on { "Tick channels groups" } else { "Untick channels groups" };
+        let change = |show: &Show, values: &mut _, groups: &mut Groups| {
+            for &id in ids {
+                let is_in = groups.iter().any(|(known, _)| *known == id);
+                let channels = channels_of(show, id);
+                match on {
+                    true if !is_in => {
+                        groups.push((id, 0));
+                        channels::tick(values, &channels, |channel| last.get(channel).copied());
+                    }
+                    false if is_in => {
+                        groups.retain(|(known, _)| *known != id);
+                        channels::set(values, &channels, None);
+                    }
+                    _ => {}
+                }
+            }
+        };
+        self.change_groups(what, cx, change);
+    }
+
+    /// All groups of the show, with those ticked that the scene has. Nothing if there are none.
+    pub(super) fn group_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let all = self.show(cx).channels_groups.clone();
+        if all.is_empty() {
+            return None;
+        }
+        let ticked = self.groups(cx);
+        let is_ticked = |id| ticked.iter().any(|(known, _)| *known == id);
+        let rows: Vec<_> = all
+            .iter()
+            .map(|&(id, ref group)| {
+                let tick = Checkbox::new(("scene-group", id.0 as usize))
+                    .checked(is_ticked(id))
+                    .label(group.name.clone())
+                    .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                        this.tick_groups(&[id], *on, cx);
+                    }));
+                h_flex().flex_shrink_0().h(sizes().row_sm).px_3().child(tick)
+            })
+            .collect();
+        let tick_all = |on: bool| {
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                let ids: Vec<_> = this.show(cx).channels_groups.iter().map(|(id, _)| *id).collect();
+                this.tick_groups(&ids, on, cx);
+            }
+        };
+        let tools = toolbar(cx)
+            .child(div().px_2().text_sm().font_medium().child("Channels Groups"))
+            .child(divider(cx))
+            .child(
+                tool("tick-groups", QlcIcon::Check, "Select all groups", ticked.len() < all.len())
+                    .on_click(cx.listener(tick_all(true))),
+            )
+            .child(
+                tool("untick-groups", QlcIcon::Uncheck, "Deselect all groups", !ticked.is_empty())
+                    .on_click(cx.listener(tick_all(false))),
+            );
+        Some(
+            v_flex()
+                .flex_1()
+                .h_full()
+                .border_l_1()
+                .border_color(colours(cx).line)
+                .child(tools)
+                .child(
+                    v_flex()
+                        .id("scene-groups")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(rows),
+                ),
+        )
+    }
+
+    /// The groups with a fader: those that the scene has, if they move anything in it.
+    pub(super) fn group_ids(&self, cx: &App) -> Vec<ChannelsGroupId> {
+        let ids = self.groups(cx).into_iter().map(|(id, _)| id);
+        ids.filter(|id| !self.moved_by(Fader::Group(*id), cx).is_empty()).collect()
+    }
+
+    pub(super) fn group_faders(
+        &self,
+        ids: &[ChannelsGroupId],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let show = self.show(cx).clone();
+        let faders = ids.iter().filter_map(|&id| {
+            let group = find(&show, id)?;
+            let &(fixture, channel) = group.channels.first()?;
+            let known = show.fixtures.get(&fixture).and_then(|fixture| show.channels(fixture));
+            let mark = match known.as_ref().and_then(|known| known.get(usize::from(channel))) {
+                Some(def) => channel_mark(def, cx).into_any_element(),
+                None => Empty.into_any_element(),
+            };
+            Some(self.column(Fader::Group(id), &group.name, mark, cx).into_any_element())
+        });
+        let faders = h_flex()
+            .id("group-faders")
+            .size_full()
+            .items_stretch()
+            .overflow_x_scroll()
+            .track_scroll(&self.groups_scroll)
+            .children(faders.collect::<Vec<_>>());
+        self.across(faders.into_any_element(), &self.groups_scroll)
+    }
+}

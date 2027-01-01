@@ -1,6 +1,7 @@
 //! Sets which channels of its fixtures a scene controls, and to which value.
 
 mod channels;
+mod groups;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +24,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Sequence, Show, Values,
+    ChannelsGroupId, Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Sequence, Show,
+    Values,
 };
 
 use self::channels::{Aspect, Channel, Copied, Ticked};
@@ -70,7 +72,28 @@ const PAGE_STEP: i16 = 16;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     General,
+    Groups,
     Fixtures,
+}
+
+/// Where each group of channels stands that has a fader in the scene.
+type Groups = Vec<(ChannelsGroupId, u8)>;
+
+/// What a fader moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fader {
+    Channel(Channel),
+    Group(ChannelsGroupId),
+}
+
+impl Fader {
+    /// The name of a part of it, for tests and the focus.
+    fn key(self, part: &str) -> SharedString {
+        match self {
+            Self::Channel((fixture, channel)) => format!("{part}-{}-{channel}", fixture.0).into(),
+            Self::Group(id) => format!("{part}-group-{}", id.0).into(),
+        }
+    }
 }
 
 /// Whose values the faders set.
@@ -105,24 +128,52 @@ pub struct SceneEditor {
     is_live: bool,
     is_shown: bool,
     operating: bool,
-    /// The channel whose value is typed at the moment, and the text that was put there first.
-    typing: Option<(Channel, String)>,
+    /// The fader whose value is typed at the moment, and the text that was put there first.
+    typing: Option<(Fader, String)>,
     input: Entity<InputState>,
     /// Ends with the editor.
     _escape: Subscription,
-    /// The channel that was typed last. It gets the focus back, so that the keyboard goes on there.
-    typed: Option<Channel>,
+    /// The fader that was typed last. It gets the focus back, so that the keyboard goes on there.
+    typed: Option<Fader>,
     typed_focus: FocusHandle,
     scroll: VirtualListScrollHandle,
+    groups_scroll: ScrollHandle,
     /// Up and down, for windows that are too low for the faders.
     low: ScrollHandle,
 }
 
 struct Drag {
+    fader: Fader,
     channels: Vec<Channel>,
     from: Pixels,
     start: f32,
     value: f32,
+}
+
+/// Scrolls sideways, and only as far as it takes to see this part.
+fn scroll_to(scroll: &ScrollHandle, left: Pixels, width: Pixels) {
+    let offset = scroll.offset();
+    let x = offset.x.min(scroll.bounds().size.width - left - width).max(-left);
+    scroll.set_offset(point(x, offset.y));
+}
+
+/// The values with an entry for each fixture, also for those that only palettes set.
+fn with_all_fixtures(scene: &Scene) -> Values {
+    let mut values = scene.values.clone();
+    scene.palette_fixtures.iter().for_each(|id| _ = values.entry(*id).or_default());
+    values
+}
+
+/// Palettes are for all fixtures of the scene, in the order in which they were added.
+fn with_values(mut scene: Scene, values: Values) -> Scene {
+    let mut fixtures = scene.palette_fixtures;
+    let before = fixtures.clone();
+    fixtures.retain(|id| values.contains_key(id));
+    if !scene.palettes.is_empty() {
+        fixtures.extend(values.keys().filter(|id| !before.contains(id)));
+    }
+    (scene.values, scene.palette_fixtures) = (values, fixtures);
+    scene
 }
 
 fn sequence_of(session: &Session, id: FunctionId) -> Option<&Sequence> {
@@ -201,6 +252,7 @@ impl SceneEditor {
             typed: None,
             typed_focus: cx.focus_handle().tab_stop(true),
             scroll: VirtualListScrollHandle::new(),
+            groups_scroll: ScrollHandle::new(),
             low: ScrollHandle::new(),
         };
         this.put_on_stage(cx);
@@ -323,53 +375,80 @@ impl SceneEditor {
         fixtures
     }
 
+    /// The groups of channels with a fader here, in the order of the fixtures page.
+    fn groups(&self, cx: &App) -> Groups {
+        let Some(scene) = self.scene(cx) else { return Vec::new() };
+        let level = |id| scene.channels_groups.iter().find(|(known, _)| *known == id);
+        let all = self.show(cx).channels_groups.iter();
+        all.filter_map(|(id, _)| level(*id).copied()).collect()
+    }
+
     fn change(
         &mut self,
         what: &str,
         cx: &mut Context<Self>,
         change: impl FnOnce(&Show, &mut Values),
     ) {
-        let show = self.show(cx).clone();
+        let show = self.session.read(cx).ahead();
+        let id = match self.edited {
+            Edited::Scene(id) => id,
+            Edited::Step { .. } => {
+                return self.change_groups(what, cx, |show, values, _| change(show, values));
+            }
+        };
+        let Some(function) = show.functions.get(&id) else { return };
+        let Some(scene) = function.scene() else { return };
+        let mut values = with_all_fixtures(scene);
+        let before = values.clone();
+        change(&show, &mut values);
+        if values == before {
+            return;
+        }
+        let commands = if values.keys().eq(before.keys()) {
+            // Channel by channel, so that what others change at the same time stays.
+            let changes = channels::changes(&before, &values).map(|((fixture, channel), value)| {
+                Command::SetSceneChannel { scene: id, fixture, channel, value }
+            });
+            changes.collect()
+        } else {
+            let kind = FunctionKind::Scene(with_values(scene.clone(), values));
+            vec![Command::PutFunction(id, Function { kind, ..function.clone() })]
+        };
+        self.send(format!("{what} in {}", function.name), commands, cx);
+    }
+
+    /// The same for the groups of channels with a fader here, too.
+    fn change_groups(
+        &mut self,
+        what: &str,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&Show, &mut Values, &mut Groups),
+    ) {
         let id = match self.edited {
             Edited::Scene(id) => id,
             Edited::Step { sequence, step } => {
                 return self.change_step(sequence, step, what, cx, change);
             }
         };
-        let Some(function) = show.functions.get(&id) else { return };
-        let FunctionKind::Scene(scene) = &function.kind else { return };
-        let fixtures = &scene.palette_fixtures;
-        let mut values = scene.values.clone();
-        fixtures.iter().for_each(|id| _ = values.entry(*id).or_default());
-        let before = values.clone();
-        change(&show, &mut values);
-        if values == before {
+        let show = self.session.read(cx).ahead();
+        let Some(mut function) = show.functions.get(&id).cloned() else { return };
+        let FunctionKind::Scene(scene) = &mut function.kind else { return };
+        let mut values = with_all_fixtures(scene);
+        let before = (values.clone(), scene.channels_groups.clone());
+        change(&show, &mut values, &mut scene.channels_groups);
+        if values == before.0 && scene.channels_groups == before.1 {
             return;
         }
+        *scene = with_values(std::mem::take(scene), values);
         let label = format!("{what} in {}", function.name);
+        self.send(label, vec![Command::PutFunction(id, function)], cx);
+    }
+
+    fn send(&self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
         let blind = !self.is_live;
-        if values.keys().eq(before.keys()) {
-            // Channel by channel, because an edit before this one may still be on its way.
-            let changes = channels::changes(&before, &values).map(|((fixture, channel), value)| {
-                Command::SetSceneChannel { scene: id, fixture, channel, value }
-            });
-            let commands = changes.collect();
-            return self.session.update(cx, |session, cx| match blind {
-                true => session.edit_blind(label, commands, cx),
-                false => session.edit(label, commands, cx),
-            });
-        }
-        // Palettes are for all fixtures of the scene, in the order in which they were added.
-        let mut palette_fixtures: Vec<_> =
-            fixtures.iter().copied().filter(|id| values.contains_key(id)).collect();
-        if !scene.palettes.is_empty() {
-            palette_fixtures.extend(values.keys().filter(|id| !fixtures.contains(id)));
-        }
-        let kind = FunctionKind::Scene(Scene { values, palette_fixtures, ..scene.clone() });
-        let command = Command::PutFunction(id, Function { kind, ..function.clone() });
         self.session.update(cx, |session, cx| match blind {
-            true => session.edit_blind(label, vec![command], cx),
-            false => session.edit(label, vec![command], cx),
+            true => session.edit_blind(label, commands, cx),
+            false => session.edit(label, commands, cx),
         });
     }
 
@@ -379,13 +458,16 @@ impl SceneEditor {
         step: Option<usize>,
         what: &str,
         cx: &mut Context<Self>,
-        change: impl FnOnce(&Show, &mut Values),
+        change: impl FnOnce(&Show, &mut Values, &mut Groups),
     ) {
         let session = self.session.read(cx);
         let Some(mut function) = session.draft(id).cloned() else { return };
         let FunctionKind::Sequence(sequence) = &mut function.kind else { return };
         let Some(mut scene) = session.draft(sequence.scene).cloned() else { return };
-        let FunctionKind::Scene(Scene { values: bound, .. }) = &mut scene.kind else { return };
+        let FunctionKind::Scene(Scene { values: bound, channels_groups, .. }) = &mut scene.kind
+        else {
+            return;
+        };
         let mut values = match step {
             Some(step) => match sequence.steps.get(step) {
                 Some(step) => step.values.clone(),
@@ -395,9 +477,9 @@ impl SceneEditor {
         };
         // Also the fixtures without channels, which only the scene knows.
         bound.keys().for_each(|id| _ = values.entry(*id).or_default());
-        let before = values.clone();
-        change(&session.now().show, &mut values);
-        if values == before {
+        let before = (values.clone(), channels_groups.clone());
+        change(&session.now().show, &mut values, channels_groups);
+        if values == before.0 && *channels_groups == before.1 {
             return;
         }
         let label = match step {
@@ -408,11 +490,21 @@ impl SceneEditor {
         set_values(sequence, bound, step, values);
         let commands =
             vec![Command::PutFunction(bound_id, scene), Command::PutFunction(id, function)];
-        let blind = !self.is_live;
-        self.session.update(cx, |session, cx| match blind {
-            true => session.edit_blind(label, commands, cx),
-            false => session.edit(label, commands, cx),
-        });
+        self.send(label, commands, cx);
+    }
+
+    /// The channels that this fader moves.
+    fn moved_by(&self, fader: Fader, cx: &App) -> Vec<Channel> {
+        match fader {
+            Fader::Channel(channel) => self.together(channel, cx),
+            Fader::Group(id) => {
+                let mut channels = groups::channels_of(self.show(cx), id);
+                // Only those of its fixtures that are still in the scene, as in QLC+.
+                let fixtures = self.fixtures(cx);
+                channels.retain(|(fixture, _)| fixtures.contains(fixture));
+                channels
+            }
+        }
     }
 
     /// The channels that change together with this one.
@@ -420,6 +512,16 @@ impl SceneEditor {
         match self.selected.contains(&channel.0) {
             true => channels::on_each(self.show(cx), channel, self.scope(cx)),
             false => vec![channel],
+        }
+    }
+
+    /// Keeps the values of channels that are about to be unticked, for ticking them again.
+    fn remember(&mut self, channels: &[Channel], cx: &App) {
+        for &(fixture, channel) in channels {
+            let value = self.values(cx).and_then(|values| values.get(&fixture)?.get(&channel));
+            if let Some(&value) = value {
+                self.last.insert((fixture, channel), value);
+            }
         }
     }
 
@@ -431,32 +533,71 @@ impl SceneEditor {
             });
             return;
         }
-        for &(fixture, channel) in channels {
-            let value = self.values(cx).and_then(|values| values.get(&fixture)?.get(&channel));
-            if let Some(&value) = value {
-                self.last.insert((fixture, channel), value);
-            }
-        }
+        self.remember(channels, cx);
         self.change("Untick channels", cx, |_, values| channels::set(values, channels, None));
     }
 
-    fn set(&mut self, channels: &[Channel], value: u8, cx: &mut Context<Self>) {
-        self.change("Change values", cx, |_, values| channels::set(values, channels, Some(value)));
+    fn set(&mut self, fader: Fader, value: u8, cx: &mut Context<Self>) {
+        const WHAT: &str = "Change values";
+        let channels = self.moved_by(fader, cx);
+        match fader {
+            Fader::Channel(_) => self.change(WHAT, cx, |_, values| {
+                channels::set(values, &channels, Some(value));
+            }),
+            Fader::Group(id) => self.change_groups(WHAT, cx, |_, values, groups| {
+                channels::set(values, &channels, Some(value));
+                groups
+                    .iter_mut()
+                    .filter(|(known, _)| *known == id)
+                    .for_each(|group| group.1 = value);
+            }),
+        }
     }
 
     /// What the fader shows: the value, or what it was before the channel was unticked.
-    fn value_of(&self, channel: Channel, cx: &App) -> u8 {
-        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.channels.contains(&channel)) {
+    fn value_of(&self, fader: Fader, cx: &App) -> u8 {
+        let is_held = |drag: &&Drag| match fader {
+            Fader::Channel(channel) => drag.channels.contains(&channel),
+            Fader::Group(_) => drag.fader == fader,
+        };
+        if let Some(drag) = self.drag.as_ref().filter(is_held) {
             return drag.value.round() as u8;
         }
-        let set = self.values(cx).and_then(|values| values.get(&channel.0)?.get(&channel.1));
-        set.or_else(|| self.last.get(&channel)).copied().unwrap_or(0)
+        match fader {
+            Fader::Channel(channel) => {
+                let set =
+                    self.values(cx).and_then(|values| values.get(&channel.0)?.get(&channel.1));
+                set.or_else(|| self.last.get(&channel)).copied().unwrap_or(0)
+            }
+            // Not the level that the scene stores, because the channels can be changed without it.
+            Fader::Group(_) => {
+                let channels = self.moved_by(fader, cx).into_iter().map(Fader::Channel);
+                channels.map(|channel| self.value_of(channel, cx)).max().unwrap_or(0)
+            }
+        }
     }
 
-    fn begin_drag(&mut self, channel: Channel, at: Pixels, cx: &mut Context<Self>) {
-        let value = f32::from(self.value_of(channel, cx));
-        let channels = self.together(channel, cx);
-        self.drag = Some(Drag { channels, from: at, start: value, value });
+    /// The value to read and type, or nothing if the channels of the fader differ.
+    fn shown_value(&self, fader: Fader, cx: &App) -> Option<u8> {
+        let is_held = self.drag.as_ref().is_some_and(|drag| drag.fader == fader);
+        let value = self.value_of(fader, cx);
+        let is_mixed = match fader {
+            Fader::Channel(_) => false,
+            Fader::Group(_) => {
+                let channels = self.moved_by(fader, cx);
+                let values = self.values(cx);
+                let ticked = values.map_or(Ticked::None, |all| channels::ticked(all, &channels));
+                let same = |channel| self.value_of(Fader::Channel(channel), cx) == value;
+                ticked == Ticked::Some || !channels.into_iter().all(same)
+            }
+        };
+        (is_held || !is_mixed).then_some(value)
+    }
+
+    fn begin_drag(&mut self, fader: Fader, at: Pixels, cx: &mut Context<Self>) {
+        let value = f32::from(self.value_of(fader, cx));
+        let channels = self.moved_by(fader, cx);
+        self.drag = Some(Drag { fader, channels, from: at, start: value, value });
         cx.notify();
     }
 
@@ -472,7 +613,7 @@ impl SceneEditor {
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         if drag.value.round() != drag.start {
-            self.set(&drag.channels, drag.value.round() as u8, cx);
+            self.set(drag.fader, drag.value.round() as u8, cx);
         }
         cx.notify();
     }
@@ -487,8 +628,8 @@ impl SceneEditor {
         was_held
     }
 
-    fn step(&mut self, channel: Channel, key: &str, cx: &mut Context<Self>) -> bool {
-        let value = i16::from(self.value_of(channel, cx));
+    fn step(&mut self, fader: Fader, key: &str, cx: &mut Context<Self>) -> bool {
+        let value = i16::from(self.value_of(fader, cx));
         let value = match key {
             "up" => value + 1,
             "down" => value - 1,
@@ -498,14 +639,14 @@ impl SceneEditor {
             "end" => 0,
             _ => return false,
         };
-        self.set(&self.together(channel, cx), value.clamp(0, 255) as u8, cx);
+        self.set(fader, value.clamp(0, 255) as u8, cx);
         true
     }
 
-    fn begin_typing(&mut self, channel: Channel, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.value_of(channel, cx).to_string();
-        self.typing = Some((channel, value.clone()));
-        self.typed = Some(channel);
+    fn begin_typing(&mut self, fader: Fader, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.shown_value(fader, cx).map_or_else(String::new, |value| value.to_string());
+        self.typing = Some((fader, value.clone()));
+        self.typed = Some(fader);
         self.input.update(cx, |input, cx| {
             input.set_value(value, window, cx);
             input.focus(window, cx);
@@ -516,23 +657,28 @@ impl SceneEditor {
 
     /// Without Enter, only a value that was changed is taken. Passing by ticks no channel.
     fn take_typed(&mut self, confirmed: bool, cx: &mut Context<Self>) {
-        let Some((channel, before)) = self.typing.take() else { return };
+        let Some((fader, before)) = self.typing.take() else { return };
         let typed = self.input.read(cx).value();
         if let Ok(value) = typed.trim().parse::<u32>().map(|value| value.min(255) as u8)
             && (confirmed || typed != before)
         {
-            self.set(&self.together(channel, cx), value, cx);
+            self.set(fader, value, cx);
         }
         cx.notify();
     }
 
     /// Goes on with the channel beside the one that is typed, also into the next fixture.
     fn type_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((channel, _)) = self.typing else { return };
-        let fixtures = self.fixtures(cx);
-        let all = channels::all_of(self.show(cx), fixtures.iter().copied());
+        let Some((fader, _)) = self.typing else { return };
+        let all: Vec<_> = match fader {
+            Fader::Channel(_) => channels::all_of(self.show(cx), self.fixtures(cx))
+                .into_iter()
+                .map(Fader::Channel)
+                .collect(),
+            Fader::Group(_) => self.group_ids(cx).into_iter().map(Fader::Group).collect(),
+        };
         self.take_typed(false, cx);
-        let index = all.iter().position(|other| *other == channel);
+        let index = all.iter().position(|other| *other == fader);
         let next = index.and_then(|index| match forward {
             true => all.get(index + 1),
             false => all.get(index.checked_sub(1)?),
@@ -545,16 +691,22 @@ impl SceneEditor {
         }
     }
 
-    /// Scrolls to the column of a channel.
-    fn reveal(&self, channel: Channel, rem: Pixels, cx: &App) {
+    /// Scrolls to the column of a fader.
+    fn reveal(&self, fader: Fader, rem: Pixels, cx: &App) {
+        let channel = match fader {
+            Fader::Channel(channel) => channel,
+            Fader::Group(id) => {
+                let index = self.group_ids(cx).iter().position(|other| *other == id).unwrap_or(0);
+                let left = rems(index as f32 * groups::COLUMN).to_pixels(rem);
+                let width = rems(groups::COLUMN).to_pixels(rem);
+                return scroll_to(&self.groups_scroll, left, width);
+            }
+        };
         let show = self.show(cx);
         let before = self.fixtures(cx).into_iter().take_while(|id| *id != channel.0);
         let left: f32 = before.map(|id| strip_width(show, id)).sum();
         let left = rems(left + STRIP_PADDING + f32::from(channel.1) * COLUMN).to_pixels(rem);
-        let right = left + rems(COLUMN).to_pixels(rem);
-        let (offset, width) = (self.scroll.offset(), self.scroll.bounds().size.width);
-        let x = offset.x.min(width - right).max(-left);
-        self.scroll.set_offset(point(x, offset.y));
+        scroll_to(&self.scroll, left, rems(COLUMN).to_pixels(rem));
     }
 
     fn select(&mut self, id: FixtureId, modifiers: Modifiers, cx: &mut Context<Self>) {
@@ -627,7 +779,8 @@ impl SceneEditor {
 
     fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scope = self.scope(cx);
-        let none = scope.is_empty();
+        // The list of channel groups has buttons like these beside it, as in QLC+.
+        let none = scope.is_empty() || self.view == View::General && self.selected.is_empty();
         let one = scope.iter().filter(|id| self.selected.contains(id)).count() == 1;
         let tick_all = |on: bool| {
             move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
@@ -759,7 +912,7 @@ impl SceneEditor {
                 .children(rows)
                 .into_any_element(),
         };
-        h_flex().size_full().items_stretch().child(list).child(
+        let fixtures = h_flex().flex_1().h_full().items_stretch().child(list).child(
             v_flex()
                 .p_2()
                 .gap_1()
@@ -778,7 +931,8 @@ impl SceneEditor {
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.remove_fixtures(cx))),
                 ),
-        )
+        );
+        h_flex().size_full().items_stretch().child(fixtures).children(self.group_list(cx))
     }
 
     fn strips(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -803,12 +957,18 @@ impl SceneEditor {
             let strips = fixtures[range].iter();
             strips.filter_map(|&id| this.strip(id, cx)).collect::<Vec<_>>()
         });
-        let (across, low) = (self.scroll.clone(), self.low.clone());
+        let list = list.track_scroll(&self.scroll).size_full();
+        self.across(list.into_any_element(), &self.scroll).into_any_element()
+    }
+
+    /// Faders side by side, which scroll sideways, and up and down in a low window.
+    fn across(&self, faders: AnyElement, scroll: &ScrollHandle) -> impl IntoElement + use<> {
+        let (across, low) = (scroll.clone(), self.low.clone());
         let strips = div()
             .size_full()
             .min_h(rems(LOWEST_STRIP))
             .p_2()
-            .child(list.track_scroll(&self.scroll).size_full())
+            .child(faders)
             // The wheel goes along the fixtures if there is nothing above or below.
             .on_scroll(move |event, window, cx| {
                 let delta = event.delta.pixel_delta(window.line_height());
@@ -838,9 +998,8 @@ impl SceneEditor {
                     .right_0()
                     .bottom_0()
                     .h_3()
-                    .child(Scrollbar::horizontal(&self.scroll)),
+                    .child(Scrollbar::horizontal(scroll)),
             )
-            .into_any_element()
     }
 
     fn strip(&self, id: FixtureId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -852,7 +1011,8 @@ impl SceneEditor {
         let columns: Vec<_> = (0..)
             .zip(channels)
             .map(|(channel, def)| {
-                self.column((id, channel), &def.name, channel_mark(def, cx), cx).into_any_element()
+                let fader = Fader::Channel((id, channel));
+                self.column(fader, &def.name, channel_mark(def, cx), cx).into_any_element()
             })
             .collect();
         let name = SharedString::from(fixture.name.clone());
@@ -901,21 +1061,43 @@ impl SceneEditor {
 
     fn column(
         &self,
-        channel: Channel,
+        fader: Fader,
         name: &str,
         mark: AnyElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let colours = colours(cx);
-        let key = |what: &str| SharedString::from(format!("{what}-{}-{}", channel.0.0, channel.1));
-        let on = self
-            .values(cx)
-            .is_some_and(|values| channels::ticked(values, &[channel]) == Ticked::All)
-            || self.drag.as_ref().is_some_and(|drag| drag.channels.contains(&channel));
-        let value = self.value_of(channel, cx);
+        let key = |part: &str| fader.key(part);
+        let on = match fader {
+            Fader::Channel(channel) => {
+                let values = self.values(cx);
+                values.is_some_and(|values| channels::ticked(values, &[channel]) == Ticked::All)
+                    || self.drag.as_ref().is_some_and(|drag| drag.channels.contains(&channel))
+            }
+            Fader::Group(_) => {
+                let channels = self.moved_by(fader, cx);
+                let values = self.values(cx);
+                values.is_some_and(|values| channels::ticked(values, &channels) != Ticked::None)
+                    || self.drag.as_ref().is_some_and(|drag| drag.fader == fader)
+            }
+        };
+        let shown = match self.shown_value(fader, cx) {
+            Some(value) => SharedString::from(value.to_string()),
+            None => "Mixed".into(),
+        };
+        let value = self.value_of(fader, cx);
         let name = SharedString::from(name.to_owned());
-        let title = SharedString::from(format!("{}: {name}", channel.1 + 1));
-        let is_typed = self.typing.as_ref().is_some_and(|(typed, _)| *typed == channel);
+        let (place, width) = match fader {
+            Fader::Channel((_, channel)) => {
+                (Some(SharedString::from((channel + 1).to_string())), COLUMN)
+            }
+            Fader::Group(_) => (None, groups::COLUMN),
+        };
+        let title = match &place {
+            Some(place) => format!("{place}: {name}").into(),
+            None => name.clone(),
+        };
+        let is_typed = self.typing.as_ref().is_some_and(|(typed, _)| *typed == fader);
         let field = match is_typed {
             true => div()
                 .key_context(VALUE)
@@ -935,12 +1117,12 @@ impl SceneEditor {
                     Input::new(&self.input).small().px_0().text_center().aria_label(title.clone()),
                 )
                 .into_any_element(),
-            false => number(value.to_string())
+            false => number(shown.clone())
                 .id(key("value"))
                 .role(Role::Button)
-                .aria_label(format!("{title}, value {value}"))
+                .aria_label(format!("{title}, value {shown}"))
                 .tab_index(0)
-                .when(self.typed == Some(channel), |value| value.track_focus(&self.typed_focus))
+                .when(self.typed == Some(fader), |value| value.track_focus(&self.typed_focus))
                 .test_support()
                 .w_full()
                 .flex_shrink_0()
@@ -955,13 +1137,13 @@ impl SceneEditor {
                 .focus_visible(|style| style.border_color(colours.edit_ink))
                 .hover(|style| style.bg(colours.hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_typing(channel, window, cx);
+                    this.begin_typing(fader, window, cx);
                 }))
                 .into_any_element(),
         };
-        let part = f32::from(value) / 255.0;
+        let handle_place = f32::from(value) / 255.0;
         let travel = self.travel.clone();
-        let fader = div()
+        let track = div()
             .id(key("fader"))
             .role(Role::Slider)
             .aria_label(title.clone())
@@ -1005,14 +1187,14 @@ impl SceneEditor {
                             .left(relative(0.5))
                             .ml(px(-2.0))
                             .w(px(4.0))
-                            .h(relative(part))
+                            .h(relative(handle_place))
                             .rounded_full()
                             .bg(colours.ink_muted),
                     )
                     .child(
                         div()
                             .absolute()
-                            .bottom(relative(part))
+                            .bottom(relative(handle_place))
                             .left_2()
                             .right_2()
                             .h(rems(CAP))
@@ -1026,34 +1208,41 @@ impl SceneEditor {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin_drag(channel, event.position.y, cx);
+                    this.begin_drag(fader, event.position.y, cx);
                 }),
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
-                if !key.modifiers.modified() && this.step(channel, &key.key, cx) {
+                if !key.modifiers.modified() && this.step(fader, &key.key, cx) {
                     cx.stop_propagation();
                 }
             }));
-        let tick = Checkbox::new(key("tick"))
-            .checked(on)
-            .accessibility_label(title.clone())
-            .on_change(cx.listener(move |this, on: &bool, window, cx| {
-                // The modifiers of the click, because a box does not tell them.
-                let channels = match window.modifiers().secondary(cx) {
-                    true => channels::on_same_type(this.show(cx), channel, this.fixtures(cx)),
-                    false => this.together(channel, cx),
-                };
-                this.tick(&channels, *on, cx);
-            }));
+        let tick = match fader {
+            Fader::Group(_) => None,
+            Fader::Channel(channel) => Some(
+                Checkbox::new(key("tick"))
+                    .checked(on)
+                    .accessibility_label(title.clone())
+                    .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                        // The modifiers of the click, because a box does not tell them.
+                        let channels = match window.modifiers().secondary(cx) {
+                            true => {
+                                channels::on_same_type(this.show(cx), channel, this.fixtures(cx))
+                            }
+                            false => this.together(channel, cx),
+                        };
+                        this.tick(&channels, *on, cx);
+                    })),
+            ),
+        };
         v_flex()
             .id(key("channel"))
-            .w(rems(COLUMN))
+            .w(rems(width))
             .flex_shrink_0()
             .px_1()
             .gap_2()
             .items_center()
-            .child(tick)
+            .children(tick)
             .child(
                 v_flex()
                     .w_full()
@@ -1064,7 +1253,7 @@ impl SceneEditor {
                     .when(!on && !is_typed, |channel| channel.opacity(0.45))
                     .child(mark)
                     .child(field)
-                    .child(fader),
+                    .child(track),
             )
             .child(
                 v_flex()
@@ -1073,8 +1262,16 @@ impl SceneEditor {
                     .items_center()
                     .text_xs()
                     .text_color(colours.ink_muted)
-                    .child(number((channel.1 + 1).to_string()))
-                    .child(div().w_full().h_9().text_center().line_clamp(2).child(name)),
+                    .children(place.map(number))
+                    .child(
+                        div()
+                            .w_full()
+                            .h_9()
+                            .text_center()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .child(name),
+                    ),
             )
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
     }
@@ -1110,11 +1307,22 @@ impl SceneEditor {
 impl Render for SceneEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.fixtures(cx).iter().filter(|id| self.selected.contains(id)).count();
-        let content = match self.view {
+        let groups = self.group_ids(cx);
+        // As in QLC+, there is no tab for them without any.
+        let views: &[_] = match groups.is_empty() {
+            true => &[(View::General, "General"), (View::Fixtures, "All fixtures")],
+            false => &[
+                (View::General, "General"),
+                (View::Groups, "Channels Groups"),
+                (View::Fixtures, "All fixtures"),
+            ],
+        };
+        let index = views.iter().position(|(view, _)| *view == self.view).unwrap_or(0);
+        let content = match views[index].0 {
             View::General => self.general(cx).into_any_element(),
+            View::Groups => self.group_faders(&groups, cx).into_any_element(),
             View::Fixtures => self.strips(window, cx),
         };
-        let views = [View::General, View::Fixtures];
         v_flex()
             .size_full()
             .child(self.tools(cx))
@@ -1126,10 +1334,10 @@ impl Render for SceneEditor {
                     .child(
                         TabBar::new("scene-views")
                             .segmented()
-                            .selected_index(usize::from(self.view == View::Fixtures))
-                            .children(["General", "All fixtures"])
+                            .selected_index(index)
+                            .children(views.iter().map(|(_, name)| *name))
                             .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                                this.view = views[*index];
+                                this.view = views[*index].0;
                                 cx.notify();
                             })),
                     )

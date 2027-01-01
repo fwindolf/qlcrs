@@ -15,14 +15,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 5 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 8 |
-| [Functions](#functions) | 19 | 7 | 11 | 1 | 10 |
+| [Functions](#functions) | 19 | 7 | 11 | 1 | 11 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 21 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 2 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 46 |
+| **All** | 124 | 52 | 40 | 32 | 47 |
 
 ## Main window
 
@@ -67,7 +67,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Function wizard: Introduction, Fixtures, Functions, Virtual Console | dialog | functionwizard | `wizard-functions`, `wizard-odd-even`, `wizard-widgets` | Functions: function wizard | no |
 | Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | partly |
 | Scene editor, tab of a fixture, and tab All fixtures | editor | sceneeditor<br>fixtureconsole<br>consolechannel | `scene-one-tab-per-fixture`, `scene-all-channels-view`, `scene-tick-channel`, `scene-untick-channel`, `scene-fader`, `scene-type-value`, `scene-copy-selected-channels` | Functions: scene editor, partly: without `scene-copy-selected-channels` | partly |
-| Scene editor, tab Channel groups | editor | groupsconsole | `scene-channel-group-fader` | no | no |
+| Scene editor, tab Channels Groups | editor | groupsconsole | `scene-channel-group-fader` | no | yes |
 | Menu of a channel: ranges, colours and gobos | menu | consolechannel<br>clickandgowidget | `scene-pick-capability` | Functions: scene editor | no |
 | Position tool | dialog | positiontool | `scene-position-tool` | Functions: scene editor | no |
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | partly |

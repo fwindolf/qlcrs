@@ -14,6 +14,9 @@ tree, as in QLC+ 4.
 - A fader follows the hand and never jumps to it. The scene gets the value when it is let go, as one step for undo.
 - A click on a value types it. Tab goes to the next channel, also into the next fixture.
 - Clearing a checkbox keeps the last value until the editor is closed, so ticking it again brings it back.
+- If the show has channel groups, "General" lists them, too. Ticking one adds its fixtures and ticks its channels, and
+  the tab "Channels Groups" has a fader for it that sets them all to the same value.
+  The fader shows the value its channels have, and "Mixed" if they differ. QLC+ shows where the fader was last.
 - Copy, paste and copy to all take ticks and values.
 
 The preview shows an earlier arrangement with one row for each fixture. Take its colours and states only.
