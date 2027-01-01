@@ -52,15 +52,17 @@ pub use console::{
     ClockEntry, ClockKind, Console, ConsoleSize, Control, CueList, DialFunction, DialPart,
     DialPreset, Elsewhere, FIRST_PRESET, Feedback, Frame, GrandMaster, Level, PadAxis, PadHead,
     PadLights, PadPoint, PadPreset, PadRange, Page, Pages, PlayButtons, PresetAction, SideFader,
-    Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget,
-    WidgetId, WidgetKind, XyPad, console_pages,
+    Signal, SkipWhenStopped, Slider, SliderDrives, Solo, SpareConsole, SpeedDial, Style, Trigger,
+    Widget, WidgetId, WidgetKind, XyPad, console_pages,
 };
 pub use cue::{CueAction, CueProgress, CueState, Playing};
 pub use definition::{
     ALIAS, CapabilityPreset, CapabilityRow, ChannelPreset, DefProblem, FIXTURE_KINDS, Needs,
     capability_presets, channel_presets,
 };
-pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState, level_shade};
+pub use desk::{
+    ButtonState, DeskAction, DeskLight, DeskState, WidgetState, desk_after_change_over, level_shade,
+};
 pub use dial::{DialAction, Tapping};
 pub use dump::Dump;
 pub use efx::{Axis, Drives, Efx, EfxFixture, EfxPreview, Shape, Spread, gradient};

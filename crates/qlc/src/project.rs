@@ -256,6 +256,9 @@ pub fn read_project_with(
     let lost = lost.map(|what| Skipped::ChangedInQlc { what });
     // What is new comes before what is missing each time.
     import.skipped.splice(..0, lost);
+    let (skipped, spare) = companion.complete_spare(&mut import.show, library)?;
+    import.skipped.extend(skipped);
+    import.original.spare = spare;
     Ok(import)
 }
 

@@ -7,8 +7,8 @@ use crate::duration;
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize, CueStack,
     CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Level, Matrix,
-    Merge, Modifier, Monitor, Palette, PaletteId, Place, Script, StagePlan, Timeline, Universe,
-    WidgetId,
+    Merge, Modifier, Monitor, Palette, PaletteId, Place, Script, SpareConsole, StagePlan, Timeline,
+    Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -610,6 +610,9 @@ pub struct Show {
     pub console: Console,
     #[serde(default)]
     pub console_size: ConsoleSize,
+    /// A second console that can be rebuilt while the other one is in use.
+    #[serde(default)]
+    pub spare: Option<SpareConsole>,
     #[serde(default)]
     pub grand_master: GrandMaster,
     #[serde(default)]
@@ -685,7 +688,32 @@ impl Show {
     }
 
     pub fn next_widget_id(&self) -> WidgetId {
-        WidgetId(self.console.keys().last().map_or(1, |id| id.0 + 1))
+        let ids = self.widgets_of_both().map(|(_, id, _)| id.0.saturating_add(1));
+        WidgetId(ids.max().unwrap_or(1))
+    }
+
+    /// The widgets of the console in use and of the spare one, and whether they are in the spare one.
+    pub fn widgets_of_both(&self) -> impl Iterator<Item = (bool, WidgetId, &Widget)> {
+        let spare = self.spare.iter().flat_map(|spare| &spare.widgets);
+        let spare = spare.map(|(id, widget)| (true, *id, widget));
+        self.console.iter().map(|(id, widget)| (false, *id, widget)).chain(spare)
+    }
+
+    pub(crate) fn widgets_of_both_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (bool, WidgetId, &mut Widget)> {
+        let spare = self.spare.iter_mut().flat_map(|spare| &mut spare.widgets);
+        let spare = spare.map(|(id, widget)| (true, *id, widget));
+        self.console.iter_mut().map(|(id, widget)| (false, *id, widget)).chain(spare)
+    }
+
+    /// Puts the spare console into use, and returns whether there is one.
+    pub fn swap_consoles(&mut self) -> bool {
+        let Some(spare) = &mut self.spare else { return false };
+        std::mem::swap(&mut self.console, &mut spare.widgets);
+        std::mem::swap(&mut self.console_size, &mut spare.size);
+        spare.is_first = !spare.is_first;
+        true
     }
 
     pub fn channels(&self, fixture: &Fixture) -> Option<Vec<&ChannelDef>> {

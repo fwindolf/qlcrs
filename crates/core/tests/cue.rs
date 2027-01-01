@@ -520,3 +520,18 @@ fn an_edit_and_a_deleted_chaser_are_survived() {
     assert_eq!(after(&mut playback, CueAction::Play), 0);
     assert_eq!(state(&playback).playing, Playing::Stopped);
 }
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    let list = CueList { side_fader: SideFader::Crossfade, fader: control(4), ..list() };
+    let mut playback = playing(&show(list));
+    after(&mut playback, CueAction::Play);
+    input(&mut playback, 4, 200);
+    let before = playback.desk().clone();
+    playback.keep_out(0, 4, 90);
+    input(&mut playback, 4, 95);
+    assert_eq!(*playback.desk(), before);
+    input(&mut playback, 4, 210);
+    assert_ne!(*playback.desk(), before);
+}

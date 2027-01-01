@@ -49,7 +49,7 @@ pub fn tests() -> Vec<Test> {
 const LABEL: WidgetId = WidgetId(104);
 type IsKind = fn(&WidgetKind) -> bool;
 
-fn operate(screen: &Screen, cx: &mut TestAppContext) {
+pub fn operate(screen: &Screen, cx: &mut TestAppContext) {
     screen.click("mode", cx);
     screen.wait(cx, |session| session.now().live.operating);
 }
@@ -112,7 +112,7 @@ fn click_there(screen: &Screen, at: Point<Pixels>, cx: &mut TestAppContext) {
     up(screen, at, cx);
 }
 
-fn drag_by(screen: &Screen, from: Point<Pixels>, by: (f32, f32), cx: &mut TestAppContext) {
+pub fn drag_by(screen: &Screen, from: Point<Pixels>, by: (f32, f32), cx: &mut TestAppContext) {
     down(screen, from, cx);
     let to = from + point(px(by.0), px(by.1));
     let button = Some(MouseButton::Left);
@@ -132,7 +132,7 @@ fn click_with(screen: &Screen, id: WidgetId, modifiers: Modifiers, cx: &mut Test
     click_by_hand(screen, center(screen, on(id), cx), modifiers, cx);
 }
 
-fn undo(screen: &Screen, cx: &mut TestAppContext) {
+pub fn undo(screen: &Screen, cx: &mut TestAppContext) {
     screen.settle(cx);
     screen.press(&["main-z"], cx);
     screen.settle(cx);

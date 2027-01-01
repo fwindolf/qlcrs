@@ -54,7 +54,7 @@ impl Changes {
         }
         let refuse = |part: Part| Err(format!("Somebody else has changed {part} in the meantime."));
         let find = |wanted: &BTreeSet<Part>| {
-            others.iter().find_map(|change| change.parts.intersection(wanted).next().cloned())
+            others.iter().find_map(|change| Part::in_both(&change.parts, wanted).cloned())
         };
         let mut wanted: BTreeSet<_> = edit.commands.iter().filter_map(Command::part).collect();
         // The view of the stage decides what the positions mean.
@@ -99,7 +99,7 @@ impl Ids {
             IdKind::Group => above(show.groups.keys().last().map(|id| id.0)),
             IdKind::ChannelsGroup => above(show.channels_groups.iter().map(|(id, _)| id.0).max()),
             IdKind::Palette => above(show.palettes.keys().last().map(|id| id.0)),
-            IdKind::Widget => above(show.console.keys().last().map(|id| id.0)),
+            IdKind::Widget => show.next_widget_id().0,
         };
         let next = self.next.entry(kind).or_insert(1);
         let first = (*next).max(free);
@@ -154,7 +154,16 @@ impl Ids {
 }
 
 fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
-    commands.iter().filter_map(|command| match command {
+    let spare = commands.iter().filter_map(|command| match command {
+        Command::SetSpare(spare) => spare.as_deref(),
+        _ => None,
+    });
+    let in_spare = spare.flat_map(|it| it.widgets.keys()).map(|id| (IdKind::Widget, id.0));
+    let commands = commands.iter().map(|command| match command {
+        Command::InSpare(command) => command,
+        command => command,
+    });
+    let put = commands.filter_map(|command| match command {
         Command::PutFixture(id, _) => Some((IdKind::Fixture, id.0)),
         Command::PutFunction(id, _) => Some((IdKind::Function, id.0)),
         Command::PutGroup(id, _) => Some((IdKind::Group, id.0)),
@@ -164,5 +173,6 @@ fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
         Command::PutPalette(id, _) => Some((IdKind::Palette, id.0)),
         Command::PutWidget(id, _) => Some((IdKind::Widget, id.0)),
         _ => None,
-    })
+    });
+    put.chain(in_spare)
 }

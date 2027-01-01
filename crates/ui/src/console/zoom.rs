@@ -116,6 +116,7 @@ impl Console {
             .border_color(colours(cx).line)
             .children(shows_master.then(|| self.draw_master(low, cx)))
             .child(Self::zoom_bar(low, cx))
+            .children(self.add_button(cx))
     }
 
     fn zoom_bar(low: bool, cx: &mut Context<Self>) -> Div {

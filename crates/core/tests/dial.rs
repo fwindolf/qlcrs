@@ -241,3 +241,22 @@ fn the_tap_button_blinks_in_the_beat() {
     }
     assert_eq!(changes, [(30, 255), (40, 0), (60, 255), (70, 0), (90, 255), (100, 0)]);
 }
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    let fader = Control { universe: 0, channel: 4, feedback: Feedback::default() };
+    let fader = Trigger { control: Some(fader), key: None };
+    let mut playback =
+        playing(&show(SpeedDial { fader, range: (0, 5000), ..dial(Trigger::default()) }));
+    let input = |playback: &mut Playback, channel, value| {
+        playback.operate(DeskAction::Input { universe: 0, channel, value });
+    };
+    input(&mut playback, 4, 200);
+    let before = playback.desk().clone();
+    playback.keep_out(0, 4, 90);
+    input(&mut playback, 4, 95);
+    assert_eq!(*playback.desk(), before);
+    input(&mut playback, 4, 210);
+    assert_ne!(*playback.desk(), before);
+}

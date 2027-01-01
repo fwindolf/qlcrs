@@ -15,7 +15,7 @@ use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{Disableable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{DefKey, FixtureId, Show};
+use qlcrs_core::{Command, DefKey, FixtureId, Show};
 use qlcrs_language::{count, text, tr, translate};
 
 use self::plan::{COLOURS, Choice, FixtureType, Kind, Makes, Palette};
@@ -554,7 +554,8 @@ impl Render for Wizard {
 }
 
 impl Functions {
-    pub fn open_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The widgets go to the console in use, or to the other one.
+    pub fn open_wizard(&mut self, in_spare: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.read(cx).now().live.operating || window.has_active_dialog(cx) {
             return;
         }
@@ -580,7 +581,7 @@ impl Functions {
             if is_ready {
                 let choice = wizard.choice.clone();
                 // The page may be closed by now.
-                _ = this.update(cx, |this, cx| this.take_wizard(choice, opened, cx));
+                _ = this.update(cx, |this, cx| this.take_wizard(choice, in_spare, opened, cx));
             }
             is_ready
         };
@@ -604,7 +605,7 @@ impl Functions {
     }
 
     /// Gets the patterns from the library, and then makes everything in one step.
-    fn take_wizard(&mut self, choice: Choice, opened: u64, cx: &mut Context<Self>) {
+    fn take_wizard(&mut self, choice: Choice, in_spare: bool, opened: u64, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let missing = choice.missing_patterns(&session.read(cx).ahead());
         cx.spawn(async move |this, cx| {
@@ -616,7 +617,7 @@ impl Functions {
             // The window may be closed by now, or show another project than when the wizard opened.
             _ = this.update(cx, |this, cx| {
                 if this.opened == opened {
-                    this.make_all(&choice, &scripts, cx);
+                    this.make_all(&choice, in_spare, &scripts, cx);
                 }
             });
         })
@@ -626,6 +627,7 @@ impl Functions {
     fn make_all(
         &mut self,
         choice: &Choice,
+        in_spare: bool,
         scripts: &BTreeMap<String, Arc<str>>,
         cx: &mut Context<Self>,
     ) {
@@ -635,9 +637,18 @@ impl Functions {
             let text = tr!("The function wizard cannot change the show in operate mode.");
             return self.session.update(cx, |session, cx| session.tell(text, cx));
         }
-        let mut made = choice.make(&session.ahead(), scripts);
+        let mut show = session.ahead();
+        if in_spare && !Arc::make_mut(&mut show).swap_consoles() {
+            // Somebody has deleted it while the wizard was open.
+            let text = tr!("The second console is gone.");
+            return self.session.update(cx, |session, cx| session.tell(text, cx));
+        }
+        let mut made = choice.make(&show, scripts);
         if session.now().is_qlc5 {
             suit_qlc5(&mut made.commands);
+        }
+        if in_spare {
+            made.commands = made.commands.into_iter().map(Command::for_spare).collect();
         }
         let label = match made.functions.len() {
             0 => tr!("Add widgets").into(),

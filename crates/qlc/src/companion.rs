@@ -4,18 +4,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, FunctionId, FunctionKind,
-    InputProfile, Modifier, Place, Show, TempoMap, Timeline,
+    BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, Function, FunctionId,
+    FunctionKind, InputProfile, Modifier, Place, Show, SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::write::{PlaceId, saved_tempo};
-use crate::xml::parse;
-use crate::{read_fixture, read_profile, write_fixture, write_profile};
+use crate::console::read_console;
+use crate::project::{Import, Skipped};
+use crate::write::{Element, OriginalConsole, PlaceId, saved_tempo};
+use crate::xml::{child, parse};
+use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -42,6 +44,19 @@ pub struct Companion {
     notes: Vec<NotesRest>,
     /// The beat of the show, if QLC+ would save another one.
     beats: Option<Beats>,
+    /// The console that is not in use, because QLC+ only has one.
+    spare: Option<SpareRest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpareRest {
+    /// A project with nothing but the console, so that it is written and read like the other one.
+    pub project: String,
+    pub is_first: bool,
+    /// What it uses, because the numbers can belong to others later.
+    /// Functions have their kind and name.
+    pub functions: BTreeMap<FunctionId, (String, String)>,
+    pub fixtures: BTreeMap<FixtureId, (DefKey, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,6 +143,8 @@ struct File {
     notes: Vec<NotesRest>,
     #[serde(default)]
     beats: Option<Beats>,
+    #[serde(default)]
+    spare: Option<SpareRest>,
 }
 
 impl Companion {
@@ -136,6 +153,7 @@ impl Companion {
         show: &Show,
         fixture_in_file: impl Fn(FixtureId) -> FixtureId,
         function_in_file: impl Fn(FunctionId) -> FunctionId,
+        spare: Option<SpareRest>,
     ) -> Self {
         let used = show.fixtures.values().map(|fixture| &fixture.def);
         let definitions = used.filter_map(|key| Some((key, show.definitions.get(key)?)));
@@ -176,7 +194,7 @@ impl Companion {
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
-        Self { definitions, modifiers, profiles, places, tempos, notes, beats }
+        Self { definitions, modifiers, profiles, places, tempos, notes, beats, spare }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan. Returns
@@ -239,7 +257,8 @@ impl Companion {
     /// profiles in files of its own, if the user gives them to it.
     pub fn unknown_to_qlc(&self, is_qlc5: bool) -> Vec<String> {
         // Names all fields, so that none is forgotten here.
-        let Self { definitions: _, modifiers: _, profiles: _, places, tempos, notes, beats } = self;
+        let Self { definitions: _, modifiers: _, profiles: _, places, tempos, notes, beats, spare } =
+            self;
         // Only QLC+ 4 forgets places.
         let places = places.iter().filter(|_| !is_qlc5);
         let mut places: Vec<_> = places.map(|rest| place_of(&rest.name)).collect();
@@ -247,7 +266,8 @@ impl Companion {
         let tempos = tempos.iter().map(|rest| tempo_of(&rest.name));
         let notes = notes.iter().map(|rest| notes_of(&rest.name));
         let beats = beats.map(|_| TEMPO.to_owned());
-        places.into_iter().chain(tempos).chain(notes).chain(beats).collect()
+        let spare = spare.iter().map(|_| SPARE.to_owned());
+        places.into_iter().chain(tempos).chain(notes).chain(beats).chain(spare).collect()
     }
 
     /// What `project` has of its own, or `None` if there is nothing.
@@ -284,6 +304,51 @@ impl Companion {
         lost
     }
 
+    /// Puts the spare console back. What it uses may be gone or something else by now, and then its
+    /// widgets do nothing, which the result tells. Also returns the console for [`Original`](crate::Original).
+    pub(crate) fn complete_spare(
+        &self,
+        show: &mut Show,
+        library: &Library,
+    ) -> Result<(Vec<Skipped>, Option<OriginalConsole>), Error> {
+        let Some(rest) = &self.spare else { return Ok((Vec::new(), None)) };
+        let document = parse(&rest.project, "Workspace")?;
+        let mut import = Import { show: std::mem::take(show), ..Import::default() };
+        let is_other = |id: &FunctionId, function: &mut Function| {
+            let known = rest.functions.get(id);
+            known.is_some_and(|(kind, name)| kind != function.kind.name() && *name != function.name)
+        };
+        let functions: Vec<_> = import.show.functions.extract_if(.., is_other).collect();
+        let is_other = |id: &FixtureId, fixture: &mut Fixture| {
+            let known = rest.fixtures.get(id);
+            known.is_some_and(|(def, name)| *def != fixture.def && *name != fixture.name)
+        };
+        let fixtures: Vec<_> = import.show.fixtures.extract_if(.., is_other).collect();
+        let console = std::mem::take(&mut import.show.console);
+        let size = std::mem::take(&mut import.show.console_size);
+        let master = std::mem::take(&mut import.show.grand_master);
+        if let Some(node) = child(document.root_element(), "VirtualConsole") {
+            // What is unknown was told when the file was opened that had it.
+            read_console(&mut import, library, node, &mut |_| ());
+        }
+        let node = child(document.root_element(), "VirtualConsole")
+            // Otherwise the numbers in it belong to others now.
+            .filter(|_| functions.is_empty() && fixtures.is_empty());
+        let (element, known) = match node {
+            Some(node) => (Element::read(node, &import.parts), import.show.clone()),
+            None => (Element::new("VirtualConsole"), Show::default()),
+        };
+        let original = Some(OriginalConsole { element, show: known, is_first: rest.is_first });
+        *show = import.show;
+        show.grand_master = master;
+        let widgets = std::mem::replace(&mut show.console, console);
+        let size = std::mem::replace(&mut show.console_size, size);
+        show.spare = Some(SpareConsole { widgets, size, is_first: rest.is_first });
+        show.functions.extend(functions);
+        show.fixtures.extend(fixtures);
+        Ok((import.skipped, original))
+    }
+
     /// Where the companion of a project is.
     pub fn path(project: &Path) -> PathBuf {
         let mut path = OsString::from(project);
@@ -308,8 +373,13 @@ impl Companion {
             tempos: file.tempos,
             notes: file.notes,
             beats: file.beats,
+            spare: file.spare,
             ..Self::default()
         };
+        if let Some(spare) = &companion.spare {
+            parse(&spare.project, "Workspace")
+                .map_err(|error| format!("it is damaged: {error}"))?;
+        }
         for fixture in &file.fixtures {
             let def = read_fixture(fixture).map_err(|error| format!("it is damaged: {error}"))?;
             companion.definitions.insert(DefKey::of(&def), Arc::new(def));
@@ -333,6 +403,7 @@ impl Companion {
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
             beats: self.beats,
+            spare: self.spare.clone(),
         };
         let file = serde_json::to_string_pretty(&file);
         let file = file.expect("text and numbers can always be written");
@@ -348,11 +419,14 @@ impl Companion {
             && self.tempos.is_empty()
             && self.notes.is_empty()
             && self.beats.is_none()
+            && self.spare.is_none()
     }
 }
 
 /// The beat of the whole show.
 const TEMPO: &str = "exact tempo of the show";
+
+const SPARE: &str = "the second console";
 
 fn tempo_of(function: &str) -> String {
     format!("exact tempo of {function}")

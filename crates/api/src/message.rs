@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 54;
+pub const VERSION: u32 = 55;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -64,6 +64,11 @@ pub enum Request {
     SimpleDesk(SimpleDeskAction),
     /// Shows this on stage while the client edits it, and nothing that it showed before. It is no edit. It ends with `None`, with another show, and when the client leaves.
     Preview(Option<Staged>),
+    /// Whether the client waits for a control that the user wants to connect with something. Meanwhile,
+    /// controls only send [`Event::Input`] and do nothing in the show, but universes still pass their input on.
+    /// A control that was used goes on like that until it is let go of or was at rest for a second, at most
+    /// for five seconds. A fader then first has to reach what it moves. It ends when the client leaves.
+    DetectControls(bool),
     /// What is on stage, for a scene that keeps it, see [`qlcrs_core::Dump`].
     StageValues,
     /// The edits that can be undone, oldest first.

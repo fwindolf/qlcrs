@@ -799,7 +799,7 @@ impl Functions {
                     },
                     !operating,
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.open_wizard(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_wizard(false, window, cx))),
             )
             .child(divider(cx))
             .child(

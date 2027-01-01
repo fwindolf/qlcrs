@@ -425,7 +425,7 @@ impl PadForm {
 
     /// Whether the heads are held at the position. Somebody else may have started the show.
     fn is_live(&self, cx: &App) -> bool {
-        self.moves_heads && self.has_tried && !self.session.read(cx).now().live.operating
+        self.moves_heads && self.has_tried && !self.session.read(cx).operates()
     }
 
     /// Sends the heads on stage to the position, or lets go of them.

@@ -114,3 +114,108 @@ fn widgets_only_use_what_exists() {
     let missing = CommandError::UnknownChannel { fixture: PAR_2, channel: 2 };
     assert_eq!(error(Command::PutFixture(PAR_2, short)), missing);
 }
+
+/// The desk with a copy of it as the spare console.
+fn with_spare() -> History {
+    let mut history = desk();
+    let widgets = history.show().console.clone();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    history.apply("test", "Copy", vec![Command::SetSpare(Some(Box::new(spare)))]).unwrap();
+    history
+}
+
+fn in_spare(command: Command) -> Command {
+    Command::InSpare(Box::new(command))
+}
+
+#[test]
+fn the_spare_console_is_rebuilt_apart_from_the_other() {
+    let mut history = with_spare();
+    let in_use = history.show().console.clone();
+    let size = ConsoleSize { width: 800, height: 600 };
+    let edits = [
+        in_spare(Command::PutWidget(WidgetId(5), button(DESK, None))),
+        in_spare(Command::RemoveWidget(SONGS)),
+        in_spare(Command::SetConsoleSize(size)),
+    ];
+    let mut states = vec![history.show().clone()];
+    for edit in edits {
+        history.apply("test", "Edit", vec![edit]).unwrap();
+        assert_eq!(history.show().console, in_use);
+        states.push(history.show().clone());
+    }
+    let spare = history.show().spare.clone().unwrap();
+    assert_eq!(Vec::from_iter(spare.widgets.keys()), [&DESK, &WidgetId(5)]);
+    assert_eq!((spare.size, spare.is_first), (size, false));
+    assert_eq!(history.show().next_widget_id(), WidgetId(6), "a number is for one widget only");
+
+    history.apply("test", "Change over", vec![Command::SwapConsoles]).unwrap();
+    assert_eq!((&history.show().console, history.show().console_size), (&spare.widgets, size));
+    let other = history.show().spare.clone().unwrap();
+    assert_eq!((other.widgets, other.is_first), (in_use, true));
+    for state in states.iter().rev() {
+        history.undo();
+        assert_eq!(history.show(), state);
+    }
+}
+
+#[test]
+fn the_spare_console_loses_what_the_show_loses() {
+    for command in [Command::RemoveFunction(LOOK), Command::RemoveFixture(PAR)] {
+        let mut history = with_spare();
+        let before = history.show().clone();
+        history.apply("test", "Remove", vec![command]).unwrap();
+        assert_ne!(history.show().console, before.console);
+        assert_eq!(history.show().spare.as_ref().unwrap().widgets, history.show().console);
+        history.undo();
+        assert_eq!(history.show(), &before);
+    }
+    let mut history = with_spare();
+    history.apply("test", "Remove", vec![Command::RemoveWidget(SLIDER)]).unwrap();
+    let short = Fixture { mode: "1ch".into(), ..history.show().fixtures[&PAR_2].clone() };
+    let shorten = history.apply("test", "Shorten", vec![Command::PutFixture(PAR_2, short)]);
+    let missing = CommandError::UnknownChannel { fixture: PAR_2, channel: 2 };
+    assert_eq!(shorten, Err(missing), "the spare console still uses the channel");
+}
+
+#[test]
+fn impossible_spare_consoles_are_refused() {
+    assert_eq!(error(Command::SwapConsoles), CommandError::NoSpareConsole);
+    let put = Command::PutWidget(WidgetId(5), button(DESK, None));
+    assert_eq!(error(in_spare(put.clone())), CommandError::NoSpareConsole);
+    let spare = |widgets: &[(WidgetId, Widget)]| {
+        let widgets = widgets.iter().cloned().collect();
+        Command::SetSpare(Some(Box::new(SpareConsole { widgets, ..SpareConsole::default() })))
+    };
+    let alone = spare(&[(BUTTON, button(SONGS, None))]);
+    assert_eq!(error(alone), CommandError::UnknownWidget(SONGS));
+    let circle = spare(&[
+        (DESK, frame(Some(SONGS))),
+        (SONGS, frame(Some(DESK))),
+        (BUTTON, button(SONGS, None)),
+    ]);
+    assert!(matches!(error(circle), CommandError::TooManyFrames(_)));
+    let mut history = with_spare();
+    for command in [in_spare(put), Command::RemoveFunction(LOOK)] {
+        let refused = history.apply("test", "Edit", vec![in_spare(command)]);
+        assert_eq!(refused, Err(CommandError::NotForSpare));
+    }
+}
+
+#[test]
+fn an_edit_from_before_the_change_over_is_not_undone_alone() {
+    let mut history = with_spare();
+    let edit = |history: &mut History, command| {
+        history.apply("test", "Edit", vec![command]).unwrap();
+        history.done().last().unwrap().id
+    };
+    let here = edit(&mut history, Command::RemoveWidget(BUTTON));
+    let there = edit(&mut history, in_spare(Command::RemoveWidget(BUTTON)));
+    history.undo_alone(here).unwrap();
+    history.undo_alone(there).unwrap();
+    edit(&mut history, Command::SwapConsoles);
+    for id in [here, there] {
+        let built_on = UndoError::BuiltOn { part: Part::Consoles, by: "Edit".into() };
+        assert_eq!(history.undo_alone(id), Err(built_on));
+    }
+}

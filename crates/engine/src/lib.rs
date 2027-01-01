@@ -1,6 +1,7 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
 mod connections;
+mod detection;
 mod edits;
 mod journal;
 mod keeper;
@@ -38,6 +39,7 @@ use serde::de::DeserializeOwned;
 
 pub use connections::installed_adapter;
 use connections::{Connections, Report, SCRIPTS};
+use detection::Detection;
 use edits::{Changes, Ids};
 use journal::{Edit, Recovered};
 use keeper::Keeper;
@@ -71,6 +73,7 @@ pub struct Engine {
     /// Loads what the matrices of the next show draw.
     patterns: Patterns,
     connections: Connections,
+    detection: Detection,
     /// See [`Self::keep_settings_in`].
     settings: Option<Settings>,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
@@ -120,6 +123,7 @@ impl Engine {
             playback: Playback::default().with_patterns(Box::new(patterns.clone())),
             patterns,
             connections: Connections::new(find_adapter),
+            detection: Detection::default(),
             settings: None,
             ticked: None,
             project: None,
@@ -550,6 +554,11 @@ impl Engine {
         self.ids.forget_client(by);
     }
 
+    /// See [`qlcrs_api::Request::DetectControls`].
+    pub(crate) fn detect_controls(&mut self, by: u64, waits: bool) {
+        self.detection.wait(by, waits);
+    }
+
     /// See [`Playback::let_go_of_client`].
     pub(crate) fn let_go_of_client(&mut self, by: u64) {
         self.playback.let_go_of_client(by);
@@ -681,8 +690,14 @@ impl Engine {
             }
             Report::Input { universe, channel, value, name } => {
                 self.events.push(Event::Input { universe, channel, value, name });
-                // This can change with every frame, so it must not count as something to save.
-                if !self.playback.pass_on(universe, channel, value) {
+                // This can change with every frame, so it must not count as something to save. It is light
+                // and no control, so it also goes on while somebody waits for a control.
+                if self.playback.pass_on(universe, channel, value) {
+                    return;
+                }
+                if self.detection.takes((universe, channel), value, at) {
+                    self.playback.keep_out(universe, channel, value);
+                } else {
                     self.operate_at(None, DeskAction::Input { universe, channel, value }, at);
                 }
             }
@@ -949,6 +964,38 @@ mod tests {
         }
         engine.tick(Duration::from_millis(20));
         assert_eq!((engine.frames()[0][7], engine.frames()[0][3]), (0, 50));
+    }
+
+    #[test]
+    fn light_is_passed_on_while_somebody_waits_for_a_control() {
+        let show = with_input("Desk", "A", Some(Passthrough::Highest));
+        let mut engine = Engine::new(show, |_| None);
+        engine.detect_controls(1, true);
+        engine.connections.reporter("Desk")(moved(&engine));
+        engine.events();
+        engine.tick(Duration::from_millis(20));
+        assert_eq!(engine.frames()[0][3], 90);
+    }
+
+    /// The light would jump to where the fader was left.
+    #[test]
+    fn a_fader_that_was_looked_for_has_to_come_back() {
+        let mut show = with_input("Desk", "A", None);
+        show.grand_master.control = Some((0, 3));
+        let mut engine = Engine::new(show, |_| None);
+        let (line, report) = (engine.connections.inputs()[&0], engine.connections.reporter("Desk"));
+        let send = |engine: &mut Engine, value| {
+            report(device::Event::Input { line, channel: 3, value, name: None });
+            engine.events();
+            engine.live.grand_master
+        };
+        assert_eq!(send(&mut engine, 200), 200);
+        engine.detect_controls(1, true);
+        assert_eq!(send(&mut engine, 90), 200);
+        engine.detect_controls(1, false);
+        // It is at rest.
+        engine.detection = Detection::default();
+        assert_eq!([95, 198, 60].map(|value| send(&mut engine, value)), [200, 198, 60]);
     }
 
     #[test]

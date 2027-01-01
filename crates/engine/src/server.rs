@@ -602,6 +602,7 @@ impl Clients {
         client.outbox.close();
         engine.preview(id, None);
         engine.let_go_of_client(id);
+        engine.detect_controls(id, false);
         engine.forget_client(id);
         self.update_watch(engine);
         self.tell(engine);
@@ -665,6 +666,7 @@ impl Clients {
             Request::Operate(action) => engine.operate(Some(id), action),
             Request::SimpleDesk(action) => engine.act_simple_desk(Some(id), action),
             Request::Preview(staged) => engine.preview(id, staged),
+            Request::DetectControls(waits) => engine.detect_controls(id, waits),
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
             }
@@ -811,6 +813,7 @@ impl Clients {
         let client = self.0.get_mut(&of).ok_or("This client is gone.")?;
         if !rights.contains(&Right::Operate) {
             engine.let_go_of_client(of);
+            engine.detect_controls(of, false);
         }
         if !rights.contains(&Right::SetChannels) {
             engine.preview(of, None);

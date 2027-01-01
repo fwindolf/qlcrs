@@ -106,7 +106,9 @@ impl Console {
         self.is_designing()
             && session.status == Status::Connected
             && match what {
-                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Wizard | Do::Settings => true,
+                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Settings => true,
+                // It adds functions, too.
+                Do::Wizard => !session.operates(),
                 Do::SelectAll | Do::Cancel => true,
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),

@@ -38,7 +38,7 @@ pub struct Editing {
     /// The menu opened with the last click.
     pub has_menu: bool,
     pub copied: Copied,
-    is_cut: bool,
+    pub is_cut: bool,
 }
 
 struct Drag {

@@ -6,6 +6,7 @@ mod cues;
 mod dials;
 pub mod editing;
 pub mod pads;
+mod second;
 mod triggers;
 
 use gpui_kit::{
@@ -55,6 +56,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(clocks::tests());
     all.extend(dials::tests());
     all.extend(pads::tests());
+    all.extend(second::tests());
     all.extend(triggers::tests());
     all.extend(editing::tests());
     all

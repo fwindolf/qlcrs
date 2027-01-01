@@ -29,6 +29,12 @@ pub enum Part {
     Beats,
     Widget(WidgetId),
     ConsoleSize,
+    /// Something in the console that is not in use.
+    InSpare(Box<Part>),
+    /// The whole console that is not in use.
+    Spare,
+    /// Which of the two consoles is in use.
+    Consoles,
     GrandMaster,
     /// The devices of a universe.
     Universe(u16),
@@ -55,6 +61,9 @@ impl fmt::Display for Part {
             Self::Beats => write!(f, "the tempo"),
             Self::Widget(id) => write!(f, "widget {}", id.0),
             Self::ConsoleSize => write!(f, "the size of the console"),
+            Self::InSpare(part) => write!(f, "{part} in the second console"),
+            Self::Spare => write!(f, "the second console"),
+            Self::Consoles => write!(f, "which console is in use"),
             Self::GrandMaster => write!(f, "the grand master"),
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
@@ -90,6 +99,9 @@ impl Command {
             Self::SetBeats(_) => Part::Beats,
             Self::PutWidget(id, _) | Self::RemoveWidget(id) => Part::Widget(*id),
             Self::SetConsoleSize(_) => Part::ConsoleSize,
+            Self::InSpare(command) => Part::InSpare(Box::new(command.part()?)),
+            Self::SetSpare(_) => Part::Spare,
+            Self::SwapConsoles => Part::Consoles,
             Self::SetGrandMaster(_) => Part::GrandMaster,
             // It takes the buttons as they are.
             Self::ChangePadLights { .. } => return None,
@@ -112,6 +124,10 @@ impl Command {
                 group.uses(id)
             }
             Self::PutWidget(_, widget) => widget.uses_fixture(id),
+            Self::InSpare(command) => command.uses_fixture(id),
+            Self::SetSpare(Some(spare)) => {
+                spare.widgets.values().any(|widget| widget.uses_fixture(id))
+            }
             Self::SetSceneChannel { fixture, .. } => *fixture == id,
             _ => false,
         }
@@ -124,6 +140,26 @@ impl Command {
         let templates = patches.filter_map(|patch| patch.options.get("initmessage"));
         let templates = templates.map(|name| Part::MidiTemplate(name.clone()));
         templates.chain(universe.profile.clone().map(Part::Profile)).collect()
+    }
+}
+
+impl Part {
+    /// Whether two edits of these would overwrite each other.
+    fn overlaps(&self, other: &Self) -> bool {
+        let covers = |whole: &Self, part: &Self| match whole {
+            Self::Spare => matches!(part, Self::InSpare(_)),
+            // The commands for a widget mean another one after that.
+            Self::Consoles => {
+                matches!(part, Self::Widget(_) | Self::ConsoleSize | Self::InSpare(_) | Self::Spare)
+            }
+            _ => false,
+        };
+        self == other || covers(self, other) || covers(other, self)
+    }
+
+    /// The first of `parts` that one of `others` changes, too.
+    pub fn in_both<'a>(parts: &'a BTreeSet<Self>, others: &BTreeSet<Self>) -> Option<&'a Self> {
+        parts.iter().find(|part| others.iter().any(|other| part.overlaps(other)))
     }
 }
 

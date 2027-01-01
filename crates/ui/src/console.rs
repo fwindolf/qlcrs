@@ -3,6 +3,7 @@
 
 mod animation;
 mod animation_form;
+mod both;
 mod button;
 mod clock;
 mod clock_form;
@@ -49,6 +50,7 @@ use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 use qlcrs_language::tr;
 
+pub use self::both::Consoles;
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
@@ -465,7 +467,9 @@ impl Console {
         if let Some(page) = self.page_with_key(&names, cx) {
             self.open(page, cx);
             // Not on the tab that was clicked last, which would look open.
-            self.focus.focus(window, cx);
+            if self.is_on_screen {
+                self.focus.focus(window, cx);
+            }
             return;
         }
         let shift = window.modifiers().shift;

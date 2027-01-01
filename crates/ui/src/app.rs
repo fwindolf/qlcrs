@@ -36,7 +36,7 @@ use self::notices::{Listed, Silent};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
 use crate::arguments::Options;
-use crate::console::{self, Console};
+use crate::console::{self, Consoles};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::dump::ask_about_dump;
@@ -180,7 +180,7 @@ pub struct App {
     fixtures: Entity<Fixtures>,
     functions: Entity<Functions>,
     shows: Entity<Shows>,
-    console: Entity<Console>,
+    console: Entity<Consoles>,
     desk: Entity<Desk>,
     devices: Entity<Devices>,
     /// The one that was opened last. The user may have closed it.
@@ -266,7 +266,7 @@ impl App {
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             shows: cx.new(|cx| Shows::new(session.clone(), window, cx)),
-            console: cx.new(|cx| Console::new(session.clone(), window, cx)),
+            console: cx.new(|cx| Consoles::new(session.clone(), window, cx)),
             desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
@@ -291,7 +291,7 @@ impl App {
 
     /// Where the console of a kiosk has a button to close the program.
     pub fn place_close_button(&self, place: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
-        self.console.update(cx, |console, _| console.close_button = place);
+        self.console.update(cx, |console, cx| console.place_close_button(place, cx));
     }
 
     #[cfg(test)]
@@ -318,7 +318,9 @@ impl App {
             // What it could not bring is not missing any more.
             self.session.update(cx, |session, cx| session.tell_list_losses(None, cx));
         }
-        self.ask(request, cx);
+        if !self.console.update(cx, |console, cx| console.asks_to_go_back(&request, cx)) {
+            self.ask(request, cx);
+        }
     }
 
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -561,7 +563,7 @@ impl App {
 
     /// Where the keys that are pressed now belong to.
     fn context(&self, cx: &gpui_kit::App) -> String {
-        match self.console.read(cx).is_designing() && self.page == Page::Console {
+        match self.console.read(cx).is_designing(cx) && self.page == Page::Console {
             true => format!("{CONTEXT} {}", console::CONTEXT),
             false => CONTEXT.into(),
         }
@@ -742,12 +744,16 @@ impl App {
     }
 
     fn live_edit(&self, cx: &mut Context<Self>) -> [Button; 2] {
-        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
-        let console = translate(LIVE_EDIT_CONSOLE);
+        let is_in_use = !self.console.read(cx).shows_spare();
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live(cx));
+        let console = match is_in_use {
+            true => translate(LIVE_EDIT_CONSOLE),
+            false => tr!("Only for the console in use. This one can always be edited."),
+        };
         [
             tool("live-edit-function", QlcIcon::LiveEdit, translate(LIVE_EDIT), can)
                 .on_click(cx.listener(|this, _, window, cx| this.live_edit_function(window, cx))),
-            switch("live-edit", QlcIcon::LiveEditConsole, console, can, edits, cx)
+            switch("live-edit", QlcIcon::LiveEditConsole, console, can && is_in_use, edits, cx)
                 .on_click(cx.listener(|this, _, window, cx| this.switch_live_edit(window, cx))),
         ]
     }
@@ -755,7 +761,8 @@ impl App {
     /// The tools that have no room in a small window, where blackout must never move.
     fn folded(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let connected = self.session.read(cx).status == Status::Connected;
-        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live(cx));
+        let can_edit_console = can && !self.console.read(cx).shows_spare();
         let app = cx.entity();
         Button::new("more").ghost().icon(IconName::Ellipsis).tooltip(tr!("More")).dropdown_menu(
             move |menu, _, _| {
@@ -779,7 +786,7 @@ impl App {
                 .item(
                     item(translate(LIVE_EDIT_CONSOLE), Self::switch_live_edit)
                         .checked(edits)
-                        .disabled(!can),
+                        .disabled(!can_edit_console),
                 )
             },
         )
@@ -1134,13 +1141,16 @@ impl Render for App {
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.turn_tab(false, cx)))
             .on_action(cx.listener(|this, _: &OpenWizard, window, cx| {
                 if this.page == Page::Functions {
-                    this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+                    this.functions
+                        .update(cx, |functions, cx| functions.open_wizard(false, window, cx));
                 } else {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &console::AskWizard, window, cx| {
-                this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+                let in_spare = this.console.read(cx).shows_spare();
+                this.functions
+                    .update(cx, |functions, cx| functions.open_wizard(in_spare, window, cx));
             }))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
                 if this.page == Page::Functions {

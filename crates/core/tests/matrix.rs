@@ -1008,3 +1008,19 @@ fn a_script_that_wants_endless_colours_gets_enough() {
     let count = got.load(Ordering::Relaxed);
     assert!((5..=1000).contains(&count), "{count}");
 }
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    // The one for the level, and the one for a colour.
+    for channel in [0, 2] {
+        let (_, mut playback) = console(matrix(plain(RED)));
+        input(&mut playback, channel, 200);
+        let before = playback.desk().clone();
+        playback.keep_out(0, channel, 90);
+        input(&mut playback, channel, 95);
+        assert_eq!(*playback.desk(), before);
+        input(&mut playback, channel, 210);
+        assert_ne!(*playback.desk(), before);
+    }
+}

@@ -342,7 +342,7 @@ impl Remap {
                 commands.push(Command::PutFunction(id, new));
             }
         }
-        for (&id, widget) in &show.console {
+        for (in_spare, id, widget) in show.widgets_of_both() {
             let mut new = widget.clone();
             new.change_channels(|channels| *channels = links.all_channels(channels));
             if let WidgetKind::XyPad(pad) = &mut new.kind {
@@ -363,8 +363,9 @@ impl Remap {
                     }
                 }
             }
-            if without.console.get(&id) != Some(&new) {
-                commands.push(Command::PutWidget(id, new));
+            let mut left = without.widgets_of_both();
+            if !left.any(|(spare, it, widget)| (spare, it, widget) == (in_spare, id, &new)) {
+                commands.push(Command::put_widget(in_spare, id, new));
             }
         }
         commands

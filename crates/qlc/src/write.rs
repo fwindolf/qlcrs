@@ -20,9 +20,10 @@ use std::sync::Arc;
 use qlcrs_core::{
     BeatSource, Beats, ChannelsGroup, ChannelsGroupId, CueStack, CueStackId, DmxChannel, Fixture,
     FixtureId, FunctionId, FunctionKind, GroupId, Merge, PaletteId, Passthrough, Patch, Show,
-    UNIVERSE_SIZE, Universe,
+    UNIVERSE_SIZE, Universe, Widget, WidgetId,
 };
 
+use crate::companion::SpareRest;
 use crate::project::{self, NONE};
 use crate::xml::number;
 use crate::{Companion, Error, Library, read_project_with};
@@ -65,8 +66,19 @@ pub struct Original {
     pub companion_text: Option<Arc<str>>,
     /// The show as it was read, to tell what was edited since.
     show: Show,
+    /// The console that was not in use. QLC+ may have left something in it that QLCrs does not know.
+    pub(crate) spare: Option<OriginalConsole>,
     /// Where the pictures and videos are, if the file goes to another folder.
     folder: Option<PathBuf>,
+}
+
+/// A `VirtualConsole` as it was read.
+#[derive(Clone, Debug)]
+pub(crate) struct OriginalConsole {
+    pub element: Element,
+    /// The show with this console in use.
+    pub show: Show,
+    pub is_first: bool,
 }
 
 /// See [`Original::read_back`].
@@ -80,7 +92,14 @@ pub struct ReadBack {
 
 impl Original {
     pub(crate) fn new(file: Element, text: &str, show: Show) -> Self {
-        Self { file, text: Some(text.into()), companion_text: None, show, folder: None }
+        Self {
+            file,
+            text: Some(text.into()),
+            companion_text: None,
+            show,
+            spare: None,
+            folder: None,
+        }
     }
 
     /// The file as it was read. Nothing for a show that came from none.
@@ -208,12 +227,16 @@ impl Original {
         stage::write_stage(engine, before, after);
 
         let known = file.children.iter().position(|child| child.name == "VirtualConsole");
-        let console = known.map(|at| file.children.remove(at));
         let parts = |show: &Show| (show.console_size, show.grand_master);
-        if console.is_some() || !show.console.is_empty() || parts(show) != parts(&self.show) {
-            let console = console.unwrap_or_else(|| Element::new("VirtualConsole"));
-            let at = known.unwrap_or_else(|| file.place_for("VirtualConsole", FILE));
-            file.children.insert(at, console::write(console, before, after));
+        if known.is_some() || !show.console.is_empty() || parts(show) != parts(&self.show) {
+            let (console, original) = self.original_console(show, self.is_first(show));
+            let before = &Writer { show: &original, original: &original, ..*before };
+            let console =
+                console::write(console, before, &Writer { original: &original, ..*after });
+            match known {
+                Some(at) => file.children[at] = console,
+                None => file.children.insert(file.place_for("VirtualConsole", FILE), console),
+            }
         }
         if self.show.cue_stacks != show.cue_stacks {
             let desk = file.child_or_new("SimpleDesk", FILE).child_or_new("Engine", &[]);
@@ -231,7 +254,78 @@ impl Original {
     pub fn companion(&self, show: &Show) -> Companion {
         let ids = Ids::new(&self.file, &self.show, show);
         let function = |id| FunctionId(ids.function(id));
-        Companion::new(show, |id| FixtureId(ids.fixture(id)), function)
+        let spare = self.spare(show, &ids);
+        Companion::new(show, |id| FixtureId(ids.fixture(id)), function, spare)
+    }
+
+    /// The console that is not in use, as a project of the same version.
+    fn spare(&self, show: &Show, ids: &Ids) -> Option<SpareRest> {
+        let is_first = show.spare.as_ref()?.is_first;
+        let show = &with_spare_in_use(show);
+        let (console, original) = self.original_console(show, is_first);
+        // It belongs to the show, which has it already.
+        let original = &Show { grand_master: show.grand_master, ..original };
+        let before = &Writer { show: original, ids, file: &self.file, original };
+        let after = &Writer { show, ids, file: &self.file, original };
+        let mut file = Element::new("Workspace");
+        file.children.extend(self.file.child("Creator").cloned());
+        file.children.push(console::write(console, before, after));
+        if let Some(folder) = &self.folder {
+            relocate(&mut file, folder);
+        }
+        let functions = show.console.values().flat_map(Widget::functions);
+        let functions = functions.filter_map(|id| {
+            let function = show.functions.get(&id)?;
+            let known = (function.kind.name().to_owned(), function.name.clone());
+            Some((FunctionId(ids.function(id)), known))
+        });
+        let is_used = |id: &FixtureId| show.console.values().any(|it| it.uses_fixture(*id));
+        let fixtures = show.fixtures.iter().filter(|(id, _)| is_used(id));
+        let fixtures = fixtures.map(|(id, fixture)| {
+            (FixtureId(ids.fixture(*id)), (fixture.def.clone(), fixture.name.clone()))
+        });
+        let (functions, fixtures) = (functions.collect(), fixtures.collect());
+        Some(SpareRest { project: file.to_file(), is_first, functions, fixtures })
+    }
+
+    /// Whether the console in use is the first one.
+    fn is_first(&self, show: &Show) -> bool {
+        let Some(other) = &self.spare else {
+            return show.spare.as_ref().is_none_or(|spare| !spare.is_first);
+        };
+        match &show.spare {
+            Some(spare) => !spare.is_first,
+            // One of them was deleted.
+            None => {
+                let kept = |before: &Show| {
+                    let known = before.console.iter();
+                    known.filter(|(id, widget)| show.console.get(id) == Some(widget)).count()
+                };
+                other.is_first == (kept(&other.show) > kept(&self.show))
+            }
+        }
+    }
+
+    /// What the file had for a console of `show`, where it is in use, and the show from then. A copy begins with
+    /// what its model had, and an empty one with what is not in a widget.
+    fn original_console(&self, show: &Show, is_first: bool) -> (Element, Show) {
+        if let Some(other) = self.spare.as_ref().filter(|other| other.is_first == is_first) {
+            return (other.element.clone(), other.show.clone());
+        }
+        let known = |id: &WidgetId, widget: &Widget| {
+            !widget.is_page() && show.console.get(id).is_some_and(|it| it.kind == widget.kind)
+        };
+        let of_file = self.spare.as_ref().is_none_or(|other| !other.is_first);
+        let is_known =
+            is_first == of_file || self.show.console.iter().any(|(id, widget)| known(id, widget));
+        let element = self.file.child("VirtualConsole").cloned();
+        let mut element = element.unwrap_or_else(|| Element::new("VirtualConsole"));
+        let mut show = self.show.clone();
+        if !is_known {
+            element.children.retain(|child| !console::is_widget(child));
+            show.console.clear();
+        }
+        (element, show)
     }
 
     /// Reads `file`, which was written for `show`, the way it will be read when it is opened.
@@ -315,7 +409,17 @@ impl Original {
             names.push("function that starts with the show".into());
         }
         names.extend(stage::differences(wanted, found, self.folder.as_deref()));
+        let original = &self.original_console(show, self.is_first(show)).1;
+        let (wanted, found) = (&Writer { original, ..*wanted }, &Writer { original, ..*found });
         names.extend(console::differences(wanted, found, self.folder.as_deref()));
+        if let Some(spare) = &show.spare {
+            let (show, again) = (&with_spare_in_use(show), &with_spare_in_use(&again));
+            let original = &self.original_console(show, spare.is_first).1;
+            let wanted = &Writer { show, original, ..*wanted };
+            let found = &Writer { show: again, original, ..*found };
+            let changed = console::differences(wanted, found, self.folder.as_deref());
+            names.extend(changed.iter().map(|name| format!("{name} (second console)")));
+        }
         Ok(ReadBack { show: again, is_renumbered, changed: names })
     }
 
@@ -324,6 +428,12 @@ impl Original {
     pub fn leave(&mut self, folder: &Path) {
         self.folder = Some(folder.into());
     }
+}
+
+fn with_spare_in_use(show: &Show) -> Show {
+    let mut show = show.clone();
+    show.swap_consoles();
+    show
 }
 
 /// The show with [`Timeline::follow_lengths`] for every timeline.

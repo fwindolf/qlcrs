@@ -547,3 +547,25 @@ fn the_pad_shows_where_its_heads_are() {
     assert_eq!(show.aimed(&right, false, &[]), None);
     assert_eq!(show.aimed(&head(FixtureId(99)), false, &[sent(0, 0)]), None);
 }
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    let range = PadRange { x: (64, 128), y: (64, 128) };
+    for (inverted, effect) in [(false, false), (true, false), (false, true)] {
+        // The effect also has faders for the end of its area.
+        for channel in if effect { vec![1, 3, 4, 5] } else { vec![1, 3] } {
+            let mut playback = playing(&show(XyPad { range, inverted, ..pad() }));
+            if effect {
+                after(&mut playback, PadAction::Preset(CIRCLE));
+            }
+            turn(&mut playback, channel, 200);
+            let before = state(&playback);
+            playback.keep_out(0, channel, 90);
+            turn(&mut playback, channel, 95);
+            assert_eq!(state(&playback), before, "{inverted} {effect} {channel}");
+            turn(&mut playback, channel, 210);
+            assert_ne!(state(&playback), before, "{inverted} {effect} {channel}");
+        }
+    }
+}

@@ -40,7 +40,9 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             allow(rights, Right::Operate)?;
             allow(rights, Right::SetChannels)
         }
-        Request::Act(_) | Request::Operate(_) => allow(rights, Right::Operate),
+        Request::Act(_) | Request::Operate(_) | Request::DetectControls(true) => {
+            allow(rights, Right::Operate)
+        }
         Request::SimpleDesk(action) => match action {
             SimpleDeskAction::Set(_)
             | SimpleDeskAction::Replace(_)
@@ -54,7 +56,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             | SimpleDeskAction::Flash(..) => allow(rights, Right::Operate),
         },
         // Whoever may no longer show something may still end it.
-        Request::Preview(None) => Ok(()),
+        Request::Preview(None) | Request::DetectControls(false) => Ok(()),
         Request::Preview(Some(_)) => allow(rights, Right::SetChannels),
         // It is about any file on this computer.
         Request::SoundInfo(_) | Request::VideoInfo(_) | Request::Waveform(_) => {
@@ -158,7 +160,12 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,
         Part::CueStack(_) => Right::SetChannels,
-        Part::Widget(_) | Part::ConsoleSize | Part::GrandMaster => Right::EditConsole,
+        Part::Widget(_)
+        | Part::ConsoleSize
+        | Part::GrandMaster
+        | Part::InSpare(_)
+        | Part::Spare
+        | Part::Consoles => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
     };
     allow(rights, right)

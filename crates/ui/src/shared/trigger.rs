@@ -37,6 +37,8 @@ pub struct TriggerField {
     has_feedback: bool,
     /// Waits for a control to be used, which is the one then.
     detects: bool,
+    /// Until the engine keeps the controls from the show.
+    asking: Option<Task<()>>,
     /// Gets the keys while it waits.
     focus: FocusHandle,
 }
@@ -99,10 +101,15 @@ impl TriggerField {
     ) -> Self {
         cx.subscribe(&session, |this, _, used: &ControlUsed, cx| {
             if this.detects {
-                this.detects = false;
-                cx.notify();
+                this.stop_waiting(cx);
                 this.connect(used.universe, used.channel, cx);
             }
+        })
+        .detach();
+        // Its window can close while it waits.
+        let who = cx.entity_id();
+        cx.on_release(move |this, cx| {
+            this.session.update(cx, |session, cx| session.end_detection(who, cx));
         })
         .detach();
         Self {
@@ -114,6 +121,7 @@ impl TriggerField {
             has_key: true,
             has_feedback: true,
             detects: false,
+            asking: None,
             focus: cx.focus_handle(),
         }
     }
@@ -135,8 +143,8 @@ impl TriggerField {
 
     /// Shows another trigger.
     pub fn set(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
-        (self.trigger, self.detects) = (trigger, false);
-        cx.notify();
+        self.trigger = trigger;
+        self.stop_waiting(cx);
     }
 
     pub fn trigger(&self) -> &Trigger {
@@ -158,13 +166,30 @@ impl TriggerField {
         if let Some(before) = before.filter(|before| *before != cx.entity()) {
             before.update(cx, |before, cx| before.stop_waiting(cx));
         }
-        self.detects = true;
         self.focus.focus(window, cx);
-        cx.notify();
+        let who = cx.entity_id();
+        let Some(answer) = self.session.update(cx, |session, cx| session.detect(who, cx)) else {
+            self.detects = true;
+            cx.notify();
+            return;
+        };
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let is_kept = answer.await.is_ok();
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| match is_kept {
+                true => {
+                    this.detects = true;
+                    cx.notify();
+                }
+                false => this.stop_waiting(cx),
+            });
+        }));
     }
 
     fn stop_waiting(&mut self, cx: &mut Context<Self>) {
-        self.detects = false;
+        (self.detects, self.asking) = (false, None);
+        let who = cx.entity_id();
+        self.session.update(cx, |session, cx| session.end_detection(who, cx));
         cx.notify();
     }
 
@@ -188,7 +213,7 @@ impl TriggerField {
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.detects = false;
+        self.stop_waiting(cx);
         let this = cx.weak_entity();
         let now = self.trigger.control;
         ask_for_control(self.session.clone(), now, window, cx, move |universe, channel, cx| {
@@ -199,7 +224,7 @@ impl TriggerField {
 
     fn customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(control) = self.trigger.control else { return };
-        self.detects = false;
+        self.stop_waiting(cx);
         let this = cx.weak_entity();
         let show = self.session.read(cx).now().show.clone();
         let profile = profile_of(&show, control.universe);
@@ -215,7 +240,7 @@ impl TriggerField {
     }
 
     fn ask_for_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.detects = false;
+        self.stop_waiting(cx);
         let this = cx.weak_entity();
         ask_for_key(window, cx, move |key, cx| {
             // The window behind may be closed by now.
@@ -251,7 +276,7 @@ impl Render for TriggerField {
             .gap_2()
             .flex_wrap()
             .child(
-                Button::new(id("detect"))
+                Button::new(id(if self.detects { "detecting" } else { "detect" }))
                     .outline()
                     .label(if self.detects {
                         tr!("Press a control…")
@@ -260,7 +285,8 @@ impl Render for TriggerField {
                     })
                     .selected(self.detects)
                     .when(self.detects, |button| {
-                        button.border_dashed().border_color(colours(cx).edit_ink)
+                        let colours = colours(cx);
+                        button.border_dashed().border_color(colours.edit_ink).bg(colours.edit_soft)
                     })
                     .on_click(cx.listener(|this, _, window, cx| match this.detects {
                         true => this.stop_waiting(cx),
@@ -276,7 +302,8 @@ impl Render for TriggerField {
             .children(self.has_feedback.then_some(feedback))
             .child(clear("no-control", tr!("Disconnect"), control.is_some()).on_click(
                 cx.listener(|this, _, _, cx| {
-                    (this.trigger.control, this.detects) = (None, false);
+                    this.trigger.control = None;
+                    this.stop_waiting(cx);
                     this.changed(cx);
                 }),
             ));

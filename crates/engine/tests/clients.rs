@@ -656,6 +656,23 @@ fn new_ids_are_only_given_once() {
     assert_eq!(error, format!("Somebody else has used the number {} already.", id.0));
     put(&mut bot, "On purpose").unwrap();
 
+    // Both consoles share their numbers.
+    let spare =
+        SpareConsole { widgets: anna.mirror.now.show.console.clone(), ..Default::default() };
+    let first = WidgetId(new(&mut bot, IdKind::Widget, 2));
+    let some = anna.mirror.now.show.console.values().next().unwrap().clone();
+    let label = Widget { parent: None, kind: WidgetKind::Label, ..some };
+    let in_spare = Command::put_widget(true, first, label.clone());
+    anna.edit(vec![Command::SetSpare(Some(Box::new(spare.clone()))), in_spare.clone()]).unwrap();
+    bot.until(|now| now.show.spare.as_ref().is_some_and(|it| it.widgets.contains_key(&first)));
+    bot.edit(vec![in_spare]).unwrap_err();
+    let second = WidgetId(first.0 + 1);
+    let widgets = [(second, label.clone())].into();
+    anna.edit(vec![Command::SetSpare(Some(Box::new(SpareConsole { widgets, ..spare })))]).unwrap();
+    bot.until(|now| now.show.spare.as_ref().is_some_and(|it| it.widgets.contains_key(&second)));
+    let put = Command::PutWidget(second, label);
+    assert!(bot.edit(vec![put]).unwrap_err().contains("already"));
+
     // Something comes back under a number that was free.
     let id = FunctionId(last + 20);
     let scene = anna.mirror.now.show.functions[&SCENE].clone();
@@ -741,6 +758,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
         (Right::Operate, input.clone()),
+        (Right::Operate, Request::DetectControls(true)),
         (Right::SetChannels, input),
         (Right::SetChannels, Request::Preview(Some(Staged::default()))),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
@@ -1103,6 +1121,54 @@ fn a_controller_operates_the_console() {
     let commands = vec![Command::PutWidget(id, label)];
     anna.edit(commands).unwrap();
     assert_eq!(Peer::join(&socket, "Later").now().desk, anna.now().desk);
+}
+
+#[test]
+fn controls_work_again_without_the_client_that_waits_for_one() {
+    let (socket, _) = start("detection");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    let mut stop = anna.mirror.now.show.console[&id].clone();
+    let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
+    button.action = ButtonAction::Toggle { function: Some(SCENE), level: None };
+    button.trigger.control =
+        Some(Control { universe: 0, channel: 5, feedback: Feedback::default() });
+    let options = std::collections::BTreeMap::new();
+    let pads = Patch { adapter: "Pads".into(), device: DeviceRef::default(), options };
+    let universe = Universe { input: Some(pads), ..Universe::default() };
+    anna.edit(vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)]).unwrap();
+    let is_on = |now: &Snapshot| now.live.active.contains(&SCENE);
+    anna.until(is_on);
+    // The adapter presses the pad whenever it starts, and then moves a fader.
+    let press = |anna: &mut Peer| {
+        anna.client.ask(Request::RestartAdapter("Pads".into())).unwrap();
+        anna.wait(|message, _| {
+            matches!(message, FromEngine::Event(Event::Input { channel: 60, .. })).then_some(())
+        });
+    };
+    for leaves in [true, false] {
+        let before = is_on(&anna.mirror.now);
+        let mut guest = Peer::join(&socket, "Guest");
+        guest.ask(Request::DetectControls(true)).unwrap();
+        press(&mut anna);
+        let client = guest.client.id();
+        match leaves {
+            true => drop(guest),
+            false => {
+                anna.ask(Request::SetRights { client, rights: Rights::new() }).unwrap();
+            }
+        }
+        let may_wait = |mirror: &Mirror| {
+            mirror.clients.get(&client).is_some_and(|guest| !guest.rights.is_empty())
+        };
+        if may_wait(&anna.mirror) {
+            anna.wait(|_, mirror| (!may_wait(mirror)).then_some(()));
+        }
+        // Had the first press counted, this one would take it back.
+        press(&mut anna);
+        anna.until(|now| is_on(now) != before);
+    }
 }
 
 #[test]

@@ -100,6 +100,62 @@ pub enum WidgetState {
     Matrix(MatrixState),
 }
 
+impl WidgetState {
+    /// Whether a widget that only one of two consoles has gets this state again after the other one was in use.
+    /// Everything else follows what plays, or begins anew.
+    pub fn comes_back(&self, widget: &Widget) -> bool {
+        match (self, &widget.kind) {
+            (Self::Frame { .. }, WidgetKind::Frame(_)) => true,
+            (Self::Slider { .. }, WidgetKind::Slider(slider)) => {
+                matches!(slider.drives, SliderDrives::Level(_) | SliderDrives::Submaster { .. })
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What the widgets of the console that is not in use will show as soon as it is. `fresh` is what they show in a
+/// show that was just opened, `left` how those were left that are only in that one, and `plays` tells which
+/// functions run.
+pub fn desk_after_change_over(
+    show: &Show,
+    fresh: &DeskState,
+    now: &DeskState,
+    left: &DeskState,
+    plays: impl Fn(FunctionId) -> bool,
+) -> DeskState {
+    let Some(spare) = &show.spare else { return DeskState::new() };
+    let mut desk = fresh.clone();
+    for (id, widget) in &spare.widgets {
+        let state = match show.console.get(id) {
+            Some(old) if goes_on(old, widget) => now.get(id),
+            Some(_) => None,
+            None => left.get(id).filter(|state| state.comes_back(widget)),
+        };
+        if let Some(state) = state {
+            desk.insert(*id, state.clone());
+        } else if let WidgetKind::Button(button) = &widget.kind
+            && let ButtonAction::Toggle { function: Some(function), .. } = button.action
+            && plays(function)
+        {
+            desk.insert(*id, WidgetState::Button(ButtonState::Elsewhere));
+        }
+    }
+    desk
+}
+
+/// Whether the widget keeps its state when it is changed like this.
+fn goes_on(old: &Widget, new: &Widget) -> bool {
+    match (&old.kind, &new.kind) {
+        (WidgetKind::Frame(_), WidgetKind::Frame(_)) => true,
+        (WidgetKind::Button(old), WidgetKind::Button(new)) => old.action.does_same(&new.action),
+        (WidgetKind::Slider(old), WidgetKind::Slider(new)) => {
+            std::mem::discriminant(&old.drives) == std::mem::discriminant(&new.drives)
+        }
+        (old, new) => old == new,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ButtonState {
     #[default]
@@ -144,6 +200,16 @@ impl Turn {
         (self.universe, self.channel)
     }
 
+    /// Takes the next value of an encoder.
+    fn take(&mut self, value: u8) {
+        match value.cmp(&self.input) {
+            Ordering::Greater => self.up = true,
+            Ordering::Less => self.up = false,
+            Ordering::Equal => {}
+        }
+        self.input = value;
+    }
+
     /// Goes on from where something else has moved the widget.
     fn follow(&mut self, shown: u8) {
         if shown != self.before {
@@ -161,6 +227,40 @@ const REST: u8 = 127;
 
 /// A fader of a controller that is this close to a slider catches it.
 const CATCH_DISTANCE: i16 = 4;
+
+/// Whether a fader that moves from one value to the other reaches or passes this one.
+fn has_reached(goal: u8, last: u8, new: u8) -> bool {
+    let distance = |value: u8| i16::from(value) - i16::from(goal);
+    let (last, new) = (distance(last), distance(new));
+    !(last < -CATCH_DISTANCE && new < -CATCH_DISTANCE
+        || last > CATCH_DISTANCE && new > CATCH_DISTANCE)
+}
+
+/// Whether the control moves something in this widget, and does not press it.
+fn is_fader(kind: &WidgetKind, is_used: &dyn Fn(&Trigger) -> bool) -> bool {
+    match kind {
+        WidgetKind::Slider(slider) => is_used(&slider.trigger),
+        WidgetKind::CueList(list) => {
+            list.side_fader != SideFader::None
+                && !cue_buttons(list).iter().any(|(trigger, _)| is_used(trigger))
+        }
+        WidgetKind::SpeedDial(dial) => is_used(&dial.fader) && !is_used(&dial.tap),
+        WidgetKind::AudioTriggers(triggers) => is_used(&triggers.volume),
+        WidgetKind::Matrix(matrix) => {
+            let mut controls = matrix.controls.iter();
+            is_used(&matrix.fader)
+                || controls.any(|control| {
+                    is_used(&control.trigger) && matches!(control.sets, MatrixSetting::Knob(..))
+                })
+        }
+        WidgetKind::XyPad(pad) => {
+            [&pad.pan, &pad.tilt, &pad.width, &pad.height].into_iter().any(is_used)
+        }
+        WidgetKind::Label | WidgetKind::Frame(_) | WidgetKind::Button(_) | WidgetKind::Clock(_) => {
+            false
+        }
+    }
+}
 
 /// The console with what is needed in every tick already looked up.
 #[derive(Debug, Default)]
@@ -183,6 +283,8 @@ pub(crate) struct Layout {
     /// Sliders that are the grand master.
     masters: Vec<WidgetId>,
     pub grand_master: GrandMaster,
+    /// The widgets of the console that is not in use.
+    spare: BTreeSet<WidgetId>,
 }
 
 impl Layout {
@@ -194,6 +296,7 @@ impl Layout {
         let mut layout = Self {
             console: show.console.clone(),
             grand_master: show.grand_master,
+            spare: show.spare.iter().flat_map(|spare| spare.widgets.keys().copied()).collect(),
             ..Self::default()
         };
         let profiles = show.universes.iter().filter_map(|(&id, universe)| {
@@ -289,6 +392,9 @@ impl Layout {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Desk {
     state: DeskState,
+    /// How widgets were left that are only in the console that is not in use, see [`WidgetState::comes_back`].
+    #[serde(default)]
+    resting: DeskState,
     /// By frame: the values of the submasters in it.
     submasters: BTreeMap<WidgetId, BTreeMap<WidgetId, u8>>,
     /// By frame: what the submasters around it made of its level when it was last on.
@@ -305,6 +411,10 @@ pub(crate) struct Desk {
     flashed_by: BTreeMap<WidgetId, BTreeSet<u64>>,
     /// What the fader of the controller sent last.
     last_input: BTreeMap<WidgetId, u8>,
+    /// Where faders are that moved without the show, see [`Self::keep_out`]. Without a widget, it is the
+    /// grand master.
+    #[serde(skip)]
+    kept_out: BTreeMap<(Option<WidgetId>, (u16, u32)), u8>,
     /// The values of the channels that a slider follows.
     followed: BTreeMap<WidgetId, u8>,
     dials: BTreeMap<WidgetId, Dial>,
@@ -571,7 +681,9 @@ impl Desk {
     }
 
     /// Adapts to an edited console, or to a new one.
-    pub fn change(&mut self, old: &Console, new: &Console, playback: &mut Playback) {
+    pub fn change(&mut self, old: &Layout, new: &Layout, playback: &mut Playback) {
+        let spare = &new.spare;
+        let (old, new) = (&old.console, &new.console);
         let is_same = |id: &WidgetId| match (old.get(id), new.get(id)) {
             (Some(old), Some(new)) => {
                 std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
@@ -581,13 +693,24 @@ impl Desk {
         let had = |id: &WidgetId| self.submaster_level(old, *id);
         let levels: BTreeMap<_, _> = old.keys().map(|id| (*id, had(id))).collect();
         self.let_go_of_changed(old, new, playback);
-        self.state.retain(|id, _| is_same(id));
+        let left = self.state.extract_if(.., |id, _| !is_same(id));
+        let left = left.filter(|(id, state)| {
+            !new.contains_key(id) && old.get(id).is_some_and(|widget| state.comes_back(widget))
+        });
+        self.resting.extend(left);
+        let back = self.resting.extract_if(.., |id, state| {
+            !old.contains_key(id) && new.get(id).is_some_and(|widget| state.comes_back(widget))
+        });
+        let back: DeskState = back.collect();
+        self.resting.retain(|id, _| spare.contains(id));
+        self.state.extend(back.clone());
         self.submasters.clear();
         self.reached.retain(|id, _| is_same(id));
         self.moved.retain(is_same);
         self.seen.retain(|id, _| is_same(id));
         self.before_flash.retain(|id, _| is_same(id));
         self.last_input.retain(|id, _| is_same(id));
+        self.kept_out.retain(|(id, _), _| id.as_ref().is_none_or(&is_same));
         self.followed.retain(|id, _| is_same(id));
         self.dials.retain(|id, _| is_same(id));
         self.pads.retain(|id, _| is_same(id));
@@ -644,7 +767,8 @@ impl Desk {
                         WidgetKind::Slider(old) => Some(std::mem::discriminant(&old.drives)),
                         _ => None,
                     });
-                    let does_same = drove == Some(std::mem::discriminant(&slider.drives));
+                    let does_same = back.contains_key(&id)
+                        || drove == Some(std::mem::discriminant(&slider.drives));
                     match self.state.get(&id).filter(|_| does_same) {
                         Some(&WidgetState::Slider { value, holds, colour }) => {
                             WidgetState::Slider { value: value.clamp(low, high), holds, colour }
@@ -2056,7 +2180,9 @@ impl Desk {
 
     fn input(&mut self, layout: &Layout, playback: &mut Playback, source: (u16, u32), value: u8) {
         let console = &layout.console;
-        if layout.grand_master.control == Some(source) {
+        if layout.grand_master.control == Some(source)
+            && self.is_back((None, source), Some(playback.grand_master()), value)
+        {
             playback.act(LiveAction::GrandMaster(value));
             self.follow_master(layout, playback);
             // The fader is there already.
@@ -2096,6 +2222,21 @@ impl Desk {
                 }
                 continue;
             }
+            let at = (Some(id), source);
+            if layout.handling.contains_key(&source) {
+                // Its values are no places any more.
+                self.kept_out.remove(&at);
+            } else if self.kept_out.contains_key(&at) {
+                let shown = match kind {
+                    WidgetKind::XyPad(pad) => {
+                        self.pads.get(&id).and_then(|own| own.fader_at(pad, &is_used))
+                    }
+                    _ => self.light_at(console, id, source),
+                };
+                if !self.is_back(at, shown, value) {
+                    continue;
+                }
+            }
             match layout.handling.get(&source) {
                 None => {
                     if can_hold && value > 0 {
@@ -2112,12 +2253,7 @@ impl Desk {
                     let turn = self.turn_of(id, source, false);
                     // Like QLC+ 5. In 4.14.3, the value is compared with where the widget is instead of with
                     // the value before, so an encoder that repeats its value gets stuck there.
-                    match value.cmp(&turn.input) {
-                        Ordering::Greater => turn.up = true,
-                        Ordering::Less => turn.up = false,
-                        Ordering::Equal => {}
-                    }
-                    turn.input = value;
+                    turn.take(value);
                     turn.follow(shown);
                     let step = f64::from(if turn.up { step } else { -step });
                     turn.at = (turn.at + step).clamp(0.0, 255.0);
@@ -2191,9 +2327,62 @@ impl Desk {
 
     /// The value that a control of a widget has right now.
     fn shown(&self, console: &Console, id: WidgetId, source: (u16, u32)) -> u8 {
+        self.light_at(console, id, source).unwrap_or(0)
+    }
+
+    fn light_at(&self, console: &Console, id: WidgetId, source: (u16, u32)) -> Option<u8> {
         let lights = self.lights_of(console, id).into_iter().map(|(_, light)| light);
         let mut own = lights.filter(|light| (light.universe, light.channel) == source);
-        own.next().map_or(0, |light| light.signal.value)
+        own.next().map(|light| light.signal.value)
+    }
+
+    /// Takes note of a value that must not change anything. What a fader moves would jump to it with the next
+    /// one, so the fader has to reach it first.
+    pub fn keep_out(&mut self, layout: &Layout, source: (u16, u32), value: u8) {
+        if layout.grand_master.control == Some(source) {
+            self.kept_out.insert((None, source), value);
+        }
+        let is_used = |trigger: &Trigger| is_control(trigger, source);
+        for (id, kind) in self.listeners(&layout.console, &is_used) {
+            match layout.handling.get(&source) {
+                None => {}
+                Some(Handling::ExtraPress) => continue,
+                Some(Handling::Encoder { .. }) => {
+                    self.turn_of(id, source, false).take(value);
+                    continue;
+                }
+                // Back in the middle, it must not go on turning.
+                Some(Handling::Relative { .. }) => {
+                    if value == REST {
+                        self.turn_of(id, source, true).input = value;
+                    }
+                    continue;
+                }
+            }
+            match kind {
+                WidgetKind::Slider(slider) if slider.catch && is_used(&slider.trigger) => {
+                    // Nobody knows where the fader of a closed page is.
+                    if self.is_open(&layout.console, id) {
+                        let part = if slider.inverted { 255 - value } else { value };
+                        self.last_input.insert(id, part);
+                    }
+                }
+                _ if is_fader(kind, &is_used) => {
+                    self.kept_out.insert((Some(id), source), value);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether a control may move this. A fader that moved without the show first has to reach what is shown.
+    fn is_back(&mut self, at: (Option<WidgetId>, (u16, u32)), shown: Option<u8>, new: u8) -> bool {
+        let Some(last) = self.kept_out.remove(&at) else { return true };
+        let is_back = shown.is_none_or(|shown| has_reached(shown, last, new));
+        if !is_back {
+            self.kept_out.insert(at, new);
+        }
+        is_back
     }
 
     /// One widget gets a value of its control.
@@ -2337,12 +2526,8 @@ impl Desk {
 
     /// Whether the fader of the controller has reached or passed the slider.
     fn catches(&mut self, id: WidgetId, new: u8) -> bool {
-        let distance = |value: u8| i16::from(value) - i16::from(self.value(id));
-        let caught = self.last_input.get(&id).is_some_and(|&last| {
-            let (last, new) = (distance(last), distance(new));
-            !(last < -CATCH_DISTANCE && new < -CATCH_DISTANCE
-                || last > CATCH_DISTANCE && new > CATCH_DISTANCE)
-        });
+        let caught =
+            self.last_input.get(&id).is_some_and(|&last| has_reached(self.value(id), last, new));
         self.last_input.insert(id, new);
         caught
     }

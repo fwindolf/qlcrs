@@ -170,7 +170,7 @@ impl History {
         }
         let built_on = |history: &Self, affected: &BTreeSet<Part>| {
             history.done[index + 1..].iter().rev().find_map(|later| {
-                let part = later.parts().intersection(affected).next().cloned()?;
+                let part = Part::in_both(&later.parts(), affected).cloned()?;
                 Some(UndoError::BuiltOn { part, by: later.label.clone() })
             })
         };

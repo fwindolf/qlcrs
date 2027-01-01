@@ -1418,7 +1418,7 @@ impl Playback {
         }
         self.with_desk(|desk, playback| {
             if old.console != new.console {
-                desk.change(&old.console, &new.console, playback);
+                desk.change(&old, &new, playback);
             }
             // The cues may have moved, and the next action comes before the next tick.
             desk.after_tick(&new, playback);
@@ -1654,6 +1654,13 @@ impl Playback {
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.act(&layout, playback, by, action));
         self.offset_ms = 0;
+    }
+
+    /// Takes note of an input that must not change anything. A fader that moved like this only moves something
+    /// again once it is where that is.
+    pub fn keep_out(&mut self, universe: u16, channel: u32, value: u8) {
+        let layout = self.plan.layout.clone();
+        self.desk.keep_out(&layout, (universe, channel), value);
     }
 
     /// Ends the flashes that nobody but this client holds.

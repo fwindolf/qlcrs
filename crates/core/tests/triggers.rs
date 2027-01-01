@@ -356,3 +356,16 @@ fn a_press_counts_again_after_its_page_was_closed() {
     input(&mut playback, 1, 127);
     assert_ne!(playback.desk()[&EAR], before);
 }
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    let mut playback = quiet(&show(ear(1, BarDrives::Function(None)), vec![]));
+    input(&mut playback, 2, 200);
+    let before = playback.desk().clone();
+    playback.keep_out(0, 2, 90);
+    input(&mut playback, 2, 95);
+    assert_eq!(*playback.desk(), before);
+    input(&mut playback, 2, 210);
+    assert_ne!(*playback.desk(), before);
+}
