@@ -2,6 +2,7 @@
 //!
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
+mod aim;
 mod beat;
 mod channels_group;
 mod clock;
@@ -67,7 +68,7 @@ pub use matrix_widget::{
     MatrixWidget, Primary,
 };
 pub use pad::{PadAction, PadState};
-pub use palette::{Look, Palette, PaletteId};
+pub use palette::{Fan, FanAxis, FanOrder, FanShape, Look, Palette, PaletteId};
 pub use part::Part;
 pub use patch::{DeviceOption, DeviceRef, KnownDevice, Node, OptionKind, Patch, Role, Universe};
 pub use playback::{

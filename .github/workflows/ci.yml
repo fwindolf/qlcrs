@@ -73,11 +73,19 @@ jobs:
             ~/qlcplus/packets "$(find ~/qlcplus/build/plugins -name lib$protocol.so)" < $file | diff $file -
           done
       - run: tools/reference/fetch-shows.sh ~/shows
-      - name: Vary the projects that count beats
+      - name: Make projects for what only QLC+ 5 has
         if: ${{ !matrix.options }}
-        run: tools/reference/vary-beats.py ~/shows ~/shows-beats
+        run: |
+          tools/reference/vary-beats.py ~/shows ~/shows-beats
+          tools/reference/make-palettes.py ~/shows-palettes
       - run: tools/reference/make-pictures.py ~/shows-pictures
-      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures ${{ !matrix.options && '~/shows-beats' || '' }}
+      - run: cargo run --locked --release -p qlcrs-compare -- ${{ matrix.options }} ~/qlcplus/reference ~/qlcplus/resources ~/shows ~/shows-pictures ${{ !matrix.options && '~/shows-beats ~/shows-palettes' || '' }}
+      - name: Play the palettes that QLCrs saves
+        if: ${{ !matrix.options }}
+        run: |
+          for saved in --saved --edited; do
+            cargo run --locked --release -p qlcrs-compare -- $saved ~/qlcplus/reference ~/qlcplus/resources ~/shows-palettes
+          done
       - name: Use the virtual console
         if: ${{ matrix.options }}
         run: |

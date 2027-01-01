@@ -89,12 +89,34 @@ fn reads_palettes_and_their_scenes() {
         Look::Colour { rgb: 0xff_8000, white_amber_uv: Some(0x10_2030) },
         Look::Position { pan: Some(180), tilt: Some(-20) },
         Look::Shutter { preset: "StrobeSlowToFast".into(), percent: 50 },
+        Look::Zoom(30.0),
+        Look::Dimmer(0),
+        Look::Colour { rgb: 0xff_0000, white_amber_uv: None },
+        Look::Target([2.5, 1.75, -3.0]),
     ];
     assert_eq!(looks, expected);
+    let linear = Fan {
+        shape: FanShape::Linear,
+        axis: FanAxis::X,
+        order: FanOrder::Ascending,
+        amount: 100,
+        to: 255,
+    };
+    let sine = Fan {
+        shape: FanShape::Sine,
+        axis: FanAxis::Z,
+        order: FanOrder::Centred,
+        amount: 50,
+        to: 0xff,
+    };
+    let fans: Vec<_> = show.palettes.values().filter_map(|palette| palette.fan).collect();
+    assert_eq!(fans, [linear, sine]);
     let scene = show.functions[&FunctionId(23)].scene().unwrap();
     assert_eq!(scene.palettes, [PaletteId(2), PaletteId(1)], "in the order of the file");
     assert_eq!(scene.palette_fixtures, [FixtureId(0), FixtureId(1)]);
     assert_eq!(scene.palette_groups, [GroupId(4)]);
+    let scene = show.functions[&FunctionId(24)].scene().unwrap();
+    assert_eq!(scene.palettes, [PaletteId(1)], "the one for a gobo does nothing in QLC+");
     let scene = show.functions[&FunctionId(3)].scene().unwrap();
     assert!(scene.palette_fixtures.is_empty(), "only scenes with palettes need them");
 }
@@ -174,18 +196,12 @@ fn reports_everything_it_leaves_out() {
             name: "Missing".into(),
             script: "Not installed".into(),
         },
-        Skipped::Function {
-            id: FunctionId(24),
-            name: "Zoomed".into(),
-            uses: "zoom palette".into(),
-        },
         Skipped::Values { id: FunctionId(3), name: "Warm".into(), count: 2 },
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         Skipped::WidgetFunction { widget: "Button Gone".into(), id: FunctionId(999) },
         Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
         unsupported("Function/Video", 1),
-        unsupported("Palette/Dimmer", 1),
-        unsupported("Palette/Zoom", 1),
+        unsupported("Palette/Gobo", 1),
         unsupported("VirtualConsole/GrandMaster/Input", 1),
         unsupported("VirtualConsole/Hologram", 1),
     ];

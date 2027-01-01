@@ -8,6 +8,9 @@ use crate::project::{Import, Skipped};
 use crate::write::Part;
 use crate::xml::{decimal, elements, number};
 
+/// The model whose lens counts when QLC+ aims a moving head.
+pub(crate) const MOVING_HEAD: &str = "moving_head.dae";
+
 pub(crate) const VIEWS: [StageView; 5] =
     [StageView::Flat, StageView::Top, StageView::Front, StageView::Right, StageView::Left];
 
@@ -19,7 +22,14 @@ pub(crate) fn read_stage(import: &mut Import, node: Node, skip: &mut impl FnMut(
     let mut is_left_out = false;
     for node in elements(node) {
         match node.tag_name().name() {
-            "Grid" => import.show.stage = read_grid(node),
+            "Grid" => {
+                let lens = import.show.stage.lens;
+                import.show.stage = StagePlan { lens, ..read_grid(node) };
+            }
+            "LightEmitter" if is_lens(node) => {
+                let at = |name| finite(node.attribute(name).map_or(0.0, decimal) as f32);
+                import.show.stage.lens = Some(["XPos", "YPos", "ZPos"].map(at));
+            }
             "FxItem" => {
                 let Some(id) = node.attribute("ID").map(|id| FixtureId(number(id))) else {
                     continue;
@@ -50,6 +60,11 @@ pub(crate) fn read_stage(import: &mut Import, node: Node, skip: &mut impl FnMut(
     }
 }
 
+fn is_lens(node: Node) -> bool {
+    node.attribute("Res") == Some(MOVING_HEAD)
+        && node.attribute("Head").is_none_or(|head| number(head) == 0)
+}
+
 fn read_grid(node: Node) -> StagePlan {
     let whole = |name| node.attribute(name).map(number);
     let [width, height, _] = StagePlan::default().size;
@@ -62,6 +77,7 @@ fn read_grid(node: Node) -> StagePlan {
         view: whole("POV")
             .and_then(|view| VIEWS.get(view as usize).copied())
             .unwrap_or(StageView::Flat),
+        lens: None,
     }
 }
 

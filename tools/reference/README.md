@@ -20,7 +20,7 @@ the buses of QLC+ 3. Every project gets a steady beat at its own tempo, because 
 devices and no music here. `vary-beats.py` makes copies of these projects with other tempos and
 speeds, because real ones mostly count whole beats. `make-pads.py` makes projects for the virtual console with an XY
 pad that has every kind of preset, because real pads hardly use them. `make-pictures.py` makes matrices with every kind
-of picture and movement, because hardly any public project has one. `make-controllers.py` makes projects whose
+of picture and movement, and `make-palettes.py` palettes of every kind, because hardly any public project has one. `make-controllers.py` makes projects whose
 controllers have input profiles with every kind of control, and puts these profiles into the resources of QLC+.
 `make-scripts.py` makes projects with scripts, because no public one has any.
 
@@ -71,6 +71,10 @@ out. QLCrs differs on purpose here:
 | The check of a script only finds lines that it cannot take apart. | It also finds unknown commands, labels and arguments. |
 | `random(2s,1s)` can wait for hours, because the smaller number has to come first. | The order does not matter. |
 | A program that does not start is not mentioned. | Clients are told. |
+
+A palette that is spread over more than 16 fixtures, some of which stand in the same place, gives these another order in
+QLC+: its sorting does not keep equal ones as they were, and is not the same on every system. In QLCrs, they stay in the
+order of the scene.
 
 Random order is left out as well, because the two programs draw different numbers. Matrix scripts
 that use random numbers are compared: the build gives them a fixed seed.

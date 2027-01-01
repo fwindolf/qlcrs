@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use qlcrs_core::{
-    Axis, Blend, Drives, Efx, EfxFixture, FixtureGroup, FixtureId, Function, FunctionId,
+    Axis, Blend, Drives, Efx, EfxFixture, Fan, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
     PictureMotion, RunOrder, Scene, Shape, Speed, SpeedSource, Spread, Tempo, TextMotion, Timeline,
     Timing, Values,
@@ -10,7 +10,7 @@ use qlcrs_core::{
 
 use super::Writer;
 use super::element::Element;
-use crate::function::PRESETS;
+use crate::function::{FAN_ORDERS, PRESETS};
 
 /// What QLC+ writes as a number in the lines of a script.
 const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
@@ -330,7 +330,7 @@ impl Writer<'_> {
         element
     }
 
-    pub(super) fn palette(&self, id: PaletteId, Palette { name, look }: &Palette) -> Element {
+    pub(super) fn palette(&self, id: PaletteId, Palette { name, look, fan }: &Palette) -> Element {
         let (kind, value) = match look {
             Look::Dimmer(value) => ("Dimmer", value.to_string()),
             Look::Colour { rgb, white_amber_uv } => {
@@ -347,12 +347,26 @@ impl Writer<'_> {
                     PRESETS.iter().position(|known| known == preset).map_or(0, |at| at + 1);
                 ("Shutter", format!("{number},{percent}"))
             }
+            Look::Zoom(degrees) => ("Zoom", degrees.to_string()),
+            Look::Target([x, y, z]) => ("Position3D", format!("{x},{y},{z}")),
         };
-        Element::new("Palette")
+        let mut palette = Element::new("Palette")
             .with("ID", self.ids.palette(id))
             .with("Type", kind)
             .with("Name", name)
-            .with("Value", value)
+            .with("Value", value);
+        if let Some(Fan { shape, axis, order, amount, to }) = fan {
+            let order = FAN_ORDERS.iter().find(|(known, _)| known == order);
+            let order = order.map_or("Ascending", |(_, name)| name);
+            palette.set("Fan", format!("{shape:?}"));
+            palette.set("Layout", format!("{axis:?}{order}"));
+            palette.set("Amount", amount);
+            match look {
+                Look::Colour { .. } => palette.set("FanValue", format!("#{to:06x}")),
+                _ => palette.set("FanValue", to),
+            }
+        }
+        palette
     }
 }
 

@@ -92,6 +92,9 @@
   <Palette ID="4" Type="Shutter" Name="Strobe" Value="9,50"/>
   <Palette ID="5" Type="Zoom" Name="Wide" Value="30"/>
   <Palette ID="6" Type="Dimmer" Name="Fan" Value="0" Fan="Linear" Layout="XAscending" Amount="100" FanValue="255"/>
+  <Palette ID="7" Type="Color" Name="Rainbow" Value="#ff0000" Fan="Sine" Layout="ZCentered" Amount="50" FanValue="#0000ff"/>
+  <Palette ID="8" Type="Position3D" Name="Singer" Value="2.5,1.75,-3"/>
+  <Palette ID="9" Type="Gobo" Name="Stars"/>
   <Function ID="23" Type="Scene" Name="Palettes">
    <FixtureVal ID="0">1,9</FixtureVal>
    <FixtureVal ID="1"/>
@@ -100,9 +103,9 @@
    <Palette ID="1"/>
    <Palette ID="77"/>
   </Function>
-  <Function ID="24" Type="Scene" Name="Zoomed">
+  <Function ID="24" Type="Scene" Name="Stars">
    <Palette ID="1"/>
-   <Palette ID="5"/>
+   <Palette ID="9"/>
   </Function>
   <Function ID="20" Type="RGBMatrix" Name="Stripes" BlendMode="Mask">
    <Speed FadeIn="10" FadeOut="20" Duration="300"/>

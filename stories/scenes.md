@@ -50,7 +50,7 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
-| palette-create | 5 | saves an intensity, colour, position, shutter, gobo or zoom as a palette | it is in the list with its kind |
+| palette-create | 5 | saves an intensity, colour, position, shutter or zoom as a palette | it is in the list with its kind |
 | palette-in-scene | 5 | adds a palette to a scene, for fixtures or groups | the fixtures have its values |
 | palette-change-everywhere | 5 | changes a palette | all scenes that use it change |
 | palette-fan | 5 | spreads a palette over the fixtures by type, layout and amount | each fixture has its share |

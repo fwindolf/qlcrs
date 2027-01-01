@@ -6,7 +6,8 @@ use qlcrs_core::{FixtureId, Place, Show, StagePlan};
 
 use super::merge::merge;
 use super::{ENGINE, Element, Original, Part, Writer, update};
-use crate::stage::VIEWS;
+use crate::stage::{MOVING_HEAD, VIEWS};
+use crate::xml::number;
 
 /// An order that QLC+ reads.
 const MONITOR: &[&str] = &[
@@ -45,9 +46,12 @@ pub(super) fn write_stage(engine: &mut Element, before: &Writer, after: &Writer)
     if monitor.attribute("DisplayMode").is_none() {
         monitor.set("DisplayMode", 0);
     }
-    if old.stage != new.stage {
-        let grid = monitor.child_or_new("Grid", MONITOR);
-        merge(grid, &write_grid(&old.stage), &write_grid(&new.stage));
+    let grids = (write_grid(&old.stage), write_grid(&new.stage));
+    if grids.0 != grids.1 {
+        merge(monitor.child_or_new("Grid", MONITOR), &grids.0, &grids.1);
+    }
+    if old.stage.lens != new.stage.lens {
+        write_lens(monitor, new.stage.lens);
     }
     let (old, new) = (places(old), places(new));
     let id = |part| match part {
@@ -66,6 +70,19 @@ pub(super) fn write_stage(engine: &mut Element, before: &Writer, after: &Writer)
         }
         element
     });
+}
+
+fn write_lens(monitor: &mut Element, lens: Option<[f32; 3]>) {
+    monitor.children.retain(|child| {
+        child.name != "LightEmitter"
+            || child.attribute("Res") != Some(MOVING_HEAD)
+            || child.attribute("Head").is_some_and(|head| number(head) != 0)
+    });
+    if let Some([x, y, z]) = lens {
+        let lens = Element::new("LightEmitter").with("Res", MOVING_HEAD);
+        let at = monitor.place_for("LightEmitter", MONITOR);
+        monitor.children.insert(at, lens.with("XPos", x).with("YPos", y).with("ZPos", z));
+    }
 }
 
 fn write_grid(stage: &StagePlan) -> Element {

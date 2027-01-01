@@ -115,7 +115,7 @@ fn enter_chooses_and_nothing_is_no_choice(cx: &mut TestAppContext) {
     screen.click("take", cx);
     assert!(is_there(&screen, "take", cx));
     screen.click(row(SCENE), cx);
-    screen.press(&["down", "down", "enter"], cx);
+    screen.press(&["down", "down", "down", "enter"], cx);
     assert_eq!(*picked.borrow(), [LOOP]);
     assert!(!is_there(&screen, "take", cx));
 }

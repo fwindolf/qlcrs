@@ -43,7 +43,7 @@ const PLAN: &str = r##"<Monitor DisplayMode="1" ShowLabels="0"><Font>Arial,12</F
 #[test]
 fn reads_what_both_versions_write() {
     let Import { show, skipped, .. } = read(PLAN);
-    let stage = StagePlan { size: [8, 4, 4], is_in_feet: true, view: StageView::Flat };
+    let stage = StagePlan { size: [8, 4, 4], is_in_feet: true, view: StageView::Flat, lens: None };
     assert_eq!(show.stage, stage, "older files have no depth");
     let old = Place {
         position: [1200.5, 300.0, 0.0],
@@ -116,7 +116,8 @@ fn a_project_without_a_plan_gets_one() {
     let import = read("");
     let places = vec![Place::default(), Place { head: 1, ..Place::default() }];
     let show = edit(&import.show, Command::PutPlaces(FixtureId(1), places));
-    let stage = StagePlan { size: [10, 4, 6], is_in_feet: false, view: StageView::Front };
+    let stage =
+        StagePlan { size: [10, 4, 6], is_in_feet: false, view: StageView::Front, lens: None };
     let show = edit(&show, Command::SetStagePlan(stage));
     let file = import.original.write(&show);
     // QLC+ ignores a plan without this.
@@ -227,7 +228,7 @@ fn writes_everything_like_qlc() {
         (Right, false, r#"Units="0" POV="3"/>"#),
         (Left, false, r#"Units="0" POV="4"/>"#),
     ] {
-        let plan = StagePlan { size: [6, 7, 8], view, is_in_feet };
+        let plan = StagePlan { size: [6, 7, 8], view, is_in_feet, lens: None };
         let show = edit(&import.show, Command::SetStagePlan(plan));
         let file = import.original.write(&show);
         let expected = format!(r#"<Grid Width="6" Height="7" Depth="8" {expected}"#);
@@ -263,4 +264,21 @@ fn tells_which_places_are_not_the_same_in_the_file() {
     assert_eq!(changed(&file.replace("Width=\"8\"", "")), ["size of the stage"]);
     let more = file.replace("<FxItem ID=\"7\"", "<FxItem ID=\"0\" Head=\"1\"");
     assert_eq!(changed(&more), ["place of L0 on the stage"]);
+}
+
+#[test]
+fn the_lens_of_moving_heads_is_kept_and_changes_alone() {
+    let import = read(
+        r#"<Monitor DisplayMode="0"><LightEmitter Res="par.dae" XPos="1" YPos="1" ZPos="1"/>
+        <LightEmitter Res="moving_head.dae" XPos="0.5" YPos="0.25" ZPos="-1"/>
+        <LightEmitter Res="moving_head.dae" Head="1" XPos="2" YPos="2" ZPos="2"/></Monitor>"#,
+    );
+    assert_eq!(import.show.stage.lens, Some([0.5, 0.25, -1.0]));
+    let plan = StagePlan { lens: Some([0.0, 2.5, 0.0]), ..import.show.stage.clone() };
+    let show = edit(&import.show, Command::SetStagePlan(plan));
+    let file = import.original.write(&show);
+    assert_eq!(file.matches("<LightEmitter").count(), 3);
+    let lens = r#"<LightEmitter Res="moving_head.dae" XPos="0" YPos="2.5" ZPos="0"/>"#;
+    assert_eq!(line(&file, r#"YPos="2.5""#), lens);
+    assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
 }

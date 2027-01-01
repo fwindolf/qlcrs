@@ -322,6 +322,12 @@ fn edit(show: &mut Show, with_all: bool) {
             }
         }
     }
+    for palette in show.palettes.values_mut() {
+        palette.name.push_str(" edited");
+        if let Some(fan) = &mut palette.fan {
+            fan.amount = fan.amount / 2 + 10;
+        }
+    }
     for (_, group) in &mut show.channels_groups {
         group.name.push_str(" edited");
     }

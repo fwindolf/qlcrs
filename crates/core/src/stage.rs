@@ -1,13 +1,20 @@
 use serde::{Deserialize, Serialize};
 
 /// The stage that fixtures stand on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StagePlan {
     /// Width, height and depth, in metres or feet. A flat plan shows width and depth.
     pub size: [u32; 3],
     pub is_in_feet: bool,
     pub view: StageView,
+    /// Where the light leaves a moving head, in metres from the place of the fixture. The 3D view
+    /// of QLC+ finds it out from its model of a moving head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<[f32; 3]>,
 }
+
+// The commands only let finite numbers through.
+impl Eq for StagePlan {}
 
 impl StagePlan {
     /// QLC+ divides by the size, and draws a line for each metre.
@@ -15,6 +22,7 @@ impl StagePlan {
 
     pub(crate) fn is_valid(&self) -> bool {
         self.size.iter().all(|size| (1..=Self::LARGEST).contains(size))
+            && self.lens.iter().flatten().all(|number| number.is_finite())
     }
 
     /// Where a point of a flat plan is once somebody chose the view, as QLC+ 5 does it.
@@ -34,7 +42,7 @@ impl StagePlan {
 /// What QLC+ starts with.
 impl Default for StagePlan {
     fn default() -> Self {
-        Self { size: [5, 3, 5], is_in_feet: false, view: StageView::Flat }
+        Self { size: [5, 3, 5], is_in_feet: false, view: StageView::Flat, lens: None }
     }
 }
 

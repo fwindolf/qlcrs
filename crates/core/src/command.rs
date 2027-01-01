@@ -153,6 +153,8 @@ pub enum CommandError {
     /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
     /// missing, or a value is not possible.
     InvalidPlace(FixtureId),
+    /// It has a number that is not finite.
+    InvalidPalette(PaletteId),
     /// The fixture reaches past the end of its universe.
     AddressOutOfRange(FixtureId),
     AddressTaken {
@@ -224,6 +226,7 @@ impl fmt::Display for CommandError {
                 write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
             }
             Self::InvalidPlace(id) => write!(f, "fixture {} cannot stand there", id.0),
+            Self::InvalidPalette(id) => write!(f, "palette {} has no value", id.0),
             Self::AddressOutOfRange(id) => {
                 write!(f, "fixture {} does not fit at this address", id.0)
             }
@@ -423,6 +426,9 @@ impl Command {
                 Ok(vec![Self::PutCueStack(*id, old)])
             }
             Self::PutPalette(id, palette) => {
+                if !palette.is_valid() {
+                    return Err(CommandError::InvalidPalette(*id));
+                }
                 Ok(vec![match show.palettes.insert(*id, palette.clone()) {
                     Some(old) => Self::PutPalette(*id, old),
                     None => Self::RemovePalette(*id),

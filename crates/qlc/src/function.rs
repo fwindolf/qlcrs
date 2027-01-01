@@ -3,15 +3,15 @@ use std::sync::Arc;
 
 use percent_encoding::percent_decode_str;
 use qlcrs_core::{
-    Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture,
-    FixtureId, Function, FunctionId, FunctionKind, GroupId, Look, Matrix, MatrixDrives,
-    MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion, RunOrder, Scene,
-    Script, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread, Tempo, TextMotion,
-    Timeline, TimelineItem, Timing, Track, Values,
+    Audio, Axis, Blend, Bpm, ChannelsGroupId, Chaser, ChaserStep, Drives, Efx, EfxFixture, Fan,
+    FanAxis, FanOrder, FanShape, FixtureId, Function, FunctionId, FunctionKind, GroupId, Look,
+    Matrix, MatrixDrives, MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion,
+    RunOrder, Scene, Script, Sequence, SequenceStep, Shape, Show, Speed, SpeedSource, Spread,
+    Tempo, TextMotion, Timeline, TimelineItem, Timing, Track, Values,
 };
 use roxmltree::Node;
 
-use crate::fixture::rgb;
+use crate::fixture::{finite, rgb};
 use crate::write::{Part, Parts};
 use crate::xml::{child, child_text, elements, number, numbers, text};
 use crate::{Library, Skipped};
@@ -30,8 +30,6 @@ pub(crate) struct Functions {
     unsupported: BTreeMap<FunctionId, String>,
     /// Functions with values for channels that do not exist, and how many.
     lost_values: BTreeMap<FunctionId, usize>,
-    /// Palettes that are not supported yet, and why.
-    left_out_palettes: BTreeMap<PaletteId, &'static str>,
     /// The scripts that matrices use.
     scripts: BTreeMap<String, Arc<str>>,
     parts: Parts,
@@ -42,20 +40,13 @@ impl Functions {
         let Some(id) = node.attribute("ID").and_then(|id| id.trim().parse().ok()) else { return };
         let id = PaletteId(id);
         let field = |name| node.attribute(name).unwrap_or_default();
-        let look = read_look(field("Type"), field("Value")).and_then(|look| {
-            // Spreads the values over the positions of the fixtures.
-            let fans = !matches!(field("Fan"), "" | "Flat");
-            if fans { Err("palette with fanning") } else { Ok(look) }
-        });
-        match look {
-            Ok(look) => {
-                show.palettes.insert(id, Palette { name: field("Name").into(), look });
+        match read_look(field("Type"), field("Value")) {
+            Some(look) => {
+                let fan = read_fan(node, matches!(look, Look::Colour { .. }));
+                show.palettes.insert(id, Palette { name: field("Name").into(), look, fan });
                 self.parts.insert(node.id(), Part::Palette(id));
             }
-            Err(reason) => {
-                skip(format!("Palette/{}", field("Type")));
-                self.left_out_palettes.insert(id, reason);
-            }
+            None => skip(format!("Palette/{}", field("Type"))),
         }
     }
 
@@ -111,13 +102,7 @@ impl Functions {
         let path = node.attribute("Path").unwrap_or_default();
         let folder = path.replace(&format!("{}/", node.attribute("Type").unwrap_or_default()), "");
         let hidden = node.has_attribute("Hidden");
-        let mut uses = unsupported_parts(node);
-        let is_scene = matches!(kind, FunctionKind::Scene(_));
-        for palette in elements(node).filter(|node| is_scene && node.tag_name().name() == "Palette")
-        {
-            let id = PaletteId(palette.attribute("ID").map_or(0, number));
-            uses.extend(self.left_out_palettes.get(&id));
-        }
+        let uses = unsupported_parts(node);
         if let FunctionKind::Matrix(Matrix { pattern: PatternRef::Script(script), .. }) = &kind
             && uses.is_empty()
         {
@@ -365,11 +350,13 @@ pub(crate) const PRESETS: [&str; 27] = [
 ];
 
 /// Returns what is not supported if it cannot read it.
-fn read_look(kind: &str, value: &str) -> Result<Look, &'static str> {
+/// `None` for a palette that does nothing in QLC+ either. It does not save which gobo one is for.
+fn read_look(kind: &str, value: &str) -> Option<Look> {
     let degrees = |text: &str| Some(text.trim().parse().unwrap_or(0));
     let hex = |text| u32::from_str_radix(text, 16).unwrap_or(0);
     let pair = value.split_once(',');
-    Ok(match (kind, pair) {
+    let real = |text: &str| finite(text.trim().parse().unwrap_or(0.0));
+    Some(match (kind, pair) {
         ("Dimmer", _) => Look::Dimmer(value.trim().parse::<f32>().unwrap_or(0.0).round() as u8),
         // "#rrggbb" or "#rrggbbwwaauv"
         ("Color", _) if value.is_ascii() && matches!(value.len(), 7 | 13) => Look::Colour {
@@ -381,14 +368,53 @@ fn read_look(kind: &str, value: &str) -> Result<Look, &'static str> {
         ("PanTilt", Some((pan, tilt))) => Look::Position { pan: degrees(pan), tilt: degrees(tilt) },
         ("Shutter", Some((preset, percent))) => {
             let preset = (number(preset) as usize).checked_sub(1).and_then(|at| PRESETS.get(at));
-            let preset = preset.ok_or("shutter palette without a preset")?;
-            Look::Shutter { preset: (*preset).into(), percent: number(percent) as u8 }
+            Look::Shutter { preset: (*preset?).into(), percent: number(percent) as u8 }
         }
-        ("Zoom", _) => return Err("zoom palette"),
-        ("Position3D", _) => return Err("3D position palette"),
-        ("Gobo", _) => return Err("gobo palette"),
-        _ => return Err("unknown palette"),
+        ("Zoom", _) => Look::Zoom(real(value)),
+        ("Position3D", _) => {
+            let point: Vec<_> = value.split(',').map(real).collect();
+            Look::Target(point.try_into().ok()?)
+        }
+        _ => return None,
     })
+}
+
+/// The names of QLC+, in front of which the axis stands.
+pub(crate) const FAN_ORDERS: [(FanOrder, &str); 3] = [
+    (FanOrder::Ascending, "Ascending"),
+    (FanOrder::Descending, "Descending"),
+    (FanOrder::Centred, "Centered"),
+];
+
+fn read_fan(node: Node, is_colour: bool) -> Option<Fan> {
+    let field = |name| node.attribute(name).unwrap_or_default();
+    let shape = match field("Fan") {
+        "Linear" => FanShape::Linear,
+        "Sine" => FanShape::Sine,
+        "Square" => FanShape::Square,
+        "Saw" => FanShape::Saw,
+        _ => return None,
+    };
+    let layout = field("Layout").split_at_checked(1).and_then(|(axis, order)| {
+        let axis = match axis {
+            "X" => FanAxis::X,
+            "Y" => FanAxis::Y,
+            "Z" => FanAxis::Z,
+            _ => return None,
+        };
+        FAN_ORDERS.iter().find(|(_, name)| *name == order).map(|(order, _)| (axis, *order))
+    });
+    let (axis, order) = layout.unwrap_or((FanAxis::X, FanOrder::Ascending));
+    let whole = |text: &str| text.trim().parse().unwrap_or(0);
+    let to = match field("FanValue").strip_prefix('#') {
+        Some(colour) if is_colour => {
+            (u32::from_str_radix(colour, 16).unwrap_or(0) & 0xff_ffff) as i32
+        }
+        _ if is_colour => 0,
+        _ => whole(field("FanValue")),
+    };
+    let amount = node.attribute("Amount").map_or(100, whole);
+    Some(Fan { shape, axis, order, amount, to })
 }
 
 fn read_scene(show: &Show, node: Node, lost: &mut usize) -> Scene {
