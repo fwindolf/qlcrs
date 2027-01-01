@@ -59,7 +59,7 @@ struct Showing {
     settings: SoundSettings,
     screen: Screen,
     attempt: u64,
-    /// When the player was started.
+    /// When the player was started, or the time since then was counted.
     started: Instant,
     /// Since when the file is open.
     shown: Option<Instant>,
@@ -160,11 +160,13 @@ impl Driver for Player {
             }
             Request::Adjust { sound, volume, is_paused } => {
                 let Some(video) = self.videos.get_mut(&sound) else { return };
-                let was_paused = std::mem::replace(&mut video.settings.is_paused, is_paused);
-                video.settings.volume = volume;
-                if video.length_ms.is_some() && was_paused != is_paused {
-                    video.screen.set("pause", is_paused.into());
+                if video.settings.is_paused != is_paused {
+                    match video.length_ms {
+                        Some(_) => video.screen.set("pause", is_paused.into()),
+                        None => video.count_wait(),
+                    }
                 }
+                (video.settings.volume, video.settings.is_paused) = (volume, is_paused);
             }
             Request::EndSound { sound, fade_out_ms } => {
                 let Some(video) = self.videos.get_mut(&sound) else { return };
@@ -211,16 +213,22 @@ impl Drop for Player {
 }
 
 impl Showing {
+    /// Before it is shown or pauses. A short wait does not count, so that the beginning is not cut off.
+    fn count_wait(&mut self) {
+        let waited = self.started.elapsed();
+        if waited > PATIENCE && !self.settings.is_paused {
+            let waited = u32::try_from(waited.as_millis()).unwrap_or(u32::MAX);
+            self.settings.position_ms = self.settings.position_ms.saturating_add(waited);
+        }
+        self.started = Instant::now();
+    }
+
     /// Goes to the right place and starts there, unless the video is over by then.
     fn begin(&mut self, length_ms: Option<u32>) -> bool {
         self.length_ms = Some(length_ms);
         self.shown = Some(Instant::now());
-        let mut position_ms = self.settings.position_ms;
-        let waited = self.started.elapsed();
-        if waited > PATIENCE && !self.settings.is_paused {
-            let waited = u32::try_from(waited.as_millis()).unwrap_or(u32::MAX);
-            position_ms = position_ms.saturating_add(waited);
-        }
+        self.count_wait();
+        let position_ms = self.settings.position_ms;
         if let Some(length_ms) = length_ms {
             if position_ms >= length_ms && !self.settings.loops {
                 return false;
@@ -507,6 +515,26 @@ mod tests {
         sooner(&mut stage, Duration::from_secs(40));
         assert!(stage.is_gone());
         assert_eq!(stage.states(), []);
+    }
+
+    #[test]
+    fn a_pause_does_not_count_while_the_file_opens() {
+        let mut stage = Stage::new();
+        stage.play(clip());
+        let wait = |stage: &mut Stage, seconds| {
+            let video = stage.player.videos.get_mut(&IT).unwrap();
+            video.started = video.started.checked_sub(Duration::from_secs(seconds)).unwrap();
+        };
+        let adjust = |is_paused| Request::Adjust { sound: IT, volume: 1.0, is_paused };
+        wait(&mut stage, 5);
+        stage.handle(adjust(true));
+        wait(&mut stage, 20);
+        stage.handle(adjust(false));
+        wait(&mut stage, 3);
+        stage.load(Some(60_000));
+        let states = stage.states();
+        let [SoundState::At(position_ms)] = states[..] else { panic!("{states:?}") };
+        assert!((8_000..18_000).contains(&position_ms), "{position_ms}");
     }
 
     #[test]
