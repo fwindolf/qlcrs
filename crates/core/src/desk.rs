@@ -308,6 +308,16 @@ pub(crate) struct Desk {
     /// What the controls for the buttons of cue lists, clocks and audio triggers sent last, see [`Self::is_press`].
     #[serde(default)]
     pressed: BTreeMap<WidgetId, [u8; 4]>,
+    /// Counts what clients and controllers do.
+    #[serde(skip)]
+    actions: u32,
+    /// The functions that buttons have started since the last tick, and with which action.
+    #[serde(skip)]
+    fresh: BTreeMap<FunctionId, u32>,
+    /// Those of them that a later action has stopped again in a solo frame. That they have started must not
+    /// stop what was pressed after them. In QLC+ it does, and it must when one control presses both buttons.
+    #[serde(skip)]
+    overtaken: BTreeSet<FunctionId>,
     /// What each key that is down was pressed on, because the page can change meanwhile.
     #[serde(default)]
     held_keys: BTreeMap<String, BTreeSet<WidgetId>>,
@@ -347,6 +357,7 @@ impl Desk {
 
     pub fn act(&mut self, layout: &Layout, playback: &mut Playback, action: DeskAction) {
         let console = &layout.console;
+        self.actions = self.actions.wrapping_add(1);
         match action {
             DeskAction::Input { universe, channel, value } => {
                 self.input(layout, playback, (universe, channel), value);
@@ -437,6 +448,8 @@ impl Desk {
     pub fn after_tick(&mut self, layout: &Layout, playback: &mut Playback) {
         let console = &layout.console;
         self.follow_master(layout, playback);
+        self.fresh.clear();
+        let overtaken = std::mem::take(&mut self.overtaken);
         for event in playback.take_run_events() {
             let playing = match event {
                 RunEvent::Started(function) => Some((function, Playing::Running)),
@@ -456,7 +469,9 @@ impl Desk {
                         if self.button(id) == ButtonState::Off {
                             self.set_button(id, ButtonState::Elsewhere);
                         }
-                        self.starting(console, playback, id, Some(function), 1.0);
+                        if !overtaken.contains(&function) {
+                            self.starting(console, playback, id, Some(function), 1.0);
+                        }
                     }
                 }
                 RunEvent::Ended(function) => {
@@ -1161,6 +1176,8 @@ impl Desk {
                 self.pass_level_on(console, playback, id);
                 playback.act(LiveAction::Start(function));
                 self.set_button(id, ButtonState::On);
+                self.fresh.insert(function, self.actions);
+                self.overtaken.remove(&function);
                 self.starting(console, playback, id, Some(function), 1.0);
             }
             ButtonAction::Flash { function: Some(function), force, on_top, .. }
@@ -1328,6 +1345,9 @@ impl Desk {
             match &widget.kind {
                 WidgetKind::Button(Button { action: ButtonAction::Toggle { .. }, .. }) => {
                     if self.button(id) == ButtonState::On {
+                        if self.fresh.get(&other).is_some_and(|action| *action != self.actions) {
+                            self.overtaken.insert(other);
+                        }
                         playback.act(LiveAction::Stop(other));
                     }
                 }

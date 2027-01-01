@@ -223,6 +223,32 @@ fn only_one_function_runs_in_a_solo_frame() {
 }
 
 #[test]
+fn the_last_of_two_buttons_pressed_at_once_wins_in_a_solo_frame() {
+    let mut rig = Rig::new(vec![
+        (DESK, solo(None, false)),
+        (A, button(DESK, Some(LOOK))),
+        (B, button(DESK, Some(OTHER))),
+    ]);
+    rig.playback.operate(DeskAction::Press(A));
+    rig.after(DeskAction::Press(B));
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (0, 100));
+    assert_eq!((rig.button(A), rig.button(B)), (ButtonState::Off, ButtonState::On));
+}
+
+#[test]
+fn one_control_for_two_buttons_of_a_solo_frame_stops_both_like_in_qlc() {
+    let mut rig = Rig::new(vec![
+        (DESK, solo(None, false)),
+        (A, button_for(DESK, toggle(LOOK), control(5))),
+        (B, button_for(DESK, toggle(OTHER), control(5))),
+    ]);
+    rig.after(DeskAction::Input { universe: 0, channel: 5, value: 255 });
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[DIMMER_2]), (0, 0));
+}
+
+#[test]
 fn a_button_in_a_solo_frame_takes_a_function_over() {
     let mut rig = Rig::new(vec![
         (DESK, frame(None)),

@@ -330,6 +330,7 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A planned function without an end also starts when the show is opened hours later, and only once until the plan is turned off and on. | It starts at its time, every day, like in QLC+ 4. |
 | A planned function with an end starts on one day only, unless it repeats. | It starts every day that is chosen. |
 | A key or pad that is let go on another page than it was pressed on leaves its flash on. | The flash ends. |
+| In a solo frame, two buttons pressed within the same 20 ms stop each other, and it gets dark. | The last one wins. One control for both buttons still stops both. |
 | A pad of several pages of the console can show any of them. | It shows the open page. A pad that only other pages use keeps its light, like in QLC+. |
 | The bars of audio triggers from a version 4 file are read as the ones before them. | They are read as what they are. |
 | A slider that was saved above 0 starts its function when the show is opened. | Opening a show starts nothing but the startup function, like in QLC+ 4. |
