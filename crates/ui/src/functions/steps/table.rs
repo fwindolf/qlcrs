@@ -32,9 +32,9 @@ const FUNCTION: usize = 1;
 /// The columns from the third one on, with the names of QLC+. Widths are in parts of the text size.
 const CELLS: [(Cell, &str, f32); 5] = [
     (Cell::Time(Part::FadeIn), text!("Fade In"), 6.5),
-    (Cell::Time(Part::Hold), text!("Hold"), 5.0),
+    (Cell::Time(Part::Hold), text!("Hold"), 6.5),
     (Cell::Time(Part::FadeOut), text!("Fade Out"), 6.5),
-    (Cell::Time(Part::Duration), text!("Duration"), 5.0),
+    (Cell::Time(Part::Duration), text!("Duration"), 6.5),
     (Cell::Note, text!("Notes"), 7.0),
 ];
 
