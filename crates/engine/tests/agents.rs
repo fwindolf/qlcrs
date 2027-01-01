@@ -473,30 +473,47 @@ fn an_agent_keeps_what_it_made_when_the_consoles_change_over() {
     let parts = [Part::InSpare(Box::new(Part::Widget(id)))].into();
     user.ask(Request::RejectChange { change: waiting, parts }).unwrap();
 
-    // To change over is the user's decision, and takes what belongs to it along.
+    // To change over waits by itself, or nobody could tell which console the rest is for.
     let mixed = vec![named("Before"), Command::SwapConsoles];
-    let answer = agent.work(TaskRef::Known(task), mixed).unwrap();
-    let Answer::AgentEdit { outcome, .. } = answer else { panic!("{answer:?}") };
-    let waiting = change(outcome);
-    user.until(|now| !now.agents.waiting.is_empty());
-    let accept = |parts: &[Part]| Request::AcceptChange {
-        change: waiting,
-        parts: parts.iter().cloned().collect(),
-        always: false,
-    };
-    let error = user.ask(accept(&[Part::Consoles])).unwrap_err();
-    assert!(error.contains("both at once"), "{error}");
-    user.ask(accept(&[Part::Widget(id), Part::Consoles])).unwrap();
+    let error = agent.work(TaskRef::Known(task), mixed).unwrap_err();
+    assert!(error.contains("an edit of its own"), "{error}");
+    let swap = change(work(&mut agent, Command::SwapConsoles));
+    let other = Part::Widget(WidgetId(900));
+    let new = Command::PutWidget(WidgetId(900), widget.clone());
+    assert_eq!(work(&mut agent, new), AgentOutcome::Applied);
+    user.follow(&agent);
+    user.edit(vec![in_spare(named("User"))]).unwrap();
+    let parts = [Part::Consoles].into();
+    user.ask(Request::AcceptChange { change: swap, parts, always: false }).unwrap();
     agent.follow(&user);
-    assert_eq!(agent.mirror.now.show.console[&id], widget);
+    let show = agent.mirror.now.show.clone();
+    assert_eq!(show.console[&id].caption, "User");
+    assert!(!show.has(&other) && show.has(&other.in_other_console()));
 
     // A locked frame counts in the console beside it, too.
     let locks = [Scope::Frame(widget.parent.unwrap())].into();
     user.edit(vec![Command::SetLocks(locks)]).unwrap();
     agent.follow(&user);
-    for command in [in_spare(named("Locked")), Command::SetSpare(None)] {
+    // Hands-off or not, no way leads around it.
+    user.ask(Request::SetAgentMode(AgentMode::HandsOff)).unwrap();
+    let copy = |widget: Widget| {
+        let mut widgets = agent.mirror.now.show.console.clone();
+        widgets.insert(id, widget);
+        Command::SetSpare(Some(Box::new(SpareConsole { widgets, ..SpareConsole::default() })))
+    };
+    let same = copy(agent.mirror.now.show.console[&id].clone());
+    let other = copy(Widget { caption: "Locked".into(), ..widget.clone() });
+    let in_spare = in_spare(named("Locked"));
+    for command in [in_spare, Command::SetSpare(None), other.clone(), Command::SwapConsoles] {
         let error = agent.work(TaskRef::Known(task), vec![command]).unwrap_err();
         assert!(error.contains("locked"), "{error}");
+    }
+    user.edit(vec![Command::SetSpare(None)]).unwrap();
+    agent.follow(&user);
+    let error = agent.work(TaskRef::Known(task), vec![other]).unwrap_err();
+    assert!(error.contains("locked"), "{error}");
+    for command in [same, Command::SwapConsoles] {
+        assert_eq!(work(&mut agent, command), AgentOutcome::Applied);
     }
 }
 

@@ -2,7 +2,10 @@ mod common;
 
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
-use qlcrs_core::{Command, Function, FunctionId, LiveAction};
+use qlcrs_core::{
+    ButtonAction, Command, Function, FunctionId, LiveAction, SpareConsole, Widget, WidgetId,
+    WidgetKind,
+};
 use serde_json::{Value, json};
 
 fn texts(list: &Value) -> Vec<&str> {
@@ -97,11 +100,16 @@ fn the_overview_tells_what_there_is() {
 
 #[test]
 fn items_are_found_by_what_uses_them() {
-    let (_user, mut agent) = start("uses");
+    let (mut user, mut agent) = start("uses");
+    let copy = SpareConsole { widgets: user.now().show.console.clone(), ..SpareConsole::default() };
+    user.edit(vec![Command::SetSpare(Some(Box::new(copy)))]);
     let users = agent.call("find", json!({ "uses": "function:3" }));
     let users: Vec<_> = users["found"].as_array().unwrap().iter().map(|it| &it["item"]).collect();
     assert!(users.contains(&&json!("function:6 (Loop)")), "{users:?}");
     assert!(users.contains(&&json!("widget:4 (Warm)")), "{users:?}");
+    assert!(users.contains(&&json!("widget 4 in the second console (Warm)")), "{users:?}");
+    let widgets = agent.call("find", json!({ "uses": "function:3", "kind": "widget" }));
+    assert!(widgets.to_string().contains("in the second console"), "{widgets}");
     let refused = agent.fail("find", json!({ "uses": "Warmth" }));
     assert!(
         refused.contains("There is no item called \"Warmth\". Similar: function:3"),
@@ -111,14 +119,25 @@ fn items_are_found_by_what_uses_them() {
 
 #[test]
 fn the_check_finds_what_is_dead() {
-    let (_user, mut agent) = start("check");
+    let (mut user, mut agent) = start("check");
     let add = json!({ "new_task": "Mistakes", "operations": [
         { "add": { "kind": "button", "caption": "Dead", "x": 0, "y": 0 } },
         { "add": { "kind": "collection", "name": "Empty", "functions": [] } },
         { "add": { "kind": "scene", "name": "Inner" } },
+        { "add": { "kind": "scene", "name": "Prepared" } },
         { "add": { "kind": "collection", "name": "Outer", "functions": ["Inner"] } },
     ]});
     agent.call("edit", add);
+    // The console that is not in use needs its functions, too.
+    user.until(|now| now.show.functions.values().any(|it| it.name == "Prepared"));
+    let mut button = user.now().show.console[&WidgetId(4)].clone();
+    let WidgetKind::Button(it) = &mut button.kind else { panic!("{button:?}") };
+    let functions = &user.now().show.functions;
+    let prepared = functions.iter().find(|(_, function)| function.name == "Prepared").unwrap().0;
+    it.action = ButtonAction::Toggle { function: Some(*prepared), level: None };
+    let widgets = [(WidgetId(4), Widget { parent: None, ..button })].into();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    user.edit(vec![Command::SetSpare(Some(Box::new(spare)))]);
     let check = agent.call("check_show", json!({}));
     assert!(texts(&check["dead_widgets"]).iter().any(|it| it.ends_with("(Dead)")), "{check}");
     assert!(texts(&check["empty_functions"]).iter().any(|it| it.ends_with("(Empty)")), "{check}");
@@ -126,6 +145,7 @@ fn the_check_finds_what_is_dead() {
     let place = |name| unused.iter().position(|it| it.ends_with(name)).unwrap();
     assert!(place("(Outer)") < place("(Inner)"), "{unused:?}");
     assert!(!unused.contains(&"function:3 (Warm)"));
+    assert!(!unused.iter().any(|it| it.ends_with("(Prepared)")), "{unused:?}");
     assert!(!check["fixtures_without_a_working_output"].as_array().unwrap().is_empty());
 }
 

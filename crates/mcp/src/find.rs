@@ -43,7 +43,11 @@ pub fn find(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     };
     let is_wanted = |part: &Part| {
         let is_kind = |kind: &str| {
-            Kind::of(part).is_some_and(|it| it.name() == kind) || kind_of(show, part) == Some(kind)
+            let general = match part {
+                Part::InSpare(part) => Kind::of(part),
+                part => Kind::of(part),
+            };
+            general.is_some_and(|it| it.name() == kind) || kind_of(show, part) == Some(kind)
         };
         let is_in = |folder: &str| match part {
             Part::Function(id) => {
@@ -124,7 +128,11 @@ pub fn users(show: &Show, part: &Part) -> Vec<Part> {
     let in_scene = |id, uses: &dyn Fn(&qlcrs_core::Scene) -> bool| {
         show.functions[&id].scene().is_some_and(uses)
     };
-    let widgets = show.console.iter();
+    let widget = |in_spare, id| match in_spare {
+        true => Part::InSpare(Box::new(Part::Widget(id))),
+        false => Part::Widget(id),
+    };
+    let widgets = show.widgets_of_both();
     match part {
         Part::Definition(key) => {
             let fixtures = show.fixtures.iter().filter(|(_, fixture)| fixture.def == *key);
@@ -134,19 +142,19 @@ pub fn users(show: &Show, part: &Part) -> Vec<Part> {
             let groups = show.groups.iter();
             let groups =
                 groups.filter(|(_, group)| group.heads.iter().any(|it| it.fixture == *fixture));
-            let widgets = widgets.filter(|(id, widget)| {
-                Command::PutWidget(**id, (*widget).clone()).uses_fixture(*fixture)
+            let widgets = widgets.filter(|(_, id, widget)| {
+                Command::PutWidget(*id, (*widget).clone()).uses_fixture(*fixture)
             });
             let mut users = functions(&|id| show.functions[&id].uses(*fixture));
             users.extend(groups.map(|(id, _)| Part::Group(*id)));
-            users.extend(widgets.map(|(id, _)| Part::Widget(*id)));
+            users.extend(widgets.map(|(in_spare, id, _)| widget(in_spare, id)));
             users
         }
         Part::Function(function) => {
             let mut users = functions(&|id| starts(show, id).contains(function));
             let widgets =
-                widgets.filter(|(_, widget)| widget.functions().any(|id| id == *function));
-            users.extend(widgets.map(|(id, _)| Part::Widget(*id)));
+                widgets.filter(|(_, _, widget)| widget.functions().any(|id| id == *function));
+            users.extend(widgets.map(|(in_spare, id, _)| widget(in_spare, id)));
             users
         }
         Part::Group(group) => functions(&|id| {
@@ -160,7 +168,7 @@ pub fn users(show: &Show, part: &Part) -> Vec<Part> {
             functions(&|id| in_scene(id, &|scene| scene.palettes.contains(palette)))
         }
         Part::Widget(frame) => {
-            let inside = widgets.filter(|(_, widget)| widget.parent == Some(*frame));
+            let inside = show.console.iter().filter(|(_, widget)| widget.parent == Some(*frame));
             inside.map(|(id, _)| Part::Widget(*id)).collect()
         }
         Part::Universe(universe) => {

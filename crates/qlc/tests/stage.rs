@@ -429,12 +429,26 @@ fn what_is_locked_for_agents_stays_locked() {
     let folder = Scope::Folder("Hall".into());
     let fixture = |id| Scope::Item(Part::Fixture(id));
     let gone = fixture(FixtureId(99));
-    let locks = [folder.clone(), fixture(FixtureId(7)), gone].into();
+    let widget = Widget {
+        parent: None,
+        page: 0,
+        layer: 0,
+        caption: "Hall".into(),
+        area: Area { x: 10, y: 10, width: 200, height: 100 },
+        style: Style::default(),
+        kind: WidgetKind::Frame(Frame::default()),
+    };
+    let frame = Scope::Frame(WidgetId(900));
+    let widgets = [(WidgetId(900), widget)].into();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    let show = edit(&show, Command::SetSpare(Some(Box::new(spare))));
+    let no_frame = Scope::Frame(WidgetId(901));
+    let locks = [folder.clone(), fixture(FixtureId(7)), gone, frame.clone(), no_frame].into();
     let show = edit(&show, Command::SetLocks(locks));
     let file = import.original.write(&show);
     let companion = Companion::read(&import.original.companion(&show).write()).unwrap();
     let back = read_project_with(&file, &Library::default(), &companion).unwrap().show;
     let (id, _) = back.fixtures.iter().find(|(_, fixture)| fixture.address == 50).unwrap();
     assert_ne!(*id, FixtureId(7));
-    assert_eq!(back.locks, [folder, fixture(*id)].into());
+    assert_eq!(back.locks, [folder, fixture(*id), frame].into());
 }

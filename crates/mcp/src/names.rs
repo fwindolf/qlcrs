@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use qlcrs_core::{
-    DefKey, FixtureId, FunctionId, GroupId, PaletteId, Part, Show, WidgetId, WidgetKind,
+    DefKey, FixtureId, FunctionId, GroupId, PaletteId, Part, Show, Widget, WidgetId, WidgetKind,
 };
 
 /// In an answer that asks for a clear reference.
@@ -91,22 +91,34 @@ impl Kind {
 /// The more exact kind of an item, such as `scene` or `button`.
 pub fn kind_of(show: &Show, part: &Part) -> Option<&'static str> {
     Some(match part {
+        Part::InSpare(_) => widget_kind(widget_in_spare(show, part)?),
         Part::Function(id) => function_kind(show.functions.get(id)?.kind.name()),
-        Part::Widget(id) => match &show.console.get(id)?.kind {
-            WidgetKind::Frame(frame) if frame.solo.is_some() => "solo_frame",
-            WidgetKind::Frame(_) => "frame",
-            WidgetKind::Button(_) => "button",
-            WidgetKind::Slider(_) => "slider",
-            WidgetKind::SpeedDial(_) => "speed_dial",
-            WidgetKind::CueList(_) => "cue_list",
-            WidgetKind::XyPad(_) => "xy_pad",
-            WidgetKind::Clock(_) => "clock",
-            WidgetKind::AudioTriggers(_) => "audio_triggers",
-            WidgetKind::Matrix(_) => "animation",
-            WidgetKind::Label => "label",
-        },
+        Part::Widget(id) => widget_kind(show.console.get(id)?),
         part => Kind::of(part)?.name(),
     })
+}
+
+fn widget_kind(widget: &Widget) -> &'static str {
+    match &widget.kind {
+        WidgetKind::Frame(frame) if frame.solo.is_some() => "solo_frame",
+        WidgetKind::Frame(_) => "frame",
+        WidgetKind::Button(_) => "button",
+        WidgetKind::Slider(_) => "slider",
+        WidgetKind::SpeedDial(_) => "speed_dial",
+        WidgetKind::CueList(_) => "cue_list",
+        WidgetKind::XyPad(_) => "xy_pad",
+        WidgetKind::Clock(_) => "clock",
+        WidgetKind::AudioTriggers(_) => "audio_triggers",
+        WidgetKind::Matrix(_) => "animation",
+        WidgetKind::Label => "label",
+    }
+}
+
+/// A widget of the console that is not in use. An agent is told of it, but cannot name it.
+fn widget_in_spare<'a>(show: &'a Show, part: &Part) -> Option<&'a Widget> {
+    let Part::InSpare(part) = part else { return None };
+    let Part::Widget(id) = &**part else { return None };
+    show.spare.as_ref()?.widgets.get(id)
 }
 
 /// The name of QLC+ in the spelling of the other kinds.
@@ -133,6 +145,7 @@ pub fn name_of(show: &Show, part: &Part) -> Option<String> {
         Part::Palette(id) => show.palettes.get(id)?.name.clone(),
         Part::Function(id) => show.functions.get(id)?.name.clone(),
         Part::Widget(id) => show.console.get(id)?.caption.clone(),
+        Part::InSpare(_) => widget_in_spare(show, part)?.caption.clone(),
         Part::Universe(id) => show.universe_name(*id),
         _ => return None,
     })
@@ -144,8 +157,10 @@ pub struct Label<'a>(pub &'a Show, pub &'a Part);
 impl fmt::Display for Label<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self(show, part) = self;
-        let Some(kind) = Kind::of(part) else { return write!(f, "{part}") };
-        write!(f, "{}:", kind.name())?;
+        match Kind::of(part) {
+            Some(kind) => write!(f, "{}:", kind.name())?,
+            None => write!(f, "{part}")?,
+        }
         match part {
             Part::Definition(key) => return write!(f, "{}", key.0),
             Part::Fixture(FixtureId(id))

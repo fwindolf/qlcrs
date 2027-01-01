@@ -84,7 +84,7 @@ fn unused_functions(show: &Show) -> Vec<FunctionId> {
         Backdrop::OfFunctions(pictures) => pictures.keys().copied().collect(),
         _ => Vec::new(),
     };
-    let widgets = show.console.values().flat_map(|widget| widget.functions());
+    let widgets = show.widgets_of_both().flat_map(|(_, _, widget)| widget.functions());
     let roots = widgets.chain(shows.map(|(id, _)| *id)).chain(show.startup).chain(pictures);
     let mut known = BTreeSet::new();
     for id in roots {

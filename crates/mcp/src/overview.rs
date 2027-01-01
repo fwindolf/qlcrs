@@ -35,6 +35,9 @@ pub fn show_overview(link: &mut Link, arguments: Fields) -> Result<Value, String
         "folders": folders,
         "universes": show.universe_range().map(|id| universe(now, id)).collect::<Vec<_>>(),
         "startup": show.startup.map(label),
+        "second_console": show.spare.as_ref().map(|_| {
+            "It is not in use. You see its widgets as users of other items, but cannot change them."
+        }),
         "live": {
             "is_operated": live.operating,
             "running": live.active.iter().copied().map(label).collect::<Vec<_>>(),
@@ -126,7 +129,9 @@ fn scopes(show: &Show, scopes: &BTreeSet<Scope>) -> Vec<String> {
     let scopes = scopes.iter().map(|scope| match scope {
         Scope::Folder(folder) => format!("folder {folder}"),
         Scope::Frame(id) => {
-            format!("{} and everything in it", Label(show, &Part::Widget(*id)))
+            let frame = Part::Widget(*id);
+            let frame = if show.has(&frame) { frame } else { frame.in_other_console() };
+            format!("{} and everything in it", Label(show, &frame))
         }
         Scope::Item(part) => Label(show, part).to_string(),
     });

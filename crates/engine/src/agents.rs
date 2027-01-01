@@ -8,7 +8,7 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, FunctionId, FunctionKind, History, Part, Purpose, Revision, Scope, ScriptLanguage,
-    Show, Task,
+    Show, Task, Widget, WidgetId,
 };
 
 use crate::Engine;
@@ -156,12 +156,7 @@ impl Agents {
     }
 
     /// An agent made this edit, and `added` was not in the show before.
-    pub fn add(&mut self, edit: &Revision, mut added: BTreeSet<Part>, show: &Show) {
-        if edit.parts().contains(&Part::Consoles) {
-            added.retain(|part| {
-                Part::in_both(&[Part::Consoles].into(), &[part.clone()].into()).is_none()
-            });
-        }
+    pub fn add(&mut self, edit: &Revision, added: BTreeSet<Part>, show: &Show) {
         self.made.extend(added);
         if let Some(spare) = show.spare.as_ref().filter(|_| self.made.contains(&Part::Spare)) {
             let widgets = spare.widgets.keys().map(|id| Part::Widget(*id));
@@ -272,14 +267,6 @@ impl Agents {
         if chosen.is_empty() {
             return Err("None of this is in the change.".into());
         }
-        let parts_of = |commands: &[Command]| commands.iter().filter_map(Command::part).collect();
-        let (one, other): (BTreeSet<Part>, BTreeSet<Part>) = (parts_of(&chosen), parts_of(&rest));
-        let has_swap = one.contains(&Part::Consoles) || other.contains(&Part::Consoles);
-        if has_swap && Part::in_both(&one, &other).is_some() {
-            return Err(
-                "It changes the console and which one is in use. Decide about both at once.".into(),
-            );
-        }
         Ok((index, chosen, rest))
     }
 
@@ -337,6 +324,34 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// Those that no agent may change, and whether they are in the console that is not in use.
+fn locked_widgets(show: &Show) -> Vec<(bool, WidgetId, Widget)> {
+    let locked = show.widgets_of_both().filter(|(in_spare, id, _)| {
+        let part = widget_part(*in_spare, *id);
+        show.locks.iter().any(|lock| lock.contains(show, &part))
+    });
+    locked.map(|(in_spare, id, widget)| (in_spare, id, widget.clone())).collect()
+}
+
+/// A locked widget that is gone from the console in use, or that is another one than before. A copy is allowed.
+fn replaced_in_locks(
+    before: &[(bool, WidgetId, Widget)],
+    after: &[(bool, WidgetId, Widget)],
+) -> Option<Part> {
+    let gone = before.iter().filter(|(in_spare, ..)| !in_spare).find(|it| !after.contains(it));
+    let other = after
+        .iter()
+        .find(|(_, id, widget)| !before.iter().any(|(_, known, old)| (known, old) == (id, widget)));
+    gone.or(other).map(|(in_spare, id, _)| widget_part(*in_spare, *id))
+}
+
+fn widget_part(in_spare: bool, id: WidgetId) -> Part {
+    match in_spare {
+        true => Part::InSpare(Box::new(Part::Widget(id))),
+        false => Part::Widget(id),
+    }
+}
+
 /// What an edit would do.
 struct Tried {
     parts: BTreeSet<Part>,
@@ -373,10 +388,7 @@ fn leading_to_programs(show: &Show) -> BTreeSet<Part> {
     }
     let widgets = show.widgets_of_both();
     let widgets = widgets.filter(|(_, _, widget)| widget.functions().any(|id| found.contains(&id)));
-    let widgets = widgets.map(|(in_spare, id, _)| match in_spare {
-        true => Part::InSpare(Box::new(Part::Widget(id))),
-        false => Part::Widget(id),
-    });
+    let widgets = widgets.map(|(in_spare, id, _)| widget_part(in_spare, id));
     let startup = show.startup.filter(|id| found.contains(id)).map(|_| Part::Startup);
     found.iter().copied().map(Part::Function).chain(widgets).chain(startup).collect()
 }
@@ -424,6 +436,14 @@ impl Engine {
                 ));
             }
             edit.commands.splice(..0, waiting.commands.iter().cloned());
+        }
+        let (swap, others): (BTreeSet<_>, BTreeSet<_>) = (edit.commands.iter())
+            .filter_map(Command::part)
+            .partition(|part| *part == Part::Consoles);
+        if Part::in_both(&swap, &others).is_some() {
+            return Err("To change over between the consoles has to be an edit of its own. What \
+                        waits for the user has to be decided first."
+                .into());
         }
         if edit.commands.len() > MOST_COMMANDS {
             return Err(format!("An edit can have at most {MOST_COMMANDS} commands."));
@@ -497,7 +517,16 @@ impl Engine {
         let is_own = |change: &WaitingChange| agents.is_owner(by, change.task);
         let changes = agents.state.waiting.iter().enumerate().filter(|(_, it)| is_own(it));
         let changes: Vec<_> = changes.collect();
-        let same = |change: &WaitingChange| Part::in_both(&change.parts, own).is_some();
+        // To change over waits by itself. What is for one of the consoles is dropped once that is accepted.
+        let in_place = |parts: &BTreeSet<Part>| -> BTreeSet<Part> {
+            parts.iter().filter(|part| **part != Part::Consoles).cloned().collect()
+        };
+        let both_swap = |change: &WaitingChange| {
+            change.parts.contains(&Part::Consoles) && own.contains(&Part::Consoles)
+        };
+        let same = |change: &WaitingChange| {
+            both_swap(change) || Part::in_both(&in_place(&change.parts), &in_place(own)).is_some()
+        };
         let mut same = changes.iter().filter(|(_, change)| same(change));
         match (same.next(), same.next()) {
             (Some((first, _)), None) => return Ok(Some(*first)),
@@ -526,7 +555,14 @@ impl Engine {
         let lands_in_lock = |after: &Show| {
             commands.iter().filter_map(Command::part).find(|part| is_locked(after, part))
         };
-        let look = |after: &Show| (lands_in_lock(after), leading_to_programs(after));
+        // A whole console could bring another version of what is locked.
+        let mut replaces = commands.iter().filter_map(Command::part);
+        let replaces = replaces.any(|it| matches!(it, Part::Spare | Part::Consoles));
+        let before = if replaces { locked_widgets(self.show()) } else { Vec::new() };
+        let look = |after: &Show| {
+            let replaced = replaces.then(|| replaced_in_locks(&before, &locked_widgets(after)));
+            (lands_in_lock(after).or(replaced.flatten()), leading_to_programs(after))
+        };
         let tried = self.history.try_out(commands, look);
         let (parts, (locked, to_programs)) = tried.map_err(|error| error.to_string())?;
         let locked = locked.or_else(|| {
