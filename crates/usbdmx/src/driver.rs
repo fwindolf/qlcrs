@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, RdmQuestion, Role};
 use qlcrs_device::rdm::{Asked, Inquiry};
@@ -24,14 +25,16 @@ const FREQUENCIES: std::ops::RangeInclusive<u32> = 1..=60;
 const MOST_TRIES: u32 = 3;
 
 pub struct UsbDmx {
-    find: Box<dyn FnMut() -> Option<Vec<Cable>>>,
+    /// The cables that are plugged in, each time that the system has told them.
+    found: Receiver<Vec<Cable>>,
     answer_within: Duration,
     cables: Vec<Plugged>,
     lines: BTreeMap<LineId, Line>,
     /// By the path of the cable.
     workers: BTreeMap<String, (Widget, Worker<Orders>)>,
     told: ToldDevices,
-    looked: Option<Instant>,
+    /// Whether the system has told the cables once.
+    has_looked: bool,
 }
 
 struct Plugged {
@@ -115,9 +118,8 @@ impl Driver for UsbDmx {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if self.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AROUND) {
-            self.looked = Some(Instant::now());
-            self.look_around();
+        if let Some(cables) = self.found.try_iter().last() {
+            self.take(cables);
         }
         self.connect(replies);
         for (&id, line) in &mut self.lines {
@@ -132,15 +134,27 @@ impl Driver for UsbDmx {
 
 impl UsbDmx {
     /// `find` returns the cables that are plugged in, or `None` if it cannot tell.
-    pub fn new(find: impl FnMut() -> Option<Vec<Cable>> + 'static) -> Self {
+    pub fn new(mut find: impl FnMut() -> Option<Vec<Cable>> + Send + 'static) -> Self {
+        let (sender, found) = mpsc::channel();
+        // The system can take a while to tell.
+        thread::spawn(move || {
+            loop {
+                if let Some(cables) = find()
+                    && sender.send(cables).is_err()
+                {
+                    return;
+                }
+                thread::sleep(LOOK_AROUND);
+            }
+        });
         Self {
-            find: Box::new(find),
+            found,
             answer_within: ANSWER_WITHIN,
             cables: Vec::new(),
             lines: BTreeMap::new(),
             workers: BTreeMap::new(),
             told: ToldDevices::default(),
-            looked: None,
+            has_looked: false,
         }
     }
 
@@ -149,8 +163,8 @@ impl UsbDmx {
         Self { answer_within, ..self }
     }
 
-    fn look_around(&mut self) {
-        let Some(cables) = (self.find)() else { return };
+    fn take(&mut self, cables: Vec<Cable>) {
+        self.has_looked = true;
         let mut before = std::mem::take(&mut self.cables);
         for cable in cables {
             let same = before.iter().position(|plugged| plugged.cable == cable);
@@ -184,7 +198,7 @@ impl UsbDmx {
                     continue;
                 }
                 // It may be one that does not answer yet.
-                Found::Missing if known.len() < self.cables.len() || self.looked.is_none() => {
+                Found::Missing if known.len() < self.cables.len() || !self.has_looked => {
                     continue;
                 }
                 Found::Missing => {
@@ -209,7 +223,7 @@ impl UsbDmx {
             let device = widget.port_id(port, line.role == Role::Input);
             line.told.uses(id, device, replies);
         }
-        if known.len() == self.cables.len() && self.looked.is_some() {
+        if known.len() == self.cables.len() && self.has_looked {
             let devices = known_devices(&known, |path| self.chosen_mode(path));
             self.told.tell(devices, replies);
         }
@@ -440,4 +454,31 @@ fn known_devices(known: &[Known], chosen: impl Fn(&str) -> Option<Mode>) -> Vec<
         first_output += outputs;
     }
     devices
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn a_system_that_hangs_holds_nobody_up() {
+        const LONGEST: Duration = Duration::from_secs(20);
+        let (release, hangs) = mpsc::channel::<()>();
+        let mut driver = UsbDmx::new(move || {
+            let _ = hangs.recv_timeout(LONGEST);
+            Some(Vec::new())
+        });
+        let (replies, received) = Replies::channel();
+        driver.idle(&replies);
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), []);
+        drop(release);
+        let until = Instant::now() + LONGEST;
+        while received.try_recv() != Ok(Reply::Devices(Vec::new())) {
+            assert!(Instant::now() < until, "the cables are never told");
+            driver.idle(&replies);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
 }

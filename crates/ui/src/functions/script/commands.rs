@@ -3,7 +3,6 @@
 use qlcrs_core::ScriptLanguage::{self, Commands, JavaScript};
 use qlcrs_core::{FunctionId, Script, Show};
 use qlcrs_language::{count, text, tr, translate};
-use qlcrs_patterns::{check_script, check_script_in_program};
 
 use crate::launch::script_program;
 
@@ -113,8 +112,8 @@ const NO_MISTAKES: &str = text!("No syntax errors found in the script");
 /// What the check of a script in JavaScript says, which finds one mistake at a time. Can take a second.
 pub fn check_java_script(text: &str) -> Vec<String> {
     let mistake = match script_program() {
-        Some(program) => check_script_in_program(&program, text),
-        None => check_script(text),
+        Some(program) => qlcrs_script::check_in_program(&program, text),
+        None => qlcrs_script::check(text),
     };
     vec![mistake.unwrap_or_else(|| translate(NO_MISTAKES).into())]
 }

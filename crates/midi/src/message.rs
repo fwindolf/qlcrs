@@ -41,6 +41,7 @@ impl Settings {
     pub fn of(patch: &Patch) -> Self {
         let option = |name: &str| patch.options.get(name).map(|text| text.trim());
         Self {
+            // QLC+ takes what is no number for 0, too.
             midi_channel: option("midichannel").and_then(|text| text.parse().ok()).unwrap_or(0),
             mode: match option("mode") {
                 Some(text) => Mode::ALL.into_iter().find(|mode| mode.name() == text),

@@ -12,8 +12,6 @@ use image::ImageError;
 use qlcrs_core::{FixtureId, MatrixPicture, MatrixText, Pattern, PatternSource, RunningScript};
 use qlcrs_script::{Description, JavaScript, Scripts};
 
-pub use qlcrs_script::{check as check_script, check_in_program as check_script_in_program};
-
 use crate::later::{Later, Loader};
 use crate::picture::Pictures;
 use crate::text::{Fonts, Text};

@@ -58,6 +58,7 @@ pub fn look() -> Vec<KnownDevice> {
     let mut known: BTreeMap<String, KnownDevice> = BTreeMap::new();
     let mut add = |role: Role, devices: &mut dyn Iterator<Item = Device>| {
         for device in devices {
+            // Nobody could choose one that does not say what it is.
             let (Ok(id), Ok(description)) = (device.id(), device.description()) else { continue };
             let (id, name) = (id.to_string(), description.name().to_owned());
             let device = DeviceRef { id: Some(id.clone()), name: Some(name.clone()), line: None };
@@ -65,11 +66,14 @@ pub fn look() -> Vec<KnownDevice> {
             known.entry(id).or_insert_with(entry).roles.insert(role, Vec::new());
         }
     };
-    if let Ok(mut devices) = host.input_devices() {
-        add(Role::Input, &mut devices);
+    // If the system does not tell those of one kind, the others can still be chosen.
+    match host.input_devices() {
+        Ok(mut devices) => add(Role::Input, &mut devices),
+        Err(error) => eprintln!("cannot look for sound inputs: {error}"),
     }
-    if let Ok(mut devices) = host.output_devices() {
-        add(Role::Output, &mut devices);
+    match host.output_devices() {
+        Ok(mut devices) => add(Role::Output, &mut devices),
+        Err(error) => eprintln!("cannot look for sound outputs: {error}"),
     }
     known.into_values().collect()
 }

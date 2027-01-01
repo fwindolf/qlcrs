@@ -171,7 +171,15 @@ impl Driver for Player {
                 let fade = Duration::from_millis(fade_out_ms.into());
                 video.fade_out = Some((Instant::now() + fade, fade));
             }
-            _ => {}
+            Request::Open { .. }
+            | Request::Close { .. }
+            | Request::Frame { .. }
+            | Request::Light { .. }
+            | Request::SoundDevices { .. }
+            | Request::Listen(_)
+            | Request::Rdm { .. }
+            | Request::EndRdm { .. }
+            | Request::Ping { .. } => {}
         }
         self.idle(replies);
     }
