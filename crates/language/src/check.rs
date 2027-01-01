@@ -80,7 +80,8 @@ fn read(
         if path.is_dir() {
             read(&path, texts, problems)?;
         } else if path.extension().is_some_and(|it| it == "rs") {
-            let code = fs::read_to_string(&path)?;
+            // Git gives Windows other ends of lines.
+            let code = fs::read_to_string(&path)?.replace("\r\n", "\n");
             if !path.ends_with("tests.rs") {
                 for text in unmarked(&code) {
                     _ = writeln!(problems, "{}: {text:?} is not inside tr!", path.display());
