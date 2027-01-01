@@ -517,7 +517,8 @@ fn a_held_slider_does_not_move_in_the_next_project(cx: &mut TestAppContext) {
     };
     let before = screen.session.read_with(cx, |session, _| value(session));
     pull(-20.0, cx);
-    screen.wait(cx, |session| value(session) != before);
+    // The engine refuses another project if this starts the function of the slider only after the question.
+    screen.wait(cx, |session| value(session) != before && !session.now().live.active.is_empty());
 
     let opened = screen.session.read_with(cx, |session, _| session.opened);
     screen.session.update(cx, |session, cx| session.open(project(), cx));

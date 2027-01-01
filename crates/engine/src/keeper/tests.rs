@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use qlcrs_core::{DayTime, DeskAction, WidgetId};
 use qlcrs_qlc::{Library, read_project};
 
@@ -106,6 +108,12 @@ fn an_old_state_is_forgotten() {
     };
     let content = fs::read(&path).unwrap();
     assert_eq!(started(&mut Keeper::new(path.clone(), &show), "other.qxw"), []);
+    // It removes the file beside everything else.
+    let until = Instant::now() + Duration::from_secs(30);
+    while path.exists() {
+        assert!(Instant::now() < until, "the state of another project stays");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     fs::write(&path, content).unwrap();
     let mut keeper = Keeper::new(path.clone(), &show);
     assert_eq!(started(&mut keeper, "show.qxw"), [(LOOK, None)], "it is a moment old");

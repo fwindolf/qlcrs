@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use qlcrs_core::{Node, RdmAnswer, RdmQuestion, Role, Uid};
 use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, serve};
@@ -26,7 +27,13 @@ fn write(file: &Path, kind: &str, content: &str) {
     let new = file.with_extension("new");
     fs::write(&new, content).unwrap();
     // So that nobody reads half of it.
-    fs::rename(new, file.with_extension(kind)).unwrap();
+    let file = file.with_extension(kind);
+    let until = Instant::now() + Duration::from_secs(5);
+    // Windows refuses it while the test reads the old one.
+    while let Err(error) = fs::rename(&new, &file) {
+        assert!(Instant::now() < until, "{}: {error}", file.display());
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 impl Driver for Devices {
