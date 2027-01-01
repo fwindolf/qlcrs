@@ -2,6 +2,10 @@
 //! message for every transfer.
 
 #[cfg(unix)]
+#[path = "../../../device/tests/shared/socket.rs"]
+mod socket;
+
+#[cfg(unix)]
 fn main() {
     let program = std::env::args().next().unwrap();
     let list = std::path::Path::new(&program).with_file_name("devices");
@@ -24,6 +28,8 @@ mod simulated {
     use std::time::Duration;
 
     use qlcrs_usb::{Device, Model, Port};
+
+    use crate::socket;
 
     /// Such as `/tmp/a|1-1|uDMX|16c0|05dc|0100`, where the last three are the numbers of the
     /// device.
@@ -48,12 +54,7 @@ mod simulated {
     }
 
     pub fn open(device: &Device) -> io::Result<Box<dyn Port>> {
-        let own = format!("{}.adapter", device.path);
-        let _ = std::fs::remove_file(&own);
-        let socket = UnixDatagram::bind(own)?;
-        socket.connect(&device.path)?;
-        socket.send(b"open")?;
-        Ok(Box::new(Socket(socket)))
+        Ok(Box::new(Socket(socket::open(&device.path)?)))
     }
 
     struct Socket(UnixDatagram);
@@ -74,25 +75,25 @@ mod simulated {
     impl Port for Socket {
         fn write(&mut self, request: u8, value: u16, data: &[u8], _: Duration) -> io::Result<()> {
             let head = [&b"write"[..], &[request], &value.to_le_bytes()].concat();
-            self.0.send(&[&head, data].concat()).map(drop)
+            socket::send(&self.0, &[&head, data].concat())
         }
 
         fn read(&mut self, request: u8, length: u16, _: Duration) -> io::Result<Vec<u8>> {
-            self.0.send(&[&b"read"[..], &[request], &length.to_le_bytes()].concat())?;
+            socket::send(&self.0, &[&b"read"[..], &[request], &length.to_le_bytes()].concat())?;
             self.answer()
         }
 
         fn send(&mut self, data: &[u8], _: Duration) -> io::Result<()> {
-            self.0.send(&[b"send", data].concat()).map(drop)
+            socket::send(&self.0, &[b"send", data].concat())
         }
 
         fn receive(&mut self, _: Duration) -> io::Result<Vec<u8>> {
-            self.0.send(b"receive")?;
+            socket::send(&self.0, b"receive")?;
             self.answer()
         }
 
         fn clear(&mut self, receives: bool) -> io::Result<()> {
-            self.0.send(if receives { b"clear in" } else { b"clear out" }).map(drop)
+            socket::send(&self.0, if receives { b"clear in" } else { b"clear out" })
         }
     }
 }

@@ -2,6 +2,10 @@
 //! keeps reports apart like a real device.
 
 #[cfg(unix)]
+#[path = "../../../device/tests/shared/socket.rs"]
+mod socket;
+
+#[cfg(unix)]
 fn main() {
     let program = std::env::args().next().unwrap();
     let list = std::path::Path::new(&program).with_file_name("devices");
@@ -25,6 +29,8 @@ mod simulated {
 
     use qlcrs_hid::{Device, Kind, Port};
 
+    use crate::socket;
+
     /// Such as `/tmp/pad|1-1|Acme Pad|linux`.
     pub fn device(line: &str) -> Device {
         let [path, place, name, kind] = line.split('|').collect::<Vec<_>>()[..] else {
@@ -42,12 +48,7 @@ mod simulated {
     }
 
     pub fn open(device: &Device) -> io::Result<Box<dyn Port>> {
-        let own = format!("{}.adapter", device.path);
-        let _ = std::fs::remove_file(&own);
-        let socket = UnixDatagram::bind(own)?;
-        socket.connect(&device.path)?;
-        socket.send(b"open")?;
-        Ok(Box::new(Socket(socket)))
+        Ok(Box::new(Socket(socket::open(&device.path)?)))
     }
 
     struct Socket(UnixDatagram);
@@ -62,7 +63,7 @@ mod simulated {
         }
 
         fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-            self.0.send(bytes).map(drop)
+            socket::send(&self.0, bytes)
         }
 
         fn description(&mut self) -> io::Result<Vec<u8>> {

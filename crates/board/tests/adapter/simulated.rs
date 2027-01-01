@@ -2,6 +2,10 @@
 //! DMX4Linux, a socket for SPI, and a list of sockets for GPIO.
 
 #[cfg(unix)]
+#[path = "../../../device/tests/shared/socket.rs"]
+mod socket;
+
+#[cfg(unix)]
 fn main() {
     let program = std::path::PathBuf::from(std::env::args().next().unwrap());
     let beside = |name| program.with_file_name(name).to_str().unwrap().to_owned();
@@ -31,6 +35,8 @@ mod simulated {
 
     use qlcrs_board::{Chip, Pins, Row};
 
+    use crate::socket;
+
     /// Such as `/tmp/chip|54`.
     pub fn chip(line: &str) -> Chip {
         let (path, pins) = line.split_once('|').unwrap();
@@ -38,12 +44,7 @@ mod simulated {
     }
 
     fn open(path: &str) -> io::Result<Socket> {
-        let own = format!("{path}.adapter");
-        let _ = std::fs::remove_file(&own);
-        let socket = UnixDatagram::bind(own)?;
-        socket.connect(path)?;
-        socket.send(b"open")?;
-        Ok(Socket(socket))
+        Ok(Socket(socket::open(path)?))
     }
 
     pub fn open_chip(chip: &Chip) -> io::Result<Box<dyn Pins>> {
@@ -58,21 +59,21 @@ mod simulated {
 
     impl Row for Socket {
         fn write(&mut self, bytes: &[u8], speed: u32) -> io::Result<()> {
-            self.0.send(&[&speed.to_le_bytes(), bytes].concat()).map(drop)
+            socket::send(&self.0, &[&speed.to_le_bytes(), bytes].concat())
         }
     }
 
     impl Pins for Socket {
         /// The test answers with one byte.
         fn read(&mut self, pin: u32) -> io::Result<bool> {
-            self.0.send(format!("read {pin}").as_bytes())?;
+            socket::send(&self.0, format!("read {pin}").as_bytes())?;
             let mut answer = [0];
             self.0.recv(&mut answer)?;
             Ok(answer == [1])
         }
 
         fn release(&mut self, pin: u32) {
-            let _ = self.0.send(format!("release {pin}").as_bytes());
+            let _ = socket::send(&self.0, format!("release {pin}").as_bytes());
         }
 
         /// Another program has pin 2.
@@ -80,7 +81,7 @@ mod simulated {
             if pin == 2 {
                 return Err(io::ErrorKind::ResourceBusy.into());
             }
-            self.0.send(format!("write {pin} {is_high}").as_bytes()).map(drop)
+            socket::send(&self.0, format!("write {pin} {is_high}").as_bytes())
         }
     }
 }
