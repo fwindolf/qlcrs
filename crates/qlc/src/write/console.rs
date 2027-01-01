@@ -268,7 +268,14 @@ fn own_controls(original: &mut Element, before: &WidgetKind, after: &WidgetKind)
     let controls = original.children.extract_if(.., |child| child.name == "Control");
     let controls = controls.filter(|control| {
         let text = |name| control.child(name).map_or("", |child| child.text.trim());
-        !is_known_matrix_control(text("Type"), text("Resource"))
+        if text("Type") != "Animation" {
+            return !is_known_matrix_control(text("Type"), text("Resource"));
+        }
+        // Its script may be missing.
+        let named = PatternRef::named(text("Resource"));
+        !before.controls.iter().any(
+            |control| matches!(&control.sets, MatrixSetting::Pattern(pattern, _) if *pattern == named),
+        )
     });
     let first = FIRST_MATRIX_CONTROL + after.controls.len() as u32;
     (first..).zip(controls).map(|(id, control)| control.with("ID", id)).collect()

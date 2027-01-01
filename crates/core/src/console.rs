@@ -994,11 +994,15 @@ impl Widget {
         self
     }
 
-    /// Whether one of its buttons shows this script.
-    pub(crate) fn uses_script(&self, name: &str) -> bool {
-        let WidgetKind::Matrix(matrix) = &self.kind else { return false };
-        matrix.controls.iter().any(|control| {
-            matches!(&control.sets, MatrixSetting::Pattern(PatternRef::Script(own), _) if own == name)
+    /// The names of the scripts that its buttons show.
+    pub(crate) fn scripts(&self) -> impl Iterator<Item = &String> {
+        let controls = match &self.kind {
+            WidgetKind::Matrix(matrix) => &matrix.controls[..],
+            _ => &[],
+        };
+        controls.iter().filter_map(|control| match &control.sets {
+            MatrixSetting::Pattern(PatternRef::Script(name), _) => Some(name),
+            _ => None,
         })
     }
 
@@ -1153,6 +1157,10 @@ pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result
         });
         if controls.chain(parts).any(|index| index >= MATRIX_COLOURS) {
             return Err(CommandError::TooManyColours(id));
+        }
+        let mut scripts = widget.scripts();
+        if let Some(name) = scripts.find(|name| !show.scripts.contains_key(*name)) {
+            return Err(CommandError::UnknownScript(name.clone()));
         }
     }
     if let WidgetKind::XyPad(pad) = &widget.kind {

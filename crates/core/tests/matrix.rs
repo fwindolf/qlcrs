@@ -528,6 +528,19 @@ fn a_matrix_keeps_its_live_looks_after_a_restart() {
 }
 
 #[test]
+fn a_widget_only_shows_scripts_of_the_show() {
+    let (mut history, _) = console(matrix(plain(RED)));
+    let mut board = board();
+    let missing = MatrixSetting::Pattern(PatternRef::Script("Waves".into()), BTreeMap::new());
+    board.controls[0].sets = missing;
+    let put = Command::PutWidget(BOARD, widget(Some(DESK), WidgetKind::Matrix(board)));
+    let script = Command::PutScript("Waves".into(), "source".into());
+    let too_early = [put.clone(), script.clone()];
+    assert_eq!(history.check(&too_early), Err(CommandError::UnknownScript("Waves".into())));
+    history.check(&[script, put]).unwrap();
+}
+
+#[test]
 fn a_widget_checks_its_colours_and_keeps_its_scripts() {
     let (mut history, _) = console(matrix(plain(RED)));
     let error =

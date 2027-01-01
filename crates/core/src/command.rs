@@ -395,7 +395,7 @@ impl Command {
             Self::RemoveScript(name) => {
                 let mut matrices = matrices(show);
                 if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone()))
-                    || show.console.values().any(|widget| widget.uses_script(name))
+                    || show.console.values().flat_map(Widget::scripts).any(|used| used == name)
                 {
                     return Err(CommandError::ScriptInUse(name.clone()));
                 }

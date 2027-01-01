@@ -1001,6 +1001,38 @@ fn matrix_widgets_survive_an_edit() {
 }
 
 #[test]
+fn a_matrix_button_without_its_script_stays_in_the_file() {
+    let control = |id, name| {
+        format!(
+            "<Control ID=\"{id}\"><Type>Animation</Type><Color>#000000</Color>\
+             <Resource>{name}</Resource></Control>"
+        )
+    };
+    let text = format!(
+        "<Workspace><Creator><Version>4.14.3</Version></Creator><VirtualConsole>\
+         <Frame Caption=\"\"><Matrix Caption=\"Board\" ID=\"1\">{PLACE}{}{}</Matrix></Frame>\
+         </VirtualConsole></Workspace>",
+        control(1, "Waves"),
+        control(2, "Dots")
+    );
+    let mut library = Library::default();
+    library.add_script("algo.name = \"Dots\";");
+    let mut import = read_project(&text, &library).unwrap();
+    let waves = Skipped::Unsupported { what: "VirtualConsole/Matrix/Waves".into(), count: 1 };
+    assert_eq!(import.skipped, [waves]);
+
+    let board = import.show.console.get_mut(&WidgetId(1)).unwrap();
+    let WidgetKind::Matrix(matrix) = &mut board.kind else { panic!("{board:?}") };
+    let pattern = |name: &str| MatrixSetting::Pattern(PatternRef::Script(name.into()), [].into());
+    let sets: Vec<_> = matrix.controls.iter().map(|control| control.sets.clone()).collect();
+    assert_eq!(sets, [pattern("Dots")]);
+    matrix.controls.clear();
+    let written = import.original.write(&import.show);
+    assert!(written.contains("<Resource>Waves</Resource>"), "{written}");
+    assert!(!written.contains("<Resource>Dots</Resource>"), "{written}");
+}
+
+#[test]
 fn texts_pictures_and_sound_of_matrices_survive_an_edit() {
     let matrix = |id: u32, algorithm: &str| {
         format!(

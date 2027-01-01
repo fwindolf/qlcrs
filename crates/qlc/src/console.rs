@@ -617,7 +617,10 @@ impl<F: FnMut(String)> Reader<'_, F> {
                         let scripts = &mut self.import.show.scripts;
                         scripts.entry(name.clone()).or_insert_with(|| source.clone());
                     }
-                    None => (self.skip)(format!("VirtualConsole/Matrix/{name}")),
+                    None => {
+                        (self.skip)(format!("VirtualConsole/Matrix/{name}"));
+                        return None;
+                    }
                 }
             }
             return Some(MatrixSetting::Pattern(pattern, properties));
