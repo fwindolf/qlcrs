@@ -180,6 +180,13 @@ fn pad_fixtures() {
         fill(screen, "pan-from", "51", cx);
         screen.press(&["tab"], cx);
         screen.wait(cx, |session| aims(session).is_some_and(|it| it[0][0] == 51 && it[1][0] == 51));
+        // Without light nobody sees where they point.
+        let dimmers = |session: &Session| {
+            session.latest_frames().get(UNIVERSE).map(|sent| [sent[2], sent[12]])
+        };
+        screen.session.read_with(cx, |session, _| assert_eq!(dimmers(session), Some([0, 0])));
+        screen.click("light", cx);
+        screen.wait(cx, move |session| dimmers(session) == Some([255, 255]));
         // Then for one of them, with the mouse.
         screen.click(("pad-head", 1_usize), cx);
         screen.click("tilt-reverse", cx);
@@ -197,6 +204,7 @@ fn pad_fixtures() {
         // The window lets go of the heads when it closes.
         settle(cx);
         screen.wait(cx, |session| !session.is_previewing());
+        screen.wait(cx, move |session| dimmers(session) == Some([0, 0]));
         open(screen, cx);
         turn_to(screen, TABS, FIXTURES, cx);
         screen.click(("pad-head", 0_usize), cx);

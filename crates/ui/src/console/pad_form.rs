@@ -2,7 +2,7 @@
 //! stage what it means.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
@@ -11,12 +11,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    ChannelGroup, FunctionId, FunctionKind, PadAxis, PadHead, PadPoint, PadPreset, PresetAction,
-    Show, Trigger, Widget, WidgetId, WidgetKind, WidgetState, XyPad,
+    ChannelGroup, FixtureId, FunctionId, FunctionKind, PadAxis, PadHead, PadPoint, PadPreset,
+    PresetAction, Show, Staged, Trigger, Widget, WidgetId, WidgetKind, WidgetState, XyPad,
 };
 
 use super::Console;
@@ -25,16 +25,17 @@ use super::editing::names;
 use super::pad::degrees;
 use super::pad_picture::{Part, Picture, Spot, spot};
 use crate::icons::QlcIcon;
-use crate::session::Session;
+use crate::session::{HeadLight, Session};
 use crate::shared::dialog::{ask, tell};
 use crate::shared::feedback::States;
 use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::form::{LABEL, group};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
+use crate::shared::head_light::{Lit, light};
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
 use crate::shared::order::{Towards, shift, take};
-use crate::shared::parts::{focus_ring, number, tool};
+use crate::shared::parts::{count, focus_ring, number, tool};
 use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
@@ -177,6 +178,8 @@ struct PadForm {
     /// Whether the heads move on stage once something is tried out.
     moves_heads: bool,
     has_tried: bool,
+    /// What lights the heads that are tried out. Nothing of it is saved.
+    lit: BTreeMap<FixtureId, Lit>,
     held: Option<Held>,
     /// The heads as they were when the mouse took an edge.
     before_pull: Vec<PadHead>,
@@ -257,6 +260,7 @@ impl PadForm {
             at,
             moves_heads: true,
             has_tried: false,
+            lit: BTreeMap::new(),
             held: None,
             before_pull: Vec::new(),
             unfit: Vec::new(),
@@ -418,16 +422,21 @@ impl PadForm {
 
     /// Sends the heads on stage to the position, or lets go of them.
     fn move_heads(&mut self, cx: &mut Context<Self>) {
-        let now = self.session.read(cx).now();
-        let values = self.is_live(cx).then(|| {
-            let heads: Vec<_> = match self.tab {
-                PRESETS => self.heads.clone(),
-                _ => self.affected().iter().map(|&place| self.heads[place]).collect(),
-            };
-            now.show.aim(&heads, self.inverted, self.at).into()
-        });
+        let show = self.show(cx);
+        let wanted = self.session.read(cx).head_light;
+        let heads: Vec<_> = match self.tab {
+            PRESETS => self.heads.clone(),
+            _ => self.affected().iter().map(|&place| self.heads[place]).collect(),
+        };
+        let mut staged = Staged::from(show.aim(&heads, self.inverted, self.at));
+        let fixtures = self.heads.iter().map(|head| head.fixture).collect::<BTreeSet<_>>();
+        self.lit = light(&show, fixtures, &staged.values, wanted.has_colours);
+        if wanted.is_on {
+            staged.light = self.lit.iter().map(|(id, lit)| (*id, lit.values.clone())).collect();
+        }
+        let staged = self.is_live(cx).then_some(staged);
         let me = cx.entity_id();
-        self.session.update(cx, |session, cx| session.preview(me, values.as_ref(), cx));
+        self.session.update(cx, |session, cx| session.preview(me, staged.as_ref(), cx));
     }
 
     fn select(
@@ -821,7 +830,7 @@ impl PadForm {
                     .child(label().child("Position to try out"))
                     .child(number(position).text_sm().text_color(position_ink)),
             )
-            .child(self.move_switch(cx))
+            .children(self.switches(cx))
             .when(is_mixed, |fields| {
                 let text = "The ranges are different. Only what you change becomes the same.";
                 fields.child(label().child(text))
@@ -839,15 +848,51 @@ impl PadForm {
         group(title).child(h_flex().items_start().gap_4().child(picture).child(fields))
     }
 
-    fn move_switch(&self, cx: &mut Context<Self>) -> Checkbox {
-        Checkbox::new("move-heads")
+    fn change_light(&mut self, change: impl FnOnce(&mut HeadLight), cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| change(&mut session.head_light));
+        self.move_heads(cx);
+        cx.notify();
+    }
+
+    /// What the heads do on stage while something is tried out.
+    fn switches(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let wanted = self.session.read(cx).head_light;
+        let moves = Checkbox::new("move-heads")
             .label("Move the heads on stage while trying out")
             .checked(self.moves_heads)
             .on_change(cx.listener(|this, on, _, cx| {
                 this.moves_heads = *on;
                 this.move_heads(cx);
                 cx.notify();
-            }))
+            }));
+        let lights = Checkbox::new("light")
+            .label("Light on")
+            .checked(wanted.is_on)
+            .disabled(!self.moves_heads)
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_light(|light| light.is_on = on, cx);
+            }));
+        let colours = Checkbox::new("light-colours")
+            .label("A colour for each")
+            .checked(wanted.has_colours)
+            .disabled(!self.moves_heads)
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_light(|light| light.has_colours = on, cx);
+            }));
+        let light = h_flex().gap_4().child(lights).when(wanted.is_on, |line| line.child(colours));
+        let dark = self.lit.values().filter(|lit| lit.dark.is_some()).count();
+        let dark = (wanted.is_on && self.moves_heads && dark > 0).then(|| {
+            let heads = count(self.lit.len(), "fixture");
+            let text = format!(
+                "{dark} of {heads} may stay dark, because nothing says what opens the dimmer or shutter."
+            );
+            div().id("light-dark").test_support().text_sm().child(text).into_any_element()
+        });
+        let mut all = vec![moves.into_any_element(), light.into_any_element()];
+        all.extend(dark);
+        all
     }
 
     fn fixtures(&self, cx: &mut Context<Self>) -> Div {
@@ -1035,10 +1080,10 @@ impl PadForm {
                 )
                 .test_support()
         });
-        let moves = position.is_some().then(|| self.move_switch(cx));
+        let moves = position.is_some().then(|| self.switches(cx));
         let own = any.then(|| {
             let fields = v_flex().gap_3().child(name).child(self.preset_trigger.clone());
-            fields.children(position).children(moves)
+            fields.children(position).children(moves.into_iter().flatten())
         });
         h_flex()
             .items_start()
