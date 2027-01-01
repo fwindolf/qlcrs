@@ -29,6 +29,7 @@ downloaded without an account:
     gh workflow run release.yml -f commit=<commit>
 
 On another branch than main, somebody has to start CI first: `gh workflow run ci.yml --ref <branch>`.
+"Download" then tries what was published as its user would, also over an older package.
 
 It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen`; `--help` lists them. On Windows
 only a debug build can show that list.
