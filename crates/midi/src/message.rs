@@ -80,6 +80,18 @@ pub fn options(role: Role) -> Vec<DeviceOption> {
 /// How many DMX channels fit on a MIDI device.
 pub const OUTPUTS: usize = 128;
 
+/// What a device shows when nobody knows it, by channel. Controls and notes can still be on from before a
+/// restart, so they get a 0. Nothing is sent for one that is 0 already.
+pub fn unknown(mode: Mode) -> [Option<u8>; OUTPUTS] {
+    std::array::from_fn(|channel| match mode {
+        // Any message chooses the program, whatever the value.
+        Mode::ProgramChange => Some(0),
+        // MIDI 1.0 has commands for the whole device there, such as "all notes off".
+        Mode::ControlChange if channel >= 120 => Some(0),
+        Mode::ControlChange | Mode::Note => None,
+    })
+}
+
 /// The message that sets a DMX channel, with a value from 0 to 127.
 pub fn output(channel: u8, value: u8, settings: Settings) -> Vec<u8> {
     let midi_channel = settings.midi_channel & 0x0f;

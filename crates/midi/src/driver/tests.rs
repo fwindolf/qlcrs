@@ -491,6 +491,33 @@ fn all_lines_of_a_device_that_refuses_a_message_get_everything_again() {
 }
 
 #[test]
+fn a_dark_channel_chooses_no_program_and_switches_nothing_off() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("a", "Synth");
+    let programs = [("mode", "Program Change")];
+    for was_found in [false, true] {
+        rig.open_patch(0, Role::Output, named("Synth", 0), &programs, was_found);
+        rig.look();
+        assert!(rig.frame(0, &[], "a").is_empty(), "the instrument keeps its program");
+        assert_eq!(rig.frame(0, &[0, 0, 255], "a"), [[0xc0, 2]]);
+        rig.desk.unplug("a");
+        rig.look();
+        rig.desk.plug_in("a", "Synth");
+        rig.look();
+        assert_eq!(rig.desk.received("a"), [[0xc0, 2]], "it may have been without power");
+    }
+
+    rig.open_patch(0, Role::Output, named("Synth", 0), &[], true);
+    rig.look();
+    // MIDI 1.0 has the channel mode messages at the controls from 120 on.
+    let dark: Vec<_> = (0..120).map(|control| vec![0xb0, control, 0]).collect();
+    assert_eq!(rig.frame(0, &[], "a"), dark, "they may have been on before a restart");
+    let mut values = [0; 124];
+    values[123] = 255;
+    assert_eq!(rig.frame(0, &values, "a"), [[0xb0, 123, 127]]);
+}
+
+#[test]
 fn dmx_values_are_only_sent_when_they_change() {
     let mut rig = Rig::new();
     rig.desk.plug_in("a", "Synth");

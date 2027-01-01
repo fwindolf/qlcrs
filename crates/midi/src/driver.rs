@@ -139,7 +139,7 @@ impl<P: Ports> Midi<P> {
             if !self.outputs.contains_key(&device.id) {
                 self.outputs.insert(device.id.clone(), self.ports.open_output(&device.id)?);
             }
-            line.sent = [None; OUTPUTS];
+            line.sent = message::unknown(line.settings.mode);
         }
         line.device = Some(device.id.clone());
         // From now on it has to be this device. Its position means nothing any more.
