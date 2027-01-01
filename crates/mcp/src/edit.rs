@@ -184,6 +184,7 @@ pub fn reasons(
             WaitReason::Operating => "the show is operated",
             WaitReason::AskAlways => "the user wants to be asked always",
             WaitReason::Devices => "it is about inputs or outputs",
+            WaitReason::Programs => "it leads to a script that starts programs",
             WaitReason::Yours => "the user has made it",
         };
         json!({ "item": label(part), "why": why })

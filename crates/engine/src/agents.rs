@@ -6,10 +6,14 @@ use qlcrs_api::{
     AgentEdit, AgentMode, AgentOutcome, AgentState, Answer, ChangeRef, ClientInfo, Decision,
     LONGEST_TASK_NAME, Proposal, TaskInfo, TaskRef, Verdict, WaitReason, WaitingChange,
 };
-use qlcrs_core::{Command, History, Part, Purpose, Revision, Scope, Show, Task};
+use qlcrs_core::{
+    Command, FunctionId, FunctionKind, History, Part, Purpose, Revision, Scope, ScriptLanguage,
+    Show, Task,
+};
 
 use crate::Engine;
 use crate::edits::Conflict;
+use crate::rights::programs;
 
 /// Nobody decides about more than this. Every client gets all of them whenever one changes.
 const MOST_WAITING: usize = 50;
@@ -224,7 +228,7 @@ impl Agents {
         &self,
         show: &Show,
         is_operated: bool,
-        parts: &BTreeSet<Part>,
+        Tried { parts, to_programs }: &Tried,
     ) -> BTreeMap<Part, WaitReason> {
         let reason = |part: &Part| {
             if is_operated {
@@ -233,6 +237,8 @@ impl Agents {
                 Some(WaitReason::AskAlways)
             } else if is_device(part) {
                 Some(WaitReason::Devices)
+            } else if to_programs.contains(part) {
+                Some(WaitReason::Programs)
             } else {
                 let waits = self.state.mode == AgentMode::AskForMine && self.is_users(show, part);
                 waits.then_some(WaitReason::Yours)
@@ -331,6 +337,50 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// What an edit would do.
+struct Tried {
+    parts: BTreeSet<Part>,
+    /// See [`WaitReason::Programs`].
+    to_programs: BTreeSet<Part>,
+}
+
+/// All that starts programs by itself, or starts a function that does. An agent may neither write nor start such
+/// functions, but what it changes may run already.
+fn leading_to_programs(show: &Show) -> BTreeSet<Part> {
+    let starts = |id: &FunctionId| programs(show.functions.get(id)) != Default::default();
+    let mut open: Vec<_> = show.functions.keys().copied().filter(starts).collect();
+    if open.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut users = BTreeMap::<FunctionId, Vec<FunctionId>>::new();
+    for (&id, function) in &show.functions {
+        let started = match &function.kind {
+            // Only a run tells what it starts.
+            FunctionKind::Script(script) if script.language() == ScriptLanguage::JavaScript => {
+                open.push(id);
+                continue;
+            }
+            FunctionKind::Script(script) => script.starts().collect(),
+            _ => function.children(),
+        };
+        started.into_iter().for_each(|child| users.entry(child).or_default().push(id));
+    }
+    let mut found = BTreeSet::new();
+    while let Some(id) = open.pop() {
+        if found.insert(id) {
+            open.extend(users.get(&id).into_iter().flatten());
+        }
+    }
+    let widgets = show.widgets_of_both();
+    let widgets = widgets.filter(|(_, _, widget)| widget.functions().any(|id| found.contains(&id)));
+    let widgets = widgets.map(|(in_spare, id, _)| match in_spare {
+        true => Part::InSpare(Box::new(Part::Widget(id))),
+        false => Part::Widget(id),
+    });
+    let startup = show.startup.filter(|id| found.contains(id)).map(|_| Part::Startup);
+    found.iter().copied().map(Part::Function).chain(widgets).chain(startup).collect()
+}
+
 impl Engine {
     pub(crate) fn agents(&self) -> &Agents {
         &self.agents
@@ -383,11 +433,11 @@ impl Engine {
             Err(Conflict::Changed(part)) => return outdated(part),
             Err(other) => return Err(other.to_string()),
         }
-        let parts = self.check_locks(&edit.commands)?;
+        let tried = self.try_as_agent(&edit.commands)?;
         let is_operated = self.playback.state().operating;
-        let reasons = self.agents.reasons(self.history.show(), is_operated, &parts);
+        let reasons = self.agents.reasons(self.history.show(), is_operated, &tried);
         if dry_run {
-            let outcome = AgentOutcome::Tried { parts, reasons };
+            let outcome = AgentOutcome::Tried { parts: tried.parts, reasons };
             return Ok(Answer::AgentEdit { task: number, outcome });
         }
         let waits = joins.is_some() || !reasons.is_empty();
@@ -420,14 +470,15 @@ impl Engine {
                 change.id.version += 1;
                 change.reasons.extend(reasons);
                 change.blind |= blind;
-                (change.commands, change.parts) = (commands, parts);
+                (change.commands, change.parts) = (commands, tried.parts);
                 change.id
             }
             None => {
                 self.agents.last_change += 1;
                 let id = ChangeRef { number: self.agents.last_change, version: 0 };
                 let task = task.number;
-                let change = WaitingChange { id, task, label, commands, blind, parts, reasons };
+                let change =
+                    WaitingChange { id, task, label, commands, blind, parts: tried.parts, reasons };
                 self.agents.state.waiting.push(change);
                 id
             }
@@ -467,7 +518,7 @@ impl Engine {
     }
 
     /// Everything that the commands change, if nothing of it is locked or would be.
-    fn check_locks(&mut self, commands: &[Command]) -> Result<BTreeSet<Part>, String> {
+    fn try_as_agent(&mut self, commands: &[Command]) -> Result<Tried, String> {
         let locks = self.show().locks.clone();
         let is_locked =
             |show: &Show, part: &Part| locks.iter().any(|lock| lock.contains(show, part));
@@ -475,8 +526,9 @@ impl Engine {
         let lands_in_lock = |after: &Show| {
             commands.iter().filter_map(Command::part).find(|part| is_locked(after, part))
         };
-        let tried = self.history.try_out(commands, lands_in_lock);
-        let (parts, locked) = tried.map_err(|error| error.to_string())?;
+        let look = |after: &Show| (lands_in_lock(after), leading_to_programs(after));
+        let tried = self.history.try_out(commands, look);
+        let (parts, (locked, to_programs)) = tried.map_err(|error| error.to_string())?;
         let locked = locked.or_else(|| {
             parts.iter().find(|part| self.show().has(part) && is_locked(self.show(), part)).cloned()
         });
@@ -488,7 +540,17 @@ impl Engine {
         });
         match locked {
             Some(part) => Err(format!("The user has locked {part}.")),
-            None => Ok(parts),
+            None => {
+                let before = leading_to_programs(self.show());
+                let mut to_programs: BTreeSet<_> =
+                    to_programs.difference(&before).cloned().collect();
+                let is_widget = |part: &Part| matches!(part, Part::Widget(_) | Part::InSpare(_));
+                if to_programs.iter().any(is_widget) {
+                    // They can come with the whole console, or into use with it.
+                    to_programs.extend([Part::Spare, Part::Consoles]);
+                }
+                Ok(Tried { parts, to_programs })
+            }
         }
     }
 
@@ -577,7 +639,7 @@ impl Engine {
             if self.playback.state().operating {
                 return Err("The show is operated. Only the user can undo this now.".into());
             }
-            self.check_locks(&undo.commands)?;
+            self.try_as_agent(&undo.commands)?;
         }
 
         let agents = &mut self.agents;

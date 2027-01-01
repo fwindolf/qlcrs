@@ -83,6 +83,8 @@ pub enum WaitReason {
     AskAlways,
     /// It is about inputs or outputs.
     Devices,
+    /// It leads to a function that starts programs, and did not before.
+    Programs,
     /// The user has made it.
     Yours,
 }

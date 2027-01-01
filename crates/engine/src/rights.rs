@@ -245,7 +245,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
 }
 
 /// The programs that a function can start, or the whole text of a script that can hide them.
-fn programs(function: Option<&Function>) -> (Vec<&Program>, Option<&str>) {
+pub fn programs(function: Option<&Function>) -> (Vec<&Program>, Option<&str>) {
     match function.map(|function| &function.kind) {
         Some(FunctionKind::Script(script)) => {
             (script.programs().collect(), script.hides_programs().then(|| script.text()))

@@ -499,3 +499,95 @@ fn an_agent_keeps_what_it_made_when_the_consoles_change_over() {
         assert!(error.contains("locked"), "{error}");
     }
 }
+
+#[test]
+fn an_agent_never_starts_a_program() {
+    let (mut user, mut agent) = user_and_agent("no-programs");
+    let (film, hidden, own) = (FunctionId(900), FunctionId(901), FunctionId(902));
+    let scene = user.mirror.now.show.functions[&SCENE].clone();
+    let made = |kind| Function { kind, ..scene.clone() };
+    let script = |text: &str| made(FunctionKind::Script(Script::new(text)));
+    let java_script = |text: &str| made(FunctionKind::Script(Script::java_script(text)));
+    user.edit(vec![
+        Command::PutFunction(film, script("systemcommand:true")),
+        Command::PutFunction(hidden, java_script("Engine.systemCommand('true');")),
+    ])
+    .unwrap();
+    agent.follow(&user);
+    // Without asking, and with a task that it may go on with.
+    user.ask(Request::SetAgentMode(AgentMode::HandsOff)).unwrap();
+    let (task, _) = agent.start_task(vec![Command::PutFunction(own, script("wait:1s"))]);
+
+    for command in [
+        Command::PutFunction(own, script("wait:1s\nsystemcommand:true")),
+        Command::PutFunction(own, java_script("Engine.systemCommand('true');")),
+        Command::PutFunction(film, script("systemcommand:true arg:other")),
+        Command::PutFunction(film, script("systemcommand:true\nsystemcommand:true")),
+        Command::PutFunction(hidden, java_script("Engine.systemCommand('false');")),
+        Command::RemoveFunction(film),
+    ] {
+        for dry_run in [false, true] {
+            let edit = agent.proposal(vec![command.clone()]);
+            let edit = AgentEdit { task: TaskRef::Known(task), edit, dry_run };
+            let error = agent.ask(Request::AgentEdit(edit)).unwrap_err();
+            assert!(error.contains("start other programs"), "{command:?}: {error}");
+        }
+    }
+    for id in [film, own] {
+        agent.ask(Request::Act(LiveAction::Start(id))).unwrap_err();
+    }
+
+    // What already runs could start the script of the user, and so could the next start of the project.
+    let (&button, widget) = agent
+        .mirror
+        .now
+        .show
+        .console
+        .iter()
+        .find(|(_, widget)| matches!(widget.kind, WidgetKind::Button(_)))
+        .unwrap();
+    let mut widget = widget.clone();
+    let WidgetKind::Button(it) = &mut widget.kind else { unreachable!() };
+    it.action = ButtonAction::Toggle { function: Some(film), level: None };
+    for command in [
+        Command::PutFunction(own, made(FunctionKind::Collection(vec![SCENE, film]))),
+        Command::PutFunction(own, script("startfunction:900")),
+        // Nobody can know what it starts.
+        Command::PutFunction(own, java_script("Engine.startFunction(899 + 1);")),
+        Command::SetStartup(Some(film)),
+        Command::PutWidget(button, widget.clone()),
+        Command::SetSpare(Some(Box::new(SpareConsole {
+            widgets: [(button, Widget { parent: None, ..widget.clone() })].into(),
+            ..SpareConsole::default()
+        }))),
+    ] {
+        let part = command.part().unwrap();
+        let answer = agent.work(TaskRef::Known(task), vec![command]).unwrap();
+        let Answer::AgentEdit { outcome, .. } = answer else { panic!("{answer:?}") };
+        let change = change(outcome);
+        user.until(|now| !now.agents.waiting.is_empty());
+        let waiting = &user.mirror.now.agents.waiting[0];
+        assert_eq!(waiting.reasons, [(part, WaitReason::Programs)].into());
+        let parts = waiting.parts.clone();
+        // Not even then can the agent accept it.
+        let accept = Request::AcceptChange { change, parts: parts.clone(), always: false };
+        agent.ask(accept).unwrap_err();
+        user.ask(Request::RejectChange { change, parts }).unwrap();
+        agent.until(|now| now.agents.waiting.is_empty());
+    }
+    // Other lines of the script are no danger.
+    let edit = vec![Command::PutFunction(film, script("wait:1s\nsystemcommand:true"))];
+    agent.work(TaskRef::Known(task), edit).unwrap();
+    agent.until(|now| now.show.functions[&film] == script("wait:1s\nsystemcommand:true"));
+
+    // What the user has put into the other console comes into use with it.
+    let spare = SpareConsole {
+        widgets: [(button, Widget { parent: None, ..widget })].into(),
+        ..SpareConsole::default()
+    };
+    user.edit(vec![Command::SetSpare(Some(Box::new(spare)))]).unwrap();
+    agent.follow(&user);
+    let answer = agent.work(TaskRef::Known(task), vec![Command::SwapConsoles]).unwrap();
+    let Answer::AgentEdit { outcome, .. } = answer else { panic!("{answer:?}") };
+    change(outcome);
+}
