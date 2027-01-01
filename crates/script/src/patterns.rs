@@ -29,8 +29,10 @@ const PATIENCE: Duration = Duration::from_millis(400);
 /// until the new ones come, and the rest of the light goes on.
 const LONGEST_TICK: Duration = Duration::from_millis(10);
 
-/// A script that takes longer for a picture is drawn apart from the others, so that they do not wait for it.
+/// A script that takes longer for some pictures in a row is drawn apart from the others, so that they do not wait
+/// for it. After a single one, the computer may have been busy.
 const SLOW: Duration = Duration::from_millis(60);
+const SLOW_PICTURES: u32 = 3;
 
 /// What takes too long is tried again after this, and not earlier, because the playback waits for it.
 const PAUSE: Duration = Duration::from_secs(300);
@@ -89,7 +91,7 @@ struct Count {
     count: u32,
     last: Instant,
     failure: Failure,
-    /// It was only slow once.
+    /// It has been quick again since then.
     is_forgiven: bool,
 }
 
@@ -105,8 +107,10 @@ impl Timeouts {
     }
 
     fn add(&self, source: Arc<str>, failure: Failure) {
+        // All programs notice when the computer is busy. That counts once.
+        let is_known = self.failure(&source).is_some();
         let mut counts = self.counts();
-        let count = counts.get(&source).map_or(0, |known| known.count) + 1;
+        let count = counts.get(&source).map_or(0, |known| known.count) + u32::from(!is_known);
         let known = Count { count, last: Instant::now(), failure, is_forgiven: false };
         counts.insert(source, known);
     }
@@ -128,14 +132,14 @@ impl Timeouts {
         self.counts().remove(source);
     }
 
-    /// Lets the playback wait for the script again, but only once. Returns whether it does.
-    fn forgive(&self, source: &str) -> bool {
-        match self.counts().get_mut(source) {
-            Some(known) => {
-                known.is_forgiven |= known.count == 1;
-                known.is_forgiven
-            }
-            None => true,
+    fn count(&self, source: &str) -> u32 {
+        self.counts().get(source).map_or(0, |known| known.count)
+    }
+
+    /// Lets the playback wait for the script again.
+    fn forgive(&self, source: &str) {
+        if let Some(known) = self.counts().get_mut(source) {
+            known.is_forgiven = true;
         }
     }
 }
@@ -249,6 +253,8 @@ struct Host {
     busy_since: Instant,
     /// The pictures that have come.
     drawn: BTreeMap<u64, String>,
+    /// How many pictures in a row took too long, by script.
+    slow_pictures: BTreeMap<u64, u32>,
     stuck: Timeouts,
     slow: Timeouts,
     time_left: TimeLeft,
@@ -335,6 +341,7 @@ impl JavaScript {
                 pending: VecDeque::new(),
                 busy_since: Instant::now(),
                 drawn: BTreeMap::new(),
+                slow_pictures: BTreeMap::new(),
                 stuck: stuck.clone(),
                 slow: slow.clone(),
                 time_left: time_left.clone(),
@@ -399,7 +406,6 @@ impl JavaScript {
             drawing: None,
             waiting: None,
             late: None,
-            was_late: false,
             colours: None,
             properties: BTreeMap::new(),
             failure: None,
@@ -531,6 +537,7 @@ impl Host {
 
     fn forget(&mut self, id: u64) {
         self.tell(id, Ask::Forget);
+        self.slow_pictures.remove(&id);
         self.drop_pictures(id);
     }
 
@@ -553,11 +560,18 @@ impl Host {
         }
         // It has taken its colours and settings, too.
         self.stuck.forget(&source);
-        if self.has_lane && id != NOBODY && time > SLOW && self.slow.failure(&source).is_none() {
-            self.slow.add(source, TOO_LONG.into());
+        if id == NOBODY {
+            return;
         }
-        if id != NOBODY {
-            self.drawn.insert(id, json);
+        self.drawn.insert(id, json);
+        if time <= SLOW {
+            self.slow_pictures.remove(&id);
+            return;
+        }
+        let count = self.slow_pictures.entry(id).or_default();
+        *count += 1;
+        if self.has_lane && *count >= SLOW_PICTURES && self.slow.failure(&source).is_none() {
+            self.slow.add(source, TOO_LONG.into());
         }
     }
 
@@ -644,8 +658,6 @@ struct Script {
     waiting: Option<Picture>,
     /// Draws instead of the program if the script is too slow for that.
     late: Option<LatePictures>,
-    /// It came back from there, which happens only once.
-    was_late: bool,
     /// `None` if it has its own.
     colours: Option<Vec<u32>>,
     properties: BTreeMap<String, String>,
@@ -717,14 +729,15 @@ impl Script {
 
     /// The playback waits for the script again if that was only slow for a moment.
     fn go_back(&mut self) {
-        let was_quick = self.late.as_ref().is_some_and(LatePictures::was_quick);
-        if was_quick
-            && !self.was_late
-            && self.java_script.hurried_host(self.host).is_up()
-            && self.java_script.slow.forgive(&self.source)
-        {
-            self.was_late = true;
-            self.late = None;
+        let Some(late) = &self.late else { return };
+        let java_script = &self.java_script;
+        if late.was_quick(java_script.slow.count(&self.source)) {
+            let mut host = java_script.hurried_host(self.host);
+            if host.is_up() {
+                host.slow_pictures.remove(&self.id);
+                java_script.slow.forgive(&self.source);
+                self.late = None;
+            }
         }
     }
 

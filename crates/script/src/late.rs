@@ -11,7 +11,8 @@ use qlcrs_core::{Pattern, Pixels};
 use crate::machine::Picture;
 use crate::patterns::JavaScript;
 
-/// The playback can wait for a script again after it has drawn this many pictures in this time each.
+/// The playback can wait for a script again after it has drawn this many pictures in a row in this time each. It
+/// takes twice as many after each time that the script was too slow, because those that often are hold others up.
 const QUICK_PICTURES: u32 = 3;
 const QUICK: Duration = Duration::from_millis(20);
 
@@ -156,9 +157,9 @@ impl LatePictures {
         self.is_drawing
     }
 
-    /// Whether the playback could have waited for the last pictures.
-    pub fn was_quick(&self) -> bool {
-        self.quick >= QUICK_PICTURES
+    /// Whether the playback could have waited for the last pictures of a script that was too slow so many times.
+    pub fn was_quick(&self, times: u32) -> bool {
+        self.quick >= QUICK_PICTURES.saturating_mul(2_u32.saturating_pow(times.saturating_sub(1)))
     }
 
     pub fn rewind(&mut self) {
