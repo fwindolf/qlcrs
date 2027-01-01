@@ -136,6 +136,73 @@ fn keeps_what_another_program_saved_in_between() {
     assert!(!is_saved(&engine));
 }
 
+/// What is in the folder of the show, apart from the show itself.
+fn copies(folder: &Folder) -> Vec<String> {
+    let files = fs::read_dir(folder.0.join("old")).unwrap();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.filter(|name| name != "show.qxw").collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn keeps_each_version_of_qlc_once() {
+    let folder = Folder::new("versions");
+    for name in ["First", "Second"] {
+        // The second engine opens what the first one saved.
+        let mut engine = folder.engine();
+        rename(&mut engine, name);
+        folder.save(&mut engine, "old/show.qxw").unwrap();
+        assert!(folder.read("old/show.qxw").contains(name) && is_saved(&engine));
+        assert_eq!(copies(&folder), ["show before QLCrs.qxw"]);
+        assert_eq!(folder.read("old/show before QLCrs.qxw"), SHOW);
+    }
+
+    let from_qlc = SHOW.replace("Both", "Changed in QLC+");
+    fs::write(folder.0.join("old/show.qxw"), &from_qlc).unwrap();
+    let mut engine = folder.engine();
+    folder.save(&mut engine, "old/show.qxw").unwrap();
+    assert_eq!(copies(&folder), ["show before QLCrs 2.qxw", "show before QLCrs.qxw"]);
+    assert_eq!(folder.read("old/show before QLCrs 2.qxw"), from_qlc);
+    assert_eq!(folder.read("old/show before QLCrs.qxw"), SHOW);
+}
+
+#[test]
+fn what_qlc_saved_since_it_was_opened_is_not_replaced() {
+    let folder = Folder::new("since");
+    let mut engine = folder.engine();
+    let from_qlc = SHOW.replace("Both", "Changed in QLC+");
+    fs::write(folder.0.join("old/show.qxw"), &from_qlc).unwrap();
+    let error = folder.save(&mut engine, "old/show.qxw").err().unwrap();
+    assert!(error.contains("Another program changed"), "{error}");
+    assert_eq!(folder.read("old/show.qxw"), from_qlc);
+    assert_eq!(copies(&folder), [""; 0]);
+}
+
+#[test]
+fn keeps_the_version_of_qlc_although_its_file_is_gone() {
+    let folder = Folder::new("removed");
+    let mut engine = folder.engine();
+    fs::remove_file(folder.0.join("old/show.qxw")).unwrap();
+    folder.save(&mut engine, "old/show.qxw").unwrap();
+    assert_eq!(folder.read("old/show before QLCrs.qxw"), SHOW);
+}
+
+#[test]
+fn replaces_nothing_without_a_copy() {
+    let folder = Folder::new("copy");
+    let mut engine = folder.engine();
+    // Every name is taken.
+    for number in 1..=100 {
+        let number = if number == 1 { String::new() } else { format!(" {number}") };
+        fs::write(folder.0.join(format!("old/show before QLCrs{number}.qxw")), "mine").unwrap();
+    }
+    let error = folder.save(&mut engine, "old/show.qxw").err().unwrap();
+    assert!(error.contains("too many copies"), "{error}");
+    assert_eq!(folder.read("old/show.qxw"), SHOW);
+    assert_eq!(copies(&folder).len(), 100);
+}
+
 #[test]
 fn leaves_files_beside_it_alone() {
     let folder = Folder::new("beside");

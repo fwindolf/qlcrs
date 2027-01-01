@@ -111,7 +111,7 @@ impl App {
             Status::Lost(reason) => Some(line(true, reason.clone(), cx)),
             _ => None,
         };
-        let notice = session.notice.clone();
+        let (notice, is_not_saved) = (session.notice.clone(), session.tells_not_saved());
         // Who uses a kiosk can do nothing about it.
         let losses = session.losses.clone().filter(|_| !session.is_kiosk());
         let silent = silent(session.now());
@@ -134,12 +134,16 @@ impl App {
                 }
             }
         });
+        let save_as = is_not_saved.then(|| {
+            let button = Button::new("save-elsewhere").small().label("Save as…");
+            button.on_click(cx.listener(|this, _, _, cx| this.save(true, cx)))
+        });
         let notice = notice.map(|notice| {
-            line(false, notice, cx).child(close("dismiss-notice").on_click(cx.listener(
-                |this, _, _, cx| {
+            line(false, notice, cx).children(save_as).child(close("dismiss-notice").on_click(
+                cx.listener(|this, _, _, cx| {
                     this.session.update(cx, |session, cx| session.dismiss_notice(cx));
-                },
-            )))
+                }),
+            ))
         });
         let losses = losses.map(|losses| {
             let parts = match losses.parts().len() {

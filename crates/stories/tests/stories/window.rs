@@ -41,6 +41,7 @@ pub fn tests() -> Vec<Test> {
     let mut all = tests![
         open_project,
         open_reports_problems,
+        save_project,
         save_project_as,
         unknown_content_survives,
         unsaved_mark,
@@ -544,6 +545,45 @@ fn unknown_content_survives() {
         {
             assert!(saved.contains(kept), "{kept} is gone");
         }
+    });
+}
+
+/// Ctrl+S writes into the file that was opened, and nobody is asked anything.
+fn save_project() {
+    in_window("story-save-project", |screen, cx| {
+        let folder = std::env::temp_dir().join(format!("qlcrs-into-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Show.qxw");
+        std::fs::copy(project(), &path).unwrap();
+        open_file(screen, &path, cx);
+        for id in [EFFECT, LOOP] {
+            apply(screen, vec![Command::RemoveFunction(id)], cx);
+            screen.wait(cx, |session| session.has_unsaved());
+            screen.press(&["main-s"], cx);
+            screen.wait(cx, |session| !session.has_unsaved());
+        }
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("Sweep"), "{saved}");
+        // Only the first time, what QLC+ saved is kept beside it.
+        let kept = std::fs::read(folder.join("Show before QLCrs.qxw")).unwrap();
+        assert_eq!(kept, std::fs::read(project()).unwrap());
+        assert!(!folder.join("Show before QLCrs 2.qxw").exists());
+
+        // What another program saved meanwhile stays, and the edits can go elsewhere.
+        std::fs::write(&path, "from QLC+").unwrap();
+        apply(screen, vec![Command::SetStartup(None)], cx);
+        screen.wait(cx, |session| session.has_unsaved());
+        screen.press(&["main-s"], cx);
+        screen.wait(cx, |session| session.tells_not_saved());
+        screen.click("save-elsewhere", cx);
+        cx.run_until_parked();
+        let other = folder.join("Other.qxw");
+        let chosen = other.clone();
+        cx.simulate_new_path_selection(move |_| Some(chosen));
+        screen.wait(cx, |session| !session.has_unsaved());
+        assert!(other.exists() && !is_there(screen, "save-elsewhere", cx));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "from QLC+");
+        std::fs::remove_dir_all(folder).unwrap();
     });
 }
 

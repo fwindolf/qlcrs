@@ -298,7 +298,7 @@ fn detach_area() {
         beside.press(&["main-shift-z"], cx);
         screen.wait(cx, |session| !session.now().show.functions.contains_key(&PALETTES));
 
-        beside.press(&["main-s"], cx);
+        beside.press(&["main-shift-s"], cx);
         cx.run_until_parked();
         let folder = folder("story-detach");
         let path = folder.join("Saved.qxw");

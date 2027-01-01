@@ -376,9 +376,9 @@ fn library_back_to_qlc4() {
         add(screen, 1, cx);
         screen.click("save-as", cx);
         cx.run_until_parked();
-        let chosen = chosen.clone();
-        cx.simulate_new_path_selection(move |_| Some(chosen));
-        screen.wait(cx, |session| session.own_project().is_some());
+        let path = chosen.clone();
+        cx.simulate_new_path_selection(move |_| Some(path));
+        screen.wait(cx, |session| session.now().project.as_ref() == Some(&chosen));
     });
     let files = fs::read_dir(&folder).unwrap().map(|file| file.unwrap().path());
     let types: Vec<_> =

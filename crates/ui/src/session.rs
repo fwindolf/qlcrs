@@ -57,6 +57,8 @@ pub struct Session {
     last_frames: Vec<Vec<u8>>,
     /// Something to tell the user, until it is dismissed.
     pub notice: Option<String>,
+    /// What [`Self::notice`] said when the project could not be saved.
+    not_saved: Option<String>,
     /// What [`Self::notice`] said about the show that is open.
     told_recovery: Option<String>,
     /// What got lost while a project was opened or saved, until it is dismissed.
@@ -84,8 +86,6 @@ pub struct Session {
     pub scene_tools: SceneTools,
     /// Counts the projects that were opened.
     pub opened: u64,
-    /// The project that can be written again, because it was written here.
-    own: Option<PathBuf>,
     /// Opened once there is an engine.
     open_next: Option<PathBuf>,
     /// Opened if the next engine has no project, because the last one ended.
@@ -187,6 +187,7 @@ impl Session {
             mirror: Mirror::default(),
             last_frames: Vec::new(),
             notice: None,
+            not_saved: None,
             told_recovery: None,
             losses: None,
             list_losses: None,
@@ -202,7 +203,6 @@ impl Session {
             shows_fades: false,
             scene_tools: SceneTools::default(),
             opened: 0,
-            own: None,
             open_next: project,
             reopen: None,
             watching: false,
@@ -420,9 +420,9 @@ impl Session {
         wait
     }
 
-    /// Where the project is saved without asking. A project of QLC+ is never replaced.
-    pub fn own_project(&self) -> Option<&PathBuf> {
-        self.now().project.as_ref().filter(|project| self.own.as_ref() == Some(project))
+    /// Whether the notice says that the project could not be saved.
+    pub fn tells_not_saved(&self) -> bool {
+        self.notice.is_some() && self.notice == self.not_saved
     }
 
     pub fn is_saving(&self) -> bool {
@@ -653,7 +653,6 @@ impl Session {
         self.edits.clear();
         self.questions.clear();
         self.preview = None;
-        self.own = None;
         self.reopen = self.now().project.clone();
         self.mirror.now.live.active.clear();
         let frames = std::mem::take(&mut self.mirror.frames);
@@ -684,7 +683,6 @@ impl Session {
                             cx.emit(SoundLevel(f32::from(level) / 255.0));
                         }
                         Event::SoundBands(levels) => cx.emit(SoundBands(levels.clone())),
-                        Event::Saved { project, .. } => self.own = Some(project.clone()),
                         Event::Opened(_) => {
                             self.preview = None;
                             self.list_losses = None;
@@ -728,6 +726,9 @@ impl Session {
         match result {
             Ok(Answer::Saved { changed }) if question.is_none() => {
                 self.losses = (!changed.is_empty()).then_some(Losses::Saved(changed));
+                if self.tells_not_saved() {
+                    self.notice = None;
+                }
                 if let Some((_, saved)) = saved {
                     // Nobody has to wait for it.
                     let _ = saved.send(());
@@ -749,7 +750,10 @@ impl Session {
             }
             Err(error) => match question {
                 Some(Asker::Result(question)) => _ = question.send(Err(error)),
-                _ => self.tell(error, cx),
+                _ => {
+                    self.not_saved = saved.map(|_| error.clone());
+                    self.tell(error, cx);
+                }
             },
         }
     }

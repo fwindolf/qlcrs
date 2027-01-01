@@ -10,8 +10,8 @@ use std::sync::Arc;
 use qlcrs_core::{DefKey, Fixture, FixtureDef, InputProfile, Modifier, Show};
 use qlcrs_qlc::{
     Companion, Library, Original, curves_of_qlc, definition_files, file_names, fixtures_of_qlc,
-    profile_files, profiles_of_qlc, read_fixture, read_fixture_list, read_modifier, read_profile,
-    write_fixture, write_modifier, write_profile,
+    is_saved_by_qlcrs, profile_files, profiles_of_qlc, read_fixture, read_fixture_list,
+    read_modifier, read_profile, write_fixture, write_modifier, write_profile,
 };
 
 use crate::journal::Fingerprint;
@@ -26,15 +26,15 @@ pub struct Saving {
     pub(crate) original: Arc<Original>,
     /// The folder of the file that the show was opened from.
     pub(crate) from: Option<PathBuf>,
-    /// What this engine wrote before. Without it, the files must not exist.
+    /// What this engine read or wrote before. Without it, the files must not exist.
     pub(crate) own: Option<Arc<Files>>,
 }
 
 /// The contents of what belongs to one show.
 #[derive(Default)]
 pub(crate) struct Files {
-    project: Option<Vec<u8>>,
-    companion: Option<Vec<u8>>,
+    pub(crate) project: Option<Vec<u8>>,
+    pub(crate) companion: Option<Vec<u8>>,
 }
 
 /// What [`Saving::write`] wrote.
@@ -87,6 +87,13 @@ impl Saving {
             companion: is_needed.then(|| beside.into_bytes()),
         };
         let path = Companion::path(&self.path);
+        if own.project.is_some() && own.companion.is_none() && path.exists() {
+            return Err(format!(
+                "{name} was not saved, because {} cannot be read or came later. Choose another name, so that nothing is lost.",
+                path.display()
+            ));
+        }
+        keep_for_qlc(&self.path, &own)?;
         // First, because a project without it would open with the types of the library.
         replace(&path, files.companion.as_deref(), own.companion.as_deref())?;
         replace(&self.path, files.project.as_deref(), own.project.as_deref()).inspect_err(
@@ -123,6 +130,64 @@ impl Saving {
             is_renumbered: read.is_renumbered,
             changed,
         })
+    }
+}
+
+/// Before QLCrs replaces what QLC+ saved, a copy goes beside it, so that the user can always go back. What QLCrs
+/// keeps beside the project goes along, so that it opens the copy the same way.
+fn keep_for_qlc(project: &Path, own: &Files) -> Result<(), String> {
+    let Some(content) = &own.project else { return Ok(()) };
+    if is_saved_by_qlcrs(&String::from_utf8_lossy(content)) {
+        return Ok(());
+    }
+    // Another program changed it, so it is not replaced at all.
+    if fs::read(project).is_ok_and(|file| file != *content) {
+        return Ok(());
+    }
+    let name = project.file_stem().unwrap_or_default().display();
+    for number in 1..=NAMES {
+        let number = if number == 1 { String::new() } else { format!(" {number}") };
+        let copy = project.with_file_name(format!("{name} before QLCrs{number}.qxw"));
+        match keep(&copy, content, own.companion.as_deref()) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(not_kept(project, &error)),
+        }
+    }
+    Err(format!("{} was not saved, because there are too many copies of it.", project.display()))
+}
+
+/// Keeps both files, or none. They can be there already from an earlier try.
+fn keep(copy: &Path, project: &[u8], companion: Option<&[u8]>) -> io::Result<()> {
+    let beside = Companion::path(copy);
+    let is_free = |path: &Path, wanted: Option<&[u8]>| match fs::read(path) {
+        Ok(file) => Some(file.as_slice()) == wanted,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    if !is_free(copy, Some(project)) || !is_free(&beside, companion) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let is_new = !beside.exists();
+    if let Some(companion) = companion {
+        write_file(&beside, companion, Some(companion))?;
+    }
+    write_file(copy, project, Some(project)).inspect_err(|_| {
+        if is_new && companion.is_some() {
+            // Nobody needs it, and the error above is the one that matters.
+            let _ = fs::remove_file(&beside);
+        }
+    })
+}
+
+fn not_kept(project: &Path, error: &io::Error) -> String {
+    let project = project.display();
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            format!("{project} was not saved, because nothing can be written into its folder.")
+        }
+        _ => format!(
+            "{project} was not saved, because its version from QLC+ cannot be kept: {error}"
+        ),
     }
 }
 

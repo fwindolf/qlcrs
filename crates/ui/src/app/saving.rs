@@ -8,19 +8,18 @@ use qlcrs_api::Request;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
 
-/// Saves where the project was saved before, or asks for a new file. Gives whether it was saved.
+/// Saves into the file of the project, or asks for a new one. Gives whether it was saved.
 pub fn save(session: &Entity<Session>, as_new: bool, cx: &App) -> Task<bool> {
     let session = session.clone();
     cx.spawn(async move |cx| {
-        let own = session.read_with(cx, |session, _| session.own_project().cloned());
-        let path = match own.filter(|_| !as_new) {
-            Some(own) => own,
-            None => {
-                let project = session.read_with(cx, |session, _| session.now().project.clone());
+        let project = session.read_with(cx, |session, _| session.now().project.clone());
+        let path = match project {
+            Some(project) if !as_new => project,
+            project => {
                 let folder = project.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
                 let name = project.as_deref().and_then(Path::file_stem);
                 let name = name.map_or("Show".into(), |name| name.to_string_lossy());
-                let name = format!("{name} QLCrs.qxw");
+                let name = format!("{name}.qxw");
                 let chosen = cx.update(|cx| cx.prompt_for_new_path(folder, Some(&name))).await;
                 let Ok(Ok(Some(path))) = chosen else { return false };
                 path

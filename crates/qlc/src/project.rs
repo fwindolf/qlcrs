@@ -211,11 +211,11 @@ pub fn read_project_with(
     import.skipped.extend(unsupported);
     let parts = std::mem::take(&mut import.parts);
     let root = document.root_element();
-    let mut file = Element::read(root, &parts);
+    let mut content = Element::read(root, &parts);
     if let Some(namespace) = root.default_namespace() {
-        file.attributes.insert(0, ("xmlns".into(), namespace.into()));
+        content.attributes.insert(0, ("xmlns".into(), namespace.into()));
     }
-    import.original = Original::new(file, import.show.clone());
+    import.original = Original::new(content, file, import.show.clone());
     // The original does not have it, so the next file gets it again.
     companion.complete(&mut import.show, &import.original.places_from_qlc4());
     companion.complete_tempos(&mut import.show);

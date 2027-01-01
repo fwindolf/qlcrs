@@ -14,9 +14,10 @@ use qlcrs_qlc::{
 pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
     let file = read(path)?;
     // The show also opens without it.
-    let (mut companion, problem) = match read_companion(path) {
-        Ok(companion) => (companion.unwrap_or_default(), None),
-        Err(problem) => (Companion::default(), Some(problem)),
+    let (mut companion, text, problem) = match read_companion(path) {
+        Ok(Some((companion, text))) => (companion, Some(text), None),
+        Ok(None) => (Companion::default(), None, None),
+        Err(problem) => (Companion::default(), None, Some(problem)),
     };
     // The first one with a name counts, so what belongs to the project comes before its neighbours.
     let beside = profiles_beside(path);
@@ -24,6 +25,7 @@ pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
     let mut import =
         read_project_with(&file, library, &companion).map_err(|error| cannot_open(path, &error))?;
     offer(&mut import.show, beside, library);
+    import.original.companion_text = text.map(Into::into);
     import.skipped.extend(problem.map(|error| Skipped::Companion { error }));
     Ok(import)
 }
@@ -71,10 +73,10 @@ fn cannot_open(path: &Path, error: &dyn Display) -> String {
     format!("cannot open {}: {error}", path.display())
 }
 
-fn read_companion(project: &Path) -> Result<Option<Companion>, String> {
+fn read_companion(project: &Path) -> Result<Option<(Companion, String)>, String> {
     let path = Companion::path(project);
     match fs::read_to_string(&path) {
-        Ok(file) => Companion::read(&file).map(Some),
+        Ok(file) => Companion::read(&file).map(|companion| Some((companion, file))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.to_string()),
     }

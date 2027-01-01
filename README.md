@@ -36,7 +36,8 @@ After a crash or a restart, the first project that is opened goes on where it wa
 and the engine ran within the last 30 minutes. Opened a second time, it starts from the beginning.
 
 Edits that were not saved come back when their project is opened after a crash or a restart, however long ago
-that was. The project file itself only changes when the show is saved. Opening a project while the engine runs,
+that was. The project file itself only changes when the show is saved. If QLC+ saved it last, that version stays beside
+it as `… before QLCrs.qxw`. Opening a project while the engine runs,
 also the same one again, drops the edits of the show that was open. A new show that was never saved is there
 again when the engine starts without a project, except within half an hour after another project was running. It stays
 kept until it is saved or replaced by another new one.

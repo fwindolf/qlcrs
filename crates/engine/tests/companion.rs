@@ -238,6 +238,47 @@ fn saving_again_adds_new_types() {
     assert_eq!(names, ["Acme/Spot", "Acme/Wash"]);
 }
 
+/// The next day, when QLC+ was not used in between, and when it was.
+#[test]
+fn saves_into_the_project_that_was_opened() {
+    let folder = Folder::new("opened");
+    let small = library("Dimmer", &["Small"]);
+    folder.save(&small);
+    let mut engine = folder.engine("new.qxw", &small);
+    engine.add_type("Wash");
+    engine.save("new.qxw", &small).unwrap();
+    let companion = folder.read("new.qxw.qlcrs");
+    assert_eq!(Companion::read(&companion).unwrap().definitions.len(), 2);
+    assert!(!folder.0.join("new before QLCrs.qxw").exists());
+
+    let project = folder.read("new.qxw");
+    let from_qlc = project.replace("<!-- Saved by QLCrs -->\n", "");
+    assert_ne!(from_qlc, project);
+    folder.write("new.qxw", &from_qlc);
+    // Somebody else's, so both files get the next number.
+    folder.write("new before QLCrs.qxw.qlcrs", "somebody's");
+    // The copy still has its own type, although the library has another one.
+    let strobe = library("Strobe", &["Small"]);
+    let mut engine = folder.engine("new.qxw", &strobe);
+    engine.add_type("Beam");
+    engine.save("new.qxw", &strobe).unwrap();
+    assert_eq!(folder.read("new before QLCrs 2.qxw"), from_qlc);
+    assert_eq!(folder.read("new before QLCrs 2.qxw.qlcrs"), companion);
+    assert_eq!(channel(&folder.open("new before QLCrs 2.qxw", &strobe)), "Dimmer");
+    assert!(!folder.0.join("new before QLCrs.qxw").exists());
+}
+
+#[test]
+fn a_damaged_companion_is_not_replaced() {
+    let folder = Folder::new("damaged");
+    let library = library("Dimmer", &["Small"]);
+    folder.write("old.qxw.qlcrs", "damaged");
+    let error = folder.engine("old.qxw", &library).save("old.qxw", &library).err().unwrap();
+    assert!(error.contains("old.qxw.qlcrs cannot be read"), "{error}");
+    assert_eq!(folder.read("old.qxw"), PROJECT);
+    assert!(!folder.0.join("old before QLCrs.qxw").exists());
+}
+
 /// Unsaved edits only fit to the show they were made in.
 #[test]
 fn edits_come_back_although_the_library_is_another() {

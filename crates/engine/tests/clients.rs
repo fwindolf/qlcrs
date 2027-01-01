@@ -1372,12 +1372,16 @@ fn never_replaces_a_file_of_somebody_else() {
     anna.ask(Request::Open(original.clone())).unwrap();
     let edit = rename_scene(&anna.mirror.now.show, "Cold");
     anna.edit(edit).unwrap();
-    for path in [original.clone(), PathBuf::from("show.qxw")] {
+    let other = folder.0.join("other.qxw");
+    std::fs::copy(&show, &other).unwrap();
+    for path in [other.clone(), PathBuf::from("show.qxw")] {
         assert!(anna.ask(Request::Save(path.clone())).is_err(), "{}", path.display());
     }
     assert_ne!(anna.mirror.now.saved, anna.mirror.now.number);
-    assert_eq!(std::fs::read(&original).unwrap(), std::fs::read(&show).unwrap());
-    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing is left behind");
+    for path in [&original, &other] {
+        assert_eq!(std::fs::read(path).unwrap(), std::fs::read(&show).unwrap());
+    }
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 2, "nothing is left behind");
     anna.ask(Request::Shutdown).unwrap();
     engine.join().unwrap();
 }

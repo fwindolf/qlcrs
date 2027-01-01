@@ -13,7 +13,7 @@ pub fn tests() -> Vec<Test> {
         new_project,
         choose_startup_function,
         startup_function_runs,
-        save_project but "only into a new file, not over the one that was opened",
+        save_project,
         save_project_as,
         unknown_content_survives,
         undo_redo,
@@ -144,9 +144,12 @@ fn save_project() {
     let mut file = OpenFile::new("save");
     for name in ["First", "Second"] {
         file.rename(name);
-        let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap();
+        let saved = read_project(&file.save("old.qxw").unwrap(), &Library::default()).unwrap();
         assert_eq!(saved.show, *file.engine.show());
         assert_eq!(saved.show.functions[&IT].name, name);
+        // What QLC+ saved stays beside it.
+        let kept = fs::read_to_string(file.folder.join("old before QLCrs.qxw")).unwrap();
+        assert_eq!(kept, FILE);
     }
 }
 

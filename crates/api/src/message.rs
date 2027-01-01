@@ -36,8 +36,8 @@ pub enum Request {
     /// The same after an engine was lost, unless another client was faster and has opened, created
     /// or edited a show already.
     OpenAgain(PathBuf),
-    /// Writes the show into a new project of QLC+, which becomes the project. The full path is
-    /// needed. Only a project that this engine saved is replaced.
+    /// Writes the show into a project of QLC+, which becomes the project. The full path is needed. No
+    /// other file is replaced than the project itself. If QLC+ saved that one, a copy stays beside it.
     Save(PathBuf),
     /// Applies all commands as one edit, or none of them.
     Apply(Proposal),

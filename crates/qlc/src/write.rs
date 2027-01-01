@@ -15,6 +15,7 @@ mod stage;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, ChannelsGroup, ChannelsGroupId, CueStack, CueStackId, DmxChannel, Fixture,
@@ -46,10 +47,21 @@ const ENGINE: &[&str] = &[
     "Monitor",
 ];
 
+/// Stands at the end of every project that QLCrs writes. QLC+ leaves it out when it saves.
+const MARK: &str = "<!-- Saved by QLCrs -->\n";
+
+/// Whether the last program that saved this project was QLCrs.
+pub fn is_saved_by_qlcrs(project: &str) -> bool {
+    project.ends_with(MARK)
+}
+
 /// The file that a show was read from. The default is no file.
 #[derive(Clone, Debug, Default)]
 pub struct Original {
     file: Element,
+    text: Option<Arc<str>>,
+    /// What [`Companion::read`] got.
+    pub companion_text: Option<Arc<str>>,
     /// The show as it was read, to tell what was edited since.
     show: Show,
     /// Where the pictures and videos are, if the file goes to another folder.
@@ -66,8 +78,13 @@ pub struct ReadBack {
 }
 
 impl Original {
-    pub(crate) fn new(file: Element, show: Show) -> Self {
-        Self { file, show, folder: None }
+    pub(crate) fn new(file: Element, text: &str, show: Show) -> Self {
+        Self { file, text: Some(text.into()), companion_text: None, show, folder: None }
+    }
+
+    /// The file as it was read. Nothing for a show that came from none.
+    pub fn text(&self) -> Option<&Arc<str>> {
+        self.text.as_ref()
     }
 
     /// The fixtures and fixture groups of `show` as a `.qxfl` file, which QLC+ 4 imports.
@@ -205,7 +222,7 @@ impl Original {
         if let Some(folder) = &self.folder {
             relocate(&mut file, folder);
         }
-        file.to_file()
+        file.to_file() + MARK
     }
 
     /// What belongs beside the file that [`Self::write`] returns.

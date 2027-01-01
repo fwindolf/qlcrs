@@ -53,6 +53,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `scene-to-chaser` | the chaser is chosen in a list that stays in the toolbar | a click on the button asks for the chaser | the toolbar has no room for the list |
 | `show-add-track` | the list of functions to add has an entry for a new track | a button above the tracks adds it | it is where the tracks are, without a list to open |
 | `show-no-overlap` | two items cannot touch | one can start where the other ends | the lights go on without a gap |
+| `save-project` | the file is replaced | the same, but the version that QLC+ saved stays beside it as "… before QLCrs.qxw" | the way back to QLC+ is always there |
 | `show-snap` | an item goes to the line before it | it goes to the nearest line | it lands where the mouse let it go |
 | `show-copy-paste-item` | a sequence cannot be pasted on the track of another scene | it goes to the track of its scene, or to a new one | nobody has to know which track belongs to which scene |
 | `show-move-item`, `show-delete-item`, `show-delete-track` | shows can also be changed in operate mode | only in design mode; tracks can be muted in both | a slip must not take light off the stage |

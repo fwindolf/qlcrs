@@ -116,7 +116,7 @@ pub struct Engine {
     opened: u64,
     /// The number of the show that is in the project file.
     saved: u64,
-    /// What this engine wrote for the project. Nothing else can be replaced.
+    /// What this engine read or wrote for the project. Nothing else can be replaced.
     own: Option<Arc<Files>>,
     is_saving: bool,
     is_in_use: bool,
@@ -365,8 +365,12 @@ impl Engine {
             Some(keeper) => keeper.opened(project.as_deref(), show, unsaved, &mut playback),
             None => Recovered::unedited(show),
         };
+        self.own = original.text().map(|project| {
+            let companion = original.companion_text.as_ref();
+            let bytes = |text: &Arc<str>| text.as_bytes().to_vec();
+            Arc::new(Files { project: Some(bytes(project)), companion: companion.map(bytes) })
+        });
         self.original = (Arc::new(original), folder);
-        self.own = None;
         self.project = project;
         self.history = recovered.history;
         self.number += 1;
