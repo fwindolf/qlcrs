@@ -33,6 +33,7 @@ use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::channel_mark::channel_mark;
+use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{
@@ -60,14 +61,7 @@ pub fn bindings() -> [KeyBinding; 3] {
 const COLUMN: f32 = 3.25;
 const STRIP_PADDING: f32 = 0.75;
 const STRIP_GAP: f32 = 0.5;
-const SHORTEST_FADER: f32 = 3.0;
-const CAP: f32 = 1.0;
 const LOWEST_STRIP: f32 = 17.0;
-
-/// With Shift, a fader moves this many times slower than the hand.
-const FINE: f32 = 8.0;
-
-const PAGE_STEP: i16 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -127,7 +121,7 @@ pub struct SceneEditor {
     /// Takes them when the controller rests.
     resting: Option<Task<()>>,
     /// How far a handle can go, which is the same on all faders.
-    travel: Rc<Cell<Pixels>>,
+    travel: Travel,
     /// Edits are on stage at once. Turned off by "Blind" and for shows, as in QLC+.
     is_live: bool,
     is_shown: bool,
@@ -631,8 +625,7 @@ impl SceneEditor {
 
     fn drag_to(&mut self, at: Pixels, fine: bool, cx: &mut Context<Self>) {
         let Some(drag) = &mut self.drag else { return };
-        let length = f32::from(self.travel.get()).max(1.0) * if fine { FINE } else { 1.0 };
-        let value = (drag.value + f32::from(drag.from - at) / length * 255.0).clamp(0.0, 255.0);
+        let value = moved(drag.value, drag.from - at, &self.travel, fine);
         (drag.value, drag.from) = (value, at);
         self.put_on_stage(cx);
         cx.notify();
@@ -659,17 +652,8 @@ impl SceneEditor {
     }
 
     fn step(&mut self, fader: Fader, key: &str, cx: &mut Context<Self>) -> bool {
-        let value = i16::from(self.value_of(fader, cx));
-        let value = match key {
-            "up" => value + 1,
-            "down" => value - 1,
-            "pageup" => value + PAGE_STEP,
-            "pagedown" => value - PAGE_STEP,
-            "home" => 255,
-            "end" => 0,
-            _ => return false,
-        };
-        self.set(fader, value.clamp(0, 255) as u8, cx);
+        let Some(value) = stepped(self.value_of(fader, cx), key) else { return false };
+        self.set(fader, value, cx);
         true
     }
 
@@ -1147,94 +1131,16 @@ impl SceneEditor {
                     Input::new(&self.input).small().px_0().text_center().aria_label(title.clone()),
                 )
                 .into_any_element(),
-            false => number(shown.clone())
-                .id(key("value"))
-                .role(Role::Button)
-                .aria_label(format!("{title}, value {shown}"))
-                .tab_index(0)
+            false => value_button(key("value"), &title, shown, on, cx)
                 .when(self.typed == Some(fader), |value| value.track_focus(&self.typed_focus))
                 .test_support()
-                .w_full()
-                .flex_shrink_0()
-                .h(sizes().control_sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(sizes().radius_sm)
-                .border_1()
-                .border_color(if on { colours.edge } else { colours.line })
-                .text_sm()
-                .focus_visible(|style| style.border_color(colours.edit_ink))
-                .hover(|style| style.bg(colours.hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_typing(fader, window, cx);
                 }))
                 .into_any_element(),
         };
-        let handle_place = f32::from(value) / 255.0;
-        let travel = self.travel.clone();
-        let track = div()
-            .id(key("fader"))
-            .role(Role::Slider)
-            .aria_label(title.clone())
-            .aria_numeric_value(f64::from(value))
-            .aria_min_numeric_value(0.0)
-            .aria_max_numeric_value(255.0)
-            .tab_index(0)
+        let track = draw_fader(key("fader"), title.clone(), value, &self.travel, cx)
             .test_support()
-            .relative()
-            .w_full()
-            .flex_1()
-            .min_h(rems(SHORTEST_FADER))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(0.5))
-                    .ml(px(-2.0))
-                    .w(px(4.0))
-                    .rounded_full()
-                    .bg(colours.well),
-            )
-            .child(
-                // Where the lower edge of the handle can be.
-                div()
-                    .absolute()
-                    .top(rems(CAP))
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .child(
-                        canvas(move |bounds, _, _| travel.set(bounds.size.height), |_, _, _, _| {})
-                            .absolute()
-                            .size_full(),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left(relative(0.5))
-                            .ml(px(-2.0))
-                            .w(px(4.0))
-                            .h(relative(handle_place))
-                            .rounded_full()
-                            .bg(colours.ink_muted),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(relative(handle_place))
-                            .left_2()
-                            .right_2()
-                            .h(rems(CAP))
-                            .rounded(sizes().radius_sm)
-                            .border_1()
-                            .border_color(colours.edge)
-                            .bg(colours.raised),
-                    ),
-            )
-            .focus_visible(|style| style.shadow(focus_ring(cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

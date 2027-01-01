@@ -30,7 +30,6 @@ use self::heads::{Rows, modes_of};
 use self::pace::{Pace, set_pace, write_steps};
 use self::preview::{Place, Preview, Pulled};
 use super::form::{group, label, run_order};
-use super::order::{Towards, shift, take};
 use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time, read, write};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -39,6 +38,7 @@ use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{empty, switch, test_switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 

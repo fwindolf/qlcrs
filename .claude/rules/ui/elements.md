@@ -24,4 +24,8 @@ paths:
 - Opening something moves the focus into it, closing it gives the focus back.
 - A field in the console ends with Enter, Escape and a click elsewhere, and gives the focus back each time: while a
   field has it, no key of the console works.
+- A button of the kit does not take the focus, so a field does not notice the click. A command finishes what is being
+  typed first if it uses it or moves what it belongs to.
+- A control that stands for several others, such as the fader of a group, still agrees with them after they were
+  changed or reset elsewhere.
 - Long text is cut at the end and readable in a tooltip. A region that shrinks says which of its parts gives way.

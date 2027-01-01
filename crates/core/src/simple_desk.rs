@@ -65,7 +65,7 @@ pub enum SimpleDeskAction {
 pub struct SimpleDeskState {
     /// The channels that it holds.
     pub values: BTreeMap<DmxChannel, u8>,
-    /// Where the faders of groups are, once they were moved.
+    /// Where the faders of groups are, once they were moved. Back at 0 when all channels are let go.
     pub groups: BTreeMap<ChannelsGroupId, u8>,
     /// All others are at 0 and do nothing.
     pub playbacks: BTreeMap<CueStackId, CuePlayback>,
@@ -115,11 +115,13 @@ impl SimpleDesk {
                 self.resets.extend(gone.map(|&channel| Reset::Channel(channel)));
                 self.state.values.clear();
                 self.set(plan, values);
+                self.forget_groups(plan);
             }
             SimpleDeskAction::Reset(channel) => {
                 if self.state.values.remove(&channel).is_some() {
                     self.resets.push(Reset::Channel(channel));
                     self.is_changed = true;
+                    self.forget_groups(plan);
                 }
             }
             SimpleDeskAction::ResetUniverse(universe) => {
@@ -128,6 +130,7 @@ impl SimpleDesk {
                     .retain(|reset| !matches!(reset, Reset::Universe(other) if *other == universe));
                 self.resets.push(Reset::Universe(universe));
                 self.is_changed = true;
+                self.forget_groups(plan);
             }
             SimpleDeskAction::MoveGroup(id, level) => self.move_group(plan, id, level),
             SimpleDeskAction::NextCue(id) => self.go(plan, id, Go::Next),
@@ -170,6 +173,15 @@ impl SimpleDesk {
         let Some(group) = plan.channels_groups.get(&id) else { return };
         self.state.groups.insert(id, level);
         self.set(plan, group.channels.iter().map(|&channel| (channel, level)).collect());
+    }
+
+    /// Otherwise the next small move of a fader would jump to where it was before the reset.
+    fn forget_groups(&mut self, plan: &Plan) {
+        let held = &self.state.values;
+        self.state.groups.retain(|id, _| {
+            let group = plan.channels_groups.get(id);
+            group.is_some_and(|group| group.channels.iter().any(|it| held.contains_key(it)))
+        });
     }
 
     fn set(&mut self, plan: &Plan, values: BTreeMap<DmxChannel, u8>) {

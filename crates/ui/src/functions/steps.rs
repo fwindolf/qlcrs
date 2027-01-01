@@ -22,7 +22,6 @@ use qlcrs_core::{Command, FunctionId, FunctionKind, RunOrder, Show, SpeedSource,
 use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
 use self::table::{Cell, Rows};
 use crate::functions::edits::leading_to;
-use crate::functions::order::{Towards, insert, shift, take};
 use crate::functions::scene::SceneEditor;
 use crate::functions::speeds::{self, SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use crate::functions::tester::Tester;
@@ -32,6 +31,7 @@ use crate::session::Session;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::order::{Towards, insert, shift, take};
 use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 

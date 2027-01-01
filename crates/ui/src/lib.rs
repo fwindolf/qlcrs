@@ -2,6 +2,7 @@
 
 pub mod app;
 mod console;
+mod desk;
 mod devices;
 mod fixtures;
 mod functions;
@@ -36,8 +37,9 @@ pub fn init(cx: &mut App) {
             app::bindings(),
             fixtures::bindings(),
             functions::bindings(),
-            devices::bindings(),
             console::bindings(),
+            desk::bindings(),
+            devices::bindings(),
         ]
         .into_iter()
         .flatten(),

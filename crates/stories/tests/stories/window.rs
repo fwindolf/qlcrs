@@ -1,6 +1,7 @@
 //! Stories through the real window, with clicks and keys, and a real engine behind its socket.
 
 mod console;
+mod desk;
 mod devices;
 
 use std::panic::RefUnwindSafe;
@@ -38,7 +39,7 @@ pub fn tests() -> Vec<Test> {
         stop_all_fading,
         blackout,
         grand_master,
-        switch_areas but "shows and simple desk are missing",
+        switch_areas but "shows are missing",
         functions_by_type but "shows, scripts, audio and video are missing",
         search_functions,
         new_function but "not shows, scripts, audio and video",
@@ -108,6 +109,7 @@ pub fn tests() -> Vec<Test> {
         delete_channel_group,
     ];
     all.extend(console::tests());
+    all.extend(desk::tests());
     all.extend(devices::tests());
     all
 }
@@ -490,10 +492,11 @@ fn stop_all_fading() {
 
 fn switch_areas() {
     in_window("story-areas", |screen, cx| {
-        let areas: [(&str, ElementId); 3] = [
+        let areas: [(&str, ElementId); 4] = [
             ("Fixtures", SharedString::from("fixture 1").into()),
             ("Functions", "search".into()),
             ("Virtual Console", "console".into()),
+            ("Simple Desk", "desk-reset".into()),
         ];
         for (area, part) in areas {
             screen.click(area, cx);

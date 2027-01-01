@@ -12,7 +12,6 @@ use gpui_kit::*;
 use qlcrs_core::{Command, Function, FunctionId, FunctionKind, Show};
 
 use super::edits::leading_to;
-use super::order::{Towards, shift, take};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -21,6 +20,7 @@ use crate::shared::function_rows::hint_sign;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Look, hint_of};
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{count, empty, test_switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 

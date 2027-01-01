@@ -7,7 +7,6 @@ pub mod edits;
 mod efx;
 mod form;
 mod matrix;
-mod order;
 mod patterns;
 mod player;
 mod scene;

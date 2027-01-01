@@ -1,7 +1,7 @@
 //! Using the virtual console with the mouse and the keyboard.
 
 mod dials;
-mod editing;
+pub mod editing;
 
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -142,7 +142,7 @@ fn part(name: &'static str, id: WidgetId) -> (&'static str, usize) {
     (name, id.0 as usize)
 }
 
-fn center(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Point<Pixels> {
+pub fn center(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Point<Pixels> {
     let id = id.into();
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
@@ -159,12 +159,12 @@ fn mouse(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
     .unwrap();
 }
 
-fn down(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
+pub fn down(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
     let event = MouseDownEvent { button: MouseButton::Left, position, ..Default::default() };
     mouse(screen, event, cx);
 }
 
-fn up(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
+pub fn up(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
     let event = MouseUpEvent { button: MouseButton::Left, position, ..Default::default() };
     mouse(screen, event, cx);
 }

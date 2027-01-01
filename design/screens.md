@@ -18,11 +18,11 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Functions](#functions) | 19 | 7 | 11 | 1 | 11 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 39 | 22 | 11 | 6 | 23 |
-| [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 0 |
+| [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 3 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 11 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 0 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 0 |
-| **All** | 124 | 52 | 40 | 32 | 60 |
+| **All** | 124 | 52 | 40 | 32 | 63 |
 
 ## Main window
 
@@ -142,9 +142,9 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Simple Desk: channel faders of a universe or by fixture | tab | simpledesk | `desk-channel`, `desk-reset-channel`, `desk-reset-universe`, `desk-universe-page`, `desk-by-fixture`, `desk-shows-output` | Simple Desk, partly: without `desk-reset-channel`, `desk-shows-output` | no |
-| Simple Desk, tab Cue Stack, with the playback faders | tab | simpledesk<br>playbackslider<br>cuestackmodel | `stack-record-cue`, `stack-edit-cue`, `stack-order`, `stack-play`, `stack-playback-fader`, `stack-flash`, `stack-clone` | Simple Desk, partly: without `stack-order` | no |
-| Simple Desk, tab Channel groups | tab | simpledesk<br>groupsconsole | `desk-channel-groups` | Simple Desk | no |
+| Simple Desk: channel faders of a universe or by fixture | tab | simpledesk | `desk-channel`, `desk-reset-channel`, `desk-reset-universe`, `desk-universe-page`, `desk-by-fixture`, `desk-shows-output` | Simple Desk, partly: without `desk-reset-channel`, `desk-shows-output` | yes |
+| Simple Desk, tab Cue Stack, with the playback faders | tab | simpledesk<br>playbackslider<br>cuestackmodel | `stack-record-cue`, `stack-edit-cue`, `stack-order`, `stack-play`, `stack-playback-fader`, `stack-flash`, `stack-clone` | Simple Desk, partly: without `stack-order` | yes |
+| Simple Desk, tab Channel groups | tab | simpledesk<br>groupsconsole | `desk-channel-groups` | Simple Desk | yes |
 | Monitor, DMX view | window | monitor/monitor<br>monitor/monitorfixture | `monitor-channels`, `monitor-numbering`, `monitor-units`, `monitor-universe`, `monitor-font` | Monitor: DMX view | no |
 | Monitor, 2D view | window | monitor/monitor<br>monitor/monitorgraphicsview | `stage-view`, `stage-view-fixtures`, `stage-view-place`, `stage-view-size`, `stage-view-labels` | Monitor: 2D view | no |
 | Properties of a fixture in the 2D view | panel | monitor/monitorfixturepropertieseditor | `stage-view-place`, `stage-view-gel` | Monitor: 2D view | no |

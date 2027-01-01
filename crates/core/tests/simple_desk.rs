@@ -122,6 +122,22 @@ fn a_controller_moves_groups_while_the_show_is_designed() {
 }
 
 #[test]
+fn the_fader_of_a_group_goes_back_once_its_channels_are_let_go() {
+    let mut playback = playing(&show(vec![]));
+    let level = |playback: &Playback| playback.simple_desk().groups.get(&REDS).copied();
+    for (reset, left) in [
+        (SimpleDeskAction::Reset(RED), Some(90)),
+        (SimpleDeskAction::ResetUniverse(0), None),
+        (SimpleDeskAction::Replace([(DIMMER, 1)].into()), None),
+    ] {
+        after(&mut playback, SimpleDeskAction::MoveGroup(REDS, 90));
+        assert_eq!(level(&playback), Some(90));
+        after(&mut playback, reset);
+        assert_eq!(level(&playback), left);
+    }
+}
+
+#[test]
 fn cues_fade_into_each_other() {
     let speed = Speed { fade_in: 40, fade_out: 80, duration: 0 };
     let first = Cue { speed, ..cue(&[(DIMMER, 80), (WHEEL, 90)]) };

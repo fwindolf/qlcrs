@@ -26,13 +26,14 @@ use qlcrs_core::LiveAction;
 use self::notices::{Listed, Silent};
 use self::saving::{ask_to_save, may_close, save};
 use crate::console::{self, Console};
+use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::functions::{Functions, NewFunction};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
-use crate::shared::parts::{divider, empty, focus_ring, number, tool};
+use crate::shared::parts::{divider, empty, focus_ring, number, play_sign, tool};
 use crate::theme::{colours, sizes};
 use crate::{launch, main_key, theme};
 
@@ -106,7 +107,7 @@ impl Page {
     }
 
     fn is_built(self) -> bool {
-        matches!(self, Self::Fixtures | Self::Functions | Self::Console | Self::Devices)
+        !matches!(self, Self::Shows)
     }
 }
 
@@ -116,6 +117,7 @@ pub struct App {
     fixtures: Entity<Fixtures>,
     functions: Entity<Functions>,
     console: Entity<Console>,
+    desk: Entity<Desk>,
     devices: Entity<Devices>,
     grand_master: Entity<SliderState>,
     /// The notice whose list is open.
@@ -168,6 +170,7 @@ impl App {
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             console: cx.new(|cx| Console::new(session.clone(), window, cx)),
+            desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
             grand_master,
@@ -186,6 +189,7 @@ impl App {
     fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.functions.update(cx, |functions, cx| functions.finish_typing(cx));
         self.fixtures.update(cx, |fixtures, cx| fixtures.finish_typing(cx));
+        self.desk.update(cx, |desk, cx| desk.finish_typing(cx));
         self.devices.update(cx, |devices, cx| devices.finish_typing(cx));
     }
 
@@ -203,16 +207,21 @@ impl App {
         if page != Page::Console {
             self.console.update(cx, |console, cx| console.let_go(cx));
         }
+        if page != Page::Desk {
+            self.desk.update(cx, |desk, cx| desk.let_go(cx));
+        }
         match page {
             Page::Functions => {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
             }
             Page::Fixtures => self.fixtures.update(cx, |fixtures, cx| fixtures.focus(window, cx)),
+            Page::Desk => self.desk.update(cx, |desk, cx| desk.focus(window, cx)),
             Page::Devices => self.devices.update(cx, |devices, cx| devices.focus(window, cx)),
             _ => self.focus.focus(window, cx),
         }
         self.devices.update(cx, |devices, cx| devices.open(page == Page::Devices, cx));
-        self.session.update(cx, |session, cx| session.watch(page == Page::Fixtures, cx));
+        let shows_light = matches!(page, Page::Fixtures | Page::Desk);
+        self.session.update(cx, |session, cx| session.watch(shows_light, cx));
         cx.notify();
     }
 
@@ -311,15 +320,19 @@ impl App {
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colours = colours(cx);
-        let waiting = problems(self.session.read(cx).now());
+        let live = self.session.read(cx).now();
+        let waiting = problems(live);
+        let held = live.simple_desk.values.len();
+        let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
         let tab = |page: Page| {
             let on = self.page == page;
             let (label, icon) = page.look();
             let tab = h_flex()
                 .id(label)
                 .role(Role::Tab)
-                .aria_label(match (page, waiting) {
-                    (Page::Devices, 1..) => format!("{label}, needs attention: {waiting}"),
+                .aria_label(match page {
+                    Page::Devices if waiting > 0 => format!("{label}, needs attention: {waiting}"),
+                    Page::Desk if held > 0 => format!("{label}, channels held: {held}"),
                     _ => label.into(),
                 })
                 .aria_selected(on)
@@ -336,6 +349,11 @@ impl App {
                 .when(page == Page::Devices && waiting > 0, |tab| {
                     let sign = Icon::new(IconName::TriangleAlert).xsmall();
                     tab.child(sign.text_color(colours.danger_ink))
+                })
+                // It wins over what plays, on every other page too.
+                .when(page == Page::Desk && plays, |tab| tab.child(play_sign(colours)))
+                .when(page == Page::Desk && held > 0, |tab| {
+                    tab.child(number(format!("{held} held")).text_color(colours.edit_ink))
                 });
             if !page.is_built() {
                 return tab
@@ -586,7 +604,8 @@ impl App {
                 Page::Functions => self.functions.clone().into_any_element(),
                 Page::Devices => self.devices.clone().into_any_element(),
                 Page::Console => self.console.clone().into_any_element(),
-                Page::Shows | Page::Desk => div().into_any_element(),
+                Page::Desk => self.desk.clone().into_any_element(),
+                Page::Shows => div().into_any_element(),
             },
         }
     }

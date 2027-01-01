@@ -53,6 +53,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `dump-to-widget` | all ticked widgets get the name of the scene | only those that start a function | a blackout button must not be labelled as a scene |
 | `dial-turn-type` | hours, minutes, seconds and milliseconds have a field each, and plus, minus and the dial change the one used last, by 1 | one field for the whole time, such as `1m12s800ms`; plus, minus and the dial change the smallest unit that is shown, milliseconds by 100 and 10 | it fits into small dials, the fade times of functions are typed the same way, and 1 ms is too little to see |
 | `pick-no-function` | for the function that starts with the show, the list has "<No function>" | the button that chose it also switches it off; a widget has "Detach", as in QLC+ | it is where the function was chosen, without a list to open |
+| `stack-edit-cue` | "Edit cue stack" opens fields for the name and dials for the times | both are typed in the list at any time, a time for all selected cues; "Edit cue stack" puts the selected cue on the faders, as before | the steps of a chaser work the same way |
 | `input-key` | the window with the key closes with "OK" | it closes with the key | nothing is left to choose |
 
 ## Tests

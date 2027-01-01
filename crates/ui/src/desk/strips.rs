@@ -1,0 +1,268 @@
+//! Draws the faders of channels and of channel groups.
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarHandle};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, h_virtual_list, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use qlcrs_core::{DmxChannel, FixtureId, UNIVERSE_SIZE};
+
+use super::{Desk, Fader, Field, OFF, PER_PAGE};
+use crate::shared::channel_mark::channel_mark;
+use crate::shared::fader::{fader as draw_fader, value_button};
+use crate::shared::parts::{empty, number};
+use crate::theme::{colours, sizes};
+
+// In rems, so that everything grows with the text.
+const COLUMN: f32 = 2.625;
+/// All channels of a page fit into 1280 pixels.
+const NARROW_COLUMN: f32 = 2.4;
+const STRIP_PADDING: f32 = 0.5;
+const STRIP_GAP: f32 = 0.5;
+/// For a name over a single channel.
+const NARROWEST_STRIP: f32 = 6.0;
+
+fn strip_width(channels: usize) -> f32 {
+    (channels as f32 * COLUMN + 2.0 * STRIP_PADDING).max(NARROWEST_STRIP) + STRIP_GAP
+}
+
+/// Keeps its place while it has nothing to do.
+fn reset_button(fader: Fader, is_held: bool, what: &'static str, title: &str) -> Button {
+    Button::new(fader.key("reset"))
+        .ghost()
+        .xsmall()
+        .flex_shrink_0()
+        .icon(Icon::new(IconName::X))
+        .tooltip(what)
+        .accessibility_label(format!("{what} {title}"))
+        .when(!is_held, |button| button.invisible())
+}
+
+/// Leaves room for the scrollbar below.
+fn with_scrollbar(list: impl IntoElement, scroll: &(impl ScrollbarHandle + Clone)) -> Div {
+    div().size_full().relative().p_2().pb_4().child(list).horizontal_scrollbar(scroll)
+}
+
+impl Desk {
+    /// The fields of the channels in sight, in their order.
+    pub(super) fn shown_channels(&self) -> Vec<Field> {
+        let channels: Vec<u16> = match self.by_fixture {
+            true => self.patched.channels.keys().copied().collect(),
+            false => self.channels_of_page().collect(),
+        };
+        let field = |channel| Field::Value(Fader::Channel(DmxChannel::new(self.universe, channel)));
+        channels.into_iter().map(field).collect()
+    }
+
+    fn channels_of_page(&self) -> impl Iterator<Item = u16> + use<> {
+        let first = self.page * PER_PAGE;
+        (first..(first + PER_PAGE).min(UNIVERSE_SIZE as u32)).map(|channel| channel as u16)
+    }
+
+    pub(super) fn page_of_channels(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let columns = self.channels_of_page().map(|channel| {
+            let column = self.channel(channel, channel + 1, cx);
+            column.min_w(rems(NARROW_COLUMN)).flex_1().into_any_element()
+        });
+        let columns = columns.collect::<Vec<_>>();
+        let columns = h_flex()
+            .id("desk-channels")
+            .size_full()
+            .items_stretch()
+            .overflow_x_scroll()
+            .track_scroll(&self.channels)
+            .children(columns);
+        with_scrollbar(columns, &self.channels)
+    }
+
+    pub(super) fn by_fixture(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let show = self.show(cx).clone();
+        if self.patched.fixtures.is_empty() {
+            return empty("No fixtures in this universe", None, cx).size_full().into_any_element();
+        }
+        let fixtures = Rc::new(self.patched.fixtures.clone());
+        let rem = window.rem_size();
+        let widths = fixtures.iter().map(|id| {
+            let channels = show.fixtures.get(id).map_or(0, |fixture| show.channel_count(fixture));
+            size(rems(strip_width(channels)).to_pixels(rem), px(0.0))
+        });
+        let widths = Rc::new(widths.collect::<Vec<_>>());
+        let list = h_virtual_list(cx.entity(), "desk-strips", widths, move |this, range, _, cx| {
+            let strips = fixtures[range].iter();
+            strips.filter_map(|&id| this.strip(id, cx)).collect::<Vec<_>>()
+        });
+        let list = list.track_scroll(&self.strips).size_full();
+        with_scrollbar(list, &self.strips).into_any_element()
+    }
+
+    fn strip(&self, id: FixtureId, cx: &mut Context<Self>) -> Option<Div> {
+        let show = self.show(cx).clone();
+        let fixture = show.fixtures.get(&id)?;
+        let count = show.channel_count(fixture) as u16;
+        let columns = (0..count).map(|channel| {
+            // They are counted from the first of the fixture, as in QLC+.
+            let address = fixture.address.saturating_add(channel);
+            self.channel(address, channel + 1, cx).w(rems(COLUMN)).into_any_element()
+        });
+        let columns = columns.collect::<Vec<_>>();
+        let name = SharedString::from(fixture.name.clone());
+        let title = name.clone();
+        let strip = v_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .p(rems(STRIP_PADDING))
+            .gap_1()
+            .border_1()
+            .border_color(colours(cx).line)
+            .rounded(sizes().radius_sm)
+            .child(
+                div()
+                    .id(("desk-strip", id.0 as usize))
+                    .text_sm()
+                    .font_medium()
+                    .truncate()
+                    .child(name)
+                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
+            )
+            .child(h_flex().flex_1().min_h_0().items_stretch().children(columns));
+        Some(h_flex().size_full().items_stretch().pr(rems(STRIP_GAP)).child(strip))
+    }
+
+    /// The fader of a channel of the universe, with its `place` below.
+    fn channel(&self, channel: u16, place: u16, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colours = colours(cx);
+        let dmx = DmxChannel::new(self.universe, channel);
+        let fader = Fader::Channel(dmx);
+        let show = self.show(cx).clone();
+        let known = self.patched.channels.get(&channel).and_then(|&(id, own)| {
+            let fixture = show.fixtures.get(&id)?;
+            let def = show.channels(fixture)?.get(usize::from(own)).copied()?;
+            Some((&fixture.name, def))
+        });
+        let about = match &known {
+            Some((fixture, def)) => format!("{fixture}, {}", def.name),
+            None => "No fixture".into(),
+        };
+        let title = SharedString::from(format!("{}: {about}", channel + 1));
+        let mark = match known {
+            Some((_, def)) => channel_mark(def, cx),
+            None => div().size_5().into_any_element(),
+        };
+        let is_held = self.is_held(fader, cx);
+        let reset = reset_button(fader, is_held, "Reset channel", &title)
+            .on_click(cx.listener(move |this, _, _, cx| this.reset(dmx, cx)));
+        self.column(fader, title, None, cx)
+            .id(fader.key("column"))
+            .when(is_held, |column| column.bg(colours.edit_soft))
+            .child(mark)
+            .child(number(place.to_string()).text_xs().text_color(colours.ink_muted))
+            .child(reset)
+    }
+
+    /// A fader with its value above. What else belongs to it goes below.
+    pub(super) fn column(
+        &self,
+        fader: Fader,
+        title: SharedString,
+        shown: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let value = self.value_of(fader, cx);
+        let shown = shown.unwrap_or_else(|| value.to_string().into());
+        let field = Field::Value(fader);
+        let is_on = value > 0;
+        let value_field = match self.is_typing(field) {
+            true => self.typed_field(title.clone(), cx).into_any_element(),
+            false => value_button(fader.key("value"), &title, shown, is_on, cx)
+                .test_support()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.begin_typing(field, window, cx);
+                }))
+                .into_any_element(),
+        };
+        let travel = &self.travels[usize::from(!matches!(fader, Fader::Channel(_)))];
+        let track = draw_fader(fader.key("fader"), title.clone(), value, travel, cx)
+            .test_support()
+            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.hold(fader, event.position.y, cx);
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if !key.modifiers.modified() && this.step(fader, &key.key, cx) {
+                    cx.stop_propagation();
+                }
+            }));
+        v_flex()
+            .h_full()
+            .min_w(rems(COLUMN))
+            .flex_shrink_0()
+            .px_0p5()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .rounded(sizes().radius_sm)
+            .child(
+                v_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_1()
+                    .when(!self.works(fader, cx), |fader| fader.opacity(OFF))
+                    .child(value_field)
+                    .child(track),
+            )
+    }
+
+    pub(super) fn groups(&self, cx: &mut Context<Self>) -> AnyElement {
+        let show = self.show(cx).clone();
+        if show.channels_groups.is_empty() {
+            let how = "They are made on the page Fixtures.";
+            return empty("No channel groups", Some(how), cx).into_any_element();
+        }
+        let groups = show.channels_groups.iter().map(|(id, group)| {
+            let fader = Fader::Group(*id);
+            let name = SharedString::from(group.name.clone());
+            let percent = (f32::from(self.value_of(fader, cx)) / 2.55).round();
+            let shown = SharedString::from(format!("{percent}%"));
+            let is_held = self.is_held(fader, cx);
+            let id = *id;
+            let reset = reset_button(fader, is_held, "Reset all channels of the group", &name)
+                .on_click(cx.listener(move |this, _, _, cx| this.reset_group(id, cx)));
+            // What names of groups differ in is often at their end.
+            let title = div()
+                .w_full()
+                .h(rems(2.5))
+                .text_xs()
+                .text_center()
+                .line_clamp(2)
+                .child(name.clone());
+            self.column(fader, name, Some(shown), cx)
+                .w(rems(6.5))
+                .border_1()
+                .border_color(colours(cx).line)
+                .when(is_held, |column| column.bg(colours(cx).edit_soft))
+                .child(title)
+                .child(reset)
+                .into_any_element()
+        });
+        let groups = groups.collect::<Vec<_>>();
+        h_flex()
+            .id("desk-groups")
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .items_stretch()
+            .overflow_x_scroll()
+            .children(groups)
+            .into_any_element()
+    }
+}

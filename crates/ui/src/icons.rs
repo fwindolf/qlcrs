@@ -99,6 +99,8 @@ icons! {
     TextColour = "fontcolor",
     Font = "fonts",
     Wizard = "wizard",
+    Record = "record",
+    Tabs = "tabview",
 }
 
 impl QlcIcon {
