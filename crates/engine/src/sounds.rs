@@ -6,19 +6,23 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_api::Devices;
-use qlcrs_core::{Playback, Position, Sound, SoundId, SoundInfo};
+use qlcrs_core::{Playback, Position, Sound, SoundId, is_address};
 use qlcrs_device::{Adapter, SoundSettings, SoundState};
+use serde::de::DeserializeOwned;
 
 /// The adapter that plays audio files.
 pub const ADAPTER: &str = "Audio";
+/// The one that shows videos, which are sounds with a picture.
+pub const VIDEO_ADAPTER: &str = "Video";
 /// How often clients hear where timelines and sounds are.
 const TELL_EVERY: Duration = Duration::from_millis(100);
 /// How long looking at a file can take.
 const LOOK_WITHIN: Duration = Duration::from_secs(20);
 
-/// Brings the program that plays sounds in line with the show.
+/// Brings the program that plays sounds, or the one for videos, in line with the show.
 #[derive(Debug, Default)]
 pub struct Sounds {
+    are_videos: bool,
     /// What the program knows, by the numbers of the playback.
     playing: BTreeMap<SoundId, Played>,
     /// How many sounds the program was given.
@@ -38,6 +42,10 @@ struct Played {
 }
 
 impl Sounds {
+    pub fn videos() -> Self {
+        Self { are_videos: true, ..Self::default() }
+    }
+
     /// Before another show plays.
     pub fn end_all(&mut self, adapter: Option<&Adapter>) {
         for played in std::mem::take(&mut self.playing).into_values() {
@@ -61,10 +69,12 @@ impl Sounds {
             return;
         };
         let mut before = std::mem::take(&mut self.playing);
-        for sound in playback.sounds() {
+        for sound in playback.sounds().into_iter().filter(|it| it.view.is_some() == self.are_videos)
+        {
             let known = before.remove(&sound.id);
             let is_same = |old: &Sound| {
-                (&old.file, &old.device, old.loops) == (&sound.file, &sound.device, sound.loops)
+                (&old.file, &old.device, old.loops, old.view)
+                    == (&sound.file, &sound.device, sound.loops, sound.view)
             };
             let (id, has_problem) = match known {
                 Some(Played { id, sound: old, has_problem }) if is_same(&old) => {
@@ -141,6 +151,7 @@ impl Sounds {
 
 fn settings(sound: &Sound, folder: Option<&Path>) -> SoundSettings {
     let file = Path::new(&sound.file);
+    let folder = folder.filter(|_| !(sound.view.is_some() && is_address(&sound.file)));
     SoundSettings {
         file: folder.map_or_else(|| file.into(), |folder| folder.join(file)),
         device: sound.device.clone(),
@@ -150,12 +161,13 @@ fn settings(sound: &Sound, folder: Option<&Path>) -> SoundSettings {
         fade_in_ms: sound.fade_in_ms,
         fade_out_ms: sound.fade_out_ms,
         is_paused: sound.is_paused,
+        view: sound.view,
     }
 }
 
-/// Asks the program that plays sounds about a file, in a process of its own, because a broken file
+/// Asks the program that plays sounds or videos about a file, in a process of its own, because a broken file
 /// must not end anything else.
-pub fn info(program: &Path, file: &Path) -> Result<SoundInfo, String> {
+pub fn info<T: DeserializeOwned>(program: &Path, file: &Path) -> Result<T, String> {
     let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let mut child = Command::new(program)
         .arg("--info")

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::FunctionId;
+use crate::{FunctionId, VideoView};
 
 /// Without a report for this long, nobody plays the sound, and only the time counts.
 const HEARD_WITHIN_MS: u32 = 1000;
@@ -10,7 +10,7 @@ const HEARD_WITHIN_MS: u32 = 1000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SoundId(pub u64);
 
-/// What should be audible now.
+/// What should be audible or visible now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sound {
     pub id: SoundId,
@@ -29,6 +29,8 @@ pub struct Sound {
     /// Before the end of the file.
     pub fade_out_ms: u32,
     pub is_paused: bool,
+    /// Only for a video. Its volume is also its brightness.
+    pub view: Option<VideoView>,
 }
 
 /// What a file is that can be played.
@@ -39,7 +41,20 @@ pub struct SoundInfo {
     pub sample_rate: u32,
 }
 
-/// Where an audio function is.
+/// What a video or picture is that can be shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoInfo {
+    /// 0 for a picture or a stream without an end.
+    pub duration_ms: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Empty if there is none.
+    pub video_codec: String,
+    /// Empty if it has no sound.
+    pub audio_codec: String,
+}
+
+/// Where an audio or video function is.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct AudioRun {
     pub id: SoundId,

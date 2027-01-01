@@ -336,7 +336,7 @@ fn open_reports_problems() {
             .session
             .read_with(cx, |session, _| session.losses.as_ref().unwrap().parts().join("\n"));
         // A fixture without a place and a kind of function that does not exist yet.
-        for missing in ["On top", "Function/Video"] {
+        for missing in ["On top", "Function/Hologram"] {
             assert!(listed.contains(missing), "{missing} is not in:\n{listed}");
         }
     });

@@ -185,12 +185,12 @@ fn new_functions_do_not_replace_what_is_not_supported() {
         blend: Blend::Normal,
         kind,
     };
-    // In the file, 5 is a video and 4 is a scene of QLC+ 3.
+    // In the file, 5 is of an unknown type and 4 is a scene of QLC+ 3.
     let functions = &mut import.show.functions;
     functions.insert(FunctionId(5), function(FunctionKind::Scene(Scene::default())));
     functions.insert(FunctionId(30), function(FunctionKind::Collection(vec![FunctionId(5)])));
     let file = import.original.write(&import.show);
-    assert!(file.contains("<Function ID=\"5\" Type=\"Video\" Name=\"Rainbow\"/>"), "{file}");
+    assert!(file.contains("<Function ID=\"5\" Type=\"Hologram\" Name=\"Rainbow\"/>"), "{file}");
     let show = open(&file).show;
     let FunctionKind::Collection(members) = &show.functions[&FunctionId(30)].kind else {
         panic!("not a collection")

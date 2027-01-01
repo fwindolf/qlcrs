@@ -5,7 +5,7 @@ use qlcrs_core::{
     Axis, Blend, Drives, Efx, EfxFixture, Fan, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupId, Look, Matrix, MatrixDrives, Palette, PaletteId, PatternRef,
     PictureMotion, RunOrder, Scene, ScriptLanguage, Shape, Speed, SpeedSource, Spread, Tempo,
-    TextMotion, Timeline, Timing, Values,
+    TextMotion, Timeline, Timing, Values, VideoPlace, VideoView,
 };
 
 use super::Writer;
@@ -35,6 +35,7 @@ impl Writer<'_> {
             FunctionKind::Matrix(_) => "RGBMatrix",
             FunctionKind::Timeline(_) => "Show",
             FunctionKind::Audio(_) => "Audio",
+            FunctionKind::Video(_) => "Video",
             FunctionKind::Script(_) => "Script",
         };
         let mut element = Element::new("Function")
@@ -101,6 +102,29 @@ impl Writer<'_> {
                     source.set("Volume", f64::from(audio.volume) / 100.0);
                 }
                 element.children.push(source.containing(&audio.file));
+            }
+            FunctionKind::Video(video) => {
+                let order = if video.loops { RunOrder::Loop } else { RunOrder::Once };
+                element.field("RunOrder", run_order(order));
+                let VideoView { screen, full_screen, place, rotation, layer } = video.view;
+                let mut source = Element::new("Source");
+                if screen > 0 {
+                    source.set("Screen", screen);
+                }
+                if full_screen {
+                    source.set("Fullscreen", 1);
+                }
+                // The rest is from QLC+ 5, and QLC+ 4 ignores it.
+                if let Some(VideoPlace { x, y, width, height }) = place {
+                    source.set("Geometry", format!("{x},{y},{width},{height}"));
+                }
+                if rotation != [0; 3] {
+                    source.set("Rotation", rotation.map(|angle| angle.to_string()).join(","));
+                }
+                if layer != 0 {
+                    source.set("ZIndex", layer);
+                }
+                element.children.push(source.containing(&video.source));
             }
             FunctionKind::Script(script) => {
                 if script.language() == ScriptLanguage::JavaScript {

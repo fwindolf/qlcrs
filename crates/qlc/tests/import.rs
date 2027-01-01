@@ -196,7 +196,7 @@ fn reports_everything_it_leaves_out() {
     let left_out = |id, name: &str| Skipped::Function {
         id: FunctionId(id),
         name: name.into(),
-        uses: "Video".into(),
+        uses: "Hologram".into(),
     };
     let expected = [
         Skipped::UnknownModifier { fixture: "Dimmers".into(), modifier: "Not installed".into() },
@@ -215,7 +215,7 @@ fn reports_everything_it_leaves_out() {
         Skipped::Values { id: FunctionId(11), name: "Sweep".into(), count: 1 },
         Skipped::WidgetFunction { widget: "Button Gone".into(), id: FunctionId(999) },
         Skipped::WidgetChannels { widget: "Slider Front".into(), count: 2 },
-        unsupported("Function/Video", 1),
+        unsupported("Function/Hologram", 1),
         unsupported("Palette/Gobo", 1),
         unsupported("VirtualConsole/Hologram", 1),
     ];

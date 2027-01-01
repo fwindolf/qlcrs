@@ -14,6 +14,7 @@ paths:
   - "crates/sacn/**/*.rs"
   - "crates/usb/**/*.rs"
   - "crates/usbdmx/**/*.rs"
+  - "crates/video/**/*.rs"
   - "crates/wing/**/*.rs"
 ---
 # Device adapters

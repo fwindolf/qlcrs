@@ -51,6 +51,22 @@ another name here plays on the chosen or default one, and clients are told so.
 
 What is heard is up to a tenth of a second behind its position, because the sound card has a buffer that long.
 
+Videos are not compared either. `qlcrs-video` shows each one in a window of the player mpv, which has to be
+installed. It differs from QLC+:
+
+- Videos and pictures fade with the times of their function and chaser, like in QLC+ 5, but are dark
+  when the video ends, and not some time later. In QLC+ 4, they never fade.
+- A level below 100% covers the picture with black, so that bright and dark parts fade together. QLC+ 4 takes the same
+  amount from every part.
+- A window without a place of its own opens 50 pixels below the top of its screen, like in QLC+ 4.
+- A video with a place of its own is only as large as that, also if it is for the full screen. QLC+ 5 makes the rest of
+  the screen black.
+- If a screen is missing, mpv decides which one it takes. QLC+ takes the first one.
+- The rotation around the x and y axis can only be half a turn. For any other one, clients are told so.
+- The layer is kept in the file, but the video that started last covers the others.
+- A video whose file or player is missing takes as long as its function says, and clients see why it is not shown.
+- Only files and addresses of streams are played. mpv can do more with an address, and a project can come from anybody.
+
 These differences between shows are left out:
 
 | QLC+ | QLCrs |

@@ -45,6 +45,7 @@ icons! {
     Matrix = "rgbmatrix",
     Panel = "rgbpanel",
     Audio = "audio",
+    Video = "video",
     Script = "script",
     Folder = "folder",
     Startup = "autostart",

@@ -355,7 +355,7 @@ fn edit(show: &mut Show, with_all: bool) {
                     item.duration = item.duration.map(|duration| duration / 2 + 1);
                 }
             }
-            FunctionKind::Audio(_) => {}
+            FunctionKind::Audio(_) | FunctionKind::Video(_) => {}
             FunctionKind::Script(script) => {
                 let text = format!("// edited: 100 %\n{}", script.text());
                 *script = Script::of(script.language(), &text);
@@ -574,7 +574,7 @@ fn choose_functions(show: &Show, qlc4: bool) -> Vec<FunctionId> {
             FunctionKind::Timeline(_) => 6,
             FunctionKind::Script(_) => 7,
             // It has no light.
-            FunctionKind::Audio(_) => continue,
+            FunctionKind::Audio(_) | FunctionKind::Video(_) => continue,
         };
         if is_comparable(show, id, qlc4) {
             by_type[kind].push(id);

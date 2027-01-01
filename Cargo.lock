@@ -6629,6 +6629,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-video"
+version = "0.1.0"
+dependencies = [
+ "interprocess",
+ "qlcrs-core",
+ "qlcrs-device",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "qlcrs-web"
 version = "0.1.0"
 dependencies = [

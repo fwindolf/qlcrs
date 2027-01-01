@@ -189,6 +189,7 @@ pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -
             FunctionKind::Efx(_)
             | FunctionKind::Matrix(_)
             | FunctionKind::Audio(_)
+            | FunctionKind::Video(_)
             | FunctionKind::Script(_) => {
                 return Hint::Mixed;
             }

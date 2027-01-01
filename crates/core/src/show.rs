@@ -123,6 +123,7 @@ pub enum FunctionKind {
     Timeline(Timeline),
     /// It has no sound yet.
     Audio(Audio),
+    Video(Video),
     Script(Script),
 }
 
@@ -190,6 +191,59 @@ pub struct Audio {
     pub loops: bool,
 }
 
+/// A video or a picture on a screen. The duration of the function is how long the video plays, or 0 if it
+/// is not known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Video {
+    /// A path as it is in the project, which can be relative to the folder of the project, or the
+    /// address of a stream, see [`is_address`].
+    pub source: String,
+    pub loops: bool,
+    pub view: VideoView,
+}
+
+/// Where a video is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoView {
+    /// Counts from 0, in the order of the system.
+    pub screen: u32,
+    pub full_screen: bool,
+    /// Without it, a window is as large as the video.
+    #[serde(default)]
+    pub place: Option<VideoPlace>,
+    /// In degrees around the x, y and z axis.
+    #[serde(default)]
+    pub rotation: [i32; 3],
+    /// Videos on a higher layer cover the others.
+    #[serde(default)]
+    pub layer: i32,
+}
+
+/// In pixels, from the top left corner of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Video {
+    /// The file endings that QLC+ takes for pictures.
+    pub const PICTURES: [&str; 5] = ["png", "bmp", "jpg", "jpeg", "gif"];
+
+    /// A picture stays until it is stopped.
+    pub fn is_picture(&self) -> bool {
+        let ending = self.source.rsplit_once('.').map_or("", |(_, ending)| ending);
+        Self::PICTURES.iter().any(|picture| ending.eq_ignore_ascii_case(picture))
+    }
+}
+
+/// Whether this is the address of a stream and not the path of a file.
+pub fn is_address(source: &str) -> bool {
+    source.contains("://")
+}
+
 /// The order of the steps of a chaser or sequence, and where their speeds come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Timing {
@@ -248,6 +302,7 @@ impl Function {
             | FunctionKind::Efx(_)
             | FunctionKind::Matrix(_)
             | FunctionKind::Audio(_)
+            | FunctionKind::Video(_)
             // It may also start functions that are not there, and itself.
             | FunctionKind::Script(_) => Vec::new(),
             FunctionKind::Timeline(timeline) => {

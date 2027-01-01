@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use qlcrs_core::{
     DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion,
-    Role, SoundDevices, SoundId,
+    Role, SoundDevices, SoundId, VideoView,
 };
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,7 @@ pub struct Light {
     pub variant: u8,
 }
 
-/// A file to play.
+/// A file to play, or also the address of a stream if it is a video.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SoundSettings {
     pub file: PathBuf,
@@ -46,6 +46,9 @@ pub struct SoundSettings {
     /// Ends with the file.
     pub fade_out_ms: u32,
     pub is_paused: bool,
+    /// Only for a video. Its volume is also its brightness.
+    #[serde(default)]
+    pub view: Option<VideoView>,
 }
 
 /// From the engine to an adapter.

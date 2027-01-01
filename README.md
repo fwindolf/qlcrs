@@ -13,6 +13,7 @@ Status: early development, not ready for shows.
 while others do. The first build sets `core.hooksPath` of the clone, so that no push to `main` goes around the check.
 
 Linux needs some headers (`libasound2-dev libfontconfig1-dev libssl-dev libxkbcommon-x11-dev pkg-config` on Debian and Ubuntu).
+Videos need the player [mpv](https://mpv.io) (tested with 0.37) in the `PATH` or beside QLCrs.
 
 Start the user interface. It uses the fixtures of an installed QLC+, or of the folder you name:
 

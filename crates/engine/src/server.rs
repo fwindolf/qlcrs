@@ -448,6 +448,13 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::VideoInfo(source) } => {
+                let (sender, look) = (server.sender.clone(), engine.video_info(source));
+                thread::spawn(move || {
+                    let result = look().map(Answer::VideoInfo);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Ask { client, id, request: Request::Rdm { connection, question } } => {
                 let Some(asking) = self.0.get(&client) else { return true };
                 if Arc::weak_count(&asking.asker) >= MOST_QUESTIONS {
@@ -668,6 +675,7 @@ impl Clients {
             | Request::OpenAgain(_)
             | Request::Save(_)
             | Request::SoundInfo(_)
+            | Request::VideoInfo(_)
             | Request::SaveModifier(_)
             | Request::SaveProfile(_)
             | Request::DeleteProfile(_)

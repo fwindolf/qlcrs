@@ -6,14 +6,14 @@ use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, InputProtocol,
     KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer,
     RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Values,
-    WidgetId,
+    VideoInfo, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 44;
+pub const VERSION: u32 = 45;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -71,6 +71,8 @@ pub enum Request {
     Revision(RevisionRef),
     /// What an audio file is, or why it cannot be played. The full path is needed.
     SoundInfo(PathBuf),
+    /// The same for the file of a video or picture, or for the address of a stream.
+    VideoInfo(String),
     /// The fixtures and fixture groups in a `.qxfl` file of QLC+ 4, for [`qlcrs_core::add_rig`] or
     /// [`qlcrs_core::Remap`]. The open show stays as it is.
     ReadFixtureList(PathBuf),
@@ -218,6 +220,7 @@ pub enum Answer {
         undo: Vec<Command>,
     },
     SoundInfo(SoundInfo),
+    VideoInfo(VideoInfo),
     Rdm(RdmAnswer),
     FixtureList {
         rig: Box<Show>,

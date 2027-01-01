@@ -828,6 +828,10 @@ impl Runner {
                 let leads = self.led_by(id);
                 State::Audio(AudioRun::new(SoundId(self.sounds), start_ms, leads))
             }
+            FunctionKind::Video(_) => {
+                self.sounds += 1;
+                State::Audio(AudioRun::new(SoundId(self.sounds), start_ms, None))
+            }
             FunctionKind::Script(script) => {
                 self.script_mistakes.remove(&id);
                 match script.language() {
@@ -963,13 +967,15 @@ impl Runner {
             }
             State::Audio(progress) => {
                 progress.advance(elapsed_ms);
-                let Function { speed, kind: FunctionKind::Audio(audio), .. } = &functions[&id]
-                else {
-                    unreachable!()
+                let Function { speed, kind, .. } = &functions[&id];
+                let goes_on = match kind {
+                    FunctionKind::Audio(audio) => audio.loops,
+                    FunctionKind::Video(video) => video.loops || video.is_picture(),
+                    _ => unreachable!(),
                 };
                 // Otherwise whoever plays it knows better, because the file may have changed.
                 let is_over = progress.position_ms >= speed.duration && !progress.is_heard();
-                if !audio.loops && speed.duration > 0 && is_over {
+                if !goes_on && speed.duration > 0 && is_over {
                     self.stop(id);
                 }
             }
@@ -1640,24 +1646,33 @@ impl Runner {
     pub fn sounds(&self, functions: &Functions) -> Vec<Sound> {
         let sound = |&id: &FunctionId| {
             let run = &self.runs[&id];
-            let (State::Audio(progress), Function { speed, kind: FunctionKind::Audio(audio), .. }) =
-                (&run.state, &functions[&id])
-            else {
-                return None;
+            let State::Audio(progress) = &run.state else { return None };
+            let Function { speed, kind, .. } = &functions[&id];
+            let (file, device, loops, volume, view) = match kind {
+                FunctionKind::Audio(audio) => {
+                    (&audio.file, audio.device.clone(), audio.loops, audio.volume, None)
+                }
+                FunctionKind::Video(video) => {
+                    // A picture can move, and then begins again.
+                    let loops = video.loops || video.is_picture();
+                    (&video.source, String::new(), loops, 100, Some(video.view))
+                }
+                _ => return None,
             };
             // Like QLC+, a chaser decides whether a sound fades before its end, but not for how long.
             let fades = run.overrides.fade_out.unwrap_or(speed.fade_out) > 0;
             Some(Sound {
                 id: progress.id,
                 function: id,
-                file: audio.file.clone(),
-                device: audio.device.clone(),
-                loops: audio.loops,
+                file: file.clone(),
+                device,
+                loops,
                 position_ms: progress.before_ms,
-                volume: f64::from(audio.volume) / 100.0 * self.level(id),
+                volume: f64::from(volume) / 100.0 * self.level(id),
                 fade_in_ms: run.overrides.fade_in.unwrap_or(speed.fade_in),
                 fade_out_ms: if fades { speed.fade_out } else { 0 },
                 is_paused: run.paused,
+                view,
             })
         };
         self.running.iter().filter_map(sound).collect()
@@ -1740,7 +1755,10 @@ impl Runner {
         let function = &functions[&id];
         let own = function.speed.duration;
         match &function.kind {
-            FunctionKind::Scene(_) | FunctionKind::Efx(_) | FunctionKind::Audio(_) => own,
+            FunctionKind::Scene(_)
+            | FunctionKind::Efx(_)
+            | FunctionKind::Audio(_)
+            | FunctionKind::Video(_) => own,
             FunctionKind::Script(script) => script.length_ms(),
             FunctionKind::Matrix(_) => {
                 self.matrices.get(&id).map_or(0, |loaded| own.saturating_mul(loaded.steps()))

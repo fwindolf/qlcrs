@@ -539,6 +539,7 @@ mod tests {
             fade_in_ms: 0,
             fade_out_ms: 0,
             is_paused: false,
+            view: None,
         };
         (folder, settings)
     }

@@ -103,12 +103,12 @@ pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,
     FunctionKind, RunOrder, Scene, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo, Timing,
-    UNIVERSE_SIZE, Values,
+    UNIVERSE_SIZE, Values, Video, VideoPlace, VideoView, is_address,
 };
 pub use simple_desk::{
     Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,
 };
-pub use sound::{Sound, SoundId, SoundInfo};
+pub use sound::{Sound, SoundId, SoundInfo, VideoInfo};
 pub use stage::{Place, StagePlan, StageView};
 pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};
 pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

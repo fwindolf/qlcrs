@@ -36,6 +36,7 @@ pub fn answer(question: &Question, now: &Snapshot, was_loaded: bool) -> Option<S
                 FunctionKind::Matrix(_) => "RGBMatrix",
                 FunctionKind::Timeline(_) => "Show",
                 FunctionKind::Audio(_) => "Audio",
+                FunctionKind::Video(_) => "Video",
                 FunctionKind::Script(_) => "Script",
             });
             ("getFunctionType", kind.into())

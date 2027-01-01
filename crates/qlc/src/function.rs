@@ -7,7 +7,8 @@ use qlcrs_core::{
     FanAxis, FanOrder, FanShape, FixtureId, Function, FunctionId, FunctionKind, GroupId, Look,
     Matrix, MatrixDrives, MatrixPicture, MatrixText, Palette, PaletteId, PatternRef, PictureMotion,
     RunOrder, Scene, Script, ScriptLanguage, Sequence, SequenceStep, Shape, Show, Speed,
-    SpeedSource, Spread, Tempo, TextMotion, Timeline, TimelineItem, Timing, Track, Values,
+    SpeedSource, Spread, Tempo, TextMotion, Timeline, TimelineItem, Timing, Track, Values, Video,
+    VideoPlace, VideoView,
 };
 use roxmltree::Node;
 
@@ -80,6 +81,7 @@ impl Functions {
             "RGBMatrix" => FunctionKind::Matrix(read_matrix(show, node)),
             "Show" => FunctionKind::Timeline(read_timeline(node, skip)),
             "Audio" => FunctionKind::Audio(read_audio(node)),
+            "Video" => FunctionKind::Video(read_video(node)),
             "Script" => {
                 let script = read_script(node);
                 let exists = |(fixture, channel): &(FixtureId, u32)| {
@@ -191,6 +193,7 @@ impl Functions {
                 }
                 FunctionKind::Scene(_)
                 | FunctionKind::Audio(_)
+                | FunctionKind::Video(_)
                 | FunctionKind::Script(_)
                 | FunctionKind::Sequence(_)
                 | FunctionKind::Efx(_)
@@ -784,6 +787,31 @@ fn read_audio(node: Node) -> Audio {
         device: field("Device").unwrap_or_default().into(),
         volume: (volume.unwrap_or(1.0) * 100.0).round().clamp(0.0, 100.0) as u8,
         loops: child_text(node, "RunOrder") == Some("Loop"),
+    }
+}
+
+fn read_video(node: Node) -> Video {
+    let source = child(node, "Source");
+    let field = |name| source.and_then(|source| source.attribute(name));
+    let whole = |text: &str| text.trim().parse::<i32>().unwrap_or(0);
+    let list = |name| field(name).map(|all| all.split(',').map(whole).collect::<Vec<_>>());
+    let place = match list("Geometry").as_deref() {
+        // QLC+ takes one without a size for none.
+        Some(&[x, y, width, height]) if width > 0 && height > 0 => {
+            Some(VideoPlace { x, y, width: width as u32, height: height as u32 })
+        }
+        _ => None,
+    };
+    Video {
+        source: source.map_or("", text).into(),
+        loops: child_text(node, "RunOrder") == Some("Loop"),
+        view: VideoView {
+            screen: field("Screen").map_or(0, number),
+            full_screen: field("Fullscreen") == Some("1"),
+            place,
+            rotation: list("Rotation").and_then(|all| all.try_into().ok()).unwrap_or_default(),
+            layer: field("ZIndex").map_or(0, whole),
+        },
     }
 }
 

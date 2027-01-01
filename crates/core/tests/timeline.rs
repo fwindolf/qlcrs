@@ -364,6 +364,26 @@ fn a_sound_ends_after_its_duration_unless_it_loops() {
 }
 
 #[test]
+fn a_video_ends_after_its_duration_but_a_picture_stays() {
+    let mut rig = Rig::new(Timeline::default());
+    let cases = [("a.mp4", false, 3), ("a.mp4", true, 9), ("a.PNG", false, 9), ("png", false, 3)];
+    for (source, loops, lasts) in cases {
+        let video = Video { source: source.into(), loops, view: VideoView::default() };
+        let speed = Speed { duration: 300, ..Speed::default() };
+        let video = Function { speed, ..function(FunctionKind::Video(video)) };
+        rig.edit(vec![Command::PutFunction(TIMELINE, video)]);
+        rig.playback.act(Start(TIMELINE));
+        let ticks = (0..9).take_while(|_| {
+            rig.play(1);
+            !rig.playback.state().active.is_empty()
+        });
+        assert!((lasts - 1..=lasts).contains(&ticks.count()), "{source}, loops: {loops}");
+        rig.playback.act(Stop(TIMELINE));
+        rig.play(1);
+    }
+}
+
+#[test]
 fn very_late_and_endless_items_do_no_harm() {
     let mut rig = Rig::new(timeline([vec![item(A, 100, u32::MAX - 1)], vec![item(B, 0, 100)]]));
     let in_beats = Function { tempo: Tempo::Beats, ..scene(&[(PAR_2, 0, 200)]) };
@@ -434,6 +454,7 @@ fn tells_which_sounds_play() {
         fade_in_ms: 10,
         fade_out_ms: 700,
         is_paused: false,
+        view: None,
     };
     assert_eq!(rig.playback.sounds(), std::slice::from_ref(&expected));
 

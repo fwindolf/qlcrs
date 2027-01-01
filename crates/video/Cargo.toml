@@ -1,0 +1,23 @@
+[package]
+name = "qlcrs-video"
+description = "Shows videos and pictures on a screen with the player mpv."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qlcrs-core.workspace = true
+qlcrs-device.workspace = true
+serde_json.workspace = true
+
+[target."cfg(windows)".dependencies]
+interprocess = "2.4"
+tempfile = "3"
+
+[dev-dependencies]
+tempfile = "3"

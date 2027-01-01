@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_api::Event;
 use qlcrs_core::*;
-use qlcrs_engine::Engine;
+use qlcrs_engine::{Engine, Unsaved};
 
 use super::stage::*;
 use crate::{Test, tests};
@@ -17,6 +17,11 @@ pub fn tests() -> Vec<Test> {
         audio_output,
         audio_input but "the device says how it records",
         audio_in_chaser,
+        video_address,
+        video_screen,
+        video_loop,
+        video_geometry but "a layer does not change which window covers another one",
+        video_picture,
         matrix_audio_spectrum,
         trigger_on_off,
         trigger_bars,
@@ -118,6 +123,88 @@ fn audio_in_chaser() {
     stage.put(file("fine.ogg"));
     let plays = |stage: &Stage| stage.engine.snapshot().devices.sound_problems.is_empty();
     stage.until("it plays", plays);
+}
+
+/// Like [`with_sound`], for the program that shows videos.
+fn with_screen() -> Stage {
+    let find = |name: &str| (name == "Video").then(|| env!("CARGO_BIN_EXE_sounds").into());
+    Stage::with(Engine::new(Show::default(), find))
+}
+
+fn clip() -> Video {
+    Video { source: "clip.mp4".into(), loops: false, view: VideoView::default() }
+}
+
+fn video(video: Video) -> Function {
+    timed(0, 0, 100_000, function(FunctionKind::Video(video)))
+}
+
+fn video_address() {
+    let mut stage = with_screen();
+    let project = "/shows/show.qxw".into();
+    stage.engine.open(Some(project), Show::default(), Default::default(), Unsaved::default());
+    for (source, told) in [
+        ("http://example.org/live.m3u8", "file: \"http://example.org/live.m3u8\""),
+        ("clip.mp4", "shows"),
+    ] {
+        stage.put(video(Video { source: source.into(), ..clip() }));
+        stage.start(IT);
+        stage.hears(told);
+    }
+}
+
+fn video_screen() {
+    let mut stage = with_screen();
+    let view = VideoView { screen: 1, full_screen: true, ..VideoView::default() };
+    stage.put(video(Video { view, ..clip() }));
+    stage.start(IT);
+    stage.hears("screen: 1, full_screen: true");
+    // While it is shown, it goes to another place.
+    stage.put(video(clip()));
+    stage.hears("screen: 0, full_screen: false");
+    stage.engine.act(LiveAction::Level(IT, 0.5));
+    stage.hears("volume: 0.5, is_paused: false");
+    stage.engine.act(LiveAction::Pause(IT, true));
+    stage.hears("is_paused: true");
+}
+
+fn video_loop() {
+    let mut stage = with_screen();
+    let short = Video { source: "short.ogg".into(), ..clip() };
+    stage.put(video(short.clone()));
+    stage.start(IT);
+    stage.until("it ends", |stage| stage.engine.snapshot().live.active.is_empty());
+
+    stage.put(video(Video { loops: true, ..short }));
+    stage.start(IT);
+    stage.hears("loops: true");
+    assert_eq!(stage.running(), [IT]);
+}
+
+fn video_geometry() {
+    let mut stage = with_screen();
+    let place = Some(VideoPlace { x: 5, y: 6, width: 70, height: 80 });
+    let view = VideoView { place, rotation: [0, 0, 90], layer: 2, ..VideoView::default() };
+    stage.put(video(Video { view, ..clip() }));
+    stage.start(IT);
+    stage.hears("x: 5, y: 6, width: 70, height: 80");
+    stage.hears("rotation: [0, 0, 90], layer: 2");
+}
+
+fn video_picture() {
+    let mut stage = with_screen();
+    stage.put(timed(
+        0,
+        0,
+        20,
+        function(FunctionKind::Video(Video { source: "logo.png".into(), ..clip() })),
+    ));
+    stage.start(IT);
+    stage.hears("logo.png");
+    // One that moves would be over at its end.
+    stage.hears("loops: true");
+    stage.play(0, 10);
+    assert_eq!(stage.running(), [IT]);
 }
 
 fn matrix_audio_spectrum() {

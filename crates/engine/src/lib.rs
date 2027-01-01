@@ -14,7 +14,7 @@ mod settings;
 mod sounds;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -30,7 +30,8 @@ use qlcrs_core::{
     BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind,
     History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part, PatternRef, Plan,
     Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction, SimpleDeskState,
-    SoundDevices, SoundInfo, UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
+    SoundDevices, SoundInfo, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Widget, WidgetKind,
+    is_address,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -57,7 +58,7 @@ const MOST_REPORTS: usize = 4096;
 const SCRIPTS: &str = "Script";
 
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 19] = [
+const ADAPTERS: [(&str, &str); 20] = [
     ("ArtNet", "qlcrs-artnet"),
     ("DMX USB", "qlcrs-usbdmx"),
     ("DMX4Linux", "qlcrs-dmx4linux"),
@@ -76,6 +77,7 @@ const ADAPTERS: [(&str, &str); 19] = [
     (sounds::ADAPTER, "qlcrs-audio"),
     ("UART", "qlcrs-uart"),
     ("Velleman", "qlcrs-velleman"),
+    (sounds::VIDEO_ADAPTER, "qlcrs-video"),
     ("uDMX", "qlcrs-udmx"),
 ];
 
@@ -95,6 +97,7 @@ pub struct Engine {
     lines: BTreeMap<LineId, LineSettings>,
     devices: Devices,
     has_sounds: bool,
+    has_videos: bool,
     /// See [`Self::watch_devices`].
     watches_devices: bool,
     /// See [`Self::watch_sound`].
@@ -131,6 +134,7 @@ pub struct Engine {
     simple_desk: SimpleDeskState,
     told_devices: Devices,
     sounds: Sounds,
+    videos: Sounds,
     programs: Programs,
     /// What clients do not know yet.
     events: Vec<Event>,
@@ -238,6 +242,7 @@ impl Engine {
             lines: BTreeMap::new(),
             devices: Devices::default(),
             has_sounds: false,
+            has_videos: false,
             watches_devices: false,
             watches_sound: false,
             settings: None,
@@ -264,6 +269,7 @@ impl Engine {
             simple_desk: SimpleDeskState::default(),
             told_devices: Devices::default(),
             sounds: Sounds::default(),
+            videos: Sounds::videos(),
             programs: Programs::default(),
             events: Vec::new(),
         };
@@ -373,6 +379,7 @@ impl Engine {
         let before = std::mem::replace(&mut self.playback, playback);
         let lines = self.lines.clone();
         self.sounds.end_all(self.adapters.get(sounds::ADAPTER));
+        self.videos.end_all(self.adapters.get(sounds::VIDEO_ADAPTER));
         self.devices.sound_problems.clear();
         self.devices.script_problems.clear();
         // What the scripts of the show before still start is not about this one.
@@ -788,7 +795,11 @@ impl Engine {
                 self.devices.nodes.insert(adapter, nodes);
             }
             device::Event::Sound { sound, state } => {
-                self.sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
+                let sounds = match adapter == sounds::VIDEO_ADAPTER {
+                    true => &mut self.videos,
+                    false => &mut self.sounds,
+                };
+                sounds.report(&mut self.playback, &mut self.devices, sound, state, at);
             }
             device::Event::Heard(all) => {
                 for (listener, levels) in all {
@@ -826,6 +837,21 @@ impl Engine {
                 return Err(format!("{} does not say in which folder it is", file.display()));
             }
             sounds::info(&program.ok_or("The program that plays sounds is missing.")?, &file)
+        }
+    }
+
+    /// As [`Self::sound_info`], for the file of a video or the address of a stream.
+    pub(crate) fn video_info(
+        &self,
+        source: String,
+    ) -> impl FnOnce() -> Result<VideoInfo, String> + use<> {
+        let program = (self.find_adapter)(sounds::VIDEO_ADAPTER);
+        move || {
+            let file = Path::new(&source);
+            if !is_address(&source) && !file.is_absolute() {
+                return Err(format!("{source} does not say in which folder it is"));
+            }
+            sounds::info(&program.ok_or("The program that shows videos is missing.")?, file)
         }
     }
 
@@ -882,12 +908,12 @@ impl Engine {
             let patched = self.playback.patched_channels(*universe) as u16;
             adapter.send(line, Frame { values, used, patched });
         }
-        self.sounds.play(
-            elapsed,
-            &self.playback,
-            self.adapters.get(sounds::ADAPTER),
-            self.original.1.as_deref(),
-        );
+        let folder = self.original.1.as_deref();
+        let players =
+            [(&mut self.sounds, sounds::ADAPTER), (&mut self.videos, sounds::VIDEO_ADAPTER)];
+        for (sounds, adapter) in players {
+            sounds.play(elapsed, &self.playback, self.adapters.get(adapter), folder);
+        }
         for (script, program) in self.playback.take_programs() {
             self.programs.start(script, program);
         }
@@ -971,16 +997,22 @@ impl Engine {
         self.lines = wanted;
         let show = self.history.show();
         let is_audio = |function: &Function| matches!(function.kind, FunctionKind::Audio(_));
+        let is_video = |function: &Function| matches!(function.kind, FunctionKind::Video(_));
         let shows_sound = |function: &Function| matches!(&function.kind, FunctionKind::Matrix(matrix) if matrix.pattern == PatternRef::Sound);
         let listens = |widget: &Widget| matches!(widget.kind, WidgetKind::AudioTriggers(_));
         self.has_sounds =
             show.functions.values().any(|function| is_audio(function) || shows_sound(function))
                 || show.console.values().any(listens);
-        self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_audio));
+        self.has_videos = show.functions.values().any(is_video);
+        let is_heard = |function: &Function| is_audio(function) || is_video(function);
+        self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_heard));
         programs::forget_unused(&mut self.devices, show);
         self.devices.matrix_problems = self.playback.matrix_problems();
         if self.has_sounds || self.watches_sound {
             self.start_adapter(sounds::ADAPTER);
+        }
+        if self.has_videos {
+            self.start_adapter(sounds::VIDEO_ADAPTER);
         }
         self.end_unused_adapters();
 
@@ -1005,7 +1037,8 @@ impl Engine {
         self.watches_devices = watch;
         match watch {
             true => {
-                for (name, _) in ADAPTERS.iter().filter(|(name, _)| *name != SCRIPTS) {
+                let has_devices = |name: &str| ![SCRIPTS, sounds::VIDEO_ADAPTER].contains(&name);
+                for (name, _) in ADAPTERS.iter().filter(|(name, _)| has_devices(name)) {
                     if (self.find_adapter)(name).is_some() {
                         self.start_adapter(name);
                     }
@@ -1031,9 +1064,11 @@ impl Engine {
     fn end_unused_adapters(&mut self) {
         let (lines, watches) = (&self.lines, self.watches_devices);
         let needs_sounds = self.has_sounds || self.watches_sound;
-        let unused = |name: &String| match name == sounds::ADAPTER {
-            true => !watches && !needs_sounds,
-            false => !watches && !lines.values().any(|line| line.patch.adapter == *name),
+        let has_videos = self.has_videos;
+        let unused = |name: &String| match name.as_str() {
+            sounds::ADAPTER => !watches && !needs_sounds,
+            sounds::VIDEO_ADAPTER => !has_videos,
+            _ => !watches && !lines.values().any(|line| line.patch.adapter == *name),
         };
         for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
             // Waits for the program to end, and the show must not.

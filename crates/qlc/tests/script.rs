@@ -14,7 +14,7 @@ fn read(attributes: &str, lines: &str) -> Import {
         "<Workspace><Engine><Function ID=\"1\" Type=\"Script\" Name=\"Steps\"{attributes}>\
          <Speed FadeIn=\"0\" FadeOut=\"0\" Duration=\"0\"/><Direction>Forward</Direction>\
          <RunOrder>Loop</RunOrder>{lines}</Function>\
-         <Function ID=\"2\" Type=\"Video\" Name=\"Clip\"/></Engine></Workspace>"
+         <Function ID=\"2\" Type=\"Hologram\" Name=\"Clip\"/></Engine></Workspace>"
     );
     read_project(&file, &Library::default()).unwrap()
 }
@@ -48,7 +48,7 @@ fn a_script_stays_the_same_in_the_file() {
 #[test]
 fn a_script_follows_a_function_that_gets_another_number() {
     let import = read("", "<Command>wait%3A1s</Command>");
-    // The file has a video with this number, which is not in the show.
+    // The file has an unknown function with this number, which is not in the show.
     let show = with(&import.show, FunctionId(2), "wait:1");
     let show = with(&show, IT, "startfunction:2\nwait:2");
     let again = read_project(&import.original.write(&show), &Library::default()).unwrap().show;
@@ -61,7 +61,7 @@ fn a_script_of_qlc5_stays_in_javascript() {
     let lines = "<Command>Engine.startFunction%282%29%3B%20%2F%2F%20Gr%C3%BCn</Command>\
         <Command>Engine.setFixture(7, 0, 9)</Command><Command>Engine.isFunctionRunning(20)</Command>";
     let import = read(" Version=\"2\"", lines);
-    // It starts the video, which cannot play yet.
+    // It starts a function of an unknown type.
     assert!(!import.show.functions.contains_key(&IT));
     let import = read(" Version=\"2\"", &lines.replace("282%29", "283%29"));
     let text = "Engine.startFunction(3); // Grün\nEngine.setFixture(7, 0, 9)\nEngine.isFunctionRunning(20)";
@@ -91,10 +91,10 @@ fn a_script_of_qlc5_stays_in_javascript() {
 
 #[test]
 fn what_a_script_cannot_do_is_listed() {
-    // A video cannot play yet.
+    // It waits for a function of an unknown type.
     let import = read("", "<Command>waitfunctionstop%3A2</Command>");
     assert!(import.show.functions.is_empty());
-    let left_out = Skipped::Function { id: IT, name: "Steps".into(), uses: "Video".into() };
+    let left_out = Skipped::Function { id: IT, name: "Steps".into(), uses: "Hologram".into() };
     assert!(import.skipped.contains(&left_out), "{:?}", import.skipped);
 
     // What does not exist does nothing in QLC+ either.
