@@ -287,6 +287,14 @@ impl Default for Physical {
     }
 }
 
+/// A channel that turns a head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mover {
+    pub channel: u16,
+    pub tilt: bool,
+    pub fine: bool,
+}
+
 /// Where a head has its channels, as positions in the mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Head {
@@ -311,6 +319,23 @@ pub struct Head {
     pub master_dimmer: Option<u16>,
     /// The dimmer of the head itself.
     pub own_dimmer: Option<u16>,
+}
+
+impl Head {
+    /// What an XY pad can turn. Like in QLC+, a head needs both pan and tilt for that.
+    pub(crate) fn movers(&self) -> Vec<Mover> {
+        let mut movers = Vec::new();
+        for (fine, pair) in
+            [(false, self.pan.zip(self.tilt)), (true, self.pan_fine.zip(self.tilt_fine))]
+        {
+            let Some((pan, tilt)) = pair else { break };
+            movers.extend([
+                Mover { channel: pan, tilt: false, fine },
+                Mover { channel: tilt, tilt: true, fine },
+            ]);
+        }
+        movers
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

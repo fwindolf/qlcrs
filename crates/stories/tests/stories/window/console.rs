@@ -2,6 +2,7 @@
 
 mod dials;
 pub mod editing;
+pub mod pads;
 
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -44,6 +45,7 @@ pub fn tests() -> Vec<Test> {
         label_text,
     ];
     all.extend(dials::tests());
+    all.extend(pads::tests());
     all.extend(editing::tests());
     all
 }

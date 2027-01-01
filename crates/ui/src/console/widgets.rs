@@ -232,7 +232,7 @@ impl Console {
             }
             WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
             WidgetKind::CueList(_) => self.not_yet(id, widget, QlcIcon::CueList, around, cx),
-            WidgetKind::XyPad(_) => self.not_yet(id, widget, QlcIcon::XyPad, around, cx),
+            WidgetKind::XyPad(pad) => self.draw_pad(id, widget, pad, around, cx),
             WidgetKind::AudioTriggers(_) => {
                 self.not_yet(id, widget, QlcIcon::AudioInput, around, cx)
             }

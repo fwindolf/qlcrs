@@ -248,6 +248,7 @@ impl App {
         if page != Page::Console {
             self.console.update(cx, |console, cx| console.let_go(cx));
         }
+        self.console.update(cx, |console, cx| console.show_on_screen(page == Page::Console, cx));
         if page != Page::Desk {
             self.desk.update(cx, |desk, cx| desk.let_go(cx));
         }

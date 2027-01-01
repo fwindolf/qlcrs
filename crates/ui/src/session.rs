@@ -87,6 +87,7 @@ pub struct Session {
     reopen: Option<PathBuf>,
     watching: bool,
     is_monitored: bool,
+    has_pads: bool,
     watches_devices: bool,
     watches_sound: bool,
     operate: Operate,
@@ -150,6 +151,7 @@ impl Session {
             reopen: None,
             watching: false,
             is_monitored: false,
+            has_pads: false,
             watches_devices: false,
             watches_sound: false,
             operate: Operate::AsItIs,
@@ -381,8 +383,15 @@ impl Session {
         self.ask_for_frames(before, cx);
     }
 
+    /// The same for XY pads, which show where their heads are.
+    pub fn watch_for_pads(&mut self, watching: bool, cx: &mut Context<Self>) {
+        let before = self.watches_frames();
+        self.has_pads = watching;
+        self.ask_for_frames(before, cx);
+    }
+
     fn watches_frames(&self) -> bool {
-        self.watching || self.is_monitored
+        self.watching || self.is_monitored || self.has_pads
     }
 
     fn ask_for_frames(&mut self, before: bool, cx: &mut Context<Self>) {

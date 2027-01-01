@@ -117,6 +117,23 @@ fn radians(degrees: u32) -> f64 {
 }
 
 impl Efx {
+    /// The shape as a closed line, in DMX steps. It can lie outside of what a channel can do. An XY pad can
+    /// give it an `area`.
+    pub fn outline(&self, area: Option<PadRange>) -> Vec<(f32, f32)> {
+        const POINTS: u16 = 512;
+        let start = EfxFixture {
+            fixture: FixtureId(0),
+            head: 0,
+            drives: Drives::Position,
+            backward: false,
+            start_offset: 0,
+        };
+        let angle = |point| f32::from(point) * (PI * 2.0) as f32 / f32::from(POINTS);
+        (0..POINTS)
+            .map(|point| self.point(area, &start, !self.backward, angle(point), 1.0))
+            .collect()
+    }
+
     /// `angle` is the progress through one round, from 0 to 2π. `scale` shrinks the shape.
     /// `window` is the area to use instead of its own.
     fn point(
@@ -362,20 +379,9 @@ impl EfxPreview {
         (self.efx, self.speed) = (efx, speed);
     }
 
-    /// The shape as a closed line, in DMX steps. It can lie outside of what a channel can do.
+    /// See [`Efx::outline`].
     pub fn outline(&self) -> Vec<(f32, f32)> {
-        const POINTS: u16 = 512;
-        let start = EfxFixture {
-            fixture: FixtureId(0),
-            head: 0,
-            drives: Drives::Position,
-            backward: false,
-            start_offset: 0,
-        };
-        let angle = |point| f32::from(point) * (PI * 2.0) as f32 / f32::from(POINTS);
-        (0..POINTS)
-            .map(|point| self.efx.point(None, &start, !self.efx.backward, angle(point), 1.0))
-            .collect()
+        self.efx.outline(None)
     }
 
     /// Where each of [`Efx::fixtures`] is now. `None` for those that are done.

@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fixture::Mover;
 use crate::playback::Playback;
 use crate::{
-    FixtureId, FunctionId, LiveAction, PadPoint, PadPreset, PadRange, PresetAction, Trigger,
-    WidgetId, XyPad,
+    FixtureId, FunctionId, LiveAction, PadHead, PadPoint, PadPreset, PadRange, PresetAction, Show,
+    Trigger, Values, WidgetId, XyPad,
 };
 
 /// The ways to use an XY pad.
@@ -29,6 +30,66 @@ pub struct PadState {
     pub heads: Option<u16>,
     /// It has moved its heads, and it holds them there.
     pub moved: bool,
+}
+
+/// Where a head is on a pad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aimed {
+    pub at: PadPoint,
+    /// Otherwise the head is outside of its range, and `at` is the closest place in it.
+    pub is_inside: bool,
+}
+
+impl Show {
+    /// Whether an XY pad can move a head.
+    pub fn can_aim(&self, fixture: FixtureId, head: u16) -> bool {
+        !self.movers(fixture, head).is_empty()
+    }
+
+    /// The values that send heads to a place on a pad, for who tries that out on stage.
+    pub fn aim(&self, heads: &[PadHead], inverted: bool, at: PadPoint) -> Values {
+        let at = inside(at);
+        let mut values = Values::new();
+        for head in heads {
+            let (pan, tilt) = head.aim(at, inverted);
+            for Mover { channel, tilt: is_tilt, fine } in self.movers(head.fixture, head.head) {
+                let bytes = if is_tilt { tilt } else { pan }.to_be_bytes();
+                values.entry(head.fixture).or_default().insert(channel, bytes[usize::from(fine)]);
+            }
+        }
+        values
+    }
+
+    /// Where a head is on a pad, going by what is sent to each universe.
+    pub fn aimed(&self, head: &PadHead, inverted: bool, sent: &[Vec<u8>]) -> Option<Aimed> {
+        let movers = self.movers(head.fixture, head.head);
+        let fixture = self.fixtures.get(&head.fixture).filter(|_| !movers.is_empty())?;
+        let universe = sent.get(usize::from(fixture.universe))?;
+        let (mut pan, mut tilt) = ([0; 2], [0; 2]);
+        for Mover { channel, tilt: is_tilt, fine } in movers {
+            let value = universe.get(usize::from(fixture.address) + usize::from(channel));
+            let bytes = if is_tilt { &mut tilt } else { &mut pan };
+            bytes[usize::from(fine)] = value.copied().unwrap_or(0);
+        }
+        let (pan, tilt) = (u16::from_be_bytes(pan), u16::from_be_bytes(tilt));
+        let at = head.place_of((pan, tilt), inverted)?;
+        // Without a fine channel, a head can be one step beside what it was sent to.
+        let (edge_pan, edge_tilt) = head.aim(at, inverted);
+        let is_inside = pan.abs_diff(edge_pan) <= 256 && tilt.abs_diff(edge_tilt) <= 256;
+        Some(Aimed { at, is_inside })
+    }
+
+    fn movers(&self, fixture: FixtureId, head: u16) -> Vec<Mover> {
+        let own = self
+            .fixtures
+            .get(&fixture)
+            .and_then(|fixture| self.definitions.get(&fixture.def)?.head(&fixture.mode, head));
+        own.map(|own| own.movers()).unwrap_or_default()
+    }
+}
+
+fn inside(point: PadPoint) -> PadPoint {
+    PadPoint { x: point.x.clamp(0.0, LAST), y: point.y.clamp(0.0, LAST) }
 }
 
 /// The furthest position, one fine step before the end.
@@ -105,7 +166,7 @@ impl Pad {
     }
 
     fn go_to(&mut self, id: WidgetId, pad: &XyPad, playback: &mut Playback, point: PadPoint) {
-        let point = PadPoint { x: point.x.clamp(0.0, LAST), y: point.y.clamp(0.0, LAST) };
+        let point = inside(point);
         // Like in QLC+, a pad that stays where it is leaves its heads alone.
         if point == self.position {
             return;
@@ -148,9 +209,7 @@ impl Pad {
         }
         let heads = pad.heads.iter().filter_map(|head| {
             let at = self.held.get(&head.fixture)?.get(&head.head)?;
-            let y = if pad.inverted { 256.0 - at.y } else { at.y };
-            let at = (head.x.at(at.x / 256.0), head.y.at(y / 256.0));
-            Some(((head.fixture, head.head), at))
+            Some(((head.fixture, head.head), head.aim(*at, pad.inverted)))
         });
         playback.hold_heads(id, &heads.collect::<Vec<_>>());
         if let Some(scene) = self.scene(pad) {
@@ -322,5 +381,40 @@ impl Pad {
         if saved.moved {
             self.send(id, pad, playback);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PadAxis;
+
+    fn head(x: PadAxis, y: PadAxis) -> PadHead {
+        PadHead { fixture: FixtureId(1), head: 0, x, y }
+    }
+
+    #[test]
+    fn a_head_is_seen_where_it_was_sent() {
+        let part = PadAxis { low: 0.2, high: 0.6, reverse: true };
+        for (head, inverted) in
+            [(head(PadAxis::default(), part), false), (head(part, PadAxis::default()), true)]
+        {
+            let at = PadPoint { x: 64.0, y: 32.0 };
+            let seen = head.place_of(head.aim(at, inverted), inverted).unwrap();
+            assert!((seen.x - at.x).abs() < 0.02 && (seen.y - at.y).abs() < 0.02, "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_head_that_stays_outside_of_its_range_is_seen_at_the_edge() {
+        let low = PadAxis { low: 0.0, high: 0.5, reverse: false };
+        let seen = head(low, low).place_of((u16::MAX, 0), false);
+        assert_eq!(seen, Some(PadPoint { x: 256.0, y: 0.0 }));
+    }
+
+    #[test]
+    fn a_range_of_one_value_has_no_places() {
+        let none = PadAxis { low: 0.5, high: 0.5, reverse: false };
+        assert_eq!(head(none, none).place_of((0, 0), false), None);
     }
 }

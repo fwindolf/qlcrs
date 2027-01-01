@@ -40,58 +40,63 @@ pub fn tests() -> Vec<Test> {
     ]
 }
 
-const LEFT: FixtureId = FixtureId(901);
-const RIGHT: FixtureId = FixtureId(902);
+pub const LEFT: FixtureId = FixtureId(901);
+pub const RIGHT: FixtureId = FixtureId(902);
 /// It has no channel that an effect can move.
 const FOG: FixtureId = FixtureId(903);
 /// It has a dimmer and cannot move.
 const LAMP: FixtureId = FixtureId(904);
 
-fn moved(fixture: FixtureId) -> EfxFixture {
+pub fn moved(fixture: FixtureId) -> EfxFixture {
     EfxFixture { fixture, head: 0, drives: Drives::Position, backward: false, start_offset: 0 }
+}
+
+/// Two moving heads, a fog machine and a lamp.
+pub fn movers() -> Vec<Command> {
+    let def = |model: &str, groups: &[ChannelGroup]| FixtureDef {
+        manufacturer: "Test".into(),
+        model: model.into(),
+        channels: (groups.iter())
+            .map(|&group| ChannelDef { group, ..ChannelDef::default() })
+            .collect(),
+        modes: vec![FixtureMode {
+            name: "All".into(),
+            channels: (0..groups.len()).collect(),
+            ..FixtureMode::default()
+        }],
+        ..FixtureDef::default()
+    };
+    let (pan, tilt) = (ChannelGroup::Pan, ChannelGroup::Tilt);
+    let mut head = def("Head", &[pan, tilt, ChannelGroup::Intensity, pan, tilt]);
+    for fine in &mut head.channels[3..] {
+        fine.fine = true;
+    }
+    let fog = def("Fog", &[ChannelGroup::Effect]);
+    let lamp = def("Lamp", &[ChannelGroup::Intensity]);
+    let fixture = |def: &FixtureDef, name: &str, address| Fixture {
+        name: name.into(),
+        def: DefKey::of(def),
+        mode: "All".into(),
+        universe: 3,
+        address,
+        merge: Default::default(),
+        no_fade: Default::default(),
+        modifiers: Default::default(),
+    };
+    let prepare = vec![
+        Command::PutFixture(LEFT, fixture(&head, "Left Mover", 0)),
+        Command::PutFixture(RIGHT, fixture(&head, "Right Mover", 10)),
+        Command::PutFixture(FOG, fixture(&fog, "Fog", 20)),
+        Command::PutFixture(LAMP, fixture(&lamp, "Lamp", 30)),
+    ];
+    let definitions = [head, fog, lamp].map(|def| Command::PutDefinition(Arc::new(def)));
+    definitions.into_iter().chain(prepare).collect()
 }
 
 /// Opens an effect with two moving heads.
 fn in_effect(name: &str, story: fn(&Screen, &mut TestAppContext)) {
     in_window(name, move |screen, cx| {
-        let def = |model: &str, groups: &[ChannelGroup]| FixtureDef {
-            manufacturer: "Test".into(),
-            model: model.into(),
-            channels: (groups.iter())
-                .map(|&group| ChannelDef { group, ..ChannelDef::default() })
-                .collect(),
-            modes: vec![FixtureMode {
-                name: "All".into(),
-                channels: (0..groups.len()).collect(),
-                ..FixtureMode::default()
-            }],
-            ..FixtureDef::default()
-        };
-        let (pan, tilt) = (ChannelGroup::Pan, ChannelGroup::Tilt);
-        let mut head = def("Head", &[pan, tilt, ChannelGroup::Intensity, pan, tilt]);
-        for fine in &mut head.channels[3..] {
-            fine.fine = true;
-        }
-        let fog = def("Fog", &[ChannelGroup::Effect]);
-        let lamp = def("Lamp", &[ChannelGroup::Intensity]);
-        let fixture = |def: &FixtureDef, name: &str, address| Fixture {
-            name: name.into(),
-            def: DefKey::of(def),
-            mode: "All".into(),
-            universe: 3,
-            address,
-            merge: Default::default(),
-            no_fade: Default::default(),
-            modifiers: Default::default(),
-        };
-        let prepare = vec![
-            Command::PutFixture(LEFT, fixture(&head, "Left Mover", 0)),
-            Command::PutFixture(RIGHT, fixture(&head, "Right Mover", 10)),
-            Command::PutFixture(FOG, fixture(&fog, "Fog", 20)),
-            Command::PutFixture(LAMP, fixture(&lamp, "Lamp", 30)),
-        ];
-        let definitions = [head, fog, lamp].map(|def| Command::PutDefinition(Arc::new(def)));
-        let prepare = definitions.into_iter().chain(prepare).collect();
+        let prepare = movers();
         let efx = Efx { fixtures: vec![moved(LEFT), moved(RIGHT)], ..Efx::default() };
         open_editor(screen, prepare, FunctionKind::Efx(efx), cx);
         story(screen, cx);

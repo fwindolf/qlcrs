@@ -82,7 +82,7 @@ pub use matrix_widget::{
     MatrixWidget, Primary,
 };
 pub use monitor::{Backdrop, Monitor};
-pub use pad::{PadAction, PadState};
+pub use pad::{Aimed, PadAction, PadState};
 pub use palette::{Fan, FanAxis, FanOrder, FanShape, Look, Palette, PaletteId};
 pub use part::Part;
 pub use patch::{

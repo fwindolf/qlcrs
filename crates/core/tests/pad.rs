@@ -520,3 +520,30 @@ fn a_joystick_moves_the_pad_until_it_is_let_go() {
     let back = pan_after(&mut playback, 0);
     assert!((140..190).contains(&back), "{back}");
 }
+
+#[test]
+fn the_pad_shows_where_its_heads_are() {
+    let show = show(pad());
+    let show = show.show();
+    let half = PadAxis { high: 0.5, ..PadAxis::default() };
+    let right = PadHead { x: half, ..head(RIGHT) };
+    let sent = |pan: u16, tilt: u16| {
+        let mut universe = vec![0; 14];
+        universe[10..12].copy_from_slice(&pan.to_be_bytes());
+        universe[12..14].copy_from_slice(&tilt.to_be_bytes());
+        universe
+    };
+    let seen = |universe: Vec<u8>| show.aimed(&right, false, &[universe]);
+    // A quarter of the whole way is half of its range.
+    let aimed = seen(sent(0x4000, 0xC000)).unwrap();
+    assert!((aimed.at.x - 128.0).abs() < 0.1 && (aimed.at.y - 192.0).abs() < 0.1, "{aimed:?}");
+    assert!(aimed.is_inside);
+    let outside = seen(sent(0xC000, 0xC000)).unwrap();
+    assert!(outside.at.x == 256.0 && !outside.is_inside, "{outside:?}");
+    // One step beside the end is what a head without a fine channel can do.
+    assert!(seen(sent(0x80FE, 0)).unwrap().is_inside);
+    // What is not sent is 0, and without a universe nobody knows.
+    assert_eq!(seen(vec![]).map(|aimed| aimed.at), Some(at(0.0, 0.0)));
+    assert_eq!(show.aimed(&right, false, &[]), None);
+    assert_eq!(show.aimed(&head(FixtureId(99)), false, &[sent(0, 0)]), None);
+}

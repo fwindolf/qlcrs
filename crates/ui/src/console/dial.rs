@@ -97,7 +97,12 @@ fn factor(doublings: i8) -> String {
 }
 
 /// A button in a dial. It reacts when it is pressed, because tapping has to be exact.
-fn dial_button(key: ElementId, label: SharedString, works: bool, cx: &App) -> Stateful<Div> {
+pub(super) fn dial_button(
+    key: ElementId,
+    label: SharedString,
+    works: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let colours = colours(cx);
     div()
         .id(key)
@@ -119,6 +124,25 @@ fn dial_button(key: ElementId, label: SharedString, works: bool, cx: &App) -> St
         .child(div().min_w_0().truncate().child(label))
 }
 
+/// How high a line of buttons in a widget is.
+pub(super) const LINE: u32 = 26;
+
+/// How many lines buttons with these names need. Only close, because nothing is measured.
+pub(super) fn lines_of<'a>(names: impl Iterator<Item = &'a str>, width: u32) -> u32 {
+    /// What a letter needs, and what is around a name.
+    const LETTER: u32 = 7;
+    const AROUND: u32 = 14;
+    let (mut lines, mut left) = (0, 0);
+    for name in names {
+        let wanted = (name.chars().count() as u32 * LETTER + AROUND).min(width);
+        if wanted > left {
+            (lines, left) = (lines + 1, width);
+        }
+        left = left.saturating_sub(wanted);
+    }
+    lines
+}
+
 /// What has room in a dial. Small ones of old projects show the parts that are used first.
 #[derive(Debug, PartialEq)]
 struct Fits {
@@ -129,20 +153,9 @@ struct Fits {
 
 impl Fits {
     fn new(area: Area, dial: &SpeedDial, has_time: bool) -> Self {
-        // Only close, because nothing is measured: a letter, what is around a name, and a line.
-        const LETTER: u32 = 7;
-        const AROUND: u32 = 14;
-        const LINE: u32 = 26;
         let has = |part| u32::from(dial.parts.contains(&part));
         let width = area.width.saturating_sub(10);
-        let (mut preset_lines, mut left) = (0, 0);
-        for preset in &dial.presets {
-            let wanted = (preset.name.chars().count() as u32 * LETTER + AROUND).min(width);
-            if wanted > left {
-                (preset_lines, left) = (preset_lines + 1, width);
-            }
-            left = left.saturating_sub(wanted);
-        }
+        let preset_lines = lines_of(dial.presets.iter().map(|preset| &preset.name[..]), width);
         let beside = has(DialPart::PlusMinus).max(u32::from(has_time));
         let others = has(DialPart::Tap) + has(DialPart::Factor) + has(DialPart::Apply);
         let low = (beside + others + preset_lines) * LINE + 10;

@@ -2025,6 +2025,7 @@ fn start_kiosk() {
         act(screen, LiveAction::Operate(false), cx);
         screen.settle(cx);
         screen.wait(cx, operates);
+        console::pads::heads_are_followed(screen, cx);
     });
 }
 

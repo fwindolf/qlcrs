@@ -105,17 +105,13 @@ fn movers_of_head(
     let Some(PlannedFixture { first_slot, .. }) = fixtures.get(&fixture) else { return vec![] };
     let Fixture { def, mode, .. } = &show.fixtures[&fixture];
     let head = show.definitions.get(def).and_then(|def| def.head(mode, head));
-    let mut movers = Vec::new();
-    let Some(head) = head else { return movers };
-    for (fine, pair) in
-        [(false, head.pan.zip(head.tilt)), (true, head.pan_fine.zip(head.tilt_fine))]
-    {
-        let Some((pan, tilt)) = pair else { break };
-        for (tilt, channel) in [(false, pan), (true, tilt)] {
-            movers.push(Mover { index: first_slot + usize::from(channel), tilt, fine });
-        }
-    }
-    movers
+    let movers = head.map(|head| head.movers()).unwrap_or_default();
+    let movers = movers.into_iter().map(|mover| Mover {
+        index: first_slot + usize::from(mover.channel),
+        tilt: mover.tilt,
+        fine: mover.fine,
+    });
+    movers.collect()
 }
 
 fn movers_of_scene(

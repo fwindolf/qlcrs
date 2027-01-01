@@ -543,7 +543,7 @@ impl Default for PadRange {
 }
 
 impl PadRange {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self.x.0 >= self.x.1 || self.y.0 >= self.y.1
     }
 
@@ -583,6 +583,27 @@ impl PadAxis {
     pub(crate) fn at(self, part: f64) -> u16 {
         let (from, to) = if self.reverse { (self.high, self.low) } else { (self.low, self.high) };
         ((to - from) * 65535.0 * part + from * 65535.0 + 0.5).floor() as u16
+    }
+
+    /// The place from 0 to 1 that a 16-bit value belongs to. None if it only has one value.
+    fn place_of(self, value: u16) -> Option<f64> {
+        let (from, to) = if self.reverse { (self.high, self.low) } else { (self.low, self.high) };
+        let part = (f64::from(value) / 65535.0 - from) / (to - from);
+        (from != to).then(|| part.clamp(0.0, 1.0))
+    }
+}
+
+impl PadHead {
+    /// The 16-bit values of pan and tilt for a place on the pad.
+    pub fn aim(&self, at: PadPoint, inverted: bool) -> (u16, u16) {
+        let y = if inverted { 256.0 - at.y } else { at.y };
+        (self.x.at(at.x / 256.0), self.y.at(y / 256.0))
+    }
+
+    /// The place on the pad that sends the head there.
+    pub fn place_of(&self, (pan, tilt): (u16, u16), inverted: bool) -> Option<PadPoint> {
+        let (x, y) = (self.x.place_of(pan)?, self.y.place_of(tilt)?);
+        Some(PadPoint { x: x * 256.0, y: if inverted { 1.0 - y } else { y } * 256.0 })
     }
 }
 

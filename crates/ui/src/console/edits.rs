@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Area, Border, Button, ButtonAction, Command, DialPart, Elsewhere, Frame, Show, Slider,
-    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
 
 use super::widgets::is_page;
@@ -21,6 +21,7 @@ pub enum New {
     Slider,
     Knob,
     Dial,
+    Pad,
     Frame,
     SoloFrame,
     Label,
@@ -120,6 +121,7 @@ pub fn new(show: &Show, kind: New, place: Place) -> (WidgetId, Widget) {
         New::Slider => (format!("Slider {}", id.0), (60, 200), slider(false)),
         New::Knob => (format!("Knob {}", id.0), (60, 90), slider(true)),
         New::Dial => ("Duration".into(), (200, 175), WidgetKind::SpeedDial(dial())),
+        New::Pad => ("XY Pad".into(), (230, 230), WidgetKind::XyPad(XyPad::default())),
         New::Frame => (String::new(), (200, 200), WidgetKind::Frame(frame(false))),
         New::SoloFrame => (String::new(), (200, 200), WidgetKind::Frame(frame(true))),
         New::Label => ("Label".into(), (100, 30), WidgetKind::Label),

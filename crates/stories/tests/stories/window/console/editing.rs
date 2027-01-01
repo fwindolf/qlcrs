@@ -128,11 +128,12 @@ pub fn fill(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppCo
 
 fn console_add_widget() {
     designing("story-console-add", |screen, cx| {
-        let wanted: [(&str, IsKind); 7] = [
+        let wanted: [(&str, IsKind); 8] = [
             ("new-button", |kind| matches!(kind, WidgetKind::Button(_))),
             ("new-slider", |kind| matches!(kind, WidgetKind::Slider(slider) if !slider.knob)),
             ("new-knob", |kind| matches!(kind, WidgetKind::Slider(slider) if slider.knob)),
             ("new-dial", |kind| matches!(kind, WidgetKind::SpeedDial(_))),
+            ("new-pad", |kind| matches!(kind, WidgetKind::XyPad(_))),
             ("new-label", |kind| matches!(kind, WidgetKind::Label)),
             (
                 "new-solo",

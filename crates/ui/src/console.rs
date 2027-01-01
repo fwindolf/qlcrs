@@ -11,6 +11,9 @@ mod frame;
 mod looks;
 mod master;
 mod matrix;
+mod pad;
+mod pad_form;
+mod pad_picture;
 mod pads;
 mod slider;
 #[cfg(test)]
@@ -35,6 +38,7 @@ use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, Widget
 
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
+use self::pad::{Nudged, Pulling};
 pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use self::zoom::{Room, is_zoom};
@@ -88,6 +92,11 @@ pub struct Console {
     fitted: Option<Room>,
     /// What each dial turns around.
     middles: Rc<RefCell<BTreeMap<WidgetId, Point<Pixels>>>>,
+    /// Where each XY pad is in the window.
+    squares: Rc<RefCell<BTreeMap<WidgetId, Bounds<Pixels>>>>,
+    nudged: Option<Nudged>,
+    /// Whether the page with the console is open.
+    is_on_screen: bool,
     operating: bool,
     editing: Editing,
     /// [`Session::opened`] of the project that is shown.
@@ -108,6 +117,7 @@ enum Held {
         value: f32,
     },
     Dial(Turning),
+    Pad(Pulling),
     Master {
         at: Pixels,
         /// Finer than what is sent.
@@ -169,6 +179,8 @@ impl Layers {
 
 impl Console {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A kiosk starts here, and there is no way to another page.
+        let is_on_screen = session.read(cx).is_kiosk();
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
         // Another window gets the events that would end what is held.
         let active = cx.observe_window_activation(window, |this, window, cx| {
@@ -196,6 +208,9 @@ impl Console {
             lengths: Rc::default(),
             master_travel: Travel::default(),
             middles: Rc::default(),
+            squares: Rc::default(),
+            nudged: None,
+            is_on_screen,
             operating: false,
             editing: Editing::default(),
             opened: 0,
@@ -216,6 +231,7 @@ impl Console {
         if self.layers.of.as_ptr() != Arc::as_ptr(&now.show) {
             self.layers = Layers::new(&now.show);
             self.editing.follow(&now.show);
+            self.watch_heads(cx);
         }
         if !self.page.is_some_and(|page| self.layers.pages.contains(&page)) {
             self.page = self.layers.pages.first().copied();
@@ -469,6 +485,7 @@ impl Console {
                             this.drag_to(event.position.y, event.modifiers.shift, cx);
                             this.drag_master(event.position.y, event.modifiers.shift, cx);
                             this.turn_dial(event.position, event.modifiers.shift, cx);
+                            this.pull_pad(event.position, event.modifiers.shift, cx);
                             this.drag_widgets(event, cx);
                         });
                     }

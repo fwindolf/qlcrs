@@ -114,8 +114,8 @@ impl Console {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
         last.is_some_and(|last| {
-            use WidgetKind::{Button, Frame, Label, Slider, SpeedDial};
-            matches!(last.kind, Button(_) | Slider(_) | SpeedDial(_) | Frame(_) | Label)
+            use WidgetKind::{Button, Frame, Label, Slider, SpeedDial, XyPad};
+            matches!(last.kind, Button(_) | Slider(_) | SpeedDial(_) | XyPad(_) | Frame(_) | Label)
         })
     }
 
@@ -133,6 +133,7 @@ impl Console {
             Some(WidgetKind::Button(_)) => self.ask_about_button(id, window, cx),
             Some(WidgetKind::Slider(_)) => self.ask_about_slider(id, window, cx),
             Some(WidgetKind::SpeedDial(_)) => self.ask_about_dial(id, window, cx),
+            Some(WidgetKind::XyPad(_)) => self.ask_about_pad(id, window, cx),
             Some(WidgetKind::Frame(_)) => self.ask_about_frame(id, window, cx),
             // It only has a caption.
             Some(WidgetKind::Label) => self.rename_these(vec![id], window, cx),
@@ -208,7 +209,7 @@ impl Console {
             button("new-sliders", QlcIcon::Desk, "New slider matrix", Do::AddSliders),
             button("new-knob", QlcIcon::Knob, "New knob", add(New::Knob)),
             button("new-dial", QlcIcon::Speed, "New speed dial", add(New::Dial)),
-            later("new-pad", QlcIcon::XyPad, "New XY pad: not in QLCrs yet"),
+            button("new-pad", QlcIcon::XyPad, "New XY pad", add(New::Pad)),
             later("new-cues", QlcIcon::CueList, "New cue list: not in QLCrs yet"),
             later("new-animation", QlcIcon::Animation, "New animation: not in QLCrs yet"),
             button("new-frame", QlcIcon::Frame, "New frame", add(New::Frame)),
@@ -264,6 +265,7 @@ impl Console {
             ("New slider matrix", Do::AddSliders),
             ("New knob", Do::Add(New::Knob)),
             ("New speed dial", Do::Add(New::Dial)),
+            ("New XY pad", Do::Add(New::Pad)),
             ("New frame", Do::Add(New::Frame)),
             ("New solo frame", Do::Add(New::SoloFrame)),
             ("New label", Do::Add(New::Label)),
