@@ -1,5 +1,6 @@
 //! Using the virtual console with the mouse and the keyboard.
 
+mod dials;
 mod editing;
 
 use gpui_kit::{
@@ -42,6 +43,7 @@ pub fn tests() -> Vec<Test> {
         slider_wheel,
         label_text,
     ];
+    all.extend(dials::tests());
     all.extend(editing::tests());
     all
 }

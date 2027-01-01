@@ -22,4 +22,6 @@ paths:
 - `window.on_key_event` only hears keys while its element is on the way to the focus, unlike `on_mouse_event`. A key
   that has to work whatever has the focus is taken with `cx.intercept_keystrokes`.
 - Opening something moves the focus into it, closing it gives the focus back.
+- A field in the console ends with Enter, Escape and a click elsewhere, and gives the focus back each time: while a
+  field has it, no key of the console works.
 - Long text is cut at the end and readable in a tooltip. A region that shrinks says which of its parts gives way.

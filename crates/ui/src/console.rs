@@ -3,6 +3,8 @@
 
 mod button;
 mod channel_ticks;
+mod dial;
+mod dial_form;
 mod editing;
 mod edits;
 mod feedback;
@@ -33,6 +35,7 @@ use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 
+use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
 pub use self::tools::{CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
@@ -68,8 +71,15 @@ pub struct Console {
     /// The page that the engine had open last. A controller can open another one.
     engine_page: Option<WidgetId>,
     focus: FocusHandle,
+    /// The time of a dial that is being typed.
+    typing: Option<Typing>,
+    /// While a button of a dial is held.
+    repeat: Option<Task<()>>,
+    stepped: Option<Stepped>,
     /// How far the handle of each slider can go.
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
+    /// What each dial turns around.
+    middles: Rc<RefCell<BTreeMap<WidgetId, Point<Pixels>>>>,
     operating: bool,
     editing: Editing,
     /// [`Session::opened`] of the project that is shown.
@@ -89,6 +99,7 @@ enum Held {
         /// Finer than what is sent.
         value: f32,
     },
+    Dial(Turning),
 }
 
 /// Where the wheel has moved a slider.
@@ -163,7 +174,11 @@ impl Console {
             page: None,
             engine_page: None,
             focus: cx.focus_handle(),
+            typing: None,
+            repeat: None,
+            stepped: None,
             lengths: Rc::default(),
+            middles: Rc::default(),
             operating: false,
             editing: Editing::default(),
             opened: 0,
@@ -194,6 +209,7 @@ impl Console {
         }
         if self.operating != operating {
             self.let_go(cx);
+            self.typing = None;
         }
         self.operating = operating;
         if self.session.read(cx).status != Status::Connected {
@@ -296,6 +312,7 @@ impl Console {
     }
 
     fn end_hold(&mut self, cx: &mut Context<Self>) {
+        self.repeat = None;
         if let Some(Held::Button(id)) = self.held.take() {
             self.operate(DeskAction::Release(id), cx);
         }
@@ -426,6 +443,7 @@ impl Console {
                     if phase.capture() {
                         _ = moving.update(cx, |this, cx| {
                             this.drag_to(event.position.y, event.modifiers.shift, cx);
+                            this.turn_dial(event.position, event.modifiers.shift, cx);
                             this.drag_widgets(event, cx);
                         });
                     }

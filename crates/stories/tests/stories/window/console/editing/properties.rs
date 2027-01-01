@@ -28,7 +28,7 @@ pub fn tests() -> Vec<Test> {
 }
 
 /// A controller with a pad and two colours, which can be steady or blink.
-fn connect(screen: &Screen, cx: &mut TestAppContext) {
+pub fn connect(screen: &Screen, cx: &mut TestAppContext) {
     let pad = ProfileControl { name: "Pad 1".into(), ..ProfileControl::default() };
     let other = ProfileControl { name: "Pad 2".into(), ..ProfileControl::default() };
     let profile = InputProfile {
@@ -143,7 +143,7 @@ fn console_cancel_properties() {
     });
 }
 
-fn use_control(screen: &Screen, channel: u32, cx: &mut TestAppContext) {
+pub fn use_control(screen: &Screen, channel: u32, cx: &mut TestAppContext) {
     let used = ControlUsed { universe: 1, channel, value: 127 };
     screen.session.update(cx, |_, cx| cx.emit(used));
     cx.run_until_parked();

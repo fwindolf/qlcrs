@@ -92,7 +92,7 @@ impl Around {
     }
 
     /// The colours of the track of a slider, of what is filled of it, and of its edge.
-    fn track(&self, cx: &App) -> [Rgba; 3] {
+    pub fn track(&self, cx: &App) -> [Rgba; 3] {
         let colours = colours(cx);
         if !self.is_coloured {
             return [colours.well, colours.ink_muted, colours.edge];
@@ -194,7 +194,7 @@ impl Console {
                     .child(caption_within(widget, &own, px(0.0)))
                     .into_any_element()
             }
-            WidgetKind::SpeedDial(_) => self.not_yet(id, widget, QlcIcon::Speed, around, cx),
+            WidgetKind::SpeedDial(dial) => self.draw_dial(id, widget, dial, around, cx),
             WidgetKind::CueList(_) => self.not_yet(id, widget, QlcIcon::CueList, around, cx),
             WidgetKind::XyPad(_) => self.not_yet(id, widget, QlcIcon::XyPad, around, cx),
             WidgetKind::AudioTriggers(_) => {
@@ -206,7 +206,13 @@ impl Console {
     }
 
     /// What all widgets have in common.
-    fn base(&self, id: WidgetId, widget: &Widget, own: &Around, cx: &App) -> Stateful<Div> {
+    pub(super) fn base(
+        &self,
+        id: WidgetId,
+        widget: &Widget,
+        own: &Around,
+        cx: &App,
+    ) -> Stateful<Div> {
         let foreground = widget.style.foreground.map(rgb);
         let element = place(widget.area, size_of(widget))
             .id(("widget", id.0 as usize))
@@ -765,7 +771,7 @@ impl Console {
     }
 }
 
-fn caption(widget: &Widget) -> Div {
+pub fn caption(widget: &Widget) -> Div {
     div().max_w_full().text_center().child(SharedString::from(widget.caption.clone()))
 }
 

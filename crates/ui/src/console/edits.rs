@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, Command, Frame, Show, Slider, SliderDrives, Solo, Style,
-    Trigger, Widget, WidgetId, WidgetKind,
+    Area, Border, Button, ButtonAction, Command, DialPart, Frame, Show, Slider, SliderDrives, Solo,
+    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
 };
 
 use super::widgets::is_page;
@@ -20,6 +20,7 @@ pub enum New {
     Button,
     Slider,
     Knob,
+    Dial,
     Frame,
     SoloFrame,
     Label,
@@ -46,6 +47,12 @@ fn front(show: &Show, frame: Option<WidgetId>) -> u32 {
 
 pub fn frame(solo: bool) -> Frame {
     Frame { solo: solo.then(Solo::default), ..Frame::default() }
+}
+
+fn dial() -> SpeedDial {
+    use DialPart::{Dial, Hours, Milliseconds, Minutes, PlusMinus, Seconds, Tap};
+    let parts = [PlusMinus, Dial, Tap, Hours, Minutes, Seconds, Milliseconds];
+    SpeedDial { range: (0, 10_000), parts: parts.into(), ..SpeedDial::default() }
 }
 
 /// The frame around everything, which each project of QLC+ 4 has.
@@ -101,6 +108,7 @@ pub fn new(show: &Show, kind: New, place: Place) -> (WidgetId, Widget) {
         }
         New::Slider => (format!("Slider {}", id.0), (60, 200), slider(false)),
         New::Knob => (format!("Knob {}", id.0), (60, 90), slider(true)),
+        New::Dial => ("Duration".into(), (200, 175), WidgetKind::SpeedDial(dial())),
         New::Frame => (String::new(), (200, 200), WidgetKind::Frame(frame(false))),
         New::SoloFrame => (String::new(), (200, 200), WidgetKind::Frame(frame(true))),
         New::Label => ("Label".into(), (100, 30), WidgetKind::Label),

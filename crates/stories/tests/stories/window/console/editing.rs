@@ -10,8 +10,8 @@ use super::*;
 
 pub fn tests() -> Vec<Test> {
     let mut all = tests![
-        console_add_widget but "no speed dial, XY pad, cue list, animation, audio trigger or clock",
-        console_add_by_key but "no speed dial, XY pad, cue list, animation, audio trigger or clock",
+        console_add_widget but "no XY pad, cue list, animation, audio trigger or clock",
+        console_add_by_key but "no XY pad, cue list, animation, audio trigger or clock",
         console_add_button_matrix,
         console_add_slider_matrix,
         console_select_several,
@@ -46,7 +46,7 @@ fn label(x: i32, y: i32) -> Widget {
 }
 
 /// Shows two buttons and a label in [`FRAME`], in design mode.
-fn designing(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+pub fn designing(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     in_window(name, |screen, cx| {
         let around = place(720, 10, 400, 300);
         let around = Widget { parent: None, ..widget(around, WidgetKind::Frame(plain())) };
@@ -64,7 +64,7 @@ fn designing(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwin
     });
 }
 
-fn get(session: &Session, id: WidgetId) -> &Widget {
+pub fn get(session: &Session, id: WidgetId) -> &Widget {
     &session.now().show.console[&id]
 }
 
@@ -114,7 +114,7 @@ fn undo(screen: &Screen, cx: &mut TestAppContext) {
 }
 
 /// Writes into a field instead of what is there.
-fn fill(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+pub fn fill(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
     screen.click(field, cx);
     screen.press(&["main-a"], cx);
     screen.write(text, cx);
@@ -122,10 +122,11 @@ fn fill(screen: &Screen, field: &'static str, text: &str, cx: &mut TestAppContex
 
 fn console_add_widget() {
     designing("story-console-add", |screen, cx| {
-        let wanted: [(&str, IsKind); 6] = [
+        let wanted: [(&str, IsKind); 7] = [
             ("new-button", |kind| matches!(kind, WidgetKind::Button(_))),
             ("new-slider", |kind| matches!(kind, WidgetKind::Slider(slider) if !slider.knob)),
             ("new-knob", |kind| matches!(kind, WidgetKind::Slider(slider) if slider.knob)),
+            ("new-dial", |kind| matches!(kind, WidgetKind::SpeedDial(_))),
             ("new-label", |kind| matches!(kind, WidgetKind::Label)),
             ("new-solo", |kind| matches!(kind, WidgetKind::Frame(frame) if frame.solo.is_some())),
             ("new-frame", |kind| matches!(kind, WidgetKind::Frame(frame) if frame.solo.is_none())),
@@ -149,7 +150,7 @@ fn console_add_widget() {
 
 fn console_add_by_key() {
     designing("story-console-key-add", |screen, cx| {
-        for key in ["b", "s", "k", "f", "o", "l"] {
+        for key in ["b", "s", "k", "d", "f", "o", "l"] {
             let free = in_frame(screen, 20.0, 110.0, cx);
             click_there(screen, free, cx);
             screen.press(&[&format!("main-shift-{key}")], cx);

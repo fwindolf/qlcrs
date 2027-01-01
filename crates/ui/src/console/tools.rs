@@ -54,6 +54,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         (main_key!("shift-s"), Do::Add(New::Slider)),
         (main_key!("shift-i"), Do::AddSliders),
         (main_key!("shift-k"), Do::Add(New::Knob)),
+        (main_key!("shift-d"), Do::Add(New::Dial)),
         (main_key!("shift-f"), Do::Add(New::Frame)),
         (main_key!("shift-o"), Do::Add(New::SoloFrame)),
         (main_key!("shift-l"), Do::Add(New::Label)),
@@ -113,8 +114,8 @@ impl Console {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
         last.is_some_and(|last| {
-            use WidgetKind::{Button, Frame, Label, Slider};
-            matches!(last.kind, Button(_) | Slider(_) | Frame(_) | Label)
+            use WidgetKind::{Button, Frame, Label, Slider, SpeedDial};
+            matches!(last.kind, Button(_) | Slider(_) | SpeedDial(_) | Frame(_) | Label)
         })
     }
 
@@ -131,6 +132,7 @@ impl Console {
         match console.get(&id).map(|widget| &widget.kind) {
             Some(WidgetKind::Button(_)) => self.ask_about_button(id, window, cx),
             Some(WidgetKind::Slider(_)) => self.ask_about_slider(id, window, cx),
+            Some(WidgetKind::SpeedDial(_)) => self.ask_about_dial(id, window, cx),
             Some(WidgetKind::Frame(_)) => self.ask_about_frame(id, window, cx),
             // It only has a caption.
             Some(WidgetKind::Label) => self.rename_these(vec![id], window, cx),
@@ -205,7 +207,7 @@ impl Console {
             button("new-slider", QlcIcon::Slider, "New slider", add(New::Slider)),
             button("new-sliders", QlcIcon::Desk, "New slider matrix", Do::AddSliders),
             button("new-knob", QlcIcon::Knob, "New knob", add(New::Knob)),
-            later("new-dial", QlcIcon::Speed, "New speed dial: not in QLCrs yet"),
+            button("new-dial", QlcIcon::Speed, "New speed dial", add(New::Dial)),
             later("new-pad", QlcIcon::XyPad, "New XY pad: not in QLCrs yet"),
             later("new-cues", QlcIcon::CueList, "New cue list: not in QLCrs yet"),
             later("new-animation", QlcIcon::Animation, "New animation: not in QLCrs yet"),
@@ -261,6 +263,7 @@ impl Console {
             ("New slider", Do::Add(New::Slider)),
             ("New slider matrix", Do::AddSliders),
             ("New knob", Do::Add(New::Knob)),
+            ("New speed dial", Do::Add(New::Dial)),
             ("New frame", Do::Add(New::Frame)),
             ("New solo frame", Do::Add(New::SoloFrame)),
             ("New label", Do::Add(New::Label)),
