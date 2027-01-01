@@ -15,6 +15,8 @@ pub const NXP: u16 = 0x1fc9;
 const PRODUCTS: [u16; 7] = [0x6001, 0x6010, 0xc850, 0x2018, 0xfa63, 0x0000, 0x0094];
 /// The chip with two ports.
 const TWO_PORTS: u16 = 0x6010;
+/// Of DMX, in bits per second.
+const SPEED: u32 = 250_000;
 /// A write that takes longer has failed. A frame needs 23 ms.
 const LONGEST_WRITE: Duration = Duration::from_millis(200);
 
@@ -95,8 +97,28 @@ impl Cable {
         })
     }
 
+    /// Opens it to receive without a chip that understands DMX. Also returns whether the system marks
+    /// each break, see [`crate::frames::Frames`].
+    #[cfg(unix)]
+    pub fn open_input(&self) -> io::Result<(Box<dyn SerialPort>, bool)> {
+        use rustix::fs::{Mode, OFlags, open};
+        // Nobody else can open it once the port is open.
+        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK;
+        let file = open(&self.path, flags, Mode::empty());
+        let mut port = self.open()?;
+        mark_breaks(&file?)?;
+        // On macOS, the speed is lost with any other change.
+        port.set_baud_rate(SPEED)?;
+        Ok((port, true))
+    }
+
+    #[cfg(not(unix))]
+    pub fn open_input(&self) -> io::Result<(Box<dyn SerialPort>, bool)> {
+        Ok((self.open()?, false))
+    }
+
     fn set_up(&self) -> io::Result<Box<dyn SerialPort>> {
-        let mut port = serialport::new(&self.path, 250_000)
+        let mut port = serialport::new(&self.path, SPEED)
             .data_bits(DataBits::Eight)
             .parity(Parity::None)
             .stop_bits(StopBits::Two)
@@ -108,6 +130,20 @@ impl Cable {
         port.clear(ClearBuffer::All)?;
         Ok(port)
     }
+}
+
+#[cfg(unix)]
+fn mark_breaks(port: impl std::os::fd::AsFd) -> io::Result<()> {
+    use rustix::termios::{InputModes, OptionalActions, tcgetattr, tcsetattr};
+    let mut settings = tcgetattr(&port)?;
+    if cfg!(target_os = "macos") {
+        // It refuses speeds that it has no name for here.
+        settings.set_speed(9600)?;
+    }
+    settings.input_modes.insert(InputModes::PARMRK);
+    let others = InputModes::IGNBRK | InputModes::BRKINT | InputModes::INPCK | InputModes::IGNPAR;
+    settings.input_modes.remove(others);
+    Ok(tcsetattr(&port, OptionalActions::Now, &settings)?)
 }
 
 /// Waits a moment for bytes. None is no error.

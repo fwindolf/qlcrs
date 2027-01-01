@@ -17,6 +17,8 @@ const ULTRADMX_PRO: u16 = 2;
 pub enum Protocol {
     /// The computer makes the DMX signal itself.
     Open,
+    /// The computer reads the DMX signal itself.
+    OpenInput,
     /// Messages of Enttec. `has_setup` is for the one with a second port that must be switched on.
     Pro {
         has_setup: bool,
@@ -31,6 +33,7 @@ pub enum Protocol {
 pub enum Mode {
     Pro,
     Open,
+    OpenInput,
     ProMk2,
     Ultra,
     Dmx4All,
@@ -39,11 +42,10 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// "Open RX" is missing. Plain bytes do not show where a frame begins, and only a real cable can
-    /// tell how they arrive.
-    pub const ALL: [(Self, &str); 7] = [
+    pub const ALL: [(Self, &str); 8] = [
         (Self::Pro, "Pro RX/TX"),
         (Self::Open, "Open TX"),
+        (Self::OpenInput, "Open RX"),
         (Self::ProMk2, "Pro Mk2"),
         (Self::Ultra, "Ultra Pro"),
         (Self::Dmx4All, "DMX4ALL"),
@@ -93,7 +95,7 @@ impl Widget {
         // Without a name, it gets the one that its maker uses.
         let name = cable.name.as_deref().unwrap_or(match mode {
             Mode::Pro | Mode::ProMk2 | Mode::Ultra => "DMX USB PRO",
-            Mode::Open => "FT232R USB UART",
+            Mode::Open | Mode::OpenInput => "FT232R USB UART",
             Mode::Dmx4All => "DMX4ALL",
             Mode::Vince => "USB-DMX512 CONVERTER",
             Mode::Eurolite => "USB DMX512 Pro",
@@ -120,10 +122,12 @@ impl Widget {
             Mode::ProMk2 => (vec![output(1, SEND), output(2, SEND_SECOND)], true),
             Mode::Ultra => (vec![output(1, DMXKING_SEND), output(2, DMXKING_SEND + 1)], true),
             Mode::Open | Mode::Dmx4All | Mode::Vince => (vec![output(1, 0)], false),
+            Mode::OpenInput => (Vec::new(), true),
             Mode::Eurolite => (vec![output(1, SEND)], false),
         };
         let protocol = match mode {
             Mode::Open => Protocol::Open,
+            Mode::OpenInput => Protocol::OpenInput,
             Mode::Pro | Mode::Ultra | Mode::Eurolite => Protocol::Pro { has_setup: false },
             Mode::ProMk2 => Protocol::Pro { has_setup: true },
             Mode::Dmx4All => Protocol::Dmx4All,

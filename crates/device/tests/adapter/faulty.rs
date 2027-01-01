@@ -14,12 +14,13 @@ impl Driver for Faulty {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line, patch, .. } => {
+            Request::Open { line, patch, was_found, .. } => {
                 if patch.options.contains_key("broken") {
                     exit(3);
                 }
                 let name = patch.device.name;
-                replies.line(line, LineState::Failed(format!("device {name:?}")));
+                let origin = if was_found { "found" } else { "new" };
+                replies.line(line, LineState::Failed(format!("{origin} device {name:?}")));
                 let device = DeviceRef { name: Some("Found".into()), ..DeviceRef::default() };
                 replies.send(Reply::Found { line, device });
             }

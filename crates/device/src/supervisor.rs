@@ -134,6 +134,8 @@ struct Line {
     heard: BTreeMap<u32, u8>,
     /// The names that came from the device.
     learned: BTreeMap<u32, String>,
+    /// See [`Request::Open`].
+    was_found: bool,
 }
 
 #[derive(Debug)]
@@ -191,9 +193,17 @@ impl Adapter {
         // What the console has is still from there.
         let old = state.lines.remove(&line).map(|old| (old.heard, old.learned));
         let (heard, learned) = old.unwrap_or_default();
-        state
-            .lines
-            .insert(line, Line { settings, frame: None, lights: BTreeMap::new(), heard, learned });
+        state.lines.insert(
+            line,
+            Line {
+                settings,
+                frame: None,
+                lights: BTreeMap::new(),
+                heard,
+                learned,
+                was_found: false,
+            },
+        );
         state.to_send.remove(&line);
         state.to_light.retain(|(id, _)| *id != line);
         state.to_open.insert(line);
@@ -323,11 +333,20 @@ impl State {
         let closed = std::mem::take(&mut self.to_close).into_iter();
         requests.extend(closed.map(|line| Request::Close { line }));
         for id in std::mem::take(&mut self.to_open) {
-            let Line { settings, heard, learned, .. } = &self.lines[&id];
+            let &Line { ref settings, ref heard, ref learned, was_found, .. } = &self.lines[&id];
             let LineSettings { universe, role, patch, init, mut names } = settings.clone();
             names.extend(learned.clone());
             let heard = heard.clone();
-            requests.push(Request::Open { line: id, universe, role, patch, init, names, heard });
+            requests.push(Request::Open {
+                line: id,
+                universe,
+                role,
+                patch,
+                init,
+                names,
+                heard,
+                was_found,
+            });
         }
         for id in std::mem::take(&mut self.to_send) {
             if let Some(frame) = self.lines[&id].frame.clone() {
@@ -491,6 +510,7 @@ impl<R: Fn(Event)> Supervisor<R> {
                 Ok(Signal::Reply(Reply::Found { line, device })) => {
                     if let Some(open) = self.shared.lock().lines.get_mut(&line) {
                         open.settings.patch.device = device;
+                        open.was_found = true;
                     }
                 }
                 Ok(Signal::Reply(Reply::Name { line, channel, name })) => {

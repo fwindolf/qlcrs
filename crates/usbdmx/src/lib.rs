@@ -8,6 +8,7 @@ mod ask;
 mod cable;
 mod driver;
 mod find;
+mod frames;
 mod pro;
 mod uart;
 mod widget;

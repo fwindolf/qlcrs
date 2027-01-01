@@ -110,7 +110,7 @@ fn a_restart_by_hand_brings_back_everything() {
     adapter.restart();
     wait_for(&events, stopped);
     // Without another request from the engine.
-    let device = LineState::Failed("device Some(\"Found\")".into());
+    let device = LineState::Failed("found device Some(\"Found\")".into());
     wait_for(&events, |event| *event == Event::Line { line: LINE, state: device.clone() });
     wait_for(&events, got(9));
     wait_for(&events, |event| *event == lit);

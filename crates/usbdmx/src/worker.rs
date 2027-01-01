@@ -9,6 +9,7 @@ use qlcrs_device::{Heard, Job, LineId, Replies, Reply, Worker};
 use serialport::{ClearBuffer, SerialPort};
 
 use crate::cable::{Cable, read};
+use crate::frames::Frames;
 use crate::pro::{Reader, message};
 use crate::widget::{Protocol, Widget};
 
@@ -18,6 +19,12 @@ const MARK_AFTER_BREAK: Duration = Duration::from_micros(16);
 /// How long QLC+ waits for the answer to a channel.
 const REPLY_WITHIN: Duration = Duration::from_millis(10);
 const READ_WAIT: Duration = Duration::from_millis(5);
+/// Longer than the 16 ms for which a chip of FTDI can keep the last bytes of a frame.
+const PAUSE: Duration = Duration::from_millis(20);
+/// After this, whatever comes is a new start. The slowest senders rest longer.
+const SILENCE: Duration = Duration::from_millis(500);
+/// How long an input may get bytes that make no sense.
+const GARBLED: Duration = Duration::from_secs(2);
 /// What a Pro calls the DMX that it receives.
 const RECEIVED: u8 = 5;
 
@@ -33,7 +40,57 @@ pub struct Orders {
 
 /// Talks to a cable as long as its worker exists.
 pub fn start(cable: Cable, widget: Widget, orders: Orders, replies: Replies) -> Worker<Orders> {
-    Worker::start(orders, move |job| talk(job, &mut *cable.open()?, &widget, &replies))
+    let mut is_garbled = false;
+    Worker::start(orders, move |job| match widget.protocol {
+        Protocol::OpenInput => listen(job, &cable, &replies, &mut is_garbled),
+        _ => talk(job, &mut *cable.open()?, &widget, &replies),
+    })
+}
+
+/// Receives with a cable that has no chip of its own for that. `is_garbled` stays true after a failure
+/// until something else is known.
+fn listen(
+    job: &Job<Orders>,
+    cable: &Cable,
+    replies: &Replies,
+    is_garbled: &mut bool,
+) -> io::Result<()> {
+    let (mut port, is_marked) = cable.open_input()?;
+    let mut frames = Frames::new(is_marked);
+    let (mut heard, mut understood) = (Instant::now(), Instant::now());
+    if !*is_garbled {
+        job.connected();
+    }
+    while job.orders(|_| ()).is_some() {
+        let mut bytes = [0; 1024];
+        let length = read(&mut *port, &mut bytes, READ_WAIT)?;
+        let frame = if length > 0 {
+            heard = Instant::now();
+            frames.add(&bytes[..length])
+        } else if heard.elapsed() >= PAUSE {
+            frames.pause()
+        } else {
+            None
+        };
+        let is_silent = heard.elapsed() >= SILENCE;
+        if frame.is_some() || is_silent {
+            understood = Instant::now();
+            if std::mem::take(is_garbled) {
+                job.connected();
+            }
+        }
+        if let Some(values) = frame {
+            job.orders(|orders| orders.hear(&values, replies));
+        }
+        if understood.elapsed() >= GARBLED {
+            *is_garbled = true;
+            return Err(io::Error::other(
+                "Something arrives, but not where a frame begins. Use a cable with a chip for DMX, \
+                 or let the sender pause for 20 ms after each frame",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn talk(
@@ -43,7 +100,7 @@ fn talk(
     replies: &Replies,
 ) -> io::Result<()> {
     let mut session = match widget.protocol {
-        Protocol::Open => Session::Open,
+        Protocol::Open | Protocol::OpenInput => Session::Open,
         Protocol::Pro { has_setup } => {
             Session::Pro { needs_setup: has_setup, reader: Reader::default() }
         }

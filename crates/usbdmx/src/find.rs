@@ -2,7 +2,7 @@ use qlcrs_core::{DeviceRef, Role};
 
 use crate::ask::Answers;
 use crate::cable::Cable;
-use crate::widget::Widget;
+use crate::widget::{Protocol, Widget};
 
 /// A cable that is plugged in and known well enough to be used.
 #[derive(Clone, Debug)]
@@ -49,7 +49,8 @@ pub fn find(wanted: &DeviceRef, role: Role, known: &[Known]) -> Found {
     let mut same = Vec::new();
     for (known, widget) in widgets {
         if role == Role::Input {
-            let is_same = widget.has_input && widget.input_id() == text;
+            let can_receive = widget.has_input || widget.protocol == Protocol::Open;
+            let is_same = can_receive && widget.input_id() == text;
             same.extend(is_same.then(|| (known.cable.path.clone(), 1)));
         } else {
             let outputs = widget.outputs.iter().filter(|output| widget.output_id(output) == text);

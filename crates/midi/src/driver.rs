@@ -31,6 +31,8 @@ struct Line {
     init: Option<Vec<u8>>,
     /// The description from the project, and later that of the device that was found.
     wanted: DeviceRef,
+    /// Whether `wanted` was found before this program started.
+    was_found: bool,
     /// The ID of the open device.
     device: Option<String>,
     told: Told,
@@ -254,13 +256,14 @@ impl<P: Ports> Driver for Midi<P> {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line: id, role, patch, init, .. } => {
+            Request::Open { line: id, role, patch, init, was_found, .. } => {
                 self.forget(id);
                 let line = Line {
                     role,
                     settings: Settings::of(&patch),
                     init,
                     wanted: patch.device,
+                    was_found,
                     device: None,
                     told: Told::default(),
                     lights: BTreeMap::new(),
@@ -268,6 +271,18 @@ impl<P: Ports> Driver for Midi<P> {
                     sent: [None; OUTPUTS],
                 };
                 replies.send(Reply::Settings { line: id, options: line.settings.options(role) });
+                if was_found {
+                    // The program before this one found different devices, so they were most likely
+                    // there together.
+                    let others = self.lines.iter().filter(|(_, other)| {
+                        other.was_found
+                            && (other.role == Role::Input) != (role == Role::Input)
+                            && other.wanted.id != line.wanted.id
+                    });
+                    let input_first =
+                        |other| if role == Role::Input { (id, other) } else { (other, id) };
+                    self.apart.extend(others.map(|(&other, _)| input_first(other)));
+                }
                 self.lines.insert(id, line);
                 // Connects with the next look around, when all lines of the show are known. Which
                 // device belongs to which line can depend on the other lines.

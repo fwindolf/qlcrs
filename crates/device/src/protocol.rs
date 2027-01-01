@@ -63,6 +63,9 @@ pub enum Request {
         /// The last values that came from this line, for devices that tell all of their values again
         /// and again.
         heard: BTreeMap<u32, u8>,
+        /// Whether the device of the patch is what [`Reply::Found`] said, and not what the project
+        /// says.
+        was_found: bool,
     },
     Close {
         line: LineId,

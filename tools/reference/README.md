@@ -122,7 +122,8 @@ are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
 | --- | --- |
 | The protocol and speed of a cable belong to the computer. | They are the settings `mode` and `frequency` of a patch, which QLC+ ignores. |
 | A cable that is missing is replaced by the one at the same position. | It is reported, and used as soon as it is back. |
-| "Open RX" lets a cable without a chip of its own receive. | Not yet, because plain bytes do not show where a frame begins. |
+| A cable without a chip of its own receives when its mode is "Open RX". | It also does when it is only an input and has no mode. |
+| "Open RX" guesses from the time between bytes where a frame begins. | On Linux, the system marks it, and on macOS, if its driver does so. Otherwise, the sender has to pause for 20 ms after each frame, or the input fails with that reason. |
 | A Pro shows data with any start code as light. | Only the start code 0 is for lights. |
 | Before the first frame, a cable gets zeros or nothing, depending on its kind. | It gets nothing. |
 | A Vince cable is told to stop when it is closed. | It is not, because after a restart the light would go out. |

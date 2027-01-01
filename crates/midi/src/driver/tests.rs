@@ -91,6 +91,10 @@ impl Rig {
     }
 
     fn open(&mut self, line: u32, role: Role, device: DeviceRef) {
+        self.open_again(line, role, device, false);
+    }
+
+    fn open_again(&mut self, line: u32, role: Role, device: DeviceRef, was_found: bool) {
         let patch = Patch { adapter: "MIDI".into(), device, options: BTreeMap::new() };
         let init = (role == Role::Feedback).then(|| SETUP.to_vec());
         let request = Request::Open {
@@ -101,6 +105,7 @@ impl Rig {
             init,
             names: BTreeMap::new(),
             heard: BTreeMap::new(),
+            was_found,
         };
         self.midi.handle(request, &self.replies);
     }
@@ -317,6 +322,19 @@ fn a_restarted_adapter_finds_the_same_controllers() {
     }
     rig.look();
     assert_eq!(lines(&rig), ALL);
+}
+
+#[test]
+fn the_lights_of_a_controller_that_is_gone_stay_away_from_others_after_a_restart() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("usb-2", "Pad");
+    let found = |id: &str| DeviceRef { id: Some(id.into()), name: Some("Pad".into()), line: None };
+    rig.open_again(0, Role::Input, found("usb-2"), true);
+    rig.open_again(1, Role::Feedback, found("usb-1"), true);
+    assert_eq!(rig.states(), [(0, Connected), (1, Missing)]);
+    rig.desk.plug_in("usb-1", "Pad");
+    assert_eq!(rig.states(), [(1, Connected)]);
+    assert_eq!(lines(&rig), [Some("usb-2"), Some("usb-1")]);
 }
 
 #[test]

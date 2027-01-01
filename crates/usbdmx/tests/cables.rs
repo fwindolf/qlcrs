@@ -7,7 +7,10 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{DeviceRef, Patch, Role};
@@ -332,9 +335,37 @@ fn an_open_cable_goes_on_sending_when_it_is_also_an_input() {
     let id = "FT232R USB UART (S/N: A1)";
     setup.open(0, Role::Output, id, &[]);
     setup.open(1, Role::Input, id, &[]);
-    setup.wait_for(1, |state| matches!(state, LineState::Failed(text) if text.contains("receive")));
+    setup
+        .wait_for(1, |state| matches!(state, LineState::Failed(text) if text.contains("not both")));
     setup.send(0, &[7]);
     device.expect(&[&[0], &universe(&[7])[..]].concat());
+}
+
+#[test]
+fn an_open_cable_that_is_only_an_input_receives() {
+    let mut device = Device::new("0403|6001|FT232R USB UART|");
+    let setup = Setup::new("open-input", &[&device]);
+    setup.open(0, Role::Input, "FT232R USB UART (S/N: )", &[]);
+    setup.connected(0);
+    // A simulated port has no breaks, so the pause between the frames counts.
+    let pause = Arc::new(AtomicU64::new(0));
+    let shared = pause.clone();
+    let sender = thread::spawn(move || {
+        loop {
+            match shared.load(Ordering::Relaxed) {
+                u64::MAX => return,
+                pause => thread::sleep(Duration::from_millis(pause)),
+            }
+            // The port is full while the adapter opens it again.
+            let _ = device.port.write_all(&[0, 0, 7, 255, 255]);
+        }
+    });
+    setup.wait_for(0, |state| matches!(state, LineState::Failed(text) if text.contains("pause")));
+    pause.store(60, Ordering::Relaxed);
+    assert_eq!(setup.inputs(3), [(0, 7), (1, 255), (2, 255)]);
+    setup.connected(0);
+    pause.store(u64::MAX, Ordering::Relaxed);
+    sender.join().unwrap();
 }
 
 #[test]

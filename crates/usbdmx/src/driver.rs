@@ -243,7 +243,12 @@ impl UsbDmx {
                 return self.refuse(ids, &problem, replies);
             }
         };
-        let widget = Widget::new(&known.cable, &known.answers, mode);
+        let mut widget = Widget::new(&known.cable, &known.answers, mode);
+        let is_input = |id| self.lines.get(id).is_some_and(|line| line.role == Role::Input);
+        if mode.is_none() && widget.protocol == Protocol::Open && ids.iter().all(is_input) {
+            // QLC+ only lets one receive when its user has chosen this, outside of the project.
+            widget = Widget::new(&known.cable, &known.answers, Some(Mode::OpenInput));
+        }
         let (fits, others): (Vec<LineId>, Vec<_>) = ids.iter().partition(|id| {
             self.lines.get(id).is_some_and(|line| match (line.role, &line.place) {
                 (Role::Input, _) => widget.has_input,
@@ -252,7 +257,7 @@ impl UsbDmx {
             })
         });
         let problem = match widget.protocol {
-            Protocol::Open => "An Open cable has one output and cannot receive yet",
+            Protocol::Open => "An Open cable has one output or one input, not both",
             _ => "This cable cannot do that in this mode",
         };
         self.refuse(&others, problem, replies);
