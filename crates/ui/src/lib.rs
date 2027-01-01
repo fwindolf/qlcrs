@@ -42,6 +42,7 @@ pub fn init(cx: &mut App) {
             functions::bindings(),
             console::bindings(),
             desk::bindings(),
+            monitor::bindings(),
             devices::bindings(),
         ]
         .into_iter()

@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Capability, ChannelDef, ChannelGroup, Drives, Efx, Fixture, FixtureId, FunctionId,
-    FunctionKind, Show, Shows, Values,
+    FunctionKind, Head, Show, Shows, Values,
 };
 
 /// The channels of a head that make its light, as positions in the fixture.
 #[derive(Clone, Copy, Debug, Default)]
-struct HeadLight {
+pub struct HeadLight {
     dimmers: [Option<u16>; 2],
     /// Red, green and blue.
     adds: [Option<u16>; 3],
@@ -62,14 +62,7 @@ impl Look {
         let def = show.definitions.get(&fixture.def);
         let def = def.filter(|def| !DARK_KINDS.contains(&def.kind.as_str()));
         let head = |head| def?.head(&fixture.mode, head);
-        let heads = (0..u16::MAX).map_while(head).map(|head| HeadLight {
-            dimmers: [head.dimmer, head.master_dimmer.filter(|_| head.own_dimmer.is_some())],
-            adds: [head.red, head.green, head.blue],
-            takes: [head.cyan, head.magenta, head.yellow],
-            white: head.white,
-            amber: head.amber,
-            uv: head.uv,
-        });
+        let heads = (0..u16::MAX).map_while(head).map(|head| HeadLight::new(&head));
         Self {
             universe: fixture.universe.into(),
             address: fixture.address.into(),
@@ -220,7 +213,20 @@ fn only_moves(efx: &Efx) -> bool {
 }
 
 impl HeadLight {
-    fn has_colour(&self) -> bool {
+    pub fn new(head: &Head) -> Self {
+        // Without a list of heads, both are the same channel.
+        let is_second = |dimmer: &u16| head.own_dimmer.is_some_and(|own| own != *dimmer);
+        Self {
+            dimmers: [head.dimmer, head.master_dimmer.filter(is_second)],
+            adds: [head.red, head.green, head.blue],
+            takes: [head.cyan, head.magenta, head.yellow],
+            white: head.white,
+            amber: head.amber,
+            uv: head.uv,
+        }
+    }
+
+    pub fn has_colour(&self) -> bool {
         self.colour_channels().any(|channel| channel.is_some())
     }
 
@@ -233,8 +239,14 @@ impl HeadLight {
         self.has_colour() || self.dimmers.iter().any(Option::is_some)
     }
 
-    fn light(&self, value: impl Fn(Option<u16>) -> Option<f32>) -> Light {
-        let level: f32 = self.dimmers.iter().filter_map(|&dimmer| value(dimmer)).product();
+    /// From 0 to 1. A head without a dimmer is always fully on.
+    pub fn level(&self, value: impl Fn(Option<u16>) -> Option<f32>) -> f32 {
+        self.dimmers.iter().filter_map(|&dimmer| value(dimmer)).product()
+    }
+
+    /// `value` gives those of channels from 0 to 1.
+    pub fn light(&self, value: impl Fn(Option<u16>) -> Option<f32>) -> Light {
+        let level = self.level(&value);
         let mut light = match self {
             _ if !self.has_colour() => LAMP,
             _ if self.takes.iter().any(Option::is_some) => {
@@ -273,6 +285,18 @@ mod tests {
         };
         assert_eq!(head(light, &[255, 255, 255]), [1.0, 0.0, 0.0]);
         assert_eq!(head(light, &[255, 0, 255]), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_same_dimmer_counts_once() {
+        let once = Head {
+            dimmer: Some(0),
+            own_dimmer: Some(0),
+            master_dimmer: Some(0),
+            ..Default::default()
+        };
+        let light = HeadLight::new(&once);
+        assert_eq!(head(light, &[51]), LAMP.map(|part| part * 0.2));
     }
 
     #[test]

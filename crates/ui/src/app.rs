@@ -7,6 +7,7 @@ mod saving;
 mod tests;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TOP_PRIORITY;
@@ -269,7 +270,11 @@ impl App {
             return;
         }
         self.opens_monitor = true;
-        let opening = monitor::open(self.session.clone(), cx);
+        let app = cx.weak_entity();
+        let go_back = Rc::new(move |request, cx: &mut gpui_kit::App| {
+            _ = app.update(cx, |this, cx| this.go_back(request, cx));
+        });
+        let opening = monitor::open(self.session.clone(), go_back, cx);
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
             let window = opened.as_ref().ok().copied();

@@ -1,14 +1,28 @@
 //! The window of the monitor, which shows what goes out.
 
-use gpui_kit::AnyWindowHandle;
+use gpui_kit::{AnyWindowHandle, Bounds, Pixels, px};
 use qlcrs_api::Request;
-use qlcrs_core::{DmxChannel, Monitor, SimpleDeskAction};
+use qlcrs_core::{Backdrop, DmxChannel, Monitor, Place, SimpleDeskAction};
 
 use super::console::editing::fill;
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![monitor_channels, monitor_numbering, monitor_units, monitor_universe, monitor_font,]
+    tests![
+        monitor_channels,
+        monitor_numbering,
+        monitor_units,
+        monitor_universe,
+        monitor_font,
+        stage_view,
+        stage_view_fixtures,
+        stage_view_place,
+        stage_view_size,
+        stage_view_gel,
+        stage_view_background,
+        stage_view_background_function,
+        stage_view_labels,
+    ]
 }
 
 /// The first argument is the main window, the second one the monitor.
@@ -18,6 +32,8 @@ fn monitored(name: &str, story: impl Fn(&Screen, &Screen, &mut TestAppContext) +
         let window = other_window(screen, cx);
         let (app, session) = (screen.app.clone(), screen.session.clone());
         let monitor = Screen { window, app, session };
+        // Fields only notice that they are left in an active window.
+        cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
         screen.wait(cx, |session| !session.mirror.frames.is_empty());
         story(screen, &monitor, cx);
     });
@@ -159,5 +175,184 @@ fn monitor_font() {
         let after = height(cx);
         assert!(after.height > before.height && after.width > before.width);
         kept(screen, |monitor| monitor.font.as_ref().is_some_and(|it| it.contains(",30,")), cx);
+    });
+}
+
+/// The monitor with the plan of the stage, and [`FRONT`] on it, in the first corner.
+fn staged(name: &str, story: impl Fn(&Screen, &Screen, &mut TestAppContext) + RefUnwindSafe) {
+    monitored(name, |screen, monitor, cx| {
+        let places = screen.session.read_with(cx, |session, _| session.now().show.places.clone());
+        let mut commands: Vec<_> =
+            places.keys().map(|id| Command::PutPlaces(*id, Vec::new())).collect();
+        commands.push(Command::PutPlaces(FRONT, vec![Place::default()]));
+        apply(screen, commands, cx);
+        monitor.click("monitor-view", cx);
+        kept(screen, |monitor| monitor.shows_stage, cx);
+        story(screen, monitor, cx);
+    });
+}
+
+fn on_stage(fixture: FixtureId) -> (&'static str, usize) {
+    ("stage-fixture", fixture.0 as usize)
+}
+
+fn area(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    cx.run_until_parked();
+    let id = id.into();
+    cx.update_window(monitor.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(id).bounds()
+    })
+    .unwrap()
+}
+
+/// What the engine keeps of the place of [`FRONT`].
+fn placed(screen: &Screen, wanted: impl Fn(&Place) -> bool, cx: &mut TestAppContext) {
+    screen.wait(cx, |session| {
+        session.now().show.places.get(&FRONT).is_some_and(|places| wanted(&places[0]))
+    });
+}
+
+fn stage_view() {
+    staged("story-stage", |_, monitor, cx| {
+        assert!(is_there(monitor, on_stage(FRONT), cx));
+        assert!(!is_there(monitor, on_stage(DIMMERS), cx));
+        monitor.click("monitor-view", cx);
+        assert!(is_there(monitor, ("monitor-fixture", FRONT.0 as usize), cx));
+        assert!(!is_there(monitor, on_stage(FRONT), cx));
+    });
+}
+
+fn stage_view_fixtures() {
+    staged("story-stage-fixtures", |screen, monitor, cx| {
+        monitor.click("stage-add", cx);
+        monitor.click(SharedString::from(format!("#{}", DIMMERS.0)), cx);
+        monitor.press(&["enter"], cx);
+        screen.wait(cx, |session| session.now().show.places.contains_key(&DIMMERS));
+        let [front, dimmers] = [FRONT, DIMMERS].map(|id| area(monitor, on_stage(id), cx));
+        assert!(!front.intersects(&dimmers));
+
+        monitor.click(on_stage(DIMMERS), cx);
+        monitor.click("stage-remove", cx);
+        screen.wait(cx, |session| !session.now().show.places.contains_key(&DIMMERS));
+        assert!(!is_there(monitor, on_stage(DIMMERS), cx));
+        assert!(is_there(monitor, on_stage(FRONT), cx));
+    });
+}
+
+fn stage_view_place() {
+    staged("story-stage-place", |screen, monitor, cx| {
+        let before = area(monitor, on_stage(FRONT), cx);
+        // It is 300 mm wide, and is drawn to scale.
+        let way = before.size.width * 2.0;
+        cx.update_window(monitor.window, |_, window, cx| {
+            let from = before.center();
+            window.drag(from, from + point(way, before.size.height), cx);
+        })
+        .unwrap();
+        placed(screen, |it| (it.position[0] - 600.0).abs() < 5.0 && it.position[1] > 200.0, cx);
+        let after = area(monitor, on_stage(FRONT), cx);
+        assert!((after.origin.x - before.origin.x - way).abs() < px(1.0));
+
+        // What was dragged is selected, so that its fields are there.
+        fill(monitor, "place-horizontal", "1.25", cx);
+        fill(monitor, "place-rotation", "90", cx);
+        monitor.press(&["enter"], cx);
+        placed(screen, |it| it.position[0] == 1250.0 && it.rotation == [0.0, 90.0, 0.0], cx);
+        // The other one is as it was.
+        placed(screen, |it| it.position[1] > 200.0, cx);
+        monitor.click("stage-plan", cx);
+        assert!(!is_there(monitor, "place-rotation", cx));
+    });
+}
+
+fn stage_view_size() {
+    staged("story-stage-size", |screen, monitor, cx| {
+        let before = area(monitor, on_stage(FRONT), cx);
+        fill(monitor, "stage-width", "20", cx);
+        fill(monitor, "stage-height", "15", cx);
+        monitor.press(&["enter"], cx);
+        // The second number is the depth, as the flat plan is seen from above.
+        screen.wait(cx, |session| session.now().show.stage.size == [20, 3, 15]);
+        let wide = area(monitor, on_stage(FRONT), cx);
+        assert!(wide.size.width < before.size.width);
+        monitor.click("stage-units", cx);
+        monitor.press(&["down", "enter"], cx);
+        screen.wait(cx, |session| session.now().show.stage.is_in_feet);
+        assert!(area(monitor, on_stage(FRONT), cx).size.width > wide.size.width);
+    });
+}
+
+fn stage_view_gel() {
+    staged("story-stage-gel", |screen, monitor, cx| {
+        monitor.click(on_stage(FRONT), cx);
+        monitor.click("place-gel", cx);
+        monitor.click("take", cx);
+        // The window for colours starts with white.
+        placed(screen, |it| it.gel == Some(0xff_ffff), cx);
+        monitor.click("place-gel-reset", cx);
+        placed(screen, |it| it.gel.is_none(), cx);
+    });
+}
+
+fn choose_picture(name: &str, cx: &mut TestAppContext) {
+    cx.run_until_parked();
+    let path = std::env::temp_dir().join(name);
+    cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+    cx.run_until_parked();
+}
+
+fn stage_view_background() {
+    staged("story-stage-background", |screen, monitor, cx| {
+        assert!(!is_there(monitor, "stage-picture", cx));
+        monitor.click("stage-backdrop", cx);
+        monitor.click("Common background", cx);
+        monitor.click("backdrop-choose", cx);
+        choose_picture("hall.png", cx);
+        monitor.click("take", cx);
+        let is_hall = |backdrop: &Backdrop| matches!(backdrop, Backdrop::Picture(path) if path.ends_with("hall.png"));
+        kept(screen, |monitor| is_hall(&monitor.backdrop), cx);
+        assert!(is_there(monitor, "stage-picture", cx));
+        monitor.click("stage-backdrop", cx);
+        monitor.click("No background", cx);
+        monitor.click("take", cx);
+        kept(screen, |monitor| monitor.backdrop == Backdrop::None, cx);
+        assert!(!is_there(monitor, "stage-picture", cx));
+    });
+}
+
+fn stage_view_background_function() {
+    staged("story-stage-function", |screen, monitor, cx| {
+        monitor.click("stage-backdrop", cx);
+        monitor.click("Custom background list", cx);
+        monitor.click("backdrop-add", cx);
+        monitor.click(row(LOOP), cx);
+        monitor.press(&["enter"], cx);
+        choose_picture("loop.png", cx);
+        assert!(is_there(monitor, ("backdrop-row", LOOP.0 as usize), cx));
+        monitor.click("take", cx);
+        let has_picture = |monitor: &Monitor| matches!(&monitor.backdrop, Backdrop::OfFunctions(all) if all.contains_key(&LOOP));
+        kept(screen, has_picture, cx);
+        assert!(!is_there(monitor, "stage-picture", cx));
+        act(screen, LiveAction::Start(LOOP), cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        assert!(is_there(monitor, "stage-picture", cx));
+        // It stays when the function ends.
+        act(screen, LiveAction::Stop(LOOP), cx);
+        screen.wait(cx, |session| !session.is_active(LOOP));
+        assert!(is_there(monitor, "stage-picture", cx));
+    });
+}
+
+fn stage_view_labels() {
+    staged("story-stage-labels", |screen, monitor, cx| {
+        let name = ("stage-name", FRONT.0 as usize);
+        assert!(!is_there(monitor, name, cx));
+        monitor.click("stage-names", cx);
+        kept(screen, |monitor| monitor.shows_names, cx);
+        assert!(is_there(monitor, name, cx));
+        monitor.click("stage-names", cx);
+        kept(screen, |monitor| !monitor.shows_names, cx);
+        assert!(!is_there(monitor, name, cx));
     });
 }

@@ -29,14 +29,14 @@ pub fn tests() -> Vec<Test> {
         monitor_numbering,
         monitor_units,
         monitor_font,
-        stage_view_fixtures but "the plan is not shown yet",
-        stage_view_place but "the plan is not shown yet",
-        stage_view_size but "the plan is not shown yet",
-        stage_view_gel but "the plan is not shown yet",
-        stage_view_background but "the plan is not shown yet",
-        stage_view_background_function but "the plan is not shown yet",
-        stage_view_labels but "the plan is not shown yet",
-        stage_view_direction but "the plan is not shown yet",
+        stage_view_fixtures,
+        stage_view_place,
+        stage_view_size,
+        stage_view_gel,
+        stage_view_background,
+        stage_view_background_function,
+        stage_view_labels,
+        stage_view_direction but "the window cannot change it yet",
     ]
 }
 

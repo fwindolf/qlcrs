@@ -53,6 +53,8 @@ impl Losses {
 pub struct Session {
     pub status: Status,
     pub mirror: Mirror,
+    /// What went out last before the engine was lost.
+    last_frames: Vec<Vec<u8>>,
     /// Something to tell the user, until it is dismissed.
     pub notice: Option<String>,
     /// What [`Self::notice`] said about the show that is open.
@@ -129,6 +131,7 @@ impl Session {
         Self {
             status: Status::Connecting,
             mirror: Mirror::default(),
+            last_frames: Vec::new(),
             notice: None,
             told_recovery: None,
             losses: None,
@@ -340,6 +343,12 @@ impl Session {
         self.ask_for_frames(before, cx);
     }
 
+    /// What goes out, or what did before the engine was lost.
+    pub fn latest_frames(&self) -> &[Vec<u8>] {
+        let now = &self.mirror.frames;
+        if now.is_empty() { &self.last_frames } else { now }
+    }
+
     /// The same for the window of the monitor, which goes on when the page does not need them.
     pub fn watch_for_monitor(&mut self, watching: bool, cx: &mut Context<Self>) {
         let before = self.watches_frames();
@@ -528,7 +537,10 @@ impl Session {
         self.own = None;
         self.reopen = self.now().project.clone();
         self.mirror.now.live.active.clear();
-        self.mirror.frames.clear();
+        let frames = std::mem::take(&mut self.mirror.frames);
+        if !frames.is_empty() {
+            self.last_frames = frames;
+        }
         cx.notify();
     }
 

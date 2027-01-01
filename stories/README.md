@@ -42,6 +42,9 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `monitor-channels` | the values stay during a blackout | they are 0, and the monitor says "Blackout is on" | it shows what goes out |
 | `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
 | `profile-detect` | a message explains the wizard, and OK waits until it is off | a line below the list says what to do, and OK ends it | one click less |
+| `stage-view-fixtures` | new fixtures all land in the corner | they stand beside each other | one would hide the others |
+| `stage-view-place` | a fixture can be dragged off the plan, and in feet the fields are wrong | it stops at the edge, and the fields fit the plan | nobody would find it again |
+| `stage-view-place` | fixtures on the plan can be dragged and changed during a show | in Operate they can only be selected | nobody moves one by accident |
 | `chaser-test-from-step` | the step on stage is also selected | it is marked, and the selected one stays | edits must not land on another step because the test goes on |
 | `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
 | `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |

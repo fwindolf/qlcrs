@@ -114,6 +114,11 @@ pub fn colours(cx: &App) -> &'static Colours {
     if Theme::global(cx).is_dark() { &DARK } else { &LIGHT }
 }
 
+/// For what is dark in both themes.
+pub fn on_dark() -> &'static Colours {
+    &DARK
+}
+
 pub fn sizes() -> &'static Sizes {
     &SIZES
 }

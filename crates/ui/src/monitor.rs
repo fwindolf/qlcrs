@@ -1,8 +1,16 @@
-//! The window with what goes out to the fixtures. It stays open beside the main window.
+//! The window with what goes out to the fixtures, as values or as light on a plan of the stage. It stays open
+//! beside the main window.
+
+mod backdrop;
+mod draw;
+mod lamp;
+mod plan;
+mod stage;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
@@ -13,19 +21,25 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_api::Request;
 use qlcrs_core::{ChannelDef, Command, Fixture, FixtureId, Monitor as Options, Show};
 
+use crate::app::{Redo, Undo};
 use crate::icons::QlcIcon;
+use crate::main_key;
 use crate::session::{Session, Status};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
+use crate::shared::fader;
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::font_dialog::pick_font;
 use crate::shared::parts::{address_of, divider, empty, number, tool, toolbar, universe_name};
 use crate::theme::{colours, sizes};
+use stage::Stage;
 
+const CONTEXT: &str = "Monitor";
 const SIZE: Size<Pixels> = size(px(1000.0), px(640.0));
-const SMALLEST: Size<Pixels> = size(px(480.0), px(320.0));
+const SMALLEST: Size<Pixels> = size(px(640.0), px(400.0));
 /// Around everything, and between the fixtures.
 const GAP: Rems = rems(0.5);
 const SYMBOL: Rems = rems(1.25);
@@ -40,6 +54,13 @@ const COLUMN: f32 = 2.75;
 const LINE: f32 = 1.4;
 /// A fixture with few channels still has room for its name and address.
 const NARROWEST: f32 = 12.0;
+
+pub fn bindings() -> Vec<KeyBinding> {
+    let mut all = stage::bindings();
+    all.push(KeyBinding::new(main_key!("z"), Undo, Some(CONTEXT)));
+    all.push(KeyBinding::new(main_key!("shift-z"), Redo, Some(CONTEXT)));
+    all
+}
 
 /// Where nobody chose one, as in QLC+.
 fn usual_font() -> QtFont {
@@ -130,6 +151,8 @@ fn in_rows(widths: impl Iterator<Item = f32>, gap: f32, room: f32) -> Vec<usize>
 
 pub struct Monitor {
     session: Entity<Session>,
+    stage: Entity<Stage>,
+    go_back: GoBack,
     /// Nothing is all of them. QLC+ does not save it either.
     universe: Option<u16>,
     universes: Entity<Choices<Option<u16>>>,
@@ -137,15 +160,20 @@ pub struct Monitor {
     show: Arc<Show>,
     /// By universe and address.
     strips: Rc<Vec<Strip>>,
-    /// What went out last. It stays when the engine is lost.
-    frames: Vec<Vec<u8>>,
     scroll: VirtualListScrollHandle,
     focus: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
 
+/// Undoes or does again what the main window does with the same keys.
+pub type GoBack = Rc<dyn Fn(Request, &mut App)>;
+
 /// Opens it. The caller keeps the window, to show it again instead of a second one.
-pub fn open(session: Entity<Session>, cx: &mut App) -> Task<Result<AnyWindowHandle>> {
+pub fn open(
+    session: Entity<Session>,
+    go_back: GoBack,
+    cx: &mut App,
+) -> Task<Result<AnyWindowHandle>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, SIZE, cx)),
         window_min_size: Some(SMALLEST),
@@ -157,13 +185,50 @@ pub fn open(session: Entity<Session>, cx: &mut App) -> Task<Result<AnyWindowHand
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.observe_window_appearance(|_, cx| crate::theme::apply(cx)).detach();
-        cx.new(|cx| Monitor::new(session, window, cx))
+        cx.new(|cx| Monitor::new(session, go_back, window, cx))
     });
     cx.spawn(async move |_| Ok(opened.await?.0))
 }
 
+/// Changes how it shows things, which belongs to the project.
+fn change(session: &Entity<Session>, cx: &mut App, set: impl FnOnce(&mut Options)) {
+    session.update(cx, |session, cx| {
+        let mut options = session.ahead().monitor.clone();
+        set(&mut options);
+        session.edit("Change the monitor".into(), vec![Command::SetMonitor(options)], cx);
+    });
+}
+
+/// Otherwise, nothing here says why all lights are out.
+fn dimmed_sign(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let live = &session.read(cx).now().live;
+    let master = live.grand_master;
+    let text = match live.blackout {
+        true => "Blackout is on".to_owned(),
+        false if master < u8::MAX => format!("Grand master {}", fader::percent(master)),
+        false => return None,
+    };
+    let ink = if live.blackout { colours(cx).danger_ink } else { colours(cx).ink };
+    let sign = div().id("monitor-dimmed").test_support().text_sm().font_semibold().text_color(ink);
+    Some(sign.child(text))
+}
+
+/// Goes to the other view, and is named after it.
+fn view_switch(
+    shows_stage: bool,
+    go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let name = if shows_stage { "DMX View" } else { "2D View" };
+    Button::new("monitor-view").label(name).small().on_click(go)
+}
+
 impl Monitor {
-    fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        session: Entity<Session>,
+        go_back: GoBack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (universes, chosen) =
             choices(Vec::new(), window, cx, |this: &mut Self, universe, _, cx| {
                 this.universe = universe;
@@ -181,12 +246,13 @@ impl Monitor {
             cx.notify();
         });
         let mut this = Self {
+            stage: cx.new(|cx| Stage::new(session.clone(), window, cx)),
             session,
+            go_back,
             universe: None,
             universes,
             show: Arc::default(),
             strips: Rc::default(),
-            frames: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
             focus,
             _subscriptions: [chosen, followed],
@@ -197,9 +263,6 @@ impl Monitor {
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        if !session.mirror.frames.is_empty() {
-            self.frames.clone_from(&session.mirror.frames);
-        }
         let show = &session.now().show;
         // An empty list also is the one before the first show.
         let is_first = self.universes.read(cx).selected_value().is_none();
@@ -242,11 +305,14 @@ impl Monitor {
     }
 
     fn set(&mut self, set: impl FnOnce(&mut Options), cx: &mut Context<Self>) {
-        let mut options = self.options(cx);
-        set(&mut options);
-        self.session.update(cx, |session, cx| {
-            session.edit("Change the monitor".into(), vec![Command::SetMonitor(options)], cx);
-        });
+        change(&self.session, cx, set);
+    }
+
+    fn undo(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.stage.update(cx, |stage, cx| stage.finish_typing(cx));
+        let go_back = self.go_back.clone();
+        // The main window may ask this one for something.
+        cx.defer(move |cx| go_back(request, cx));
     }
 
     fn font(&self, cx: &App) -> QtFont {
@@ -281,12 +347,16 @@ impl Monitor {
             h_flex().flex_shrink_0().gap_x_3().child(divider(cx)).child(radios)
         };
         let options = self.options(cx);
-        let is_blackout = self.session.read(cx).now().live.blackout;
         toolbar(cx)
             .h_auto()
             .min_h(sizes().row)
             .flex_wrap()
             .gap_x_3()
+            .child(view_switch(
+                false,
+                cx.listener(|this, _, _, cx| this.set(|options| options.shows_stage = true, cx)),
+            ))
+            .child(divider(cx))
             .child(
                 tool("monitor-font", QlcIcon::Font, "Font", true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_font(window, cx))),
@@ -304,16 +374,7 @@ impl Monitor {
                 |options, on| options.is_in_percent = on,
             ))
             .child(div().flex_1())
-            // Otherwise, nothing here says why all lights are at 0.
-            .children(is_blackout.then(|| {
-                div()
-                    .id("monitor-blackout")
-                    .test_support()
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(colours(cx).danger_ink)
-                    .child("Blackout is on")
-            }))
+            .children(dimmed_sign(&self.session, cx))
             .child(
                 h_flex()
                     .gap_2()
@@ -376,7 +437,7 @@ impl Monitor {
         options: &Options,
         cx: &App,
     ) -> Div {
-        let frame = self.frames.get(strip.universe);
+        let frame = self.session.read(cx).latest_frames().get(strip.universe);
         let id = strip.id.0 as usize;
         let colours = colours(cx);
         let Measures { gap, column, line, symbol, .. } = measures;
@@ -448,25 +509,38 @@ impl Monitor {
 impl Render for Monitor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_connected = self.session.read(cx).status == Status::Connected;
+        let shows_stage = self.options(cx).shows_stage;
         let colours = colours(cx);
         v_flex()
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(Request::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(Request::Redo, cx)))
+            .relative()
             .size_full()
             .bg(cx.theme().background)
             .text_color(colours.ink)
-            .child(self.tools(cx))
+            .children((!shows_stage).then(|| self.tools(cx)))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .when(!is_connected, |channels| channels.opacity(OLD))
-                    .child(self.channels(window, cx)),
+                    .child(match shows_stage {
+                        true => self.stage.clone().into_any_element(),
+                        false => self.channels(window, cx),
+                    }),
             )
             .children((!is_connected).then(|| {
+                // Above the rest, which stays where it is.
                 h_flex()
+                    .absolute()
+                    .bottom_0()
+                    .w_full()
                     .p_2()
                     .gap_2()
                     .text_sm()
+                    .bg(colours.danger_soft)
                     .text_color(colours.danger_ink)
                     .child(Icon::new(IconName::TriangleAlert).small())
                     .child("No connection to the engine. These are the last values.")
