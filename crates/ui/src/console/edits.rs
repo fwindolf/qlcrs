@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
-    Area, Border, Button, ButtonAction, Command, DialPart, Frame, Show, Slider, SliderDrives, Solo,
-    SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
+    Area, Border, Button, ButtonAction, Command, DialPart, Elsewhere, Frame, Show, Slider,
+    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind,
 };
 
 use super::widgets::is_page;
@@ -43,6 +43,17 @@ fn snap(length: i32, grid: i32) -> i32 {
 fn front(show: &Show, frame: Option<WidgetId>) -> u32 {
     let inside = show.console.values().filter(|widget| widget.parent == frame);
     inside.map(|widget| widget.layer + 1).max().unwrap_or(0)
+}
+
+/// New solo frames of QLC+ 5 stop what something else has started.
+pub fn suit_qlc5(commands: &mut [Command]) {
+    for command in commands {
+        if let Command::PutWidget(_, Widget { kind: WidgetKind::Frame(frame), .. }) = command
+            && let Some(solo) = &mut frame.solo
+        {
+            solo.elsewhere = Elsewhere::Stops;
+        }
+    }
 }
 
 pub fn frame(solo: bool) -> Frame {

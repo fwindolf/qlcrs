@@ -388,6 +388,13 @@ impl Console {
         self.editing.awaited = vec![id];
         let label = format!("Add {}", kind_name(&widget.kind));
         commands.push(Command::PutWidget(id, widget));
+        self.edit_new(label, commands, cx);
+    }
+
+    fn edit_new(&mut self, label: String, mut commands: Vec<Command>, cx: &mut Context<Self>) {
+        if self.session.read(cx).now().is_qlc5 {
+            edits::suit_qlc5(&mut commands);
+        }
         self.edit(label, commands, cx);
     }
 
@@ -402,7 +409,7 @@ impl Console {
         let place = edits::free_place(&show, place);
         commands.extend(edits::matrix(&show, matrix, functions, place));
         let label = if matrix.sliders { "Add slider matrix" } else { "Add button matrix" };
-        self.edit(label.into(), commands, cx);
+        self.edit_new(label.into(), commands, cx);
     }
 
     pub(super) fn copy(&mut self, is_cut: bool, cx: &App) {

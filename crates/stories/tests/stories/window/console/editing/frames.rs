@@ -1,12 +1,14 @@
 //! The window with the properties of a frame.
 
+use std::path::Path;
+
 use qlcrs_core::Elsewhere;
 
 use super::properties::{choose, settle};
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![frame_hide_enable_button, frame_fixed, frame_clone_first_page, solo_mix_sliders but "what the others do then is only tested with the engine", solo_ignore_monitored but "a new solo frame does not have the option yet"]
+    tests![frame_hide_enable_button, frame_fixed, frame_clone_first_page, solo_mix_sliders but "what the others do then is only tested with the engine", solo_ignore_monitored]
 }
 
 const TABS: &str = "frame-tabs";
@@ -110,6 +112,31 @@ fn solo_ignore_monitored() {
         put(Elsewhere::GoesOn, cx);
         assert!(is_there(screen, "mixing", cx));
         assert!(!is_there(screen, "exclude-monitored", cx));
+        screen.press(&["escape"], cx);
+        settle(cx);
+
+        // In a project of QLC+ 5, a new one stops them.
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+        let project = std::fs::read_to_string(project).unwrap();
+        let project = project.replace("<Version>4.14.3<", "<Version>5.4.0<");
+        let path = std::env::temp_dir().join(format!("qlcrs-solo-{}.qxw", std::process::id()));
+        std::fs::write(&path, project).unwrap();
+        let chosen = path.clone();
+        screen.session.update(cx, |session, cx| session.open(chosen, cx));
+        screen.wait(cx, |session| session.now().is_qlc5);
+        settle(cx);
+        let stopping = |session: &Session| {
+            let solos = session.now().show.console.values().filter_map(|it| it.frame()?.solo);
+            solos.filter(|solo| solo.elsewhere == Elsewhere::Stops).count()
+        };
+        let before = screen.session.read_with(cx, |session, _| stopping(session));
+        screen.click("new-solo", cx);
+        screen.wait(cx, move |session| stopping(session) == before + 1);
+        screen.press(&["main-shift-m"], cx);
+        screen.click("solo-frame", cx);
+        screen.click("take", cx);
+        screen.wait(cx, move |session| stopping(session) == before + 2);
+        std::fs::remove_file(path).unwrap();
     });
 }
 

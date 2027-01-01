@@ -134,7 +134,10 @@ fn console_add_widget() {
             ("new-knob", |kind| matches!(kind, WidgetKind::Slider(slider) if slider.knob)),
             ("new-dial", |kind| matches!(kind, WidgetKind::SpeedDial(_))),
             ("new-label", |kind| matches!(kind, WidgetKind::Label)),
-            ("new-solo", |kind| matches!(kind, WidgetKind::Frame(frame) if frame.solo.is_some())),
+            (
+                "new-solo",
+                |kind| matches!(kind, WidgetKind::Frame(frame) if frame.solo == Some(Solo::default())),
+            ),
             ("new-frame", |kind| matches!(kind, WidgetKind::Frame(frame) if frame.solo.is_none())),
         ];
         for (tool, fits) in wanted {
@@ -186,7 +189,7 @@ fn console_add_button_matrix() {
         screen.session.read_with(cx, |session, _| {
             let frame = get(session, NEW);
             assert_eq!((frame.area.width, frame.area.height), (100, 100));
-            assert!(frame.frame().unwrap().solo.is_some());
+            assert_eq!(frame.frame().unwrap().solo, Some(Solo::default()));
             let buttons = session.now().show.widgets_inside(NEW);
             assert_eq!(buttons.len(), 4);
             for (button, function) in buttons.iter().zip([PALETTES, LOOP]) {
