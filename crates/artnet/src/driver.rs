@@ -289,11 +289,53 @@ impl Line {
             let packet = packet::dmx(number, universe, &values);
             result = result.and(socket.send_to(&packet, (address, packet::PORT)));
         }
-        self.sent = Some((values, Instant::now()));
         let state = match result {
-            Ok(_) => LineState::Connected,
+            Ok(_) => {
+                self.sent = Some((values, Instant::now()));
+                LineState::Connected
+            }
             Err(error) => LineState::Failed(error.to_string()),
         };
         self.told.tell(id, state, replies);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::DeviceRef;
+
+    use super::*;
+
+    #[test]
+    fn values_that_could_not_be_sent_are_still_wanted() {
+        // The system refuses a broadcast from a socket that did not ask for it.
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let (replies, received) = Replies::channel();
+        let settings = Settings {
+            interface: None,
+            address: Some(Ipv4Addr::BROADCAST),
+            universe: 0,
+            every_tick: false,
+            partial: false,
+        };
+        let frame = |value| Frame { values: vec![value; 512], used: 512, patched: 512 };
+        let mut line = Line {
+            universe: 0,
+            role: Role::Output,
+            patch: Patch {
+                adapter: "ArtNet".into(),
+                device: DeviceRef::default(),
+                options: BTreeMap::new(),
+            },
+            settings: Some(settings),
+            told: Told::default(),
+            frame: Some(frame(7)),
+            sequence: Sequence::default(),
+            sent: Some((vec![0; 512], Instant::now())),
+            heard: Heard::default(),
+        };
+        line.send(&socket, LineId(1), &replies);
+        assert!(matches!(received.try_recv(), Ok(Reply::Line { state: LineState::Failed(_), .. })));
+        assert!(line.wants_frame());
     }
 }
