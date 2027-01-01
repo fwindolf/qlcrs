@@ -69,10 +69,7 @@ fn reads_what_both_versions_write() {
         [(FixtureId(0), vec![old]), (FixtureId(1), vec![Place::default(), new])].into()
     );
     let told: Vec<_> = skipped.iter().map(ToString::to_string).collect();
-    assert_eq!(
-        told,
-        ["stage: 1 places of fixtures that do not exist", "not supported yet: Monitor (1)"]
-    );
+    assert_eq!(told, ["stage: 1 places of fixtures that do not exist"]);
 }
 
 #[test]
@@ -281,4 +278,124 @@ fn the_lens_of_moving_heads_is_kept_and_changes_alone() {
     let lens = r#"<LightEmitter Res="moving_head.dae" XPos="0" YPos="2.5" ZPos="0"/>"#;
     assert_eq!(line(&file, r#"YPos="2.5""#), lens);
     assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
+}
+
+/// Every setting that QLC+ 4 writes, with pictures for two functions, one of which is gone.
+const SETTINGS: &str = r#"<Function ID="4" Type="Collection" Name="Walk in"/>
+    <Monitor DisplayMode="1" ShowLabels="1"><Font>Mono,20,-1,5,75,0,0,0,0,0</Font>
+    <ChannelStyle>1</ChannelStyle><ValueStyle>1</ValueStyle>
+    <BackgroundItem ID="4">door.png</BackgroundItem><BackgroundItem ID="5">gone.png</BackgroundItem>
+    <Grid Width="5" Height="3" Depth="5" Units="0"/></Monitor>"#;
+
+fn settings() -> Monitor {
+    Monitor {
+        shows_stage: true,
+        shows_names: true,
+        counts_in_fixture: true,
+        is_in_percent: true,
+        font: Some("Mono,20,-1,5,75,0,0,0,0,0".into()),
+        backdrop: Backdrop::OfFunctions([(FunctionId(4), "door.png".into())].into()),
+    }
+}
+
+#[test]
+fn reads_how_values_and_the_stage_are_shown() {
+    let import = read(SETTINGS);
+    assert_eq!(import.show.monitor, settings());
+    let told: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
+    assert_eq!(told, ["stage: 1 pictures of functions that are not in the show"]);
+    let none = r#"<Monitor DisplayMode="0" ShowLabels="0"><ChannelStyle>0</ChannelStyle>
+        <ValueStyle>0</ValueStyle></Monitor>"#;
+    assert_eq!(read(none).show.monitor, Monitor::default());
+    assert_eq!(read("").show.monitor, Monitor::default());
+    // QLC+ forgets those of functions when it saves this.
+    let both = SETTINGS.replace("<Grid", "<Background>hall.png</Background><Grid");
+    assert_eq!(read(&both).show.monitor.backdrop, Backdrop::Picture("hall.png".into()));
+}
+
+#[test]
+fn writes_how_values_and_the_stage_are_shown() {
+    let import = read(SETTINGS);
+    let untouched = import.original.write(&import.show);
+    let change = |change: fn(&mut Monitor)| {
+        let mut monitor = settings();
+        change(&mut monitor);
+        let show = edit(&import.show, Command::SetMonitor(monitor));
+        let file = import.original.write(&show);
+        assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
+        let known: Vec<_> = untouched.lines().collect();
+        let new = file.lines().filter(|line| !known.contains(line));
+        new.map(|line| line.trim().to_owned()).collect::<Vec<_>>()
+    };
+    let monitor = r#"<Monitor DisplayMode="0" ShowLabels="1">"#;
+    assert_eq!(change(|monitor| monitor.shows_stage = false), [monitor]);
+    let monitor = r#"<Monitor DisplayMode="1" ShowLabels="0">"#;
+    assert_eq!(change(|monitor| monitor.shows_names = false), [monitor]);
+    let style = "<ChannelStyle>0</ChannelStyle>";
+    assert_eq!(change(|monitor| monitor.counts_in_fixture = false), [style]);
+    assert_eq!(change(|monitor| monitor.is_in_percent = false), ["<ValueStyle>0</ValueStyle>"]);
+    assert_eq!(change(|monitor| monitor.font = Some("Sans,9".into())), ["<Font>Sans,9</Font>"]);
+    assert!(change(|monitor| monitor.font = None).is_empty());
+    let hall = |monitor: &mut Monitor| monitor.backdrop = Backdrop::Picture("hall.png".into());
+    assert_eq!(change(hall), ["<Background>hall.png</Background>"]);
+    assert!(change(|monitor| monitor.backdrop = Backdrop::None).is_empty());
+
+    // The picture of a function that is not in the show stays, unless there is one for all.
+    let gone = r#"<BackgroundItem ID="5">gone.png</BackgroundItem>"#;
+    for (backdrop, is_kept) in [
+        (Backdrop::None, true),
+        (Backdrop::OfFunctions([(FunctionId(4), "hall.png".into())].into()), true),
+        (Backdrop::Picture("hall.png".into()), false),
+    ] {
+        let show = edit(&import.show, Command::SetMonitor(Monitor { backdrop, ..settings() }));
+        let file = import.original.write(&show);
+        assert_eq!(file.contains(gone), is_kept, "{file}");
+        assert!(!file.contains("door.png"));
+    }
+    let show = edit(&import.show, Command::RemoveFunction(FunctionId(4)));
+    assert!(import.original.write(&show).contains(gone));
+
+    // A project without any gets all of them.
+    let bare = read(r#"<Function ID="4" Type="Collection" Name="Walk in"/>"#);
+    let show = edit(&bare.show, Command::SetMonitor(settings()));
+    let file = bare.original.write(&show);
+    assert_eq!(line(&file, "<Monitor"), r#"<Monitor DisplayMode="1" ShowLabels="1">"#);
+    assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
+}
+
+#[test]
+fn a_picture_follows_a_function_with_another_number() {
+    // Number 9 is taken by a function that QLCrs cannot read.
+    let import = read(r#"<Function ID="9" Type="Unknown" Name="Old"/>"#);
+    let walk_in = Function {
+        name: "Walk in".into(),
+        kind: FunctionKind::Collection(Vec::new()),
+        ..read(SETTINGS).show.functions[&FunctionId(4)].clone()
+    };
+    let show = edit(&import.show, Command::PutFunction(FunctionId(9), walk_in));
+    let backdrop = Backdrop::OfFunctions([(FunctionId(9), "door.png".into())].into());
+    let show = edit(&show, Command::SetMonitor(Monitor { backdrop, ..Monitor::default() }));
+    let file = import.original.write(&show);
+    let back = read_project(&file, &Library::default()).unwrap().show;
+    let (&id, _) = back.functions.first_key_value().unwrap();
+    assert_ne!(id, FunctionId(9));
+    let expected = Backdrop::OfFunctions([(id, "door.png".into())].into());
+    assert_eq!(back.monitor.backdrop, expected);
+}
+
+#[test]
+fn a_project_in_another_folder_still_finds_its_pictures() {
+    let import = read(SETTINGS);
+    let mut original = import.original.clone();
+    original.leave(std::path::Path::new("/shows"));
+    let library = Library::default();
+    let companion = original.companion(&import.show);
+    let changed =
+        |file: &str| original.read_back(&import.show, file, &library, &companion).unwrap().changed;
+    let file = original.write(&import.show);
+    assert!(file.contains(r#"<BackgroundItem ID="4">/shows/door.png</BackgroundItem>"#), "{file}");
+    assert!(changed(&file).is_empty());
+    assert_eq!(changed(&file.replace("door", "window")), ["pictures behind the stage"]);
+    let style = "<ValueStyle>1</ValueStyle>";
+    assert_eq!(changed(&file.replace(style, "")), ["settings of the monitor"]);
 }

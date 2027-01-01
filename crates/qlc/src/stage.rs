@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use qlcrs_core::{FixtureId, Place, StagePlan, StageView};
+use qlcrs_core::{Backdrop, FixtureId, FunctionId, Place, StagePlan, StageView};
 use roxmltree::Node;
 
 use crate::fixture::{finite, rgb};
@@ -14,14 +14,28 @@ pub(crate) const MOVING_HEAD: &str = "moving_head.dae";
 pub(crate) const VIEWS: [StageView; 5] =
     [StageView::Flat, StageView::Top, StageView::Front, StageView::Right, StageView::Left];
 
-/// Reads the plan of the stage. How the values of channels are shown is in the same element, and is
-/// left out.
+/// Reads the plan of the stage, and how it and the values of channels are shown.
 pub(crate) fn read_stage(import: &mut Import, node: Node, skip: &mut impl FnMut(String)) {
     let mut unknown = 0;
     let mut places: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
     let mut is_left_out = false;
+    let monitor = &mut import.show.monitor;
+    monitor.shows_stage = node.attribute("DisplayMode").is_some_and(|mode| number(mode) == 1);
+    monitor.shows_names = node.attribute("ShowLabels") == Some("1");
+    let mut pictures = BTreeMap::new();
     for node in elements(node) {
+        let text = node.text().unwrap_or_default().trim();
+        let monitor = &mut import.show.monitor;
         match node.tag_name().name() {
+            "Font" => monitor.font = (!text.is_empty()).then(|| text.into()),
+            "ChannelStyle" => monitor.counts_in_fixture = number(text) == 1,
+            "ValueStyle" => monitor.is_in_percent = number(text) == 1,
+            "Background" if !text.is_empty() => monitor.backdrop = Backdrop::Picture(text.into()),
+            "Background" => {}
+            "BackgroundItem" => {
+                let id = node.attribute("ID").map(|id| FunctionId(number(id)));
+                pictures.extend(id.filter(|_| !text.is_empty()).map(|id| (id, text.to_owned())));
+            }
             "Grid" => {
                 let lens = import.show.stage.lens;
                 import.show.stage = StagePlan { lens, ..read_grid(node) };
@@ -47,6 +61,10 @@ pub(crate) fn read_stage(import: &mut Import, node: Node, skip: &mut impl FnMut(
             _ => is_left_out = true,
         }
     }
+    // QLC+ forgets these when it saves a file that has both.
+    if import.show.monitor.backdrop == Backdrop::None && !pictures.is_empty() {
+        import.show.monitor.backdrop = Backdrop::OfFunctions(pictures);
+    }
     for (id, mut places) in places {
         // QLC+ shows the fixture itself whenever it shows one of its heads.
         places.entry((0, 0)).or_default();
@@ -57,6 +75,21 @@ pub(crate) fn read_stage(import: &mut Import, node: Node, skip: &mut impl FnMut(
     }
     if unknown > 0 {
         import.skipped.push(Skipped::Places { count: unknown });
+    }
+}
+
+/// To be called once the show has its functions.
+pub(crate) fn drop_unknown_functions(import: &mut Import) {
+    let show = &mut import.show;
+    let Backdrop::OfFunctions(pictures) = &mut show.monitor.backdrop else { return };
+    let before = pictures.len();
+    pictures.retain(|id, _| show.functions.contains_key(id));
+    let count = before - pictures.len();
+    if pictures.is_empty() {
+        show.monitor.backdrop = Backdrop::None;
+    }
+    if count > 0 {
+        import.skipped.push(Skipped::Pictures { count });
     }
 }
 

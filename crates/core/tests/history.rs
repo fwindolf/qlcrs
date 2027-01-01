@@ -45,6 +45,10 @@ fn every_edit_can_be_undone_and_repeated() {
             vec![Place { position: [1.0, 2.0, 3.0], ..Place::default() }],
         )],
         vec![Command::SetStagePlan(StagePlan::default())],
+        vec![Command::SetMonitor(Monitor {
+            backdrop: Backdrop::OfFunctions([(SCENE, "red.png".into())].into()),
+            ..Monitor::default()
+        })],
         vec![channels_group(1, &[(PAR, 0)]), channels_group(2, &[(PAR_2, 0), (PAR, 1)])],
         vec![channels_group(3, &[]), channels_group(1, &[(PAR, 2)])],
         vec![Command::PutFunction(SCENE, with_channels_groups(&[1, 3]))],

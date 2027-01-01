@@ -1,11 +1,12 @@
 //! Writes the plan of the stage.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use qlcrs_core::{FixtureId, Place, Show, StagePlan};
+use qlcrs_core::{Backdrop, FixtureId, FunctionId, Monitor, Place, Show, StagePlan};
 
 use super::merge::merge;
-use super::{ENGINE, Element, Original, Part, Writer, update};
+use super::{ENGINE, Element, Original, Part, Writer, relocate, update};
 use crate::stage::{MOVING_HEAD, VIEWS};
 use crate::xml::number;
 
@@ -38,13 +39,16 @@ fn places(show: &Show) -> BTreeMap<PlaceId, &Place> {
 
 pub(super) fn write_stage(engine: &mut Element, before: &Writer, after: &Writer) {
     let (old, new) = (before.show, after.show);
-    if (&old.stage, &old.places) == (&new.stage, &new.places) {
+    if (&old.stage, &old.places, &old.monitor) == (&new.stage, &new.places, &new.monitor) {
         return;
     }
     let monitor = engine.child_or_new("Monitor", ENGINE);
     // QLC+ ignores the element without it.
     if monitor.attribute("DisplayMode").is_none() {
         monitor.set("DisplayMode", 0);
+    }
+    if old.monitor != new.monitor {
+        write_monitor(monitor, before, after);
     }
     let grids = (write_grid(&old.stage), write_grid(&new.stage));
     if grids.0 != grids.1 {
@@ -70,6 +74,63 @@ pub(super) fn write_stage(engine: &mut Element, before: &Writer, after: &Writer)
         }
         element
     });
+}
+
+fn write_monitor(element: &mut Element, before: &Writer, after: &Writer) {
+    let (old, new) = (&before.show.monitor, &after.show.monitor);
+    for (name, is_edited, value) in [
+        ("DisplayMode", old.shows_stage != new.shows_stage, new.shows_stage),
+        ("ShowLabels", old.shows_names != new.shows_names, new.shows_names),
+    ] {
+        if is_edited {
+            element.set(name, u8::from(value));
+        }
+    }
+    for (name, is_edited, value) in [
+        ("ChannelStyle", old.counts_in_fixture != new.counts_in_fixture, new.counts_in_fixture),
+        ("ValueStyle", old.is_in_percent != new.is_in_percent, new.is_in_percent),
+    ] {
+        if is_edited {
+            element.child_or_new(name, MONITOR).text = u8::from(value).to_string();
+        }
+    }
+    if old.font != new.font {
+        element.children.retain(|child| child.name != "Font");
+        if let Some(font) = &new.font {
+            element.child_or_new("Font", MONITOR).text.clone_from(font);
+        }
+    }
+    if old.backdrop != new.backdrop {
+        // The show does not have the pictures of functions that QLCrs cannot read.
+        let is_known = |item: &Element| {
+            let id = item.attribute("ID").map(|id| FunctionId(number(id)));
+            id.is_some_and(|id| before.show.functions.contains_key(&id))
+        };
+        let is_common = matches!(new.backdrop, Backdrop::Picture(_));
+        element.children.retain(|child| match child.name.as_str() {
+            "Background" => false,
+            "BackgroundItem" => !is_common && !is_known(child),
+            _ => true,
+        });
+        for picture in write_backdrop(after) {
+            let at = element.place_for(&picture.name, MONITOR);
+            element.children.insert(at, picture);
+        }
+    }
+}
+
+fn write_backdrop(writer: &Writer) -> Vec<Element> {
+    match &writer.show.monitor.backdrop {
+        Backdrop::None => Vec::new(),
+        Backdrop::Picture(picture) => vec![Element::new("Background").containing(picture)],
+        Backdrop::OfFunctions(pictures) => {
+            let item = |(id, picture): (&FunctionId, _)| {
+                let item = Element::new("BackgroundItem").with("ID", writer.ids.function(*id));
+                item.containing(picture)
+            };
+            pictures.iter().map(item).collect()
+        }
+    }
 }
 
 fn write_lens(monitor: &mut Element, lens: Option<[f32; 3]>) {
@@ -152,19 +213,28 @@ impl Original {
     }
 }
 
-/// What is not the same in `again`, the show as it is read from the file.
-pub(super) fn differences(
-    show: &Show,
-    again: &Show,
-    id_in_file: impl Fn(FixtureId) -> u32,
-) -> Vec<String> {
+/// What is not the same in the show as it is read from the file.
+pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>) -> Vec<String> {
+    let (show, again) = (wanted.show, found.show);
     let mut names = Vec::new();
     if again.stage != show.stage {
         names.push("size of the stage".into());
     }
+    let without_pictures =
+        |show: &Show| Monitor { backdrop: Backdrop::None, ..show.monitor.clone() };
+    if without_pictures(again) != without_pictures(show) {
+        names.push("settings of the monitor".into());
+    }
+    let mut pictures = write_backdrop(wanted);
+    if let Some(folder) = folder {
+        pictures.iter_mut().for_each(|picture| relocate(picture, folder));
+    }
+    if write_backdrop(found) != pictures {
+        names.push("pictures behind the stage".into());
+    }
     let mut left: BTreeSet<_> = again.places.keys().collect();
     for (&id, places) in &show.places {
-        let new = FixtureId(id_in_file(id));
+        let new = FixtureId(wanted.ids.fixture(id));
         left.remove(&new);
         if again.places.get(&new) != Some(places) {
             let name = show.fixtures.get(&id).map_or("", |fixture| &fixture.name);

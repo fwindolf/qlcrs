@@ -12,7 +12,7 @@ use roxmltree::Node;
 
 use crate::console::read_console;
 use crate::function::{Functions, child_speed};
-use crate::stage::read_stage;
+use crate::stage::{drop_unknown_functions, read_stage};
 use crate::write::{Element, Original, Part, Parts};
 use crate::xml::{child, child_name, child_text, elements, number, numbers, parse, text};
 use crate::{Companion, Error, Library};
@@ -61,6 +61,8 @@ pub enum Skipped {
     Startup { id: FunctionId },
     /// The function was left out or does not exist, so the button or slider does nothing.
     WidgetFunction { widget: String, id: FunctionId },
+    /// The stage has pictures for functions that are not in the show. They stay in the file.
+    Pictures { count: usize },
     /// The stage has places for fixtures that do not exist. QLC+ does not show them either.
     Places { count: usize },
     /// The channels group has channels that do not exist. QLC+ ignores them too.
@@ -112,6 +114,9 @@ impl fmt::Display for Skipped {
             }
             Self::Places { count } => {
                 write!(f, "stage: {count} places of fixtures that do not exist")
+            }
+            Self::Pictures { count } => {
+                write!(f, "stage: {count} pictures of functions that are not in the show")
             }
             Self::WidgetFunction { widget, id } => {
                 write!(f, "{widget}: does nothing, because function {} is missing", id.0)
@@ -173,6 +178,7 @@ pub fn read_project_with(
                 let (skipped, parts) = functions.finish(&mut import.show);
                 import.skipped.extend(skipped);
                 import.parts.extend(parts);
+                drop_unknown_functions(&mut import);
                 let startup = part.attribute("Autostart").and_then(|id| id.parse().ok());
                 // QLC+ writes the highest number for none.
                 if let Some(id) = startup.filter(|id| *id != u32::MAX).map(FunctionId) {

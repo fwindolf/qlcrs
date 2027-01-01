@@ -124,6 +124,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Modifier(_)
         | Part::Fixture(_)
         | Part::Stage
+        | Part::Monitor
         | Part::Places(_)
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,

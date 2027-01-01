@@ -276,7 +276,7 @@ impl Original {
         if again.startup != show.startup.map(|id| FunctionId(ids.function(id))) {
             names.push("function that starts with the show".into());
         }
-        names.extend(stage::differences(show, &again, |id| ids.fixture(id)));
+        names.extend(stage::differences(wanted, found, self.folder.as_deref()));
         names.extend(console::differences(wanted, found, self.folder.as_deref()));
         Ok(ReadBack { show: again, is_renumbered, changed: names })
     }

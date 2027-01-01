@@ -15,6 +15,8 @@ pub enum Part {
     Modifier(String),
     Fixture(FixtureId),
     Stage,
+    /// How values and the plan of the stage are shown.
+    Monitor,
     /// Where a fixture is on the stage.
     Places(FixtureId),
     Script(String),
@@ -41,6 +43,7 @@ impl fmt::Display for Part {
             Self::Modifier(name) => write!(f, "response curve {name}"),
             Self::Fixture(id) => write!(f, "fixture {}", id.0),
             Self::Stage => write!(f, "the stage"),
+            Self::Monitor => write!(f, "the settings of the monitor"),
             Self::Places(id) => write!(f, "the place of fixture {}", id.0),
             Self::Script(name) => write!(f, "script {name}"),
             Self::Group(id) => write!(f, "fixture group {}", id.0),
@@ -71,6 +74,7 @@ impl Command {
             Self::RemoveModifier(name) => Part::Modifier(name.clone()),
             Self::PutFixture(id, _) | Self::RemoveFixture(id) => Part::Fixture(*id),
             Self::SetStagePlan(_) => Part::Stage,
+            Self::SetMonitor(_) => Part::Monitor,
             Self::PutPlaces(id, _) => Part::Places(*id),
             Self::PutScript(name, _) | Self::RemoveScript(name) => Part::Script(name.clone()),
             Self::PutGroup(id, _) | Self::RemoveGroup(id) => Part::Group(*id),

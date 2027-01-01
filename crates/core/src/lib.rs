@@ -20,6 +20,7 @@ mod history;
 mod java_script;
 mod matrix;
 mod matrix_widget;
+mod monitor;
 mod pad;
 mod palette;
 mod part;
@@ -72,6 +73,7 @@ pub use matrix_widget::{
     MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,
     MatrixWidget, Primary,
 };
+pub use monitor::{Backdrop, Monitor};
 pub use pad::{PadAction, PadState};
 pub use palette::{Fan, FanAxis, FanOrder, FanShape, Look, Palette, PaletteId};
 pub use part::Part;

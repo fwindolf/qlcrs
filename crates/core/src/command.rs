@@ -9,8 +9,8 @@ use crate::console::{PadLights, check_widget};
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
     FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GrandMaster, GroupId,
-    InputProfile, Matrix, Modifier, Palette, PaletteId, PatternRef, Place, Scene, Show, StagePlan,
-    StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    InputProfile, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, Scene, Show,
+    StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -31,6 +31,7 @@ pub enum Command {
     RemoveFixture(FixtureId),
     /// Choosing the view of a flat plan also moves the places to where they are then.
     SetStagePlan(StagePlan),
+    SetMonitor(Monitor),
     /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
     /// it is not on the stage.
     PutPlaces(FixtureId, Vec<Place>),
@@ -356,6 +357,15 @@ impl Command {
                 }
                 Ok(undo)
             }
+            Self::SetMonitor(monitor) => {
+                let monitor = monitor.clone().tidy();
+                let mut functions = monitor.functions();
+                if let Some(id) = functions.find(|id| !show.functions.contains_key(id)) {
+                    return Err(CommandError::UnknownFunction(id));
+                }
+                drop(functions);
+                Ok(vec![Self::SetMonitor(std::mem::replace(&mut show.monitor, monitor))])
+            }
             Self::PutPlaces(id, places) => {
                 if !show.fixtures.contains_key(id) {
                     return Err(CommandError::UnknownFixture(*id));
@@ -471,6 +481,10 @@ impl Command {
                 if show.startup == Some(*id) {
                     show.startup = None;
                     undo.push(Self::SetStartup(Some(*id)));
+                }
+                if show.monitor.functions().any(|other| other == *id) {
+                    undo.push(Self::SetMonitor(show.monitor.clone()));
+                    show.monitor.remove_function(*id);
                 }
                 for (widget_id, widget) in &mut show.console {
                     if widget.functions().any(|function| function == *id) {

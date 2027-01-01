@@ -5,6 +5,8 @@ mod common;
 use common::*;
 use qlcrs_core::*;
 
+const SCENE: FunctionId = FunctionId(1);
+
 fn place(history: &mut History, fixture: FixtureId, places: &[Place]) -> Result<(), CommandError> {
     history.apply("test", "Edit", vec![Command::PutPlaces(fixture, places.to_vec())])
 }
@@ -81,5 +83,39 @@ fn choosing_a_view_moves_places_like_qlc() {
         // Only the first choice says what the plan means.
         history.apply("test", "Edit", vec![plan(StageView::Top)]).unwrap();
         assert_eq!(history.show().places, after.places);
+    }
+}
+
+#[test]
+fn a_picture_leaves_with_its_function() {
+    let mut history = rig();
+    let set = |backdrop| Command::SetMonitor(Monitor { backdrop, ..Monitor::default() });
+    let pictures = |ids: &[FunctionId]| {
+        Backdrop::OfFunctions(ids.iter().map(|&id| (id, "red.png".into())).collect())
+    };
+    let missing = FunctionId(99);
+    let result = history.apply("test", "Edit", vec![set(pictures(&[missing]))]);
+    assert_eq!(result, Err(CommandError::UnknownFunction(missing)));
+
+    let other = FunctionId(98);
+    let put = |id| Command::PutFunction(id, scene(&[(PAR, 0, 255)]));
+    history.apply("test", "Edit", vec![put(SCENE), put(other)]).unwrap();
+    history.apply("test", "Edit", vec![set(pictures(&[SCENE, other]))]).unwrap();
+    history.apply("test", "Edit", vec![Command::RemoveFunction(other)]).unwrap();
+    assert_eq!(history.show().monitor.backdrop, pictures(&[SCENE]));
+    history.apply("test", "Edit", vec![Command::RemoveFunction(SCENE)]).unwrap();
+    assert_eq!(history.show().monitor.backdrop, Backdrop::None);
+    history.undo().unwrap();
+    history.undo().unwrap();
+    assert_eq!(history.show().monitor.backdrop, pictures(&[SCENE, other]));
+}
+
+#[test]
+fn empty_texts_are_no_settings() {
+    let mut history = rig();
+    for backdrop in [Backdrop::Picture(String::new()), Backdrop::OfFunctions(Default::default())] {
+        let monitor = Monitor { backdrop, font: Some(String::new()), ..Monitor::default() };
+        history.apply("test", "Edit", vec![Command::SetMonitor(monitor)]).unwrap();
+        assert_eq!(history.show().monitor, Monitor::default());
     }
 }

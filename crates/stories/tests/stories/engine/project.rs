@@ -26,6 +26,17 @@ pub fn tests() -> Vec<Test> {
         grand_master_by_controller,
         live_edit_function,
         feedback_defaults,
+        monitor_numbering but "the values are not shown yet",
+        monitor_units but "the values are not shown yet",
+        monitor_font but "the values are not shown yet",
+        stage_view_fixtures but "the plan is not shown yet",
+        stage_view_place but "the plan is not shown yet",
+        stage_view_size but "the plan is not shown yet",
+        stage_view_gel but "the plan is not shown yet",
+        stage_view_background but "the plan is not shown yet",
+        stage_view_background_function but "the plan is not shown yet",
+        stage_view_labels but "the plan is not shown yet",
+        stage_view_direction but "the plan is not shown yet",
     ]
 }
 
@@ -72,6 +83,9 @@ fn startup_function_runs() {
     assert_eq!(stage.running(), []);
 }
 
+/// The fixture in [`FILE`].
+const LAMP: FixtureId = FixtureId(0);
+
 /// A project file from QLC+ in a folder of its own, opened in an engine.
 struct OpenFile {
     folder: PathBuf,
@@ -83,6 +97,8 @@ const FILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Workspace xmlns="http://www.qlcplus.org/Workspace" CurrentWindow="FunctionManager">
  <Creator><Name>Q Light Controller Plus</Name><Version>4.14.3</Version></Creator>
  <Engine>
+    <Fixture><Manufacturer>Generic</Manufacturer><Model>Generic</Model><Mode>Generic</Mode><ID>0</ID>
+      <Name>Lamp</Name><Universe>0</Universe><Address>0</Address><Channels>1</Channels></Fixture>
   <Function ID="10" Type="Collection" Name="Before"/>
   <Function ID="11" Type="Audio" Name="Intro"><Source>intro.mp3</Source></Function>
  </Engine>
@@ -264,4 +280,77 @@ fn feedback_defaults() {
     assert_eq!(PadLights::usual(&saved.console), Some(new));
     let lights = [1, 2, 3].map(|id| saved.console[&WidgetId(id)].pad().unwrap().lights());
     assert_eq!(lights, [new, new, own]);
+}
+
+/// Makes an edit, and checks that the project has it after the next start.
+fn is_kept(story: &str, command: Command) {
+    let mut file = OpenFile::new(story);
+    let before = file.engine.show().clone();
+    file.engine.apply("Test", "Edit", vec![command]).unwrap();
+    assert_ne!(*file.engine.show(), before);
+    let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap();
+    assert_eq!(saved.show, *file.engine.show());
+}
+
+fn monitor_is_kept(story: &str, monitor: Monitor) {
+    is_kept(story, Command::SetMonitor(monitor));
+}
+
+fn monitor_numbering() {
+    monitor_is_kept("numbering", Monitor { counts_in_fixture: true, ..Monitor::default() });
+}
+
+fn monitor_units() {
+    monitor_is_kept("units", Monitor { is_in_percent: true, ..Monitor::default() });
+}
+
+fn monitor_font() {
+    monitor_is_kept("font", Monitor { font: Some("Mono,20".into()), ..Monitor::default() });
+}
+
+fn stage_view_background() {
+    let backdrop = Backdrop::Picture("hall.png".into());
+    monitor_is_kept("background", Monitor { backdrop, ..Monitor::default() });
+}
+
+fn stage_view_background_function() {
+    let backdrop = Backdrop::OfFunctions([(IT, "door.png".into())].into());
+    monitor_is_kept("background-function", Monitor { backdrop, ..Monitor::default() });
+}
+
+fn stage_view_labels() {
+    monitor_is_kept("labels", Monitor { shows_names: true, ..Monitor::default() });
+}
+
+/// The same with a place of the lamp.
+fn place_is_kept(story: &str, place: Place) {
+    is_kept(story, Command::PutPlaces(LAMP, vec![place]));
+}
+
+fn stage_view_fixtures() {
+    let mut file = OpenFile::new("fixtures");
+    for places in [vec![Place::default()], Vec::new()] {
+        file.engine.apply("Test", "Edit", vec![Command::PutPlaces(LAMP, places.clone())]).unwrap();
+        let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap();
+        assert_eq!(saved.show.places.contains_key(&LAMP), !places.is_empty());
+    }
+}
+
+fn stage_view_place() {
+    let position = [1200.0, 800.0, 0.0];
+    place_is_kept("place", Place { position, rotation: [0.0, 45.0, 0.0], ..Place::default() });
+}
+
+fn stage_view_gel() {
+    place_is_kept("gel", Place { gel: Some(0xff_8000), ..Place::default() });
+}
+
+fn stage_view_size() {
+    let plan = StagePlan { size: [12, 4, 9], is_in_feet: true, ..StagePlan::default() };
+    is_kept("size", Command::SetStagePlan(plan));
+}
+
+fn stage_view_direction() {
+    let plan = StagePlan { view: StageView::Front, ..StagePlan::default() };
+    is_kept("direction", Command::SetStagePlan(plan));
 }
