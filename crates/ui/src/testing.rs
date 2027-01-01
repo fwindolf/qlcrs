@@ -223,6 +223,8 @@ impl Screen {
 
     /// Waits until the engine has done and answered everything that was asked before.
     pub fn settle(&self, cx: &mut TestAppContext) {
+        // What is only asked after a dialog has closed would come too late otherwise.
+        cx.run_until_parked();
         let on = self.session.read_with(cx, |session, _| session.now().live.blackout);
         self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(!on), cx));
         // It reads and writes files beside everything else.
