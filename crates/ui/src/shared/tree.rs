@@ -47,3 +47,9 @@ pub fn replace_items(tree: &Entity<TreeState>, items: Vec<TreeItem>, cx: &mut Ap
 pub fn search_field(search: &Entity<InputState>) -> Input {
     Input::new(search).prefix(Icon::new(IconName::Search).small()).cleanable(true)
 }
+
+/// Whether every word of the search is in the name, in any order.
+pub fn fits(name: &str, search: &str) -> bool {
+    let (name, search) = (name.to_lowercase(), search.to_lowercase());
+    search.split_whitespace().all(|word| name.contains(word))
+}

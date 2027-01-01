@@ -444,7 +444,8 @@ impl Board {
         cursor: u32,
     ) -> Result<Option<Edit>> {
         let mut copy = function.clone();
-        let label = format!("{what} {}", copy.name);
+        let id = self.show.next_function_id();
+        let label = tr!("{what} {name}", what, name = name_of(id, function));
         copy.name = tr!("{name} (Copy)", name = copy.name);
         let raw = duration.or_else(|| copy.own_length()).unwrap_or(0);
         let length = self.in_ms(copy.tempo, raw);
@@ -456,7 +457,6 @@ impl Board {
             sequence.timing = Timing { order: RunOrder::Once, backward: false, ..sequence.timing };
             scene = Some(sequence.scene);
         }
-        let id = self.show.next_function_id();
         let commands = vec![Command::PutFunction(id, copy)];
         let made = Made { commands, function: id, duration, scene };
         self.put(label, made, (track, None), cursor, length)

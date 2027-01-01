@@ -24,7 +24,7 @@ use qlcrs_language::{count, heard, text, tr};
 
 use super::address_tool::ask_for_address;
 use super::definition::{Start, edit_definition};
-use super::online::{FocusedRows, Online, fits, problem_line, title_of, type_list};
+use super::online::{FocusedRows, Online, problem_line, title_of, type_list};
 use super::update_library::{update_library, what_moves};
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -32,7 +32,7 @@ use crate::shared::dialog::{ask_when, choose, tell};
 use crate::shared::file::pick_file;
 use crate::shared::number_field::NumberField;
 use crate::shared::parts::{empty, form_line, number, tool, universe_name};
-use crate::shared::tree::{folder_sign, search_field, tree_row};
+use crate::shared::tree::{fits, folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
 /// In rems.
@@ -341,7 +341,7 @@ impl FixtureForm {
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = self.search.read(cx).value().to_lowercase();
+        let search = self.search.read(cx).value();
         let searching = !search.trim().is_empty();
         self.found = 0;
         let mut items = Vec::new();
@@ -553,7 +553,7 @@ impl FixtureForm {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
-        let search = self.search.read(cx).value().to_lowercase();
+        let search = self.search.read(cx).value();
         if search.trim().is_empty() {
             return (None, None);
         }

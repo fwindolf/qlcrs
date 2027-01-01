@@ -676,3 +676,14 @@ fn typing_names_a_widget_as_soon_as_its_properties_open(cx: &mut TestAppContext)
         screen.wait(cx, |session| session.now().show.console[&A].caption == "Curtain");
     }
 }
+
+#[gpui_kit::test]
+fn the_edit_that_collapses_a_frame_without_a_caption_says_what_it_was(cx: &mut TestAppContext) {
+    let frame = widget((20, 20), 50, WidgetKind::Frame(super::edits::frame(false)));
+    let frame = Widget { caption: String::new(), ..frame };
+    let screen = design("collapse-unnamed", vec![(A, frame)], cx);
+    for label in ["Collapse frame", "Expand frame"] {
+        screen.click(("collapse", A.0 as usize), cx);
+        screen.wait(cx, |session| session.now().history.undo.as_deref() == Some(label));
+    }
+}

@@ -503,7 +503,7 @@ impl Console {
             return cx.notify();
         }
         let what = if frame.collapsed { tr!("Collapse") } else { tr!("Expand") };
-        let label = format!("{what} {}", widget.caption);
+        let label = editing::label(&self.session.read(cx).now().show, what, &[id]);
         self.session.update(cx, |session, cx| {
             session.edit(label, vec![Command::PutWidget(id, widget)], cx);
         });

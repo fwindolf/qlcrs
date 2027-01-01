@@ -14,7 +14,7 @@ use qlcrs_language::tr;
 
 use super::{Desk, Fader, Field, OFF, PER_PAGE};
 use crate::shared::channel_mark::channel_mark;
-use crate::shared::fader::{fader as draw_fader, value_button};
+use crate::shared::fader::{fader as draw_fader, percent, value_button};
 use crate::shared::parts::{empty, number};
 use crate::theme::{colours, sizes};
 
@@ -233,8 +233,7 @@ impl Desk {
         let groups = show.channels_groups.iter().map(|(id, group)| {
             let fader = Fader::Group(*id);
             let name = SharedString::from(group.name.clone());
-            let percent = (f32::from(self.value_of(fader, cx)) / 2.55).round();
-            let shown = SharedString::from(format!("{percent}%"));
+            let shown = percent(self.value_of(fader, cx)).into();
             let is_held = self.is_held(fader, cx);
             let id = *id;
             let reset = reset_button(fader, is_held, tr!("Reset all channels of the group"), &name)

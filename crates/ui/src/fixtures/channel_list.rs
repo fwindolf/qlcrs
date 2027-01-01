@@ -20,7 +20,7 @@ use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::channel_mark::{channel_kind, channel_mark};
 use crate::shared::parts::{empty, universe_name};
-use crate::shared::tree::{folder_sign, search_field, tree_row};
+use crate::shared::tree::{fits, folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
 actions!(channel_list, [PressChannel]);
@@ -150,18 +150,14 @@ impl ChannelList {
 
     /// Everything that fits the search. All channels of a fixture stay if its name fits.
     fn list(&mut self, cx: &mut Context<Self>) {
-        let search = self.search.read(cx).value().to_lowercase();
+        let search = self.search.read(cx).value();
         let searching = !search.trim().is_empty();
-        let fits = |fixture: &str, channel: &str| {
-            let (fixture, channel) = (fixture.to_lowercase(), channel.to_lowercase());
-            search.split_whitespace().all(|word| fixture.contains(word) || channel.contains(word))
-        };
         let mut universes: BTreeMap<u16, Vec<TreeItem>> = BTreeMap::new();
         for id in in_order(&self.show, self.show.fixtures.keys().copied()) {
             let fixture = &self.show.fixtures[&id];
             let channels = self.show.channels(fixture).into_iter().flatten().enumerate();
             let channels: Vec<_> = channels
-                .filter(|(_, channel)| fits(&fixture.name, &channel.name))
+                .filter(|(_, channel)| fits(&format!("{} {}", fixture.name, channel.name), &search))
                 .map(|(at, channel)| {
                     TreeItem::new(item_of((id, at as u16)), format!("{}: {}", at + 1, channel.name))
                 })
@@ -171,7 +167,7 @@ impl ChannelList {
             }
             let item = Row::Fixture(id).item();
             // Not if only the name of the fixture is searched.
-            let is_open = self.open.contains(&item) || (searching && !fits(&fixture.name, ""));
+            let is_open = self.open.contains(&item) || (searching && !fits(&fixture.name, &search));
             let item = TreeItem::new(item, fixture.name.clone()).expanded(is_open);
             universes.entry(fixture.universe).or_default().push(item.children(channels));
         }

@@ -13,7 +13,7 @@ use qlcrs_language::{count, tr};
 use crate::icons::QlcIcon;
 use crate::shared::dialog::ask_when;
 use crate::shared::parts::{address_of, empty, number, universe_name};
-use crate::shared::tree::{folder_sign, id_of, item_of, search_field, tree_row};
+use crate::shared::tree::{fits, folder_sign, id_of, item_of, search_field, tree_row};
 use crate::theme::colours;
 
 pub type Head = (FixtureId, u16);
@@ -118,11 +118,8 @@ impl FixturePicker {
 
     fn list(&mut self, cx: &mut Context<Self>) {
         let mut chosen: BTreeSet<_> = self.chosen(cx).into_iter().collect();
-        let search = self.search.read(cx).value().to_lowercase();
-        let fits = |offer: &&Offer| {
-            let name = self.show.fixtures[&offer.id].name.to_lowercase();
-            search.split_whitespace().all(|word| name.contains(word))
-        };
+        let search = self.search.read(cx).value();
+        let is_found = |offer: &&Offer| fits(&self.show.fixtures[&offer.id].name, &search);
         let item_of_fixture = |offer: &Offer| {
             let id = offer.id;
             let item = TreeItem::new(item_of(id.0), self.show.fixtures[&id].name.clone());
@@ -140,7 +137,7 @@ impl FixturePicker {
             item.folder(true).expanded(some > 0 && some < offer.heads.len()).children(heads)
         };
         let universes = self.offered.iter().map(|(&universe, offers)| {
-            let fixtures: Vec<_> = offers.iter().filter(fits).map(item_of_fixture).collect();
+            let fixtures: Vec<_> = offers.iter().filter(is_found).map(item_of_fixture).collect();
             (universe, fixtures)
         });
         let items =
@@ -151,11 +148,7 @@ impl FixturePicker {
             });
         let mut named: Vec<_> = (self.show.groups.iter())
             .map(|(id, group)| (item_of_group(*id), &group.name))
-            .filter(|(item, name)| {
-                let name = name.to_lowercase();
-                self.groups.contains_key(&**item)
-                    && search.split_whitespace().all(|word| name.contains(word))
-            })
+            .filter(|(item, name)| self.groups.contains_key(&**item) && fits(name, &search))
             .collect();
         named.sort_by_key(|(_, name)| name.to_lowercase());
         let groups = named.into_iter().map(|(item, name)| TreeItem::new(item, name.clone()));

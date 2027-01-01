@@ -127,6 +127,7 @@ fn a_copy_keeps_the_length_of_its_item() {
     let board = board(&[&[item(CIRCLE, 0, Some(6000))]]);
     let circle = &board.show.functions[&CIRCLE];
     let copy = board.put_copy("Paste", (circle, Some(6000)), Some(0), 6000).unwrap().unwrap();
+    assert_eq!(copy.label, "Paste Circle");
     let after = board.after(&copy);
     assert_eq!(after.places(), [[(0, 6000), (6000, 12_000)]]);
     let name = &after.show.functions[&after.item(copy.item.unwrap()).unwrap().function].name;

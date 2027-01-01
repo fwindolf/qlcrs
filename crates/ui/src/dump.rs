@@ -24,7 +24,7 @@ use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::name_of;
 use crate::shared::parts::{empty, form_line, tool};
-use crate::shared::tree::search_field;
+use crate::shared::tree::{fits, search_field};
 use crate::theme::{colours, sizes};
 
 /// In rems.
@@ -188,10 +188,8 @@ impl DumpForm {
             Target::Button => widgets(|kind| matches!(kind, WidgetKind::Button(_))),
             Target::Slider => widgets(|kind| matches!(kind, WidgetKind::Slider(_))),
         };
-        let search = self.search.read(cx).value().to_lowercase();
-        all.retain(|(_, name)| {
-            search.split_whitespace().all(|it| name.to_lowercase().contains(it))
-        });
+        let search = self.search.read(cx).value();
+        all.retain(|(_, name)| fits(name, &search));
         // What is ticked already must not wait unseen below the others.
         all.sort_by_cached_key(|(id, name)| (!self.has(*id), name.to_lowercase(), *id));
         self.targets = all.into_iter().map(|(id, name)| (id, name.into())).collect();

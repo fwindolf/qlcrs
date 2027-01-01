@@ -22,12 +22,6 @@ pub fn title_of(it: &OnlineType) -> String {
     format!("{} {}", it.manufacturer, it.model)
 }
 
-/// Whether every word of `search`, which is in lower case, is in the name.
-pub fn fits(name: &str, search: &str) -> bool {
-    let name = name.to_lowercase();
-    search.split_whitespace().all(|word| name.contains(word))
-}
-
 /// Why something did not work, in the window that asked for it.
 pub fn problem_line(id: &'static str, problem: &SharedString, cx: &App) -> AnyElement {
     let problem = heard(problem);

@@ -13,12 +13,12 @@ use qlcrs_api::{Answer, LibraryItem, LibraryKey, OnlineState, OnlineType, Reques
 use qlcrs_core::{Command, DefKey, FixtureDef, Show};
 use qlcrs_language::{count, heard, tr};
 
-use super::online::{FocusedRows, fits, problem_line, title_of, type_list};
+use super::online::{FocusedRows, problem_line, title_of, type_list};
 use crate::session::Session;
 use crate::shared::dialog::{ask_when, tell};
 use crate::shared::form::group;
 use crate::shared::parts::empty;
-use crate::shared::tree::search_field;
+use crate::shared::tree::{fits, search_field};
 use crate::theme::colours;
 
 /// In rems.
@@ -397,7 +397,7 @@ impl Render for UpdateForm {
                     cx.notify();
                 }),
             );
-        let search = self.search.read(cx).value().to_lowercase();
+        let search = self.search.read(cx).value();
         let all = self.of(self.shown).filter(|it| fits(&title_of(it), &search));
         let all: Vec<_> = all.cloned().collect();
         let list = match all.is_empty() {

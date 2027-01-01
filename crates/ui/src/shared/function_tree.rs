@@ -6,6 +6,7 @@ use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
 use qlcrs_language::{text, translate};
 
 use crate::icons::QlcIcon;
+use crate::shared::tree::fits;
 
 pub struct Kind {
     /// In English, because folders and settings are kept with it.
@@ -100,11 +101,10 @@ pub fn wanted_by_type(
     search: &str,
     wanted: impl Fn(FunctionId, &Function) -> bool,
 ) -> Vec<Folder> {
-    let search = search.to_lowercase();
     let mut fitting: Vec<_> = (show.functions.iter())
         .filter(|&(&id, function)| !function.hidden && wanted(id, function))
         .map(|(&id, function)| (name_of(id, function).to_lowercase(), id, function))
-        .filter(|(name, ..)| search.split_whitespace().all(|word| name.contains(word)))
+        .filter(|(name, ..)| fits(name, search))
         .collect();
     fitting.sort_by(|(a, a_id, _), (b, b_id, _)| (a, a_id).cmp(&(b, b_id)));
     let mut kinds: BTreeMap<usize, Folder> = BTreeMap::new();

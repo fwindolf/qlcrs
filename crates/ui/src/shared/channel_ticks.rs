@@ -18,7 +18,7 @@ use crate::shared::channel_mark::{channel_kind, channel_mark};
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::ask;
 use crate::shared::parts::{empty, universe_name};
-use crate::shared::tree::{folder_sign, search_field, tree_row};
+use crate::shared::tree::{fits, folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
 /// How high the tree is, in rems.
@@ -153,14 +153,11 @@ impl ChannelTicks {
 
     /// The channels that fit the search. All channels of a fixture fit with its name.
     fn found(&self, cx: &App) -> Vec<(FixtureId, &Fixture, Defs<'_>)> {
-        let search = self.search.read(cx).value().to_lowercase();
-        let fits = |fixture: &str, channel: &str| {
-            let (fixture, channel) = (fixture.to_lowercase(), channel.to_lowercase());
-            search.split_whitespace().all(|word| fixture.contains(word) || channel.contains(word))
-        };
+        let search = self.search.read(cx).value();
         let fixtures = self.show.fixtures.iter().map(|(&id, fixture)| {
-            let fits = |channel: &ChannelDef| fits(&fixture.name, &channel.name);
-            let channels: Defs<'_> = self.channels(id).filter(|(_, it)| fits(it)).collect();
+            let is_found =
+                |channel: &ChannelDef| fits(&format!("{} {}", fixture.name, channel.name), &search);
+            let channels: Defs<'_> = self.channels(id).filter(|(_, it)| is_found(it)).collect();
             (id, fixture, channels)
         });
         fixtures.filter(|(.., channels)| !channels.is_empty()).collect()

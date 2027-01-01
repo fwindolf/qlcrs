@@ -8,6 +8,7 @@ use qlcrs_core::{Fixture, FixtureId, GroupId, Show};
 use qlcrs_language::tr;
 
 use crate::shared::parts::universe_name;
+use crate::shared::tree::fits;
 
 /// A fixture is in the list once for its universe and once for each of its groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,11 +107,6 @@ pub fn members(show: &Show, group: GroupId) -> Vec<FixtureId> {
 /// Universes with fixtures, and then all groups. With a search only what has all its words in the
 /// name. If that is a universe or group, everything in it stays.
 pub fn branches(show: &Show, search: &str) -> Vec<Branch> {
-    let search = search.to_lowercase();
-    let fits = |name: &str| {
-        let name = name.to_lowercase();
-        search.split_whitespace().all(|word| name.contains(word))
-    };
     let mut universes: BTreeMap<u16, Vec<FixtureId>> = BTreeMap::new();
     for id in in_order(show, show.fixtures.keys().copied()) {
         universes.entry(show.fixtures[&id].universe).or_default().push(id);
@@ -128,8 +124,8 @@ pub fn branches(show: &Show, search: &str) -> Vec<Branch> {
     universes
         .chain(groups)
         .filter_map(|mut branch| {
-            if !fits(&branch.name) {
-                branch.fixtures.retain(|id| fits(&show.fixtures[id].name));
+            if !fits(&branch.name, search) {
+                branch.fixtures.retain(|id| fits(&show.fixtures[id].name, search));
                 if branch.fixtures.is_empty() {
                     return None;
                 }
