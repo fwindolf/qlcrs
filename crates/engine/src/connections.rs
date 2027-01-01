@@ -74,7 +74,14 @@ pub struct Connections {
 
 /// What the adapters told and the engine has not looked at yet.
 #[derive(Default)]
-struct Reports(Mutex<VecDeque<Waiting>>);
+struct Reports(Mutex<Backlog>);
+
+#[derive(Default)]
+struct Backlog {
+    waiting: VecDeque<Waiting>,
+    /// The older ones are somewhere else for a moment. The rest has to wait for them.
+    is_thinned: bool,
+}
 
 struct Waiting {
     adapter: String,
@@ -83,26 +90,44 @@ struct Waiting {
 }
 
 impl Reports {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<Waiting>> {
+    fn lock(&self) -> MutexGuard<'_, Backlog> {
         self.0.lock().expect("no thread panics while it holds the lock")
     }
 
     /// Never waits. In a flood, what a later report replaces is left out, so that the last value of
     /// every control arrives.
     fn push(&self, report: Waiting) {
-        let mut waiting = self.lock();
-        if waiting.len() == LONGEST_BACKLOG {
-            let mut later = HashSet::new();
-            let is_latest: Vec<_> =
-                waiting.iter().rev().map(|report| later.insert(report.subject())).collect();
-            let mut is_latest = is_latest.into_iter().rev();
-            waiting.retain(|_| is_latest.next().expect("there is one for each"));
-            // No real device has that many controls.
-            let excess = waiting.len().saturating_sub(LONGEST_BACKLOG / 2);
-            waiting.drain(..excess);
+        let mut backlog = self.lock();
+        backlog.waiting.push_back(report);
+        if backlog.waiting.len() < LONGEST_BACKLOG || backlog.is_thinned {
+            return;
         }
-        waiting.push_back(report);
+        backlog.is_thinned = true;
+        let mut older = mem::take(&mut backlog.waiting);
+        // This takes longer than a tick, which needs the lock.
+        drop(backlog);
+        thin(&mut older);
+        let mut backlog = self.lock();
+        older.append(&mut backlog.waiting);
+        *backlog = Backlog { waiting: older, is_thinned: false };
     }
+
+    fn take(&self, most: usize) -> Vec<Waiting> {
+        let mut backlog = self.lock();
+        let count = if backlog.is_thinned { 0 } else { backlog.waiting.len().min(most) };
+        backlog.waiting.drain(..count).collect()
+    }
+}
+
+fn thin(waiting: &mut VecDeque<Waiting>) {
+    let mut later = HashSet::new();
+    let is_latest: Vec<_> =
+        waiting.iter().rev().map(|report| later.insert(report.subject())).collect();
+    let mut is_latest = is_latest.into_iter().rev();
+    waiting.retain(|_| is_latest.next().expect("there is one for each"));
+    // No real device has that many controls.
+    let excess = waiting.len().saturating_sub(LONGEST_BACKLOG / 2);
+    waiting.drain(..excess);
 }
 
 impl Waiting {
@@ -394,11 +419,7 @@ impl Connections {
     pub fn take_reports(&mut self) -> Vec<(Instant, Report)> {
         let mut rest = Vec::new();
         // A flood from a device must not stop the show.
-        let mut waiting = self.reports.lock();
-        let count = waiting.len().min(MOST_REPORTS);
-        let reports: Vec<_> = waiting.drain(..count).collect();
-        drop(waiting);
-        for Waiting { adapter, at, event } in reports {
+        for Waiting { adapter, at, event } in self.reports.take(MOST_REPORTS) {
             self.take_report(adapter, event, |report| rest.push((at, report)));
         }
         rest

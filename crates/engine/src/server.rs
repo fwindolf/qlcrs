@@ -22,7 +22,7 @@ use crate::library::{self, Shelf};
 use crate::online::Online;
 use crate::project::{open_definition, open_fixture_list, open_project};
 use crate::save::write_definition;
-use crate::{Engine, OTHER_OPENED, Replaced, Saved, Unsaved, rights};
+use crate::{Engine, OTHER_CHOSEN, Replaced, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
@@ -346,7 +346,10 @@ struct OutboxState {
     frames: Option<Vec<Vec<u8>>>,
     /// The latest ones that were waiting. The same again would only make the client draw again.
     latest_frames: Option<Vec<Vec<u8>>>,
+    /// Nothing can be sent any more. What the client has asked before it left still counts.
     closed: bool,
+    /// The client is too slow, so nothing that it asks counts any more.
+    given_up: bool,
     /// How many requests have no answer yet.
     asked: usize,
     asked_bytes: usize,
@@ -373,7 +376,7 @@ impl Outbox {
             state.queue.push_back(FromEngine::Refused(
                 "The program was too slow to follow the show.".into(),
             ));
-            state.closed = true;
+            (state.closed, state.given_up) = (true, true);
             self.has_room.notify_all();
         }
         self.changed.notify_all();
@@ -385,11 +388,11 @@ impl Outbox {
         let is_full = |state: &mut OutboxState| {
             let has_room =
                 state.asked < MOST_ASKED && state.asked_bytes + bytes <= MOST_ASKED_BYTES;
-            !state.closed && state.asked > 0 && !has_room
+            !state.given_up && state.asked > 0 && !has_room
         };
         let state = self.has_room.wait_while(self.lock(), is_full);
         let mut state = state.expect("no thread panics while it holds the lock");
-        if state.closed {
+        if state.given_up {
             return None;
         }
         state.asked += 1;
@@ -415,7 +418,6 @@ impl Outbox {
     fn close(&self) {
         self.lock().closed = true;
         self.changed.notify_all();
-        self.has_room.notify_all();
     }
 
     /// Waits for the next message. Returns `None` at the end.
@@ -570,8 +572,8 @@ impl Clients {
         result: Result<Project, String>,
     ) -> Result<Answer, String> {
         let client = self.0.get_mut(&asked.client).ok_or("the client is gone")?;
-        let is_latest = client.loading == Some(asked.id);
-        if is_latest {
+        let has_chosen_other = client.loading.is_some_and(|latest| latest != asked.id);
+        if !has_chosen_other {
             client.loading = None;
         }
         let Project { import, unsaved } = result?;
@@ -580,12 +582,14 @@ impl Clients {
         }
         // Whoever may not start programs could do it with the scripts of an own project.
         rights::check_opening(&client.info.rights, &import.show)?;
-        if !is_latest {
-            return Err(OTHER_OPENED.into());
+        if has_chosen_other {
+            return Err(OTHER_CHOSEN.into());
         }
-        engine.check_replacing(load.replaces)?;
+        engine.check_replacing(&load.replaces)?;
+        let set_since = engine.set_since(&load.replaces);
         let skipped = import.skipped.iter().map(ToString::to_string).collect();
         engine.open(Some(load.path), import.show, import.original, *unsaved);
+        set_since.into_iter().for_each(|action| engine.act(action));
         Ok(Answer::Opened { skipped })
     }
 
@@ -604,7 +608,7 @@ impl Clients {
 
     /// Whether nothing reaches this client any more, so that it must not go on as if it saw the show.
     fn is_cut_off(&self, id: ClientId) -> bool {
-        self.0.get(&id).is_some_and(|client| client.outbox.lock().closed)
+        self.0.get(&id).is_some_and(|client| client.outbox.lock().given_up)
     }
 
     fn drop_cut_off(&mut self, engine: &mut Engine) {
@@ -967,6 +971,23 @@ mod tests {
     }
 
     #[test]
+    fn the_last_request_of_a_client_that_has_left_still_counts() {
+        let socket = format!("qlcrs-last-request-{}", std::process::id());
+        let server = Server::listen(&socket, Library::default(), None).unwrap();
+        let mut engine = Engine::new(Show::default(), |_| None);
+        let (mut clients, outbox) = (Clients::default(), Arc::<Outbox>::default());
+        let info = ClientInfo { name: "Window".into(), rights: Right::ALL.into() };
+        let joined = Incoming::Joined { client: 1, info, outbox: outbox.clone() };
+        assert!(clients.take(&mut engine, &server, joined));
+        // What happens when a message cannot be sent any more.
+        outbox.close();
+        clients.drop_cut_off(&mut engine);
+        let asked = outbox.wait_for_room(1, 0, 10).unwrap();
+        let ends = Incoming::Ask { asked, request: Request::Shutdown };
+        assert!(!clients.take(&mut engine, &server, ends));
+    }
+
+    #[test]
     fn a_client_waits_when_too_many_of_its_requests_have_no_answer() {
         for (most, bytes) in [(MOST_ASKED, 0), (4, MOST_ASKED_BYTES / 4)] {
             let outbox = Arc::<Outbox>::default();
@@ -981,8 +1002,11 @@ mod tests {
             });
             open.pop();
             let asked = told.recv_timeout(Duration::from_secs(30)).unwrap();
-            assert!(told.try_recv().is_err(), "{most} requests");
-            outbox.close();
+            let more = told.recv_timeout(Duration::from_millis(50));
+            assert!(more.is_err(), "{most} requests");
+            for _ in 0..=LONGEST_QUEUE {
+                outbox.push(FromEngine::Event(Event::Clients(BTreeMap::new())));
+            }
             // The thread ends, although nothing was answered.
             let end = told.recv_timeout(Duration::from_secs(30)).err();
             assert_eq!(end, Some(RecvTimeoutError::Disconnected));

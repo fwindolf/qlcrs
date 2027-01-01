@@ -33,6 +33,7 @@ pub const SAID: &[&str] = &[
     "The program was too slow to follow the show.",
     "This was not done, because of a mistake in QLCrs.",
     "This computer is too busy for that. Try it again in a moment.",
+    "The project was not opened, because another one was chosen in the meantime.",
     "The project was not opened, because another one was opened in the meantime.",
     "The project was not opened, because the show was changed in the meantime.",
     "The project was not opened, because the show is running now.",

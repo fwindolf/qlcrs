@@ -1251,9 +1251,13 @@ struct SlowProject {
 impl SlowProject {
     /// The peer asks for it, and the engine has begun to read it.
     fn open(peer: &mut Peer) -> Self {
+        Self::ask(peer, Request::Open)
+    }
+
+    fn ask(peer: &mut Peer, request: fn(PathBuf) -> Request) -> Self {
         let pipe = std::env::temp_dir().join(format!("{}.qxw", socket("slow-project")));
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-        let asked = peer.client.ask(Request::Open(pipe.clone())).unwrap();
+        let asked = peer.client.ask(request(pipe.clone())).unwrap();
         // It can only be opened for writing once somebody reads.
         let writer = std::fs::File::options().write(true).open(&pipe).unwrap();
         Self { pipe, writer, asked }
@@ -1340,6 +1344,41 @@ fn the_project_that_was_chosen_last_is_opened() {
     let other = "The project was not opened, because another one was opened in the meantime.";
     assert_eq!(slow.arrive(&mut anna), Err(other.into()));
     assert_eq!(anna.mirror.now.number, opened);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_that_cannot_be_read_does_not_keep_another_from_opening() {
+    let (socket, _) = start("broken-project");
+    let mut anna = Peer::join(&socket, "Anna");
+    let first = SlowProject::open(&mut anna);
+    let second = SlowProject::open(&mut anna);
+    let other = "The project was not opened, because another one was chosen in the meantime.";
+    assert_eq!(first.arrive(&mut anna), Err(other.into()));
+    assert!(anna.ask(Request::Open("/nothing/here.qxw".into())).is_err());
+    let answer = second.arrive(&mut anna);
+    assert!(matches!(answer, Ok(Answer::Opened { .. })), "{answer:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_set_while_a_project_is_read_counts_for_it() {
+    for request in [Request::Open, Request::OpenAgain] {
+        let (socket, _) = start("set-meanwhile");
+        let mut anna = Peer::join(&socket, "Anna");
+        let slow = SlowProject::ask(&mut anna, request);
+        // What a window lets go of when the engine has crashed.
+        anna.ask(Request::Operate(DeskAction::Release(WidgetId(6)))).unwrap();
+        for action in
+            [LiveAction::Blackout(true), LiveAction::GrandMaster(77), LiveAction::Operate(true)]
+        {
+            anna.ask(Request::Act(action)).unwrap();
+        }
+        let answer = slow.arrive(&mut anna);
+        assert!(matches!(answer, Ok(Answer::Opened { .. })), "{answer:?}");
+        anna.until(|now| now.live.blackout && now.live.grand_master == 77 && now.live.operating);
+        assert_ne!(*anna.mirror.now.show, Show::default());
+    }
 }
 
 #[test]

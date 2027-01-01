@@ -442,6 +442,7 @@ These differences are left out of the comparison instead (`can_compare` in `crat
 | QLC+ 4.14.3 | QLCrs |
 | --- | --- |
 | Flashing a scene that runs already does nothing, and then the scene starts anew. | The flash adds to the scene, which goes on. |
+| Of several people who hold the same flash button, the first one who lets go ends the flash. | It goes on until the last one lets go, because nobody can see who else holds it. |
 | Of several submasters in a frame and the frames in it, moving one forgets the others or dims twice. | All of them multiply. |
 | Turning on or dimming a frame gives a function the level of a slider in it, even if the slider is at 0 and another widget started the function. | Only widgets that are in use count. |
 | A slider changes the level of a chaser after the steps of the same tick, so a step that just ended keeps the old level while it fades out. | The level comes first. |

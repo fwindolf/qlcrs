@@ -55,13 +55,14 @@ use sounds::Sounds;
 /// Why a project that was read late is not opened.
 const OTHER_OPENED: &str =
     "The project was not opened, because another one was opened in the meantime.";
+const OTHER_CHOSEN: &str =
+    "The project was not opened, because another one was chosen in the meantime.";
 
 /// The show that somebody wants to replace, as they know it.
 pub(crate) struct Replaced {
     opened: u64,
     number: u64,
-    is_operated: bool,
-    is_running: bool,
+    live: LiveState,
 }
 
 pub struct Engine {
@@ -289,13 +290,11 @@ impl Engine {
 
     /// For [`Self::check_replacing`], when somebody decides to open another project.
     pub(crate) fn replaced(&self) -> Replaced {
-        let live = self.playback.state();
-        let (is_operated, is_running) = (live.operating, !live.active.is_empty());
-        Replaced { opened: self.opened, number: self.number, is_operated, is_running }
+        Replaced { opened: self.opened, number: self.number, live: self.playback.state() }
     }
 
     /// Refuses to replace a show that is another one by now than the one that was to go.
-    pub(crate) fn check_replacing(&self, before: Replaced) -> Result<(), String> {
+    pub(crate) fn check_replacing(&self, before: &Replaced) -> Result<(), String> {
         let now = self.replaced();
         if now.opened != before.opened {
             return Err(OTHER_OPENED.into());
@@ -305,13 +304,33 @@ impl Engine {
                 "The project was not opened, because the show was changed in the meantime.".into(),
             );
         }
-        if now.is_operated && !before.is_operated || now.is_running && !before.is_running {
+        let is_operated = now.live.operating && !before.live.operating;
+        let is_running = !now.live.active.is_empty() && before.live.active.is_empty();
+        if (is_operated || is_running) && !self.is_empty() {
             return Err("The project was not opened, because the show is running now.".into());
         }
         Ok(())
     }
 
-    /// Whether somebody opened, edited, saved or played a show.
+    /// What somebody set since then counts for the next show, too.
+    pub(crate) fn set_since(&self, before: &Replaced) -> Vec<LiveAction> {
+        let (before, now) = (&before.live, self.playback.state());
+        let blackout = (now.blackout != before.blackout).then_some(now.blackout);
+        let grand_master = (now.grand_master != before.grand_master).then_some(now.grand_master);
+        let operating = (now.operating != before.operating).then_some(now.operating);
+        let light = blackout.map(LiveAction::Blackout).into_iter();
+        // A blackout has to be there before the startup function.
+        light
+            .chain(grand_master.map(LiveAction::GrandMaster))
+            .chain(operating.map(LiveAction::Operate))
+            .collect()
+    }
+
+    fn is_empty(&self) -> bool {
+        *self.show() == Show::default()
+    }
+
+    /// Whether somebody opened, edited, saved or played a show. Nobody can play an empty one.
     pub(crate) fn is_in_use(&self) -> bool {
         self.is_in_use
     }
@@ -598,7 +617,7 @@ impl Engine {
     }
 
     fn touched(&mut self) {
-        self.is_in_use = true;
+        self.is_in_use = self.is_in_use || !self.is_empty();
         if let Some(keeper) = &mut self.keeper {
             keeper.touched();
         }
