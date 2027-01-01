@@ -1,6 +1,8 @@
 //! The editor of an effect (EFX): which heads it moves, along which shape, and a preview.
 
+mod grips;
 mod heads;
+mod pace;
 mod preview;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
+use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::TabBar;
@@ -21,13 +23,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     Command, Drives, Efx, EfxFixture, Function, FunctionId, FunctionKind, Shape, Show, Spread,
+    Tempo, Values,
 };
 
 use self::heads::{Rows, modes_of};
-use self::preview::Preview;
+use self::pace::{Pace, set_pace, write_steps};
+use self::preview::{Place, Preview, Pulled};
 use super::form::{group, label, run_order};
 use super::order::{Towards, shift, take};
-use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
+use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time, read, write};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -42,16 +46,17 @@ actions!(efx_editor, [RemoveHeads, NextOffset, PreviousOffset, CancelOffset]);
 
 const LIST: &str = "HeadList";
 
-pub fn bindings() -> [KeyBinding; 4] {
+pub fn bindings() -> Vec<KeyBinding> {
     // The kit has keys of its own at the same places, and what comes later wins.
     let field = format!("{LIST} > DataTable > Input");
     let field = Some(field.as_str());
-    [
+    let list = [
         KeyBinding::new("delete", RemoveHeads, Some(LIST)),
         KeyBinding::new("tab", NextOffset, field),
         KeyBinding::new("shift-tab", PreviousOffset, field),
         KeyBinding::new("escape", CancelOffset, field),
-    ]
+    ];
+    list.into_iter().chain(preview::bindings()).collect()
 }
 
 /// Holding a plus button and typing are one edit, once the hand rests this long.
@@ -144,7 +149,11 @@ enum View {
 /// What each editor looked like when it was closed, as QLC+ remembers it. The first number is
 /// [`Session::opened`], because another project has other functions.
 #[derive(Default)]
-struct Looks(BTreeMap<(u64, FunctionId), Look>);
+struct Looks {
+    editors: BTreeMap<(u64, FunctionId), Look>,
+    /// For all effects.
+    lets_pace_change: bool,
+}
 
 #[derive(Clone, Copy, Default)]
 struct Look {
@@ -163,6 +172,35 @@ struct Typing {
     now: Vec<EfxFixture>,
 }
 
+/// The time of a round or the pace. What it shows can be rounded, so only typing counts.
+struct PaceField {
+    input: Entity<InputState>,
+    /// What stands in it unless somebody types.
+    shown: String,
+}
+
+impl PaceField {
+    fn show(&mut self, text: String, window: &mut Window, cx: &mut App) {
+        let now = self.input.read(cx).value();
+        let typing = self.input.focus_handle(cx).is_focused(window) && now != self.shown;
+        if !typing {
+            if now != text {
+                self.input.update(cx, |input, cx| input.set_value(text.clone(), window, cx));
+            }
+            self.shown = text;
+        }
+    }
+
+    /// What somebody typed since the last time.
+    fn take(&mut self, cx: &App) -> Option<String> {
+        let now = self.input.read(cx).value();
+        (now != self.shown).then(|| {
+            self.shown = now.to_string();
+            self.shown.clone()
+        })
+    }
+}
+
 pub struct EfxEditor {
     session: Entity<Session>,
     id: FunctionId,
@@ -179,6 +217,11 @@ pub struct EfxEditor {
     shape: Entity<Choices<Shape>>,
     /// In the order of [`PARAMETERS`].
     parameters: Vec<Entity<InputState>>,
+    hold: PaceField,
+    /// In DMX steps per second.
+    steps: PaceField,
+    /// `None` if the effect has none. See [`Pace::of`].
+    pace: Option<Pace>,
     heads: Entity<TableState<Rows>>,
     /// The field for the offset of a single head.
     offset: Entity<InputState>,
@@ -210,6 +253,10 @@ impl EfxEditor {
         let parameters: Vec<_> =
             PARAMETERS.iter().map(|parameter| number(parameter.most, cx)).collect();
         let offset = number(MOST_DEGREES, cx);
+        // The kit would correct a pace above a limit, which then looks typed.
+        let steps = cx.new(|cx| InputState::new(window, cx).min(0.0).step(1.0));
+        let hold = cx.new(|cx| InputState::new(window, cx));
+        let preview = cx.new(Preview::new);
         let rows = Rows::new(cx.weak_entity(), offset.clone(), window.rem_size());
         let heads = cx.new(|cx| {
             let state = TableState::new(rows, window, cx).multiple(true);
@@ -221,6 +268,32 @@ impl EfxEditor {
             on_shape,
             cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)),
             cx.subscribe(&speeds, |this, _, _: &SpeedsChanged, cx| this.take_speeds(cx)),
+            cx.subscribe_in(&preview, window, |this, _, pulled, window, cx| match pulled {
+                Pulled::Shape(efx) => this.pull(efx, window, cx),
+                Pulled::Done => this.take_typed(cx),
+                Pulled::Cancelled => {
+                    this.show_parameters(window, cx);
+                    this.play(cx);
+                    this.show_pace(window, cx);
+                }
+                Pulled::Aim(place) => this.aim(*place, cx),
+                Pulled::EndAim => this.end_aim(cx),
+            }),
+            cx.subscribe_in(&steps, window, |this, field, event, window, cx| match event {
+                InputEvent::Focus => field.update(cx, |field, cx| field.select_all(window, cx)),
+                InputEvent::Change => this.rest(cx),
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    this.take_typed(cx);
+                    this.show_pace(window, cx);
+                }
+            }),
+            cx.subscribe_in(&hold, window, |this, _, event, window, cx| {
+                // Half a time is none.
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.take_hold(cx);
+                    this.show_pace(window, cx);
+                }
+            }),
             cx.subscribe(&selection, |_, _, _: &SelectionChange, cx| cx.notify()),
             cx.subscribe_in(&offset, window, |this, field, event, window, cx| match event {
                 InputEvent::Change => this.rest(cx),
@@ -237,6 +310,7 @@ impl EfxEditor {
                 InputEvent::Focus => field.update(cx, |field, cx| field.select_all(window, cx)),
                 InputEvent::Change => {
                     this.play(cx);
+                    this.show_pace(window, cx);
                     this.rest(cx);
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
@@ -246,7 +320,7 @@ impl EfxEditor {
             })
         }));
         let key = (session.read(cx).opened, id);
-        let look = cx.default_global::<Looks>().0.get(&key).copied().unwrap_or_default();
+        let look = cx.default_global::<Looks>().editors.get(&key).copied().unwrap_or_default();
         let mut this = Self {
             session,
             id,
@@ -254,25 +328,35 @@ impl EfxEditor {
             tester,
             speeds,
             look,
-            preview: cx.new(|_| Preview::default()),
+            preview,
             is_shown,
             show: Arc::default(),
             function: None,
             shape,
             parameters,
+            hold: PaceField { input: hold, shown: String::new() },
+            steps: PaceField { input: steps, shown: String::new() },
+            pace: None,
             heads,
             offset,
             typing: None,
             resting: None,
             _fields: fields,
         };
+        cx.on_release({
+            let me = cx.entity_id();
+            move |this, cx| {
+                this.session.update(cx, |session, cx| session.preview(me, None, cx));
+            }
+        })
+        .detach();
         this.follow(window, cx);
         this
     }
 
     fn keep_look(&self, cx: &mut Context<Self>) {
         let key = (self.session.read(cx).opened, self.id);
-        cx.default_global::<Looks>().0.insert(key, self.look);
+        cx.default_global::<Looks>().editors.insert(key, self.look);
         cx.notify();
     }
 
@@ -286,6 +370,11 @@ impl EfxEditor {
         // Its field is gone, but the keys still have to arrive somewhere.
         if self.typing.is_none() && self.offset.focus_handle(cx).is_focused(window) {
             self.focus_list(window, cx);
+        }
+        // A lost engine ends it, too.
+        let session = self.session.read(cx);
+        if session.now().live.operating || !session.is_previewing_for(cx.entity_id()) {
+            self.end_aim(cx);
         }
         cx.notify();
         if before == self.function {
@@ -305,6 +394,8 @@ impl EfxEditor {
         self.speeds.update(cx, |speeds, cx| {
             speeds.show(|part| Time::Is(part.of(function.speed)), function.tempo, window, cx);
         });
+        self.pace = Pace::of(&function, self.pace.as_ref());
+        self.show_pace(window, cx);
         self.play(cx);
     }
 
@@ -352,13 +443,12 @@ impl EfxEditor {
     /// The preview only moves while somebody sees it. It shows what is being typed at once.
     fn play(&self, cx: &mut Context<Self>) {
         let is_seen = self.is_shown && self.look.view == View::Movement;
-        let Some((function, efx)) = self.function.as_ref().filter(|_| is_seen).zip(self.efx())
-        else {
+        let Some((function, _)) = self.typed(cx).filter(|_| is_seen) else {
+            self.end_aim(cx);
             return self.preview.update(cx, |preview, _| preview.stop());
         };
-        let (speed, mut efx) = (function.speed, efx.clone());
-        self.put_typed(&mut efx, cx);
-        self.preview.update(cx, |preview, cx| preview.play(efx, speed, cx));
+        let Some(efx) = efx_of(&function).cloned() else { return };
+        self.preview.update(cx, |preview, cx| preview.play(efx, function.speed, cx));
     }
 
     pub fn show_on_page(&mut self, is_shown: bool, cx: &mut Context<Self>) {
@@ -378,11 +468,110 @@ impl EfxEditor {
     }
 
     fn change(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Efx)) {
+        let mut pace = self.kept_pace(cx);
         self.edit(what, cx, |function| {
+            // It may be newer than what the fields show.
+            pace = pace.as_ref().and_then(|pace| Pace::of(function, Some(pace)));
             if let FunctionKind::Efx(efx) = &mut function.kind {
                 change(efx);
             }
+            if let Some(pace) = &mut pace {
+                *pace = pace.keep(function);
+            }
         });
+        if pace.is_some() {
+            self.pace = pace;
+        }
+    }
+
+    /// The pace that a change of the shape must not change.
+    fn kept_pace(&self, cx: &App) -> Option<Pace> {
+        let lets_change = cx.try_global::<Looks>().is_some_and(|looks| looks.lets_pace_change);
+        self.pace.clone().filter(|_| !lets_change)
+    }
+
+    /// The effect with the parameters that stand in the fields, and its pace.
+    fn typed(&self, cx: &App) -> Option<(Function, Option<Pace>)> {
+        let mut function = self.session.read(cx).draft(self.id)?.clone();
+        let mut pace = Pace::of(&function, self.pace.as_ref());
+        if let FunctionKind::Efx(efx) = &mut function.kind {
+            self.put_typed(efx, cx);
+        }
+        if self.kept_pace(cx).is_some() {
+            pace = pace.map(|pace| pace.keep(&mut function));
+        }
+        let pace = Pace::of(&function, pace.as_ref());
+        Some((function, pace))
+    }
+
+    fn show_pace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((function, pace)) = self.typed(cx) else { return };
+        let hold = write(SpeedPart::Hold.of(function.speed), function.tempo);
+        self.hold.show(hold, window, cx);
+        let steps = pace.map_or(String::new(), |pace| write_steps(pace.steps));
+        self.steps.show(steps, window, cx);
+    }
+
+    fn take_hold(&mut self, cx: &mut Context<Self>) {
+        let Some(typed) = self.hold.take(cx) else { return };
+        let Some(function) = self.session.read(cx).draft(self.id) else { return };
+        let Some(hold) = read(&typed, function.tempo) else { return };
+        self.edit("Change the speed", cx, |function| {
+            function.speed = SpeedPart::Hold.put(hold, function.speed);
+        });
+    }
+
+    fn take_steps(&mut self, cx: &mut Context<Self>) {
+        let Some(typed) = self.steps.take(cx) else { return };
+        let Some(typed) = typed.trim().parse().ok().filter(|typed| *typed > 0.0) else { return };
+        self.edit("Change the speed", cx, |function| set_pace(function, typed));
+    }
+
+    /// The fields follow the mouse, and the edit comes with the release.
+    fn pull(&mut self, efx: &Efx, window: &mut Window, cx: &mut Context<Self>) {
+        for (parameter, field) in PARAMETERS.iter().zip(&self.parameters) {
+            show_number(field, (parameter.of)(efx), window, cx);
+        }
+        self.play(cx);
+        self.show_pace(window, cx);
+    }
+
+    fn can_aim(&self, cx: &App) -> bool {
+        let middle = (127.0, 127.0);
+        let can_move = self.efx().is_some_and(|efx| !aimed(&self.show, efx, middle).is_empty());
+        can_move && !self.session.read(cx).now().live.operating
+    }
+
+    /// Points all heads of the effect to a place on stage, until somebody ends it.
+    fn aim(&mut self, place: Place, cx: &mut Context<Self>) {
+        let (show, efx) = (self.show.clone(), self.efx().cloned());
+        let values = efx.map(|efx| aimed(&show, &efx, place)).unwrap_or_default();
+        if values.is_empty() || self.session.read(cx).now().live.operating {
+            return;
+        }
+        let me = cx.entity_id();
+        self.session.update(cx, |session, cx| session.preview(me, Some(&values), cx));
+        if !self.session.read(cx).is_previewing_for(me) {
+            return;
+        }
+        self.preview.update(cx, |preview, cx| {
+            preview.aim = Some(place);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn end_aim(&self, cx: &mut Context<Self>) {
+        if self.preview.read(cx).aim.is_none() {
+            return;
+        }
+        let me = cx.entity_id();
+        self.session.update(cx, |session, cx| session.preview(me, None, cx));
+        self.preview.update(cx, |preview, cx| {
+            preview.aim = None;
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// The rows that a control in this row changes: all selected ones, if it is one of them.
@@ -564,9 +753,13 @@ impl EfxEditor {
         }
         let mut typed = before.clone();
         self.put_typed(&mut typed, cx);
-        if typed == before {
-            return;
+        if typed != before {
+            self.take_parameters(&before, typed, cx);
         }
+        self.take_steps(cx);
+    }
+
+    fn take_parameters(&mut self, before: &Efx, typed: Efx, cx: &mut Context<Self>) {
         let what = if typed.fixtures == before.fixtures {
             "Change the parameters"
         } else {
@@ -598,6 +791,7 @@ impl EfxEditor {
 
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.end_offset(cx);
+        self.take_hold(cx);
         self.take_speeds(cx);
         self.name.update(cx, |name, cx| name.finish(cx));
     }
@@ -607,6 +801,7 @@ impl EfxEditor {
         self.finish_typing(cx);
         self.tester.update(cx, |tester, cx| if runs { tester.stop(cx) } else { tester.start(cx) });
         if !runs {
+            self.end_aim(cx);
             self.preview.update(cx, |preview, _| preview.stop());
             self.play(cx);
         }
@@ -729,19 +924,21 @@ impl EfxEditor {
     fn options(&self, cx: &mut Context<Self>) -> Div {
         let is_lissajous = self.efx().is_some_and(|efx| efx.shape == Shape::Lissajous);
         let parameter = |(parameter, field): (&Parameter, &Entity<InputState>)| {
-            let is_off = parameter.only_lissajous && !is_lissajous;
             let field = NumberInput::new(field)
                 .accessibility_label(parameter.name)
-                .when(parameter.most == MOST_DEGREES, |field| field.suffix("\u{b0}"))
-                .disabled(is_off);
+                .when(parameter.most == MOST_DEGREES, |field| field.suffix("\u{b0}"));
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(label(parameter.name, cx).when(is_off, |name| name.opacity(0.5)))
+                .child(label(parameter.name, cx))
                 .child(div().id(parameter.name).test_support().child(field))
         };
-        let parameters: Vec<_> = PARAMETERS.iter().zip(&self.parameters).map(parameter).collect();
+        let parameters = PARAMETERS.iter().zip(&self.parameters);
+        let parameters: Vec<_> = parameters
+            .filter(|(parameter, _)| is_lissajous || !parameter.only_lissajous)
+            .map(parameter)
+            .collect();
         // X and Y stand side by side.
         let mut parameters = parameters.into_iter();
         let pairs = std::iter::from_fn(|| {
@@ -760,32 +957,88 @@ impl EfxEditor {
                         .child(Select::new(&self.shape).accessibility_label("Pattern")),
                 ),
             )
+            .child(self.speed(cx))
             .child(
-                group("Parameters")
-                    .children(pairs)
-                    .child(
-                        Checkbox::new("relative")
-                            .label("Relative")
-                            .checked(self.efx().is_some_and(|efx| efx.relative))
-                            .on_click(cx.listener(|this, relative, _, cx| {
-                                let relative = *relative;
-                                this.change("Change relative", cx, |efx| efx.relative = relative);
-                            })),
-                    )
-                    .child(
-                        Checkbox::new("color-background")
-                            .label("Color Background")
-                            .checked(has_colours)
-                            .on_click(cx.listener(|this, has_colours, _, cx| {
-                                let has_colours = *has_colours;
-                                this.preview.update(cx, |preview, cx| {
-                                    preview.has_colours = has_colours;
+                group("Parameters").children(pairs).child(
+                    h_flex()
+                        .gap_4()
+                        .child(
+                            Checkbox::new("relative")
+                                .label("Relative")
+                                .checked(self.efx().is_some_and(|efx| efx.relative))
+                                .on_click(cx.listener(|this, relative: &bool, _, cx| {
+                                    let relative = *relative;
+                                    this.change("Change relative", cx, |efx| {
+                                        efx.relative = relative;
+                                    });
+                                })),
+                        )
+                        .child(
+                            Checkbox::new("color-background")
+                                .label("Color Background")
+                                .checked(has_colours)
+                                .on_click(cx.listener(|this, has_colours: &bool, _, cx| {
+                                    let has_colours = *has_colours;
+                                    this.preview.update(cx, |preview, cx| {
+                                        preview.has_colours = has_colours;
+                                        cx.notify();
+                                    });
                                     cx.notify();
-                                });
-                                cx.notify();
-                            })),
-                    ),
+                                })),
+                        ),
+                ),
             )
+    }
+
+    fn speed(&self, cx: &mut Context<Self>) -> Div {
+        let keeps = !cx.default_global::<Looks>().lets_pace_change;
+        let counts_time = self.function.as_ref().is_some_and(|it| it.tempo == Tempo::Time);
+        let hold = Input::new(&self.hold.input).aria_label("Hold");
+        let steps = NumberInput::new(&self.steps.input)
+            .accessibility_label("DMX steps per s")
+            .disabled(self.pace.is_none());
+        let field = |name: &'static str, field: AnyElement| {
+            let field = div().id(name).test_support().child(field);
+            v_flex().flex_1().min_w_0().gap_1().child(label(name, cx)).child(field)
+        };
+        group("Speed")
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(field("Hold", hold.into_any_element()))
+                    .child(field("DMX steps per s", steps.into_any_element())),
+            )
+            .child(
+                Checkbox::new("keep-pace")
+                    .label("Same speed for every shape")
+                    .checked(keeps && counts_time)
+                    .disabled(!counts_time)
+                    .on_click(cx.listener(|_, keeps: &bool, _, cx| {
+                        cx.default_global::<Looks>().lets_pace_change = !*keeps;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    /// Where the heads point, or how to do that.
+    fn aiming(&self, cx: &mut Context<Self>) -> Div {
+        let line = h_flex().h(sizes().control).gap_3().text_sm();
+        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        match self.preview.read(cx).aim {
+            Some((x, y)) => {
+                let place = format!("Live at pan {}, tilt {}", x as u8, y as u8);
+                line.child(div().min_w_0().truncate().child(place)).child(
+                    Button::new("end-aim")
+                        .small()
+                        .label("End")
+                        .on_click(cx.listener(|this, _, _, cx| this.end_aim(cx))),
+                )
+            }
+            None if !self.can_aim(cx) => line,
+            None => line
+                .text_color(colours(cx).ink_muted)
+                .child(format!("{key} and click points all fixtures there")),
+        }
     }
 
     fn movement(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -804,7 +1057,7 @@ impl EfxEditor {
                 this.change("Change the direction", cx, |efx| efx.backward = backward);
             },
         );
-        let options = self.options(cx);
+        let (options, aiming) = (self.options(cx), self.aiming(cx));
         let is_narrow = window.viewport_size().width < NARROW.to_pixels(window.rem_size());
         // The shape stays in sight while its parameters change.
         let (below, last) = if is_narrow { (None, Some(order)) } else { (Some(order), None) };
@@ -813,11 +1066,20 @@ impl EfxEditor {
             .items_stretch()
             .p_3()
             .gap_3()
-            .child(v_flex().flex_1().min_w_0().gap_3().child(stage.flex_1()).children(below))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(stage.flex_1())
+                    .child(aiming)
+                    .children(below),
+            )
             .child(
                 options
                     .children(last)
                     .id("efx-options")
+                    .test_support()
                     .w_80()
                     .flex_shrink_0()
                     .h_full()
@@ -828,6 +1090,28 @@ impl EfxEditor {
 
 fn efx_of(function: &Function) -> Option<&Efx> {
     if let FunctionKind::Efx(efx) = &function.kind { Some(efx) } else { None }
+}
+
+/// The values that point the heads of an effect to a place, also between two steps.
+fn aimed(show: &Show, efx: &Efx, (x, y): Place) -> Values {
+    let mut values = Values::new();
+    for entry in &efx.fixtures {
+        let Some(fixture) = show.fixtures.get(&entry.fixture) else { continue };
+        let definition = show.definitions.get(&fixture.def);
+        let head = definition.and_then(|def| def.head(&fixture.mode, entry.head));
+        let Some(head) = head else { continue };
+        let fine = |step: f32| (step.fract() * 256.0) as u8;
+        let channels = [
+            (head.pan, x as u8),
+            (head.pan_fine, fine(x)),
+            (head.tilt, y as u8),
+            (head.tilt_fine, fine(y)),
+        ];
+        let channels = channels.into_iter().filter_map(|(channel, value)| Some((channel?, value)));
+        values.entry(entry.fixture).or_default().extend(channels);
+    }
+    values.retain(|_, channels| !channels.is_empty());
+    values
 }
 
 /// Adds heads and returns where they are. As in QLC+, one that is there already goes before its

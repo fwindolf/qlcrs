@@ -208,6 +208,10 @@ impl Session {
         self.preview.is_some()
     }
 
+    pub fn is_previewing_for(&self, editor: EntityId) -> bool {
+        self.preview.as_ref().is_some_and(|(owner, _)| *owner == editor)
+    }
+
     /// Shows values on stage without an edit, instead of what another editor showed. `None` ends
     /// it, but only for the editor that shows something.
     pub fn preview(&mut self, by: EntityId, values: Option<&Values>, cx: &mut Context<Self>) {

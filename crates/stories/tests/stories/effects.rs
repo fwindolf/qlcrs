@@ -3,11 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{App, AppContext, TestAppContext};
+use gpui_kit::test::{ClickOptions, TestWindowExt};
+use gpui_kit::{
+    App, AppContext, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, Window, point, px, rems,
+};
 use qlcrs_core::{
     ChannelDef, ChannelGroup, Command, DefKey, Drives, Efx, EfxFixture, Fixture, FixtureDef,
-    FixtureId, FixtureMode, Function, FunctionKind, RunOrder, Shape, Spread,
+    FixtureId, FixtureMode, Function, FunctionKind, RunOrder, Shape, Speed, Spread,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::Screen;
@@ -64,7 +67,11 @@ fn in_effect(name: &str, story: fn(&Screen, &mut TestAppContext)) {
             }],
             ..FixtureDef::default()
         };
-        let head = def("Head", &[ChannelGroup::Pan, ChannelGroup::Tilt, ChannelGroup::Intensity]);
+        let (pan, tilt) = (ChannelGroup::Pan, ChannelGroup::Tilt);
+        let mut head = def("Head", &[pan, tilt, ChannelGroup::Intensity, pan, tilt]);
+        for fine in &mut head.channels[3..] {
+            fine.fine = true;
+        }
         let fog = def("Fog", &[ChannelGroup::Effect]);
         let lamp = def("Lamp", &[ChannelGroup::Intensity]);
         let fixture = |def: &FixtureDef, name: &str, address| Fixture {
@@ -309,6 +316,15 @@ fn show_movement(screen: &Screen, cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// To the end of the options.
+fn scroll_down(screen: &Screen, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll("efx-options", ScrollDelta::Pixels(point(px(0.0), px(-1000.0))), cx);
+    })
+    .unwrap();
+}
+
 fn put(screen: &Screen, parameter: &'static str, number: &str, cx: &mut TestAppContext) {
     screen.click(key(parameter), cx);
     screen.press(&["main-a"], cx);
@@ -343,19 +359,87 @@ fn effect_size_place() {
             cx,
         );
     });
+    in_effect("story-effect-mouse", |screen, cx| {
+        show_movement(screen, cx);
+        edit(screen, |efx| (efx.width, efx.height) = (60, 40), cx);
+        wait_for_effect(screen, |efx| efx.width == 60, cx);
+        cx.run_until_parked();
+        let is = |x: i32, y: i32, width: i32, height: i32, rotation: i32| {
+            move |efx: &Efx| {
+                // A pixel is less than a step.
+                let near = |is: i32, wanted: i32| is.abs_diff(wanted) <= 1;
+                near(efx.x.offset.into(), x)
+                    && near(efx.y.offset.into(), y)
+                    && near(efx.width.into(), width)
+                    && near(efx.height.into(), height)
+                    && near(efx.rotation.into(), rotation)
+            }
+        };
+        drag(screen, (130.0, 130.0), (110.0, 160.0), cx);
+        wait_for_effect(screen, is(107, 157, 60, 40, 0), cx);
+        drag(screen, (167.0, 197.0), (187.0, 177.0), cx);
+        wait_for_effect(screen, is(107, 157, 80, 20, 0), cx);
+        // From above the shape to its left.
+        drag(screen, (107.0, 123.0), (60.0, 157.0), cx);
+        wait_for_effect(screen, is(107, 157, 80, 20, 90), cx);
+        // All of a drag is one edit, and Escape during it leaves none.
+        screen.click("undo", cx);
+        wait_for_effect(screen, is(107, 157, 80, 20, 0), cx);
+        let number = screen.session.read_with(cx, |session, _| session.now().number);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let (from, to) = (on_screen((187.0, 177.0), window), on_screen((150.0, 200.0), window));
+            let (button, modifiers) = (MouseButton::Left, Modifiers::none());
+            let down = MouseDownEvent {
+                button,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(down.to_platform_input(), cx);
+            let pull = MouseMoveEvent { position: to, pressed_button: Some(button), modifiers };
+            window.dispatch_event(pull.clone().to_platform_input(), cx);
+            window.press("escape", cx);
+            window.dispatch_event(pull.to_platform_input(), cx);
+            let up = MouseUpEvent { button, position: to, modifiers, click_count: 1 };
+            window.dispatch_event(up.to_platform_input(), cx);
+        })
+        .unwrap();
+        screen.click(row(LOOP), cx);
+        cx.run_until_parked();
+        assert_eq!(screen.session.read_with(cx, |session, _| session.now().number), number);
+    });
+}
+
+/// Where a place on the grid of the preview is in the window.
+fn on_screen((x, y): (f32, f32), window: &mut Window) -> Point<Pixels> {
+    let area = window.find("shape").bounds();
+    let side = area.size.width.min(area.size.height) - rems(1.5).to_pixels(window.rem_size());
+    let start = area.center() - point(side / 2.0, side / 2.0);
+    start + point(side * (x / 256.0), side * (y / 256.0))
+}
+
+fn drag(screen: &Screen, from: (f32, f32), to: (f32, f32), cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let (from, to) = (on_screen(from, window), on_screen(to, window));
+        window.drag(from, to, cx);
+    })
+    .unwrap();
 }
 
 fn effect_lissajous() {
     in_effect("story-effect-lissajous", |screen, cx| {
         show_movement(screen, cx);
-        // It does nothing with other shapes.
-        put(screen, "X frequency", "7", cx);
+        assert!(!is_there(screen, key("X frequency"), cx), "it does nothing with other shapes");
         choose(screen, "pattern", 9, cx);
         wait_for_effect(
             screen,
             |efx| efx.shape == Shape::Lissajous && efx.x == Efx::default().x,
             cx,
         );
+        scroll_down(screen, cx);
         put(screen, "X frequency", "5", cx);
         put(screen, "Y phase", "180", cx);
         wait_for_effect(screen, |efx| efx.x.frequency == 5 && efx.y.phase == 180, cx);
@@ -397,6 +481,81 @@ fn effect_speed() {
             |function: &Function| (function.speed.fade_in, function.speed.duration) == (500, 3500);
         wait_for(screen, is, cx);
     });
+    in_effect("story-effect-pace", |screen, cx| {
+        show_movement(screen, cx);
+        let round = |wanted: u32| {
+            move |function: &Function| function.speed.duration.abs_diff(wanted) <= wanted / 100
+        };
+        put(screen, "Hold", "10s", cx);
+        wait_for(screen, round(10_000), cx);
+        // A smaller circle at the same pace, in one step for undo.
+        put(screen, "Height", "50", cx);
+        put(screen, "Width", "50", cx);
+        wait_for(screen, round(3937), cx);
+        put(screen, "DMX steps per s", "100", cx);
+        wait_for(screen, round(3142), cx);
+        screen.click("undo", cx);
+        screen.click("undo", cx);
+        wait_for(screen, |function| is_wide(function, 127), cx);
+        screen.click("keep-pace", cx);
+        put(screen, "Hold", "10s", cx);
+        put(screen, "Width", "50", cx);
+        wait_for(screen, |function| is_wide(function, 50), cx);
+        wait_for(screen, |function| function.speed.duration == 10_000, cx);
+    });
+    looking_changes_no_speed();
+    the_pace_stays_at_once();
+}
+
+/// What the fields show is rounded. Nobody typed it, so it is no edit.
+fn looking_changes_no_speed() {
+    in_effect("story-effect-look", |screen, cx| {
+        for (size, duration) in [(5, 120_000), (127, 3)] {
+            let mut function =
+                screen.session.read_with(cx, |it, _| it.now().show.functions[&EDITED].clone());
+            function.speed = Speed { fade_in: 0, fade_out: 0, duration };
+            if let FunctionKind::Efx(efx) = &mut function.kind {
+                (efx.width, efx.height) = (size, size);
+            }
+            apply(screen, vec![Command::PutFunction(EDITED, function)], cx);
+            wait_for(screen, |function| function.speed.duration == duration, cx);
+            show_movement(screen, cx);
+            screen.click(key("Hold"), cx);
+            screen.click(key("DMX steps per s"), cx);
+            screen.click(row(LOOP), cx);
+            screen.click(row(EDITED), cx);
+            wait_for(screen, |function| function.speed.duration == duration, cx);
+        }
+    });
+}
+
+/// The next function is chosen before the fields could show the new duration.
+fn the_pace_stays_at_once() {
+    in_effect("story-effect-leave", |screen, cx| {
+        show_movement(screen, cx);
+        let round = |function: &Function| function.speed.duration;
+        let before = screen
+            .session
+            .read_with(cx, |session, _| round(&session.now().show.functions[&EDITED]));
+        drag(screen, (254.0, 254.0), (190.5, 190.5), cx);
+        screen.click(row(LOOP), cx);
+        wait_for(screen, |function| is_wide(function, 64) || is_wide(function, 63), cx);
+        cx.run_until_parked();
+        wait_for(screen, |function| round(function).abs_diff(before / 2) <= before / 50, cx);
+        screen.click(row(EDITED), cx);
+        screen.click(key("Width"), cx);
+        screen.press(&["main-a"], cx);
+        screen.write("127", cx);
+        screen.click(key("Height"), cx);
+        screen.press(&["main-a"], cx);
+        screen.write("127", cx);
+        screen.click(row(LOOP), cx);
+        wait_for(screen, |function| round(function).abs_diff(before) <= before / 50, cx);
+    });
+}
+
+fn is_wide(function: &Function, width: u8) -> bool {
+    matches!(&function.kind, FunctionKind::Efx(efx) if efx.width == width)
 }
 
 fn effect_preview() {
@@ -411,6 +570,71 @@ fn effect_preview() {
         screen.click(row(EDITED), cx);
         assert!(is_there(screen, "efx-preview", cx));
         assert!(is_there(screen, ("speed", 0_usize), cx));
+    });
+    in_effect("story-effect-aim", |screen, cx| {
+        screen.session.update(cx, |session, cx| session.watch(true, cx));
+        show_movement(screen, cx);
+        let point_to = |place, cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                let at = on_screen(place, window);
+                let origin = window.find("shape").bounds().origin;
+                let options = ClickOptions::new().with_offset(at - origin);
+                let options = options.with_modifiers(Modifiers::secondary_key(cx));
+                window.click_with_options("shape", options, cx);
+            })
+            .unwrap();
+        };
+        let heads = |pan: u8, tilt: u8, fine: [u8; 2]| {
+            move |session: &Session| {
+                session.mirror.frames.get(3).is_some_and(|frame| {
+                    // The dimmer stays as it is.
+                    [0, 10].iter().all(|&at| {
+                        frame[at].abs_diff(pan) <= 1
+                            && frame[at + 1].abs_diff(tilt) <= 1
+                            && frame[at + 2] == 0
+                            && frame[at + 3].abs_diff(fine[0]) <= 8
+                            && frame[at + 4].abs_diff(fine[1]) <= 8
+                    })
+                })
+            }
+        };
+        point_to((200.5, 50.25), cx);
+        screen.wait(cx, heads(200, 50, [128, 64]));
+        point_to((20.25, 220.5), cx);
+        screen.wait(cx, heads(20, 220, [64, 128]));
+        screen.click("end-aim", cx);
+        screen.wait(cx, |session| !session.is_previewing());
+        wait_for_effect(screen, |efx| (efx.x.offset, efx.y.offset) == (127, 127), cx);
+        // The next editor does not leave them there.
+        let ends: [fn(&Screen, &mut TestAppContext); 4] = [
+            |screen, cx| screen.click(row(LOOP), cx),
+            |screen, cx| screen.click("Fixtures", cx),
+            |screen, cx| screen.press(&["escape"], cx),
+            |screen, cx| {
+                cx.update_window(screen.window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.within("efx-views").click(0_usize, cx);
+                })
+                .unwrap();
+            },
+        ];
+        for end in ends {
+            point_to((200.0, 50.0), cx);
+            screen.wait(cx, |session| session.is_previewing());
+            end(screen, cx);
+            screen.wait(cx, |session| !session.is_previewing());
+            screen.click("Functions", cx);
+            screen.click(row(EDITED), cx);
+            show_movement(screen, cx);
+        }
+        // Nobody moves the heads like this during a show.
+        point_to((200.0, 50.0), cx);
+        screen.wait(cx, |session| session.is_previewing());
+        screen.press(&["main-f12"], cx);
+        screen.wait(cx, |session| session.now().live.operating && !session.is_previewing());
+        point_to((20.0, 20.0), cx);
+        assert!(!screen.session.read_with(cx, |session, _| session.is_previewing()));
     });
 }
 

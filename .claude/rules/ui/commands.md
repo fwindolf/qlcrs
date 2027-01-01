@@ -9,7 +9,9 @@ paths:
 - A command for several items is sent to the engine as one change, so that one undo takes it back.
 - Playing and editing are different commands on different gestures. Selecting, searching, dragging or opening
   something never changes what is on stage. The one exception is the scene editor: as in QLC+, it shows its scene on
-  stage in design mode, and in operate mode only after somebody turns "Blind" off.
+  stage in design mode, and in operate mode only after somebody turns "Blind" off. Ctrl and a click in the preview
+  of an effect is a command for the stage, not a selection: it points the heads there in design mode only, until
+  Escape, "End", a test or leaving the tab.
 - A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
   drops what no longer exists.
 - Dragging is a second way to do something that a menu or key does too, and both send the same command. The place

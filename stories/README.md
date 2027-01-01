@@ -42,6 +42,10 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
 | `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |
 | `effect-mode-per-head`, `effect-reverse-head` | the menu and the tick change their own row, also when several are selected | all that are selected change together | what is selected belongs together, as for every other command |
+| `effect-pattern`, `effect-size-place`, `effect-lissajous` | another shape or size keeps the duration, so the heads go faster or slower | the duration changes with the way, unless "Same speed for every shape" is off | the heads keep their speed, and QLC+ plays the saved duration the same |
+| `effect-size-place` | only the fields change the shape | the mouse moves, sizes and turns it in the preview, too | the shape is seen where it is changed |
+| `effect-preview` | the preview only shows | Ctrl and a click points all heads there until somebody ends it, in design mode only | a place on the grid can be looked at on stage |
+| `effect-lissajous` | its fields are grey for other shapes | they are only there for Lissajous | the others stay in sight without scrolling |
 | `console-copy-paste`, `console-cut-paste` | pasting while the copied frame is still selected does nothing | the copies go into the frame around it | otherwise, a copied frame needs a click elsewhere first |
 | `input-detect` | "Auto Detect" goes on after the first control, also in several fields at once | it takes one control and ends, and only one field waits | the next control that is touched must not replace the one just connected |
 | `dump-to-widget` | all ticked widgets get the name of the scene | only those that start a function | a blackout button must not be labelled as a scene |
