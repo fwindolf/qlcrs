@@ -37,23 +37,9 @@ jobs:
           green=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&status=success" \
             --jq .total_count)
           [ "$green" -gt 0 ] || { echo "::error::CI is not green for $commit"; exit 1; }
-          tag=test-${commit:0:7}
+          tag=package-${commit:0:7}
           releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
           ! grep -qx "$tag" <<< "$releases" || { echo "::error::$tag is there already"; exit 1; }
-          # GitHub does not let a workflow tag a commit with other workflows than main has. A person can.
-          tagged=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].object.sha')
-          if [ -n "$tagged" ]; then
-            [ "$tagged" = "$commit" ] || { echo "::error::$tag is another commit"; exit 1; }
-          else
-            workflows() { gh api "repos/$GH_REPO/git/trees/$1?recursive=1" \
-              --jq '.tree[] | select(.path == ".github/workflows") | .sha'; }
-            theirs=$(workflows "$commit")
-            ours=$(workflows main)
-            [ "$theirs" = "$ours" ] || {
-              echo "::error::First run: git push origin $commit:refs/tags/$tag"
-              exit 1
-            }
-          fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   package:
@@ -81,6 +67,8 @@ jobs:
           cd files
           for file in *.zip; do sha256sum "$file" > "$file.sha256"; done
           cat > ../notes.md <<END
+          Built from $GITHUB_SERVER_URL/$GH_REPO/commit/$COMMIT. The source code that GitHub adds below can be newer.
+
           For trying QLCrs out, not for a real event yet. Unpack the whole ZIP file and read README.txt
           (LIESMICH.txt in German).
 
@@ -88,5 +76,5 @@ jobs:
           $(cat ./*.sha256)
           \`\`\`
           END
-          gh release create "test-$short" ./* --prerelease --target "$COMMIT" --title "Test version $short" \
-            --notes-file ../notes.md
+          # The tag is on the newest commit of main: a workflow may not be allowed to tag one with other workflows.
+          gh release create "package-$short" ./* --prerelease --title "Test version $short" --notes-file ../notes.md
