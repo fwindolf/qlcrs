@@ -88,10 +88,16 @@ fn certain<'a>(
     lines: &BTreeMap<LineId, DeviceRef>,
     devices: &'a [Device],
 ) -> Option<&'a Device> {
-    if let Some(id) = &wanted.id
-        && let Some(device) = devices.iter().find(|device| same_id(id, &device.id))
-    {
-        return Some(device);
+    if let Some(id) = &wanted.id {
+        let mut same: Vec<_> = devices.iter().filter(|device| same_id(id, &device.id)).collect();
+        if same.len() > 1 {
+            // In a project, all MIDI ports of a USB device have the ID of that.
+            let wanted = name(wanted).map(base_name);
+            same.retain(|device| Some(base_name(&device.name)) == wanted);
+        }
+        if let [only] = same[..] {
+            return Some(only);
+        }
     }
     if wanted.id.is_some() && wanted.name.is_some() && wanted.id != wanted.name {
         return None;
@@ -104,13 +110,14 @@ fn certain<'a>(
     same.next().filter(|_| same.next().is_none())
 }
 
-/// QLC+ writes the USB port of Windows in a different way than Windows itself.
+/// On Windows, a device has the path of its interface here, and projects of QLC+ 5 have the ID of the
+/// device itself: `\\?\usb#vid_09e8&pid_004f#5&1a&0&3#{...}` is `USB\VID_09E8:PID_004F\5:1A:0:3`.
 fn same_id(project: &str, device: &str) -> bool {
-    let plain = |id: &str| {
-        let parts = id.split(|char: char| !char.is_alphanumeric()).filter(|part| !part.is_empty());
-        parts.collect::<Vec<_>>().join("_").to_uppercase()
+    let of_path = |path: &str| {
+        let parts: Vec<_> = path.strip_prefix(r"\\?\")?.split('#').collect();
+        Some(parts.get(..3)?.join("\\").replace('&', ":"))
     };
-    project == device || project.starts_with("USB\\") && plain(device).contains(&plain(project))
+    project == device || of_path(device).is_some_and(|id| id.eq_ignore_ascii_case(project))
 }
 
 /// Windows puts a number in front of the name when it sees a device in another USB port:

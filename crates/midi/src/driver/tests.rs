@@ -391,6 +391,39 @@ fn the_usb_port_of_a_qlc_project_is_recognised() {
 }
 
 #[test]
+fn a_usb_port_is_not_taken_for_one_that_begins_with_it() {
+    let interface =
+        |port| format!(r"\\?\usb#vid_09e8&pid_004f#5&1a&0&{port}#{{6994ad04-93ef}}\global|Pad");
+    let mut rig = Rig::new();
+    rig.desk.plug_in(&interface("30"), "Pad");
+    rig.desk.plug_in(&interface("3"), "2- Pad");
+    let id = Some(r"USB\VID_09E8:PID_004F\5:1A:0:3".into());
+    rig.open(0, Role::Input, DeviceRef { id, name: Some("Pad".into()), line: Some(0) });
+    rig.look();
+    assert_eq!(lines(&rig), [Some(interface("3").as_str())]);
+}
+
+#[test]
+fn the_midi_ports_of_one_usb_device_are_told_apart_by_name() {
+    let mut rig = Rig::new();
+    let interface =
+        |name| format!(r"\\?\usb#vid_09e8&pid_004f&mi_01#7&1a&0&0001#{{6994ad04}}\global|{name}");
+    for name in ["Keys", "MIDIIN2 (Keys)"] {
+        rig.desk.plug_in(&interface(name), name);
+    }
+    let id: Option<String> = Some(r"USB\VID_09E8:PID_004F:MI_01\7:1A:0:0001".into());
+    for (line, name) in [(0, "MIDIIN2 (Keys)"), (1, "Keys")] {
+        let device = DeviceRef { id: id.clone(), name: Some(name.into()), line: None };
+        rig.open(line, Role::Input, device);
+    }
+    rig.look();
+    assert_eq!(
+        lines(&rig),
+        [Some(interface("MIDIIN2 (Keys)").as_str()), Some(interface("Keys").as_str())]
+    );
+}
+
+#[test]
 fn two_universes_can_share_a_controller() {
     let mut rig = Rig::new();
     rig.desk.plug_in("a", "Pad");
