@@ -10,7 +10,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::channel::oneshot;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
-use qlcrs_core::{Command, Function, FunctionId, LiveAction, Show, Values};
+use qlcrs_core::{Command, Function, FunctionId, LiveAction, Show, Staged};
 
 use crate::launch::{Launch, LaunchError, WebPage};
 
@@ -76,7 +76,9 @@ pub struct Session {
     /// Who waits for the answer to a question.
     questions: BTreeMap<u64, Asker>,
     /// Who shows values on stage before they are saved, and which.
-    preview: Option<(EntityId, Values)>,
+    preview: Option<(EntityId, Staged)>,
+    /// How editors light the heads that they point somewhere.
+    pub head_light: HeadLight,
     /// Counts the projects that were opened.
     pub opened: u64,
     /// The project that can be written again, because it was written here.
@@ -94,6 +96,20 @@ pub struct Session {
     /// The ID of the request to start operate mode.
     starting: Option<u64>,
     _connection: Task<()>,
+}
+
+/// The same for all editors, so that one scene after the other can be looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadLight {
+    pub is_on: bool,
+    /// Each head in another colour.
+    pub has_colours: bool,
+}
+
+impl Default for HeadLight {
+    fn default() -> Self {
+        Self { is_on: false, has_colours: true }
+    }
 }
 
 /// What the command line says about operate mode.
@@ -145,6 +161,7 @@ impl Session {
             edits: BTreeMap::new(),
             questions: BTreeMap::new(),
             preview: None,
+            head_light: HeadLight::default(),
             opened: 0,
             own: None,
             open_next: project,
@@ -325,16 +342,16 @@ impl Session {
 
     /// Shows values on stage without an edit, instead of what another editor showed. `None` ends
     /// it, but only for the editor that shows something.
-    pub fn preview(&mut self, by: EntityId, values: Option<&Values>, cx: &mut Context<Self>) {
+    pub fn preview(&mut self, by: EntityId, staged: Option<&Staged>, cx: &mut Context<Self>) {
         let shown = self.preview.as_ref();
-        let is_done = match values {
-            Some(values) => shown.is_some_and(|(owner, shown)| *owner == by && shown == values),
+        let is_done = match staged {
+            Some(staged) => shown.is_some_and(|(owner, shown)| *owner == by && shown == staged),
             None => shown.is_none_or(|(owner, _)| *owner != by),
         };
         // Without an engine it would look as if it had been sent.
         if !is_done && self.client.is_some() {
-            self.preview = values.map(|values| (by, values.clone()));
-            self.ask(Request::Preview(values.cloned()), cx);
+            self.preview = staged.map(|staged| (by, staged.clone()));
+            self.ask(Request::Preview(staged.cloned()), cx);
         }
     }
 
@@ -509,6 +526,7 @@ impl Session {
         // The next engine may have something else by now.
         self.opened += u64::from(*current != before && current.is_some());
         self.preview = None;
+        self.head_light.is_on = false;
         self.tell_recovery();
         self.client = Some(client);
         if self.watches_frames() {
@@ -615,8 +633,13 @@ impl Session {
                         }
                         _ => {}
                     }
+                    let operating = self.now().live.operating;
                     let taken = self.mirror.take(event);
                     taken.map_err(|_| "This window missed a change of the show.")?;
+                    if is_opened || operating != self.now().live.operating {
+                        // A show must not begin with it.
+                        self.head_light.is_on = false;
+                    }
                     if is_opened {
                         self.tell_recovery();
                     }

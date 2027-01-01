@@ -60,6 +60,22 @@ pub const FOREVER: u32 = u32::MAX - 1;
 /// actively set to 0.
 pub type Values = BTreeMap<FixtureId, BTreeMap<u16, u8>>;
 
+/// What an editor shows on stage without changing the show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Staged {
+    /// What is edited. Once it ends, latest-value channels stay where they are, as in QLC+.
+    pub values: Values,
+    /// What makes that visible, for channels that `values` leave alone. Once it ends, they go back to what
+    /// runs, or to their defaults.
+    pub light: Values,
+}
+
+impl From<Values> for Staged {
+    fn from(values: Values) -> Self {
+        Self { values, light: Values::default() }
+    }
+}
+
 /// Something that can be started: it changes channels itself, or it starts other functions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {

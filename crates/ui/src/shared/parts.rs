@@ -1,6 +1,6 @@
 //! Small pieces that several views share.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     v_flex,
@@ -63,18 +63,26 @@ pub fn switch(
     on: bool,
     cx: &App,
 ) -> Button {
-    let look = |button: Button| {
-        button.bg(colours(cx).edit_soft).border_1().border_color(colours(cx).edit_ink)
-    };
-    tool(id, icon, name, enabled).toggled(on).when(on, look)
+    let button = tool(id, icon, name, enabled).toggled(on);
+    let Colours { edit_soft, edit_ink, .. } = *colours(cx);
+    if on { stays_on(button, edit_soft, edit_ink, cx) } else { button }
+}
+
+/// Also under the pointer, where a ghost button would look like one that is off.
+fn stays_on(button: Button, soft: Rgba, ink: Rgba, cx: &App) -> Button {
+    let look = ButtonCustomVariant::new(cx)
+        .color(soft.into())
+        .foreground(colours(cx).ink.into())
+        .hover(soft.into())
+        .active(soft.into());
+    button.custom(look).bg(soft).border_1().border_color(ink)
 }
 
 /// Tries a function out on stage, or ends that.
 pub fn test_switch(enabled: bool, runs: bool, cx: &App) -> Button {
-    let look = |button: Button| {
-        button.bg(colours(cx).live_soft).border_1().border_color(colours(cx).live_ink)
-    };
-    tool("test", QlcIcon::Play, "Test", enabled).toggled(runs).when(runs, look)
+    let button = tool("test", QlcIcon::Play, "Test", enabled).toggled(runs);
+    let Colours { live_soft, live_ink, .. } = *colours(cx);
+    if runs { stays_on(button, live_soft, live_ink, cx) } else { button }
 }
 
 pub fn toolbar(cx: &App) -> Div {

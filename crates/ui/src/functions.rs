@@ -456,6 +456,7 @@ impl Functions {
 
     /// Ends what the editor shows on stage without a function.
     pub fn go_blind(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| session.head_light.is_on = false);
         if let Some((_, editor)) = &self.editor {
             editor.go_blind(cx);
         }

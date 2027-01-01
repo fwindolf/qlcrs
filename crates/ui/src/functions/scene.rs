@@ -25,16 +25,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     ChannelsGroupId, Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Sequence, Show,
-    Values,
+    Staged, Values,
 };
 
 use self::channels::{Aspect, Channel, Copied, Ticked};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
-use crate::session::Session;
+use crate::session::{HeadLight, Session};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
 use crate::shared::fixture_picker::pick_fixtures;
+use crate::shared::head_light::{Dark, Lit, light};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{
     address_of, count, divider, empty, focus_ring, number, switch, tool, toolbar,
@@ -126,6 +127,8 @@ pub struct SceneEditor {
     is_live: bool,
     is_shown: bool,
     operating: bool,
+    /// What lights the heads that the scene points somewhere, or would.
+    lit: BTreeMap<FixtureId, Lit>,
     /// The fader whose value is typed at the moment, and the text that was put there first.
     typing: Option<(Fader, String)>,
     input: Entity<InputState>,
@@ -247,6 +250,7 @@ impl SceneEditor {
             is_live: !operating,
             is_shown,
             operating,
+            lit: BTreeMap::new(),
             typing: None,
             input,
             _escape: escape,
@@ -277,25 +281,105 @@ impl SceneEditor {
     }
 
     fn put_on_stage(&mut self, cx: &mut Context<Self>) {
-        let mut values = None;
+        let mut staged = self.values(cx).cloned().map(Staged::from);
+        if let Some(Staged { values, light: lights }) = &mut staged {
+            for &(id, value) in &self.controlled {
+                channels::set(values, &self.moved_by(Fader::Group(id), cx), Some(value));
+            }
+            if let Some(drag) = &self.drag {
+                channels::set(values, &drag.channels, Some(drag.value.round() as u8));
+            }
+            let fixtures = self.fixtures(cx);
+            let wanted = self.session.read(cx).head_light;
+            self.lit = light(self.show(cx), fixtures, values, wanted.has_colours);
+            if wanted.is_on {
+                *lights = self.lit.iter().map(|(id, lit)| (*id, lit.values.clone())).collect();
+            }
+        }
+        let staged = staged.filter(|_| self.is_shown && self.is_on_stage(cx));
+        let me = cx.entity_id();
+        self.session.update(cx, |session, cx| session.preview(me, staged.as_ref(), cx));
+    }
+
+    fn is_on_stage(&self, cx: &App) -> bool {
         // A running sequence shows its steps itself.
         let runs = match self.edited {
             Edited::Step { sequence, .. } => self.session.read(cx).is_active(sequence),
             Edited::Scene(_) => false,
         };
-        if self.is_live && self.is_shown && !runs {
-            values = self.values(cx).cloned();
-            if let Some(values) = &mut values {
-                for &(id, value) in &self.controlled {
-                    channels::set(values, &self.moved_by(Fader::Group(id), cx), Some(value));
-                }
-                if let Some(drag) = &self.drag {
-                    channels::set(values, &drag.channels, Some(drag.value.round() as u8));
-                }
-            }
+        self.is_live && !runs
+    }
+
+    fn has_light(&self, cx: &App) -> bool {
+        self.session.read(cx).head_light.is_on && self.is_on_stage(cx)
+    }
+
+    fn change_light(&mut self, change: impl FnOnce(&mut HeadLight), cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| change(&mut session.head_light));
+        self.put_on_stage(cx);
+        cx.notify();
+    }
+
+    /// Why no head can be lit.
+    fn no_light(&self, cx: &App) -> Option<&'static str> {
+        if !self.is_live {
+            Some("Light the heads: not while Blind is on")
+        } else if !self.is_on_stage(cx) {
+            Some("Light the heads: not while the sequence runs")
+        } else if self.lit.is_empty() {
+            Some("Light the heads: no pan or tilt is set here")
+        } else if self.lit.values().all(|lit| lit.values.is_empty()) {
+            Some("Light the heads: everything else is set here, too")
+        } else {
+            None
         }
-        let me = cx.entity_id();
-        self.session.update(cx, |session, cx| session.preview(me, values.as_ref(), cx));
+    }
+
+    /// The button, and what comes with it while it is on.
+    fn light_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let wanted = self.session.read(cx).head_light;
+        let problem = self.no_light(cx);
+        let name =
+            problem.unwrap_or("Light the heads whose position is set here, without saving it");
+        let button = switch("light", QlcIcon::Intensity, name, problem.is_none(), wanted.is_on, cx)
+            .child("Light on")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change_light(|light| light.is_on = !light.is_on, cx);
+            }));
+        let mut tools = vec![button.into_any_element()];
+        if !wanted.is_on {
+            return tools;
+        }
+        let colours = Checkbox::new("light-colours")
+            .label("A colour for each")
+            .ml_2()
+            .checked(wanted.has_colours)
+            .disabled(problem.is_some())
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                this.change_light(|light| light.has_colours = *on, cx);
+            }));
+        tools.push(colours.into_any_element());
+        let dark = self.lit.values().filter_map(|lit| lit.dark).collect::<Vec<_>>();
+        if problem.is_none() && !dark.is_empty() {
+            let why = if dark.contains(&Dark::Set) {
+                "Their dimmer, shutter or colours are closed in this scene"
+            } else {
+                "Their fixture definition does not say what opens the dimmer or shutter"
+            };
+            let text = format!("{} of {} may stay dark", dark.len(), count(self.lit.len(), "head"));
+            tools.push(
+                div()
+                    .id("light-dark")
+                    .ml_2()
+                    .text_sm()
+                    .whitespace_nowrap()
+                    .text_color(self::colours(cx).ink_muted)
+                    .child(text)
+                    .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+                    .into_any_element(),
+            );
+        }
+        tools
     }
 
     pub fn show_on_stage(&mut self, is_shown: bool, cx: &mut Context<Self>) {
@@ -838,6 +922,7 @@ impl SceneEditor {
                     cx.notify();
                 }),
             ))
+            .children(self.light_tools(cx))
             .child(divider(cx))
             .child(match self.edited {
                 Edited::Scene(_) => self.name.clone().into_any_element(),
@@ -907,6 +992,7 @@ impl SceneEditor {
                     .when(!on, |row| row.hover(|style| style.bg(colours.hover)))
                     .focus_visible(|style| style.shadow(focus_ring(cx)))
                     .child(QlcIcon::Fixture.image())
+                    .children(self.light_mark(id, cx))
                     .child(div().flex_1().min_w_0().truncate().child(fixture.name.clone()))
                     .child(number(address_of(fixture)).text_sm().text_color(colours.ink_muted))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -1055,6 +1141,7 @@ impl SceneEditor {
                     .when(!on, |head| head.hover(|style| style.bg(colours.hover)))
                     .focus_visible(|style| style.border_2().border_color(colours.edit_ink))
                     .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                    .children(self.light_mark(id, cx))
                     .child(div().flex_1().min_w_0().truncate().font_medium().child(name))
                     .child(number(address_of(fixture)).text_xs().text_color(colours.ink_muted))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -1071,6 +1158,21 @@ impl SceneEditor {
                     .children(columns),
             );
         Some(h_flex().size_full().items_stretch().pr(rems(STRIP_GAP)).pb_2().child(strip))
+    }
+
+    /// The colour that tells on stage which head this is.
+    fn light_mark(&self, id: FixtureId, cx: &App) -> Option<impl IntoElement + use<>> {
+        let shines = self.has_light(cx) && self.session.read(cx).head_light.has_colours;
+        let colour = self.lit.get(&id).filter(|lit| shines && lit.dark.is_none())?.colour?;
+        Some(
+            div()
+                .size_4()
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .border_color(colours(cx).edge)
+                .bg(rgb(colour)),
+        )
     }
 
     fn column(

@@ -20,5 +20,9 @@ tree, as in QLC+ 4.
 - The fader of a controller moves its group in design mode, and the stage follows. Whatever it moves until it rests is
   one step for undo. The pointer wins over the controller.
 - Copy, paste and copy to all take ticks and values.
+- "Light on" opens dimmer and shutter of every fixture whose pan or tilt the scene sets, as long as the scene is on
+  stage. "A colour for each" gives them different colours, and a dot beside the name shows which. What the scene sets
+  itself stays, and a head that this keeps dark has no dot. Positions from palettes do not count yet. Both choices hold
+  for all scenes. The light goes off with "Stop all" in operate mode and with a change between design and operate mode.
 
 The preview shows an earlier arrangement with one row for each fixture. Take its colours and states only.

@@ -424,7 +424,7 @@ impl PadForm {
                 PRESETS => self.heads.clone(),
                 _ => self.affected().iter().map(|&place| self.heads[place]).collect(),
             };
-            now.show.aim(&heads, self.inverted, self.at)
+            now.show.aim(&heads, self.inverted, self.at).into()
         });
         let me = cx.entity_id();
         self.session.update(cx, |session, cx| session.preview(me, values.as_ref(), cx));

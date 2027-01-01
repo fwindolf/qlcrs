@@ -282,12 +282,14 @@ impl Screen {
     pub fn settle(&self, cx: &mut TestAppContext) {
         // What is only asked after a dialog has closed would come too late otherwise.
         cx.run_until_parked();
-        let on = self.session.read_with(cx, |session, _| session.now().live.blackout);
-        self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(!on), cx));
-        // It reads and writes files beside everything else.
-        self.wait(cx, |session| {
-            let waits = session.has_questions() || session.is_saving() || session.is_opening();
-            session.now().live.blackout != on && !waits
-        });
+        let before = self.session.read_with(cx, |session, _| session.now().live.blackout);
+        for on in [!before, before] {
+            self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(on), cx));
+            // It reads and writes files beside everything else.
+            self.wait(cx, |session| {
+                let waits = session.has_questions() || session.is_saving() || session.is_opening();
+                session.now().live.blackout == on && !waits
+            });
+        }
     }
 }

@@ -30,8 +30,8 @@ use qlcrs_core::{
     BandScale, Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind,
     History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part, PatternRef, Plan,
     Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction, SimpleDeskState,
-    SoundDevices, SoundInfo, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Widget, WidgetKind,
-    is_address,
+    SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Widget,
+    WidgetKind, is_address,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -621,8 +621,8 @@ impl Engine {
     }
 
     /// See [`Playback::preview`].
-    pub fn preview(&mut self, editor: u64, values: Option<Values>) {
-        self.playback.preview(editor, values);
+    pub fn preview(&mut self, editor: u64, staged: Option<Staged>) {
+        self.playback.preview(editor, staged);
     }
 
     /// See [`Playback::stage_values`].

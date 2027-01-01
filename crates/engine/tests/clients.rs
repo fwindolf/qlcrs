@@ -639,7 +639,7 @@ fn a_client_does_only_what_it_may() {
         (Right::EditDevices, edit(vec![Command::PutUniverse(0, Universe::default())])),
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
-        (Right::SetChannels, Request::Preview(Some(Values::default()))),
+        (Right::SetChannels, Request::Preview(Some(Staged::default()))),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, hidden)])),
         (Right::SetChannels, edit(vec![Command::PutCueStack(STACK, CueStack::default())])),
@@ -778,7 +778,7 @@ fn rights_can_be_given_and_taken() {
     anna.ask(Request::WatchFrames(true)).unwrap();
     let mut values = anna.mirror.now.show.functions[&SCENE].scene().unwrap().values.clone();
     values.values_mut().flat_map(|channels| channels.values_mut()).for_each(|value| *value = 201);
-    guest.ask(Request::Preview(Some(values))).unwrap();
+    guest.ask(Request::Preview(Some(values.into()))).unwrap();
     let count =
         |mirror: &Mirror| mirror.frames.iter().flatten().filter(|value| **value == 201).count();
     let all = anna.wait(|_, mirror| Some(count(mirror)).filter(|count| *count > 0));
@@ -787,7 +787,7 @@ fn rights_can_be_given_and_taken() {
     if count(&anna.mirror) == all {
         anna.wait(|_, mirror| (count(mirror) < all).then_some(()));
     }
-    assert!(guest.ask(Request::Preview(Some(Values::default()))).is_err());
+    assert!(guest.ask(Request::Preview(Some(Staged::default()))).is_err());
 
     drop(guest);
     anna.wait(|_, mirror| (!mirror.clients.contains_key(&id)).then_some(()));
@@ -1166,7 +1166,7 @@ fn a_preview_ends_with_the_client_that_edits() {
         _ => None,
     };
     let mut ben = Peer::join(&socket, "Ben");
-    ben.ask(Request::Preview(Some(values))).unwrap();
+    ben.ask(Request::Preview(Some(values.into()))).unwrap();
     let all = anna.wait(|message, _| lit(message).filter(|count| *count > 0));
     assert_eq!(anna.mirror.now.history.undo, None);
     drop(ben);

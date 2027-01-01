@@ -21,9 +21,10 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureDef,
-    FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId,
-    GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene, Show,
+    Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, DefKey,
+    Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, Function, FunctionId, FunctionKind,
+    GenericMode, GroupHead, GroupId, GroupInput, LiveAction, Merge, Modifier, NewFixtures,
+    PatternRef, Scene, Show,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -82,6 +83,7 @@ pub fn tests() -> Vec<Test> {
         scene_name,
         scene_live,
         scene_blind,
+        scene_light_heads,
         live_edit_scene_blind but "a scene that runs opens blind, too",
         clone_sequence,
         delete_sequence_with_scene,
@@ -1142,6 +1144,87 @@ fn scene_blind() {
         screen.wait(cx, |session| on_stage(session) == Some(0));
         act(LiveAction::Start(PALETTES), cx);
         screen.wait(cx, |session| on_stage(session) == Some(50));
+    });
+}
+
+fn scene_light_heads() {
+    in_editor("story-light", |screen, cx| {
+        let channel = |group, colour| ChannelDef { group, colour, ..ChannelDef::default() };
+        let light = |colour| channel(ChannelGroup::Intensity, colour);
+        let colours = [Colour::Red, Colour::Green, Colour::Blue].map(|it| light(Some(it)));
+        let range = |min, max, preset: &str| Capability {
+            min,
+            max,
+            preset: preset.into(),
+            ..Capability::default()
+        };
+        let shutter = ChannelDef {
+            capabilities: vec![range(0, 99, "ShutterClose"), range(100, 200, "ShutterOpen")],
+            ..channel(ChannelGroup::Shutter, None)
+        };
+        let channels: Vec<_> = [channel(ChannelGroup::Pan, None), light(None), shutter]
+            .into_iter()
+            .chain(colours)
+            .collect();
+        let mode = FixtureMode { channels: (0..channels.len()).collect(), ..Default::default() };
+        let def = FixtureDef { channels, modes: vec![mode], ..Default::default() };
+        let heads = [FixtureId(70), FixtureId(71)];
+        let fixture = |address| Fixture {
+            name: "Head".into(),
+            def: DefKey::of(&def),
+            mode: String::new(),
+            universe: 0,
+            address,
+            merge: Default::default(),
+            no_fade: Default::default(),
+            modifiers: Default::default(),
+        };
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let mut points = show.functions[&PALETTES].clone();
+        let FunctionKind::Scene(scene) = &mut points.kind else { panic!() };
+        scene.values = heads.map(|head| (head, [(0, 7)].into())).into();
+        let commands = vec![
+            Command::PutDefinition(def.clone().into()),
+            Command::PutFixture(heads[0], fixture(300)),
+            Command::PutFixture(heads[1], fixture(310)),
+            Command::PutFunction(PALETTES, points.clone()),
+        ];
+        apply(screen, commands, cx);
+        watch(screen, cx);
+        let shows = |first: [u8; 6], second: [u8; 6]| {
+            move |session: &Session| {
+                let frame = session.mirror.frames.first();
+                frame.is_some_and(|frame| frame[300..306] == first && frame[310..316] == second)
+            }
+        };
+        screen.wait(cx, shows([7, 0, 0, 0, 0, 0], [7, 0, 0, 0, 0, 0]));
+        screen.click("light", cx);
+        screen.wait(cx, shows([7, 255, 150, 255, 255, 255], [7, 255, 150, 255, 0, 0]));
+        screen.click("light-colours", cx);
+        screen.wait(cx, shows([7, 255, 150, 255, 255, 255], [7, 255, 150, 255, 255, 255]));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(session.now().show.functions[&PALETTES], points);
+        });
+        // The shutters close again, which would stay open if only the values were taken away.
+        let is_dark = shows([7, 0, 0, 0, 0, 0], [7, 0, 0, 0, 0, 0]);
+        screen.click("light", cx);
+        screen.wait(cx, is_dark);
+        screen.click("light", cx);
+        screen.wait(cx, move |session| !is_dark(session));
+        // A show must not begin with it, also if the scene is put on stage there.
+        screen.click("mode", cx);
+        screen.wait(cx, is_dark);
+        screen.click("blind", cx);
+        screen.wait(cx, |session| session.is_previewing());
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| assert!(is_dark(session)));
+        // Turned on in a show, it ends with "Stop all".
+        screen.click("light", cx);
+        screen.wait(cx, move |session| !is_dark(session));
+        screen.click("stop-all", cx);
+        screen.wait(cx, |session| !session.is_previewing());
+        screen.click("blind", cx);
+        screen.wait(cx, is_dark);
     });
 }
 

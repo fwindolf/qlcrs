@@ -651,7 +651,7 @@ impl Clients {
             Request::Act(action) => engine.act(action),
             Request::Operate(action) => client.operate(engine, action),
             Request::SimpleDesk(action) => client.act_simple_desk(engine, action),
-            Request::Preview(values) => engine.preview(id, values),
+            Request::Preview(staged) => engine.preview(id, staged),
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
             }

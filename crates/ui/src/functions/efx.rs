@@ -550,7 +550,7 @@ impl EfxEditor {
             return;
         }
         let me = cx.entity_id();
-        self.session.update(cx, |session, cx| session.preview(me, Some(&values), cx));
+        self.session.update(cx, |session, cx| session.preview(me, Some(&values.into()), cx));
         if !self.session.read(cx).is_previewing_for(me) {
             return;
         }

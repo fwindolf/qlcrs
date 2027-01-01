@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use gpui_kit::{App, TestAppContext};
-use qlcrs_core::{Command, Function, FunctionKind, LiveAction, Script};
+use qlcrs_core::{Command, Function, FunctionKind, Script};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::Screen;
 
@@ -72,12 +72,6 @@ fn add(screen: &Screen, entry: usize, cx: &mut TestAppContext) {
         screen.press(&["down"], cx);
     }
     screen.press(&["enter"], cx);
-}
-
-/// Waiting for the engine can leave a blackout.
-fn light_up(screen: &Screen, cx: &mut TestAppContext) {
-    screen.session.update(cx, |session, cx| session.act(LiveAction::Blackout(false), cx));
-    screen.wait(cx, |session| !session.now().live.blackout);
 }
 
 fn plays(screen: &Screen, wanted: impl Fn(&Session) -> bool, cx: &mut TestAppContext) {
@@ -228,7 +222,6 @@ fn script_fixture() {
         screen.write("wait:1m", cx);
         screen.session.update(cx, |session, cx| session.watch(true, cx));
         let on_stage = |session: &Session| session.mirror.frames.first().map(|frame| frame[0]);
-        light_up(screen, cx);
         plays(screen, |session| on_stage(session) == Some(50), cx);
     });
 }
@@ -257,7 +250,6 @@ fn script_blackout() {
         screen.click("script-text", cx);
         screen.press(&["main-a", "delete"], cx);
         screen.write("blackout:on", cx);
-        light_up(screen, cx);
         plays(screen, |session| session.now().live.blackout, cx);
     });
 }

@@ -15,6 +15,7 @@ pub mod form;
 pub mod function_picker;
 pub mod function_rows;
 pub mod function_tree;
+pub mod head_light;
 pub mod keys;
 pub mod look;
 pub mod name_field;

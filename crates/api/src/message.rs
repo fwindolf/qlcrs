@@ -5,7 +5,7 @@ use std::sync::Arc;
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, InputProtocol,
     KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer,
-    RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Values,
+    RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged, Values,
     VideoInfo, WidgetId,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 45;
+pub const VERSION: u32 = 46;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -60,9 +60,8 @@ pub enum Request {
     Operate(DeskAction),
     /// Uses Simple Desk.
     SimpleDesk(SimpleDeskAction),
-    /// Shows these values on stage while the client edits them, and nothing that it showed before.
-    /// They are no edit. It ends with `None`, with another show, and when the client leaves.
-    Preview(Option<Values>),
+    /// Shows this on stage while the client edits it, and nothing that it showed before. It is no edit. It ends with `None`, with another show, and when the client leaves.
+    Preview(Option<Staged>),
     /// What is on stage, for a scene that keeps it, see [`qlcrs_core::Dump`].
     StageValues,
     /// The edits that can be undone, oldest first.

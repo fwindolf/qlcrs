@@ -170,12 +170,12 @@ fn a_preview_is_on_stage_until_it_ends() {
         (frame[0], frame[2])
     };
     assert_eq!(look(&mut playback), (100, 50));
-    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR, 2, 90)])));
+    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR, 2, 90)]).into()));
     assert_eq!(look(&mut playback), (180, 90));
     // The next one replaces it, also where it was higher.
-    playback.preview(1, Some(values(&[(PAR, 0, 120)])));
+    playback.preview(1, Some(values(&[(PAR, 0, 120)]).into()));
     assert_eq!(look(&mut playback).0, 120);
-    playback.preview(2, Some(values(&[(PAR, 0, 150)])));
+    playback.preview(2, Some(values(&[(PAR, 0, 150)]).into()));
     playback.preview(1, None);
     assert_eq!(look(&mut playback).0, 150);
     playback.preview(2, None);
@@ -183,11 +183,29 @@ fn a_preview_is_on_stage_until_it_ends() {
 }
 
 #[test]
+fn light_for_an_edit_goes_back_when_it_ends() {
+    let mut playback = rig_with(vec![]);
+    let latest = |playback: &mut Playback| (playback.tick(TICK)[0][2], playback.tick(TICK)[0][12]);
+    playback.act(Start(A));
+    assert_eq!(latest(&mut playback), (50, 7));
+    let lit =
+        Staged { values: values(&[(PAR, 0, 180)]), light: values(&[(PAR, 2, 90), (PAR_2, 2, 70)]) };
+    playback.preview(1, Some(lit.clone()));
+    assert_eq!(latest(&mut playback), (90, 70));
+    playback.preview(1, Some(lit.values.clone().into()));
+    assert_eq!(latest(&mut playback), (50, 7), "what runs, and the default");
+    playback.preview(1, Some(lit));
+    assert_eq!(latest(&mut playback), (90, 70));
+    playback.preview(1, None);
+    assert_eq!(latest(&mut playback), (50, 7));
+}
+
+#[test]
 fn a_preview_moves_with_its_fixture() {
     let mut history = rig();
     let mut playback = Playback::default();
     playback.set_plan(Arc::new(Plan::new(history.show())));
-    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR_2, 0, 90)])));
+    playback.preview(1, Some(values(&[(PAR, 0, 180), (PAR_2, 0, 90)]).into()));
     let mut moved = history.show().fixtures[&PAR].clone();
     moved.address = 100;
     let commands = vec![Command::PutFixture(PAR, moved), Command::RemoveFixture(PAR_2)];
@@ -200,11 +218,18 @@ fn a_preview_moves_with_its_fixture() {
 #[test]
 fn a_preview_does_not_survive_a_restart_of_the_engine() {
     let mut playback = rig_with(vec![]);
-    playback.preview(1, Some(values(&[(PAR, 0, 180)])));
+    playback.preview(1, Some(values(&[(PAR, 0, 180)]).into()));
     assert_eq!(playback.tick(TICK)[0][0], 180);
     let saved = serde_json::to_string(&playback.saved()).unwrap();
     let mut restored = Playback::default();
     let plan = Arc::new(Plan::new(rig().show()));
     assert!(restored.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
     assert_eq!(restored.tick(TICK)[0][0], 0);
+
+    playback.preview(1, Some(Staged { light: values(&[(PAR_2, 2, 70)]), ..Staged::default() }));
+    assert_eq!(playback.tick(TICK)[0][12], 70);
+    let saved = serde_json::to_string(&playback.saved()).unwrap();
+    let plan = Arc::new(Plan::new(rig().show()));
+    assert!(restored.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
+    assert_eq!(restored.tick(TICK)[0][12], 7);
 }

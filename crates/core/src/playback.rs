@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,8 +16,8 @@ use crate::{
     DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
     Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
     Passthrough, PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show,
-    SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget,
-    WidgetId, WidgetKind, gradient,
+    SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed, Staged, UNIVERSE_SIZE, Values,
+    Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -799,7 +800,7 @@ pub struct SavedPlayback<'a> {
     speeds: &'a BTreeMap<FunctionId, LiveSpeed>,
     live_matrices: &'a BTreeMap<FunctionId, LiveMatrix>,
     now_ms: i64,
-    values: &'a [u8],
+    values: Cow<'a, [u8]>,
     below: &'a [u8],
     desk: &'a Desk,
     simple_desk: &'a SimpleDesk,
@@ -901,7 +902,7 @@ pub struct Playback {
     /// In the order they were started. Later ones win on latest-value channels.
     faders: Vec<Fader>,
     /// By editor, see [`Self::preview`].
-    previews: BTreeMap<u64, Values>,
+    previews: BTreeMap<u64, Staged>,
     grand_master: u8,
     blackout: bool,
     operating: bool,
@@ -1105,12 +1106,26 @@ impl Playback {
             speeds: &self.speeds,
             live_matrices: &self.live_matrices,
             now_ms: self.now_ms,
-            values: &self.values,
+            values: self.unlit_values(),
             below: &self.below,
             desk: &self.desk,
             simple_desk: &self.simple_desk,
             received: &self.received,
         }
+    }
+
+    /// Without what only lights an edit, because editors do not come back.
+    fn unlit_values(&self) -> Cow<'_, [u8]> {
+        let mut values = Cow::Borrowed(&*self.values);
+        for (&fixture, channels) in self.previews.values().flat_map(|staged| &staged.light) {
+            let planned =
+                channels.keys().filter_map(|&channel| self.plan.channel(fixture, channel));
+            for (index, _) in planned {
+                let slot = self.plan.slots.get(index).copied().flatten();
+                values.to_mut()[index] = slot.map_or(0, |slot| slot.default);
+            }
+        }
+        values
     }
 
     /// Goes on where the saved playback was, and `later` than that, which takes a while if it is
@@ -1322,8 +1337,8 @@ impl Playback {
         let old = std::mem::replace(&mut self.plan, plan);
         let (old, new) = (old.layout.clone(), self.plan.layout.clone());
         // The fixtures may have moved.
-        for (editor, values) in self.previews.clone() {
-            self.preview(editor, Some(values));
+        for (editor, staged) in self.previews.clone() {
+            self.preview(editor, Some(staged));
         }
         self.with_desk(|desk, playback| {
             if old.console != new.console {
@@ -2053,23 +2068,40 @@ impl Playback {
 
     /// Shows values on stage while somebody edits them, without a fade. They replace what the same
     /// `editor` showed before. `None` ends it.
-    pub fn preview(&mut self, editor: u64, values: Option<Values>) {
+    pub fn preview(&mut self, editor: u64, staged: Option<Staged>) {
         let owner = Owner::Preview(editor);
-        let Some(values) = values else {
-            self.previews.remove(&editor);
-            return self.stop_fader(owner, 0);
-        };
-        let mut fades = Vec::new();
-        for (&fixture, channels) in &values {
-            for (&channel, &value) in channels {
-                let Some((index, planned)) = self.plan.channel(fixture, channel) else { continue };
-                let PlannedChannel { can_fade, intensity, .. } = planned;
-                fades.push(Fade { can_fade, intensity, ..Fade::fixed(index, 1, value.into()) });
+        let mut fades = BTreeMap::new();
+        // The light comes first, so that what is edited wins.
+        for values in staged.iter().flat_map(|staged| [&staged.light, &staged.values]) {
+            for (&fixture, channels) in values {
+                for (&channel, &value) in channels {
+                    let planned = self.plan.channel(fixture, channel);
+                    let Some((index, PlannedChannel { can_fade, intensity, .. })) = planned else {
+                        continue;
+                    };
+                    let fade = Fade::fixed(index, 1, value.into());
+                    fades.insert(index, Fade { can_fade, intensity, ..fade });
+                }
             }
         }
+        let before = match &staged {
+            Some(staged) => self.previews.insert(editor, staged.clone()),
+            None => self.previews.remove(&editor),
+        };
+        for (fixture, channels) in before.unwrap_or_default().light {
+            for channel in channels.into_keys() {
+                if let Some((index, _)) = self.plan.channel(fixture, channel)
+                    && !fades.contains_key(&index)
+                {
+                    self.reset_channel(DmxChannel(index as u32));
+                }
+            }
+        }
+        if staged.is_none() {
+            return self.stop_fader(owner, 0);
+        }
         let at = self.fader(owner, Priority::Normal);
-        self.faders[at].fades = fades;
-        self.previews.insert(editor, values);
+        self.faders[at].fades = fades.into_values().collect();
     }
 
     fn dim(&mut self, owner: Owner, level: f64) {

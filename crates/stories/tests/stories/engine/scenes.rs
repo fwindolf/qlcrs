@@ -99,9 +99,9 @@ fn scene_live() {
     // A scene that does not run is there as long as its editor is.
     let mut stage = Stage::new();
     stage.put(scene(&[(PAR, 1, 100)]));
-    stage.engine.preview(1, Some(values(&[(PAR, 1, 100)])));
+    stage.engine.preview(1, Some(values(&[(PAR, 1, 100)]).into()));
     assert_eq!(stage.look(1), [100]);
-    stage.engine.preview(1, Some(values(&[(PAR, 1, 150)])));
+    stage.engine.preview(1, Some(values(&[(PAR, 1, 150)]).into()));
     assert_eq!(stage.look(1), [150]);
     stage.put(scene(&[(PAR, 1, 150)]));
     stage.engine.preview(1, None);

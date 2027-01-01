@@ -44,6 +44,7 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | scene-fade-times | 4 5 | sets fade in and fade out, by typing, dial or tapping | the scene fades in that time |
 | scene-live | 4 5 | edits with the output on | every change is on stage at once |
 | scene-blind | 4 | turns on blind | changes are saved but not on stage |
+| scene-light-heads | own | turns on light while setting positions | the heads that the scene points somewhere shine, each in another colour, and nothing of it is saved |
 | scene-to-chaser | 4 | adds the scene as a copy to a chosen chaser | the chaser has a new step with the copy |
 
 ## Palettes
