@@ -18,12 +18,12 @@ pub struct FixtureGroup {
 }
 
 impl FixtureGroup {
-    /// The editor of QLC+ allows as many columns and rows.
-    const MOST: u32 = 999;
+    /// The editor of QLC+ allows 999 columns and rows. Its wizard puts any number of heads in one row.
+    const MOST_CELLS: u64 = 999 * 999;
 
     /// No matrix plays on it, because its pictures would take too much time and memory.
     pub fn is_too_large(&self) -> bool {
-        self.width.max(self.height) > Self::MOST
+        u64::from(self.width) * u64::from(self.height) > Self::MOST_CELLS
     }
 }
 

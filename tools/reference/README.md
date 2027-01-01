@@ -289,6 +289,7 @@ inch, as on Windows. QLC+ for macOS takes 72, so the same text is smaller there.
 | --- | --- |
 | A matrix with more than 32 columns does not show the sound. | Columns next to each other share one of 32 bands. |
 | A picture that cannot be read leaves the matrix dark. | The same, and clients are told why. |
+| Groups of any size. | No matrix plays on a group with more than 998001 (999 x 999) cells, because its pictures would take too much time and memory. |
 | Any text and any size of font. | Up to 1000 letters, and letters up to 256 pixels high. |
 | It underlines texts and strikes them out if the font says so. | It does not, but keeps the font as it is. |
 | SVG pictures are shown if the plugin of Qt is there. | They are not shown, and clients are told so. |
@@ -306,6 +307,9 @@ The arrows in the editor of a fixture group put fixtures into a row or column of
 A fixture that is changed to a mode with fewer channels loses the values of the channels it no longer has, in scenes,
 sequences, sliders and channel groups. QLC+ 4 keeps them in scenes and sends them to the addresses behind the fixture,
 where they move another one.
+
+A fixture with more than 512 channels is left out, because it fits in no universe. QLC+ loads it at address 1 of its
+universe, although its own editor does not allow it.
 
 A project of QLC+ with a type that QLC+ does not have gets the one that was loaded from its repository, if there is
 one. QLC+ makes plain dimmers of such fixtures.

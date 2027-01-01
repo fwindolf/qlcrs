@@ -910,9 +910,13 @@ fn a_tap_begins_the_round_with_what_waited() {
 
 #[test]
 fn a_matrix_on_a_group_that_is_too_large_does_nothing() {
-    for (width, height, plays) in
-        [(999, 999, true), (1000, 1, false), (1, 1000, false), (u32::MAX, u32::MAX, false)]
-    {
+    for (width, height, plays) in [
+        (999, 999, true),
+        (3000, 1, true),
+        (1, 3000, true),
+        (1000, 999, false),
+        (u32::MAX, 1, false),
+    ] {
         let mut history = stage(matrix(plain(0xff0000)));
         let (&id, group) = history.show().groups.first_key_value().unwrap();
         let group = FixtureGroup { width, height, ..group.clone() };

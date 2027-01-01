@@ -165,7 +165,7 @@ impl Functions {
         node: Node,
         lost: &mut usize,
     ) -> Sequence {
-        let scene = FunctionId(node.attribute("BoundScene").map_or(0, number));
+        let scene = FunctionId(node.attribute("BoundScene").map_or(NONE, number));
         let base = self.read.get(&scene).and_then(Function::scene);
         if base.is_none() {
             self.before_scene.push(id);

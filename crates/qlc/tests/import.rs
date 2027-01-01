@@ -668,17 +668,19 @@ fn reads_the_function_that_starts_with_the_show() {
 fn a_sequence_needs_a_scene() {
     let of = |kind: &str| {
         let file = format!(
-            r#"<Workspace><Engine><Function ID="1" Type="{kind}" Name="Below"/>
-            <Function ID="2" Type="Sequence" Name="Steps" BoundScene="1"/>
-            <Function ID="3" Type="Sequence" Name="Itself" BoundScene="3"/></Engine></Workspace>"#
+            r#"<Workspace><Engine><Function ID="0" Type="{kind}" Name="Below"/>
+            <Function ID="2" Type="Sequence" Name="Steps" BoundScene="0"/>
+            <Function ID="3" Type="Sequence" Name="Itself" BoundScene="3"/>
+            <Function ID="4" Type="Sequence" Name="Alone"/></Engine></Workspace>"#
         );
         let import = read_project(&file, &library()).unwrap();
         let skipped: Vec<_> = import.skipped.iter().map(ToString::to_string).collect();
         (import.show.functions.into_keys().map(|id| id.0).collect::<Vec<_>>(), skipped)
     };
     let left_out = |name| format!("{name}: left out, because a missing scene is not supported yet");
-    assert_eq!(of("Scene"), (vec![1, 2], vec![left_out("Itself")]));
-    assert_eq!(of("Collection"), (vec![1], vec![left_out("Steps"), left_out("Itself")]));
+    assert_eq!(of("Scene"), (vec![0, 2], ["Itself", "Alone"].map(left_out).into()));
+    let all = ["Steps", "Itself", "Alone"].map(left_out).into();
+    assert_eq!(of("Collection"), (vec![0], all));
 }
 
 #[test]
@@ -699,7 +701,7 @@ fn names_what_is_larger_than_any_device() {
             assert!(import.show.fixtures.is_empty());
         }
     }
-    for (size, is_told) in [(999, false), (1000, true), (u32::MAX, true)] {
+    for (size, is_told) in [(3000, false), (1_000_000, true), (u32::MAX, true)] {
         let file = format!(
             r#"<Workspace><Engine><FixtureGroup ID="0"><Name>Wall</Name><Size X="{size}" Y="2"/>
             </FixtureGroup></Engine></Workspace>"#
