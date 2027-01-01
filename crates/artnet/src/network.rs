@@ -7,6 +7,7 @@ use qlcrs_device::{Heard, LineId, Replies, Reply};
 use qlcrs_net::Interface;
 
 use crate::packet::{self, Packet};
+use crate::rdm::Questions;
 
 /// How long a node stays in the list without an answer. It is asked every 3 seconds.
 const REMEMBER: Duration = Duration::from_secs(10);
@@ -19,6 +20,7 @@ pub struct Network {
     pub interfaces: Vec<Interface>,
     pub ports: BTreeMap<LineId, Port>,
     nodes: BTreeMap<Ipv4Addr, (Node, Instant)>,
+    pub questions: Questions,
 }
 
 /// A line that works.
@@ -31,8 +33,13 @@ pub struct Port {
 }
 
 impl Network {
-    /// Returns what to answer.
-    pub fn take(&mut self, packet: &[u8], sender: Ipv4Addr, replies: &Replies) -> Vec<Vec<u8>> {
+    /// Returns what to answer, and to whom.
+    pub fn take(
+        &mut self,
+        packet: &[u8],
+        sender: Ipv4Addr,
+        replies: &Replies,
+    ) -> Vec<(Ipv4Addr, Vec<u8>)> {
         // The same universe can be in use in two networks.
         let near = self.interfaces.iter().find(|interface| interface.reaches(sender)).copied();
         let is_near = |port: &Port| near.is_none() || port.interface == near;
@@ -52,7 +59,7 @@ impl Network {
             Some(Packet::Poll) => {
                 let answer = |port: &Port| {
                     let is_input = port.heard.is_some();
-                    Some(packet::poll_reply(port.interface?, port.universe, is_input))
+                    Some((sender, packet::poll_reply(port.interface?, port.universe, is_input)))
                 };
                 return self
                     .ports
@@ -74,6 +81,11 @@ impl Network {
                     self.nodes.insert(sender, (node, Instant::now()));
                 }
             }
+            Some(Packet::Devices { universe, devices }) => {
+                let is_near = |line| self.ports.get(&line).is_some_and(is_near);
+                self.questions.found(universe, devices, sender, is_near);
+            }
+            Some(Packet::Rdm { universe, bytes }) => return self.questions.hear(universe, &bytes),
             None => {}
         }
         Vec::new()
@@ -134,7 +146,9 @@ mod tests {
     fn a_search_is_answered_for_each_line_of_that_network() {
         let answers = |sender: [u8; 4]| {
             let (replies, _received) = Replies::channel();
-            network().take(&packet::poll(), sender.into(), &replies)
+            let answers = network().take(&packet::poll(), sender.into(), &replies);
+            assert!(answers.iter().all(|(to, _)| *to == Ipv4Addr::from(sender)));
+            answers.into_iter().map(|(_, packet)| packet).collect::<Vec<_>>()
         };
         let answer = |at: usize, is_input| packet::poll_reply(INTERFACES[at], 200, is_input);
         assert_eq!(answers([10, 0, 0, 9]), [answer(0, true), answer(0, false), answer(0, true)]);

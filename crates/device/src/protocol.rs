@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use qlcrs_core::{
-    DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId,
+    DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion,
+    Role, SoundId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +99,17 @@ pub enum Request {
     },
     /// Replaces the ones before. The sound input is only open while there is somebody to listen.
     Listen(Vec<(ListenerId, Listener)>),
+    /// For the devices behind an output. Each has a number that no other one had before, and gets one
+    /// [`Reply::Rdm`]. The light goes on meanwhile.
+    Rdm {
+        number: u64,
+        line: LineId,
+        question: RdmQuestion,
+    },
+    /// Nobody waits for the answer any more.
+    EndRdm {
+        number: u64,
+    },
     /// Must be answered, or the engine restarts the adapter.
     Ping {
         number: u64,
@@ -148,6 +160,11 @@ pub enum Reply {
     },
     /// How loud it was for each listener, several times in a second.
     Heard(Vec<(ListenerId, Levels)>),
+    /// The answer to [`Request::Rdm`], or why there is none.
+    Rdm {
+        number: u64,
+        result: Result<RdmAnswer, String>,
+    },
     /// Why nobody can listen, or that it works, whenever that changes.
     InputProblem(Option<String>),
     Pong {

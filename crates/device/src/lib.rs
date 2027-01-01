@@ -8,6 +8,7 @@ mod heard;
 pub mod midi;
 pub mod plugged;
 mod protocol;
+pub mod rdm;
 mod serve;
 mod supervisor;
 mod worker;

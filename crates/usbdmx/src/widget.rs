@@ -1,3 +1,5 @@
+use qlcrs_core::Uid;
+
 use crate::ask::Answers;
 use crate::cable::{ATMEL, Cable, FTDI, MICROCHIP, NXP};
 
@@ -77,6 +79,15 @@ pub struct Output {
     pub number: usize,
     /// What a message for this port begins with.
     pub label: u8,
+}
+
+/// How an output asks the devices behind it.
+#[derive(Clone, Copy, Debug)]
+pub struct RdmPort {
+    pub own: Uid,
+    /// What the messages begin with: one for a single device, and one for a search.
+    pub ask: u8,
+    pub search: u8,
 }
 
 /// What a cable can do.
@@ -179,6 +190,22 @@ impl Widget {
         }
     }
 
+    /// `None` if the output cannot ask devices.
+    pub fn rdm(&self, output: usize) -> Option<RdmPort> {
+        let can_ask = matches!(self.mode, Mode::Pro | Mode::ProMk2 | Mode::Ultra)
+            && self.outputs.iter().any(|it| it.number == output);
+        // There are no messages for more outputs than two.
+        let (ask, search) = match output {
+            1 => (0x07, 0x0b),
+            2 => (0x9d, 0xb6),
+            _ => return None,
+        };
+        // The registered number of Enttec and that of the cable, as QLC+ does it.
+        let serial = u32::from_str_radix(&self.serial, 16).unwrap_or(0);
+        let number = serial.wrapping_add(output as u32 - 1);
+        can_ask.then_some(RdmPort { own: Uid(0x454e << 32 | u64::from(number)), ask, search })
+    }
+
     pub fn has_midi(&self) -> bool {
         self.mode == Mode::ProMk2
     }
@@ -221,4 +248,25 @@ fn detect(cable: &Cable) -> Option<Mode> {
         _ if cable.name.is_none() => return None,
         _ => Mode::Open,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_two_outputs_ask_devices() {
+        let cable = Cable {
+            path: "max".into(),
+            vendor: NXP,
+            product: 1,
+            name: Some("ultraDMX MAX".into()),
+            serial: "1".into(),
+        };
+        let answers = Answers { is_dmxking: true, ports: vec![false; 4], ..Answers::default() };
+        let widget = Widget::new(&cable, &answers, None);
+        assert_eq!(widget.outputs.len(), 4);
+        let can_ask = [1, 2, 3, 4, 5].map(|output| widget.rdm(output).is_some());
+        assert_eq!(can_ask, [true, true, false, false, false]);
+    }
 }

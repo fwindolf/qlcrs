@@ -7,15 +7,18 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceRef, Patch, Role};
+use qlcrs_core::{DeviceRef, Patch, RdmAnswer, RdmQuestion, Role, Uid};
 use qlcrs_device::{Adapter, Event, Frame, LineId, LineSettings, LineState};
 use serialport::{SerialPort, TTYPort};
+
+#[path = "../../device/tests/shared/rdm.rs"]
+mod rdm;
 
 const LONGEST: Duration = Duration::from_secs(20);
 
@@ -323,6 +326,98 @@ fn the_second_port_of_a_pro_mk2_can_be_used_for_midi() {
     setup.connected(1);
     device.expect(&use_midi);
     device.expect(&message(0xbe, &[0xb0, 1, 127]));
+}
+
+/// Answers like a cable with these devices behind its second output. Returns the longest time without
+/// light. An old cable does not say when nothing came back.
+fn answer_rdm(
+    device: &mut Device,
+    bus: &mut rdm::Bus,
+    is_old: bool,
+    is_over: impl Fn() -> bool,
+) -> Duration {
+    let (mut longest, mut light) = (Duration::ZERO, Instant::now());
+    while !is_over() {
+        device.receive();
+        while let &[0x7e, label, low, high, ref rest @ ..] = &device.received[..] {
+            let length = usize::from(u16::from_le_bytes([low, high]));
+            if rest.len() <= length {
+                break;
+            }
+            let data = rest[..length].to_vec();
+            device.received.drain(..length + 5);
+            let answer = match label {
+                0xa9 => {
+                    longest = longest.max(light.elapsed());
+                    light = Instant::now();
+                    continue;
+                }
+                0x9d | 0xb6 => bus.answer(&data),
+                _ => continue,
+            };
+            let answer = match answer {
+                Some(answer) => message(5, &[&[0], &answer[..]].concat()),
+                None if is_old => continue,
+                None => message(0x8e, &[]),
+            };
+            device.port.write_all(&answer).unwrap();
+        }
+    }
+    longest.max(light.elapsed())
+}
+
+#[test]
+fn a_cable_asks_the_devices_behind_it_while_the_light_goes_on() {
+    let mut device = Device::new("0403|6001|DMX USB PRO MK2|EN1");
+    let setup = Setup::new("rdm", &[&device]);
+    setup.open(0, Role::Output, "DMX USB PRO MK2 - DMX Output 2 - (S/N: 1000001)", &[]);
+    device.answer(10, &[1, 0, 0, 1]);
+    setup.connected(0);
+    setup.send(0, &[7]);
+    device.expect(&pro_frame(0xa9, &[7]));
+
+    let uids: Vec<u64> = (1..=12).map(|number| 0x1234_0000_0000 + number * number).collect();
+    let mut bus = rdm::Bus::new(&uids);
+    let asker = Arc::new(());
+    let mut ask = |question, is_old| {
+        let answer = Arc::new(Mutex::new(None));
+        let (shared, until) = (answer.clone(), Instant::now() + LONGEST);
+        setup.adapter.ask(LineId(0), question, &asker, move |result| {
+            *shared.lock().unwrap() = Some(result);
+        });
+        let is_over = || answer.lock().unwrap().is_some() || Instant::now() > until;
+        let gap = answer_rdm(&mut device, &mut bus, is_old, is_over);
+        (answer.lock().unwrap().take().expect("an answer"), gap)
+    };
+    let (found, gap) = ask(RdmQuestion::Find, false);
+    assert_eq!(found, Ok(RdmAnswer::Found(uids.iter().copied().map(Uid).collect())));
+    let address = |data: &[u8], is_write| {
+        let (device, data) = (Uid(uids[3]), data.to_vec());
+        RdmQuestion::Ask { device, parameter: 0xf0, data, is_write }
+    };
+    assert_eq!(ask(address(&[1, 44], true), false).0, Ok(RdmAnswer::Data(vec![])));
+    assert_eq!(ask(address(&[], false), false).0, Ok(RdmAnswer::Data(vec![1, 44])));
+    let nobody =
+        RdmQuestion::Ask { device: Uid(9), parameter: 0xf0, data: vec![], is_write: false };
+    let (answer, silent_gap) = ask(nobody, true);
+    assert!(answer.is_err());
+    // Receivers keep the light for a second. A frame and a question without an answer need 0.13 s.
+    assert!(gap.max(silent_gap) < Duration::from_millis(500), "{gap:?} {silent_gap:?}");
+}
+
+#[test]
+fn a_cable_without_rdm_says_so() {
+    let device = Device::new("0403|6001|FT232R USB UART|A1");
+    let setup = Setup::new("no-rdm", &[&device]);
+    setup.open(0, Role::Output, "FT232R USB UART (S/N: A1)", &[]);
+    setup.connected(0);
+    let (sender, answers) = mpsc::channel();
+    let asker = Arc::new(());
+    for line in [0, 1] {
+        let sender = sender.clone();
+        setup.adapter.ask(LineId(line), RdmQuestion::Find, &asker, move |it| _ = sender.send(it));
+        assert!(matches!(answers.recv_timeout(LONGEST), Ok(Err(_))));
+    }
 }
 
 #[test]

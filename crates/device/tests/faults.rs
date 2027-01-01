@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceRef, Patch, Role};
+use qlcrs_core::{DeviceRef, Patch, RdmAnswer, RdmQuestion, Role, Uid};
 use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState};
 
 const LINE: LineId = LineId(1);
@@ -153,4 +154,38 @@ fn a_program_that_is_missing_is_reported() {
     let (_adapter, events) = start("does-not-exist".into());
     let Event::Stopped { reason } = wait_for(&events, stopped) else { unreachable!() };
     assert!(reason.contains("does not start"), "{reason}");
+}
+
+#[test]
+fn a_question_is_answered_once_or_ends_with_whoever_asked() {
+    let (adapter, events) = start(faulty());
+    let asker = Arc::new(());
+    let ask = |parameter, asker: &Arc<()>| {
+        let (sender, answers) = mpsc::channel();
+        let question =
+            RdmQuestion::Ask { device: Uid(1), parameter, data: vec![5], is_write: false };
+        adapter.ask(LINE, question, asker, move |result| _ = sender.send(result));
+        answers
+    };
+    let state = |text: &str| {
+        let state = LineState::Failed(text.into());
+        move |event: &Event| *event == Event::Line { line: LINE, state: state.clone() }
+    };
+    let limit = Duration::from_secs(30);
+    assert_eq!(ask(1, &asker).recv_timeout(limit), Ok(Ok(RdmAnswer::Data(vec![5]))));
+
+    let leaves = Arc::new(());
+    let silent = ask(3, &leaves);
+    wait_for(&events, state("asked 2"));
+    drop(leaves);
+    wait_for(&events, state("ended 2"));
+    assert!(silent.recv_timeout(limit).is_err(), "nobody waits for it");
+
+    let (waits, crashes) = (ask(3, &asker), ask(2, &asker));
+    assert!(matches!(waits.recv_timeout(limit), Ok(Err(_))));
+    assert!(matches!(crashes.recv_timeout(limit), Ok(Err(_))));
+    wait_for(&events, stopped);
+    let _next = ask(3, &asker);
+    // The numbers go on.
+    wait_for(&events, state("asked 5"));
 }

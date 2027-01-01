@@ -319,6 +319,8 @@ impl Driver for Player {
             | Request::Close { .. }
             | Request::Frame { .. }
             | Request::Light { .. }
+            | Request::Rdm { .. }
+            | Request::EndRdm { .. }
             | Request::Ping { .. } => {}
         }
     }

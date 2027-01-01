@@ -26,9 +26,9 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
-    InputProtocol, LiveAction, LiveState, Part, PatternRef, Plan, Playback, Revision, Role, Show,
-    SimpleDeskAction, SimpleDeskState, SoundInfo, UNIVERSE_SIZE, UndoError, Values, Widget,
-    WidgetKind,
+    InputProtocol, LiveAction, LiveState, Part, PatternRef, Plan, Playback, RdmAnswer, RdmQuestion,
+    Revision, Role, Show, SimpleDeskAction, SimpleDeskState, SoundInfo, UNIVERSE_SIZE, UndoError,
+    Values, Widget, WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -760,6 +760,25 @@ impl Engine {
     pub fn restart(&self, adapter: &str) {
         if let Some(adapter) = self.adapters.get(adapter) {
             adapter.restart();
+        }
+    }
+
+    /// Asks the devices behind an output. See [`Adapter::ask`].
+    pub(crate) fn ask_devices(
+        &self,
+        connection: Connection,
+        question: RdmQuestion,
+        asker: &Arc<()>,
+        on_answer: impl FnOnce(Result<RdmAnswer, String>) + Send + 'static,
+    ) {
+        let line = line_of(connection);
+        let adapter = match (connection, self.lines.get(&line)) {
+            (Connection::Output(..), Some(settings)) => self.adapters.get(&settings.patch.adapter),
+            _ => None,
+        };
+        match adapter {
+            Some(adapter) => adapter.ask(line, question, asker, on_answer),
+            None => on_answer(Err("There is no such output".into())),
         }
     }
 

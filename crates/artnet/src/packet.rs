@@ -1,3 +1,4 @@
+use qlcrs_core::Uid;
 use qlcrs_net::Interface;
 
 pub const PORT: u16 = 6454;
@@ -9,14 +10,36 @@ const HEADER: [u8; 8] = *b"Art-Net\0";
 const DMX: u16 = 0x5000;
 const POLL: u16 = 0x2000;
 const POLL_REPLY: u16 = 0x2100;
+const TOD_REQUEST: u16 = 0x8000;
+const TOD_DATA: u16 = 0x8100;
+const RDM: u16 = 0x8300;
+/// The version of RDM, and what an empty part of the packets for it has.
+const RDM_VERSION: u8 = 1;
+const RDM_START_CODE: u8 = 0xcc;
 const VERSION: u16 = 14;
 
 /// What others send.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Packet<'a> {
-    Dmx { universe: u16, values: &'a [u8] },
+    Dmx {
+        universe: u16,
+        values: &'a [u8],
+    },
     Poll,
-    PollReply { name: String, description: String },
+    PollReply {
+        name: String,
+        description: String,
+    },
+    /// Devices that a node has found at its output.
+    Devices {
+        universe: u16,
+        devices: Vec<Uid>,
+    },
+    /// From or for such a device, with its start code.
+    Rdm {
+        universe: u16,
+        bytes: Vec<u8>,
+    },
 }
 
 /// `None` if it is something else or damaged.
@@ -34,8 +57,47 @@ pub fn read(packet: &[u8]) -> Option<Packet<'_>> {
             name: text(rest.get(16..34)?),
             description: text(rest.get(34..98)?),
         }),
+        TOD_DATA => {
+            let (head, devices) = rest.split_first_chunk::<18>()?;
+            let count = usize::from(head[17]);
+            let devices = devices.as_chunks::<6>().0.iter().take(count);
+            let number =
+                |bytes: &[u8; 6]| bytes.iter().fold(0, |it, &byte| it << 8 | u64::from(byte));
+            Some(Packet::Devices {
+                universe: u16::from_be_bytes([head[11], head[13]]),
+                devices: devices.map(|bytes| Uid(number(bytes))).collect(),
+            })
+        }
+        RDM => {
+            let (head, bytes) = rest.split_first_chunk::<14>()?;
+            let universe = u16::from_be_bytes([head[11], head[13]]);
+            Some(Packet::Rdm { universe, bytes: [&[RDM_START_CODE], bytes].concat() })
+        }
         _ => None,
     }
+}
+
+/// Asks the nodes with this universe which devices they have found.
+pub fn devices_request(universe: u16) -> Vec<u8> {
+    let [net, address] = universe.to_be_bytes();
+    let mut packet = start(TOD_REQUEST);
+    packet.extend(VERSION.to_be_bytes());
+    packet.extend([0; 9]);
+    // All of them, for one universe.
+    packet.extend([net, 0, 1, address]);
+    packet
+}
+
+/// For a device at the output of a node, without the start code that every such packet has.
+pub fn rdm(universe: u16, bytes: &[u8]) -> Vec<u8> {
+    let [net, address] = universe.to_be_bytes();
+    let mut packet = start(RDM);
+    packet.extend(VERSION.to_be_bytes());
+    packet.push(RDM_VERSION);
+    packet.extend([0; 8]);
+    packet.extend([net, 0, address]);
+    packet.extend(bytes.strip_prefix(&[RDM_START_CODE]).unwrap_or(bytes));
+    packet
 }
 
 /// It ends at the first zero.
@@ -182,8 +244,33 @@ mod tests {
     }
 
     #[test]
+    fn packets_for_devices_look_like_those_of_qlc() {
+        let start = |kind| [b'A', b'r', b't', b'-', b'N', b'e', b't', 0, 0, kind, 0, 14];
+        let request = [&start(0x80)[..], &[0; 9], &[1, 0, 1, 3]].concat();
+        assert_eq!(devices_request(0x0103), request);
+        let question = [&start(0x83)[..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 1, 24]].concat();
+        assert_eq!(rdm(0x0103, &[0xcc, 1, 24]), question);
+        let bytes = vec![0xcc, 1, 24];
+        assert_eq!(read(&question), Some(Packet::Rdm { universe: 0x0103, bytes }));
+        let uids = [[0x12, 0x34, 0, 0, 0, 1], [0x12, 0x34, 0, 0, 0, 2]].concat();
+        let list = |count| {
+            let head = [1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0, 2, 0, count];
+            [&start(0x81)[..], &head, &uids].concat()
+        };
+        let devices = vec![Uid(0x1234_0000_0001), Uid(0x1234_0000_0002)];
+        assert_eq!(
+            read(&list(2)),
+            Some(Packet::Devices { universe: 0x0103, devices: devices.clone() })
+        );
+        // It says that there are more than there are.
+        assert_eq!(read(&list(200)), Some(Packet::Devices { universe: 0x0103, devices }));
+    }
+
+    #[test]
     fn damaged_packets_are_no_problem() {
-        let whole = [dmx(1, 3, &[5; 512]), poll_reply_of_nobody(), poll()];
+        let list = [&start(TOD_DATA)[..], &[1; 30]].concat();
+        let rdm = rdm(3, &[1; 30]);
+        let whole = [dmx(1, 3, &[5; 512]), poll_reply_of_nobody(), poll(), list, rdm];
         for packet in &whole {
             for length in 0..packet.len() {
                 read(&packet[..length]);

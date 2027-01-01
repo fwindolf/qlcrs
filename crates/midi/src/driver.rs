@@ -307,6 +307,8 @@ impl<P: Ports> Driver for Midi<P> {
             | Request::Adjust { .. }
             | Request::EndSound { .. }
             | Request::Listen(_)
+            | Request::Rdm { .. }
+            | Request::EndRdm { .. }
             | Request::Ping { .. } => {}
         }
     }

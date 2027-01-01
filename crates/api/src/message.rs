@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
-    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, Show, SimpleDeskAction,
-    SimpleDeskState, SoundInfo, Values, WidgetId,
+    Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer, RdmQuestion, Show,
+    SimpleDeskAction, SimpleDeskState, SoundInfo, Values, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -79,6 +79,12 @@ pub enum Request {
     SaveModifier(Arc<Modifier>),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
+    /// Asks the fixtures behind an output over RDM, which not every kind of device can do. The light
+    /// goes on meanwhile. Only a few questions of a client can wait.
+    Rdm {
+        connection: Connection,
+        question: RdmQuestion,
+    },
     /// Whether to send [`Event::Frames`].
     WatchFrames(bool),
     /// Whether to look for every device that QLCrs can use, see [`Devices::known`]. It ends when the
@@ -166,6 +172,7 @@ pub enum Answer {
         undo: Vec<Command>,
     },
     SoundInfo(SoundInfo),
+    Rdm(RdmAnswer),
     Library(Arc<LibraryList>),
     LibraryItem(LibraryItem),
 }

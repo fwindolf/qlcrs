@@ -3,14 +3,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role};
+use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, RdmQuestion, Role};
+use qlcrs_device::rdm::{Asked, Inquiry};
 use qlcrs_device::{Driver, Heard, LineId, LineState, Replies, Reply, Request, Told, Worker};
 
 use crate::ask::{ANSWER_WITHIN, Answers, ask};
 use crate::cable::Cable;
 use crate::find::{Found, Known, find};
 use crate::widget::{Mode, Port, Protocol, Widget, needs_answers};
-use crate::worker::{Orders, start};
+use crate::worker::{Orders, Question, start};
 
 /// How often to look for cables that came or went.
 const LOOK_AROUND: Duration = Duration::from_secs(1);
@@ -34,11 +35,11 @@ pub struct UsbDmx {
 struct Plugged {
     cable: Cable,
     tries: u32,
-    asked: Arc<Mutex<Asked>>,
+    asked: Arc<Mutex<Detection>>,
 }
 
 #[derive(Default)]
-struct Asked {
+struct Detection {
     is_asking: bool,
     /// The latest result. `None` until the cable has answered or failed.
     answers: Option<Result<Answers, String>>,
@@ -57,6 +58,7 @@ struct Line {
 
 impl Driver for UsbDmx {
     const INTERVAL: Duration = Duration::from_millis(50);
+    const HAS_RDM: bool = true;
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
@@ -91,6 +93,14 @@ impl Driver for UsbDmx {
                     worker.orders().frames.insert(*port, frame.values.clone());
                 }
                 line.frame = Some(frame.values);
+            }
+            Request::Rdm { number, line, question } => {
+                self.ask_devices(Asked::new(number, replies), line, question);
+            }
+            Request::EndRdm { number } => {
+                for (_, worker) in self.workers.values() {
+                    worker.orders().inquiries.retain(|it| it.inquiry.number() != number);
+                }
             }
             Request::Light { .. }
             | Request::Play { .. }
@@ -205,6 +215,22 @@ impl UsbDmx {
         }
     }
 
+    fn ask_devices(&mut self, mut asked: Asked, line: LineId, question: RdmQuestion) {
+        let place = self.lines.get(&line).filter(|line| line.role == Role::Output);
+        let Some((path, Port::Dmx(number))) = place.and_then(|line| line.place.clone()) else {
+            return asked.answer(Err("This output is not connected".into()));
+        };
+        let Some((widget, worker)) = self.workers.get(&path) else {
+            return asked.answer(Err("This output is not connected".into()));
+        };
+        let Some(rdm) = widget.rdm(number) else {
+            return asked.answer(Err("This output has no RDM".into()));
+        };
+        if let Some(inquiry) = Inquiry::new(asked, question, rdm.own) {
+            worker.orders().inquiries.push(Question { output: number, rdm, inquiry });
+        }
+    }
+
     fn chosen_mode(&self, path: &str) -> Option<Mode> {
         let is_there = |line: &&Line| line.place.as_ref().is_some_and(|(place, _)| place == path);
         let mut lines = self.lines.values().filter(is_there);
@@ -268,10 +294,13 @@ impl UsbDmx {
             ("mode".into(), widget.mode.name().into()),
             ("frequency".into(), frequency.to_string()),
         ]);
-        let mut used = BTreeSet::new();
+        let (mut used, mut outputs) = (BTreeSet::new(), BTreeSet::new());
         for id in fits {
             let Some(line) = self.lines.get_mut(&id) else { continue };
             let Some((_, port)) = line.place else { continue };
+            if let (Role::Output, Port::Dmx(number)) = (line.role, port) {
+                outputs.insert(number);
+            }
             if line.role == Role::Input && port == Port::Midi {
                 midi_listeners.insert(id);
             } else if line.role == Role::Input {
@@ -286,9 +315,13 @@ impl UsbDmx {
             }
         }
         frames.retain(|port, _| used.contains(port));
-        let orders = Orders { frequency, frames, listeners, midi_listeners };
+        let mut orders =
+            Orders { frequency, frames, listeners, midi_listeners, inquiries: Vec::new() };
         if let Some((_, worker)) = self.workers.get(path).filter(|(used, _)| *used == widget) {
-            *worker.orders() = orders;
+            let mut now = worker.orders();
+            orders.inquiries = std::mem::take(&mut now.inquiries);
+            orders.inquiries.retain(|it| outputs.contains(&it.output));
+            *now = orders;
             return;
         }
         // The old one has to let go of the port first. The new one tries until it does. It has its
@@ -311,11 +344,11 @@ impl UsbDmx {
 impl Plugged {
     fn new(cable: Cable) -> Self {
         let answers = (!needs_answers(&cable)).then(|| Ok(Answers::default()));
-        let asked = Arc::new(Mutex::new(Asked { is_asking: false, answers }));
+        let asked = Arc::new(Mutex::new(Detection { is_asking: false, answers }));
         Self { cable, tries: 0, asked }
     }
 
-    fn asked(&self) -> MutexGuard<'_, Asked> {
+    fn asked(&self) -> MutexGuard<'_, Detection> {
         self.asked.lock().expect("nobody panics here")
     }
 
@@ -346,7 +379,7 @@ impl Plugged {
             let name = cable.name.as_deref().unwrap_or(&cable.path);
             let result = ask(&cable, answer_within).map_err(|error| format!("{name}: {error}"));
             *asked.lock().expect("nobody panics here") =
-                Asked { is_asking: false, answers: Some(result) };
+                Detection { is_asking: false, answers: Some(result) };
         });
     }
 

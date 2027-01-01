@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -551,6 +552,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::OpenAgain(show_file())),
         (Right::Administer, Request::Save("/none/show.qxw".into())),
         (Right::Administer, Request::RestartAdapter("Pads".into())),
+        (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
         (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
         (Right::Administer, Request::Shutdown),
@@ -958,6 +960,44 @@ fn clients_see_which_device_a_connection_uses() {
     anna.until(used);
     anna.edit(vec![Command::PutUniverse(0, Universe::default())]).unwrap();
     anna.until(|now| now.devices.used.is_empty());
+}
+
+fn find_devices(universe: u16) -> Request {
+    let connection = Connection::Output(universe, 0);
+    Request::Rdm { connection, question: RdmQuestion::Find }
+}
+
+#[test]
+fn clients_ask_the_fixtures_behind_an_output() {
+    let (socket, _) = start("rdm");
+    let mut anna = Peer::join(&socket, "Anna");
+    let (device, options) = (DeviceRef::default(), BTreeMap::new());
+    let output = Patch { adapter: "Pads".into(), device, options };
+    let universe = Universe { outputs: vec![output], ..Universe::default() };
+    anna.edit(vec![Command::PutUniverse(0, universe)]).unwrap();
+    let address = |connection| {
+        let data = vec![0, 7];
+        let question = RdmQuestion::Ask { device: Uid(1), parameter: 0xf0, data, is_write: false };
+        Request::Rdm { connection, question }
+    };
+    let data = Ok(Answer::Rdm(RdmAnswer::Data(vec![0, 7])));
+    assert_eq!(anna.ask(address(Connection::Output(0, 0))), data);
+    for connection in [Connection::Output(0, 1), Connection::Output(5, 0), Connection::Input(0)] {
+        assert!(anna.ask(address(connection)).is_err(), "{connection:?}");
+    }
+    // These stay open, and one more is refused. Others can still ask.
+    for _ in 0..8 {
+        anna.client.ask(find_devices(0)).unwrap();
+    }
+    assert!(anna.ask(find_devices(0)).unwrap_err().contains("too many"));
+    let mut bot = Peer::join(&socket, "Bot");
+    assert_eq!(bot.ask(address(Connection::Output(0, 0))), data);
+    // Nobody waits forever.
+    anna.client.ask(Request::RestartAdapter("Pads".into())).unwrap();
+    let is_lost = |message: &FromEngine| matches!(message, FromEngine::Answer { result: Err(reason), .. } if reason.contains("ended"));
+    for _ in 0..8 {
+        anna.wait(|message, _| is_lost(message).then_some(()));
+    }
 }
 
 #[test]

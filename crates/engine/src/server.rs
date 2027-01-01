@@ -24,6 +24,8 @@ const TICK: Duration = Duration::from_millis(20);
 /// A client that is this far behind does not read any more, and is disconnected.
 const LONGEST_QUEUE: usize = 10_000;
 
+/// How many questions to fixtures a client can have open.
+const MOST_QUESTIONS: usize = 8;
 /// How long the end of the engine waits for the disk.
 const LONGEST_SAVING: Duration = Duration::from_secs(10);
 /// How long the socket of an engine that crashed can stay in use. An adapter that was just being
@@ -317,6 +319,8 @@ struct Client {
     outbox: Arc<Outbox>,
     watches_frames: bool,
     watches_devices: bool,
+    /// Each of its open questions to fixtures looks at this, and ends when it is gone.
+    asker: Arc<()>,
     /// The widgets that it holds down.
     holds: BTreeSet<WidgetId>,
     keys: BTreeSet<String>,
@@ -385,6 +389,7 @@ impl Clients {
                         outbox,
                         watches_frames: false,
                         watches_devices: false,
+                        asker: Arc::default(),
                         holds: BTreeSet::new(),
                         keys: BTreeSet::new(),
                         flashes: BTreeSet::new(),
@@ -419,6 +424,19 @@ impl Clients {
                 let (sender, look) = (server.sender.clone(), engine.sound_info(file));
                 thread::spawn(move || {
                     let result = look().map(Answer::SoundInfo);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::Rdm { connection, question } } => {
+                let Some(asking) = self.0.get(&client) else { return true };
+                if Arc::weak_count(&asking.asker) >= MOST_QUESTIONS {
+                    let problem = "This client has too many open questions to fixtures.";
+                    self.answer(client, id, Err(problem.into()));
+                    return true;
+                }
+                let sender = server.sender.clone();
+                engine.ask_devices(connection, question, &asking.asker, move |result| {
+                    let result = result.map(Answer::Rdm);
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
@@ -530,6 +548,7 @@ impl Clients {
             | Request::Save(_)
             | Request::SoundInfo(_)
             | Request::SaveModifier(_)
+            | Request::Rdm { .. }
             | Request::SetRights { .. }
             | Request::Library
             | Request::LibraryItem(_)

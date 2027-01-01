@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, KnownDevice, Node, Role};
+use qlcrs_core::{DeviceRef, KnownDevice, Node, RdmAnswer, RdmQuestion, Role};
 use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, serve};
 
 #[derive(Default)]
@@ -16,6 +16,7 @@ struct Pads {
 
 impl Driver for Pads {
     const INTERVAL: Duration = Duration::from_secs(1);
+    const HAS_RDM: bool = true;
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
@@ -40,6 +41,10 @@ impl Driver for Pads {
             Request::Light { line, channel, light } => {
                 let shows = format!("{channel} shows {} {}", light.value, light.variant);
                 replies.line(line, LineState::Failed(shows));
+            }
+            // It never finishes a search.
+            Request::Rdm { number, question: RdmQuestion::Ask { data, .. }, .. } => {
+                replies.send(Reply::Rdm { number, result: Ok(RdmAnswer::Data(data)) });
             }
             _ => {}
         }

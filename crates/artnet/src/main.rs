@@ -6,6 +6,7 @@
 mod driver;
 mod network;
 mod packet;
+mod rdm;
 mod settings;
 
 use std::io;

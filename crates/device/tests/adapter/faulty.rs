@@ -4,13 +4,14 @@ use std::process::exit;
 use std::thread::sleep;
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, Levels, Listener};
-use qlcrs_device::{Driver, LineState, Replies, Reply, Request, SoundState, serve};
+use qlcrs_core::{DeviceRef, Levels, Listener, RdmAnswer, RdmQuestion};
+use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, SoundState, serve};
 
 struct Faulty;
 
 impl Driver for Faulty {
     const INTERVAL: Duration = Duration::from_secs(1);
+    const HAS_RDM: bool = true;
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
@@ -50,6 +51,19 @@ impl Driver for Faulty {
                     (id, Levels { volume: listener.bands, bands: Vec::new() })
                 };
                 replies.send(Reply::Heard(listeners.iter().map(levels).collect()));
+            }
+            // It knows one parameter, crashes at another, and says nothing about the others.
+            Request::Rdm {
+                number, question: RdmQuestion::Ask { parameter: 1, data, .. }, ..
+            } => {
+                replies.send(Reply::Rdm { number, result: Ok(RdmAnswer::Data(data)) });
+            }
+            Request::Rdm { question: RdmQuestion::Ask { parameter: 2, .. }, .. } => exit(2),
+            Request::Rdm { number, line, .. } => {
+                replies.line(line, LineState::Failed(format!("asked {number}")));
+            }
+            Request::EndRdm { number } => {
+                replies.line(LineId(1), LineState::Failed(format!("ended {number}")));
             }
             Request::EndSound { .. } | Request::Close { .. } | Request::Ping { .. } => {}
         }

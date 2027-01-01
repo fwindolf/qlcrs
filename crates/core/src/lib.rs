@@ -25,6 +25,7 @@ mod part;
 mod patch;
 mod playback;
 mod profile;
+mod rdm;
 mod rig;
 mod runner;
 mod script;
@@ -76,6 +77,7 @@ pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
 };
 pub use profile::{ControlKind, InputProfile, InputProtocol, ProfileControl};
+pub use rdm::{RdmAnswer, RdmQuestion, Uid};
 pub use rig::{Corner, NewFixtures, NewPanel, Obstacle, change_fixture};
 pub use script::{Program, Script};
 pub use show::{

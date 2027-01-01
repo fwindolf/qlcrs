@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::UNIVERSE_SIZE;
+use qlcrs_device::rdm::{Inquiry, Packet};
 use qlcrs_device::{Heard, Job, LineId, Replies, Reply, Worker};
 use serialport::{ClearBuffer, SerialPort};
 
@@ -12,7 +13,7 @@ use crate::cable::{Cable, read};
 use crate::frames::Frames;
 use crate::midi::MidiPort;
 use crate::pro::{Reader, message};
-use crate::widget::{Port, Protocol, Widget};
+use crate::widget::{Port, Protocol, RdmPort, Widget};
 
 /// The same as in QLC+. The standard asks for at least 92 and 12 microseconds.
 const BREAK: Duration = Duration::from_micros(110);
@@ -29,6 +30,13 @@ const GARBLED: Duration = Duration::from_secs(2);
 /// What a Pro calls the DMX that it receives.
 const RECEIVED: u8 = 5;
 const SEND_MIDI: u8 = 0xbe;
+/// Nothing came back.
+const NO_RDM: [u8; 2] = [0x0c, 0x8e];
+/// The longest answer to a search, and some room. What begins with 0 and is longer is DMX.
+const LONGEST_FOUND: usize = 32;
+/// How long to wait for an answer over RDM. A cable can still have a frame to send first, and the light
+/// stands still meanwhile.
+const RDM_WITHIN: Duration = Duration::from_millis(100);
 const RECEIVED_MIDI: u8 = 0xe8;
 
 /// What a cable has to do right now.
@@ -40,6 +48,16 @@ pub struct Orders {
     /// For DMX.
     pub listeners: BTreeMap<LineId, Arc<Mutex<Heard>>>,
     pub midi_listeners: BTreeSet<LineId>,
+    pub inquiries: Vec<Question>,
+}
+
+/// For the devices behind an output.
+#[derive(Debug)]
+pub struct Question {
+    /// Counts from 1.
+    pub output: usize,
+    pub rdm: RdmPort,
+    pub inquiry: Inquiry,
 }
 
 /// Talks to a cable as long as its worker exists.
@@ -129,7 +147,14 @@ fn talk(
         let period = (1000.0 / f64::from(frequency.max(1))).round();
         let until = Instant::now() + Duration::from_millis(period as u64);
         let received = match &mut session {
-            Session::Pro(pro) => pro.round(port, widget, &frames, hears_midi, until)?,
+            Session::Pro(pro) => {
+                let mut received = Received::default();
+                pro.send(port, widget, &frames, hears_midi, until)?;
+                pro.ask_devices(port, job, &mut received)?;
+                // At least once, or an input would wait until everything is answered.
+                pro.receive(port, until, &mut received)?;
+                received
+            }
             _ => {
                 session.round(port, &frames, until)?;
                 Received::default()
@@ -238,14 +263,14 @@ struct Received {
 }
 
 impl Pro {
-    fn round(
+    fn send(
         &mut self,
         port: &mut dyn SerialPort,
         widget: &Widget,
         frames: &BTreeMap<Port, Vec<u8>>,
         hears_midi: bool,
         until: Instant,
-    ) -> io::Result<Received> {
+    ) -> io::Result<()> {
         let second = if frames.contains_key(&Port::Dmx(2)) {
             Some(Port::Dmx(2))
         } else {
@@ -269,22 +294,85 @@ impl Pro {
                 port.write_all(&message(SEND_MIDI, &data))?;
             }
         }
-        let mut received = Received::default();
+        Ok(())
+    }
+
+    /// One packet at most, because the light waits for it.
+    fn ask_devices(
+        &mut self,
+        port: &mut dyn SerialPort,
+        job: &Job<Orders>,
+        received: &mut Received,
+    ) -> io::Result<()> {
+        let Some(Some(next)) = job.orders(|orders| next_packet(&mut orders.inquiries)) else {
+            return Ok(());
+        };
+        let (number, label, Packet { bytes, is_branch }) = next;
+        port.write_all(&message(label, &bytes))?;
+        let find = |orders: &mut Orders, use_it: &mut dyn FnMut(&mut Inquiry)| {
+            // Nobody may wait for it any more.
+            let asked = orders.inquiries.iter_mut().find(|it| it.inquiry.number() == number);
+            asked.into_iter().for_each(|it| use_it(&mut it.inquiry));
+        };
+        let until = Instant::now() + RDM_WITHIN;
         while Instant::now() < until {
-            let mut bytes = [0; 1024];
-            let length = read(port, &mut bytes, READ_WAIT)?;
-            self.reader.add(&bytes[..length]);
+            self.fill(port)?;
             while let Some((label, data)) = self.reader.next() {
+                if NO_RDM.contains(&label) {
+                    job.orders(|orders| find(orders, &mut Inquiry::miss));
+                    return Ok(());
+                }
                 match (label, &data[..]) {
-                    // The state of the cable, then the start code. Others than 0 are not for
-                    // lights.
-                    (RECEIVED, [_, 0, values @ ..]) => received.values = Some(values.to_vec()),
-                    (RECEIVED_MIDI, bytes) => received.midi.extend(self.midi.hear(bytes)),
-                    _ => {}
+                    // Devices that answer a search together can send anything.
+                    (RECEIVED, [_, answer @ ..])
+                        if answer.first() != Some(&0)
+                            || is_branch && answer.len() <= LONGEST_FOUND =>
+                    {
+                        let mut is_answer = false;
+                        job.orders(|orders| find(orders, &mut |it| is_answer = it.hear(answer)));
+                        if is_answer {
+                            return Ok(());
+                        }
+                    }
+                    _ => self.take(label, &data, received),
                 }
             }
         }
-        Ok(received)
+        job.orders(|orders| find(orders, &mut Inquiry::miss));
+        Ok(())
+    }
+
+    fn receive(
+        &mut self,
+        port: &mut dyn SerialPort,
+        until: Instant,
+        received: &mut Received,
+    ) -> io::Result<()> {
+        loop {
+            self.fill(port)?;
+            while let Some((label, data)) = self.reader.next() {
+                self.take(label, &data, received);
+            }
+            if Instant::now() >= until {
+                return Ok(());
+            }
+        }
+    }
+
+    fn fill(&mut self, port: &mut dyn SerialPort) -> io::Result<()> {
+        let mut bytes = [0; 1024];
+        let length = read(port, &mut bytes, READ_WAIT)?;
+        self.reader.add(&bytes[..length]);
+        Ok(())
+    }
+
+    fn take(&mut self, label: u8, data: &[u8], received: &mut Received) {
+        match (label, data) {
+            // The state of the cable, then the start code. Others than 0 are not for lights.
+            (RECEIVED, [_, 0, values @ ..]) => received.values = Some(values.to_vec()),
+            (RECEIVED_MIDI, bytes) => received.midi.extend(self.midi.hear(bytes)),
+            _ => {}
+        }
     }
 }
 
@@ -323,9 +411,63 @@ fn vince(command: u8, values: &[u8]) -> Vec<u8> {
     message
 }
 
+/// With the number of its question and the message of the cable for it.
+fn next_packet(questions: &mut Vec<Question>) -> Option<(u64, u8, Packet)> {
+    questions.retain(|it| !it.inquiry.is_answered());
+    // A search takes long, and others need not wait for it.
+    questions.sort_by_key(|it| it.inquiry.device().is_none());
+    // A device that needs time for one question gets no other until then.
+    let mut busy = BTreeSet::new();
+    let mut first = questions.iter_mut().filter(|it| busy.insert((it.output, it.inquiry.device())));
+    first.find_map(|it| {
+        let packet = it.inquiry.packet()?;
+        let label = if packet.is_branch { it.rdm.search } else { it.rdm.ask };
+        Some((it.inquiry.number(), label, packet))
+    })
+}
+
+#[cfg(test)]
+#[path = "../../device/tests/shared/rdm.rs"]
+#[expect(dead_code, reason = "only some of it is needed here")]
+mod rdm;
+
 #[cfg(test)]
 mod tests {
+    use qlcrs_core::{RdmQuestion, Uid};
+    use qlcrs_device::rdm::Asked;
+
     use super::*;
+
+    #[test]
+    fn a_device_that_needs_time_gets_no_other_question() {
+        const LATER: u8 = 1;
+        let (replies, _answers) = Replies::channel();
+        let question = |number, question| {
+            let asked = Asked::new(number, &replies);
+            let inquiry = Inquiry::new(asked, question, Uid(1)).unwrap();
+            Question { output: 1, rdm: RdmPort { own: Uid(1), ask: 7, search: 11 }, inquiry }
+        };
+        let ask = |device| RdmQuestion::Ask {
+            device: Uid(device),
+            parameter: 0xf0,
+            data: vec![0, 9],
+            is_write: true,
+        };
+        let mut questions = vec![question(1, RdmQuestion::Find)];
+        questions.extend([question(2, ask(5)), question(3, ask(5)), question(4, ask(6))]);
+        let mut numbers = Vec::new();
+        for _ in 0..3 {
+            let (number, _, packet) = next_packet(&mut questions).unwrap();
+            numbers.push(number);
+            let asked = questions.iter_mut().find(|it| it.inquiry.number() == number).unwrap();
+            if number != 1 {
+                // In ten seconds.
+                let answer = rdm::response(&packet.bytes, LATER, 0xf0, &[0, 100]);
+                assert!(asked.inquiry.hear(&answer));
+            }
+        }
+        assert_eq!(numbers, [2, 4, 1]);
+    }
 
     #[test]
     fn known_changes_come_before_unknown_dark_channels() {

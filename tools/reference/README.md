@@ -134,6 +134,20 @@ are in the sources of QLC+ 4.14.3. QLCrs differs on purpose here:
 | The MIDI input of a Pro Mk2 reads the value of a program change from a byte that the message does not have. | The value is always 255, like with the MIDI adapter. |
 | The second port of a Pro Mk2 is for DMX or MIDI, whatever was opened last. | DMX comes first, and MIDI fails with that reason. |
 
+## RDM
+
+Questions to the fixtures behind an Enttec cable or an Art-Net node have no recordings. The tests play the fixtures
+as ANSI E1.20 describes them, and the cable and the node with the bytes in the sources of QLC+ 4.14.3. QLCrs
+differs on purpose here:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| Every packet of a search has the message of Enttec for searches. | Only the one that all fixtures answer. Single fixtures are made silent with the message for questions. |
+| A search leaves the fixtures that it has found as they are. | It makes them silent, as the standard asks for, so that they do not cover others. |
+| A search over Art-Net ends with the first node that answers. | It collects the answers of all nodes for 3 seconds. |
+| Questions over Art-Net go where the light goes. | They go to the node that has the fixture, if a search has found it. |
+| A fixture that needs time, or has more to say than fits, shows "TIMEOUT" or "OVERFLOW". | It is asked again until the answer is complete. |
+
 ## HID devices
 
 `qlcrs-hid` has no recordings either. Its tests play the devices with the bytes in the sources of QLC+ 4.14.3.

@@ -17,6 +17,9 @@ pub trait Driver {
     fn idle(&mut self, replies: &Replies);
 
     const INTERVAL: Duration;
+
+    /// Whether it can ask the devices behind an output. Otherwise it never gets [`Request::Rdm`].
+    const HAS_RDM: bool = false;
 }
 
 /// The way back to the engine. It can be cloned and used from any thread.
@@ -104,6 +107,10 @@ pub fn serve<D: Driver>(mut driver: D) {
         }
         match requests.recv_timeout(next_idle.saturating_duration_since(Instant::now())) {
             Ok(Request::Ping { number }) => replies.send(Reply::Pong { number }),
+            Ok(Request::Rdm { number, .. }) if !D::HAS_RDM => {
+                let result = Err("This kind of device has no RDM".into());
+                replies.send(Reply::Rdm { number, result });
+            }
             Ok(request) => driver.handle(request, &replies),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

@@ -62,6 +62,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         | Request::OpenAgain(_)
         | Request::Save(_)
         | Request::RestartAdapter(_)
+        | Request::Rdm { .. }
         | Request::SetRights { .. }
         | Request::Shutdown => allow(rights, Right::Administer),
         Request::StageValues

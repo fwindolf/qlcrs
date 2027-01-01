@@ -11,6 +11,9 @@ use qlcrs_device::{Adapter, Event, LineId, LineSettings, LineState};
 use socket2::{Domain, Socket, Type};
 use steps::{Value, bytes};
 
+#[cfg(target_os = "linux")]
+#[path = "../../device/tests/shared/rdm.rs"]
+mod rdm;
 #[path = "../../../tools/reference/packets/steps.rs"]
 mod steps;
 
@@ -278,4 +281,73 @@ fn both_sides_find_each_other() {
 
     // It is gone when it no longer answers.
     wait_for(&events, |event| *event == Event::Nodes(Vec::new()));
+}
+
+/// Other systems do not have a second address of their own to send to.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_node_passes_questions_to_the_devices_behind_it() {
+    use std::sync::Arc;
+
+    use qlcrs_core::{RdmAnswer, RdmQuestion, Uid};
+
+    const UNIVERSE: [u8; 2] = [0, 3];
+
+    let _alone = alone();
+    let node = receiver();
+    let (adapter, events) = start();
+    let options = [("outputIP", "127.0.0.1"), ("outputUni", "3")];
+    let options = options.map(|(name, value)| (name.into(), value.into())).into();
+    open(&adapter, 0, Role::Output, Patch { options, ..local_patch() });
+    wait_for(&events, |event| *event == connected(0));
+
+    let uids = [0x1234_0000_0001, 0x1234_0000_0002];
+    let mut bus = rdm::Bus::new(&uids);
+    let asker = Arc::new(());
+    let mut lost = vec![0x80, 0x83];
+    let mut ask = |question| {
+        let (sender, answer) = mpsc::channel();
+        adapter.ask(line(0), question, &asker, move |result| _ = sender.send(result));
+        let until = Instant::now() + LONGEST;
+        loop {
+            assert!(Instant::now() < until, "no answer");
+            if let Ok(answer) = answer.try_recv() {
+                return answer;
+            }
+            let Some(packet) = receive(&node) else { continue };
+            // The first packet of each kind does not arrive.
+            if let Some(at) = lost.iter().position(|kind| *kind == packet[9]) {
+                lost.swap_remove(at);
+                continue;
+            }
+            let head =
+                |kind| [&b"Art-Net\0\0"[..], &[kind, 0, 14, 1, 1, 0, 0, 0, 0, 0, 0, 0]].concat();
+            let answer = match packet[9] {
+                0x80 => {
+                    assert_eq!([packet[21], packet[24]], UNIVERSE);
+                    let list = uids.iter().flat_map(|uid| uid.to_be_bytes()[2..].to_vec());
+                    let counts = [UNIVERSE[0], 0, UNIVERSE[1], 0, 2, 0, 2];
+                    [head(0x81), counts.to_vec(), list.collect()].concat()
+                }
+                0x83 => {
+                    assert_eq!([packet[21], packet[23]], UNIVERSE);
+                    let answer = bus.answer(&[&[0xcc], &packet[24..]].concat());
+                    let Some(answer) = answer else { continue };
+                    [&head(0x83)[..], &[UNIVERSE[0], 0, UNIVERSE[1]], &answer[1..]].concat()
+                }
+                _ => continue,
+            };
+            node.send_to(&answer, "127.0.0.2:6454").unwrap();
+        }
+    };
+    assert_eq!(ask(RdmQuestion::Find), Ok(RdmAnswer::Found(uids.map(Uid).into())));
+    let address = |device, data: &[u8], is_write| RdmQuestion::Ask {
+        device: Uid(device),
+        parameter: 0xf0,
+        data: data.to_vec(),
+        is_write,
+    };
+    assert_eq!(ask(address(uids[1], &[1, 44], true)), Ok(RdmAnswer::Data(vec![])));
+    assert_eq!(ask(address(uids[1], &[], false)), Ok(RdmAnswer::Data(vec![1, 44])));
+    assert!(ask(address(9, &[], false)).is_err());
 }

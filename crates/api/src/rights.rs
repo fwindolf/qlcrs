@@ -23,7 +23,8 @@ pub enum Right {
     Operate,
     /// Set channels directly.
     SetChannels,
-    /// Open and save projects, restart adapters, end the engine and change the rights of clients.
+    /// Open and save projects, restart adapters, end the engine, ask and change fixtures over RDM, and
+    /// change the rights of clients.
     Administer,
 }
 

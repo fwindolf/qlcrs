@@ -4,12 +4,14 @@ use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{Node, Patch, Role};
+use qlcrs_core::{Node, Patch, RdmQuestion, Role};
+use qlcrs_device::rdm::Asked;
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
 use qlcrs_net::{Listener, bind_shared, find_interface, interfaces, known_devices};
 
 use crate::network::{Network, Port};
 use crate::packet::{self, Sequence};
+use crate::rdm::Target;
 use crate::settings::{Settings, roles};
 
 /// How often an unchanged universe is sent again.
@@ -48,6 +50,7 @@ struct Line {
 
 impl Driver for ArtNet {
     const INTERVAL: Duration = Duration::from_millis(100);
+    const HAS_RDM: bool = true;
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
@@ -83,6 +86,10 @@ impl Driver for ArtNet {
                     }
                 }
             }
+            Request::Rdm { number, line, question } => {
+                self.ask_devices(Asked::new(number, replies), line, question);
+            }
+            Request::EndRdm { number } => self.network().questions.end(number),
             Request::Light { .. }
             | Request::Play { .. }
             | Request::Adjust { .. }
@@ -100,6 +107,8 @@ impl Driver for ArtNet {
             self.polled = Some(Instant::now());
             self.poll();
         }
+        let packets = self.network().questions.go_on();
+        self.send(packets);
         for (&id, line) in &mut self.lines {
             if line.sent.as_ref().is_none_or(|(_, at)| at.elapsed() >= REFRESH) {
                 line.send(&self.socket, id, replies);
@@ -127,6 +136,26 @@ impl ArtNet {
         })
     }
 
+    fn ask_devices(&mut self, mut asked: Asked, id: LineId, question: RdmQuestion) {
+        let settings = self.lines.get(&id).and_then(|line| line.settings.as_ref());
+        let Some((universe, Some(address))) = settings.map(|it| (it.universe, it.address)) else {
+            return asked.answer(Err("This output is not connected".into()));
+        };
+        if self.listener.is_none() {
+            return asked.answer(Err(format!("Another program uses port {}", packet::PORT)));
+        }
+        let target = Target { line: id, universe, address };
+        let packets = self.network().questions.ask(asked, question, target);
+        self.send(packets);
+    }
+
+    fn send(&self, packets: Vec<(Ipv4Addr, Vec<u8>)>) {
+        for (address, packet) in packets {
+            // Without an answer, it is sent again.
+            let _ = self.socket.send_to(&packet, (address, packet::PORT));
+        }
+    }
+
     fn network(&self) -> MutexGuard<'_, Network> {
         self.network.lock().expect("listening does not panic")
     }
@@ -147,9 +176,9 @@ impl ArtNet {
                 let mut network = network.lock().expect("listening does not panic");
                 let answers = network.take(packet, sender, &replies);
                 drop(network);
-                for answer in answers {
+                for (address, answer) in answers {
                     // Whoever asked asks again.
-                    let _ = socket.send_to(&answer, (sender, packet::PORT));
+                    let _ = socket.send_to(&answer, (address, packet::PORT));
                 }
             }
         };
@@ -178,6 +207,7 @@ impl ArtNet {
             }
             return;
         }
+        network.questions.close(id);
         // The receiver may be a different one now.
         (line.sequence, line.sent) = (Sequence::default(), None);
         if let Some(Port { heard: Some(heard), .. }) = network.ports.remove(&id) {
@@ -195,6 +225,7 @@ impl ArtNet {
 
     fn close(&mut self, id: LineId) -> Option<Line> {
         let mut line = self.lines.remove(&id)?;
+        self.network().questions.close(id);
         if let Some(Port { heard: Some(heard), .. }) = self.network().ports.remove(&id) {
             line.heard = heard;
         }

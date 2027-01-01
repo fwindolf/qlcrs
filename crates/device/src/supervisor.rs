@@ -1,13 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{KnownDevice, Levels, Listener, ListenerId, Node, Patch, Role, SoundId};
+use qlcrs_core::{
+    KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion, Role, SoundId,
+};
 
 use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
 
@@ -28,6 +31,11 @@ const LONGEST_NAME: usize = 255;
 const MOST_SETTINGS: usize = 64;
 const MOST_DEVICES: usize = 256;
 const MOST_NODES: usize = 256;
+/// How long a question to the devices behind an output can take.
+const FIND_WITHIN: Duration = Duration::from_secs(120);
+const ASK_WITHIN: Duration = Duration::from_secs(30);
+/// How many of them can wait.
+const MOST_QUESTIONS: usize = 64;
 /// How many channels of a line are remembered.
 const MOST_HEARD: usize = 1 << 16;
 
@@ -121,6 +129,11 @@ struct State {
     to_end: BTreeMap<SoundId, u32>,
     listeners: Vec<(ListenerId, Listener)>,
     to_listen: bool,
+    questions: BTreeMap<u64, Question>,
+    to_ask: BTreeSet<u64>,
+    to_end_rdm: BTreeSet<u64>,
+    /// Never counts from the start again, so that a late answer cannot reach another question.
+    last_question: u64,
     ping: Option<u64>,
     /// Ends the thread that writes to the program.
     ended: bool,
@@ -136,6 +149,31 @@ struct Line {
     learned: BTreeMap<u32, String>,
     /// See [`Request::Open`].
     was_found: bool,
+}
+
+type OnAnswer = Box<dyn FnOnce(Result<RdmAnswer, String>) + Send>;
+
+struct Question {
+    line: LineId,
+    question: RdmQuestion,
+    until: Instant,
+    /// Gone when nobody waits any more.
+    asker: Weak<()>,
+    on_answer: OnAnswer,
+}
+
+impl Question {
+    fn answer(self, result: Result<RdmAnswer, String>) {
+        // Whoever asks again right away must not count this one.
+        drop(self.asker);
+        (self.on_answer)(result);
+    }
+}
+
+impl fmt::Debug for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Question").field("question", &self.question).finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -281,6 +319,31 @@ impl Adapter {
         }
     }
 
+    /// Asks the devices behind an output. `on_answer` is called once from another thread and must not
+    /// wait, or never if `asker` is gone by then.
+    /// Until then, each question holds a [`Weak`] to it.
+    pub fn ask(
+        &self,
+        line: LineId,
+        question: RdmQuestion,
+        asker: &Arc<()>,
+        on_answer: impl FnOnce(Result<RdmAnswer, String>) + Send + 'static,
+    ) {
+        let mut state = self.shared.lock();
+        if state.questions.len() >= MOST_QUESTIONS {
+            drop(state);
+            return on_answer(Err("Too many questions are waiting already".into()));
+        }
+        state.last_question += 1;
+        let number = state.last_question;
+        let limit = if question == RdmQuestion::Find { FIND_WITHIN } else { ASK_WITHIN };
+        let (asker, on_answer) = (Arc::downgrade(asker), Box::new(on_answer));
+        let until = Instant::now() + limit;
+        state.questions.insert(number, Question { line, question, until, asker, on_answer });
+        state.to_ask.insert(number);
+        self.shared.changed.notify_all();
+    }
+
     pub fn restart(&self) {
         // The supervisor only ends when this is dropped.
         let _ = self.signals.send(Signal::Restart);
@@ -317,8 +380,25 @@ impl State {
         self.to_adjust.clear();
         self.to_end.clear();
         self.to_listen = !self.listeners.is_empty();
+        self.to_end_rdm.clear();
         self.ping = None;
         self.ended = false;
+    }
+
+    /// Takes the questions out that nobody waits for or that took too long.
+    fn take_late_questions(&mut self) -> Vec<Question> {
+        let now = Instant::now();
+        let is_late =
+            |question: &Question| question.until <= now || question.asker.strong_count() == 0;
+        let late = self.questions.extract_if(.., |_, question| is_late(question));
+        let late: Vec<_> = late.collect();
+        for (number, _) in &late {
+            // The program may not know it yet.
+            if !self.to_ask.remove(number) {
+                self.to_end_rdm.insert(*number);
+            }
+        }
+        late.into_iter().map(|(_, question)| question).collect()
     }
 
     /// Returns whether there was one.
@@ -376,6 +456,12 @@ impl State {
         if std::mem::take(&mut self.to_listen) {
             requests.push(Request::Listen(self.listeners.clone()));
         }
+        let ended = std::mem::take(&mut self.to_end_rdm).into_iter();
+        requests.extend(ended.map(|number| Request::EndRdm { number }));
+        for number in std::mem::take(&mut self.to_ask) {
+            let Question { line, ref question, .. } = self.questions[&number];
+            requests.push(Request::Rdm { number, line, question: question.clone() });
+        }
         requests.extend(self.ping.take().map(|number| Request::Ping { number }));
         requests
     }
@@ -394,13 +480,16 @@ impl<R: Fn(Event)> Supervisor<R> {
         let mut failures = 0;
         loop {
             let started = Instant::now();
-            let reason = match self.run_once() {
+            let outcome = self.run_once();
+            self.fail_questions();
+            let reason = match outcome {
                 Outcome::Stop => return,
                 Outcome::Failed(reason) => reason,
             };
             (self.report)(Event::Stopped { reason });
             failures = if started.elapsed() >= STABLE_AFTER { 1 } else { failures + 1 };
             if self.pause(pause_after(failures)) {
+                self.fail_questions();
                 return;
             }
         }
@@ -464,6 +553,29 @@ impl<R: Fn(Event)> Supervisor<R> {
         }
     }
 
+    /// Nothing else would answer them.
+    fn fail_questions(&self) {
+        let mut shared = self.shared.lock();
+        shared.to_ask.clear();
+        let questions = std::mem::take(&mut shared.questions);
+        drop(shared);
+        for question in questions.into_values() {
+            question.answer(Err("The program for this kind of device has ended".into()));
+        }
+    }
+
+    fn end_late_questions(&self) {
+        let mut shared = self.shared.lock();
+        let late = shared.take_late_questions();
+        drop(shared);
+        if !late.is_empty() {
+            self.shared.changed.notify_all();
+        }
+        for question in late.into_iter().filter(|question| question.asker.strong_count() > 0) {
+            question.answer(Err("There was no answer in time".into()));
+        }
+    }
+
     /// Notes where a sound is, and whether it still matters.
     fn is_known(&self, id: SoundId, state: &SoundState) -> bool {
         let mut shared = self.shared.lock();
@@ -484,6 +596,7 @@ impl<R: Fn(Event)> Supervisor<R> {
         let mut asked = Instant::now();
         let mut answered = true;
         loop {
+            self.end_late_questions();
             if answered && (number == 0 || asked.elapsed() >= PING_INTERVAL) {
                 number += 1;
                 asked = Instant::now();
@@ -548,6 +661,16 @@ impl<R: Fn(Event)> Supervisor<R> {
                     }
                 }
                 Ok(Signal::Reply(Reply::Heard(levels))) => (self.report)(Event::Heard(levels)),
+                Ok(Signal::Reply(Reply::Rdm { number, result })) => {
+                    // It is gone if the answer comes too late.
+                    let mut shared = self.shared.lock();
+                    let question = shared.questions.remove(&number);
+                    shared.to_ask.remove(&number);
+                    drop(shared);
+                    if let Some(question) = question {
+                        question.answer(result);
+                    }
+                }
                 Ok(Signal::Reply(Reply::InputProblem(problem))) => {
                     (self.report)(Event::InputProblem(problem));
                 }

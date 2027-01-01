@@ -110,6 +110,8 @@ impl Driver for Osc {
             | Request::Adjust { .. }
             | Request::EndSound { .. }
             | Request::Listen(_)
+            | Request::Rdm { .. }
+            | Request::EndRdm { .. }
             | Request::Ping { .. } => {}
         }
     }

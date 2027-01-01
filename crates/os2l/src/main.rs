@@ -73,6 +73,8 @@ impl Driver for Os2l {
             | Request::Adjust { .. }
             | Request::EndSound { .. }
             | Request::Listen(_)
+            | Request::Rdm { .. }
+            | Request::EndRdm { .. }
             | Request::Ping { .. } => {}
         }
     }
