@@ -12,12 +12,13 @@ use gpui_kit::{
 };
 use qlcrs_core::{
     Area, Button, ButtonAction, ButtonState, Command, DeskAction, Frame, FunctionId, GrandMaster,
-    LiveAction, Page, Pages, Slider, SliderDrives, Style, Trigger, Widget, WidgetId, WidgetKind,
-    WidgetState,
+    LiveAction, Page, Pages, Show, Slider, SliderDrives, Style, Trigger, Widget, WidgetId,
+    WidgetKind, WidgetState,
 };
 
 use qlcrs_api::Request;
 
+use super::edits::{self, New, Place};
 use crate::session::Session;
 use crate::testing::{Screen, open};
 
@@ -655,4 +656,23 @@ fn typing_the_grand_master_deletes_no_widget(cx: &mut TestAppContext) {
     screen.press(&["enter"], cx);
     screen.wait(cx, |session| session.now().live.grand_master == 102);
     screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console.len(), 2));
+}
+
+#[gpui_kit::test]
+fn typing_names_a_widget_as_soon_as_its_properties_open(cx: &mut TestAppContext) {
+    let place = Place { frame: None, page: 0, at: (20, 20) };
+    for (test, kind) in [
+        ("focus-clock", New::Clock),
+        ("focus-triggers", New::Triggers),
+        ("focus-animation", New::Animation),
+    ] {
+        let (_, widget) = edits::new(&Show::default(), kind, (200, 100), place);
+        let screen = design(test, vec![(A, widget)], cx);
+        screen.click(on(A), cx);
+        screen.press(&["main-e"], cx);
+        cx.run_until_parked();
+        screen.write("Curtain", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| session.now().show.console[&A].caption == "Curtain");
+    }
 }

@@ -8,7 +8,6 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,15 +19,14 @@ use qlcrs_core::{
 use qlcrs_language::{text, tr, translate};
 
 use super::animation::{lamp, title_of};
-use super::button::{PROPERTIES, function_line, name_line, tab_height, tab_page};
 use super::editing::names;
 use super::edits::animation_name;
 use super::preset::ask_for_preset;
+use super::properties::{function_line, name_line, tab_height, tab_page, tabs};
 use super::{Console, edits};
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::colour_dialog::pick_colour;
-use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
@@ -460,18 +458,11 @@ impl Render for AnimationForm {
             // Its list scrolls by itself, so that what belongs to a line stays beside it.
             _ => div().h(tab_height(window)).child(self.controls(cx)).into_any_element(),
         };
-        let tabs = TabBar::new("animation-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                cx.notify();
-            }));
+        let tabs = tabs("animation-tabs", TABS, self.tab, cx, |this, open, _| this.tab = open);
         v_flex()
             .gap_3()
             .child(name_line(tr!("Widget name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(page)
     }
 }
@@ -487,35 +478,30 @@ impl Console {
         let all = session.read(cx).ahead();
         let Some(widget) = all.console.get(&id) else { return };
         let WidgetKind::Matrix(matrix) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| AnimationForm::new(session, id, widget, matrix, window, cx));
-        let shown = form.clone();
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Animation properties: {names}", names = names(&all, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let matrix = form.matrix(cx);
             let scripts = form.scripts.clone();
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                let all = this.session.read(cx).ahead();
-                let set = |_, widget: &mut Widget| {
-                    widget.kind = WidgetKind::Matrix(matrix.clone());
-                    widget.caption.clone_from(&caption);
+            let all = this.session.read(cx).ahead();
+            let set = |_, widget: &mut Widget| {
+                widget.kind = WidgetKind::Matrix(matrix.clone());
+                widget.caption.clone_from(&caption);
+            };
+            let is_new = |name: &String| {
+                let uses = |control: &MatrixControl| {
+                    matches!(&control.sets, MatrixSetting::Pattern(PatternRef::Script(it), _) if it == name)
                 };
-                let is_new = |name: &String| {
-                    let uses = |control: &MatrixControl| {
-                        matches!(&control.sets, MatrixSetting::Pattern(PatternRef::Script(it), _) if it == name)
-                    };
-                    !all.scripts.contains_key(name) && matrix.controls.iter().any(uses)
-                };
-                let scripts = scripts.into_iter().filter(|(name, _)| is_new(name));
-                let mut commands: Vec<_> =
-                    scripts.map(|(name, script)| Command::PutScript(name, script)).collect();
-                commands.extend(edits::change(&all, [id], set));
-                this.edit(tr!("Properties: {names}", names = names(&all, &[id])), commands, cx);
-            });
+                !all.scripts.contains_key(name) && matrix.controls.iter().any(uses)
+            };
+            let scripts = scripts.into_iter().filter(|(name, _)| is_new(name));
+            let mut commands: Vec<_> =
+                scripts.map(|(name, script)| Command::PutScript(name, script)).collect();
+            commands.extend(edits::change(&all, [id], set));
+            this.edit(tr!("Properties: {names}", names = names(&all, &[id])), commands, cx);
             true
         });
     }

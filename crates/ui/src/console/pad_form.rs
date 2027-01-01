@@ -9,7 +9,6 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,12 +20,12 @@ use qlcrs_core::{
 use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
-use super::button::{PROPERTIES, name_line, tab_page};
 use super::editing::names;
 use super::pad_picture::{Part, Picture, Spot, spot};
+use super::properties::{name_line, tab_page, tabs};
 use crate::icons::QlcIcon;
 use crate::session::{HeadLight, Session};
-use crate::shared::dialog::{ask, tell};
+use crate::shared::dialog::tell;
 use crate::shared::feedback::States;
 use crate::shared::fixture_picker::{Head, pick_heads};
 use crate::shared::follow::follow_mouse;
@@ -1180,22 +1179,18 @@ impl Render for PadForm {
             PRESETS => self.presets(cx),
             _ => self.general(cx),
         };
-        let tabs = TabBar::new("pad-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                // What was tried out belongs to the other tab.
-                this.has_tried = false;
-                this.move_heads(cx);
-                cx.notify();
-            }));
+        let tabs = tabs("pad-tabs", TABS, self.tab, cx, |this, open, cx| {
+            this.tab = open;
+            // What was tried out belongs to the other tab.
+            this.has_tried = false;
+            this.move_heads(cx);
+        });
+        cx.notify();
         v_flex()
             .gap_3()
             .child(self.follow_pointer(cx))
             .child(name_line(tr!("XY pad name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(tab_page(page, window))
     }
 }
@@ -1211,35 +1206,26 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::XyPad(pad) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| PadForm::new(session, id, widget, pad, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("XY pad properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |_, form, cx| {
             // A number that is still being typed counts, too.
-            let ends = shown.read(cx).ends.clone();
+            let ends = form.read(cx).ends.clone();
             for field in ends.iter().flatten() {
                 field.update(cx, |field, cx| field.finish(cx));
             }
-            let (this, shown) = (this.clone(), shown.clone());
+            let (this, form) = (cx.weak_entity(), form.clone());
             // Once the form has heard of it.
             cx.defer(move |cx| {
-                let form = shown.read(cx);
-                let caption = form.caption.read(cx).value().to_string();
-                let pad = form.pad(cx);
-                let set = |widget: &mut Widget| {
-                    widget.kind = WidgetKind::XyPad(pad.clone());
-                    widget.caption.clone_from(&caption);
-                };
                 // The console may be closed by now.
-                _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+                _ = this.update(cx, |this, cx| {
+                    let form = form.read(cx);
+                    let (caption, kind) = (form.caption.clone(), WidgetKind::XyPad(form.pad(cx)));
+                    this.take_properties(id, &caption, kind, cx);
+                });
             });
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }

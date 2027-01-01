@@ -5,8 +5,7 @@ use std::collections::BTreeSet;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use qlcrs_core::{
     CueList, FunctionId, FunctionKind, PlayButtons, SideFader, SkipWhenStopped, Trigger, Widget,
@@ -15,11 +14,10 @@ use qlcrs_core::{
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
-use super::button::{PROPERTIES, function_line, name_line, tab_page};
 use super::editing::names;
+use super::properties::{function_line, name_line, tab_page, tabs};
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
-use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
@@ -220,18 +218,11 @@ impl Render for CueForm {
             3 => v_flex().child(self.previous.clone()),
             _ => self.fader(cx),
         };
-        let tabs = TabBar::new("cue-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                cx.notify();
-            }));
+        let tabs = tabs("cue-tabs", TABS, self.tab, cx, |this, open, _| this.tab = open);
         v_flex()
             .gap_3()
             .child(name_line(tr!("Cue list name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(tab_page(page, window))
     }
 }
@@ -247,26 +238,14 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::CueList(list) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| CueForm::new(session, widget, list, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Cue list properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let caption = form.caption.read(cx).value().to_string();
-            let list = form.cues(cx);
-            let set = |widget: &mut Widget| {
-                widget.kind = WidgetKind::CueList(list.clone());
-                widget.caption.clone_from(&caption);
-            };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) = (form.caption.clone(), WidgetKind::CueList(form.cues(cx)));
+            this.take_properties(id, &caption, kind, cx);
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }

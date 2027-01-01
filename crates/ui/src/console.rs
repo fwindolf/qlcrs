@@ -23,6 +23,7 @@ mod pad_form;
 mod pad_picture;
 mod pads;
 mod preset;
+mod properties;
 mod sizes;
 mod slider;
 #[cfg(test)]

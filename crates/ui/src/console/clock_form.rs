@@ -6,7 +6,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,12 +13,11 @@ use qlcrs_core::{Clock, ClockEntry, ClockKind, FunctionId, Trigger, Widget, Widg
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
-use super::button::{PROPERTIES, name_line, tab_page};
 use super::clock::{read_duration, read_time, write};
 use super::editing::names;
+use super::properties::{name_line, tab_page, tabs};
 use crate::icons::QlcIcon;
 use crate::session::Session;
-use crate::shared::dialog::ask_when;
 use crate::shared::feedback::States;
 use crate::shared::form::group;
 use crate::shared::function_picker::{Pick, pick_functions};
@@ -369,18 +367,11 @@ impl Render for ClockForm {
             0 => self.general(cx),
             _ => self.input(cx),
         };
-        let tabs = TabBar::new("clock-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                cx.notify();
-            }));
+        let tabs = tabs("clock-tabs", TABS, self.tab, cx, |this, open, _| this.tab = open);
         v_flex()
             .gap_3()
             .child(name_line(tr!("Clock name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(tab_page(page, window))
     }
 }
@@ -396,23 +387,14 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::Clock(clock) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| ClockForm::new(session, widget, clock, window, cx));
-        let shown = form.clone();
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Clock properties: {names}", names = names(&show, &[id]));
-        let filled = form.clone();
-        let ready = move |cx: &App| filled.read(cx).is_ready(cx);
-        ask_when(title, form, (tr!("OK"), ready), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let caption = form.caption.read(cx).value().to_string();
-            let clock = form.clock(cx);
-            let set = |widget: &mut Widget| {
-                widget.kind = WidgetKind::Clock(clock.clone());
-                widget.caption.clone_from(&caption);
-            };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+        let form = (form, ClockForm::is_ready);
+        self.open_properties_when(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) = (form.caption.clone(), WidgetKind::Clock(form.clock(cx)));
+            this.take_properties(id, &caption, kind, cx);
             true
         });
     }

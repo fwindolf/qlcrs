@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::Select;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -13,15 +12,15 @@ use qlcrs_core::{
     AudioBar, AudioTriggers, BandScale, BarDrives, MOST_BANDS, Show, Trigger, Widget, WidgetId,
     WidgetKind,
 };
-use qlcrs_language::{count, text, tr, translate};
+use qlcrs_language::{count, text, tr};
 
 use super::Console;
-use super::button::{PROPERTIES, name_line, tab_page};
 use super::editing::{kind_name, names};
+use super::properties::{name_line, tab_page, tabs};
 use crate::fixtures::channel_choice::pick_channels;
 use crate::session::Session;
 use crate::shared::choice::{Choice, Choices, ManyChoices, choices, many_choices, named, show};
-use crate::shared::dialog::{ask, ask_when};
+use crate::shared::dialog::ask_when;
 use crate::shared::feedback::States;
 use crate::shared::form::number;
 use crate::shared::function_picker::{Pick, pick_functions};
@@ -358,18 +357,11 @@ impl Render for TriggersForm {
             0 => self.bars(cx),
             _ => v_flex().gap_3().child(self.toggle.clone()).child(self.volume.clone()),
         };
-        let tabs = TabBar::new("triggers-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                cx.notify();
-            }));
+        let tabs = tabs("triggers-tabs", TABS, self.tab, cx, |this, open, _| this.tab = open);
         v_flex()
             .gap_3()
             .child(name_line(tr!("Widget name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(tab_page(page, window))
     }
 }
@@ -461,21 +453,14 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::AudioTriggers(triggers) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| TriggersForm::new(session, widget, triggers, window, cx));
-        let shown = form.clone();
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Audio triggers properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let caption = form.caption.read(cx).value().to_string();
-            let triggers = form.triggers(cx);
-            let set = |widget: &mut Widget| {
-                widget.kind = WidgetKind::AudioTriggers(triggers.clone());
-                widget.caption.clone_from(&caption);
-            };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) =
+                (form.caption.clone(), WidgetKind::AudioTriggers(form.triggers(cx)));
+            this.take_properties(id, &caption, kind, cx);
             true
         });
     }

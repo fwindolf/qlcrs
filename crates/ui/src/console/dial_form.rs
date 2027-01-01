@@ -6,7 +6,6 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,12 +16,11 @@ use qlcrs_core::{
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
-use super::button::{PROPERTIES, name_line, tab_page};
 use super::editing::names;
+use super::properties::{name_line, tab_page, tabs};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
-use crate::shared::dialog::ask;
 use crate::shared::duration;
 use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group};
@@ -599,18 +597,11 @@ impl Render for DialForm {
             3 => self.multiplier(cx),
             _ => self.presets(cx),
         };
-        let tabs = TabBar::new("dial-tabs")
-            .segmented()
-            .selected_index(self.tab)
-            .children(TABS.map(translate))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = *open;
-                cx.notify();
-            }));
+        let tabs = tabs("dial-tabs", TABS, self.tab, cx, |this, open, _| this.tab = open);
         v_flex()
             .gap_3()
             .child(name_line(tr!("Speed dial name"), &self.caption, cx))
-            .child(h_flex().child(tabs))
+            .child(tabs)
             .child(tab_page(page, window))
     }
 }
@@ -626,26 +617,14 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::SpeedDial(dial) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| DialForm::new(session, widget, dial, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Speed dial properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let caption = form.caption.read(cx).value().to_string();
-            let dial = form.dial(cx);
-            let set = |widget: &mut Widget| {
-                widget.kind = WidgetKind::SpeedDial(dial.clone());
-                widget.caption.clone_from(&caption);
-            };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) = (form.caption.clone(), WidgetKind::SpeedDial(form.dial(cx)));
+            this.take_properties(id, &caption, kind, cx);
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }

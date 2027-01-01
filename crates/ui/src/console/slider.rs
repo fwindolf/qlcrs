@@ -6,7 +6,6 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{
@@ -16,11 +15,10 @@ use qlcrs_core::{
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
-use super::button::{PROPERTIES, function_line, name_line, tab_page};
 use super::editing::names;
+use super::properties::{function_line, name_line, tab_page, tabs};
 use crate::session::Session;
 use crate::shared::channel_ticks::{ChannelTicks, RangeChosen};
-use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group, number};
 use crate::shared::function_picker::{Pick, pick_functions};
@@ -386,16 +384,11 @@ impl Render for SliderForm {
             Tab::Submaster => self.switch(Tab::Submaster, tr!("Switch to Submaster Mode"), cx),
         };
         let open = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0);
-        let tabs = TabBar::new("slider-tabs")
-            .segmented()
-            .selected_index(open)
-            .children(TABS.map(|(_, name)| translate(name)))
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.tab = TABS[*open].0;
-                cx.notify();
-            }));
+        let tabs = tabs("slider-tabs", TABS.map(|(_, name)| name), open, cx, |this, open, _| {
+            this.tab = TABS[open].0
+        });
         // As high for each tab, so that the tabs and buttons stay where they are.
-        v_flex().gap_3().child(h_flex().child(tabs)).child(tab_page(page, window))
+        v_flex().gap_3().child(tabs).child(tab_page(page, window))
     }
 }
 
@@ -410,26 +403,14 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::Slider(slider) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| SliderForm::new(session, widget, slider, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Slider properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
-            let caption = form.caption.read(cx).value().to_string();
-            let slider = form.slider(cx);
-            let set = |widget: &mut Widget| {
-                widget.kind = WidgetKind::Slider(slider.clone());
-                widget.caption.clone_from(&caption);
-            };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) = (form.caption.clone(), WidgetKind::Slider(form.slider(cx)));
+            this.take_properties(id, &caption, kind, cx);
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }

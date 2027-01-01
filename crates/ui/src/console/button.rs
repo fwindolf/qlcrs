@@ -4,26 +4,23 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui_kit::component::button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Button, ButtonAction, FunctionId, PadLights, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Button, ButtonAction, FunctionId, PadLights, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{text, tr};
 
 use super::Console;
 use super::editing::names;
+use super::properties::{function_line, in_window, name_line};
 use crate::session::Session;
 use crate::settings::{change, settings};
-use crate::shared::dialog::ask;
 use crate::shared::duration;
 use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light};
-use crate::shared::form::{Form, LABEL, group, number};
+use crate::shared::form::{Form, group, number};
 use crate::shared::function_picker::{Pick, pick_functions};
-use crate::shared::function_tree::name_of;
 use crate::shared::number_field::NumberField;
 use crate::shared::trigger::{TriggerChanged, TriggerField, profile_of};
 use crate::theme::colours;
@@ -342,73 +339,6 @@ impl Render for ButtonForm {
     }
 }
 
-/// The function of a widget, and the buttons to choose another one or none.
-pub fn function_line(
-    show: &Show,
-    function: Option<FunctionId>,
-    enabled: bool,
-    attach: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    detach: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let known = function.and_then(|id| Some((id, show.functions.get(&id)?)));
-    let name = known.map_or(SharedString::from(tr!("No function")), |(id, function)| {
-        name_of(id, function).into()
-    });
-    let whole = name.clone();
-    let name = div()
-        .id("function")
-        .test_support()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .child(name)
-        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-    let button =
-        |id: &'static str, name: &'static str| button::Button::new(id).outline().label(name);
-    let label = |text| div().w(LABEL).text_color(colours(cx).ink_muted).child(text);
-    let attach = button("attach", tr!("Attach…")).disabled(!enabled).on_click(attach);
-    let detach =
-        button("detach", tr!("Detach")).disabled(!enabled || function.is_none()).on_click(detach);
-    v_flex()
-        .gap_2()
-        .text_sm()
-        .child(h_flex().gap_2().child(label(tr!("Function"))).child(name))
-        .child(h_flex().gap_2().child(label("")).child(attach).child(detach))
-}
-
-/// A line with a text field for the name of a widget.
-pub fn name_line(label: &'static str, field: &Entity<InputState>, cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .child(div().w(LABEL).text_sm().text_color(colours(cx).ink_muted).child(label))
-        .child(
-            div().id("caption").test_support().flex_1().child(Input::new(field).aria_label(label)),
-        )
-}
-
-/// Lets the content scroll in a window that is too low for it.
-pub fn in_window(content: Div, window: &Window) -> impl IntoElement + use<> {
-    use gpui_kit::component::scroll::ScrollableElement as _;
-    let rem = |rems: f32| gpui_kit::rems(rems).to_pixels(window.rem_size());
-    let most = (window.viewport_size().height - rem(17.0)).max(rem(10.0));
-    // At its edges it cuts off what is outside, so focus rings need some room.
-    let scrolled = div().id("properties").max_h(most).overflow_y_scrollbar();
-    div().mx_neg_1().child(scrolled.child(content.px_1()))
-}
-
-/// The same height for every tab, so that the tabs and buttons stay where they are.
-pub fn tab_page(page: Div, window: &Window) -> impl IntoElement + use<> {
-    div().h(tab_height(window)).child(in_window(page, window))
-}
-
-pub fn tab_height(window: &Window) -> Pixels {
-    let rem = window.rem_size();
-    let height = rems(36.0).to_pixels(rem);
-    let most = window.viewport_size().height - rems(17.0).to_pixels(rem);
-    height.min(most.max(rems(10.0).to_pixels(rem)))
-}
-
 impl Console {
     pub(super) fn ask_about_button(
         &mut self,
@@ -420,13 +350,11 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let WidgetKind::Button(button) = &widget.kind else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| ButtonForm::new(session, id, widget, button, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Button properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
             let Some(action) = form.action(cx) else { return false };
             let caption = form.caption.read(cx).value().to_string();
             let trigger = form.trigger.read(cx).trigger().clone();
@@ -437,16 +365,8 @@ impl Console {
                     widget.caption.clone_from(&caption);
                 }
             };
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Properties"), &[id], set, cx));
+            this.change_all(tr!("Properties"), &[id], set, cx);
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }
-
-/// How wide the windows with properties are.
-pub const PROPERTIES: Pixels = px(880.0);

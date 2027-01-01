@@ -3,18 +3,16 @@
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Elsewhere, Frame, Page, Pages, Trigger, Widget, WidgetId};
 use qlcrs_language::{count, text, tr};
 
-use super::button::{PROPERTIES, name_line, tab_page};
 use super::edits::{MOST, change_frame, clones, count_behind};
+use super::properties::{name_line, tab_page, tabs};
 use super::{Console, editing::names};
 use crate::session::Session;
 use crate::shared::choice::{Choice, Choices, choices, show};
-use crate::shared::dialog::ask;
 use crate::shared::feedback::States;
 use crate::shared::form::{LABEL, group, number};
 use crate::shared::number_field::{Chosen, NumberField};
@@ -358,16 +356,15 @@ impl FrameForm {
 impl Render for FrameForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = if self.on_pages { self.pages(cx) } else { self.general(cx) };
-        let tabs = TabBar::new("frame-tabs")
-            .segmented()
-            .selected_index(self.on_pages.into())
-            .children([tr!("General"), tr!("Pages")])
-            .on_click(cx.listener(|this, open: &usize, _, cx| {
-                this.on_pages = *open == 1;
-                cx.notify();
-            }));
+        let tabs = tabs(
+            "frame-tabs",
+            [text!("General"), text!("Pages")],
+            self.on_pages.into(),
+            cx,
+            |this, open, _| this.on_pages = open == 1,
+        );
         // As high for each tab, so that the tabs and buttons stay where they are.
-        v_flex().gap_3().child(h_flex().child(tabs)).child(tab_page(page, window))
+        v_flex().gap_3().child(tabs).child(tab_page(page, window))
     }
 }
 
@@ -382,31 +379,22 @@ impl Console {
         let show = session.read(cx).ahead();
         let Some(widget) = show.console.get(&id) else { return };
         let Some(frame) = widget.frame() else { return };
-        self.has_asked = true;
         let form = cx.new(|cx| FrameForm::new(session, id, widget, frame, window, cx));
-        let (shown, caption) = (form.clone(), form.read(cx).caption.clone());
-        let this = cx.weak_entity();
+        let caption = form.read(cx).caption.clone();
         let title = tr!("Frame properties: {names}", names = names(&show, &[id]));
-        ask(title, form, tr!("OK"), PROPERTIES, window, cx, move |_, cx| {
-            let form = shown.read(cx);
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
             let clones = form.clones(cx);
             if clones > MOST as usize {
                 return false;
             }
             let caption = form.caption.read(cx).value().to_string();
             let frame = form.frame(cx);
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                let show = &this.session.read(cx).ahead();
-                let commands = change_frame(show, id, &caption, &frame, clones > 0);
-                let label = tr!("Properties: {names}", names = names(show, &[id]));
-                this.edit(label, commands, cx);
-            });
+            let show = &this.session.read(cx).ahead();
+            let commands = change_frame(show, id, &caption, &frame, clones > 0);
+            let label = tr!("Properties: {names}", names = names(show, &[id]));
+            this.edit(label, commands, cx);
             true
-        });
-        caption.update(cx, |caption, cx| {
-            caption.focus(window, cx);
-            caption.select_all(window, cx);
         });
     }
 }
