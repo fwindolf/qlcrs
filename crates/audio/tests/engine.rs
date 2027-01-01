@@ -166,7 +166,17 @@ fn listens_to_the_chosen_device_and_tells_which_there_are() {
     let text =
         format!("<Workspace><Engine/><VirtualConsole>{console}</VirtualConsole></Workspace>");
     fs::write(&project, text).unwrap();
-    client.ask(Request::Open(project)).unwrap();
+    let opens = client.ask(Request::Open(project)).unwrap();
+    loop {
+        match messages.recv_timeout(Duration::from_secs(30)).unwrap() {
+            FromEngine::Event(event) => mirror.take(event).unwrap(),
+            FromEngine::Answer { id, result } if id == opens => {
+                result.unwrap();
+                break;
+            }
+            _ => {}
+        }
+    }
     client.ask(Request::Act(LiveAction::Operate(true))).unwrap();
     let key = DeskAction::Key { key: "E".into(), down: true, page: None };
     client.ask(Request::Operate(key)).unwrap();

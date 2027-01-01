@@ -31,7 +31,9 @@ pub enum ToEngine {
 pub enum Request {
     /// Replaces the show with an empty one that has no project file yet.
     New,
-    /// Replaces the show with a project of QLC+.
+    /// Replaces the show with a project of QLC+, unless the show was changed, started or replaced since.
+    ///
+    /// Later requests do not wait for the project. What is meant for it has to wait for the answer.
     Open(PathBuf),
     /// The same after an engine was lost, unless another client was faster and has opened, created
     /// or edited a show already.
