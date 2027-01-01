@@ -479,6 +479,11 @@ impl Plan {
         channel.is_some_and(|channel| self.channel(fixture, channel).is_some())
     }
 
+    /// How many channels each fixture has.
+    pub(crate) fn channel_counts(&self) -> BTreeMap<FixtureId, u32> {
+        self.fixtures.iter().map(|(&id, fixture)| (id, fixture.channels.len() as u32)).collect()
+    }
+
     fn channel(&self, fixture: FixtureId, channel: u16) -> Option<(usize, PlannedChannel)> {
         let fixture = self.fixtures.get(&fixture)?;
         let channel = usize::from(channel);

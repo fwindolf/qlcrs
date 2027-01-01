@@ -1425,7 +1425,7 @@ impl Runner {
         progress: &mut JavaScriptRun,
     ) {
         if progress.script.is_none() {
-            progress.script = stage.sources.run(script.text());
+            progress.script = stage.sources.run(script.text(), stage.plan.channel_counts());
         }
         let Some(running) = &mut progress.script else {
             progress.has_ended = true;

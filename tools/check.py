@@ -131,8 +131,9 @@ class Crates:
             if target["test"] and target["kind"] != ["custom-build"]
         }
         # They start programs, and so depend on real time.
+        starts_programs = {"qlcrs-device", "qlcrs-script"}
         self.with_programs = {
-            name for name in self.names if name == "qlcrs-device" or "qlcrs-device" in self.uses[name]
+            name for name in self.names if name in starts_programs or "qlcrs-device" in self.uses[name]
         } - NOT_FOR_MACOS
 
     def closure(self, name):

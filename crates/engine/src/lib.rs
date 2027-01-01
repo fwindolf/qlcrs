@@ -52,8 +52,11 @@ use sounds::Sounds;
 /// How many reports of adapters count between two ticks. More than all real devices send.
 const MOST_REPORTS: usize = 4096;
 
+/// Not a device, but the program that runs scripts in JavaScript.
+const SCRIPTS: &str = "Script";
+
 /// The programs next to the engine that can be used as adapters, by the name QLC+ uses for them.
-const ADAPTERS: [(&str, &str); 18] = [
+const ADAPTERS: [(&str, &str); 19] = [
     ("ArtNet", "qlcrs-artnet"),
     ("DMX USB", "qlcrs-usbdmx"),
     ("DMX4Linux", "qlcrs-dmx4linux"),
@@ -68,6 +71,7 @@ const ADAPTERS: [(&str, &str); 18] = [
     ("OSC", "qlcrs-osc"),
     ("Peperoni", "qlcrs-peperoni"),
     ("SPI", "qlcrs-spi"),
+    (SCRIPTS, "qlcrs-script"),
     (sounds::ADAPTER, "qlcrs-audio"),
     ("UART", "qlcrs-uart"),
     ("Velleman", "qlcrs-velleman"),
@@ -217,7 +221,10 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
 impl Engine {
     /// `find_adapter` returns the program for a kind of device.
     pub fn new(show: Show, find_adapter: impl Fn(&str) -> Option<PathBuf> + 'static) -> Self {
-        let patterns = Patterns::in_background();
+        let patterns = match find_adapter(SCRIPTS) {
+            Some(program) => Patterns::in_background().with_script_program(program),
+            None => Patterns::in_background(),
+        };
         let (report_sender, reports) = mpsc::channel();
         let mut engine = Self {
             history: History::new(show),
@@ -995,7 +1002,7 @@ impl Engine {
         self.watches_devices = watch;
         match watch {
             true => {
-                for (name, _) in &ADAPTERS {
+                for (name, _) in ADAPTERS.iter().filter(|(name, _)| *name != SCRIPTS) {
                     if (self.find_adapter)(name).is_some() {
                         self.start_adapter(name);
                     }

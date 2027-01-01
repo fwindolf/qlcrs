@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,7 +52,11 @@ impl PatternSource for Source {
     fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
         unreachable!("no matrices here")
     }
-    fn run(&mut self, _source: &str) -> Option<Box<dyn RunningScript>> {
+    fn run(
+        &mut self,
+        _source: &str,
+        _channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>> {
         Some(Box::new(self.0.clone()))
     }
     fn begin_tick(&mut self) {}

@@ -37,6 +37,7 @@ It keeps playing without a client. Clients such as the user interface connect to
 `crates/api`.
 
 Every kind of device has its own adapter program, which the engine restarts when it fails.
+Every script of QLC+ 5 has a program of its own, too, so that it cannot end the engine.
 
 On Linux, a USB device often needs a udev rule before a program may use it. Those of QLC+ are enough, except for
 a Velleman K8062, which QLC+ only knows on Windows. It needs this line in `/etc/udev/rules.d/z65-velleman.rules`:

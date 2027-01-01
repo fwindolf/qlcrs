@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::beat::BeatClock;
 use crate::playback::pixel_parts;
 use crate::{
-    BandScale, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
+    BandScale, FixtureId, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
     RunningScript, Show, Tempo, Values,
 };
 
@@ -155,7 +155,11 @@ pub trait PatternSource: fmt::Debug + Send {
     fn text(&mut self, text: &MatrixText) -> Box<dyn Pattern>;
     fn picture(&mut self, picture: &MatrixPicture) -> Box<dyn Pattern>;
     /// Starts a script in JavaScript. `None` if there is nothing that could run it.
-    fn run(&mut self, source: &str) -> Option<Box<dyn RunningScript>>;
+    fn run(
+        &mut self,
+        source: &str,
+        channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>>;
     /// A tick begins, in which these scripts may take a little time.
     fn begin_tick(&mut self);
 }
@@ -174,7 +178,11 @@ impl PatternSource for NoPatterns {
     fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
         Box::new(Dark)
     }
-    fn run(&mut self, _source: &str) -> Option<Box<dyn RunningScript>> {
+    fn run(
+        &mut self,
+        _source: &str,
+        _channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>> {
         None
     }
     fn begin_tick(&mut self) {}

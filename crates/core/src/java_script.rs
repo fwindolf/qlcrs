@@ -20,7 +20,7 @@ pub trait RunningScript: fmt::Debug + Send {
 }
 
 /// What the methods of the object `Engine` ask for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ScriptRequest {
     /// It still calculates.
     Nothing,
@@ -55,14 +55,14 @@ pub enum ScriptRequest {
 }
 
 /// What can be changed of a function while it runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FunctionAttribute {
     Level,
     /// QLCrs cannot change it, or QLC+ does not know it either.
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ScriptAnswer {
     /// Whether it worked, or whether it is so.
     Bool(bool),

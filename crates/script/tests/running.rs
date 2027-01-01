@@ -1,15 +1,17 @@
 //! Scripts of QLC+ 5, played with the real engine for JavaScript.
 
+use std::collections::BTreeMap;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{FixtureId, FunctionAttribute, FunctionId, Program};
 use qlcrs_core::{RunningScript, ScriptAnswer, ScriptRequest};
-use qlcrs_script::{Patience, Running, check};
+use qlcrs_script::{Running, Scripts, check};
 
-fn patience() -> Patience {
-    let patience = Patience::default();
-    patience.renew();
-    patience
+fn started(source: &str) -> Running {
+    let scripts = Scripts::default();
+    scripts.begin_tick();
+    scripts.start(source, BTreeMap::from([(FixtureId(1), 3)]))
 }
 
 /// The next request, however long it takes.
@@ -25,7 +27,7 @@ fn next(script: &mut Running) -> ScriptRequest {
 
 /// Everything that a script asks for, which always works.
 fn requests(source: &str) -> Vec<ScriptRequest> {
-    let mut script = Running::start(source, patience());
+    let mut script = started(source);
     let mut requests = Vec::new();
     loop {
         let request = next(&mut script);
@@ -88,7 +90,7 @@ fn a_script_goes_on_with_the_answer() {
            let value = Engine.getChannelValue(0, i);\n\
            Engine.setFixture(1, 0, value + 1);\n\
          }\nreturn; // done";
-    let mut script = Running::start(script, patience());
+    let mut script = started(script);
     for value in [7, 9] {
         assert!(matches!(next(&mut script), ScriptRequest::Channel { .. }));
         script.answer(ScriptAnswer::Number(value.into()));
@@ -100,6 +102,57 @@ fn a_script_goes_on_with_the_answer() {
         script.answer(ScriptAnswer::Bool(true));
     }
     assert_eq!(next(&mut script), ScriptRequest::End(None));
+}
+
+#[test]
+fn setting_a_channel_that_exists_needs_no_waiting() {
+    let mut script = started(
+        "let all = [];\nfor (let i = 0; i < 4; i++) {\n\
+         all.push(Engine.setFixture(1, 2, i), Engine.random(0, 1)); }\n\
+         all.push(Engine.setFixture(1, 3, 0)); throw all.join();",
+    );
+    let (yes, no) = (ScriptAnswer::Bool(true), ScriptAnswer::Bool(false));
+    let set = |channel, value| ScriptRequest::SetChannel {
+        fixture: FixtureId(1),
+        channel,
+        value,
+        fade_ms: 0,
+    };
+    let random = ScriptRequest::Random(0, 1);
+    // The show loses the channel, which the script learns with the next answer that it waits for.
+    for (value, answer) in [(0, yes), (1, no)] {
+        assert_eq!(next(&mut script), set(2, value));
+        assert_eq!(next(&mut script), random);
+        script.answer(answer);
+        script.answer(ScriptAnswer::Number(f64::from(value) + 10.0));
+    }
+    // Now it waits, until the channel is back.
+    assert_eq!(next(&mut script), set(2, 2));
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(script.next(), ScriptRequest::Nothing);
+    script.answer(yes);
+    assert_eq!(next(&mut script), random);
+    script.answer(ScriptAnswer::Number(12.0));
+    assert_eq!(next(&mut script), set(2, 3));
+    assert_eq!(next(&mut script), random);
+    script.answer(yes);
+    script.answer(ScriptAnswer::Number(13.0));
+    assert_eq!(next(&mut script), set(3, 0));
+    script.answer(no);
+    let all = "Line 4: \"true,10,true,11,true,12,true,13,false\"";
+    assert_eq!(next(&mut script), ScriptRequest::End(Some(all.into())));
+}
+
+#[test]
+fn a_script_cannot_run_ahead_without_an_end() {
+    let mut script = started("while (true) { Engine.setFixture(1, 0, 1); }");
+    for _ in 0..1001 {
+        assert!(matches!(next(&mut script), ScriptRequest::SetChannel { .. }));
+    }
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(script.next(), ScriptRequest::Nothing);
+    script.answer(ScriptAnswer::Bool(true));
+    assert!(matches!(next(&mut script), ScriptRequest::SetChannel { .. }));
 }
 
 #[test]

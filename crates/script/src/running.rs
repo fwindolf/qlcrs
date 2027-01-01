@@ -1,16 +1,19 @@
-//! Runs the scripts of QLC+ 5, each on a thread of its own, because they wait in the middle.
+//! Runs the scripts of QLC+ 5, each on its own, because they wait in the middle.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::io;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::process::RunningProgram;
 use boa_engine::error::{EngineError, RuntimeLimitError};
 use boa_engine::object::ObjectInitializer;
 use boa_engine::property::Attribute as Writable;
@@ -27,79 +30,110 @@ const PATIENCE: Duration = Duration::from_millis(5);
 /// How much a script calculates before it looks whether it should stop.
 const BUDGET: u32 = 10_000;
 /// How long [`check`] calculates before it gives up, in portions of [`BUDGET`].
-const MOST_PORTIONS: u32 = 1000;
+const MOST_PORTIONS: u32 = 100;
 /// The same where the portions do not count, such as in a regular expression.
 const LONGEST_CHECK: Duration = Duration::from_secs(5);
 /// How often a loop can repeat. This only ends loops that cannot be stopped, because a function of JavaScript
 /// calls them: a loop that waits for a tick each time gets there after years.
 const MOST_ROUNDS: u64 = 4_000_000_000;
 /// The same for a check, which needs no result.
-const MOST_ROUNDS_OF_CHECK: u64 = 1_000_000;
+const MOST_ROUNDS_OF_CHECK: u64 = 100_000;
 /// How deep brackets can be in each other. [`STACK`] was tested for that.
 const MOST_BRACKETS: usize = 500;
 /// Mostly unused, and then it takes no memory. An overflow would end the whole program.
 const STACK: usize = 512 << 20;
 
+/// How many channels a script sets before it waits for answers, as many as a tick takes.
+const MOST_UNANSWERED: usize = 1000;
+
 type Call = fn(&[JsValue], &mut Context) -> JsResult<ScriptRequest>;
 
-/// What is left of the time that scripts have in a tick. Copies share it.
+/// Starts scripts. Copies share the time that scripts have in a tick.
 #[derive(Clone, Debug, Default)]
-pub struct Patience(Arc<Mutex<Duration>>);
+pub struct Scripts {
+    /// Runs each script, so that none can end this program. Without it, they run on threads.
+    program: Option<PathBuf>,
+    left: Arc<Mutex<Duration>>,
+}
 
-impl Patience {
+impl Scripts {
+    /// The program is the one of this crate.
+    pub fn in_program(program: PathBuf) -> Self {
+        Self { program: Some(program), ..Self::default() }
+    }
+
     /// A tick begins.
-    pub fn renew(&self) {
-        *self.left() = PATIENCE;
+    pub fn begin_tick(&self) {
+        *locked(&self.left) = PATIENCE;
     }
 
-    fn left(&self) -> MutexGuard<'_, Duration> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// A script on another thread.
-#[derive(Debug)]
-pub struct Running {
-    requests: Receiver<ScriptRequest>,
-    answers: Sender<ScriptAnswer>,
-    should_stop: Arc<AtomicBool>,
-    patience: Patience,
-    /// It did not answer in time, so nobody waits for it until it does.
-    is_late: bool,
-}
-
-impl Running {
-    /// Does not wait for the script.
-    pub fn start(source: &str, patience: Patience) -> Self {
+    /// Does not wait for the script. It is told how many channels each fixture has.
+    pub fn start(&self, source: &str, channels: BTreeMap<FixtureId, u32>) -> Running {
         let source = source.to_owned();
         let (sender, requests) = channel();
-        let (answers, receiver) = channel();
-        let should_stop = Arc::<AtomicBool>::default();
-        let stop = should_stop.clone();
         let result = sender.clone();
-        let started = on_thread(move || {
-            LINK.set(Some(Link { requests: sender.clone(), answers: receiver }));
-            let problem = run(&source, MOST_ROUNDS, || !stop.load(Ordering::Relaxed)).err();
-            // Nobody listens after the script was stopped.
-            _ = sender.send(ScriptRequest::End(problem));
-        });
+        let (place, started) = match self.program.clone() {
+            Some(program) => {
+                let running = RunningProgram::default();
+                let started = running.clone().start(program, (source, channels), sender);
+                (Place::Program(running), started)
+            }
+            None => {
+                let (answers, receiver) = channel();
+                let should_stop = Arc::<AtomicBool>::default();
+                let stop = should_stop.clone();
+                let started = on_thread(move || {
+                    let requests = sender.clone();
+                    let send = Box::new(move |request| requests.send(request).is_ok());
+                    let link = Link::new(send, receiver, channels);
+                    let goes_on = || !stop.load(Ordering::Relaxed);
+                    let problem = run_linked(&source, link, goes_on);
+                    // Nobody listens after the script was stopped.
+                    _ = sender.send(ScriptRequest::End(problem));
+                });
+                (Place::Thread { answers, should_stop }, started)
+            }
+        };
         if let Err(error) = started {
             // The receiver is right here.
             _ = result.send(ScriptRequest::End(Some(format!("The script did not start: {error}"))));
         }
-        Self { requests, answers, should_stop, patience, is_late: false }
+        Running { requests, place, left: self.left.clone(), is_late: false }
     }
+}
+
+fn locked(left: &Mutex<Duration>) -> MutexGuard<'_, Duration> {
+    left.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A script that runs elsewhere, until this is dropped.
+#[derive(Debug)]
+pub struct Running {
+    requests: Receiver<ScriptRequest>,
+    place: Place,
+    left: Arc<Mutex<Duration>>,
+    /// It did not answer in time, so nobody waits for it until it does.
+    is_late: bool,
+}
+
+#[derive(Debug)]
+enum Place {
+    Thread { answers: Sender<ScriptAnswer>, should_stop: Arc<AtomicBool> },
+    Program(RunningProgram),
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.should_stop.store(true, Ordering::Relaxed);
+        match &self.place {
+            Place::Thread { should_stop, .. } => should_stop.store(true, Ordering::Relaxed),
+            Place::Program(program) => program.stop(),
+        }
     }
 }
 
 impl RunningScript for Running {
     fn next(&mut self) -> ScriptRequest {
-        let mut left = self.patience.left();
+        let mut left = locked(&self.left);
         let patience = if self.is_late { Duration::ZERO } else { *left };
         let start = Instant::now();
         let request = self.requests.recv_timeout(patience);
@@ -115,8 +149,11 @@ impl RunningScript for Running {
     }
 
     fn answer(&mut self, answer: ScriptAnswer) {
-        // If the script is gone, the next request says so.
-        _ = self.answers.send(answer);
+        match &self.place {
+            // If the script is gone, the next request says so.
+            Place::Thread { answers, .. } => _ = answers.send(answer),
+            Place::Program(program) => program.answer(answer),
+        }
     }
 }
 
@@ -133,7 +170,7 @@ pub fn check(source: &str) -> Option<String> {
         // Nobody listens if this took too long.
         _ = sender.send(checked);
     });
-    match started.map(|()| result.recv_timeout(LONGEST_CHECK)) {
+    match started.map(|_| result.recv_timeout(LONGEST_CHECK)) {
         Ok(Ok(checked)) => checked.err(),
         Ok(Err(RecvTimeoutError::Timeout)) => Some("The script calculates for too long.".into()),
         Ok(Err(RecvTimeoutError::Disconnected)) => Some("The script cannot be checked.".into()),
@@ -141,9 +178,9 @@ pub fn check(source: &str) -> Option<String> {
     }
 }
 
-fn on_thread(job: impl FnOnce() + Send + 'static) -> io::Result<()> {
+pub(crate) fn on_thread(job: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
     let thread = thread::Builder::new().name("script".into()).stack_size(STACK);
-    thread.spawn(job).map(|_| ())
+    thread.spawn(job)
 }
 
 /// How deep brackets are in each other, at most. Those in texts count as well.
@@ -160,10 +197,75 @@ fn depth(source: &str) -> usize {
     most
 }
 
+/// Runs a script on this thread, which must be one of [`on_thread`]. Returns its mistake.
+pub(crate) fn run_linked(
+    source: &str,
+    link: Link,
+    goes_on: impl FnMut() -> bool,
+) -> Option<String> {
+    LINK.set(Some(link));
+    run(source, MOST_ROUNDS, goes_on).err()
+}
+
 /// Where the script of this thread sends its requests. `None` while it is only checked.
-struct Link {
-    requests: Sender<ScriptRequest>,
+pub(crate) struct Link {
+    /// Says whether somebody gets it.
+    send: Box<dyn Fn(ScriptRequest) -> bool>,
     answers: Receiver<ScriptAnswer>,
+    /// Those that the show has, as far as the script knows. Setting them needs no waiting, which would take
+    /// longer than a tick for many lights.
+    channels: BTreeSet<(FixtureId, u32)>,
+    /// Channels that were set without waiting for the answer.
+    unanswered: VecDeque<(FixtureId, u32)>,
+}
+
+impl Link {
+    pub fn new(
+        send: Box<dyn Fn(ScriptRequest) -> bool>,
+        answers: Receiver<ScriptAnswer>,
+        channels: BTreeMap<FixtureId, u32>,
+    ) -> Self {
+        let channels = channels.into_iter();
+        let channels =
+            channels.flat_map(|(id, count)| (0..count).map(move |channel| (id, channel)));
+        Self { send, answers, channels: channels.collect(), unanswered: VecDeque::new() }
+    }
+
+    /// `None` if nobody answers any more.
+    fn ask(&mut self, request: ScriptRequest) -> Option<ScriptAnswer> {
+        let set = match request {
+            ScriptRequest::SetChannel { fixture, channel, .. } => Some((fixture, channel)),
+            _ => None,
+        };
+        if !(self.send)(request) {
+            return None;
+        }
+        if let Some(set) = set.filter(|set| self.channels.contains(set)) {
+            self.unanswered.push_back(set);
+            if self.unanswered.len() > MOST_UNANSWERED {
+                self.take_answer()?;
+            }
+            return Some(ScriptAnswer::Bool(true));
+        }
+        while !self.unanswered.is_empty() {
+            self.take_answer()?;
+        }
+        let answer = self.answers.recv().ok()?;
+        if answer == ScriptAnswer::Bool(true) {
+            self.channels.extend(set);
+        }
+        Some(answer)
+    }
+
+    /// Waits for the oldest answer that is missing.
+    fn take_answer(&mut self) -> Option<()> {
+        let answer = self.answers.recv().ok()?;
+        let set = self.unanswered.pop_front()?;
+        if answer == ScriptAnswer::Bool(false) {
+            self.channels.remove(&set);
+        }
+        Some(())
+    }
 }
 
 thread_local! {
@@ -272,6 +374,9 @@ const METHODS: [(&str, usize, Call); 15] = [
     }),
     ("setFunctionAttribute", 3, |arguments, context| {
         let (attribute, value) = (attribute(arguments, context)?, arguments[2].to_number(context)?);
+        if !value.is_finite() {
+            return Err(JsNativeError::error().with_message("The value must be a number.").into());
+        }
         Ok(ScriptRequest::SetAttribute(function(arguments, context)?, attribute, value))
     }),
     ("waitTime", 1, |arguments, context| {
@@ -316,14 +421,13 @@ fn add_engine(context: &mut Context) -> JsResult<()> {
 
 /// Waits until the playback has answered.
 fn ask(request: ScriptRequest) -> JsResult<JsValue> {
-    LINK.with_borrow(|link| {
+    LINK.with_borrow_mut(|link| {
         let Some(link) = link else { return Ok(JsValue::from(false)) };
-        let sent = link.requests.send(request).is_ok();
-        match link.answers.recv() {
-            Ok(ScriptAnswer::Bool(answer)) if sent => Ok(JsValue::from(answer)),
-            Ok(ScriptAnswer::Number(answer)) if sent => Ok(JsValue::from(answer)),
+        match link.ask(request) {
+            Some(ScriptAnswer::Bool(answer)) => Ok(JsValue::from(answer)),
+            Some(ScriptAnswer::Number(answer)) => Ok(JsValue::from(answer)),
             // The script was stopped. It cannot catch this error.
-            _ => Err(RuntimeLimitError::LoopIteration.into()),
+            None => Err(RuntimeLimitError::LoopIteration.into()),
         }
     })
 }

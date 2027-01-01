@@ -71,9 +71,13 @@ impl Launch {
     }
 }
 
+/// The path of another program of QLCrs, which are all in one folder.
+pub fn installed(name: &str) -> io::Result<PathBuf> {
+    Ok(env::current_exe()?.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX)))
+}
+
 fn engine_command(socket: &str, resources: &Path) -> io::Result<Command> {
-    let program = format!("qlcrs-engine{}", env::consts::EXE_SUFFIX);
-    let mut command = Command::new(env::current_exe()?.with_file_name(program));
+    let mut command = Command::new(installed("qlcrs-engine")?);
     command.args(["--socket", socket]).arg(resources);
     command.stdin(Stdio::null()).stdout(Stdio::null());
     // Closing the terminal or pressing Ctrl+C there must not end the show.

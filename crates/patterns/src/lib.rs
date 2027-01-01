@@ -9,10 +9,10 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use image::ImageError;
-use qlcrs_core::{MatrixPicture, MatrixText, Pattern, PatternSource, RunningScript};
-use qlcrs_script::{Description, JavaScript, Patience, Running};
+use qlcrs_core::{FixtureId, MatrixPicture, MatrixText, Pattern, PatternSource, RunningScript};
+use qlcrs_script::{Description, JavaScript, Scripts};
 
-pub use qlcrs_script::check as check_script;
+pub use qlcrs_script::{check as check_script, check_in_program as check_script_in_program};
 
 use crate::later::{Later, Loader};
 use crate::picture::Pictures;
@@ -22,10 +22,10 @@ use crate::text::{Fonts, Text};
 /// picture is loaded, which can take long.
 #[derive(Clone, Debug, Default)]
 pub struct Patterns {
-    scripts: JavaScript,
+    patterns: JavaScript,
+    scripts: Scripts,
     fonts: Fonts,
     pictures: Pictures,
-    patience: Patience,
     background: Option<Background>,
     /// Where the project is, which is where its pictures are.
     folder: Option<PathBuf>,
@@ -45,19 +45,24 @@ impl Patterns {
         Self { background: Some(background), ..Self::default() }
     }
 
+    /// Runs scripts in this program, `qlcrs-script`, so that none can end the one that plays the show.
+    pub fn with_script_program(self, program: PathBuf) -> Self {
+        Self { scripts: Scripts::in_program(program), ..self }
+    }
+
     pub fn in_folder(&self, folder: Option<PathBuf>) -> Self {
         Self { folder, ..self.clone() }
     }
 
     /// See [`JavaScript::describe`].
     pub fn describe(&self, source: &str, set: &BTreeMap<String, String>) -> Option<Description> {
-        self.scripts.describe(source, set)
+        self.patterns.describe(source, set)
     }
 }
 
 impl PatternSource for Patterns {
     fn script(&mut self, source: &str) -> Option<Box<dyn Pattern>> {
-        self.scripts.load(source)
+        self.patterns.load(source)
     }
 
     fn text(&mut self, text: &MatrixText) -> Box<dyn Pattern> {
@@ -98,11 +103,15 @@ impl PatternSource for Patterns {
         })
     }
 
-    fn run(&mut self, source: &str) -> Option<Box<dyn RunningScript>> {
-        Some(Box::new(Running::start(source, self.patience.clone())))
+    fn run(
+        &mut self,
+        source: &str,
+        channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>> {
+        Some(Box::new(self.scripts.start(source, channels)))
     }
 
     fn begin_tick(&mut self) {
-        self.patience.renew();
+        self.scripts.begin_tick();
     }
 }

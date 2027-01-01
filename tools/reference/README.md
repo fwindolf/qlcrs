@@ -79,7 +79,8 @@ language and their timing, where 5.4.0 translates them. Different on purpose:
 
 | QLC+ | QLCrs |
 | --- | --- |
-| What a script does happens a tick or more after it starts or has waited, depending on the computer. | It happens in the same tick, unless all scripts together calculate for longer than 5 ms in it. |
+| What a script does happens a tick or more after it starts or has waited, depending on the computer. | It happens in the same tick, unless all scripts together take longer than 5 ms in it, as they can when they start. |
+| A script that uses up all memory ends QLC+. | It is stopped at 256 MB, and clients are told. |
 | Once the text of a script is over, the channels that it has set keep their values until the project is closed. | The script goes on until somebody stops it, and then lets go of them. |
 | A script that never waits takes a processor for itself. A wait of less than a tick is no wait. | It goes on with the next tick after 1000 calls. A wait of less than a tick takes one. |
 | `getFunctionAttribute` and `setFunctionAttribute` know all attributes of a function. | They only know the first one, the intensity. Others are 0 and do not change. |
