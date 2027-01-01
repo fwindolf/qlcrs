@@ -39,6 +39,7 @@ use self::channel_groups::ChannelGroups;
 use self::channels::ask_for_channels;
 use self::details::{Totals, address_range, fixture_view, lamp, totals_view};
 use self::group::GroupEditor;
+pub use self::lists::IMPORT;
 use self::new_fixture::{Purpose, Remembered, ask_for_fixture};
 use self::new_group::ask_for_group;
 use self::new_panel::ask_for_panel;
@@ -90,6 +91,8 @@ pub struct Fixtures {
     selected: BTreeSet<Row>,
     /// Selected as soon as the engine has made it.
     awaited: BTreeSet<Row>,
+    /// The notice about the last list that was imported or exported.
+    told_list: Option<String>,
     /// For the next form for a new fixture.
     remembered: Remembered,
     last_panel: Option<NewPanel>,
@@ -161,6 +164,7 @@ impl Fixtures {
             open: BTreeSet::new(),
             selected: BTreeSet::new(),
             awaited: BTreeSet::new(),
+            told_list: None,
             remembered: Remembered::default(),
             last_panel: None,
             reveal: false,

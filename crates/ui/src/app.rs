@@ -204,6 +204,11 @@ impl App {
     /// Undo and redo, after what is still on its way, because that is the last edit.
     fn go_back(&mut self, request: Request, cx: &mut Context<Self>) {
         self.finish_typing(cx);
+        let undone = self.session.read(cx).now().history.undo.as_deref();
+        if matches!(request, Request::Undo) && undone == Some(crate::fixtures::IMPORT) {
+            // What it could not bring is not missing any more.
+            self.session.update(cx, |session, cx| session.tell_list_losses(None, cx));
+        }
         self.ask(request, cx);
     }
 

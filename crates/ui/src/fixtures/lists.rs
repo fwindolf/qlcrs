@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Command, LeftOut, LeftOutReason, Show, add_rig};
 
@@ -16,6 +16,9 @@ use crate::shared::parts::universe_name;
 
 const EXTENSION: &str = "qxfl";
 
+/// For undo.
+pub const IMPORT: &str = "Import fixtures";
+
 impl Fixtures {
     pub(super) fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget_last(cx);
@@ -24,12 +27,19 @@ impl Fixtures {
         });
     }
 
-    /// What an earlier list could not bring is no news any more.
+    /// What an earlier list could not bring is no news any more. Other notices stay.
     fn forget_last(&mut self, cx: &mut Context<Self>) {
+        let told = self.told_list.take();
         self.session.update(cx, |session, cx| {
             session.tell_list_losses(None, cx);
-            session.dismiss_notice(cx);
+            if told.is_some() && session.notice == told {
+                session.dismiss_notice(cx);
+            }
         });
+    }
+
+    fn remember_notice(&mut self, cx: &App) {
+        self.told_list = self.session.read(cx).notice.clone();
     }
 
     fn import_from(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -37,8 +47,11 @@ impl Fixtures {
         let request = Request::ReadFixtureList(path);
         let answer = self.session.update(cx, |session, cx| session.question(request, cx));
         cx.spawn_in(window, async move |this, cx| {
-            // A failure is told by the session.
-            let Ok(Answer::FixtureList { rig, skipped }) = answer.await else { return };
+            let Ok(Answer::FixtureList { rig, skipped }) = answer.await else {
+                // The session has told why.
+                _ = this.update(cx, |this, cx| this.remember_notice(cx));
+                return;
+            };
             // The window may be closed by now, or another project open.
             _ = this.update_in(cx, |this, window, cx| {
                 if this.session.read(cx).opened == opened {
@@ -64,7 +77,8 @@ impl Fixtures {
             true => None,
         };
         if let Some(problem) = problem {
-            return self.session.update(cx, |session, cx| session.tell(problem, cx));
+            self.session.update(cx, |session, cx| session.tell(problem, cx));
+            return self.remember_notice(cx);
         }
         let show = self.session.read(cx).ahead();
         let added = add_rig(&show, rig);
@@ -83,7 +97,8 @@ impl Fixtures {
         self.awaited = new.collect();
         // It could hide what is new.
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
-        self.edit("Import fixtures".into(), added.commands, cx);
+        self.list(cx);
+        self.edit(IMPORT.into(), added.commands, cx);
         let losses = (!parts.is_empty()).then_some(ListLosses::Imported(parts));
         self.session.update(cx, |session, cx| session.tell_list_losses(losses, cx));
     }
@@ -97,7 +112,8 @@ impl Fixtures {
         let name = name.map_or("Fixtures".into(), |name| name.to_string_lossy());
         let chosen = cx.prompt_for_new_path(folder, Some(&format!("{name}.{EXTENSION}")));
         let session = self.session.clone();
-        cx.spawn_in(window, async move |_, cx| {
+        let opened = session.read(cx).opened;
+        cx.spawn_in(window, async move |this, cx| {
             let path = match chosen.await {
                 Ok(Ok(Some(path))) => path,
                 Ok(Err(error)) => {
@@ -120,8 +136,19 @@ impl Fixtures {
                 }
             }
             let request = Request::WriteFixtureList { path: whole, replace: true };
-            let answer = session.update(cx, |session, cx| session.question(request, cx));
-            let Ok(Answer::Saved { changed }) = answer.await else { return };
+            let answer = session.update(cx, |session, cx| {
+                // The file has the name of the project that was open.
+                if session.opened != opened {
+                    session.tell("Nothing was exported, because another project is open now.", cx);
+                    return None;
+                }
+                Some(session.question(request, cx))
+            });
+            let Some(answer) = answer else { return };
+            let Ok(Answer::Saved { changed }) = answer.await else {
+                _ = this.update(cx, |this, cx| this.remember_notice(cx));
+                return;
+            };
             let parts: Vec<_> = changed
                 .iter()
                 .map(|it| format!("The list only has the name of the {it}."))

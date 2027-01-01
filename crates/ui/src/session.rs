@@ -85,6 +85,7 @@ pub struct Session {
     reopen: Option<PathBuf>,
     watching: bool,
     watches_devices: bool,
+    watches_sound: bool,
     _connection: Task<()>,
 }
 
@@ -97,6 +98,12 @@ pub struct ControlUsed {
 }
 
 impl EventEmitter<ControlUsed> for Session {}
+
+/// How loud the sound input is, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundLevel(pub f32);
+
+impl EventEmitter<SoundLevel> for Session {}
 
 type Messages = UnboundedReceiver<FromEngine>;
 
@@ -123,6 +130,7 @@ impl Session {
             reopen: None,
             watching: false,
             watches_devices: false,
+            watches_sound: false,
             _connection: Self::keep_connected(cx),
         }
     }
@@ -280,6 +288,14 @@ impl Session {
         }
     }
 
+    /// Listens to the sound input and emits [`SoundLevel`].
+    pub fn watch_sound(&mut self, watching: bool, cx: &mut Context<Self>) {
+        if self.watches_sound != watching {
+            self.watches_sound = watching;
+            self.ask(Request::WatchSound(watching), cx);
+        }
+    }
+
     pub fn use_resources(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.launch.resources = Some(folder);
         self.status = Status::Connecting;
@@ -372,6 +388,9 @@ impl Session {
         if self.watches_devices {
             self.ask(Request::WatchDevices(true), cx);
         }
+        if self.watches_sound {
+            self.ask(Request::WatchSound(true), cx);
+        }
         let current = self.now().project.clone();
         let reopen = self.reopen.take().filter(|_| current.is_none());
         let next = self.open_next.take().filter(|project| current.as_ref() != Some(project));
@@ -447,6 +466,9 @@ impl Session {
                     match &event {
                         &Event::Input { universe, channel, value } => {
                             cx.emit(ControlUsed { universe, channel, value });
+                        }
+                        &Event::SoundLevel(level) => {
+                            cx.emit(SoundLevel(f32::from(level) / 255.0));
                         }
                         Event::Saved { project, .. } => self.own = Some(project.clone()),
                         Event::Opened(_) => {

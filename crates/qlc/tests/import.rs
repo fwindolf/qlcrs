@@ -175,6 +175,21 @@ fn a_forced_list_with_too_many_entries_is_ignored() {
 }
 
 #[test]
+fn names_fixtures_that_do_not_fit() {
+    let name = "<Name>On top</Name>\n   <Universe>0</Universe>\n   <Address>3</Address>";
+    for (address, told) in [(510, None), (511, None), (512, Some(513)), (u32::MAX, Some(u32::MAX))]
+    {
+        let other = name.replace("<Address>3<", &format!("<Address>{address}<"));
+        let file = SHOW.replace("\r", "").replace(name, &other);
+        assert!(file.contains(&other));
+        let skipped = read_project(&file, &library()).unwrap().skipped;
+        let moved = skipped.iter().find(|it| matches!(it, Skipped::Moved { .. }));
+        let text = |at| format!("On top: starts at address 1, because it does not fit at {at}");
+        assert_eq!(moved.map(ToString::to_string), told.map(text));
+    }
+}
+
+#[test]
 fn reports_everything_it_leaves_out() {
     let import = read_project(SHOW, &library()).unwrap();
     let unsupported = |what: &str, count| Skipped::Unsupported { what: what.into(), count };

@@ -8,6 +8,7 @@ use qlcrs_core::{
     DeviceOption, DeviceRef, KnownDevice, OptionKind, Passthrough, Patch, Role, SoundDevices,
     Universe,
 };
+use qlcrs_ui::session::SoundLevel;
 
 use super::*;
 
@@ -21,7 +22,7 @@ pub fn tests() -> Vec<Test> {
         universe_feedback,
         universe_passthrough,
         universe_disconnect,
-        audio_input but "the level is not shown, and the device decides sample rate and channels",
+        audio_input but "the device decides sample rate and channels",
         audio_output,
         input_activity,
         device_list,
@@ -258,10 +259,10 @@ fn universe_passthrough() {
 }
 
 /// Ticks a device for sound and takes the tick away again.
-fn choose_sound(name: &str, number: usize, device: &str, role: Role) {
+fn choose_sound(name: &str, tick: &str, device: &str, role: Role) {
     in_devices(&format!("story-{name}"), |screen, cx| {
         open_tab(screen, 2, cx);
-        let button = SharedString::from(format!("{name}-{number}"));
+        let button = SharedString::from(format!("audio-{tick}"));
         for wanted in [Some(device), None] {
             screen.click(button.clone(), cx);
             screen.wait(cx, |session| {
@@ -278,11 +279,29 @@ fn choose_sound(name: &str, number: usize, device: &str, role: Role) {
 }
 
 fn audio_input() {
-    choose_sound("audio-input", 2, "Desk", Role::Input);
+    choose_sound("audio-input", "Input-Desk", "Desk", Role::Input);
+    in_devices("story-audio-level", |screen, cx| {
+        open_tab(screen, 2, cx);
+        let level = |cx: &mut TestAppContext| {
+            screen.session.update(cx, |_, cx| cx.emit(SoundLevel(0.5)));
+            cx.run_until_parked();
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                let bar = window.find("sound-level-now").bounds().size.width;
+                bar / window.find("sound-level").bounds().size.width
+            })
+            .unwrap()
+        };
+        assert_eq!(level(cx), 0.0);
+        screen.click("monitor-level", cx);
+        assert!((level(cx) - 0.5).abs() < 0.01);
+        screen.click("monitor-level", cx);
+        assert_eq!(level(cx), 0.0);
+    });
 }
 
 fn audio_output() {
-    choose_sound("audio-output", 1, "Hall", Role::Output);
+    choose_sound("audio-output", "Output-Hall", "Hall", Role::Output);
 }
 
 fn universe_disconnect() {

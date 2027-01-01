@@ -1,15 +1,19 @@
 //! The sound devices of this computer. They are no part of the show, so undo does not know them.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, Devices, Request};
 use qlcrs_core::{DeviceRef, Role, SoundDevices};
 
-use super::lines::SOUND;
+use super::lines::{SOUND, key_of};
 use super::role_name;
-use crate::session::Session;
+use crate::icons::QlcIcon;
+use crate::session::{Session, SoundLevel};
+use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
 
 /// The widths of the columns behind the name of a device, in rems, as in the other list.
@@ -25,6 +29,9 @@ struct Line {
     place: Option<String>,
     /// Whether it is chosen, for each of [`ROLES`] that it can have.
     ticks: [Option<bool>; 2],
+    /// No program has told about it.
+    is_gone: bool,
+    /// Somebody has looked for it.
     is_missing: bool,
 }
 
@@ -35,15 +42,16 @@ fn chosen(devices: &SoundDevices, role: Role) -> Option<&DeviceRef> {
     }
 }
 
-/// The ID decides, and without one the name.
+/// What the program for sound takes for the chosen device. On Linux another card can have the ID after the next
+/// start, so the name has to fit as well.
 fn is_same(chosen: &DeviceRef, device: &DeviceRef, name: &str) -> bool {
-    match &chosen.id {
-        Some(_) => chosen.id == device.id,
-        None => chosen.name.as_deref() == Some(name),
-    }
+    chosen.id.as_ref().is_none_or(|id| device.id.as_ref() == Some(id))
+        && chosen.name.as_deref().is_none_or(|chosen| chosen == name)
 }
 
 fn lines(devices: &Devices) -> Vec<Line> {
+    // Nobody has looked for them yet without an entry, so none is missing.
+    let has_looked = devices.known.contains_key(SOUND);
     let known = devices.known.get(SOUND).map_or(&[][..], Vec::as_slice);
     let choices = ROLES.map(|role| chosen(&devices.sound_devices, role));
     let mut all = vec![Line {
@@ -51,6 +59,7 @@ fn lines(devices: &Devices) -> Vec<Line> {
         name: "Default device".into(),
         place: None,
         ticks: choices.map(|choice| Some(choice.is_none())),
+        is_gone: false,
         is_missing: false,
     }];
     let mut found = [false; 2];
@@ -69,15 +78,17 @@ fn lines(devices: &Devices) -> Vec<Line> {
             name: device.name.clone(),
             place: device.device.id.clone().filter(|_| is_twin),
             ticks,
+            is_gone: false,
             is_missing: false,
         });
     }
     for (at, choice) in choices.into_iter().enumerate() {
         let Some(choice) = choice.filter(|_| !found[at]) else { continue };
         let tick = |line: &mut Line| line.ticks[at] = Some(true);
-        if let Some(line) =
-            all.iter_mut().find(|line| line.is_missing && line.device.as_ref() == Some(choice))
-        {
+        // They stand on top, so that nobody has to look for them.
+        let first =
+            all.get_mut(1).filter(|line| line.is_gone && line.device.as_ref() == Some(choice));
+        if let Some(line) = first {
             tick(line);
             continue;
         }
@@ -87,10 +98,11 @@ fn lines(devices: &Devices) -> Vec<Line> {
             name,
             place: None,
             ticks: [None; 2],
-            is_missing: true,
+            is_gone: true,
+            is_missing: has_looked,
         };
         tick(&mut line);
-        all.push(line);
+        all.insert(1, line);
     }
     all
 }
@@ -98,35 +110,102 @@ fn lines(devices: &Devices) -> Vec<Line> {
 pub struct Audio {
     session: Entity<Session>,
     scroll: ScrollHandle,
+    /// The last choice, until the engine has answered.
+    asked: Option<SoundDevices>,
+    /// How loud the input is, while somebody wants to see it.
+    level: Option<f32>,
 }
 
 impl Audio {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        Self { session, scroll: ScrollHandle::new() }
+        cx.subscribe(&session, |this, _, &SoundLevel(now), cx| {
+            if let Some(level) = &mut this.level {
+                *level = now;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { session, scroll: ScrollHandle::new(), asked: None, level: None }
+    }
+
+    pub fn monitor(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.level = on.then_some(0.0);
+        self.session.update(cx, |session, cx| session.watch_sound(on, cx));
+        cx.notify();
     }
 
     /// Without a tick it is the default device again, as in QLC+.
-    fn choose(&self, device: Option<DeviceRef>, role: Role, on: bool, cx: &mut Context<Self>) {
-        let mut devices = self.session.read(cx).now().devices.sound_devices.clone();
+    fn choose(&mut self, device: Option<DeviceRef>, role: Role, on: bool, cx: &mut Context<Self>) {
+        let now = &self.session.read(cx).now().devices.sound_devices;
+        let mut devices = self.asked.as_ref().unwrap_or(now).clone();
         let device = device.filter(|_| on);
         match role {
             Role::Input => devices.input = device,
             _ => devices.output = device,
         }
-        self.session.update(cx, |session, cx| {
-            _ = session.ask(Request::SetSoundDevices(devices), cx);
-        });
+        self.asked = Some(devices.clone());
+        let request = Request::SetSoundDevices(devices.clone());
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        cx.spawn(async move |this, cx| {
+            // A failure is told by the session.
+            _ = answer.await;
+            // The window may be closed by now.
+            _ = this.update(cx, |this, _| _ = this.asked.take_if(|asked| *asked == devices));
+        })
+        .detach();
     }
 
-    fn row(&self, number: usize, line: Line, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn level_view(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let look = colours(cx);
+        let is_on = self.level.is_some();
+        let level = self.level.unwrap_or_default().clamp(0.0, 1.0);
+        let bar = div()
+            .id("sound-level-now")
+            .test_support()
+            .h_full()
+            .w(relative(level))
+            .bg(look.live)
+            .when(level > 0.0, |bar| bar.border_r_1().border_color(look.live_ink));
+        h_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_t_1()
+            .border_color(look.line)
+            .text_sm()
+            .child(div().flex_shrink_0().child("Level monitor"))
+            .child(
+                div()
+                    .id("sound-level")
+                    .test_support()
+                    .flex_1()
+                    .h_3()
+                    .rounded_sm()
+                    .overflow_hidden()
+                    .bg(look.well)
+                    .child(bar),
+            )
+            .child(
+                switch("monitor-level", QlcIcon::AudioInput, "Level monitor", true, is_on, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.monitor(this.level.is_none(), cx))),
+            )
+    }
+
+    fn row(&self, line: Line, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let look = colours(cx);
+        // Another device can have the ID of one that is gone.
+        let key = match &line.device {
+            Some(device) if line.is_gone => format!("gone-{}", key_of(device)),
+            Some(device) => key_of(device),
+            None => "default".into(),
+        };
         let ticks = ROLES.iter().zip(line.ticks).map(|(&role, tick)| {
             let cell = h_flex().w(rems(TICK)).flex_shrink_0();
             let Some(is_chosen) = tick else { return cell };
             let device = line.device.clone();
-            let id =
-                SharedString::from(format!("audio-{}-{number}", role_name(role).to_lowercase()));
+            let id = SharedString::from(format!("audio-{}-{key}", role_name(role)));
             cell.child(
                 Checkbox::new(id)
                     .checked(is_chosen)
@@ -142,16 +221,22 @@ impl Audio {
             None => line.name.clone(),
         };
         let missing = line.is_missing.then(|| {
-            div().flex_shrink_0().text_sm().text_color(look.danger_ink).child("Not found")
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .text_sm()
+                .text_color(look.danger_ink)
+                .child(Icon::new(IconName::Unplug).small())
+                .child("Not plugged in")
         });
         h_flex()
-            .h(sizes().row)
+            .h(sizes().row_sm)
             .flex_shrink_0()
             .px_2()
             .gap_2()
             .child(
                 h_flex()
-                    .id(("audio-device", number))
+                    .id(SharedString::from(format!("audio-device-{key}")))
                     .test_support()
                     .flex_1()
                     .min_w_0()
@@ -175,11 +260,7 @@ impl Render for Audio {
             _ => None,
         };
         let problems: Vec<_> = bad.into_iter().chain(devices.settings_problem.clone()).collect();
-        let rows: Vec<_> = lines(devices)
-            .into_iter()
-            .enumerate()
-            .map(|(number, line)| self.row(number, line, cx))
-            .collect();
+        let rows: Vec<_> = lines(devices).into_iter().map(|line| self.row(line, cx)).collect();
         let titles = h_flex()
             .h(sizes().row_sm)
             .flex_shrink_0()
@@ -215,6 +296,7 @@ impl Render for Audio {
                     .text_color(look.danger_ink)
                     .child(text)
             }))
+            .child(self.level_view(cx))
     }
 }
 
@@ -249,17 +331,28 @@ mod tests {
         };
         let all = [
             named("Default device", None, [Some(false), Some(false)], false),
+            named("Headset", None, [Some(true), None], true),
             named("Card", Some("card-1"), [None, Some(false)], false),
             named("Card", Some("card-2"), [None, Some(true)], false),
             named("Microphone", None, [Some(false), None], false),
-            named("Headset", None, [Some(true), None], true),
         ];
         assert_eq!(facts(&devices), all);
 
         // For both it is still one device.
         devices.sound_devices.output = Some(gone);
-        let last = facts(&devices).pop();
-        assert_eq!(last, Some(named("Headset", None, [Some(true), Some(true)], true)));
+        assert_eq!(facts(&devices)[1], named("Headset", None, [Some(true), Some(true)], true));
         assert_eq!(facts(&devices).len(), 5);
+
+        // Another card has its ID now.
+        let mut known = devices.known.remove(SOUND).unwrap();
+        known.push(device("gone", "Webcam", &[Role::Input]));
+        devices.known.insert(SOUND.into(), known);
+        let all = facts(&devices);
+        assert_eq!(all[1], named("Headset", None, [Some(true), Some(true)], true));
+        assert_eq!(all[5], named("Webcam", None, [Some(false), None], false));
+
+        // Nobody has looked yet.
+        devices.known.clear();
+        assert_eq!(facts(&devices)[1], named("Headset", None, [Some(true), Some(true)], false));
     }
 }

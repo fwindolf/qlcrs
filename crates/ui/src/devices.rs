@@ -97,7 +97,7 @@ const PASSTHROUGH: &[(Option<Passthrough>, &str)] = &[
     (None, "Off"),
     (Some(Passthrough::Highest), "HTP"),
     (Some(Passthrough::Latest), "LTP"),
-    (Some(Passthrough::Input), "Only the input"),
+    (Some(Passthrough::Input), "Overwrite"),
 ];
 
 impl Devices {
@@ -208,6 +208,7 @@ impl Devices {
         self.signals.clear();
         self.session.update(cx, |session, cx| session.watch_devices(is_open, cx));
         self.profiles.update(cx, |profiles, cx| profiles.open(is_open, cx));
+        self.audio.update(cx, |audio, cx| audio.monitor(false, cx));
     }
 
     fn take_signal(&mut self, used: ControlUsed, cx: &mut Context<Self>) {
@@ -271,6 +272,9 @@ impl Devices {
 
     fn pass_through(&mut self, mode: Option<Passthrough>, cx: &mut Context<Self>) {
         let show = self.session.read(cx).ahead();
+        if lines::universe(&show, self.selected).passthrough == mode {
+            return;
+        }
         let commands = show.change_universe(self.selected, |universe| universe.passthrough = mode);
         let name = universe_name(&show, self.selected);
         let label = match mode {
@@ -287,7 +291,12 @@ impl Devices {
         if now.is_qlc5 {
             let field = Select::new(&self.passthrough.0).accessibility_label("Passthrough");
             let field = div().id("passthrough").test_support().w(rems(10.0)).child(field);
-            return h_flex().gap_2().text_sm().child("Passthrough").child(field).into_any_element();
+            return h_flex()
+                .gap_2()
+                .text_sm()
+                .child(div().text_color(colours(cx).ink_muted).child("Passthrough"))
+                .child(field)
+                .into_any_element();
         }
         Checkbox::new("passthrough")
             .label("Passthrough")
@@ -411,6 +420,7 @@ impl Render for Devices {
             )
             .child(divider(cx))
             .child(div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone()))
+            .child(divider(cx))
             .child(self.passthrough_view(cx));
         let rows = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
@@ -430,6 +440,9 @@ impl Render for Devices {
             .children(["Mapping", "Profile", "Audio"])
             .on_click(cx.listener(|this, &tab: &usize, _, cx| {
                 this.tab = [Tab::Mapping, Tab::Profile, Tab::Audio][tab.min(2)];
+                if this.tab != Tab::Audio {
+                    this.audio.update(cx, |audio, cx| audio.monitor(false, cx));
+                }
                 cx.notify();
             }));
         let beside = match self.tab {

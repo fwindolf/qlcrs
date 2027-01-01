@@ -70,7 +70,7 @@ pub fn full_name(adapter: &str, name: &str) -> String {
 }
 
 /// Not with the position if there is something better, because that changes.
-fn key_of(device: &DeviceRef) -> String {
+pub fn key_of(device: &DeviceRef) -> String {
     match (&device.id, &device.name, device.line) {
         (Some(id), ..) => id.clone(),
         (None, Some(name), _) => format!("name {name}"),

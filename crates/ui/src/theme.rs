@@ -47,6 +47,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     hover = "hover",
     ink = "ink",
     ink_muted = "ink-muted",
+    live = "live",
     live_ink = "live-ink",
     live_soft = "live-soft",
     edit_ink = "edit-ink",
