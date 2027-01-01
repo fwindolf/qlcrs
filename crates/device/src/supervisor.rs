@@ -9,7 +9,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{
-    KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion, Role, SoundId,
+    KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion, Role,
+    SoundDevices, SoundId,
 };
 
 use crate::{Frame, Light, LineId, LineState, Reply, Request, SoundSettings, SoundState};
@@ -127,6 +128,9 @@ struct State {
     to_adjust: BTreeSet<SoundId>,
     /// With the time to fade out.
     to_end: BTreeMap<SoundId, u32>,
+    /// The ones to use, and whether somebody wants to know all.
+    sound_devices: Option<(SoundDevices, bool)>,
+    to_choose: bool,
     listeners: Vec<(ListenerId, Listener)>,
     to_listen: bool,
     questions: BTreeMap<u64, Question>,
@@ -315,6 +319,17 @@ impl Adapter {
         }
     }
 
+    /// What sounds play on and listeners hear from now on, and whether to tell which devices there are.
+    pub fn choose_sound_devices(&self, chosen: SoundDevices, is_watched: bool) {
+        let mut state = self.shared.lock();
+        let wanted = Some((chosen, is_watched));
+        if state.sound_devices != wanted {
+            state.sound_devices = wanted;
+            state.to_choose = true;
+            self.shared.changed.notify_all();
+        }
+    }
+
     /// Who listens to the sound input from now on.
     pub fn listen(&self, listeners: Vec<(ListenerId, Listener)>) {
         let mut state = self.shared.lock();
@@ -385,6 +400,7 @@ impl State {
         self.to_play = self.sounds.keys().copied().collect();
         self.to_adjust.clear();
         self.to_end.clear();
+        self.to_choose = true;
         self.to_listen = !self.listeners.is_empty();
         self.to_end_rdm.clear();
         self.ping = None;
@@ -442,6 +458,12 @@ impl State {
         for (id, channel) in std::mem::take(&mut self.to_light) {
             let light = self.lines[&id].lights[&channel];
             requests.push(Request::Light { line: id, channel, light });
+        }
+        // Before the sounds, so that they begin on the right one.
+        if std::mem::take(&mut self.to_choose)
+            && let Some((chosen, is_watched)) = self.sound_devices.clone()
+        {
+            requests.push(Request::SoundDevices { chosen, is_watched });
         }
         for (sound, fade_out_ms) in std::mem::take(&mut self.to_end) {
             requests.push(Request::EndSound { sound, fade_out_ms });

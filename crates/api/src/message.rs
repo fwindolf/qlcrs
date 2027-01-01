@@ -5,7 +5,7 @@ use std::sync::Arc;
 use qlcrs_core::{
     Command, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile, KnownDevice,
     Levels, LiveAction, LiveState, Modifier, Node, Part, Position, RdmAnswer, RdmQuestion, Show,
-    SimpleDeskAction, SimpleDeskState, SoundInfo, Values, WidgetId,
+    SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Values, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +95,9 @@ pub enum Request {
     /// Whether to look for every device that QLCrs can use, see [`Devices::known`]. It ends when the
     /// client leaves.
     WatchDevices(bool),
+    /// What everything uses that names no sound device of its own. It counts for this computer, not for
+    /// the show, and stays after a restart.
+    SetSoundDevices(SoundDevices),
     /// Gives a client these rights instead of those that it has. What it holds down or shows on
     /// stage ends if it may no longer do so. A fader that it moved with [`DeskAction::Input`] stays,
     /// like that of a controller that is unplugged.
@@ -346,6 +349,10 @@ pub struct Devices {
     /// What answers in the network, by the kind of device. They are looked for while the show has an
     /// output of that kind.
     pub nodes: BTreeMap<String, Vec<Node>>,
+    /// See [`Request::SetSoundDevices`].
+    pub sound_devices: SoundDevices,
+    /// Why they could not be read or written, so that they are others after a restart.
+    pub settings_problem: Option<String>,
     /// Why audio functions are silent or play on another device, until they play as they should.
     pub sound_problems: BTreeMap<FunctionId, String>,
     /// Why matrices stay dark.

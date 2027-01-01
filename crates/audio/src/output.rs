@@ -1,10 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use qlcrs_core::DeviceRef;
 use rodio::DeviceSinkBuilder;
-use rodio::cpal::traits::{DeviceTrait, HostTrait};
+use rodio::cpal::traits::HostTrait;
 use rodio::cpal::{self, ErrorKind};
 use rodio::mixer::Mixer;
+
+use crate::list;
 
 /// A device that plays everything that is added to its mixer.
 pub struct Output {
@@ -15,30 +18,20 @@ pub struct Output {
     pub _stream: Box<dyn Send>,
 }
 
-/// Opens an output, which can take long. An empty name is the default one. Otherwise it fails if the device
-/// with this name is not there.
-pub type OpenOutput = Arc<dyn Fn(&str) -> Result<Output, String> + Send + Sync>;
+/// Opens an output, which can take long. An empty one is the default one. Otherwise it fails
+/// if the device is not there.
+pub type OpenOutput = Arc<dyn Fn(&DeviceRef) -> Result<Output, String> + Send + Sync>;
 
 /// After all others, some systems never play or record anything again without a word.
 pub fn is_harmless(error: &cpal::Error) -> bool {
     matches!(error.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged)
 }
 
-pub fn open(name: &str) -> Result<Output, String> {
+pub fn open(wanted: &DeviceRef) -> Result<Output, String> {
     let host = cpal::default_host();
-    let has_name = |device: &cpal::Device| {
-        // Which of them QLC+ writes into a project depends on the system.
-        device.description().is_ok_and(|description| {
-            description.name() == name || description.driver() == Some(name)
-        })
-    };
-    let device = match name {
-        "" => host.default_output_device().ok_or("There is no sound device.")?,
-        _ => host
-            .output_devices()
-            .ok()
-            .and_then(|mut devices| devices.find(has_name))
-            .ok_or_else(|| format!("The sound device \"{name}\" is missing."))?,
+    let device = match *wanted == DeviceRef::default() {
+        true => host.default_output_device().ok_or("There is no sound device.")?,
+        false => list::find(host.output_devices().map_err(|error| error.to_string())?, wanted)?,
     };
     let is_lost = Arc::new(AtomicBool::new(false));
     let lost = is_lost.clone();

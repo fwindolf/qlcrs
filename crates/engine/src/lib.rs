@@ -9,6 +9,7 @@ mod project;
 mod rights;
 mod save;
 mod server;
+mod settings;
 mod sounds;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,8 +28,8 @@ use qlcrs_api::{
 use qlcrs_core::{
     Command, CommandError, DayTime, DeskAction, DeskLight, Function, FunctionKind, History,
     InputProtocol, LiveAction, LiveState, Part, PatternRef, Plan, Playback, RdmAnswer, RdmQuestion,
-    Revision, Role, Show, SimpleDeskAction, SimpleDeskState, SoundInfo, UNIVERSE_SIZE, UndoError,
-    Values, Widget, WidgetKind,
+    Revision, Role, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
+    UNIVERSE_SIZE, UndoError, Values, Widget, WidgetKind,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -45,6 +46,7 @@ pub use project::open_project;
 use save::Files;
 pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
+use settings::Settings;
 use sounds::Sounds;
 
 /// How many reports of adapters count between two ticks. More than all real devices send.
@@ -87,6 +89,8 @@ pub struct Engine {
     has_sounds: bool,
     /// See [`Self::watch_devices`].
     watches_devices: bool,
+    /// See [`Self::keep_settings_in`].
+    settings: Option<Settings>,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
     ticked: Option<Instant>,
     /// Together with the kind of device, and when it came.
@@ -221,6 +225,7 @@ impl Engine {
             devices: Devices::default(),
             has_sounds: false,
             watches_devices: false,
+            settings: None,
             ticked: None,
             reports,
             report_sender,
@@ -255,6 +260,31 @@ impl Engine {
     /// that is opened next was running there until a moment ago, it goes on.
     pub fn keep_state_in(&mut self, path: PathBuf) {
         self.keeper = Some(Keeper::new(path, self.show()));
+    }
+
+    /// Keeps what counts for this computer and not for a show in this file, and uses what is there.
+    pub fn keep_settings_in(&mut self, path: PathBuf) {
+        let (settings, devices) = Settings::open(path);
+        self.settings = Some(settings);
+        self.devices.sound_devices = devices;
+        self.choose_sound_devices();
+    }
+
+    pub fn set_sound_devices(&mut self, devices: SoundDevices) {
+        if self.devices.sound_devices != devices {
+            self.devices.sound_devices = devices;
+            self.choose_sound_devices();
+            if let Some(settings) = &self.settings {
+                settings.write(&self.devices.sound_devices);
+            }
+        }
+    }
+
+    fn choose_sound_devices(&self) {
+        if let Some(adapter) = self.adapters.get(sounds::ADAPTER) {
+            let chosen = self.devices.sound_devices.clone();
+            adapter.choose_sound_devices(chosen, self.watches_devices);
+        }
     }
 
     /// The program ends now, on purpose.
@@ -657,6 +687,9 @@ impl Engine {
         {
             self.take_report(adapter, at, report);
         }
+        if let Some(settings) = &self.settings {
+            self.devices.settings_problem = settings.problem();
+        }
         if self.devices != self.told_devices {
             self.told_devices.clone_from(&self.devices);
             self.events.push(Event::Devices(Box::new(self.devices.clone())));
@@ -950,7 +983,7 @@ impl Engine {
         self.watches_devices = watch;
         match watch {
             true => {
-                for (name, _) in ADAPTERS.iter().filter(|(name, _)| *name != sounds::ADAPTER) {
+                for (name, _) in &ADAPTERS {
                     if (self.find_adapter)(name).is_some() {
                         self.start_adapter(name);
                     }
@@ -958,12 +991,13 @@ impl Engine {
             }
             false => self.end_unused_adapters(),
         }
+        self.choose_sound_devices();
     }
 
     fn end_unused_adapters(&mut self) {
         let (lines, has_sounds, watches) = (&self.lines, self.has_sounds, self.watches_devices);
         let unused = |name: &String| match name == sounds::ADAPTER {
-            true => !has_sounds,
+            true => !watches && !has_sounds,
             false => !watches && !lines.values().any(|line| line.patch.adapter == *name),
         };
         for (_, adapter) in self.adapters.extract_if(.., |name, _| unused(name)) {
@@ -990,6 +1024,9 @@ impl Engine {
             let _ = reports.send((adapter.clone(), Instant::now(), event));
         };
         self.adapters.insert(name.to_owned(), Adapter::start(program, report));
+        if name == sounds::ADAPTER {
+            self.choose_sound_devices();
+        }
     }
 }
 
@@ -1000,6 +1037,35 @@ mod tests {
     use qlcrs_core::{DeviceRef, InputProfile, Passthrough, Patch, Universe};
 
     use super::*;
+
+    #[test]
+    fn clients_see_that_the_settings_are_not_kept() {
+        let folder =
+            std::env::temp_dir().join(format!("qlcrs-test-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut engine = Engine::new(Show::default(), |_| None);
+        // A folder is no file.
+        engine.keep_settings_in(folder.clone());
+        engine.events();
+        assert!(engine.snapshot().devices.settings_problem.is_some());
+
+        let file = folder.join("computer.json");
+        std::fs::write(&file, "{").unwrap();
+        engine.keep_settings_in(file.clone());
+        engine.events();
+        assert!(engine.snapshot().devices.settings_problem.is_some());
+        let output = Some(DeviceRef { name: Some("Hall".into()), ..DeviceRef::default() });
+        engine.set_sound_devices(SoundDevices { input: None, output });
+        let start = Instant::now();
+        while engine.snapshot().devices.settings_problem.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20), "it is not written");
+            std::thread::sleep(Duration::from_millis(5));
+            engine.events();
+        }
+        assert!(std::fs::read_to_string(&file).unwrap().contains("Hall"));
+        drop(engine);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     /// A desk that is passed on sends all the time, and each value would be written to the disk.
     #[test]

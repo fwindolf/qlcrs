@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qlcrs_core::SoundId;
+use qlcrs_core::{DeviceRef, SoundId};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundSettings, SoundState};
 
 use crate::file;
@@ -22,7 +22,10 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// Plays sounds. Devices and files are opened by other threads, because both can take long.
 pub struct Player {
     open_output: OpenOutput,
-    lines: BTreeMap<String, Line>,
+    /// Plays what names no device.
+    chosen: DeviceRef,
+    /// An empty one is the default one.
+    lines: BTreeMap<DeviceRef, Line>,
     sounds: BTreeMap<SoundId, Playing>,
     news: Receiver<News>,
     sender: Sender<News>,
@@ -50,7 +53,7 @@ impl Line {
 }
 
 enum News {
-    Output(String, Result<Output, String>),
+    Output(DeviceRef, Result<Output, String>),
     /// The number says for which attempt.
     Voice(SoundId, u64, Result<Arc<Control>, String>),
 }
@@ -62,8 +65,8 @@ struct Playing {
     attempt: u64,
     voice: Option<Arc<Control>>,
     is_opening: bool,
-    /// The device that plays it, which is the default one while its own is missing.
-    line: String,
+    /// The device that plays it, which is another one while its own is missing.
+    line: DeviceRef,
     /// The last position that the engine knows.
     reported_ms: u32,
     /// The last one that the engine knows. It knows nothing about a new sound.
@@ -108,27 +111,81 @@ impl Playing {
 impl Player {
     pub fn new(open_output: OpenOutput) -> Self {
         let (sender, news) = mpsc::channel();
-        let mut player = Self {
+        Self {
             open_output,
+            chosen: DeviceRef::default(),
             lines: BTreeMap::new(),
             sounds: BTreeMap::new(),
             news,
             sender,
             reported: Instant::now(),
-        };
-        // So that the first sound does not have to wait.
-        player.open_line("");
-        player
+        }
     }
 
-    fn open_line(&mut self, device: &str) {
-        match self.lines.get_mut(device) {
-            Some(Line::Missing { is_searched, .. }) => *is_searched = true,
-            _ => _ = self.lines.insert(device.into(), Line::Opening),
+    /// What names no device plays on this one from now on. Until the first call, nothing is open.
+    pub fn choose(&mut self, device: DeviceRef) {
+        if self.chosen != device {
+            self.chosen = device.clone();
+            for sound in self.sounds.values_mut() {
+                let has_other = sound.settings.device.is_empty() && sound.line != device;
+                if has_other && sound.fade_out_ms.is_none() {
+                    sound.detach();
+                }
+            }
         }
-        let (open, sender, device) =
-            (self.open_output.clone(), self.sender.clone(), device.to_owned());
+        // So that the first sound does not have to wait.
+        match self.lines.contains_key(&device) {
+            true => {
+                let idle = self.take_idle();
+                thread::spawn(move || drop(idle));
+            }
+            false => self.open_line(device),
+        }
+    }
+
+    /// The devices that nobody needs any more. Closing them can take long.
+    fn take_idle(&mut self) -> Vec<(DeviceRef, Line)> {
+        let wanted = self.wanted();
+        self.lines.extract_if(.., |device, _| !wanted.contains(device)).collect()
+    }
+
+    /// The devices that sounds need, and the chosen one.
+    fn wanted(&self) -> BTreeSet<DeviceRef> {
+        let mut wanted = BTreeSet::from([self.chosen.clone()]);
+        for sound in self.sounds.values() {
+            for device in Self::devices(sound, &self.chosen) {
+                let is_missing = matches!(self.lines.get(&device), Some(Line::Missing { .. }));
+                wanted.insert(device);
+                if !is_missing {
+                    break;
+                }
+            }
+            if sound.voice.is_some() || sound.is_opening {
+                wanted.insert(sound.line.clone());
+            }
+        }
+        wanted
+    }
+
+    /// The devices for a sound. Those after the first one play it while the ones before are missing.
+    fn devices(sound: &Playing, chosen: &DeviceRef) -> [DeviceRef; 3] {
+        let own = match &sound.settings.device {
+            name if name.is_empty() => chosen.clone(),
+            name => DeviceRef { name: Some(name.clone()), ..DeviceRef::default() },
+        };
+        [own, chosen.clone(), DeviceRef::default()]
+    }
+
+    fn open_line(&mut self, device: DeviceRef) {
+        match self.lines.get_mut(&device) {
+            Some(Line::Missing { is_searched, .. }) => *is_searched = true,
+            _ => _ = self.lines.insert(device.clone(), Line::Opening),
+        }
+        // Another one can be the same card under another name, which would be busy.
+        let idle = if device == self.chosen { self.take_idle() } else { Vec::new() };
+        let (open, sender) = (self.open_output.clone(), self.sender.clone());
         thread::spawn(move || {
+            drop(idle);
             let output = open(&device);
             // Fails when the program ends.
             let _ = sender.send(News::Output(device, output));
@@ -138,6 +195,11 @@ impl Player {
     fn take_news(&mut self, replies: &Replies) {
         while let Ok(news) = self.news.try_recv() {
             match news {
+                // Another one was chosen meanwhile.
+                News::Output(device, output) if !self.wanted().contains(&device) => {
+                    self.lines.remove(&device);
+                    thread::spawn(move || drop(output));
+                }
                 News::Output(device, Ok(output)) => {
                     self.lines.insert(device, Line::Open { output, since: Instant::now() });
                 }
@@ -182,47 +244,49 @@ impl Player {
             // Closing a device can take long, too.
             thread::spawn(move || drop(line));
             if is_stable {
-                self.open_line(&device);
+                self.open_line(device);
             } else {
                 let error = "The sound device fails.".into();
                 self.lines.insert(device, Line::missing(error));
             }
         }
-        let mut wanted: BTreeSet<_> =
-            self.sounds.values().map(|sound| sound.settings.device.clone()).collect();
-        if wanted.iter().any(|device| matches!(self.lines.get(device), Some(Line::Missing { .. })))
-        {
-            wanted.insert(String::new());
-        }
-        for device in wanted {
+        for device in self.wanted() {
             let is_due = match self.lines.get(&device) {
-                None => true,
+                // Nobody has chosen anything yet.
+                None => !self.sounds.is_empty(),
                 Some(Line::Missing { since, is_searched, .. }) => {
                     !is_searched && since.elapsed() >= RETRY
                 }
                 Some(Line::Opening | Line::Open { .. }) => false,
             };
             if is_due {
-                self.open_line(&device);
+                self.open_line(device);
             }
         }
     }
 
     fn open_voices(&mut self, replies: &Replies) {
         for (&id, sound) in &mut self.sounds {
-            let own = &sound.settings.device;
-            let (line, problem) = match (self.lines.get(own), self.lines.get("")) {
-                (Some(Line::Missing { error, .. }), Some(default @ Line::Open { .. })) => {
-                    (default, Some(format!("{error} It plays on the default one.")))
-                }
-                (Some(line @ Line::Missing { .. }), Some(Line::Missing { error, .. })) => {
-                    (line, Some(error.clone()))
-                }
-                (Some(line @ Line::Open { .. }), _) => (line, None),
-                // Soon it is known.
-                _ => continue,
+            let devices = Self::devices(sound, &self.chosen);
+            let lines = devices.each_ref().map(|device| self.lines.get(device));
+            let is_missing = |line: &Option<&Line>| matches!(line, Some(Line::Missing { .. }));
+            // The last one tells why, if all are missing.
+            let at = lines.iter().position(|line| !is_missing(line)).unwrap_or(2);
+            // Soon it is known.
+            let Some(line @ (Line::Open { .. } | Line::Missing { .. })) = lines[at] else {
+                continue;
             };
-            let name = if problem.is_none() { own.clone() } else { String::new() };
+            let problem = match (lines[0], line) {
+                (_, Line::Missing { error, .. }) => Some(error.clone()),
+                (Some(Line::Missing { error, .. }), _) => {
+                    let is_default = devices[at] == DeviceRef::default();
+                    let other = if is_default { "default" } else { "chosen" };
+                    Some(format!("{error} It plays on the {other} one."))
+                }
+                _ => None,
+            };
+            let [.., name] = &devices[..=at] else { unreachable!("there is at least one") };
+            let name = name.clone();
             if sound.problem.as_ref() != Some(&problem) {
                 sound.problem = Some(problem.clone());
                 send(replies, id, SoundState::Problem(problem));
@@ -286,7 +350,7 @@ impl Driver for Player {
                     attempt: 0,
                     voice: None,
                     is_opening: false,
-                    line: String::new(),
+                    line: DeviceRef::default(),
                     reported_ms: 0,
                     problem: None,
                     is_checked: false,
@@ -315,6 +379,7 @@ impl Driver for Player {
             }
             // The engine opens no lines here, and somebody else listens.
             Request::Listen(_)
+            | Request::SoundDevices { .. }
             | Request::Open { .. }
             | Request::Close { .. }
             | Request::Frame { .. }
@@ -370,7 +435,7 @@ mod tests {
         player: Player,
         replies: Replies,
         received: Receiver<Reply>,
-        speakers: Receiver<(String, MixerSource, Arc<AtomicBool>)>,
+        speakers: Receiver<(DeviceRef, MixerSource, Arc<AtomicBool>)>,
         speaker: Option<MixerSource>,
         lost: Arc<AtomicBool>,
         /// Whether the device "Stage left" is there.
@@ -383,14 +448,14 @@ mod tests {
             let sender = Mutex::new(sender);
             let has_named = Arc::new(AtomicBool::new(false));
             let is_there = has_named.clone();
-            let open = move |name: &str| {
-                if !name.is_empty() && !is_there.load(Relaxed) {
+            let open = move |device: &DeviceRef| {
+                if *device != DeviceRef::default() && !is_there.load(Relaxed) {
                     return Err("Not there.".into());
                 }
                 let rate = SampleRate::new(RATE).unwrap();
                 let (mixer, source) = mixer(ChannelCount::MIN, rate);
                 let is_lost = Arc::new(AtomicBool::new(false));
-                let _ = sender.lock().unwrap().send((name.to_owned(), source, is_lost.clone()));
+                let _ = sender.lock().unwrap().send((device.clone(), source, is_lost.clone()));
                 Ok(Output { mixer, is_lost, _stream: Box::new(()) })
             };
             let (replies, received) = Replies::channel();
@@ -398,6 +463,7 @@ mod tests {
             let lost = Arc::default();
             let mut rig =
                 Self { player, replies, received, speakers, speaker: None, lost, has_named };
+            rig.player.choose(DeviceRef::default());
             rig.take_speaker();
             rig
         }
@@ -573,7 +639,9 @@ mod tests {
         let mut rig = Rig::new();
         rig.play(settings);
         rig.hear(3);
-        let Some(Line::Open { since, .. }) = rig.player.lines.get_mut("") else { panic!() };
+        let Some(Line::Open { since, .. }) = rig.player.lines.get_mut(&DeviceRef::default()) else {
+            panic!()
+        };
         *since = since.checked_sub(RETRY).unwrap();
         rig.lost.store(true, Relaxed);
         rig.player.idle(&rig.replies);
@@ -623,6 +691,7 @@ mod tests {
     #[test]
     fn plays_on_the_default_device_until_its_own_comes() {
         let (_folder, settings) = stairs();
+        let left = DeviceRef { name: Some("Stage left".into()), ..DeviceRef::default() };
         let mut rig = Rig::new();
         rig.play(SoundSettings { device: "Stage left".into(), ..settings });
         assert_eq!(rig.hear(3), [0.0, 0.1, 0.2]);
@@ -630,7 +699,7 @@ mod tests {
         assert_eq!(rig.states()[0], SoundState::Problem(Some(problem)));
 
         // Another one does not wait for the search that goes on.
-        let Some(Line::Missing { is_searched, .. }) = rig.player.lines.get_mut("Stage left") else {
+        let Some(Line::Missing { is_searched, .. }) = rig.player.lines.get_mut(&left) else {
             panic!("it is there")
         };
         *is_searched = true;
@@ -639,13 +708,13 @@ mod tests {
         rig.player.handle(Request::Play { sound: second, settings }, &rig.replies);
         rig.settle();
         rig.player.sounds.remove(&second).unwrap().voice.unwrap().end(0);
-        rig.player.open_line("Stage left");
+        rig.player.open_line(left);
 
         rig.has_named.store(true, Relaxed);
         let mut default = rig.speaker.take().unwrap();
         rig.take_speaker();
         rig.settle();
-        while rig.player.sounds[&ID].line.is_empty() {
+        while rig.player.sounds[&ID].line == DeviceRef::default() {
             rig.player.idle(&rig.replies);
         }
         rig.settle();
@@ -653,6 +722,63 @@ mod tests {
         assert_eq!(rig.player.sounds[&ID].problem, Some(None));
         let left = (0..RATE).map(|_| default.next().unwrap_or(0.0).abs());
         assert_eq!(left.skip(RATE as usize / 10).fold(0.0, f32::max), 0.0, "only one plays it");
+    }
+
+    #[test]
+    fn plays_on_the_chosen_device() {
+        let (_folder, settings) = stairs();
+        let mut rig = Rig::new();
+        rig.play(settings);
+        assert_eq!(rig.hear(3), [0.0, 0.1, 0.2]);
+        // It is not plugged in yet.
+        let chosen = DeviceRef { id: Some("7".into()), name: Some("Hall".into()), line: None };
+        rig.player.choose(chosen.clone());
+        let missing = SoundState::Problem(Some("Not there. It plays on the default one.".into()));
+        let start = Instant::now();
+        while !rig.states().contains(&missing) {
+            assert!(start.elapsed() < Duration::from_secs(30), "nothing is told");
+        }
+        rig.take_speaker();
+        rig.settle();
+        assert_eq!(rig.hear(1), [0.3]);
+
+        rig.has_named.store(true, Relaxed);
+        // It stays open, as a real device does.
+        let mut default = rig.speaker.take().unwrap();
+        rig.take_speaker();
+        rig.settle();
+        assert_eq!(rig.hear(2), [0.4, 0.5]);
+        let sound = &rig.player.sounds[&ID];
+        assert_eq!((&sound.line, &sound.problem), (&chosen, &Some(None)));
+
+        // The end of what it played before.
+        (0..RATE).for_each(|_| _ = default.next());
+
+        // The one that the system uses, again. The other one is closed.
+        rig.player.choose(DeviceRef::default());
+        assert_eq!(rig.player.lines.keys().collect::<Vec<_>>(), [&DeviceRef::default()]);
+        rig.speaker = Some(default);
+        rig.settle();
+        assert_eq!(rig.hear(1), [0.6]);
+    }
+
+    #[test]
+    fn a_sound_starts_on_the_chosen_device_that_came_back() {
+        let (_folder, settings) = stairs();
+        let mut rig = Rig::new();
+        let chosen = DeviceRef { id: Some("7".into()), ..DeviceRef::default() };
+        rig.player.choose(chosen.clone());
+        let start = Instant::now();
+        while !matches!(rig.player.lines.get(&chosen), Some(Line::Missing { .. })) {
+            assert!(start.elapsed() < Duration::from_secs(30), "it is not looked for");
+            rig.player.idle(&rig.replies);
+        }
+        // Nothing plays when it is plugged in.
+        rig.has_named.store(true, Relaxed);
+        rig.take_speaker();
+        rig.play(settings);
+        assert_eq!(rig.player.sounds[&ID].line, chosen);
+        assert!(rig.states().iter().all(|state| !matches!(state, SoundState::Problem(_))));
     }
 
     /// While the file cannot be read, or the device does not take anything.

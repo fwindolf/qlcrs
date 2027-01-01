@@ -292,6 +292,33 @@ fn an_input_that_moved_while_the_engine_was_away_is_told() {
 }
 
 #[test]
+fn the_sound_devices_stay_chosen() {
+    let mut program = Program::start("sound");
+    let adapter =
+        program.folder.join("qlcrs-audio").with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::hard_link(env!("CARGO_BIN_EXE_pads"), adapter).unwrap();
+    let hall = DeviceRef { id: Some("7".into()), name: Some("Hall".into()), line: None };
+    let chosen = SoundDevices { input: None, output: Some(hall) };
+    let mut anna = program.join();
+    anna.ask(Request::SetSoundDevices(chosen.clone())).unwrap();
+    assert_eq!(anna.mirror.now.devices.sound_devices, chosen);
+    program.wait_for_file("json", "Hall");
+
+    program.crash();
+    let mut anna = program.join();
+    assert_eq!(anna.mirror.now.devices.sound_devices, chosen);
+    anna.ask(Request::WatchDevices(true)).unwrap();
+    let finds = |name: &'static str| {
+        move |now: &Snapshot| {
+            now.devices.known.get("Audio").is_some_and(|devices| devices[0].name == name)
+        }
+    };
+    anna.until(finds("Hall"));
+    anna.ask(Request::SetSoundDevices(SoundDevices::default())).unwrap();
+    anna.until(finds(""));
+}
+
+#[test]
 fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let mut program = Program::start("unsaved");
     let mut anna = program.join();
@@ -586,6 +613,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::RestartAdapter("Pads".into())),
         (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
+        (Right::EditDevices, Request::SetSoundDevices(SoundDevices::default())),
         (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
         (Right::Administer, Request::Shutdown),
     ];

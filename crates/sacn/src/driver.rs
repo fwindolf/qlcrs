@@ -80,6 +80,7 @@ impl Driver for Sacn {
             | Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::SoundDevices { .. }
             | Request::Listen(_)
             | Request::Rdm { .. }
             | Request::EndRdm { .. }

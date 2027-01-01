@@ -42,10 +42,12 @@ Sound is not compared. The reference program ignores the end of a sound, because
 - A sound whose file or device is missing takes as long as its function says, and clients see why it cannot be heard.
   In QLC+, a sound without its file never ends by itself.
 - A sound goes on at its place when its device comes back or its adapter restarts. Until then, it plays on the
-  default device.
+  device chosen for this computer, or on the default one.
+- A chosen sound input that is missing stays silent, and clients see why. QLC+ 4 listens to another one. The device says
+  with which rate and how many channels it records, so there is nothing to set.
 
 The names of sound devices in projects come from Qt and are not the same on every system. A sound whose device has
-another name here plays on the default one, and clients are told so.
+another name here plays on the chosen or default one, and clients are told so.
 
 What is heard is up to a tenth of a second behind its position, because the sound card has a buffer that long.
 

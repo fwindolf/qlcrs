@@ -94,6 +94,7 @@ impl Driver for ArtNet {
             | Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::SoundDevices { .. }
             | Request::Listen(_)
             | Request::Ping { .. } => {}
         }

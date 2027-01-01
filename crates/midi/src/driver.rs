@@ -306,6 +306,7 @@ impl<P: Ports> Driver for Midi<P> {
             Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::SoundDevices { .. }
             | Request::Listen(_)
             | Request::Rdm { .. }
             | Request::EndRdm { .. }

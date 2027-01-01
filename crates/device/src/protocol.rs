@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use qlcrs_core::{
     DeviceRef, KnownDevice, Levels, Listener, ListenerId, Node, Patch, RdmAnswer, RdmQuestion,
-    Role, SoundId,
+    Role, SoundDevices, SoundId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +96,12 @@ pub enum Request {
     EndSound {
         sound: SoundId,
         fade_out_ms: u32,
+    },
+    /// What to play on and listen to from now on. The adapter tells the devices that there are while
+    /// `is_watched`.
+    SoundDevices {
+        chosen: SoundDevices,
+        is_watched: bool,
     },
     /// Replaces the ones before. The sound input is only open while there is somebody to listen.
     Listen(Vec<(ListenerId, Listener)>),

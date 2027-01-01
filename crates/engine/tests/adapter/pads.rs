@@ -47,6 +47,13 @@ impl Driver for Pads {
                 let shows = format!("{channel} shows {} {}", light.value, light.variant);
                 replies.line(line, LineState::Failed(shows));
             }
+            // Its only sound device has the name of the chosen one.
+            Request::SoundDevices { chosen, is_watched: true } => {
+                let device = chosen.output.unwrap_or_default();
+                let name = device.name.clone().unwrap_or_default();
+                let roles = [(Role::Output, vec![])].into();
+                replies.send(Reply::Devices(vec![KnownDevice { device, name, roles }]));
+            }
             // It never finishes a search.
             Request::Rdm { number, question: RdmQuestion::Ask { data, .. }, .. } => {
                 replies.send(Reply::Rdm { number, result: Ok(RdmAnswer::Data(data)) });

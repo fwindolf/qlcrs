@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use qlcrs_core::{BandScale, Listener, ListenerId, SoundId, WidgetId};
+use qlcrs_core::{BandScale, DeviceRef, Listener, ListenerId, SoundDevices, SoundId, WidgetId};
 use qlcrs_device::{Adapter, Event, SoundSettings, SoundState};
 
 const SOUND: SoundId = SoundId(4);
@@ -79,6 +79,25 @@ fn a_sound_can_end_at_any_time() {
         while !is_over() {
             adapter.adjust(id, 0.5, false);
         }
+    }
+}
+
+#[test]
+fn a_restarted_adapter_knows_the_chosen_devices() {
+    let (events, received) = mpsc::channel();
+    let program = env!("CARGO_BIN_EXE_faulty").into();
+    let adapter = Adapter::start(program, move |event| _ = events.send(event));
+    let hall = DeviceRef { name: Some("Hall".into()), ..DeviceRef::default() };
+    adapter.choose_sound_devices(SoundDevices { input: None, output: Some(hall) }, false);
+    for _ in 0..2 {
+        loop {
+            // The program tells it there.
+            match received.recv_timeout(Duration::from_secs(20)).expect("it comes in time") {
+                Event::InputProblem(name) => break assert_eq!(name.as_deref(), Some("Hall")),
+                _ => continue,
+            }
+        }
+        adapter.restart();
     }
 }
 

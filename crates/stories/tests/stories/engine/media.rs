@@ -14,6 +14,8 @@ pub fn tests() -> Vec<Test> {
         audio_volume,
         audio_loop,
         audio_device,
+        audio_output,
+        audio_input but "no level is shown without a widget, and the device says how it records",
         audio_in_chaser,
         matrix_audio_spectrum,
         trigger_on_off,
@@ -145,6 +147,28 @@ fn ear(bands: u8, divisor: u16, drives: BarDrives) -> (Stage, AudioTriggers) {
 
 fn put_ear(triggers: &AudioTriggers) -> Command {
     Command::PutWidget(EAR, widget(None, WidgetKind::AudioTriggers(triggers.clone())))
+}
+
+fn named(name: &str) -> Option<DeviceRef> {
+    Some(DeviceRef { name: Some(name.into()), ..DeviceRef::default() })
+}
+
+fn audio_output() {
+    let mut stage = with_sound();
+    stage.engine.set_sound_devices(SoundDevices { input: None, output: named("Hall") });
+    stage.put(audio(song()));
+    stage.start(IT);
+    stage.hears("device: \"Hall\"");
+}
+
+fn audio_input() {
+    let (mut stage, _) = ear(3, 1, BarDrives::Function(None));
+    stage.engine.set_sound_devices(SoundDevices { input: named("Desk"), output: None });
+    stage.operate(DeskAction::Key { key: "E".into(), down: true, page: None });
+    stage.until("the triggers hear the chosen input", |stage| {
+        let problem = stage.engine.snapshot().devices.input_problem;
+        problem.is_some_and(|problem| problem.contains("Desk"))
+    });
 }
 
 impl Stage {

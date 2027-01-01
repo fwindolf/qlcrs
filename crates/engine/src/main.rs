@@ -47,6 +47,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => engine.keep_state_in(path),
         None => eprintln!("there is no folder to keep in what is running"),
     }
+    if let Some(folder) = own_folder() {
+        engine.keep_settings_in(folder.join("computer.json"));
+    }
     if let Some(import) = import {
         for skipped in &import.skipped {
             eprintln!("{skipped}");

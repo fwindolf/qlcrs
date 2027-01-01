@@ -4,6 +4,7 @@
 
 mod ear;
 mod file;
+mod list;
 mod output;
 mod player;
 mod spectrum;
@@ -18,11 +19,13 @@ use std::time::Duration;
 use qlcrs_device::{Driver, Replies, Request, serve};
 
 use ear::Ear;
+use list::List;
 use player::Player;
 
 struct Sound {
     player: Player,
     ear: Ear,
+    list: List,
 }
 
 impl Driver for Sound {
@@ -31,6 +34,11 @@ impl Driver for Sound {
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
             Request::Listen(listeners) => self.ear.listen(listeners),
+            Request::SoundDevices { chosen, is_watched } => {
+                self.list.watch(is_watched);
+                self.ear.choose(chosen.input.unwrap_or_default());
+                self.player.choose(chosen.output.unwrap_or_default());
+            }
             request => self.player.handle(request, replies),
         }
     }
@@ -38,6 +46,7 @@ impl Driver for Sound {
     fn idle(&mut self, replies: &Replies) {
         self.player.idle(replies);
         self.ear.idle(replies);
+        self.list.idle(replies);
     }
 }
 
@@ -51,7 +60,8 @@ fn main() -> ExitCode {
         }
         (None, _) => {
             let player = Player::new(Arc::new(output::open));
-            serve(Sound { player, ear: Ear::new(Arc::new(ear::open)) });
+            let ear = Ear::new(Arc::new(ear::open));
+            serve(Sound { player, ear, list: List::new(list::look) });
             ExitCode::SUCCESS
         }
         _ => {

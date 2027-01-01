@@ -4,17 +4,31 @@
 use std::thread;
 use std::time::Duration;
 
-use qlcrs_core::Levels;
+use qlcrs_core::{DeviceRef, Levels};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundState, serve};
 
-struct Sounds;
+#[derive(Default)]
+struct Sounds {
+    /// What plays sounds that name no device.
+    output: String,
+    input: String,
+}
 
 impl Driver for Sounds {
     const INTERVAL: Duration = Duration::from_secs(1);
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         let (sound, told) = match request {
-            Request::Play { sound, settings } => {
+            Request::SoundDevices { chosen, .. } => {
+                let name = |device: Option<DeviceRef>| device.and_then(|it| it.name);
+                self.output = name(chosen.output).unwrap_or_default();
+                self.input = name(chosen.input).unwrap_or_default();
+                return;
+            }
+            Request::Play { sound, mut settings } => {
+                if settings.device.is_empty() {
+                    settings.device.clone_from(&self.output);
+                }
                 let is_over = settings.file.ends_with("short.ogg") && !settings.loops;
                 if is_over {
                     replies.send(Reply::Sound { sound, state: SoundState::Ended });
@@ -43,7 +57,7 @@ impl Driver for Sounds {
                     (id, Levels { volume, bands: vec![volume; listener.bands.into()] })
                 });
                 replies.send(Reply::Heard(levels.collect()));
-                replies.send(Reply::InputProblem(Some("It is a test.".into())));
+                replies.send(Reply::InputProblem(Some(format!("It is a test. {}", self.input))));
                 return;
             }
             _ => return,
@@ -55,5 +69,5 @@ impl Driver for Sounds {
 }
 
 fn main() {
-    serve(Sounds);
+    serve(Sounds::default());
 }

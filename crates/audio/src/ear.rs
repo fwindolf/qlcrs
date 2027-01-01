@@ -5,11 +5,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qlcrs_core::{Listener, ListenerId};
+use qlcrs_core::{DeviceRef, Listener, ListenerId};
 use qlcrs_device::{Replies, Reply};
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{self, FromSample, Sample, SampleFormat, SizedSample};
 
+use crate::list;
 use crate::output::is_harmless;
 use crate::spectrum::{BLOCK, Meter, Spectrum};
 
@@ -31,8 +32,8 @@ pub struct Input {
     pub _stream: Box<dyn Send>,
 }
 
-/// Opens the default input, which can take long.
-pub type OpenInput = Arc<dyn Fn() -> Result<Input, String> + Send + Sync>;
+/// Opens an input, which can take long. An empty one is the default one.
+pub type OpenInput = Arc<dyn Fn(&DeviceRef) -> Result<Input, String> + Send + Sync>;
 
 enum State {
     Closed,
@@ -44,6 +45,9 @@ enum State {
 /// Measures the sound input, as long as somebody listens.
 pub struct Ear {
     open_input: OpenInput,
+    device: DeviceRef,
+    /// Whether what opens right now is another device.
+    is_outdated: bool,
     state: State,
     meters: Vec<(ListenerId, Meter)>,
     samples: VecDeque<f32>,
@@ -55,11 +59,27 @@ impl Ear {
     pub fn new(open_input: OpenInput) -> Self {
         Self {
             open_input,
+            device: DeviceRef::default(),
+            is_outdated: false,
             state: State::Closed,
             meters: Vec::new(),
             samples: VecDeque::new(),
             spectrum: Spectrum::default(),
             told: None,
+        }
+    }
+
+    /// Listens to this device from now on.
+    pub fn choose(&mut self, device: DeviceRef) {
+        if self.device == device {
+            return;
+        }
+        self.device = device;
+        self.samples.clear();
+        // One at a time, or a device that both names mean would be busy.
+        match self.state {
+            State::Opening(_) => self.is_outdated = true,
+            _ => self.enter(State::Closed),
         }
     }
 
@@ -104,6 +124,14 @@ impl Ear {
             State::Closed => self.open(),
             State::Missing(since) if since.elapsed() >= RETRY => self.open(),
             State::Missing(_) => {}
+            State::Opening(input) if self.is_outdated => match input.try_recv() {
+                Ok(Ok(input)) => {
+                    self.enter(State::Open { input, heard: Instant::now() });
+                    self.enter(State::Closed);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                _ => self.enter(State::Closed),
+            },
             State::Opening(input) => match input.try_recv() {
                 Ok(Ok(input)) => {
                     self.enter(State::Open { input, heard: Instant::now() });
@@ -146,9 +174,10 @@ impl Ear {
 
     fn open(&mut self) {
         let (sender, input) = mpsc::channel();
-        let open = self.open_input.clone();
+        let (open, device) = (self.open_input.clone(), self.device.clone());
+        self.is_outdated = false;
         // Fails when the program ends.
-        thread::spawn(move || _ = sender.send(open()));
+        thread::spawn(move || _ = sender.send(open(&device)));
         self.enter(State::Opening(input));
     }
 
@@ -178,9 +207,12 @@ impl Ear {
     }
 }
 
-pub fn open() -> Result<Input, String> {
-    let device = cpal::default_host().default_input_device();
-    let device = device.ok_or("There is no sound input.")?;
+pub fn open(wanted: &DeviceRef) -> Result<Input, String> {
+    let host = cpal::default_host();
+    let device = match *wanted == DeviceRef::default() {
+        true => host.default_input_device().ok_or("There is no sound input.")?,
+        false => list::find(host.input_devices().map_err(|error| error.to_string())?, wanted)?,
+    };
     let config = device.default_input_config().map_err(|error| error.to_string())?;
     match config.sample_format() {
         SampleFormat::I8 => record::<i8>(&device, config.into()),
@@ -246,7 +278,7 @@ mod tests {
         }
     }
 
-    type Microphone = (Sender<Vec<f32>>, Arc<AtomicBool>);
+    type Microphone = (Sender<Vec<f32>>, Arc<AtomicBool>, DeviceRef);
 
     struct Rig {
         ear: Ear,
@@ -265,13 +297,13 @@ mod tests {
             let sender = Mutex::new(sender);
             let is_there = Arc::new(AtomicBool::new(true));
             let there = is_there.clone();
-            let open = move || {
+            let open = move |device: &DeviceRef| {
                 if !there.load(Relaxed) {
                     return Err("none".into());
                 }
                 let (samples, received) = mpsc::channel();
                 let is_lost = Arc::new(AtomicBool::new(false));
-                sender.lock().unwrap().send((samples, is_lost.clone())).unwrap();
+                sender.lock().unwrap().send((samples, is_lost.clone(), device.clone())).unwrap();
                 Ok(Input { rate: 44100, samples: received, is_lost, _stream: Box::new(Slow) })
             };
             let (replies, received) = Replies::channel();
@@ -293,7 +325,8 @@ mod tests {
                 assert!(Instant::now() < until, "it does not open");
                 thread::sleep(Duration::from_millis(1));
             }
-            let (samples, is_lost) = self.microphones.recv().unwrap();
+            let (samples, is_lost, device) = self.microphones.recv().unwrap();
+            assert_eq!(device, self.ear.device);
             self.is_lost = Some(is_lost);
             samples
         }
@@ -386,5 +419,26 @@ mod tests {
         microphone.send(vec![0.0; BLOCK]).unwrap();
         assert_eq!(rig.next(), Reply::InputProblem(None));
         assert!(rig.microphones.try_recv().is_err());
+    }
+
+    #[test]
+    fn another_input_can_be_chosen() {
+        let device = |id: &str| DeviceRef { id: Some(id.into()), ..DeviceRef::default() };
+        let mut rig = Rig::new();
+        rig.ear.listen(vec![(ID, LISTENER)]);
+        rig.microphone();
+        rig.ear.choose(device("1"));
+        rig.microphone();
+        // While one still opens, which must not be used.
+        rig.ear.choose(device("2"));
+        rig.ear.idle(&rig.replies);
+        assert!(matches!(rig.ear.state, State::Opening(_)));
+        rig.ear.choose(device("3"));
+        while rig.ear.is_outdated {
+            rig.ear.idle(&rig.replies);
+        }
+        assert_eq!(rig.microphones.recv().unwrap().2, device("2"));
+        rig.microphone().send(vec![0.0; BLOCK]).unwrap();
+        assert_eq!(rig.next(), Reply::InputProblem(None));
     }
 }

@@ -561,6 +561,7 @@ impl Clients {
                 client.watches_devices = watch;
                 self.update_watch(engine);
             }
+            Request::SetSoundDevices(devices) => engine.set_sound_devices(devices),
             Request::Open(_)
             | Request::OpenAgain(_)
             | Request::Save(_)

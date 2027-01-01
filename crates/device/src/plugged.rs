@@ -154,6 +154,7 @@ impl<D: Device> Driver for Plugged<D> {
             | Request::Play { .. }
             | Request::Adjust { .. }
             | Request::EndSound { .. }
+            | Request::SoundDevices { .. }
             | Request::Listen(_)
             | Request::Rdm { .. }
             | Request::EndRdm { .. }

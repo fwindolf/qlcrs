@@ -59,6 +59,16 @@ pub struct DeviceRef {
     pub line: Option<u32>,
 }
 
+/// The sound devices of this computer for everything that names none of its own. `None` is the one that the
+/// system uses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundDevices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<DeviceRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<DeviceRef>,
+}
+
 /// What a connection is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Role {

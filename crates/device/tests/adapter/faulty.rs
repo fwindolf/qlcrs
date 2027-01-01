@@ -46,6 +46,10 @@ impl Driver for Faulty {
             Request::Adjust { sound, .. } => {
                 replies.send(Reply::Sound { sound, state: SoundState::Ended });
             }
+            Request::SoundDevices { chosen, .. } => {
+                let name = chosen.output.and_then(|device| device.name);
+                replies.send(Reply::InputProblem(name));
+            }
             Request::Listen(listeners) => {
                 let levels = |&(id, listener): &(_, Listener)| {
                     (id, Levels { volume: listener.bands, bands: Vec::new() })

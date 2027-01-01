@@ -133,3 +133,45 @@ fn plays_again_when_the_show_is_opened_again() {
         }
     }
 }
+
+#[test]
+fn listens_to_the_chosen_device_and_tells_which_there_are() {
+    let socket = format!("qlcrs-test-sound-devices-{}", std::process::id());
+    let server = Server::listen(&socket, Library::default(), None).unwrap();
+    let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
+    let (mut client, snapshot, messages) =
+        Client::connect(&socket, "Test", Right::ALL.into()).unwrap();
+    let mut mirror = Mirror::new(snapshot);
+    client.ask(Request::WatchDevices(true)).unwrap();
+    let named = |name: &str| Some(DeviceRef { name: Some(name.into()), ..DeviceRef::default() });
+    let chosen = SoundDevices { input: named("No desk"), output: named("No hall") };
+    client.ask(Request::SetSoundDevices(chosen)).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("ears.qxw");
+    let place = "<WindowState Visible=\"True\" X=\"0\" Y=\"0\" Width=\"200\" Height=\"100\"/>";
+    let console = format!(
+        "<Frame Caption=\"\"><AudioTriggers Caption=\"\" ID=\"1\" BarsNumber=\"5\">{place}\
+         <Key>E</Key></AudioTriggers></Frame>"
+    );
+    let text =
+        format!("<Workspace><Engine/><VirtualConsole>{console}</VirtualConsole></Workspace>");
+    fs::write(&project, text).unwrap();
+    client.ask(Request::Open(project)).unwrap();
+    client.ask(Request::Act(LiveAction::Operate(true))).unwrap();
+    let key = DeskAction::Key { key: "E".into(), down: true, page: None };
+    client.ask(Request::Operate(key)).unwrap();
+    let start = Instant::now();
+    loop {
+        let devices = &mirror.now.devices;
+        let problem = devices.input_problem.as_deref().unwrap_or_default();
+        if problem.contains("No desk") && devices.known.contains_key("Audio") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "{devices:?}");
+        if let FromEngine::Event(event) = messages.recv_timeout(Duration::from_secs(30)).unwrap() {
+            mirror.take(event).unwrap();
+        }
+    }
+    client.ask(Request::Shutdown).unwrap();
+    engine.join().unwrap();
+}
