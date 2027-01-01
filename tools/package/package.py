@@ -66,8 +66,7 @@ def main():
     ]:
         shutil.copy(file, licences / name)
     about = ["cargo", "about", "generate", "--locked", "--workspace", "-c", str(HERE / "about.toml")]
-    libraries = run(*about, str(HERE / "libraries.hbs"))
-    (licences / "Libraries.txt").write_text(libraries, encoding="utf-8")
+    run(*about, "-o", str(licences.resolve() / "Libraries.txt"), str(HERE / "libraries.hbs"))
 
     version = run("git", "log", "-1", "--format=%h, %cs").strip()
     for name in ("LIESMICH.txt", "README.txt"):
