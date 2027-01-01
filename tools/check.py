@@ -452,7 +452,9 @@ if not failed.is_set():
     passed |= {step for step in todo if step.startswith("test ")} - {job[0] for job in jobs}
 if not failed.is_set():
     jobs = list(slow_jobs(programs))
-    passed |= run_all(jobs, slow=True)
+    # Only Linux can slow them down, and elsewhere there are none.
+    if jobs:
+        passed |= run_all(jobs, slow=True)
     passed |= {step for step in todo if step.startswith("slow ")} - {job[0] for job in jobs}
 
 if current_tree() != tree:
