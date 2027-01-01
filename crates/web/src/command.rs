@@ -1,12 +1,20 @@
 //! What a browser sends: the commands of QLC+, with `|` between their parts.
 
-use qlcrs_core::{DmxChannel, FunctionId, UNIVERSE_SIZE, WidgetId};
+use qlcrs_core::{DmxChannel, FunctionId, Role, UNIVERSE_SIZE, WidgetId};
+
+/// What QLC+ sends for the device that the system uses.
+pub const DEFAULT_SOUND: &str = "__qlcplusdefault__";
+/// What QLC+ sends for no device and no profile.
+pub const NOTHING: &str = "None";
 
 /// Numbers that QLC+ counts from 1 are counted from 0 here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Only our own page asks for it: the whole console now and after every change.
     FollowShow,
+    /// The same for what can be connected, and for the users.
+    FollowSettings,
+    Setup(SetupCommand),
     SwitchMode,
     SetChannel(DmxChannel, u8),
     GrandMaster(u8),
@@ -22,6 +30,31 @@ pub enum Command {
     },
     RemoveUser(String),
     SetUserLevel(String, i32),
+}
+
+/// Changes what the computer is connected with. Universes are counted from 0.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupCommand {
+    Connect(u16, Role, Pick),
+    Profile(u16, Option<String>),
+    Passthrough(u16, bool),
+    /// By its key or its name. `None` is the one that the system uses.
+    Sound(Role, Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Nothing,
+    /// By its position in the list of QLC+, which changes when devices come and go.
+    Position {
+        adapter: String,
+        line: u32,
+    },
+    /// Our own page names it, see [`qlcrs_api::lines::key_of`].
+    Key {
+        adapter: String,
+        key: String,
+    },
 }
 
 /// Is answered with the name of the question.
@@ -79,6 +112,14 @@ impl Command {
         let parts: Vec<&str> = text.split('|').collect();
         Some(match parts[..] {
             ["QLCRS", "SHOW"] => Self::FollowShow,
+            ["QLCRS", "SETTINGS"] => Self::FollowSettings,
+            // A key can have the character that separates the parts.
+            ["QLCRS", "CONNECT", universe, role, adapter, _, ..] => {
+                let key = text.splitn(6, '|').nth(5)?.into();
+                let pick = Pick::Key { adapter: adapter.into(), key };
+                Self::Setup(SetupCommand::Connect(universe.parse().ok()?, role_of(role)?, pick))
+            }
+            ["QLC+IO", name, ref rest @ ..] => Self::Setup(SetupCommand::parse(name, rest)?),
             ["QLC+CMD", "opMode", ..] => Self::SwitchMode,
             ["QLC+API", name, ref rest @ ..] => Self::parse_api(name, rest)?,
             ["QLC+AUTH", "ADD_USER", name, password, level, ..] => {
@@ -123,6 +164,44 @@ impl Command {
             _ => return None,
         }))
     }
+}
+
+impl SetupCommand {
+    fn parse(name: &str, rest: &[&str]) -> Option<Self> {
+        let sound = |role| {
+            let name = (*rest.first()?).to_owned();
+            Some(Self::Sound(role, Some(name).filter(|name| name != DEFAULT_SOUND)))
+        };
+        let universe = || rest.first()?.parse().ok();
+        Some(match name {
+            "AUDIOIN" => sound(Role::Input)?,
+            "AUDIOOUT" => sound(Role::Output)?,
+            "PROFILE" => {
+                let name = Some(rest.get(1)?.to_string()).filter(|name| name != NOTHING);
+                Self::Profile(universe()?, name)
+            }
+            "PASSTHROUGH" => Self::Passthrough(universe()?, *rest.get(1)? == "true"),
+            role => {
+                let role = role_of(role)?;
+                let pick = match *rest.get(1)? {
+                    NOTHING => Pick::Nothing,
+                    adapter => {
+                        Pick::Position { adapter: adapter.into(), line: rest.get(2)?.parse().ok()? }
+                    }
+                };
+                Self::Connect(universe()?, role, pick)
+            }
+        })
+    }
+}
+
+fn role_of(name: &str) -> Option<Role> {
+    Some(match name {
+        "INPUT" => Role::Input,
+        "OUTPUT" => Role::Output,
+        "FB" => Role::Feedback,
+        _ => return None,
+    })
 }
 
 impl ChannelRange {
@@ -191,6 +270,7 @@ mod tests {
     fn understands_the_commands_of_qlc() {
         let widget = |command| Command::Widget(WidgetId(7), command);
         let range = |first, count| ChannelRange { universe: 1, first, count };
+        let connect = |role, pick| Command::Setup(SetupCommand::Connect(1, role, pick));
         for (text, command) in [
             ("QLC+CMD|opMode", Command::SwitchMode),
             ("CH|513|300", Command::SetChannel(DmxChannel(512), 255)),
@@ -202,6 +282,21 @@ mod tests {
                 Command::Question(Question::Channels(range(510, 2))),
             ),
             ("QLC+API|sdResetUniverse|1", Command::ResetUniverse(0)),
+            (
+                "QLC+IO|INPUT|1|MIDI|2",
+                connect(Role::Input, Pick::Position { adapter: "MIDI".into(), line: 2 }),
+            ),
+            ("QLC+IO|FB|1|None|-1", connect(Role::Feedback, Pick::Nothing)),
+            (
+                "QLCRS|CONNECT|1|OUTPUT|ArtNet|a|b",
+                connect(Role::Output, Pick::Key { adapter: "ArtNet".into(), key: "a|b".into() }),
+            ),
+            ("QLC+IO|PROFILE|1|None", Command::Setup(SetupCommand::Profile(1, None))),
+            ("QLC+IO|PASSTHROUGH|1|true", Command::Setup(SetupCommand::Passthrough(1, true))),
+            (
+                "QLC+IO|AUDIOOUT|__qlcplusdefault__",
+                Command::Setup(SetupCommand::Sound(Role::Output, None)),
+            ),
             ("7|255", widget(WidgetCommand::Value(255))),
             ("7|STEP|2", widget(WidgetCommand::Cue(2))),
             ("7|CUE_STEP_NOTE|2|a|b", widget(WidgetCommand::CueNote(2, "a|b".into()))),

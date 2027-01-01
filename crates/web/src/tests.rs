@@ -1,10 +1,10 @@
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use qlcrs_api::{Request, Snapshot};
-use qlcrs_core::LiveAction;
+use qlcrs_api::{Answer, LibraryItem, LibraryKey, Request, Snapshot};
+use qlcrs_core::{DefKey, LiveAction};
 
 use crate::server::{Found, found};
-use crate::testing::{Page, login, request, upload, users};
+use crate::testing::{Page, login, request, upload, upload_to, users};
 
 #[test]
 fn a_browser_operates_the_show() {
@@ -139,6 +139,35 @@ fn a_browser_opens_a_project() {
 }
 
 #[test]
+fn a_browser_loads_a_fixture() {
+    let mut page = Page::open("fixture", None);
+    let definition = r#"<FixtureDefinition><Manufacturer>Acme</Manufacturer><Model>Lamp</Model>
+        <Type>Dimmer</Type><Channel Name="Dimmer" Preset="IntensityDimmer"/>
+        <Mode Name="One"><Channel Number="0">Dimmer</Channel></Mode></FixtureDefinition>"#;
+    let load = |content: &str| upload_to(&page, "/loadFixture", "Lamp.qxf", content, "");
+    let answer = load("nonsense");
+    assert!(
+        answer.starts_with("HTTP/1.1 422 ") && answer.contains("cannot open Lamp.qxf"),
+        "{answer}"
+    );
+    let answer = load(definition);
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(load(definition).starts_with("HTTP/1.1 200 "), "the same once more");
+    let other = definition.replace(r#"Name="One""#, r#"Name="Two""#);
+    let answer = load(&other);
+    assert!(answer.starts_with("HTTP/1.1 409 ") && answer.contains("exists"), "{answer}");
+    let answer = upload_to(&page, "/replaceFixture", "Lamp.qxf", &other, "");
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    page.window
+        .ask(Request::LibraryItem(LibraryKey::Definition(DefKey::new("Acme", "Lamp"))))
+        .unwrap();
+    page.until_answer(|answer| match answer {
+        Answer::LibraryItem(LibraryItem::Definition(lamp)) => lamp.modes[0].name == "Two",
+        _ => false,
+    });
+}
+
+#[test]
 fn our_page_gets_the_whole_console_after_every_change() {
     let mut page = Page::open("console", None);
     assert!(request(&page, "GET / HTTP/1.1\r\n\r\n").contains("Virtual Console"));
@@ -174,4 +203,48 @@ fn a_second_page_says_if_it_is_not_what_was_asked_for() {
     assert_eq!(found(socket, port, true), Found::Other);
     assert_eq!(found(socket, 1, false), Found::Other);
     assert_eq!(found("no-engine", port, false), Found::Nothing);
+}
+
+#[test]
+fn an_administrator_changes_the_settings() {
+    let mut page = Page::open("settings", Some(users("settings", &[("ann", 100), ("dora", 20)])));
+    let mut dora = page.browser(Some(&login("dora")));
+    dora.send("QLCRS|SETTINGS");
+    dora.expect("ALERT|This user may not change the settings.");
+    dora.send("QLC+IO|PASSTHROUGH|0|true");
+    dora.expect("ALERT|This user may not change the settings.");
+
+    let mut ann = page.browser(Some(&login("ann")));
+    ann.send("QLCRS|SETTINGS");
+    ann.read_settings(|now| now["users"]["list"].as_array().unwrap().len() == 2);
+    ann.send("QLC+AUTH|DEL_USER|dora");
+    ann.read_settings(|now| now["users"]["list"].as_array().unwrap().len() == 1);
+    ann.send("QLC+IO|PASSTHROUGH|2|true");
+    ann.read_settings(|now| now["universes"][2]["passes"] == true);
+    page.until(|now| now.show.universes[&2].passthrough.is_some());
+    // What was lowered counts for open pages, too.
+    ann.send("QLC+AUTH|ADD_USER|dora|dora|20");
+    ann.read_settings(|now| now["users"]["list"].as_array().unwrap().len() == 2);
+    let mut dora = page.browser(Some(&login("dora")));
+    ann.send("QLC+AUTH|SET_USER_LEVEL|dora|10");
+    dora.expect_end();
+    // There is no such device, and after a while it says so.
+    ann.send("QLC+IO|OUTPUT|2|MIDI|7");
+    ann.expect("ALERT|There is no such device.");
+}
+
+#[test]
+fn what_waits_for_a_device_is_not_meant_for_another_show() {
+    let mut page = Page::open("waiting", None);
+    let mut browser = page.browser(None);
+    browser.send("QLC+IO|OUTPUT|2|MIDI|7");
+    browser.send("QLC+IO|PASSTHROUGH|2|true");
+    // Both have arrived when this is answered.
+    browser.ask("getFunctionType|3", "Scene");
+    page.window.ask(Request::New).unwrap();
+    browser.expect("ALERT|Another project was opened before the settings were changed.");
+    // The next one is made, and those before would have been by then.
+    browser.send("QLC+IO|PASSTHROUGH|1|true");
+    page.until(|now| now.show.universes.get(&1).is_some_and(|it| it.passthrough.is_some()));
+    page.until(|now| now.show.universes.get(&2).is_none_or(|it| it.passthrough.is_none()));
 }

@@ -14,6 +14,7 @@
     <a href="/" data-tab="console">Virtual Console</a>
     <a href="/simpleDesk" data-tab="desk">Simple Desk</a>
     <a href="/keypad" data-tab="keypad">Keypad</a>
+    <a href="/config" data-tab="config">Configuration</a>
   </nav>
   <span id="project"></span>
   <button id="move" aria-pressed="false" title="Move the console without touching a light" hidden>Move</button>
@@ -47,6 +48,35 @@
   </form>
   <div id="keys"></div>
 </main>
+<main id="config" hidden>
+  <div id="settings" hidden>
+  <section>
+    <h2>Inputs and outputs</h2>
+    <div class="wide"><table id="universes"></table></div>
+  </section>
+  <section>
+    <h2>Sound</h2>
+    <div id="sound"></div>
+  </section>
+  <section>
+    <h2>Fixtures</h2>
+    <button id="load-fixture">Load fixture…</button>
+    <input id="fixture" type="file" accept=".qxf" hidden>
+  </section>
+  <section id="users" hidden>
+    <h2>Users</h2>
+    <p id="nobody" class="problem">Everybody can change everything here until a user may use Everything.</p>
+    <div class="wide"><table id="people"></table></div>
+    <form id="add">
+      <input id="new-name" aria-label="Name" placeholder="Name" autocomplete="off" required>
+      <input id="new-password" type="password" aria-label="Password" placeholder="Password" autocomplete="new-password" required>
+      <select id="new-level" aria-label="What the new user may use"></select>
+      <button>Add user</button>
+    </form>
+  </section>
+  </div>
+</main>
+
 <div id="notice" role="status" hidden>
   <!-- Unplug, from Lucide. -->
   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -61,7 +91,7 @@
   <form method="dialog">
     <p id="question"></p>
     <button value="">Cancel</button>
-    <button value="open">Open</button>
+    <button id="yes" value="yes"></button>
   </form>
 </dialog>
 </body>

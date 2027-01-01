@@ -55,7 +55,12 @@ impl Driver for Pads {
                 let device = chosen.output.unwrap_or_default();
                 let name = device.name.clone().unwrap_or_default();
                 let roles = [(Role::Output, vec![])].into();
-                replies.send(Reply::Devices(vec![KnownDevice { device, name, roles }]));
+                replies.send(Reply::Devices(vec![KnownDevice {
+                    device,
+                    name,
+                    roles,
+                    output_line: None,
+                }]));
             }
             // What it hears gets louder each time that somebody else listens, and the meter of QLC+ 4
             // measures like this.
@@ -80,7 +85,12 @@ impl Driver for Pads {
         if !std::mem::replace(&mut self.has_told, true) {
             let device = DeviceRef { id: Some("1".into()), ..DeviceRef::default() };
             let roles = [(Role::Input, vec![])].into();
-            replies.send(Reply::Devices(vec![KnownDevice { device, name: "Pad".into(), roles }]));
+            replies.send(Reply::Devices(vec![KnownDevice {
+                device,
+                name: "Pad".into(),
+                roles,
+                output_line: None,
+            }]));
             let address = std::net::Ipv4Addr::LOCALHOST;
             let (name, description) = ("Node".into(), String::new());
             replies.send(Reply::Nodes(vec![Node { address, name, description }]));

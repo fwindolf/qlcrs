@@ -415,7 +415,12 @@ fn known_devices(known: &[Known], chosen: impl Fn(&str) -> Option<Mode>) -> Vec<
             return;
         }
         let device = DeviceRef { id: Some(id.clone()), name: None, line };
-        devices.push(KnownDevice { device, name: id, roles: [(role, options)].into() });
+        devices.push(KnownDevice {
+            device,
+            name: id,
+            roles: [(role, options)].into(),
+            output_line: None,
+        });
     };
     let (mut first_input, mut first_output) = (0, 0);
     for known in known {

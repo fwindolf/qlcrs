@@ -304,7 +304,7 @@ fn known_devices(devices: &[impl Device]) -> Vec<KnownDevice> {
         let roles = roles.map(|role| (role, options.clone())).collect();
         let name = device.name().to_owned();
         let device = DeviceRef { id: Some(name.clone()), ..DeviceRef::default() };
-        known.push(KnownDevice { device, name, roles });
+        known.push(KnownDevice { device, name, roles, output_line: None });
     }
     known
 }

@@ -29,8 +29,9 @@ function send(...parts) {
   if (isConnected()) socket.send(parts.join("|"));
 }
 
-function tell(text, seconds) {
+function tell(text, seconds, isFine = false) {
   clearTimeout(alertTimer);
+  $("notice").classList.toggle("fine", isFine);
   $("words").textContent = text;
   $("notice").hidden = !text;
   if (seconds) alertTimer = setTimeout(() => tell(""), seconds * 1000);
@@ -42,6 +43,18 @@ const untell = () => isConnected() && tell("");
 function setLost(isLost) {
   document.body.classList.toggle("lost", isLost);
   document.querySelectorAll("main").forEach((main) => (main.inert = isLost));
+  if (isLost && $("ask").open) $("ask").close();
+}
+
+// A web socket does not tell why it is refused.
+async function connectIfWelcome() {
+  try {
+    const answer = await fetch(location.pathname, { cache: "no-store" });
+    if (answer.status === 401) return tell("This login is not valid any more. Reload the page to log in.");
+  } catch {
+    // Nobody is there yet.
+  }
+  connect();
 }
 
 function connect() {
@@ -57,11 +70,14 @@ function connect() {
     held.clear();
     tell("No connection to QLCrs. Trying again.");
     setLost(true);
-    setTimeout(connect, 1000);
+    setTimeout(wasOpen ? connect : connectIfWelcome, 1000);
   };
+  let wasOpen = false;
   own.onopen = () => {
+    wasOpen = true;
     tell("");
     send("QLCRS", "SHOW");
+    if (tab === "config") send("QLCRS", "SETTINGS");
   };
   own.onclose = lose;
   own.onmessage = (message) => {
@@ -77,9 +93,17 @@ function connect() {
 
 function hear(text) {
   const parts = text.split("|");
-  if (parts[0] === "ALERT") return tell(text.slice(6), 6);
+  if (parts[0] === "ALERT") {
+    // What was chosen is not so.
+    if (settings) drawSettings(true);
+    return tell(text.slice(6), settings || tab !== "config" ? 6 : 0);
+  }
   if (parts[0] === "QLCRS") {
     if (parts[1] === "SHOW") drawWhenFree(JSON.parse(text.slice(11)));
+    else if (parts[1] === "SETTINGS") {
+      settings = JSON.parse(text.slice(15));
+      drawSettings();
+    } else if (settings) drawSettings(); // What was in use may be free now.
     return;
   }
   if (parts[0] === "GM_VALUE") return showMaster(parts[1], parts[2]);
@@ -122,8 +146,12 @@ function draw(next) {
   document.title = show.project ? `${show.project} - QLCrs` : "QLCrs";
   $("project").textContent = show.project ?? "";
   $("load").hidden = !show.mayOpen;
+  if (!show.mayEdit) {
+    settings = undefined;
+    $("settings").hidden = true;
+  }
   document.querySelectorAll("nav a").forEach((link) => {
-    link.hidden = link.dataset.tab !== "console" && !show.mayDesk;
+    link.hidden = { desk: !show.mayDesk, keypad: !show.mayDesk, config: !show.mayEdit }[link.dataset.tab] ?? false;
   });
   drawConsole();
   drawUniverses();
@@ -131,7 +159,7 @@ function draw(next) {
 
 // Tabs
 
-const tab = { "/simpleDesk": "desk", "/keypad": "keypad" }[location.pathname] ?? "console";
+const tab = { "/simpleDesk": "desk", "/keypad": "keypad", "/config": "config" }[location.pathname] ?? "console";
 $(tab).hidden = false;
 document.querySelector(`[data-tab=${tab}]`).setAttribute("aria-current", "page");
 
@@ -142,22 +170,48 @@ $("file").onchange = () => {
   const [file] = $("file").files;
   if (!file) return;
   $("file").value = "";
-  $("question").textContent = `Open ${file.name}? It replaces the show that is running, for everybody.`;
-  $("ask").returnValue = "";
-  $("ask").onclose = () => $("ask").returnValue === "open" && open(file);
-  $("ask").showModal();
+  confirmed(`Open ${file.name}? It replaces the show that is running, for everybody.`, "Open", () => upload("/loadProject", file));
 };
 
-async function open(file) {
+function confirmed(question, yes, act) {
+  $("question").textContent = question;
+  $("yes").textContent = yes;
+  $("ask").returnValue = "";
+  $("ask").onclose = () => {
+    if ($("ask").returnValue === "yes") act();
+    else if (settings) drawSettings(true);
+  };
+  $("ask").showModal();
+}
+
+$("load-fixture").onclick = () => $("fixture").click();
+$("fixture").onchange = async () => {
+  const [file] = $("fixture").files;
+  if (!file) return;
+  $("fixture").value = "";
+  load(file, "/loadFixture");
+};
+
+async function load(file, path) {
+  const answer = await upload(path, file);
+  if (answer?.ok) tell(`${file.name} loaded`, 6, true);
+  if (answer?.status !== 409) return;
+  untell();
+  confirmed(`${answer.text} Replace it? Shows that use it keep the one they have.`, "Replace", () => load(file, "/replaceFixture"));
+}
+
+async function upload(path, file) {
   const form = new FormData();
-  form.append("project", file);
-  tell(`Opening ${file.name}`);
+  form.append("file", file);
+  tell(`Loading ${file.name}`, 0, true);
   try {
-    const answer = await fetch("/loadProject", { method: "POST", body: form });
+    const answer = await fetch(path, { method: "POST", body: form });
+    const text = await answer.text();
     if (answer.ok) untell();
-    else tell(await answer.text(), 10);
+    else tell(text, 10);
+    return { ok: answer.ok, status: answer.status, text };
   } catch {
-    tell("The project was not sent.", 10);
+    tell(`${file.name} was not sent.`, 10);
   }
 }
 
@@ -856,5 +910,198 @@ function resetChannels() {
   line.value = "";
   channels.forEach((number) => send("QLC+API", "sdResetChannel", number));
 }
+
+// Configuration
+
+let settings;
+const LEVELS = [[10, "Virtual Console"], [20, "Virtual Console and Simple Desk"], [100, "Everything"]];
+
+// Without an answer of the browser, it may be open.
+const mayBeOpen = (list) => !CSS.supports("selector(:open)") || list.matches(":open");
+
+// What must not be replaced: a field that somebody writes in, and a list that is open.
+function inUse() {
+  const now = document.activeElement;
+  if (now.matches("input:not([type=checkbox])")) return now;
+  return now.matches("select") && mayBeOpen(now) && now !== chosen ? now : undefined;
+}
+
+// Puts `next` in the place of `old`, except for the control in use. Rows of users are told apart by name.
+function renew(old, next, used) {
+  if (old === used) return;
+  const kept = [...old.childNodes].find((child) => child.contains(used));
+  const places = [...next.childNodes];
+  const key = kept?.dataset?.key;
+  const at = key === undefined ? [...old.childNodes].indexOf(kept) : places.findIndex((place) => place.dataset.key === key);
+  if (!kept || !places[at]) return old.replaceWith(next);
+  [...old.childNodes].forEach((child) => child === kept || child.remove());
+  kept.before(...places.slice(0, at));
+  kept.after(...places.slice(at + 1));
+  renew(kept, places[at], used);
+}
+
+// A part is only drawn again if it is another one.
+function part(id, content, isForced, draw) {
+  const element = $(id);
+  const look = JSON.stringify(content);
+  if (!isForced && element.dataset.look === look) return;
+  const now = element.contains(document.activeElement) ? document.activeElement : undefined;
+  const used = now && inUse();
+  const written = [...element.querySelectorAll("input[type=password]")].filter((field) => field.value && field !== used);
+  const next = element.cloneNode();
+  next.append(...draw(content));
+  if (used) renew(element, next, used);
+  else element.replaceChildren(...next.childNodes);
+  // Otherwise it is drawn again once the control is free.
+  element.dataset.look = used ? "" : look;
+  const same = (field) => [...element.querySelectorAll("select, input, button")].find((other) => other.ariaLabel === field.ariaLabel);
+  for (const field of written) if (same(field)) same(field).value = field.value;
+  if (now && !now.isConnected) same(now)?.focus();
+}
+
+let chosen;
+function drawSettings(isForced = false) {
+  const { universes, profiles, sound, soundProblem, users } = settings;
+  $("settings").hidden = false;
+  part("universes", { universes, profiles }, isForced, universeRows);
+  part("sound", { sound, soundProblem }, isForced, soundLists);
+  $("users").hidden = !users;
+  if (users) {
+    $("nobody").hidden = users.areAsked;
+    part("people", users.list, isForced, userRows);
+    if (added && users.list.some(({ name }) => name === added)) {
+      added = undefined;
+      $("add").reset();
+    }
+  }
+  chosen = undefined;
+}
+
+// A list changes the show at once, so a key only opens it. Otherwise each step through it would count.
+function opensOnly(list) {
+  list.addEventListener("keydown", (event) => {
+    const isLetter = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (!isLetter && !/^(Arrow|Page)|^(Home|End)$/.test(event.key)) return;
+    if (CSS.supports("selector(:open)") && list.matches(":open")) return;
+    event.preventDefault();
+    list.showPicker?.();
+  });
+}
+
+function choice(name, options, act) {
+  const list = make("select", { ariaLabel: name }, ...options.map(({ text, value, isChosen, why }) =>
+    make("option", { textContent: why ? `${text} (${why})` : text, value, selected: isChosen, disabled: Boolean(why) && !isChosen })));
+  // Long names of devices can differ at the end.
+  list.title = list.selectedOptions[0]?.textContent ?? "";
+  list.onchange = () => {
+    chosen = list;
+    act(list.value);
+  };
+  opensOnly(list);
+  return list;
+}
+
+const problem = (text) => make("div", { className: "problem", textContent: text });
+
+const titled = (...titles) => make("thead", {}, make("tr", {}, ...titles.map((text) => make("th", { textContent: text }))));
+
+function universeRows({ universes, profiles }) {
+  const rows = universes.map((universe, id) => {
+    const lists = universe.lists.map((devices, at) => {
+      const role = ["INPUT", "OUTPUT", "FB"][at];
+      const title = `${["Input", "Output", "Feedback"][at]} of ${universe.name}`;
+      if (at === 1 && universe.outputs > 1) {
+        return make("td", { data: { title: "Output" }, textContent: `${universe.outputs} outputs, change them in the window` });
+      }
+      const options = devices.map(({ name, ...device }) => ({ text: name, ...device }));
+      const none = { text: "None", value: "", isChosen: !devices.some((device) => device.isChosen) };
+      return make("td", { data: { title: ["Input", "Output", "Feedback"][at] } }, choice(title, [none, ...options], (value) =>
+        value ? send("QLCRS", "CONNECT", id, role, value) : send("QLC+IO", role, id, "None", -1)));
+    });
+    const names = [{ text: "None", value: "None", isChosen: !universe.profile }]
+      .concat(profiles.map((name) => ({ text: name, value: name, isChosen: name === universe.profile })));
+    const profile = choice(`Profile of ${universe.name}`, names, (name) => send("QLC+IO", "PROFILE", id, name));
+    profile.disabled = !universe.hasInput;
+    const passes = make("input", {
+      type: "checkbox", checked: universe.passes, ariaLabel: `Passthrough of ${universe.name}`,
+      onchange: () => send("QLC+IO", "PASSTHROUGH", id, passes.checked),
+    });
+    const name = make("td", { className: "name" }, universe.name, ...universe.problems.map(problem));
+    const [input, output, feedback] = lists;
+    return make("tr", {}, name, input, output, feedback, make("td", { data: { title: "Profile" } }, profile), make("td", { data: { title: "Passthrough" } }, passes));
+  });
+  return [titled("Universe", "Input", "Output", "Feedback", "Profile", "Passthrough"), make("tbody", {}, ...rows)];
+}
+
+function soundLists({ sound, soundProblem }) {
+  const lists = sound.map((devices, at) => {
+    const title = ["Input", "Output"][at];
+    const options = devices.map(({ name, ...device }) => ({ text: name, ...device }));
+    const list = choice(title, options, (value) => send("QLC+IO", ["AUDIOIN", "AUDIOOUT"][at], value));
+    const missing = devices.filter(({ isChosen, why }) => isChosen && why).map(({ name }) => problem(`${name}: Not plugged in`));
+    return make("label", {}, title, list, ...missing);
+  });
+  return soundProblem ? [...lists, problem(soundProblem)] : lists;
+}
+
+function levels(now) {
+  const own = now < LEVELS[0][0] ? [[now, now < 1 ? "Nothing" : "Only sees the page"]] : [];
+  return [...own, ...LEVELS].map(([level, text], at, all) =>
+    ({ text, value: level, isChosen: now >= level && now < (all[at + 1]?.[0] ?? Infinity) }));
+}
+
+const userNamed = (wanted) => settings.users.list.find(({ name }) => name === wanted);
+
+// Without somebody who may do everything, nobody has to log in.
+function confirmedForAll(name, question, yes, act, asksAlways) {
+  const isLast = settings.users.list.every((user) => (user.level >= 100) === (user.name === name));
+  const warning = "Then everybody can change everything without logging in.";
+  if (isLast) confirmed(`${question} ${warning}`, yes, act);
+  else if (asksAlways) confirmed(question, yes, act);
+  else act();
+}
+
+function userRows(users) {
+  if (!users.length) return [];
+  const rows = users.map(({ name, level }) => {
+    const rights = choice(`What ${name} may use`, levels(level), (next) => {
+      const act = () => send("QLC+AUTH", "SET_USER_LEVEL", name, next);
+      if (next >= 100) act();
+      else confirmedForAll(name, `Change what ${name} may use?`, "Change", act, false);
+    });
+    const password = make("input", {
+      type: "password", ariaLabel: `New password for ${name}`, placeholder: "New password", autocomplete: "new-password",
+    });
+    const change = (event) => {
+      event.preventDefault();
+      if (!password.value) return;
+      if (password.value.includes("|")) return tell("Passwords cannot contain |.", 6);
+      // Somebody else may have changed the user since.
+      const user = userNamed(name);
+      if (!user) return tell(`${name} does not exist any more.`, 6);
+      send("QLC+AUTH", "ADD_USER", name, password.value, user.level);
+      password.value = "";
+    };
+    const form = make("form", { onsubmit: change }, password, make("button", { textContent: "Change" }));
+    const remove = make("button", {
+      textContent: "Delete", ariaLabel: `Delete ${name}`,
+      onclick: () => confirmedForAll(name, `Delete the user ${name}?`, "Delete", () => send("QLC+AUTH", "DEL_USER", name), true),
+    });
+    return make("tr", { data: { key: name } }, make("td", { className: "name", textContent: name }), make("td", { data: { title: "May use" } }, rights), make("td", { data: { title: "Password" } }, form), make("td", {}, remove));
+  });
+  return [titled("Name", "May use", "Password", ""), make("tbody", {}, ...rows)];
+}
+
+let added;
+$("new-level").append(...LEVELS.map(([level, text]) => make("option", { textContent: text, value: level })));
+$("add").onsubmit = (event) => {
+  event.preventDefault();
+  const [name, password] = [$("new-name").value.trim(), $("new-password").value];
+  if (`${name}${password}`.includes("|")) return tell("Names and passwords cannot contain |.", 6);
+  if (name.includes(":")) return tell("Names cannot contain a colon.", 6);
+  if (userNamed(name)) return tell(`${name} exists already.`, 6);
+  added = name;
+  send("QLC+AUTH", "ADD_USER", name, password, $("new-level").value);
+};
 
 connect();

@@ -1,9 +1,12 @@
-//! Projects that a browser sends. They are kept in the folder of QLCrs, where saving goes, too.
+//! Projects and fixture definitions that a browser sends. Projects are kept in the folder of QLCrs, where
+//! saving goes, too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 
-use qlcrs_api::{Client, FromEngine, Request, write_whole};
+use qlcrs_api::{Answer, Client, FromEngine, LibraryItem, LibraryKey, Request, write_whole};
+use qlcrs_core::DefKey;
 
 use crate::BROWSER;
 use crate::users::Level;
@@ -36,6 +39,24 @@ fn after<'a>(text: &'a [u8], part: &[u8]) -> Option<&'a [u8]> {
     split(text, part).map(|(_, after)| after)
 }
 
+/// Gets the socket of the engine, the level of the user, a folder to write to, and the name and content of the
+/// file.
+pub type Load = fn(&str, Level, &Path, &str, &[u8]) -> Result<(), Failed>;
+
+/// Why a file was not loaded, for the user.
+#[derive(Debug)]
+pub enum Failed {
+    /// Another one would have to be replaced.
+    Exists(String),
+    Other(String),
+}
+
+impl From<String> for Failed {
+    fn from(text: String) -> Self {
+        Self::Other(text)
+    }
+}
+
 /// Waits until the show plays from the new project.
 pub fn open(
     socket: &str,
@@ -43,36 +64,115 @@ pub fn open(
     folder: &Path,
     name: &str,
     content: &[u8],
-) -> Result<(), String> {
-    let (path, is_new) = keep(folder, name, content)
-        .map_err(|error| format!("The project cannot be stored: {error}"))?;
-    let result = open_file(socket, level, &path);
+) -> Result<(), Failed> {
+    let (path, is_new) = keep(folder, name, ".qxw", content).map_err(not_stored)?;
+    let result =
+        Questions::start(socket, level).and_then(|mut it| it.ask(Request::Open(path.clone())));
     if result.is_err() && is_new {
         _ = fs::remove_file(&path);
     }
-    result
+    result.map_err(|error| in_words_of_user(&error, &path, name))?;
+    Ok(())
 }
 
-fn open_file(socket: &str, level: Level, path: &Path) -> Result<(), String> {
-    let gone = |_| "The engine does not answer.".to_owned();
-    let (mut client, _, messages) =
-        Client::connect(socket, BROWSER, level.rights()).map_err(|error| error.to_string())?;
-    let question = client.ask(Request::Open(path.into())).map_err(|error| error.to_string())?;
-    loop {
-        match messages.recv().map_err(gone)? {
-            FromEngine::Answer { id, result } if id == question => return result.map(|_| ()),
-            FromEngine::Refused(reason) => return Err(reason),
-            _ => {}
+/// Keeps a fixture definition for all projects.
+pub fn load_fixture(
+    socket: &str,
+    level: Level,
+    folder: &Path,
+    name: &str,
+    content: &[u8],
+) -> Result<(), Failed> {
+    keep_fixture(socket, level, (folder, name, content), false)
+}
+
+/// The same, also if there is another definition with its name.
+pub fn replace_fixture(
+    socket: &str,
+    level: Level,
+    folder: &Path,
+    name: &str,
+    content: &[u8],
+) -> Result<(), Failed> {
+    keep_fixture(socket, level, (folder, name, content), true)
+}
+
+fn keep_fixture(
+    socket: &str,
+    level: Level,
+    (folder, name, content): (&Path, &str, &[u8]),
+    replaces: bool,
+) -> Result<(), Failed> {
+    // The engine reads files, and keeps its own copy.
+    let (path, _) = keep(folder, name, ".qxf", content).map_err(not_stored)?;
+    let read = Questions::start(socket, level).and_then(|mut questions| {
+        let answer = questions.ask(Request::ReadDefinition(path.clone()))?;
+        Ok((questions, answer))
+    });
+    _ = fs::remove_file(&path);
+    let (mut questions, answer) = read.map_err(|error| in_words_of_user(&error, &path, name))?;
+    let Answer::LibraryItem(LibraryItem::Definition(definition)) = answer else {
+        return Err(Failed::Other(format!("{name} is no fixture.")));
+    };
+    let key = DefKey::of(&definition);
+    let old = questions.ask(Request::LibraryItem(LibraryKey::Definition(key.clone())));
+    let replaces = match old {
+        Ok(Answer::LibraryItem(LibraryItem::Definition(old))) if old == definition => return Ok(()),
+        Ok(_) if !replaces => {
+            return Err(Failed::Exists(format!("{} exists already.", definition.title())));
+        }
+        Ok(_) => Some(key),
+        Err(_) => None,
+    };
+    questions.ask(Request::SaveDefinition { definition, replaces })?;
+    Ok(())
+}
+
+fn not_stored(error: std::io::Error) -> String {
+    format!("The file cannot be stored: {error}")
+}
+
+/// The browser knows its file, and not where this computer keeps it.
+fn in_words_of_user(error: &str, path: &Path, name: &str) -> Failed {
+    Failed::Other(error.replace(&*path.to_string_lossy(), name))
+}
+
+/// A client of the engine that waits for each answer.
+struct Questions {
+    client: Client,
+    messages: Receiver<FromEngine>,
+}
+
+impl Questions {
+    fn start(socket: &str, level: Level) -> Result<Self, String> {
+        let (client, _, messages) =
+            Client::connect(socket, BROWSER, level.rights()).map_err(|error| error.to_string())?;
+        Ok(Self { client, messages })
+    }
+
+    fn ask(&mut self, request: Request) -> Result<Answer, String> {
+        let question = self.client.ask(request).map_err(|error| error.to_string())?;
+        loop {
+            match self.messages.recv().map_err(|_| "The engine does not answer.")? {
+                FromEngine::Answer { id, result } if id == question => return result,
+                FromEngine::Refused(reason) => return Err(reason),
+                _ => {}
+            }
         }
     }
 }
 
 /// An older project with this name may have been edited since, so it stays. Also tells whether the file is new.
-fn keep(folder: &Path, name: &str, content: &[u8]) -> std::io::Result<(PathBuf, bool)> {
-    let name = clean(name);
+fn keep(
+    folder: &Path,
+    name: &str,
+    ending: &str,
+    content: &[u8],
+) -> std::io::Result<(PathBuf, bool)> {
+    let name = clean(name.strip_suffix(ending).unwrap_or(name));
     let names = (1..).map(|number| match number {
-        1 => format!("{name}.qxw"),
-        number => format!("{name} {number}.qxw"),
+        1 => format!("{name}{ending}"),
+        number => format!("{name} {number}{ending}"),
     });
     for path in names.map(|name| folder.join(name)) {
         match fs::read(&path) {
@@ -88,10 +188,9 @@ fn keep(folder: &Path, name: &str, content: &[u8]) -> std::io::Result<(PathBuf, 
     unreachable!("there is always another number")
 }
 
-/// A name without its ending that is a file name in every system and leads to no other folder.
+/// A name that is a file name in every system and leads to no other folder.
 fn clean(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = name.strip_suffix(".qxw").unwrap_or(name);
     let keep = |letter: char| match letter.is_alphanumeric() || " -_()".contains(letter) {
         true => letter,
         false => '_',
@@ -124,11 +223,11 @@ mod tests {
     #[test]
     fn a_name_stays_in_its_folder() {
         for (name, cleaned) in [
-            ("My show.qxw", "My show"),
+            ("My show", "My show"),
             ("../../etc/passwd", "passwd"),
-            ("C:\\shows\\Große Bühne.qxw", "Große Bühne"),
+            ("C:\\shows\\Große Bühne", "Große Bühne"),
             ("..", "Project __"),
-            ("con.qxw", "Project con"),
+            ("con", "Project con"),
             ("", "Project"),
         ] {
             assert_eq!(clean(name), cleaned);

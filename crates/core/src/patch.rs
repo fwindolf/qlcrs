@@ -89,6 +89,10 @@ pub struct KnownDevice {
     pub name: String,
     /// What it can be used for, and the settings that a patch can have for that.
     pub roles: BTreeMap<Role, Vec<DeviceOption>>,
+    /// Its position among the outputs, if that is not the one in `device`. A device that is an input as well has
+    /// that of the inputs there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_line: Option<u32>,
 }
 
 /// Another device in the network that answered a search, such as a converter to DMX.

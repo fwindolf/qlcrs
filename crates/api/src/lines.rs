@@ -1,8 +1,8 @@
-//! Which devices there are for a universe, and what connects them with it.
+//! Which devices there are for a universe, and what connects them with it, for every client that lists them.
 
 use std::collections::BTreeSet;
 
-use qlcrs_api::{AdapterState, Connection, ConnectionState, Devices};
+use crate::{AdapterState, Connection, ConnectionState, Devices};
 use qlcrs_core::{Command, DeviceOption, DeviceRef, KnownDevice, Patch, Role, Show, Universe};
 
 /// Several universes can use the same device of these kinds, each with settings of its own.
@@ -321,7 +321,7 @@ pub fn connect(
 mod tests {
     use std::collections::BTreeMap;
 
-    use qlcrs_api::{AdapterState, Connection, ConnectionState, Devices};
+    use crate::{AdapterState, Connection, ConnectionState, Devices};
     use qlcrs_core::{
         DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role, Show, Universe,
     };
@@ -331,7 +331,7 @@ mod tests {
     fn known(id: &str, name: &str, roles: &[Role]) -> KnownDevice {
         let device = DeviceRef { id: Some(id.into()), name: Some(name.into()), line: None };
         let roles = roles.iter().map(|&role| (role, Vec::new())).collect();
-        KnownDevice { device, name: name.into(), roles }
+        KnownDevice { device, name: name.into(), roles, output_line: None }
     }
 
     fn rig() -> Devices {

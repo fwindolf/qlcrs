@@ -6,106 +6,18 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_api::{AdapterState, Devices, Request};
+use qlcrs_api::{AdapterState, Request, SOUND_ROLES, SoundLine, sound_lines};
 use qlcrs_core::{DeviceRef, Role, SoundDevices};
 
-use super::lines::{SOUND, key_of};
 use super::role_name;
 use crate::icons::QlcIcon;
 use crate::session::{Session, SoundLevel};
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
+use qlcrs_api::lines::{SOUND, key_of};
 
 /// The widths of the columns behind the name of a device, in rems, as in the other list.
 const TICK: f32 = 5.5;
-const ROLES: [Role; 2] = [Role::Input, Role::Output];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Line {
-    /// `None` is the device that the system uses.
-    device: Option<DeviceRef>,
-    name: String,
-    /// Tells it from another one with the same name.
-    place: Option<String>,
-    /// Whether it is chosen, for each of [`ROLES`] that it can have.
-    ticks: [Option<bool>; 2],
-    /// No program has told about it.
-    is_gone: bool,
-    /// Somebody has looked for it.
-    is_missing: bool,
-}
-
-fn chosen(devices: &SoundDevices, role: Role) -> Option<&DeviceRef> {
-    match role {
-        Role::Input => devices.input.as_ref(),
-        _ => devices.output.as_ref(),
-    }
-}
-
-/// What the program for sound takes for the chosen device. On Linux another card can have the ID after the next
-/// start, so the name has to fit as well.
-fn is_same(chosen: &DeviceRef, device: &DeviceRef, name: &str) -> bool {
-    chosen.id.as_ref().is_none_or(|id| device.id.as_ref() == Some(id))
-        && chosen.name.as_deref().is_none_or(|chosen| chosen == name)
-}
-
-fn lines(devices: &Devices) -> Vec<Line> {
-    // Nobody has looked for them yet without an entry, so none is missing.
-    let has_looked = devices.known.contains_key(SOUND);
-    let known = devices.known.get(SOUND).map_or(&[][..], Vec::as_slice);
-    let choices = ROLES.map(|role| chosen(&devices.sound_devices, role));
-    let mut all = vec![Line {
-        device: None,
-        name: "Default device".into(),
-        place: None,
-        ticks: choices.map(|choice| Some(choice.is_none())),
-        is_gone: false,
-        is_missing: false,
-    }];
-    let mut found = [false; 2];
-    for device in known {
-        let is_twin = known.iter().filter(|other| other.name == device.name).count() > 1;
-        let ticks = [0, 1].map(|at| {
-            device.roles.contains_key(&ROLES[at]).then(|| {
-                let choice = choices[at].filter(|_| !found[at]);
-                let is_chosen = choice.is_some_and(|it| is_same(it, &device.device, &device.name));
-                found[at] |= is_chosen;
-                is_chosen
-            })
-        });
-        all.push(Line {
-            device: Some(device.device.clone()),
-            name: device.name.clone(),
-            place: device.device.id.clone().filter(|_| is_twin),
-            ticks,
-            is_gone: false,
-            is_missing: false,
-        });
-    }
-    for (at, choice) in choices.into_iter().enumerate() {
-        let Some(choice) = choice.filter(|_| !found[at]) else { continue };
-        let tick = |line: &mut Line| line.ticks[at] = Some(true);
-        // They stand on top, so that nobody has to look for them.
-        let first =
-            all.get_mut(1).filter(|line| line.is_gone && line.device.as_ref() == Some(choice));
-        if let Some(line) = first {
-            tick(line);
-            continue;
-        }
-        let name = choice.name.clone().or_else(|| choice.id.clone()).unwrap_or_default();
-        let mut line = Line {
-            device: Some(choice.clone()),
-            name,
-            place: None,
-            ticks: [None; 2],
-            is_gone: true,
-            is_missing: has_looked,
-        };
-        tick(&mut line);
-        all.insert(1, line);
-    }
-    all
-}
 
 pub struct Audio {
     session: Entity<Session>,
@@ -193,7 +105,7 @@ impl Audio {
             )
     }
 
-    fn row(&self, line: Line, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn row(&self, line: SoundLine, cx: &Context<Self>) -> impl IntoElement + use<> {
         let look = colours(cx);
         // Another device can have the ID of one that is gone.
         let key = match &line.device {
@@ -201,7 +113,7 @@ impl Audio {
             Some(device) => key_of(device),
             None => "default".into(),
         };
-        let ticks = ROLES.iter().zip(line.ticks).map(|(&role, tick)| {
+        let ticks = SOUND_ROLES.iter().zip(line.ticks).map(|(&role, tick)| {
             let cell = h_flex().w(rems(TICK)).flex_shrink_0();
             let Some(is_chosen) = tick else { return cell };
             let device = line.device.clone();
@@ -260,7 +172,8 @@ impl Render for Audio {
             _ => None,
         };
         let problems: Vec<_> = bad.into_iter().chain(devices.settings_problem.clone()).collect();
-        let rows: Vec<_> = lines(devices).into_iter().map(|line| self.row(line, cx)).collect();
+        let rows: Vec<_> =
+            sound_lines(devices).into_iter().map(|line| self.row(line, cx)).collect();
         let titles = h_flex()
             .h(sizes().row_sm)
             .flex_shrink_0()
@@ -272,7 +185,8 @@ impl Render for Audio {
             .text_color(look.ink_muted)
             .child(div().flex_1().min_w_0().child("Device"))
             .children(
-                ROLES.map(|role| h_flex().w(rems(TICK)).flex_shrink_0().child(role_name(role))),
+                SOUND_ROLES
+                    .map(|role| h_flex().w(rems(TICK)).flex_shrink_0().child(role_name(role))),
             );
         v_flex()
             .size_full()
@@ -297,62 +211,5 @@ impl Render for Audio {
                     .child(text)
             }))
             .child(self.level_view(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use qlcrs_core::KnownDevice;
-
-    use super::{DeviceRef, Devices, Role, SOUND, SoundDevices, lines};
-
-    fn device(id: &str, name: &str, roles: &[Role]) -> KnownDevice {
-        let device = DeviceRef { id: Some(id.into()), name: Some(name.into()), line: None };
-        let roles = roles.iter().map(|role| (*role, Vec::new())).collect();
-        KnownDevice { device, name: name.into(), roles }
-    }
-
-    #[test]
-    fn a_missing_device_stays_visible_as_the_choice() {
-        let card = |id| device(id, "Card", &[Role::Output]);
-        let known =
-            vec![card("card-1"), card("card-2"), device("mic", "Microphone", &[Role::Input])];
-        let gone = device("gone", "Headset", &[]).device;
-        let sound_devices =
-            SoundDevices { input: Some(gone.clone()), output: Some(card("card-2").device) };
-        let known = [(SOUND.to_owned(), known)].into();
-        let mut devices = Devices { known, sound_devices, ..Devices::default() };
-        let facts = |devices: &Devices| -> Vec<_> {
-            let all = lines(devices).into_iter();
-            all.map(|it| (it.name, it.place, it.ticks, it.is_missing)).collect()
-        };
-        let named = |name: &str, place: Option<&str>, ticks, is_missing| {
-            (name.to_owned(), place.map(str::to_owned), ticks, is_missing)
-        };
-        let all = [
-            named("Default device", None, [Some(false), Some(false)], false),
-            named("Headset", None, [Some(true), None], true),
-            named("Card", Some("card-1"), [None, Some(false)], false),
-            named("Card", Some("card-2"), [None, Some(true)], false),
-            named("Microphone", None, [Some(false), None], false),
-        ];
-        assert_eq!(facts(&devices), all);
-
-        // For both it is still one device.
-        devices.sound_devices.output = Some(gone);
-        assert_eq!(facts(&devices)[1], named("Headset", None, [Some(true), Some(true)], true));
-        assert_eq!(facts(&devices).len(), 5);
-
-        // Another card has its ID now.
-        let mut known = devices.known.remove(SOUND).unwrap();
-        known.push(device("gone", "Webcam", &[Role::Input]));
-        devices.known.insert(SOUND.into(), known);
-        let all = facts(&devices);
-        assert_eq!(all[1], named("Headset", None, [Some(true), Some(true)], true));
-        assert_eq!(all[5], named("Webcam", None, [Some(false), None], false));
-
-        // Nobody has looked yet.
-        devices.known.clear();
-        assert_eq!(facts(&devices)[1], named("Headset", None, [Some(true), Some(true)], false));
     }
 }

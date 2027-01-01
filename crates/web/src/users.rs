@@ -91,11 +91,9 @@ impl Users {
         if !self.users.values().any(|user| user.level >= 100) {
             return Some(Level::Everything);
         }
-        let encoded = header?.strip_prefix("Basic ")?;
-        let decoded = String::from_utf8(BASE64_STANDARD.decode(encoded).ok()?).ok()?;
-        let (name, password) = decoded.split_once(':')?;
-        let user = self.users.get(name)?;
-        let hash = hash(&user.kind, password, &user.salt);
+        let (name, password) = credentials(header)?;
+        let user = self.users.get(&name)?;
+        let hash = hash(&user.kind, &password, &user.salt);
         // Takes the same time wherever they differ.
         let differs = hash.len() != user.hash.len()
             || hash.bytes().zip(user.hash.bytes()).fold(0, |all, (a, b)| all | (a ^ b)) != 0;
@@ -107,6 +105,17 @@ impl Users {
         self.level(None).is_none()
     }
 
+    pub fn level_of(&self, name: &str) -> Option<i32> {
+        self.users.get(name).map(|user| user.level)
+    }
+
+    /// Who logged in with this header, if [`Self::level`] lets them in.
+    pub fn user(&self, header: Option<&str>) -> Option<(String, i32)> {
+        let (name, _) = credentials(header)?;
+        self.are_asked().then(|| self.level_of(&name).map(|level| (name, level)))?
+    }
+
+    /// With their levels.
     pub fn list(&self) -> impl Iterator<Item = (&str, i32)> {
         self.users.iter().map(|(name, user)| (name.as_str(), user.level))
     }
@@ -153,6 +162,13 @@ impl Users {
         self.users = users;
         Ok(())
     }
+}
+
+/// The name and the password that a browser sends.
+fn credentials(header: Option<&str>) -> Option<(String, String)> {
+    let encoded = header?.strip_prefix("Basic ")?;
+    let decoded = String::from_utf8(BASE64_STANDARD.decode(encoded).ok()?).ok()?;
+    decoded.split_once(':').map(|(name, password)| (name.into(), password.into()))
 }
 
 fn check_level(level: i32) -> Result<(), String> {

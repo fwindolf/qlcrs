@@ -5,6 +5,7 @@ mod command;
 mod http;
 mod page;
 mod server;
+mod setup;
 mod talk;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

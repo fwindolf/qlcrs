@@ -432,3 +432,20 @@ fn dmx_values_are_only_sent_when_they_change() {
     assert!(send([0, 255, 0]).is_empty());
     assert_eq!(send([0, 255, 9]), [[0xb0, 2, 4]]);
 }
+
+#[test]
+fn inputs_and_outputs_are_counted_on_their_own() {
+    let device = |name: &str| Device { id: name.into(), name: name.into() };
+    let known = known_devices(
+        &["Through", "Keys", "Pad"].map(device),
+        &["Through", "Pad", "Synth"].map(device),
+    );
+    let positions = known.iter().map(|it| (&*it.name, it.device.line, it.output_line));
+    let expected = [
+        ("Through", Some(0), Some(0)),
+        ("Keys", Some(1), None),
+        ("Pad", Some(2), Some(1)),
+        ("Synth", Some(2), None),
+    ];
+    assert_eq!(positions.collect::<Vec<_>>(), expected);
+}

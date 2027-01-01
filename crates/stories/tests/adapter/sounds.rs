@@ -4,7 +4,7 @@
 use std::thread;
 use std::time::Duration;
 
-use qlcrs_core::{DeviceRef, Levels};
+use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundState, serve};
 
 #[derive(Default)]
@@ -23,6 +23,16 @@ impl Driver for Sounds {
                 let name = |device: Option<DeviceRef>| device.and_then(|it| it.name);
                 self.output = name(chosen.output).unwrap_or_default();
                 self.input = name(chosen.input).unwrap_or_default();
+                let known = [("Hall", Role::Output), ("Desk", Role::Input)].map(|(name, role)| {
+                    let device = DeviceRef { name: Some(name.into()), ..DeviceRef::default() };
+                    KnownDevice {
+                        device,
+                        name: name.into(),
+                        roles: [(role, Vec::new())].into(),
+                        output_line: None,
+                    }
+                });
+                replies.send(Reply::Devices(known.into()));
                 return;
             }
             Request::Play { sound, mut settings } => {

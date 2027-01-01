@@ -68,7 +68,7 @@ pub fn known_devices(
     let device = |(line, interface): (u32, &Interface)| {
         let name = interface.id();
         let device = DeviceRef { id: Some(name.clone()), name: None, line: Some(line) };
-        KnownDevice { device, name, roles: roles.clone() }
+        KnownDevice { device, name, roles: roles.clone(), output_line: None }
     };
     (0..).zip(interfaces).map(device).collect()
 }

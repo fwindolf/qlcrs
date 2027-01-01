@@ -49,6 +49,7 @@ button, select, input:not([type=range]) {
 }
 button { touch-action: manipulation; }
 button:hover { background: var(--hover); }
+::placeholder { color: var(--muted); opacity: 1; }
 :focus-visible { outline: 2px solid var(--edit-ink); outline-offset: 2px; }
 
 #move[aria-pressed=true] { background: var(--edit-soft); border-color: var(--edit-ink); }
@@ -60,6 +61,7 @@ dialog p { flex: 0 0 100%; margin: 0 0 8px; overflow-wrap: anywhere; }
 
 /* At the bottom, so that no control moves under a finger. */
 #notice { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--danger-soft); color: var(--danger-ink); }
+#notice.fine { background: var(--raised); color: var(--ink); }
 
 #notice svg { display: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .lost #notice svg { display: block; }
@@ -177,9 +179,40 @@ input[type=range] { accent-color: var(--edit); margin: 0; pointer-events: none; 
 #keys .half { grid-column: span 2; }
 #keys .apart { grid-column: span 4; margin-top: 24px; }
 
+#config { padding: 16px; }
+#config section { margin-bottom: 32px; }
+#config h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+#config .wide { overflow-x: auto; }
+#config table { border-collapse: collapse; }
+#config th { text-align: left; font-weight: 600; }
+#config th, #config td { padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); }
+#universes { width: 100%; }
+#universes th:nth-child(n+2):nth-child(-n+5) { width: 21%; }
+#config select { width: 100%; min-width: 140px; }
+#sound label { flex: 1 1 200px; max-width: 480px; min-width: 0; }
+#config #add select, #people select { width: 280px; }
+#universes td:last-child { text-align: center; }
+#config input[type=checkbox] { width: 20px; min-height: 20px; accent-color: var(--edit); }
+#config form { display: flex; flex-wrap: wrap; gap: 8px; }
+#config td form { flex-wrap: nowrap; }
+#add { margin-top: 12px; }
+#sound { display: flex; flex-wrap: wrap; gap: 16px; }
+#sound label { display: flex; flex-direction: column; gap: 4px; }
+.problem { color: var(--danger-ink); margin: 0 0 8px; }
+
 @media (max-width: 640px) {
   header { flex-wrap: wrap; gap: 0 8px; padding: 0 8px; }
   nav a { padding: 12px 8px; }
   #project { display: none; }
   #load { margin-left: auto; }
+
+  #config thead { display: none; }
+  #config table, #config tbody, #config tr { display: block; }
+  #config tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  #config #universes td { text-align: left; }
+  #config td { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; text-align: left; }
+  #config td[data-title]::before { content: attr(data-title); flex: 0 0 88px; color: var(--muted); }
+  #config td.name { display: block; font-weight: 600; }
+  #config td form, #config td form input { flex: 1; min-width: 0; }
+  #config #people select, #config td select { width: 100%; min-width: 0; }
 }

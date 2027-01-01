@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crate::{Settings, Users, serve};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use qlcrs_api::{Client, FromEngine, Mirror, Request, Right, Snapshot};
-use qlcrs_core::Show;
+use qlcrs_api::{Answer, Client, FromEngine, Mirror, Request, Right, Snapshot};
+use qlcrs_core::{InputProfile, Show};
 use qlcrs_engine::{Engine, Server, serve as serve_engine};
 use qlcrs_qlc::Library;
 use tungstenite::client::IntoClientRequest as _;
@@ -38,16 +38,32 @@ pub fn project() -> PathBuf {
 
 /// Returns its socket, which no other test has.
 pub fn start_engine(test: &str) -> String {
+    start_engine_with(test, |_| None)
+}
+
+/// `find` has the programs for devices.
+pub fn start_engine_with(test: &str, find: fn(&str) -> Option<PathBuf>) -> String {
     let socket = format!("qlcrs-web-{test}-{}", std::process::id());
-    let server = Server::listen(&socket, Library::default(), None).unwrap();
-    thread::spawn(move || serve_engine(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut library = Library::default();
+    library.add_profile(InputProfile {
+        manufacturer: "Acme".into(),
+        model: "Pads".into(),
+        ..InputProfile::default()
+    });
+    library.keep_own_in(temp(&format!("{socket}-own")));
+    let server = Server::listen(&socket, library, None).unwrap();
+    thread::spawn(move || serve_engine(&mut Engine::new(Show::default(), find), &server));
     socket
 }
 
 impl Page {
     /// With [`project`].
     pub fn open(test: &str, users: Option<Users>) -> Self {
-        let socket = start_engine(test);
+        Self::open_with(test, users, |_| None)
+    }
+
+    pub fn open_with(test: &str, users: Option<Users>, find: fn(&str) -> Option<PathBuf>) -> Self {
+        let socket = start_engine_with(test, find);
         let mut page = Self::join(&socket);
         let projects = Some(temp(&format!("{socket}-projects")));
         let settings = Settings { socket, users, projects };
@@ -79,6 +95,18 @@ impl Page {
 
     pub fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
         self.follow(|mirror| is_so(&mirror.now));
+    }
+
+    /// Of the window.
+    pub fn until_answer(&mut self, is_it: impl Fn(&Answer) -> bool) {
+        loop {
+            if let FromEngine::Answer { result, .. } =
+                self.messages.recv_timeout(PATIENCE).expect("the engine answers in time")
+                && is_it(&result.unwrap())
+            {
+                return;
+            }
+        }
     }
 
     pub fn until_browsers(&mut self, number: usize) {
@@ -178,6 +206,13 @@ impl Browser {
         }
     }
 
+    pub fn expect_end(&mut self) {
+        let end = Instant::now() + PATIENCE;
+        while self.0.read().is_ok() {
+            assert!(Instant::now() < end, "the page does not end the connection");
+        }
+    }
+
     pub fn read_api(&mut self, name: &str) -> String {
         loop {
             if let Message::Text(text) = self.0.read().unwrap()
@@ -189,13 +224,33 @@ impl Browser {
     }
 
     pub fn read_show(&mut self) -> serde_json::Value {
-        loop {
+        self.read_own("SHOW", |_| true)
+    }
+
+    /// Reads until the settings are like that.
+    pub fn read_settings(&mut self, is_so: impl Fn(&serde_json::Value) -> bool) {
+        self.read_own("SETTINGS", is_so);
+    }
+
+    fn read_own(
+        &mut self,
+        name: &str,
+        is_so: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let end = Instant::now() + PATIENCE;
+        let mut last = None;
+        while Instant::now() < end {
             if let Message::Text(text) = self.0.read().unwrap()
-                && let Some(show) = text.strip_prefix("QLCRS|SHOW|")
+                && let Some(value) = text.strip_prefix(&format!("QLCRS|{name}|"))
             {
-                return serde_json::from_str(show).unwrap();
+                let value = serde_json::from_str(value).unwrap();
+                if is_so(&value) {
+                    return value;
+                }
+                last = Some(value);
             }
         }
+        panic!("{name} does not come, but {last:?}");
     }
 
     pub fn ask(&mut self, question: &str, answer: &str) {
@@ -229,15 +284,19 @@ pub fn request(page: &Page, text: &str) -> String {
 }
 
 pub fn upload(page: &Page, project: &str, headers: &str) -> String {
+    upload_to(page, "/loadProject", "New.qxw", project, headers)
+}
+
+pub fn upload_to(page: &Page, path: &str, name: &str, content: &str, headers: &str) -> String {
     let body = format!(
-        "--x\r\nContent-Disposition: form-data; name=\"project\"; filename=\"New.qxw\"\r\n\r\n\
-         {project}\r\n--x--\r\n"
+        "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n\
+         {content}\r\n--x--\r\n"
     );
     let length = body.len();
     request(
         page,
         &format!(
-            "POST /loadProject HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=x\r\n\
+            "POST {path} HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=x\r\n\
          Content-Length: {length}\r\n{headers}\r\n{body}"
         ),
     )

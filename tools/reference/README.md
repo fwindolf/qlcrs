@@ -469,4 +469,11 @@ compared automatically. It differs from QLC+ on purpose:
   flash. Programs with an own web socket have to answer pings, as the standard says.
 - The grand master and the mode need a user with level 10. In QLC+ every user can change them.
 - Controls of an animation widget are counted from 30 in their order. QLC+ has gaps after one was deleted.
+- `QLC+IO` counts a device by the position that it has in QLC+, and the settings page by what tells it from others, so
+  that one that is unplugged at this moment does not lead to another. A device that another universe uses is not taken
+  from it. Passing on is the highest value, as everywhere in version 4.
+  `QLC+IO|INPUT` keeps the profile, and `None` removes all outputs. Where equal devices make the position
+  uncertain, nothing is connected.
+- A fixture file that a browser loads only replaces another definition with its name after a question, or if it is sent
+  to `/replaceFixture`. The page has no list of the loaded files.
 - `CUE_PROGRESS`, `CUE_SHOWPANEL` and the `QLC+SYS` commands for the network of a Raspberry Pi do not exist.

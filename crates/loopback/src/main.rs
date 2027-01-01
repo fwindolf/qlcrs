@@ -125,7 +125,7 @@ impl Driver for Loopback {
                 let device = DeviceRef { id: Some(name(line)), name: None, line: Some(line) };
                 let roles = [Role::Input, Role::Output, Role::Feedback];
                 let roles = roles.map(|role| (role, Vec::new())).into();
-                KnownDevice { device, name: name(line), roles }
+                KnownDevice { device, name: name(line), roles, output_line: None }
             };
             replies.send(Reply::Devices((0..LOOPS).map(device).collect()));
         }

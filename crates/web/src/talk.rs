@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request};
+use qlcrs_api::{Answer, Client, Event, FromEngine, LibraryItem, Mirror, Proposal, Request};
 use qlcrs_core::{
     ClockAction, CueAction, DeskAction, FunctionId, FunctionKind, LiveAction, MatrixAction,
     PatternRef, SideFader, SimpleDeskAction, UNIVERSE_SIZE, WidgetId, WidgetKind, WidgetState,
@@ -33,6 +33,8 @@ const BETWEEN_SHOWS: Duration = Duration::from_millis(250);
 /// The channels that the page of QLC+ shows at once.
 const DESK_PAGE: u16 = 32;
 
+mod settings;
+
 pub struct Talk<'a> {
     shared: &'a Shared,
     browser: WebSocket<TcpStream>,
@@ -40,12 +42,33 @@ pub struct Talk<'a> {
     client: Client,
     mirror: Mirror,
     messages: Receiver<FromEngine>,
-    /// Waits for the values that are on stage, by the ID of the request.
-    questions: VecDeque<(u64, ChannelRange)>,
+    /// What waits for an answer, by the ID of the request.
+    questions: VecDeque<(u64, Asked)>,
     /// `None` for pages that are not ours.
     follows: Option<Follow>,
+    settings: Option<Follow>,
+    /// The names of those in the library.
+    profiles: Vec<String>,
+    setups: settings::Setups,
+    login: Login,
     heard: Instant,
     pinged: Instant,
+}
+
+/// Who has the page open, to notice when that user may do something else.
+pub struct Login {
+    /// With the level in the file.
+    pub user: Option<(String, i32)>,
+    /// How many changes of the users are known.
+    pub changes: usize,
+}
+
+enum Asked {
+    /// The values that are on stage.
+    Channels(ChannelRange),
+    Library,
+    /// For this universe.
+    Profile(u16),
 }
 
 /// Our own page draws the whole console again after each change of the show.
@@ -54,11 +77,28 @@ struct Follow {
     told: Instant,
 }
 
+impl Follow {
+    fn start() -> Self {
+        Self { is_outdated: false, told: Instant::now() }
+    }
+
+    /// Whether it has to be told again. While somebody drags a widget in the window, the show changes all the
+    /// time.
+    fn is_due(&mut self) -> bool {
+        let is_due = self.is_outdated && self.told.elapsed() >= BETWEEN_SHOWS;
+        if is_due {
+            *self = Self::start();
+        }
+        is_due
+    }
+}
+
 impl<'a> Talk<'a> {
     pub fn start(
         shared: &'a Shared,
         browser: WebSocket<TcpStream>,
         level: Level,
+        login: Login,
     ) -> io::Result<Self> {
         browser.get_ref().set_read_timeout(Some(TURN))?;
         browser.get_ref().set_write_timeout(Some(LONGEST_SILENCE))?;
@@ -73,6 +113,10 @@ impl<'a> Talk<'a> {
             messages,
             questions: VecDeque::new(),
             follows: None,
+            settings: None,
+            profiles: Vec::new(),
+            setups: settings::Setups::default(),
+            login,
             heard: Instant::now(),
             pinged: Instant::now(),
         })
@@ -105,6 +149,11 @@ impl<'a> Talk<'a> {
                     Err(TryRecvError::Disconnected) => return Ok(()),
                 }
             }
+            self.go_on_setting_up()?;
+            if !self.may_stay() {
+                // The page connects again, with what its user may do now.
+                return Ok(());
+            }
             self.tell_show()?;
             self.ping()?;
             match self.browser.flush() {
@@ -114,6 +163,19 @@ impl<'a> Talk<'a> {
         }
     }
 
+    fn may_stay(&mut self) -> bool {
+        let changes = self.shared.user_changes.load(Ordering::Relaxed);
+        if changes == self.login.changes {
+            return true;
+        }
+        self.login.changes = changes;
+        self.outdate_settings();
+        let (Some((name, level)), Some(users)) = (&self.login.user, &self.shared.users) else {
+            return true;
+        };
+        users.lock().unwrap_or_else(PoisonError::into_inner).level_of(name) == Some(*level)
+    }
+
     fn ping(&mut self) -> io::Result<()> {
         if self.pinged.elapsed() < BETWEEN_PINGS {
             return Ok(());
@@ -121,9 +183,9 @@ impl<'a> Talk<'a> {
         self.pinged = Instant::now();
         self.browser.write(Message::Ping(Default::default())).map_err(failed)?;
         // A page is not told of pings, but ours has to notice as well that the connection is gone.
-        match self.follows {
-            Some(_) => self.say("QLCRS|ALIVE".into()),
-            None => Ok(()),
+        match self.follows.is_some() || self.settings.is_some() {
+            true => self.say("QLCRS|ALIVE".into()),
+            false => Ok(()),
         }
     }
 
@@ -141,6 +203,8 @@ impl<'a> Talk<'a> {
             FromEngine::Event(event) => {
                 let show = self.mirror.now.show.clone();
                 let drawn = self.drawn_besides_show();
+                let is_about_devices = matches!(event, Event::Devices(_));
+                let is_opened = matches!(event, Event::Opened(_));
                 let said = match &event {
                     Event::Live(live) => told::live(&show, &self.mirror.now.live, live),
                     Event::Desk(changes) => told::desk(&show, &self.mirror.now.desk, changes),
@@ -152,14 +216,34 @@ impl<'a> Talk<'a> {
                 if let Some(follow) = &mut self.follows {
                     follow.is_outdated |= !is_same;
                 }
+                if let Some(follow) = &mut self.settings {
+                    follow.is_outdated |= !is_same || is_about_devices;
+                }
+                if is_opened {
+                    self.forget_setups()?;
+                }
                 said.into_iter().try_for_each(|text| self.say(text))
             }
             FromEngine::Answer { id, result } => {
+                self.setups.answer.take_if(|answer| *answer == id);
                 let question = self.questions.iter().position(|(question, _)| *question == id);
                 let question = question.and_then(|at| self.questions.remove(at));
                 match (question, result) {
-                    (Some((_, range)), Ok(Answer::StageValues(values))) => {
+                    (Some((_, Asked::Channels(range))), Ok(Answer::StageValues(values))) => {
                         self.say(told::channels(range, &self.mirror.now, &values))
+                    }
+                    (Some((_, Asked::Library)), Ok(Answer::Library(library))) => {
+                        self.profiles = library.profiles.iter().map(|it| it.name.clone()).collect();
+                        self.outdate_settings();
+                        Ok(())
+                    }
+                    (
+                        Some((_, Asked::Profile(universe))),
+                        Ok(Answer::LibraryItem(LibraryItem::Profile(profile))),
+                    ) => {
+                        let name = profile.name().to_owned();
+                        let put = qlcrs_core::Command::PutProfile(profile);
+                        self.use_profile(universe, Some(name), Some(put))
                     }
                     (_, Ok(_)) => Ok(()),
                     (_, Err(error)) => self.alert(&error),
@@ -181,13 +265,13 @@ impl<'a> Talk<'a> {
     }
 
     fn tell_show(&mut self) -> io::Result<()> {
-        let Some(follow) = &mut self.follows else { return Ok(()) };
-        // While somebody drags a widget in the window, the show changes all the time.
-        if !follow.is_outdated || follow.told.elapsed() < BETWEEN_SHOWS {
-            return Ok(());
+        if self.follows.as_mut().is_some_and(Follow::is_due) {
+            self.say(page::show(&self.mirror.now, self.level))?;
         }
-        *follow = Follow { is_outdated: false, told: Instant::now() };
-        self.say(page::show(&self.mirror.now, self.level))
+        if self.settings.as_mut().is_some_and(Follow::is_due) {
+            self.tell_settings()?;
+        }
+        Ok(())
     }
 
     fn obey(&mut self, command: Command) -> io::Result<()> {
@@ -197,9 +281,22 @@ impl<'a> Talk<'a> {
                 self.alert("This user may not use the console.")
             }
             Command::FollowShow => {
-                self.follows = Some(Follow { is_outdated: false, told: Instant::now() });
+                self.follows = Some(Follow::start());
                 self.say(page::show(now, self.level))
             }
+            Command::FollowSettings | Command::Setup(_) if self.level < Level::Everything => {
+                self.alert("This user may not change the settings.")
+            }
+            Command::FollowSettings => {
+                if self.settings.is_none() {
+                    self.watch_devices()?;
+                    let id = self.client.ask(Request::Library)?;
+                    self.questions.push_back((id, Asked::Library));
+                }
+                self.settings = Some(Follow::start());
+                self.tell_settings()
+            }
+            Command::Setup(command) => self.plan(command),
             Command::SwitchMode => self.act(LiveAction::Operate(!now.live.operating)),
             Command::GrandMaster(value) => self.act(LiveAction::GrandMaster(value)),
             Command::SetFunction(id, runs) => {
@@ -260,7 +357,7 @@ impl<'a> Talk<'a> {
             return Ok(());
         }
         let id = self.client.ask(Request::StageValues)?;
-        self.questions.push_back((id, range));
+        self.questions.push_back((id, Asked::Channels(range)));
         Ok(())
     }
 
@@ -270,13 +367,20 @@ impl<'a> Talk<'a> {
         change: impl FnOnce(&mut Users) -> Result<(), String>,
     ) -> io::Result<()> {
         let shared = self.shared;
-        let Some(users) = shared.users.as_ref().filter(|_| self.level == Level::Everything) else {
-            return Ok(());
-        };
+        let Some(users) = shared.users.as_ref() else { return Ok(()) };
+        if self.level < Level::Everything {
+            return self.alert("This user may not change users.");
+        }
         let mut users: MutexGuard<Users> = users.lock().unwrap_or_else(PoisonError::into_inner);
         let result = change(&mut users);
         drop(users);
+        shared.user_changes.fetch_add(1, Ordering::Relaxed);
         result.or_else(|error| self.alert(&error))
+    }
+
+    fn edit(&mut self, label: String, commands: Vec<qlcrs_core::Command>) -> io::Result<u64> {
+        let number = self.mirror.now.number;
+        self.client.ask(Request::Apply(Proposal { label, commands, blind: false, number }))
     }
 
     fn use_widget(&mut self, id: WidgetId, command: WidgetCommand) -> io::Result<()> {
@@ -390,13 +494,8 @@ impl<'a> Talk<'a> {
         };
         let Some(step) = step else { return Ok(()) };
         *step = note;
-        let proposal = Proposal {
-            label: format!("Write a note in {}", changed.name),
-            commands: vec![qlcrs_core::Command::PutFunction(function, changed)],
-            blind: false,
-            number: now.number,
-        };
-        self.send(Request::Apply(proposal))
+        let label = format!("Write a note in {}", changed.name);
+        self.edit(label, vec![qlcrs_core::Command::PutFunction(function, changed)]).map(|_| ())
     }
 
     fn act(&mut self, action: LiveAction) -> io::Result<()> {

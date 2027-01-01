@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 
-use qlcrs_api::{Client, Request, Right};
+use qlcrs_api::{Client, Connection, ConnectionState, Request, Right, Snapshot};
 use qlcrs_core::*;
 use qlcrs_ui::{arguments, without_window};
 use qlcrs_web::testing::{Browser, Page, login, project, start_engine, upload, users};
@@ -25,6 +25,7 @@ pub fn tests() -> Vec<Test> {
         web_keypad,
         web_load_project,
         web_login,
+        web_configuration,
         web_api,
         start_web,
         start_without_window,
@@ -104,6 +105,77 @@ fn web_api() {
     browser.ask_until("getFunctionStatus|3", "Running");
     browser.send("CH|1|77");
     browser.ask("getChannelsValues|1|1", "1|77|0.#000000");
+}
+
+fn web_configuration() {
+    let find = |name: &str| match name {
+        "Loopback" => Some(env!("CARGO_BIN_EXE_story-loopback").into()),
+        "Audio" => Some(env!("CARGO_BIN_EXE_sounds").into()),
+        _ => None,
+    };
+    let mut page = Page::open_with("story-settings", None, find);
+    let mut browser = page.browser(None);
+    browser.send("QLCRS|SETTINGS");
+    let has = |now: &serde_json::Value, list: usize, name: &str| {
+        let devices = now["universes"][1]["lists"][list].as_array().unwrap();
+        devices.iter().any(|device| device["name"] == name)
+    };
+    browser.read_settings(|now| has(now, 1, "Loopback 1"));
+    browser.send("QLC+IO|OUTPUT|1|Loopback|0");
+    browser.send("QLC+IO|INPUT|2|Loopback|0");
+    let connected = |now: &Snapshot, connection| {
+        now.devices.connections.contains(&(connection, ConnectionState::Connected))
+    };
+    page.until(|now| {
+        connected(now, Connection::Output(1, 0)) && connected(now, Connection::Input(2))
+    });
+    browser.send("QLC+IO|OUTPUT|1|None|-1");
+    page.until(|now| now.show.universes[&1].outputs.is_empty());
+
+    // Each setting keeps the one before, however fast they arrive.
+    for on in [true, false, true, false, true] {
+        let to = if on { "Loopback|1" } else { "None|-1" };
+        browser.send(&format!("QLC+IO|INPUT|2|{to}"));
+        browser.send(&format!("QLC+IO|PROFILE|2|{}", if on { "Acme Pads" } else { "None" }));
+        browser.send(&format!("QLC+IO|FB|2|{to}"));
+        browser.send(&format!("QLC+IO|PASSTHROUGH|2|{on}"));
+        page.until(|now| {
+            let universe = now.show.universes.get(&2).cloned().unwrap_or_default();
+            let all = [
+                universe.input.is_some(),
+                universe.profile.as_deref() == Some("Acme Pads"),
+                universe.feedback.is_some(),
+                universe.passthrough.is_some(),
+            ];
+            all == [on; 4]
+        });
+    }
+    page.until(|now| now.show.profiles.contains_key("Acme Pads"));
+    browser.send("QLC+IO|PROFILE|2|None");
+    page.until(|now| now.show.universes[&2].profile.is_none());
+    // Without an input there is nothing that has a profile.
+    browser.send("QLC+IO|INPUT|1|None|-1");
+    browser.send("QLC+IO|PROFILE|1|Acme Pads");
+    browser.send("QLC+IO|PASSTHROUGH|1|true");
+    page.until(|now| now.show.universes[&1].passthrough.is_some());
+    page.until(|now| now.show.universes[&1].profile.is_none());
+    browser.send("QLC+IO|OUTPUT|0|Loopback|0");
+    browser.send("QLC+IO|OUTPUT|1|Loopback|0");
+    browser.expect("ALERT|Loopback 1 is used by Universe 1.");
+
+    browser.send("QLC+IO|AUDIOIN|Desk");
+    browser.send("QLC+IO|AUDIOOUT|Hall");
+    page.until(|now| {
+        let input = now.devices.sound_devices.input.as_ref();
+        input.is_some_and(|device| device.name.as_deref() == Some("Desk"))
+    });
+    page.until(|now| {
+        let output = now.devices.sound_devices.output.as_ref();
+        output.is_some_and(|device| device.name.as_deref() == Some("Hall"))
+    });
+    browser.send("QLC+IO|AUDIOOUT|__qlcplusdefault__");
+    page.until(|now| now.devices.sound_devices.output.is_none());
+    page.until(|now| now.devices.sound_devices.input.is_some());
 }
 
 fn start_web() {

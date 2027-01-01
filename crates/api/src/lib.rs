@@ -6,9 +6,11 @@
 
 mod client;
 mod files;
+pub mod lines;
 mod message;
 mod mirror;
 mod rights;
+mod sound_lines;
 
 pub use client::{Client, DEFAULT_SOCKET, ENDED, WEB_CLIENTS, socket_name};
 pub use files::{own_folder, write_whole};
@@ -19,3 +21,4 @@ pub use message::{
 };
 pub use mirror::{Mirror, OutOfStep};
 pub use rights::{ClientInfo, Right, Rights};
+pub use sound_lines::{SOUND_ROLES, SoundLine, sound_lines};

@@ -209,7 +209,10 @@ fn known_devices(inputs: &[Device], outputs: &[Device]) -> Vec<KnownDevice> {
                 known.device.id.as_ref() == Some(id) && known.name == *name
             };
             match known.iter_mut().find(same) {
-                Some(device) => device.roles.extend(roles),
+                Some(device) => {
+                    device.roles.extend(roles);
+                    device.output_line = Some(line);
+                }
                 None => known.push(KnownDevice {
                     device: DeviceRef {
                         id: Some(id.clone()),
@@ -218,6 +221,7 @@ fn known_devices(inputs: &[Device], outputs: &[Device]) -> Vec<KnownDevice> {
                     },
                     name: name.clone(),
                     roles: roles.collect(),
+                    output_line: None,
                 }),
             }
         }

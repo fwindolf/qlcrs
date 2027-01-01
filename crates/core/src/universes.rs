@@ -13,6 +13,14 @@ impl Show {
         0..self.universes.keys().last().map_or(AT_FIRST, |last| last.saturating_add(1))
     }
 
+    /// The name of a universe, or its number if it has none.
+    pub fn universe_name(&self, id: u16) -> String {
+        match self.universes.get(&id) {
+            Some(universe) if !universe.name.is_empty() => universe.name.clone(),
+            _ => format!("Universe {}", u32::from(id) + 1),
+        }
+    }
+
     /// Changes a universe. The first change puts all others of the list in the show, too, so that
     /// there are as many as before.
     pub fn change_universe(&self, id: u16, change: impl FnOnce(&mut Universe)) -> Vec<Command> {

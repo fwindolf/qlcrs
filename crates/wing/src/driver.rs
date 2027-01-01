@@ -225,7 +225,7 @@ impl State {
             let name = name(id);
             let device = DeviceRef { id: Some(name.clone()), name: None, line: Some(line) };
             let roles = [(Role::Input, Vec::new()), (Role::Feedback, Vec::new())].into();
-            KnownDevice { device, name, roles }
+            KnownDevice { device, name, roles, output_line: None }
         };
         let devices: Vec<_> = (0..).zip(self.wings.keys()).map(device).collect();
         if self.told.as_ref() != Some(&devices) {

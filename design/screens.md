@@ -192,7 +192,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | Virtual console | page | webaccess/src/webaccess | `web-console`, `web-load-project`, `web-login` | no | yes, without XY pads and speed dials, as in QLC+ |
 | Simple desk with keypad | page | webaccess/src/webaccesssimpledesk | `web-desk`, `web-keypad` | no | yes |
-| Configuration | page | webaccess/src/webaccessconfiguration | `web-configuration`, `web-login` | no | no |
+| Configuration | page | webaccess/src/webaccessconfiguration | `web-configuration`, `web-login` | no | yes, without the list of loaded fixtures |
 
 ## Without a screen
 

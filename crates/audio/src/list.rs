@@ -66,7 +66,7 @@ pub fn look() -> Vec<KnownDevice> {
             let (Ok(id), Ok(description)) = (device.id(), device.description()) else { continue };
             let (id, name) = (id.to_string(), description.name().to_owned());
             let device = DeviceRef { id: Some(id.clone()), name: Some(name.clone()), line: None };
-            let entry = || KnownDevice { device, name, roles: BTreeMap::new() };
+            let entry = || KnownDevice { device, name, roles: BTreeMap::new(), output_line: None };
             known.entry(id).or_insert_with(entry).roles.insert(role, Vec::new());
         }
     };
@@ -118,6 +118,7 @@ mod tests {
             device: DeviceRef { id: Some("1".into()), ..DeviceRef::default() },
             name: "Speaker".into(),
             roles: [(Role::Output, Vec::new())].into(),
+            output_line: None,
         };
         // It is plugged in after the second look.
         let mut list = List::new(|| match LOOKS.fetch_add(1, Relaxed) {
@@ -126,6 +127,7 @@ mod tests {
                 device: DeviceRef { id: Some("1".into()), ..DeviceRef::default() },
                 name: "Speaker".into(),
                 roles: [(Role::Output, Vec::new())].into(),
+                output_line: None,
             }],
         });
         let (replies, received) = Replies::channel();

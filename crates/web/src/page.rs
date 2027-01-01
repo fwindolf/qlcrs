@@ -21,7 +21,7 @@ const HTML: &str = "text/html; charset=utf-8";
 pub fn file(path: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match path {
         // QLC+ has a page for each of them, which people have as bookmarks.
-        "/" | "/simpleDesk" | "/keypad" => (HTML, include_bytes!("../page/index.html")),
+        "/" | "/simpleDesk" | "/keypad" | "/config" => (HTML, include_bytes!("../page/index.html")),
         "/page.css" => ("text/css; charset=utf-8", include_bytes!("../page/page.css")),
         "/page.js" => ("text/javascript; charset=utf-8", include_bytes!("../page/page.js")),
         "/regular.ttf" => (
@@ -73,11 +73,7 @@ pub fn picture(folder: Option<&Path>, show: &Show, path: &str) -> Option<(&'stat
 pub fn show(now: &Snapshot, level: Level) -> String {
     let show = &now.show;
     let project = now.project.as_ref().and_then(|path| path.file_stem());
-    let universes = show.universe_range().map(|id| {
-        let name = show.universes.get(&id).map(|universe| universe.name.as_str());
-        name.filter(|name| !name.is_empty())
-            .map_or_else(|| format!("Universe {}", id + 1), Into::into)
-    });
+    let universes = show.universe_range().map(|id| show.universe_name(id));
     let widgets: Vec<_> = show.console.iter().map(|(id, widget)| face(now, *id, widget)).collect();
     let master = told::grand_master(show, now.live.grand_master);
     let value = json!({

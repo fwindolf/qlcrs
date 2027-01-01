@@ -40,10 +40,7 @@ pub fn count(number: usize, what: &str) -> String {
 }
 
 pub fn universe_name(show: &Show, universe: u16) -> String {
-    match show.universes.get(&universe) {
-        Some(universe) if !universe.name.is_empty() => universe.name.clone(),
-        _ => format!("Universe {}", u32::from(universe) + 1),
-    }
+    show.universe_name(universe)
 }
 
 /// Universe and address, both counted from 1.

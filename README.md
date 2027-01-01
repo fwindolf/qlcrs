@@ -23,8 +23,8 @@ It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen
 only a debug build can show that list.
 
 `--web` lets browsers operate the show on port 9999, also without a window with `--nogui`. Everybody in the network can
-then do everything; `--web-auth` asks for a password once there is a user with level 100. Users are added with the
-web socket command `QLC+AUTH|ADD_USER|name|password|100`, and a file from QLC+ works with `--web-auth-file`.
+then do everything; `--web-auth` asks for a password once there is a user with level 100. Users are added on
+the Configuration page of a browser, and a file from QLC+ works with `--web-auth-file`.
 
 It starts the engine, which plays the show, or joins the one that runs already. The engine also works
 alone:

@@ -85,7 +85,12 @@ impl Driver for Os2l {
             let device = DeviceRef { id: Some(NAME.into()), name: None, line: Some(0) };
             let port = OptionKind::Number { min: 1, max: u16::MAX.into() };
             let roles = [(Role::Input, vec![DeviceOption::new(PORT_OPTION, port)])].into();
-            replies.send(Reply::Devices(vec![KnownDevice { device, name: NAME.into(), roles }]));
+            replies.send(Reply::Devices(vec![KnownDevice {
+                device,
+                name: NAME.into(),
+                roles,
+                output_line: None,
+            }]));
         }
         self.settle(replies);
     }

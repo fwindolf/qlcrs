@@ -15,7 +15,8 @@ use tungstenite::handshake::derive_accept_key;
 use tungstenite::protocol::{Role, WebSocket, WebSocketConfig};
 
 use crate::http::{From, Method, Request, Response};
-use crate::talk::Talk;
+use crate::talk::{Login, Talk};
+use crate::upload::Failed;
 use crate::users::{Level, Users};
 use crate::{PAGE, page, upload};
 
@@ -75,6 +76,8 @@ pub(crate) struct Shared {
     /// The show and the folder of its files, for pictures.
     show: Mutex<(Arc<Show>, Option<PathBuf>)>,
     connections: AtomicUsize,
+    /// How often the users changed, so that open pages notice.
+    pub user_changes: AtomicUsize,
 }
 
 /// Returns when the engine was ended.
@@ -88,6 +91,7 @@ pub fn serve(listener: TcpListener, settings: Settings) -> Result<(), WebError> 
         was_loaded: AtomicBool::new(connected.1.project.is_some()),
         show: Mutex::default(),
         connections: AtomicUsize::new(0),
+        user_changes: AtomicUsize::new(0),
     });
     let own = shared.clone();
     thread::spawn(move || accept(&listener, &own));
@@ -228,11 +232,14 @@ impl Shared {
             let text = said(&self.socket, asks);
             return tell(&mut stream, "200 OK", "", text.trim_start());
         }
-        let level = match &self.users {
-            None => Some(Level::Everything),
+        // First, so that a page notices every change after that.
+        let changes = self.user_changes.load(Ordering::Relaxed);
+        let (level, user) = match &self.users {
+            None => (Some(Level::Everything), None),
             Some(users) => {
                 let users = users.lock().unwrap_or_else(PoisonError::into_inner);
-                users.level(request.header("authorization"))
+                let header = request.header("authorization");
+                (users.level(header), users.user(header))
             }
         };
         let Some(level) = level else {
@@ -242,11 +249,21 @@ impl Shared {
         // A page that we did not make can operate the show, but not open another one.
         let level = if from == From::Here { level } else { level.min(Level::Desk) };
         match (request.method, request.path.as_str()) {
-            (Method::Get, "/qlcplusWS") => self.talk(stream, &request, level),
-            (Method::Post, "/loadProject") if level < Level::Everything => {
-                tell(&mut stream, "403 Forbidden", "", "This user may not open a project.")
+            (Method::Get, "/qlcplusWS") => {
+                self.talk(stream, &request, level, Login { user, changes })
             }
-            (Method::Post, "/loadProject") => self.load_project(stream, request, level),
+            (Method::Post, "/loadProject" | "/loadFixture" | "/replaceFixture")
+                if level < Level::Everything =>
+            {
+                tell(&mut stream, "403 Forbidden", "", "This user may not load a file.")
+            }
+            (Method::Post, "/loadProject") => self.load(stream, request, level, upload::open),
+            (Method::Post, "/loadFixture") => {
+                self.load(stream, request, level, upload::load_fixture)
+            }
+            (Method::Post, "/replaceFixture") => {
+                self.load(stream, request, level, upload::replace_fixture)
+            }
             (Method::Get, path) => {
                 let file = page::file(path).map(|(kind, content)| (kind, content.to_vec()));
                 match file.or_else(|| self.picture(path)) {
@@ -261,28 +278,38 @@ impl Shared {
         }
     }
 
-    fn load_project(
+    fn load(
         &self,
         mut stream: TcpStream,
         mut request: Request,
         level: Level,
+        load: upload::Load,
     ) -> io::Result<()> {
         let body = request.body(&mut stream, LARGEST_UPLOAD)?;
         let kind = request.header("content-type").unwrap_or_default();
         let result = match (upload::file(kind, &body), &self.projects) {
             (Some((name, content)), Some(folder)) => {
-                upload::open(&self.socket, level, folder, &name, content)
+                load(&self.socket, level, folder, &name, content)
             }
-            (_, None) => Err("There is no folder for projects.".into()),
-            (None, _) => Err("There is no file in this request.".into()),
+            (_, None) => {
+                Err(Failed::Other("There is no folder for files on this computer.".into()))
+            }
+            (None, _) => Err(Failed::Other("There is no file in this request.".into())),
         };
         match result {
-            Ok(()) => tell(&mut stream, "200 OK", "", "The project is open."),
-            Err(error) => tell(&mut stream, "422 Unprocessable Content", "", &error),
+            Ok(()) => tell(&mut stream, "200 OK", "", "The file is loaded."),
+            Err(Failed::Exists(text)) => tell(&mut stream, "409 Conflict", "", &text),
+            Err(Failed::Other(text)) => tell(&mut stream, "422 Unprocessable Content", "", &text),
         }
     }
 
-    fn talk(&self, mut stream: TcpStream, request: &Request, level: Level) -> io::Result<()> {
+    fn talk(
+        &self,
+        mut stream: TcpStream,
+        request: &Request,
+        level: Level,
+        login: Login,
+    ) -> io::Result<()> {
         let Some(key) = request.header("sec-websocket-key") else {
             return tell(&mut stream, "400 Bad Request", "", "This is no web socket.");
         };
@@ -299,7 +326,7 @@ impl Shared {
             .max_frame_size(Some(LONGEST_MESSAGE));
         let rest = request.rest.clone();
         let socket = WebSocket::from_partially_read(stream, rest, Role::Server, Some(config));
-        Talk::start(self, socket, level)?.go_on()
+        Talk::start(self, socket, level, login)?.go_on()
     }
 }
 

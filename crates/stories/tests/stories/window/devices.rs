@@ -55,7 +55,7 @@ fn known() -> BTreeMap<String, Vec<KnownDevice>> {
         let template = DeviceOption::new("initmessage", OptionKind::MidiTemplate);
         let roles = [Role::Input, Role::Output, Role::Feedback];
         let roles = roles.map(|role| (role, vec![channel.clone(), template.clone()])).into();
-        KnownDevice { device, name: "Pads".into(), roles }
+        KnownDevice { device, name: "Pads".into(), roles, output_line: None }
     };
     let options = vec![
         DeviceOption::new("outputIP", OptionKind::Address),
@@ -66,11 +66,12 @@ fn known() -> BTreeMap<String, Vec<KnownDevice>> {
         device: DeviceRef { id: Some("192.0.2.7".into()), ..DeviceRef::default() },
         name: "192.0.2.7".into(),
         roles: [(Role::Output, options)].into(),
+        output_line: None,
     };
     let sound = |name: &str, roles: &[Role]| {
         let device = DeviceRef { id: Some(name.into()), name: Some(name.into()), line: None };
         let roles = roles.iter().map(|role| (*role, Vec::new())).collect();
-        KnownDevice { device, name: name.into(), roles }
+        KnownDevice { device, name: name.into(), roles, output_line: None }
     };
     let sounds = vec![sound("Hall", &[Role::Output]), sound("Desk", &[Role::Input, Role::Output])];
     [

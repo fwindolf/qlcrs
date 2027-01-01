@@ -1,7 +1,6 @@
 //! The universes, and the devices that their values go to and come from.
 
 mod audio;
-mod lines;
 mod mapping;
 mod profile_draft;
 mod profile_editor;
@@ -27,7 +26,6 @@ use qlcrs_api::{AdapterState, ConnectionState, Snapshot};
 use qlcrs_core::{Command, Control, Feedback, Passthrough, Role, Show};
 
 use self::audio::Audio;
-use self::lines::{full_name, name_of, patches, problem};
 use self::mapping::Mapping;
 use self::profiles::Profiles;
 use crate::icons::QlcIcon;
@@ -38,6 +36,7 @@ use crate::shared::parts::{count, divider, tool, toolbar, universe_name};
 use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
 use crate::theme::colours;
+use qlcrs_api::lines::{self, full_name, name_of, patches, problem};
 
 /// How long a signal stays in sight, as in QLC+.
 const SIGNAL: Duration = Duration::from_millis(300);
