@@ -178,5 +178,12 @@ fn wizard_widgets() {
         screen.wait(cx, |session| session.is_active(red.1));
         screen.click(green.0, cx);
         screen.wait(cx, |session| session.is_active(green.1) && !session.is_active(red.1));
+        // The console opens it, too.
+        screen.click(green.0, cx);
+        screen.wait(cx, |session| !session.is_active(green.1));
+        screen.click("mode", cx);
+        screen.wait(cx, |session| !session.now().live.operating);
+        screen.click("wizard", cx);
+        assert!(is_there(screen, "wizard-next", cx));
     });
 }

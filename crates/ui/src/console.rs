@@ -52,7 +52,7 @@ use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
 use self::fade::Fader;
 use self::pad::{Nudged, Pulling};
-pub use self::tools::{CONTEXT, Edit, bindings};
+pub use self::tools::{AskWizard, CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use self::zoom::{Room, is_zoom};
 use crate::session::{Session, Status};

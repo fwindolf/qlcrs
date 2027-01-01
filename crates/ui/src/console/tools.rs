@@ -26,6 +26,7 @@ pub enum Do {
     Delete,
     Rename,
     Properties,
+    Wizard,
     Settings,
     ToFront,
     ToBack,
@@ -48,6 +49,12 @@ pub enum Do {
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = console, no_json)]
 pub struct Edit(pub Do);
+
+/// Asks the window for the function wizard, which also makes widgets.
+/// Not `OpenWizard`, because its Ctrl+W is no key of the console.
+#[derive(Clone, Debug, Default, PartialEq, Action)]
+#[action(namespace = console, no_json)]
+pub struct AskWizard;
 
 pub fn bindings() -> Vec<KeyBinding> {
     let keys = [
@@ -98,7 +105,7 @@ impl Console {
         self.is_designing()
             && session.status == Status::Connected
             && match what {
-                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Settings => true,
+                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Wizard | Do::Settings => true,
                 Do::SelectAll | Do::Cancel => true,
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
@@ -180,6 +187,7 @@ impl Console {
                     self.ask_about_properties(id, window, cx);
                 }
             }
+            Do::Wizard => window.dispatch_action(Box::new(AskWizard), cx),
             Do::Settings => self.ask_for_settings(window, cx),
             Do::ToFront => self.stack_selected(true, cx),
             Do::ToBack => self.stack_selected(false, cx),
@@ -222,9 +230,6 @@ impl Console {
                 .on_click(cx.listener(move |this, _, window, cx| _ = this.act(what, window, cx)))
                 .into_any_element()
         };
-        let later = |id: &'static str, icon, name: &'static str| {
-            tool(id, icon, name, false).into_any_element()
-        };
         let line = || divider(cx).into_any_element();
         let add = |kind| Do::Add(kind);
         // In a small window, it needs a second line.
@@ -266,7 +271,7 @@ impl Console {
             button("text-colour", QlcIcon::TextColour, "Font colour", Do::TextColour),
             button("font", QlcIcon::Font, "Font", Do::Font),
             line(),
-            later("wizard", QlcIcon::Wizard, "Fixture widget wizard: not in QLCrs yet"),
+            button("wizard", QlcIcon::Wizard, "Fixture widget wizard", Do::Wizard),
             button("settings", QlcIcon::Maintenance, "Virtual Console settings", Do::Settings),
         ])
     }

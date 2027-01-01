@@ -1021,6 +1021,9 @@ impl Render for App {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &console::AskWizard, window, cx| {
+                this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+            }))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
                 if this.page == Page::Functions {
                     this.functions.update(cx, |functions, cx| functions.new_folder(window, cx));
