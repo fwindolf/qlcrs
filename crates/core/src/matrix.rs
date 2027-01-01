@@ -62,6 +62,17 @@ pub struct MatrixText {
     pub shift: (i32, i32),
 }
 
+impl MatrixText {
+    /// What QLC+ begins with when somebody chooses a text.
+    pub fn new() -> Self {
+        Self {
+            text: " Q LIGHT CONTROLLER + ".into(),
+            motion: TextMotion::Horizontal,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextMotion {
     /// One letter after the other.

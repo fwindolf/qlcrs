@@ -584,15 +584,6 @@ fn read_matrix(show: &Show, node: Node) -> Matrix {
     matrix
 }
 
-/// What QLC+ begins with when somebody chooses a text.
-pub(crate) fn new_text() -> MatrixText {
-    MatrixText {
-        text: " Q LIGHT CONTROLLER + ".into(),
-        motion: TextMotion::Horizontal,
-        ..MatrixText::default()
-    }
-}
-
 fn read_pattern(node: Node) -> PatternRef {
     let field = |name| child_text(node, name).unwrap_or_default();
     let offset = elements(node).find(|child| child.tag_name().name() == "Offset");
@@ -605,7 +596,7 @@ fn read_pattern(node: Node) -> PatternRef {
         Some("Plain") => PatternRef::Plain,
         Some("Audio") => PatternRef::Sound,
         Some("Text") => {
-            let new = new_text();
+            let new = MatrixText::new();
             // Spaces at the end keep a gap before the text comes again.
             let content = child(node, "Content").map(|node| node.text().unwrap_or("").into());
             PatternRef::Text(MatrixText {

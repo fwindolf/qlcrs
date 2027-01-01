@@ -8,7 +8,6 @@ mod dial_form;
 mod editing;
 mod edits;
 mod feedback;
-mod font;
 mod frame;
 mod keys;
 mod looks;

@@ -1,5 +1,6 @@
 //! The editor of an RGB matrix: which pattern it draws on which fixture group, and a preview.
 
+mod drawn;
 mod preview;
 mod rules;
 
@@ -14,15 +15,16 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives, NoSteps,
-    PatternRef, Show, matrix_steps,
+    Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
+    MatrixPicture, MatrixText, NoSteps, PatternRef, Show, matrix_steps,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_script::{Description, Property, PropertyKind};
 
+use self::drawn::{Drawn, entry};
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
-use super::form::{group, label, run_order};
+use super::form::{group, label, problem as problem_line, run_order};
 use super::patterns;
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
@@ -74,6 +76,7 @@ pub struct MatrixEditor {
     function: Option<Function>,
     group: Entity<Choices<Option<GroupId>>>,
     pattern: Entity<Choices<PatternRef>>,
+    drawn: Drawn,
     drives: Entity<Choices<MatrixDrives>>,
     blend: Entity<Choices<Blend>>,
     colours: Vec<Entity<ColorPickerState>>,
@@ -167,6 +170,7 @@ impl MatrixEditor {
             function: None,
             group,
             pattern,
+            drawn: Drawn::new(window, cx),
             drives,
             blend,
             colours,
@@ -202,17 +206,23 @@ impl MatrixEditor {
     }
 
     fn list_patterns(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let plain = Choice { value: PatternRef::Plain, title: PLAIN.into() };
+        let own = [
+            (PatternRef::Plain, PLAIN),
+            (PatternRef::Text(MatrixText::new()), "Text"),
+            (PatternRef::Picture(MatrixPicture::default()), "Image"),
+            (PatternRef::Sound, "Audio Spectrum"),
+        ];
+        let own = own.map(|(value, title)| Choice { value, title: title.into() });
         let names: BTreeSet<_> =
             self.show.scripts.keys().chain(self.library.iter().flatten()).collect();
         let script = |name: &String| Choice {
             value: PatternRef::Script(name.clone()),
             title: name.clone().into(),
         };
-        let patterns = std::iter::once(plain).chain(names.into_iter().map(script)).collect();
+        let patterns = own.into_iter().chain(names.into_iter().map(script)).collect();
         self.pattern.update(cx, |field, cx| field.set_items(patterns, window, cx));
         if let Some(matrix) = self.matrix() {
-            show(&self.pattern, &matrix.pattern, window, cx);
+            show(&self.pattern, &entry(&matrix.pattern), window, cx);
         }
     }
 
@@ -255,10 +265,13 @@ impl MatrixEditor {
             self.list_patterns(window, cx);
         }
         show(&self.group, &matrix.group, window, cx);
-        show(&self.pattern, &matrix.pattern, window, cx);
+        show(&self.pattern, &entry(&matrix.pattern), window, cx);
         show(&self.drives, &matrix.drives, window, cx);
         show(&self.blend, &function.blend, window, cx);
         let shown = old.as_ref().and_then(matrix_of);
+        if shown.is_none_or(|shown| shown.pattern != matrix.pattern) {
+            self.drawn.show(&matrix.pattern, window, cx);
+        }
         for (index, picker) in self.colours.iter().enumerate() {
             let new = colour(matrix, index);
             if shown.is_none_or(|shown| colour(shown, index) != new) {
@@ -365,6 +378,12 @@ impl MatrixEditor {
     /// Reads the script first, because the colours have to fit it.
     fn use_pattern(&mut self, pattern: PatternRef, window: &mut Window, cx: &mut Context<Self>) {
         self.take_typed(cx);
+        // Choosing it again keeps the text and the picture.
+        if self.matrix().is_some_and(|matrix| entry(&matrix.pattern) == pattern) {
+            // Another one that is still being read is not wanted any more.
+            self.changing = None;
+            return;
+        }
         let session = self.session.clone();
         let known = match &pattern {
             PatternRef::Script(name) => self.show.scripts.get(name).cloned(),
@@ -464,14 +483,22 @@ impl MatrixEditor {
             (value != setting.property.value).then(|| (setting.property.name.clone(), value))
         });
         let settings: Vec<_> = settings.collect();
-        if colours.is_empty() && settings.is_empty() {
+        let pattern = self.drawn.read(&matrix.pattern, cx);
+        let is_drawn = pattern != matrix.pattern;
+        if colours.is_empty() && settings.is_empty() && !is_drawn {
             return;
         }
         let accepted = self.accepted();
-        let what = if colours.is_empty() { "Change the properties" } else { "Change the colours" };
+        let what = match (colours.is_empty(), is_drawn, &pattern) {
+            (false, ..) => "Change the colours",
+            (_, true, PatternRef::Picture(_)) => "Change the picture",
+            (_, true, _) => "Change the text",
+            _ => "Change the properties",
+        };
         self.change(what, cx, |blend, matrix| {
             colours.into_iter().for_each(|(index, new)| set_colour(matrix, index, new));
             matrix.properties.extend(settings);
+            matrix.pattern = pattern;
             fit_colours(matrix, *blend, accepted);
         });
     }
@@ -622,10 +649,24 @@ impl MatrixEditor {
             })
             .collect();
         let colours = has_colours.then(|| self.colour_fields(cx));
+        let drawn = self.matrix().map(|matrix| matrix.pattern.clone());
+        let drawn = drawn.map(|pattern| self.drawn.groups(&pattern, cx)).unwrap_or_default();
+        let devices = &self.session.read(cx).now().devices;
+        let problem = match self.matrix().map(|matrix| &matrix.pattern) {
+            Some(PatternRef::Sound) => devices.input_problem.clone(),
+            _ => devices.matrix_problems.get(&self.id).cloned(),
+        };
+        // Below the fields, so that none moves when it comes.
+        let problem =
+            problem.map(|text| div().id("problem").test_support().child(problem_line(text, cx)));
         v_flex()
             .flex_shrink_0()
+            // Room for the mark of the focus.
+            .pr_1()
             .gap_4()
             .child(pattern.children(colours))
+            .children(drawn)
+            .children(problem)
             .when(!settings.is_empty(), |all| all.child(group("Properties").children(settings)))
     }
 
@@ -751,15 +792,15 @@ impl Field {
 impl Render for MatrixEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let group = self.matrix().and_then(|matrix| matrix.group);
+        let plays_sound = self.matrix().is_some_and(|matrix| matrix.pattern == PatternRef::Sound);
+        let dark = |why: &'static str| {
+            let dark = h_flex().size_full().justify_center().bg(black()).text_color(white());
+            dark.child(why).into_any_element()
+        };
         let stage = match group {
+            None => dark("No fixture group to control"),
+            Some(_) if plays_sound => dark("The preview cannot show sound yet"),
             Some(_) => self.preview.clone().into_any_element(),
-            None => h_flex()
-                .size_full()
-                .justify_center()
-                .bg(black())
-                .text_color(white())
-                .child("No fixture group to control")
-                .into_any_element(),
         };
         let stage = div()
             .id("matrix-preview")
@@ -894,7 +935,7 @@ mod tests {
         screen.click(("function", COLUMNS.0 as usize), cx);
         screen.wait(cx, |session| matches!(session.status, Status::Connected));
         screen.settle(cx);
-        // The patterns are Plain Color, Column, Rows and Stripes.
+        // Rows comes after Column.
         screen.click("pattern", cx);
         screen.press(&["down", "enter"], cx);
         let rows = PatternRef::Script("Rows".into());

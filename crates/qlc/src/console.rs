@@ -12,7 +12,6 @@ use qlcrs_core::{
 };
 use roxmltree::Node;
 
-use crate::function::new_text;
 use crate::library::Library;
 use crate::project::{Import, Skipped};
 use crate::write::Part;
@@ -608,7 +607,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
             let pattern = match name {
                 "Plain Color" => PatternRef::Plain,
                 "Audio Spectrum" => PatternRef::Sound,
-                "Text" => PatternRef::Text(new_text()),
+                "Text" => PatternRef::Text(MatrixText::new()),
                 name if !is_known_matrix_control(&kind, name) => {
                     (self.skip)(format!("VirtualConsole/Matrix/{name}"));
                     return None;
@@ -628,7 +627,7 @@ impl<F: FnMut(String)> Reader<'_, F> {
         }
         if kind == "Text" {
             let text = child(node, "Resource").and_then(|node| node.text()).unwrap_or("").into();
-            let text = MatrixText { text, ..new_text() };
+            let text = MatrixText { text, ..MatrixText::new() };
             return Some(MatrixSetting::Pattern(PatternRef::Text(text), BTreeMap::new()));
         }
         if !is_known_matrix_control(&kind, "") {

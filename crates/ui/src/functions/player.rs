@@ -8,6 +8,7 @@ use gpui_kit::*;
 use qlcrs_api::Devices;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Script, Show};
 
+use crate::functions::form::problem;
 use crate::functions::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -126,17 +127,8 @@ impl Render for Player {
             FunctionKind::Script(_) if !parts.is_empty() => Some("Commands"),
             _ => None,
         };
-        let look = colours(cx);
-        let problems = problems_of(&session.now().devices, id).into_iter().map(|problem| {
-            h_flex()
-                .px_3()
-                .py_2()
-                .gap_3()
-                .text_sm()
-                .bg(look.danger_soft)
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink))
-                .child(div().flex_1().min_w_0().child(problem))
-        });
+        let problems = problems_of(&session.now().devices, id);
+        let problems: Vec<_> = problems.into_iter().map(|text| problem(text, cx)).collect();
         let parts: Vec<_> = (parts.into_iter().enumerate())
             .map(|(index, line)| self.row(index, line, cx).into_any_element())
             .collect();
@@ -154,7 +146,13 @@ impl Render for Player {
             )
             .children(problems)
             .child(
-                div().px_3().pt_3().pb_1().text_sm().text_color(look.ink_muted).children(heading),
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .text_sm()
+                    .text_color(colours(cx).ink_muted)
+                    .children(heading),
             )
             .child(v_flex().id("parts").flex_1().min_h_0().overflow_y_scroll().children(parts))
     }

@@ -1,6 +1,6 @@
-//! Fonts in the notation of Qt, as QLC+ saves them with each widget.
+//! Fonts in the notation of Qt, as QLC+ saves them with widgets and matrices.
 
-/// What a widget asks for. A font that this computer does not have is replaced by the system.
+/// What a widget or a matrix asks for. A font that this computer does not have is replaced by the system.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QtFont {
     pub family: String,
@@ -16,6 +16,13 @@ pub struct QtFont {
 /// Points are parts of an inch, and QLC+ counts 96 pixels for each.
 const PIXELS_PER_POINT: f32 = 96.0 / 72.0;
 const SIZES: std::ops::RangeInclusive<f32> = 1.0..=500.0;
+
+/// The font where nobody chose one.
+impl Default for QtFont {
+    fn default() -> Self {
+        Self::new("Arial", 9)
+    }
+}
 
 impl QtFont {
     pub fn new(family: &str, points: u32) -> Self {

@@ -5,8 +5,10 @@ mod picture;
 mod text;
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
+use image::ImageError;
 use qlcrs_core::{MatrixPicture, MatrixText, Pattern, PatternSource};
 use qlcrs_script::{Description, JavaScript};
 
@@ -79,7 +81,12 @@ impl PatternSource for Patterns {
             let read = pictures.read(&file, &picture);
             match read {
                 Ok(picture) => Ok(Box::new(picture) as _),
-                Err(error) => Err(format!("cannot show {}: {error}", file.display())),
+                Err(ImageError::IoError(error)) if error.kind() == ErrorKind::NotFound => {
+                    Err(format!("There is no picture {}.", file.display()))
+                }
+                Err(error) => {
+                    Err(format!("The picture {} cannot be shown: {error}.", file.display()))
+                }
             }
         };
         Box::new(match &self.background {

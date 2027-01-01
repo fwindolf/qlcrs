@@ -17,8 +17,8 @@ use qlcrs_core::{
 };
 
 use super::Console;
-use super::font::QtFont;
 use crate::icons::QlcIcon;
+use crate::shared::font::QtFont;
 use crate::shared::parts::{number, play_sign};
 use crate::theme::{Colours, colours, sizes};
 

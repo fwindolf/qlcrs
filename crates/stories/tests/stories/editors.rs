@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Modifiers, SharedString, TestAppContext, point, px};
+use gpui_kit::{AppContext, ElementId, Modifiers, SharedString, TestAppContext, point, px};
 use qlcrs_core::{
     Blend, Chaser, ChaserStep, Command, FOREVER, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives, PatternRef, RunOrder, Scene, Sequence,
-    Speed, SpeedSource, Timing,
+    FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives, MatrixPicture, MatrixText, PatternRef,
+    PictureMotion, RunOrder, Scene, Sequence, Speed, SpeedSource, TextMotion, Timing,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::Screen;
@@ -47,7 +47,11 @@ pub fn tests() -> Vec<Test> {
         sequence_new_step_copies,
         sequence_channels,
         matrix_group,
-        matrix_pattern but "text, image and audio are missing",
+        matrix_pattern,
+        matrix_text,
+        matrix_image,
+        matrix_offset,
+        matrix_audio_spectrum but "the preview stays dark",
         matrix_colours,
         matrix_reset_colour,
         matrix_pattern_options,
@@ -634,13 +638,11 @@ fn matrix_group() {
 
 fn matrix_pattern() {
     in_matrix("story-matrix-pattern", |screen, cx| {
-        screen.click("pattern", cx);
-        screen.press(&["up", "enter"], cx);
-        wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
+        choose_own(screen, 4, |pattern| *pattern == PatternRef::Plain, cx);
         // What comes with QLC+ is there too, also when no matrix of the show uses it yet.
         let has = |session: &Session| session.now().show.scripts.contains_key("Rows");
         assert!(!screen.session.read_with(cx, |session, _| has(session)));
-        choose(screen, "pattern", 2, cx);
+        choose(screen, "pattern", 5, cx);
         let rows = PatternRef::Script("Rows".into());
         wait_for_matrix(screen, |matrix| matrix.pattern == rows, cx);
         assert!(screen.session.read_with(cx, |session, _| has(session)));
@@ -648,6 +650,120 @@ fn matrix_pattern() {
         screen.click("undo", cx);
         wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
         assert!(!screen.session.read_with(cx, |session, _| has(session)));
+        // Going back before the engine has sent the script keeps the old one.
+        choose(screen, "pattern", 5, cx);
+        screen.click("pattern", cx);
+        screen.press(&["up", "up", "up", "up", "up", "enter"], cx);
+        screen.settle(cx);
+        wait_for_matrix(screen, |matrix| matrix.pattern == PatternRef::Plain, cx);
+    });
+}
+
+/// Chooses a pattern that is `up` places above the script of the test.
+fn choose_own(
+    screen: &Screen,
+    up: usize,
+    wanted: impl Fn(&PatternRef) -> bool,
+    cx: &mut TestAppContext,
+) {
+    screen.click("pattern", cx);
+    screen.press(&vec!["up"; up], cx);
+    screen.press(&["enter"], cx);
+    wait_for_matrix(screen, |matrix| wanted(&matrix.pattern), cx);
+}
+
+fn type_into(screen: &Screen, field: impl Into<ElementId>, text: &str, cx: &mut TestAppContext) {
+    screen.click(field, cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+    screen.press(&["enter"], cx);
+}
+
+fn matrix_text() {
+    in_matrix("story-matrix-text", |screen, cx| {
+        let wait = |wanted: &dyn Fn(&MatrixText) -> bool, cx: &mut TestAppContext| {
+            let is =
+                |matrix: &Matrix| matches!(&matrix.pattern, PatternRef::Text(text) if wanted(text));
+            wait_for_matrix(screen, is, cx);
+        };
+        choose_own(screen, 3, |pattern| matches!(pattern, PatternRef::Text(_)), cx);
+        // What QLC+ starts with.
+        wait(&|text| text.text == " Q LIGHT CONTROLLER + ", cx);
+        wait(&|text| text.motion == TextMotion::Horizontal, cx);
+        type_into(screen, "text", "Hi", cx);
+        wait(&|text| text.text == "Hi", cx);
+        choose(screen, "Animation", 1, cx);
+        wait(&|text| text.motion == TextMotion::Vertical, cx);
+        screen.click("font", cx);
+        screen.click("Bold", cx);
+        screen.click("take", cx);
+        wait(&|text| text.font == "Arial,9,-1,5,75,0,0,0,0,0", cx);
+        // To choose it again changes nothing.
+        screen.click("pattern", cx);
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        wait(&|text| text.text == "Hi", cx);
+    });
+}
+
+fn matrix_image() {
+    in_matrix("story-matrix-image", |screen, cx| {
+        choose_own(screen, 2, |pattern| matches!(pattern, PatternRef::Picture(_)), cx);
+        type_into(screen, "picture", "missing.png", cx);
+        choose(screen, "Animation", 1, cx);
+        let wanted = PatternRef::Picture(MatrixPicture {
+            file: "missing.png".into(),
+            motion: PictureMotion::Horizontal,
+            shift: (0, 0),
+        });
+        wait_for_matrix(screen, |matrix| matrix.pattern == wanted, cx);
+        screen.wait(cx, |session| session.now().devices.matrix_problems.contains_key(&EDITED));
+        assert!(is_there(screen, "problem", cx));
+
+        let folder = screen.session.read_with(cx, |session, _| session.now().folder.clone());
+        let folder = folder.expect("the project is a file");
+        for (chosen, wanted) in [
+            (folder.join("pictures").join("logo.png"), "pictures/logo.png"),
+            ("/elsewhere/logo.png".into(), "/elsewhere/logo.png"),
+        ] {
+            screen.click("open-picture", cx);
+            cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+            let is = |pattern: &PatternRef| matches!(pattern, PatternRef::Picture(picture) if picture.file == wanted);
+            wait_for_matrix(screen, |matrix| is(&matrix.pattern), cx);
+        }
+    });
+}
+
+fn matrix_offset() {
+    in_matrix("story-matrix-offset", |screen, cx| {
+        choose_own(screen, 3, |pattern| matches!(pattern, PatternRef::Text(_)), cx);
+        type_into(screen, key("X"), "-300", cx);
+        type_into(screen, key("Y"), "2", cx);
+        let wait = |shift, cx: &mut TestAppContext| {
+            let is = |matrix: &Matrix| matches!(&matrix.pattern, PatternRef::Text(text) if text.shift == shift);
+            wait_for_matrix(screen, is, cx);
+        };
+        wait((-255, 2), cx);
+        // A project can have other texts and offsets than anybody can type here.
+        let edited = |session: &Session| session.now().show.functions[&EDITED].clone();
+        let mut function = screen.session.read_with(cx, |session, _| edited(session));
+        if let FunctionKind::Matrix(matrix) = &mut function.kind {
+            let text = MatrixText { text: "a\tb".into(), shift: (300, 0), ..MatrixText::new() };
+            matrix.pattern = PatternRef::Text(text);
+        }
+        apply(screen, vec![Command::PutFunction(EDITED, function)], cx);
+        wait((300, 0), cx);
+        type_into(screen, key("Y"), "1", cx);
+        wait((300, 1), cx);
+        let keeps = |matrix: &Matrix| matches!(&matrix.pattern, PatternRef::Text(text) if text.text == "a\tb");
+        wait_for_matrix(screen, keeps, cx);
+    });
+}
+
+fn matrix_audio_spectrum() {
+    in_matrix("story-matrix-sound", |screen, cx| {
+        choose_own(screen, 1, |pattern| *pattern == PatternRef::Sound, cx);
+        assert!(is_there(screen, ("color", 1_usize), cx), "it has two colours");
     });
 }
 
