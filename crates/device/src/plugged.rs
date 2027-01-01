@@ -215,7 +215,9 @@ impl<D: Device> Plugged<D> {
 
     /// Gives each line its device.
     fn connect(&mut self, replies: &Replies) {
-        self.workers.retain(|_, worker| !worker.is_over());
+        // One that hangs may never let go, and would be in the way of the device when it is back.
+        let is_stuck = |worker: &Worker<Orders>| worker.hangs() && worker.orders().is_over;
+        self.workers.retain(|_, worker| !worker.is_over() && !is_stuck(worker));
         let Some(devices) = self.devices.lock().expect("nobody panics here").clone() else {
             return;
         };
@@ -409,6 +411,36 @@ mod tests {
             Ok(())
         });
         assert_eq!(started.recv_timeout(LONGEST).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn a_device_that_hangs_is_told_and_opened_again_when_it_is_back() {
+        let (sender, opened) = mpsc::channel();
+        let mut plugged = with_input(move |job, _, _| {
+            job.connected();
+            sender.send(()).unwrap();
+            loop {
+                thread::park();
+            }
+        });
+        opened.recv_timeout(LONGEST).unwrap();
+        let (replies, received) = Replies::channel();
+        let hangs = LineState::Failed("The device does not answer".into());
+        let hangs = Reply::Line { line: LineId(1), state: hangs };
+        let until = Instant::now() + LONGEST;
+        while !received.try_iter().any(|reply| reply == hangs) {
+            assert!(Instant::now() < until, "nobody is told");
+            plugged.idle(&replies);
+            thread::sleep(Duration::from_millis(10));
+        }
+        while opened.try_recv().is_err() {
+            assert!(Instant::now() < until, "it is in the way for ever");
+            for devices in [vec![], vec![], vec![Pad]] {
+                *plugged.devices.lock().unwrap() = Some(devices);
+                plugged.idle(&replies);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
