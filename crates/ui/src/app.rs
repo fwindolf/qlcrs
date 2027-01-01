@@ -440,10 +440,14 @@ impl App {
             let prompt = tr!("Open a QLC+ project");
             this.choose(false, prompt, window, cx, move |this, path, window, cx| {
                 let session = this.session.read(cx);
-                match session.version() == given_up && !session.now().live.operating {
-                    true => this.open(path, cx),
+                if session.now().live.operating {
+                    let text = tr!("The project was not opened, because the show is running now.");
+                    this.session.update(cx, |session, cx| session.tell(text, cx));
+                } else if session.version() == given_up {
+                    this.open(path, cx);
+                } else {
                     // The show went on while the user looked for the file.
-                    false => this.replace_show(window, cx, |this, _, cx| this.open(path, cx)),
+                    this.replace_show(window, cx, |this, _, cx| this.open(path, cx));
                 }
             });
         });

@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt;
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use futures::channel::mpsc::{Receiver, channel};
 use futures::channel::oneshot;
+use futures::executor::block_on;
+use futures::{SinkExt, StreamExt};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
 use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
@@ -16,6 +17,8 @@ use qlcrs_language::{heard, tr};
 use crate::launch::{Connected, Launch, LaunchError, WebPage};
 
 const RETRY: Duration = Duration::from_secs(2);
+/// The rest stays with the connection.
+const MOST_WAITING: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -172,7 +175,7 @@ pub struct OpenFunction(pub FunctionId);
 
 impl EventEmitter<OpenFunction> for Session {}
 
-type Messages = UnboundedReceiver<FromEngine>;
+type Messages = Receiver<FromEngine>;
 
 impl Session {
     fn start_project(&mut self) {
@@ -183,12 +186,6 @@ impl Session {
     }
 
     pub fn new(launch: Launch, project: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        // The last requests, like the one that ends the engine, must not end with the program.
-        cx.on_app_quit(|this, cx| {
-            let client = this.client.take();
-            cx.background_spawn(async move { client.map(Client::finish).unwrap_or_default() })
-        })
-        .detach();
         Self {
             status: Status::Connecting,
             mirror: Mirror::default(),
@@ -296,6 +293,12 @@ impl Session {
             Some(Command::PutFunction(_, function)) => Some(function),
             _ => self.now().show.functions.get(&id),
         }
+    }
+
+    /// Waits for the last requests to be sent. One of them can be the one that ends the engine.
+    pub fn finish(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let client = self.client.take();
+        cx.background_spawn(async move { client.map(Client::finish).unwrap_or_default() })
     }
 
     /// An edit or action. Its effect arrives as an event, like that of any other client.
@@ -793,12 +796,13 @@ enum Asker {
     Result(oneshot::Sender<Result<Answer, String>>),
 }
 
-/// Like [`Launch::connect`], but the messages can be awaited.
+/// Like [`Launch::connect`], but the messages can be awaited. A window that hangs does not take them,
+/// so the engine notices it and lets go of what it holds.
 fn connect(launch: &Launch) -> Result<(Client, Snapshot, Messages), LaunchError> {
     let Connected { client, snapshot, messages, .. } = launch.connect()?;
-    let (forward, awaited) = unbounded();
+    let (mut forward, awaited) = channel(MOST_WAITING);
     std::thread::spawn(move || {
-        messages.into_iter().try_for_each(|message| forward.unbounded_send(message))
+        messages.into_iter().try_for_each(|message| block_on(forward.send(message)))
     });
     Ok((client, snapshot, awaited))
 }

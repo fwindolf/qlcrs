@@ -56,6 +56,9 @@ fn main() {
                 }
                 session
             });
+            // It keeps the session, which would end with the window otherwise.
+            let last = session.clone();
+            cx.on_app_quit(move |cx| last.update(cx, |session, cx| session.finish(cx))).detach();
             cx.new(|cx| {
                 let app = App::new(session, window, cx);
                 app.place_close_button(options.close_button, cx);
