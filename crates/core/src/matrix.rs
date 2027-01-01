@@ -355,9 +355,9 @@ pub(crate) struct Canvas {
 }
 
 impl Canvas {
-    /// `None` without a fixture group.
+    /// `None` without a fixture group, or if that is too large.
     pub fn of(show: &Show, matrix: &Matrix) -> Option<Self> {
-        let group = show.groups.get(&matrix.group?)?;
+        let group = show.groups.get(&matrix.group?).filter(|group| !group.is_too_large())?;
         let script = match &matrix.pattern {
             PatternRef::Plain
             | PatternRef::Text(_)
@@ -572,12 +572,15 @@ fn load(
     }
 }
 
+/// A script can ask for any number. Those of QLC+ use up to 5.
+const MOST_COLOURS: usize = 256;
+
 fn send_colours(matrix: &Matrix, pattern: &mut dyn Pattern) {
     if matrix.colours.is_empty() {
         return;
     }
     let colour = |index| matrix.colours.get(index).copied().flatten();
-    let count = pattern.colour_count();
+    let count = pattern.colour_count().min(MOST_COLOURS);
     let colours = (0..count).map(|index| colour(index).map_or(0, |rgb| 0xff00_0000 | rgb));
     pattern.set_colours(&colours.collect::<Vec<_>>());
 }
@@ -612,7 +615,7 @@ pub struct MatrixPreview {
 }
 
 impl MatrixPreview {
-    /// `None` if the function is no matrix or has no fixture group.
+    /// `None` if the function is no matrix, has no fixture group or one that is too large.
     pub fn new(show: &Show, function: &Function, source: &mut dyn PatternSource) -> Option<Self> {
         let FunctionKind::Matrix(matrix) = &function.kind else { return None };
         let canvas = Canvas::of(show, matrix)?;

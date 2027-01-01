@@ -1,6 +1,7 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -323,14 +324,15 @@ fn the_steps_of_a_matrix_are_what_it_sends() {
 #[test]
 fn the_steps_of_a_ping_pong_go_there_and_back_once() {
     let mut show = stage(matrix(columns())).show().clone();
-    let mut count = |width, order| {
+    let mut count = |width, size: &str, order| {
         show.groups.get_mut(&GROUP).unwrap().width = width;
-        let steps = matrix_steps(&show, &Matrix { order, ..columns() }, &mut Scripts);
+        let properties = [("size".into(), size.into())].into();
+        let steps = matrix_steps(&show, &Matrix { order, properties, ..columns() }, &mut Scripts);
         steps.map(|steps| steps.len())
     };
-    assert_eq!(count(4, RunOrder::Loop), Ok(4));
-    assert_eq!(count(4, RunOrder::PingPong), Ok(6), "neither end comes twice");
-    assert_eq!(count(1_000_000, RunOrder::Loop), Err(NoSteps::TooMany));
+    assert_eq!(count(4, "1", RunOrder::Loop), Ok(4));
+    assert_eq!(count(4, "1", RunOrder::PingPong), Ok(6), "neither end comes twice");
+    assert_eq!(count(999, "100", RunOrder::Loop), Err(NoSteps::TooMany));
 }
 
 const DESK: WidgetId = WidgetId(0);
@@ -904,4 +906,88 @@ fn a_tap_begins_the_round_with_what_waited() {
     playback.operate(DeskAction::Dial(OTHER, DialAction::Tap));
     let sent = play(&mut playback, 1).remove(0);
     assert_eq!([sent[2], sent[3]], [0, 255]);
+}
+
+#[test]
+fn a_matrix_on_a_group_that_is_too_large_does_nothing() {
+    for (width, height, plays) in
+        [(999, 999, true), (1000, 1, false), (1, 1000, false), (u32::MAX, u32::MAX, false)]
+    {
+        let mut history = stage(matrix(plain(0xff0000)));
+        let (&id, group) = history.show().groups.first_key_value().unwrap();
+        let group = FixtureGroup { width, height, ..group.clone() };
+        history.apply("test", "Resize", vec![Command::PutGroup(id, group)]).unwrap();
+        let mut playback = playback(&history);
+        let (&id, function) = history.show().functions.first_key_value().unwrap();
+        playback.act(LiveAction::Start(id));
+        let lit = play(&mut playback, 2)[1].iter().any(|value| *value > 0);
+        assert_eq!(lit, plays, "{width} x {height}");
+        assert_eq!(MatrixPreview::new(history.show(), function, &mut Scripts).is_some(), plays);
+    }
+}
+
+/// Says that it accepts any number of colours.
+#[derive(Debug)]
+struct Greedy {
+    got: Arc<AtomicUsize>,
+}
+
+impl Pattern for Greedy {
+    fn colour_count(&mut self) -> usize {
+        i32::MAX as usize
+    }
+    fn set_colours(&mut self, colours: &[u32]) {
+        self.got.store(colours.len(), Ordering::Relaxed);
+    }
+    fn set_property(&mut self, _name: &str, _value: &str) -> bool {
+        false
+    }
+    fn property(&mut self, _name: &str) -> Option<String> {
+        None
+    }
+    fn colours(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    fn step_count(&mut self, _width: u32, _height: u32) -> i32 {
+        1
+    }
+    fn draw(&mut self, width: u32, height: u32, _colour: u32, _step: i32) -> Option<Pixels> {
+        Some(vec![vec![0; width as usize]; height as usize])
+    }
+}
+
+#[derive(Debug)]
+struct GreedySource {
+    got: Arc<AtomicUsize>,
+}
+
+impl PatternSource for GreedySource {
+    fn script(&mut self, _source: &str) -> Option<Box<dyn Pattern>> {
+        Some(Box::new(Greedy { got: self.got.clone() }))
+    }
+    fn text(&mut self, _text: &MatrixText) -> Box<dyn Pattern> {
+        unreachable!("the matrix has a script")
+    }
+    fn picture(&mut self, _picture: &MatrixPicture) -> Box<dyn Pattern> {
+        unreachable!("the matrix has a script")
+    }
+    fn run(
+        &mut self,
+        _source: &str,
+        _channels: BTreeMap<FixtureId, u32>,
+    ) -> Option<Box<dyn RunningScript>> {
+        None
+    }
+    fn begin_tick(&mut self) {}
+}
+
+#[test]
+fn a_script_that_wants_endless_colours_gets_enough() {
+    let history = stage(matrix(columns()));
+    let got = Arc::new(AtomicUsize::new(0));
+    let function = history.show().functions.first_key_value().unwrap().1;
+    let mut source = GreedySource { got: got.clone() };
+    assert!(MatrixPreview::new(history.show(), function, &mut source).is_some());
+    let count = got.load(Ordering::Relaxed);
+    assert!((5..=1000).contains(&count), "{count}");
 }

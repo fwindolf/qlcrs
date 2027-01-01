@@ -680,3 +680,33 @@ fn a_sequence_needs_a_scene() {
     assert_eq!(of("Scene"), (vec![1, 2], vec![left_out("Itself")]));
     assert_eq!(of("Collection"), (vec![1], vec![left_out("Steps"), left_out("Itself")]));
 }
+
+#[test]
+fn names_what_is_larger_than_any_device() {
+    let of = |[manufacturer, model]: [&str; 2], channels: u32| {
+        let file = format!(
+            "<Workspace><Engine><Fixture><Manufacturer>{manufacturer}</Manufacturer><Model>{model}</Model>\
+             <Mode>RGB</Mode><ID>0</ID><Name>Wall</Name><Universe>0</Universe><Address>0</Address>\
+             <Channels>{channels}</Channels></Fixture></Engine></Workspace>"
+        );
+        read_project(&file, &library()).unwrap()
+    };
+    for kind in [["Generic", "Generic"], ["Generic", "RGBPanel"], ["Acme", "Laser"]] {
+        assert_eq!(of(kind, 512).show.fixtures.len(), 1, "{kind:?}");
+        for channels in [513, u32::MAX] {
+            let import = of(kind, channels);
+            assert_eq!(import.skipped, [Skipped::TooManyChannels { fixture: "Wall".into() }]);
+            assert!(import.show.fixtures.is_empty());
+        }
+    }
+    for (size, is_told) in [(999, false), (1000, true), (u32::MAX, true)] {
+        let file = format!(
+            r#"<Workspace><Engine><FixtureGroup ID="0"><Name>Wall</Name><Size X="{size}" Y="2"/>
+            </FixtureGroup></Engine></Workspace>"#
+        );
+        let import = read_project(&file, &library()).unwrap();
+        let told = [Skipped::LargeGroup { name: "Wall".into() }];
+        assert_eq!(import.skipped, told[..usize::from(is_told)]);
+        assert_eq!(import.show.groups[&GroupId(0)].width, size, "it is saved again");
+    }
+}

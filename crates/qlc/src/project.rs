@@ -54,6 +54,10 @@ pub enum Skipped {
     NoNumber { name: String },
     /// The fixture shares DMX addresses with an earlier one. QLC+ drops it too.
     Overlapping { fixture: String },
+    /// The fixture has more channels than a universe, so it is left out.
+    TooManyChannels { fixture: String },
+    /// The fixture group has more columns or rows than QLC+ allows, so its matrices do nothing.
+    LargeGroup { name: String },
     /// The fixture does not fit at its address, which is counted from 1. QLC+ moves it, too, unless
     /// it may be in two universes.
     Moved { fixture: String, address: u32 },
@@ -107,6 +111,12 @@ impl fmt::Display for Skipped {
             }
             Self::Overlapping { fixture } => {
                 write!(f, "{fixture}: left out, because its addresses are taken")
+            }
+            Self::TooManyChannels { fixture } => {
+                write!(f, "{fixture}: left out, because it has more than {UNIVERSE_SIZE} channels")
+            }
+            Self::LargeGroup { name } => {
+                write!(f, "{name}: this fixture group is too large, so its matrices do nothing")
             }
             Self::Moved { fixture, address } => {
                 write!(f, "{fixture}: starts at address 1, because it does not fit at {address}")
@@ -420,6 +430,9 @@ impl Import {
         let heads =
             heads.into_iter().map(|((y, x), (fixture, head))| GroupHead { x, y, fixture, head });
         group.heads = heads.filter(|at| self.show.fixtures.contains_key(&at.fixture)).collect();
+        if group.is_too_large() {
+            self.skipped.push(Skipped::LargeGroup { name: group.name.clone() });
+        }
         self.show.groups.insert(GroupId(id), group);
         self.parts.insert(node.id(), Part::Group(GroupId(id)));
     }
@@ -507,7 +520,17 @@ impl Import {
             self.skipped.push(Skipped::NoNumber { name });
             return;
         }
+        let (manufacturer, model, mode) = fixture_type(node);
+        let key = DefKey(format!("{manufacturer}/{model}"));
+        let known = own.get(&key).or_else(|| library.get(&key));
+        let known = known.filter(|def| def.mode(mode).is_some());
         let count = number(field("Channels")).max(1) as usize;
+        // The others have as many as their definition says.
+        let is_made_of_count = known.is_none() || matches!(model, "Generic" | "RGBPanel");
+        if is_made_of_count && count > UNIVERSE_SIZE {
+            self.skipped.push(Skipped::TooManyChannels { fixture: name });
+            return;
+        }
         let mut address = number(field("Address"));
         if address as usize + count > UNIVERSE_SIZE {
             self.skipped
@@ -518,9 +541,6 @@ impl Import {
             skip("Fixture/CrossUniverse".into());
         }
 
-        let (manufacturer, model, mode) = fixture_type(node);
-        let key = DefKey(format!("{manufacturer}/{model}"));
-        let known = own.get(&key).or_else(|| library.get(&key));
         let (def, mode) = match model {
             "Generic" => self.add_mode("Generic", "Generic", GenericMode::dimmers(count)),
             "RGBPanel" => {
@@ -532,7 +552,7 @@ impl Import {
                 }
                 self.add_mode("Generic", "RGBPanel", pixels)
             }
-            _ => match known.filter(|def| def.mode(mode).is_some()) {
+            _ => match known {
                 Some(def) => {
                     self.show.definitions.entry(key.clone()).or_insert_with(|| def.clone());
                     (key, mode.to_owned())

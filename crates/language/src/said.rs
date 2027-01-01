@@ -192,6 +192,8 @@ pub const SAID: &[&str] = &[
     "{name}: left out, because script {script} was not found",
     "{name}: left out, because the number {number} stands for nothing",
     "{fixture}: left out, because its addresses are taken",
+    "{fixture}: left out, because it has more than {count} channels",
+    "{name}: this fixture group is too large, so its matrices do nothing",
     "{fixture}: starts at address 1, because it does not fit at {address}",
     "function {id} does not start with the show, because it is missing",
     "{name}: left out, because {what} is not supported yet",

@@ -17,6 +17,16 @@ pub struct FixtureGroup {
     pub heads: Vec<GroupHead>,
 }
 
+impl FixtureGroup {
+    /// The editor of QLC+ allows as many columns and rows.
+    const MOST: u32 = 999;
+
+    /// No matrix plays on it, because its pictures would take too much time and memory.
+    pub fn is_too_large(&self) -> bool {
+        self.width.max(self.height) > Self::MOST
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupHead {
     pub x: u32,
