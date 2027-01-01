@@ -3,10 +3,10 @@ use std::path::Path;
 
 use qlcrs_core::{
     Area, AudioTriggers, BandScale, BarDrives, Border, Button, ButtonAction, ClickAndGo, Clock,
-    ClockKind, Colour, ConsoleSize, Control, CueList, Frame, Level, MatrixPart, MatrixSetting,
-    MatrixWidget, PadAxis, PadRange, PatternRef, PlayButtons, PresetAction, Primary, SideFader,
-    Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId,
-    WidgetKind, XyPad,
+    ClockKind, Colour, ConsoleSize, Control, CueList, Elsewhere, Frame, Level, MatrixPart,
+    MatrixSetting, MatrixWidget, PadAxis, PadRange, PatternRef, PlayButtons, PresetAction, Primary,
+    SideFader, Signal, SkipWhenStopped, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
+    WidgetId, WidgetKind, XyPad,
 };
 
 use super::element::{Element, Part};
@@ -153,7 +153,12 @@ pub(super) fn differences(wanted: &Writer, found: &Writer, folder: Option<&Path>
         }
         let is_same = found.show.console.get(&id).is_some_and(|other| {
             let is_in_place = widget.parent.is_none() || widget.parent == other.parent;
-            is_in_place && found.widget(id, other) == element
+            // Neither version knows all that a solo frame can do with others.
+            let elsewhere =
+                |widget: &Widget| widget.frame().and_then(|frame| Some(frame.solo?.elsewhere));
+            is_in_place
+                && found.widget(id, other) == element
+                && elsewhere(other) == elsewhere(widget)
         });
         // QLCrs does not write all that this version has for these.
         let is_partly = matches!(
@@ -843,6 +848,9 @@ impl Writer<'_> {
         element.field("ShowEnableButton", flag(frame.show_enable_button));
         if let Some(solo) = frame.solo {
             element.field("Mixing", flag(solo.mixing));
+            if self.is_qlc5() {
+                element.field("ExcludeMonitored", flag(solo.elsewhere != Elsewhere::Stops));
+            }
         }
         element.field("Collapsed", flag(frame.collapsed));
         element.field("Disabled", flag(!frame.enabled));

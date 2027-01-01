@@ -30,10 +30,10 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use qlcrs_core::{
-    BeatSource, Button, ButtonAction, DeskAction, DeskLight, Function, FunctionId, FunctionKind,
-    GrandMaster, LiveAction, Matrix, MatrixDrives, PatternRef, Plan, Playback, RunOrder, Script,
-    Show, SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE,
-    Values, Widget, WidgetKind, console_pages,
+    BeatSource, Button, ButtonAction, DeskAction, DeskLight, Elsewhere, Frame, Function,
+    FunctionId, FunctionKind, GrandMaster, LiveAction, Matrix, MatrixDrives, PatternRef, Plan,
+    Playback, RunOrder, Script, Show, SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo,
+    TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind, console_pages,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -258,6 +258,11 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
                 import.show.console.get_mut(&page)
             {
                 frame.show_header = true;
+            }
+        }
+        for widget in import.show.console.values_mut() {
+            if let WidgetKind::Frame(Frame { solo: Some(solo), .. }) = &mut widget.kind {
+                solo.elsewhere = Elsewhere::GoesOn;
             }
         }
     }

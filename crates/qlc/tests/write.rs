@@ -297,17 +297,17 @@ fn pictures_are_found_from_another_folder() {
     assert_eq!(file.matches("<BackgroundImage>/shows/pads/a.png<").count(), 1);
 }
 
+/// What the file does not keep.
+fn differences(import: &Import) -> Vec<String> {
+    let file = import.original.write(&import.show);
+    let read =
+        import.original.read_back(&import.show, &file, &library(), &Companion::default()).unwrap();
+    read.changed
+}
+
 #[test]
 fn names_what_the_file_cannot_hold() {
     let mut import = open(SHOW);
-    let differences = |import: &Import| {
-        let file = import.original.write(&import.show);
-        import
-            .original
-            .read_back(&import.show, &file, &library(), &Companion::default())
-            .unwrap()
-            .changed
-    };
     assert_eq!(differences(&import), [""; 0]);
     // In QLC+ a step lasts at least as long as its fade in.
     let function = import.show.functions.get_mut(&FunctionId(6)).unwrap();
@@ -1063,6 +1063,41 @@ fn the_grand_master_is_saved() {
             assert_eq!(open(&file).show.grand_master, master, "{file}");
         }
     }
+}
+
+#[test]
+fn solo_frames_of_qlc_5_keep_what_they_do_with_others() {
+    let solo = |inside| format!("<SoloFrame Caption=\"\" ID=\"1\">{PLACE}{inside}</SoloFrame>");
+    let elsewhere = |show: &Show| {
+        let frame = show.console.values().find_map(|widget| widget.frame()?.solo);
+        frame.unwrap().elsewhere
+    };
+    let excludes = "<ExcludeMonitored>True</ExcludeMonitored>";
+    let version_4 = open(&project("", &solo(excludes)));
+    assert_eq!(elsewhere(&version_4.show), Elsewhere::GoesOn);
+    for (inside, read, wanted) in [
+        ("", Elsewhere::Stops, Elsewhere::OnlyStartupStops),
+        (excludes, Elsewhere::OnlyStartupStops, Elsewhere::Stops),
+    ] {
+        let file = project("", &solo(inside)).replace("4.14.3", "5.4.0");
+        let mut import = open(&file);
+        assert_eq!(elsewhere(&import.show), read);
+        for widget in import.show.console.values_mut() {
+            if let WidgetKind::Frame(Frame { solo: Some(solo), .. }) = &mut widget.kind {
+                solo.elsewhere = wanted;
+            }
+        }
+        let file = import.original.write(&import.show);
+        assert_eq!(elsewhere(&open(&file).show), wanted, "{file}");
+    }
+
+    let mut import = open(&project("", &solo("")));
+    for widget in import.show.console.values_mut() {
+        if let WidgetKind::Frame(Frame { solo: Some(solo), .. }) = &mut widget.kind {
+            solo.elsewhere = Elsewhere::Stops;
+        }
+    }
+    assert_eq!(differences(&import).len(), 1, "version 4 cannot save it");
 }
 
 #[test]

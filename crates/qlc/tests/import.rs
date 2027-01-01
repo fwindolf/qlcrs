@@ -314,7 +314,7 @@ fn reads_frames_with_pages() {
 
     let looks = &show.console[&WidgetId(3)];
     assert_eq!((looks.parent, looks.page), (Some(WidgetId(2)), 1));
-    assert_eq!(looks.frame().unwrap().solo, Some(Solo { mixing: true }));
+    assert_eq!(looks.frame().unwrap().solo, Some(Solo { mixing: true, ..Solo::default() }));
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::ClockRun;
-use crate::console::{GrandMaster, console_pages};
+use crate::console::{Elsewhere, GrandMaster, Solo, console_pages};
 use crate::cue::{CueState, Playing};
 use crate::dial::Dial;
 use crate::matrix_widget::use_matrix;
@@ -1332,8 +1332,8 @@ impl Desk {
         function: Option<FunctionId>,
         level: f64,
     ) {
-        let Some((frame, mixing)) = solo_above(console, starter) else { return };
-        let rest = if mixing { ((1.0 - level) * 255.0) as u8 } else { 0 };
+        let Some((frame, solo)) = solo_above(console, starter) else { return };
+        let rest = if solo.mixing { ((1.0 - level) * 255.0) as u8 } else { 0 };
         for id in below(console, frame).into_iter().filter(|id| *id != starter) {
             let widget = &console[&id];
             if let WidgetKind::AudioTriggers(_) = widget.kind {
@@ -1344,7 +1344,12 @@ impl Desk {
             };
             match &widget.kind {
                 WidgetKind::Button(Button { action: ButtonAction::Toggle { .. }, .. }) => {
-                    if self.button(id) == ButtonState::On {
+                    let stops = match (self.button(id), solo.elsewhere) {
+                        (ButtonState::On, _) | (_, Elsewhere::Stops) => true,
+                        (_, Elsewhere::OnlyStartupStops) => playback.startup() == Some(other),
+                        _ => false,
+                    };
+                    if stops {
                         if self.fresh.get(&other).is_some_and(|action| *action != self.actions) {
                             self.overtaken.insert(other);
                         }
@@ -2449,9 +2454,9 @@ fn below(console: &Console, frame: WidgetId) -> Vec<WidgetId> {
     console.keys().copied().filter(is_inside).collect()
 }
 
-/// The nearest solo frame around a widget, and whether it mixes.
-fn solo_above(console: &Console, id: WidgetId) -> Option<(WidgetId, bool)> {
-    frames_above(console, id).find_map(|(id, frame)| Some((id, frame.solo?.mixing)))
+/// The nearest solo frame around a widget.
+fn solo_above(console: &Console, id: WidgetId) -> Option<(WidgetId, Solo)> {
+    frames_above(console, id).find_map(|(id, frame)| Some((id, frame.solo?)))
 }
 
 fn level_of(console: &Console, id: WidgetId) -> Option<&Level> {

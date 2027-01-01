@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use qlcrs_core::{
     Area, AudioBar, AudioTriggers, BandScale, BarDrives, Blend, Border, Button, ButtonAction,
     Chaser, ChaserStep, ClickAndGo, Clock, ClockEntry, ClockKind, ConsoleSize, Control, CueList,
-    DialFunction, DialPart, DialPreset, FOREVER, Feedback, FixtureId, Frame, Function, FunctionId,
-    FunctionKind, GrandMaster, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl, MatrixPart,
-    MatrixSetting, MatrixText, MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset, PadRange, Page,
-    Pages, PatternRef, PlayButtons, PresetAction, Primary, Show, SideFader, Signal,
+    DialFunction, DialPart, DialPreset, Elsewhere, FOREVER, Feedback, FixtureId, Frame, Function,
+    FunctionId, FunctionKind, GrandMaster, Level, MATRIX_COLOURS, MOST_BANDS, MatrixControl,
+    MatrixPart, MatrixSetting, MatrixText, MatrixWidget, PadAxis, PadHead, PadPoint, PadPreset,
+    PadRange, Page, Pages, PatternRef, PlayButtons, PresetAction, Primary, Show, SideFader, Signal,
     SkipWhenStopped, Slider, SliderDrives, Solo, Speed, SpeedDial, SpeedSource, Style, Tempo,
     Timing, Trigger, Widget, WidgetId, WidgetKind, XyPad,
 };
@@ -88,7 +88,7 @@ fn is_true(node: Node, name: &str) -> bool {
 impl<F: FnMut(String)> Reader<'_, F> {
     fn read_widget(&mut self, node: Node, parent: Option<WidgetId>) {
         let kind = match node.tag_name().name() {
-            "Frame" | "SoloFrame" => WidgetKind::Frame(read_frame(node)),
+            "Frame" | "SoloFrame" => WidgetKind::Frame(read_frame(node, self.is_qlc5)),
             "Button" => WidgetKind::Button(self.read_button(node)),
             "Slider" => WidgetKind::Slider(self.read_slider(node)),
             "SpeedDial" => WidgetKind::SpeedDial(self.read_speed_dial(node)),
@@ -796,7 +796,7 @@ fn name_of(node: Node) -> String {
     }
 }
 
-fn read_frame(node: Node) -> Frame {
+fn read_frame(node: Node, is_qlc5: bool) -> Frame {
     let trigger = |name| child(node, name).map(read_trigger).unwrap_or_default();
     let pages = child(node, "Multipage").map(|multipage| {
         let count = multipage.attribute("PagesNum").map_or(1, number).clamp(1, 1000);
@@ -822,8 +822,14 @@ fn read_frame(node: Node) -> Frame {
         }
     });
     Frame {
-        solo: (node.tag_name().name() == "SoloFrame")
-            .then(|| Solo { mixing: is_true(node, "Mixing") }),
+        solo: (node.tag_name().name() == "SoloFrame").then(|| Solo {
+            mixing: is_true(node, "Mixing"),
+            elsewhere: match is_true(node, "ExcludeMonitored") {
+                _ if !is_qlc5 => Elsewhere::GoesOn,
+                true => Elsewhere::OnlyStartupStops,
+                false => Elsewhere::Stops,
+            },
+        }),
         enabled: !is_true(node, "Disabled"),
         enable: trigger("Enable"),
         show_header: child_text(node, "ShowHeader") != Some("False"),

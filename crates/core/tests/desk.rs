@@ -101,7 +101,7 @@ fn starts(function: FunctionId) -> SliderDrives {
 }
 
 fn solo(parent: Option<WidgetId>, mixing: bool) -> Widget {
-    changed(frame(parent), |frame| frame.solo = Some(Solo { mixing }))
+    changed(frame(parent), |frame| frame.solo = Some(Solo { mixing, ..Solo::default() }))
 }
 
 fn changed(mut widget: Widget, change: impl FnOnce(&mut Frame)) -> Widget {
@@ -220,6 +220,52 @@ fn only_one_function_runs_in_a_solo_frame() {
     let output = rig.after(DeskAction::Press(A));
     assert_eq!((output[DIMMER], output[DIMMER_2]), (200, 0));
     assert_eq!((rig.button(B), rig.slider(C)), (ButtonState::Off, 0));
+}
+
+#[test]
+fn a_solo_frame_can_stop_what_something_else_started() {
+    for (elsewhere, startup, light) in [
+        (Elsewhere::GoesOn, Some(LOOK), 200),
+        (Elsewhere::OnlyStartupStops, Some(LOOK), 0),
+        (Elsewhere::OnlyStartupStops, None, 200),
+        (Elsewhere::Stops, None, 0),
+    ] {
+        let solo = changed(frame(None), |frame| {
+            frame.solo = Some(Solo { elsewhere, ..Solo::default() });
+        });
+        let mut rig = Rig::new(vec![
+            (DESK, solo),
+            (A, button(DESK, Some(LOOK))),
+            (B, button(DESK, Some(OTHER))),
+        ]);
+        rig.edit(Command::SetStartup(startup));
+        rig.playback.act(LiveAction::Start(LOOK));
+        rig.output();
+        assert_eq!(rig.after(DeskAction::Press(B))[DIMMER], light, "{elsewhere:?} {startup:?}");
+    }
+}
+
+#[test]
+fn a_collection_starts_two_functions_of_a_solo_frame_like_in_qlc_5() {
+    for (elsewhere, lights) in [
+        (Elsewhere::GoesOn, (200, 100)),
+        (Elsewhere::OnlyStartupStops, (200, 0)),
+        (Elsewhere::Stops, (0, 0)),
+    ] {
+        let solo = changed(frame(None), |frame| {
+            frame.solo = Some(Solo { elsewhere, ..Solo::default() });
+        });
+        let mut rig = Rig::new(vec![
+            (DESK, solo),
+            (A, button(DESK, Some(LOOK))),
+            (B, button(DESK, Some(OTHER))),
+        ]);
+        rig.edit(Command::SetStartup(Some(OTHER)));
+        rig.playback.act(LiveAction::Start(BOTH));
+        rig.output();
+        let output = rig.output();
+        assert_eq!((output[DIMMER], output[DIMMER_2]), lights, "{elsewhere:?}");
+    }
 }
 
 #[test]

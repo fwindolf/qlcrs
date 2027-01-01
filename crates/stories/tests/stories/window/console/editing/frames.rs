@@ -78,7 +78,9 @@ fn solo_mix_sliders() {
         open(screen, cx);
         screen.click("mixing", cx);
         screen.click("take", cx);
-        screen.wait(cx, |session| now(session).solo == Some(Solo { mixing: true }));
+        screen.wait(cx, |session| {
+            now(session).solo == Some(Solo { mixing: true, ..Solo::default() })
+        });
     });
 }
 

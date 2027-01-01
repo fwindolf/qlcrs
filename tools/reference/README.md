@@ -362,6 +362,8 @@ Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, e
 pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.
 
 The comparison treats the pages of the console of QLC+ 5 as frames, because QLC+ 4 has no pages to open.
+Solo frames leave alone what something else has started, like in QLC+ 4. What they do in version 5 is not compared,
+only tested against what its code says.
 
 QLC+ 4 drops what it does not know of a clock or of audio triggers when it saves a show, such as the control for their
 volume. When the sound input is lost, the bars of audio triggers stay where they are, like in QLC+.

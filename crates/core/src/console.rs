@@ -230,6 +230,20 @@ impl Default for Frame {
 pub struct Solo {
     /// A slider that starts a function lowers the others by as much as it goes up.
     pub mixing: bool,
+    #[serde(default)]
+    pub elsewhere: Elsewhere,
+}
+
+/// What a solo frame does with functions of its buttons that something else has started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Elsewhere {
+    /// They go on, like in QLC+ 4.
+    #[default]
+    GoesOn,
+    /// Only the startup function of the show stops. QLC+ 5 calls this to exclude monitored functions.
+    OnlyStartupStops,
+    /// They stop, too, which is usual in QLC+ 5.
+    Stops,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

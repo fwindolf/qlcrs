@@ -31,6 +31,7 @@ pub fn tests() -> Vec<Test> {
         solo_one_at_a_time,
         solo_started_by_chaser,
         solo_mix_sliders,
+        solo_ignore_monitored,
         slider_level,
         slider_level_range,
         slider_playback,
@@ -100,7 +101,7 @@ fn plain() -> Frame {
 }
 
 fn solo(mixing: bool) -> Frame {
-    Frame { solo: Some(Solo { mixing }), ..plain() }
+    Frame { solo: Some(Solo { mixing, ..Solo::default() }), ..plain() }
 }
 
 fn button(action: ButtonAction, trigger: Trigger) -> Widget {
@@ -372,6 +373,19 @@ fn solo_started_by_chaser() {
     assert_eq!((stage.state(A), reds(&mut stage)), (ON, [200, 0]));
     stage.stop(IT);
     assert_eq!(reds(&mut stage), [200, 0], "it no longer belongs to the collection");
+}
+
+fn solo_ignore_monitored() {
+    for (elsewhere, running) in
+        [(Elsewhere::OnlyStartupStops, vec![LEFT, RIGHT]), (Elsewhere::Stops, vec![RIGHT])]
+    {
+        let solo = Frame { solo: Some(Solo { elsewhere, ..Solo::default() }), ..plain() };
+        let mut stage = console(solo, vec![(A, toggle(LEFT)), (B, toggle(RIGHT))]);
+        stage.start(LEFT);
+        reds(&mut stage);
+        stage.operate(Press(B));
+        assert_eq!(stage.running(), running, "{elsewhere:?}");
+    }
 }
 
 fn solo_mix_sliders() {

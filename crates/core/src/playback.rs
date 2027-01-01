@@ -1649,6 +1649,10 @@ impl Playback {
         self.runner.stop_for(widget, function);
     }
 
+    pub(crate) fn startup(&self) -> Option<FunctionId> {
+        self.plan.startup
+    }
+
     pub(crate) fn is_running(&self, function: FunctionId) -> bool {
         self.runner.is_running(function)
     }

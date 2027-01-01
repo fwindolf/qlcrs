@@ -6,7 +6,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Frame, Page, Pages, Solo, Trigger, Widget, WidgetId};
+use qlcrs_core::{Frame, Page, Pages, Trigger, Widget, WidgetId};
 
 use super::button::{PROPERTIES, name_line, tab_page};
 use super::edits::{MOST, change_frame, clones, count_behind};
@@ -234,7 +234,11 @@ impl FrameForm {
                     "mixing",
                     "Mix sliders in playback mode",
                     solo.mixing,
-                    |this, on| this.frame.solo = Some(Solo { mixing: on }),
+                    |this, on| {
+                        if let Some(solo) = &mut this.frame.solo {
+                            solo.mixing = on;
+                        }
+                    },
                     cx,
                 )
             }));
