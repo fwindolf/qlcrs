@@ -45,6 +45,8 @@ pub struct Talk<'a> {
     messages: Receiver<FromEngine>,
     /// What waits for an answer, by the ID of the request.
     questions: VecDeque<(u64, Asked)>,
+    /// What was started or stopped here and is not in the mirror yet, by the ID of the request.
+    switched: VecDeque<(u64, FunctionId, bool)>,
     /// `None` for pages that are not ours.
     follows: Option<Follow>,
     settings: Option<Follow>,
@@ -114,6 +116,7 @@ impl<'a> Talk<'a> {
             mirror,
             messages,
             questions: VecDeque::new(),
+            switched: VecDeque::new(),
             follows: None,
             settings: None,
             profiles: Vec::new(),
@@ -227,6 +230,7 @@ impl<'a> Talk<'a> {
             }
             FromEngine::Answer { id, result } => {
                 self.setups.answer.take_if(|answer| *answer == id);
+                self.switched.retain(|(request, ..)| *request != id);
                 let question = self.questions.iter().position(|(question, _)| *question == id);
                 let question = question.and_then(|at| self.questions.remove(at));
                 match (question, result) {
@@ -301,12 +305,14 @@ impl<'a> Talk<'a> {
             Command::SwitchMode => self.act(LiveAction::Operate(!now.live.operating)),
             Command::GrandMaster(value) => self.act(LiveAction::GrandMaster(value)),
             Command::SetFunction(id, runs) => {
-                match now.show.functions.contains_key(&id) && now.live.active.contains(&id) != runs
-                {
-                    true if runs => self.act(LiveAction::Start(id)),
-                    true => self.act(LiveAction::Stop(id)),
-                    false => Ok(()),
+                let last = self.switched.iter().rev().find(|(_, other, _)| *other == id);
+                let runs_now = last.map_or(now.live.active.contains(&id), |(_, _, runs)| *runs);
+                if now.show.functions.contains_key(&id) && runs_now != runs {
+                    let action = if runs { LiveAction::Start(id) } else { LiveAction::Stop(id) };
+                    let request = self.client.ask(Request::Act(action))?;
+                    self.switched.push_back((request, id, runs));
                 }
+                Ok(())
             }
             Command::SetChannel(channel, value) => {
                 match channel.universe() < u32::from(now.show.universe_range().end) {

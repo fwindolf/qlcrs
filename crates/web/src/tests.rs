@@ -97,6 +97,24 @@ fn a_cue_lasts_as_long_as_the_chaser_says_unless_it_has_its_own_time() {
 }
 
 #[test]
+fn a_function_is_as_a_browser_wanted_it_last() {
+    let mut page = Page::open("switches", None);
+    let mut browser = page.browser(None);
+    for (held, runs) in [(1, false), (2, true)] {
+        for _ in 0..10 {
+            let (first, last) = (u8::from(!runs), u8::from(runs));
+            browser.send(&format!("QLC+API|setFunctionStatus|3|{first}"));
+            browser.send(&format!("QLC+API|setFunctionStatus|3|{last}"));
+        }
+        browser.send(&format!("CH|{held}|77"));
+        page.until(|now| now.simple_desk.values.len() == held);
+        page.until(|now| now.live.active.contains(&FunctionId(3)) == runs);
+        page.window.ask(Request::StageValues).unwrap();
+        page.until_answer(|answer| matches!(answer, Answer::StageValues(_)));
+    }
+}
+
+#[test]
 fn a_browser_follows_the_window() {
     let mut page = Page::open("follows", None);
     let mut browser = page.browser(None);
