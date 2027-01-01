@@ -13,11 +13,11 @@ use gpui_kit::*;
 use qlcrs_api::lines::SOUND;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{
-    Audio, Command, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo,
-    is_address,
+    Audio, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo, is_address,
 };
 use qlcrs_language::{count, heard, text, tr, translate};
 
+use super::edits::change_function;
 use super::form::{form_of_field, group, label, problem, problems_of, text_field};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -27,7 +27,6 @@ use crate::shared::dialog::{ask_when, tell};
 use crate::shared::duration;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::form::Form;
-use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
@@ -301,7 +300,8 @@ impl MediaEditor {
     }
 
     fn change(&self, what: &str, cx: &mut App, set: impl FnOnce(&mut Function)) {
-        change(&self.session, self.id, what, cx, set);
+        let label = |name: &str| tr!("{what} of {name}", what, name);
+        change_function(&self.session, self.id, cx, label, set);
     }
 
     fn set_volume(&self, volume: u32, cx: &mut Context<Self>) {
@@ -398,7 +398,9 @@ impl MediaEditor {
                 if let (Medium::Sound, Err(error)) = (medium, &found) {
                     return tell(unplayable(1), vec![heard(error)], window, cx);
                 }
-                change(&session, id, tr!("Change the file"), cx, |function| {
+                let what = tr!("Change the file");
+                let label = |name: &str| tr!("{what} of {name}", what, name);
+                change_function(&session, id, cx, label, |function| {
                     // A name that the user gave it stays.
                     if before.is_empty() || function.name == name_of_file(&before) {
                         function.name = name_of_file(&source);
@@ -594,23 +596,6 @@ fn source_of(function: &Function) -> Option<&String> {
         FunctionKind::Audio(audio) => Some(&audio.file),
         FunctionKind::Video(video) => Some(&video.source),
         _ => None,
-    }
-}
-
-fn change(
-    session: &Entity<Session>,
-    id: FunctionId,
-    what: &str,
-    cx: &mut App,
-    set: impl FnOnce(&mut Function),
-) {
-    let Some(old) = session.read(cx).draft(id) else { return };
-    let mut new = old.clone();
-    set(&mut new);
-    if new != *old {
-        let label = tr!("{what} of {name}", what, name = name_of(id, old));
-        let command = Command::PutFunction(id, new);
-        session.update(cx, |session, cx| session.edit(label, vec![command], cx));
     }
 }
 

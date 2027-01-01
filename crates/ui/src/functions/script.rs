@@ -13,11 +13,12 @@ use gpui_kit::component::input::{Copy, Cut, Editor, EditorState, InputEvent, Pas
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use qlcrs_core::{Command, FunctionId, FunctionKind, Script, ScriptLanguage};
+use qlcrs_core::{FunctionId, FunctionKind, Script, ScriptLanguage};
 use qlcrs_language::{text, tr, translate};
 
 use self::commands::Change;
 
+use super::edits::change_function;
 use super::form::{form_of_field, label, problem, problems_of, text_field};
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
@@ -28,7 +29,6 @@ use crate::shared::duration;
 use crate::shared::file::pick_file;
 use crate::shared::form::{Form, number};
 use crate::shared::function_picker::{Pick, pick_functions};
-use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
 use crate::theme::colours;
@@ -162,15 +162,12 @@ impl ScriptEditor {
         }
         let script = Script::of(self.language(), &typed);
         (self.script, self.shown) = (script.clone(), typed);
-        let Some(old) = self.session.read(cx).draft(self.id) else { return };
-        if script_of(old).is_none_or(|old| *old == script) {
-            return;
-        }
-        let label = tr!("Change the script of {name}", name = name_of(self.id, old));
-        let mut new = old.clone();
-        new.kind = FunctionKind::Script(script);
-        let command = Command::PutFunction(self.id, new);
-        self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
+        let label = |name: &str| tr!("Change the script of {name}", name);
+        change_function(&self.session, self.id, cx, label, |function| {
+            if let FunctionKind::Script(old) = &mut function.kind {
+                *old = script;
+            }
+        });
     }
 
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {

@@ -17,12 +17,12 @@ use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
 use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
+use qlcrs_core::{FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
 use qlcrs_language::{count, text, tr, translate};
 
 use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
 use self::table::{Cell, Rows};
-use crate::functions::edits::leading_to;
+use crate::functions::edits::{change_function, leading_to};
 use crate::functions::scene::SceneEditor;
 use crate::functions::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use crate::functions::tester::Tester;
@@ -31,7 +31,6 @@ use crate::main_key;
 use crate::session::Session;
 use crate::shared::duration;
 use crate::shared::function_picker::{Pick, pick_functions};
-use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, insert, shift, take};
 use crate::shared::parts::{divider, empty, switch, tool, toolbar};
@@ -387,16 +386,13 @@ impl StepsEditor {
     }
 
     fn change(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Steps)) {
-        let Some(old) = self.session.read(cx).draft(self.id) else { return };
-        let Some(mut steps) = Steps::of(old) else { return };
-        change(&mut steps);
-        let mut new = old.clone();
-        steps.put_into(&mut new);
-        if new != *old {
-            let label = tr!("{what} of {name}", what, name = name_of(self.id, old));
-            let command = Command::PutFunction(self.id, new);
-            self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
-        }
+        let label = |name: &str| tr!("{what} of {name}", what, name);
+        change_function(&self.session, self.id, cx, label, |function| {
+            if let Some(mut steps) = Steps::of(function) {
+                change(&mut steps);
+                steps.put_into(function);
+            }
+        });
     }
 
     /// Changes the list and selects these places in it.

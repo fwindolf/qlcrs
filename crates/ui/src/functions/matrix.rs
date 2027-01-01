@@ -24,6 +24,7 @@ use qlcrs_script::{Description, Property};
 use self::drawn::Drawn;
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
+use super::edits::changed;
 use super::form::{group, label, problem as problem_line, run_order};
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
@@ -439,13 +440,10 @@ impl MatrixEditor {
         change: impl FnOnce(&mut Function),
     ) {
         let Some(old) = self.session.read(cx).draft(self.id) else { return };
-        let mut new = old.clone();
-        change(&mut new);
-        if new != *old {
-            let label = tr!("{what} of {name}", what, name = new.name);
-            commands.push(Command::PutFunction(self.id, new));
-            self.session.update(cx, |session, cx| session.edit(label, commands, cx));
-        }
+        let label = |name: &str| tr!("{what} of {name}", what, name);
+        let Some((label, command)) = changed(self.id, old, label, change) else { return };
+        commands.push(command);
+        self.session.update(cx, |session, cx| session.edit(label, commands, cx));
     }
 
     fn change(
@@ -780,7 +778,8 @@ mod tests {
     };
 
     use super::{matrix_of, rgb_of};
-    use crate::session::Status;
+    use crate::functions::edits::matrix;
+    use crate::session::{Session, Status};
     use crate::testing::{Screen, open};
 
     const LOOP: FunctionId = FunctionId(6);
@@ -813,6 +812,34 @@ mod tests {
         for colour in (0..=0xff_ffff).step_by(4099) {
             assert_eq!(rgb_of(Hsla::from(rgb(colour))), colour, "{colour:06x}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_edit_of_a_function_without_a_name_says_which_one_it_was(cx: &mut TestAppContext) {
+        let (screen, _) = open("matrix-unnamed", cx);
+        let scene = FunctionId(23);
+        screen.session.update(cx, |session, cx| {
+            let old = session.now().show.functions[&scene].clone();
+            let scene_kind = old.kind.clone();
+            let (_, matrix) = matrix(None, PatternRef::Plain);
+            let unnamed = |kind| Function { name: String::new(), kind, ..old.clone() };
+            let commands = vec![
+                Command::PutFunction(COLUMNS, unnamed(matrix)),
+                Command::PutFunction(scene, unnamed(scene_kind)),
+            ];
+            session.edit("Add".into(), commands, cx);
+        });
+        let is_last =
+            |session: &Session, label: &str| session.now().history.undo.as_deref() == Some(label);
+        screen.wait(cx, |session| is_last(session, "Add"));
+        screen.click(("function", COLUMNS.0 as usize), cx);
+        screen.click("Ping Pong", cx);
+        screen.wait(cx, |session| is_last(session, "Change the run order of RGB Matrix 900"));
+        screen.click(("function", scene.0 as usize), cx);
+        screen.click("value-0-0", cx);
+        screen.write("77", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| is_last(session, "Change values in Scene 23"));
     }
 
     #[gpui_kit::test]

@@ -22,14 +22,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Command, Drives, Efx, EfxFixture, Function, FunctionId, FunctionKind, Shape, Show, Spread,
-    Tempo, Values,
+    Drives, Efx, EfxFixture, Function, FunctionId, FunctionKind, Shape, Show, Spread, Tempo, Values,
 };
 use qlcrs_language::{text, tr, translate};
 
 use self::heads::{Rows, modes_of};
 use self::pace::{Pace, set_pace, write_steps};
 use self::preview::{Place, Preview, Pulled};
+use super::edits::change_function;
 use super::form::{group, label, run_order};
 use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
@@ -38,7 +38,6 @@ use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::duration;
 use crate::shared::fixture_picker::{Head, pick_heads};
-use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{empty, switch, test_switch, tool, toolbar};
@@ -480,14 +479,8 @@ impl EfxEditor {
     }
 
     fn edit(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Function)) {
-        let Some(old) = self.session.read(cx).draft(self.id) else { return };
-        let mut new = old.clone();
-        change(&mut new);
-        if new != *old {
-            let label = tr!("{what} of {name}", what, name = name_of(self.id, old));
-            let command = Command::PutFunction(self.id, new);
-            self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
-        }
+        let label = |name: &str| tr!("{what} of {name}", what, name);
+        change_function(&self.session, self.id, cx, label, change);
     }
 
     fn change(&mut self, what: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Efx)) {

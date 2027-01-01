@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::*;
-use qlcrs_core::{Command, FixtureId, FunctionId, FunctionKind, Show, Values};
+use qlcrs_core::{FixtureId, FunctionId, FunctionKind, Show, Values};
 use qlcrs_language::{count, tr};
 
 use super::channels::{self, Channel};
 use super::{Edited, Fader, SceneEditor};
-use crate::functions::edits;
+use crate::functions::edits::{self, changed};
 use crate::functions::speeds::{SpeedPart, SpeedSet, Time};
 use crate::icons::QlcIcon;
 use crate::session::OpenFunction;
@@ -158,16 +158,18 @@ impl SceneEditor {
     pub(super) fn take_speeds(&mut self, cx: &mut Context<Self>) {
         let Edited::Scene(id) = self.edited else { return };
         for SpeedSet(part, time) in self.speeds.update(cx, |speeds, cx| speeds.typed(cx)) {
-            let function = self.session.read(cx).ahead().functions.get(&id).cloned();
-            let Some(mut function) = function else { return };
+            let show = self.session.read(cx).ahead();
+            let Some(function) = show.functions.get(&id) else { return };
+            let label = |name: &str| tr!("Change the speed of {name}", name);
             // Nothing shows the duration of a scene, so it stays, as in QLC+.
-            match part {
+            let edit = changed(id, function, label, |function| match part {
                 SpeedPart::FadeIn => function.speed.fade_in = time,
                 SpeedPart::FadeOut => function.speed.fade_out = time,
                 SpeedPart::Hold => {}
+            });
+            if let Some((label, command)) = edit {
+                self.send(label, vec![command], cx);
             }
-            let label = tr!("Change the speed of {name}", name = function.name);
-            self.send(label, vec![Command::PutFunction(id, function)], cx);
         }
     }
 }

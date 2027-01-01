@@ -41,6 +41,7 @@ use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
+use crate::shared::function_tree::name_of;
 use crate::shared::head_light::{Dark, Lit, light};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{address_of, divider, empty, focus_ring, number, switch, tool, toolbar};
@@ -564,7 +565,7 @@ impl SceneEditor {
             let kind = FunctionKind::Scene(with_values(scene.clone(), values));
             vec![Command::PutFunction(id, Function { kind, ..function.clone() })]
         };
-        self.send(tr!("{what} in {name}", what, name = function.name), commands, cx);
+        self.send(tr!("{what} in {name}", what, name = name_of(id, function)), commands, cx);
     }
 
     /// The same for the groups of channels with a fader here, too.
@@ -590,7 +591,7 @@ impl SceneEditor {
             return;
         }
         *scene = with_values(std::mem::take(scene), values);
-        let label = tr!("{what} in {name}", what, name = function.name);
+        let label = tr!("{what} in {name}", what, name = name_of(id, &function));
         self.send(label, vec![Command::PutFunction(id, function)], cx);
     }
 
@@ -612,6 +613,7 @@ impl SceneEditor {
     ) {
         let session = self.session.read(cx);
         let Some(mut function) = session.draft(id).cloned() else { return };
+        let name = name_of(id, &function);
         let FunctionKind::Sequence(sequence) = &mut function.kind else { return };
         let Some(mut scene) = session.draft(sequence.scene).cloned() else { return };
         let FunctionKind::Scene(Scene { values: bound, channels_groups, .. }) = &mut scene.kind
@@ -633,13 +635,8 @@ impl SceneEditor {
             return;
         }
         let label = match step {
-            Some(step) => tr!(
-                "{what} in step {number} of {name}",
-                what,
-                number = step + 1,
-                name = function.name
-            ),
-            None => tr!("{what} in {name}", what, name = function.name),
+            Some(step) => tr!("{what} in step {number} of {name}", what, number = step + 1, name),
+            None => tr!("{what} in {name}", what, name),
         };
         let bound_id = sequence.scene;
         set_values(sequence, bound, step, values);

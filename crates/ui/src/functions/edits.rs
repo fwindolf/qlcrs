@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use gpui_kit::{App, Entity};
 use qlcrs_core::{
     Audio, Chaser, ChaserStep, Command, Efx, Function, FunctionId, FunctionKind, GroupId, Matrix,
     PatternRef, RunOrder, Scene, Script, Sequence, Show, Speed, SpeedSource, Timing, Video,
@@ -12,7 +13,36 @@ use qlcrs_language::tr;
 
 use super::media::{Medium, name_of_file};
 use crate::icons::QlcIcon;
+use crate::session::Session;
 use crate::shared::function_tree::name_of;
+
+/// Changes the function as the user sees it, also what the engine has not answered yet. Nothing is
+/// sent if it stays the same. `label` gets the name that lists show, which a function without a
+/// name has, too.
+pub fn change_function(
+    session: &Entity<Session>,
+    id: FunctionId,
+    cx: &mut App,
+    label: impl FnOnce(&str) -> String,
+    change: impl FnOnce(&mut Function),
+) {
+    let Some(old) = session.read(cx).draft(id) else { return };
+    let Some((label, command)) = changed(id, old, label, change) else { return };
+    session.update(cx, |session, cx| session.edit(label, vec![command], cx));
+}
+
+/// The edit of [`change_function`], for a caller that sends it with other commands or in another
+/// way.
+pub fn changed(
+    id: FunctionId,
+    old: &Function,
+    label: impl FnOnce(&str) -> String,
+    change: impl FnOnce(&mut Function),
+) -> Option<(String, Command)> {
+    let mut new = old.clone();
+    change(&mut new);
+    (new != *old).then(|| (label(&name_of(id, old)), Command::PutFunction(id, new)))
+}
 
 /// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
 /// the hidden scene of a sequence goes with the last sequence that uses it.

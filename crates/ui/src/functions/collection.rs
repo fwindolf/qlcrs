@@ -9,10 +9,10 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{SelectionChange, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Command, Function, FunctionId, FunctionKind, Show};
+use qlcrs_core::{FunctionId, FunctionKind, Show};
 use qlcrs_language::{count, tr};
 
-use super::edits::leading_to;
+use super::edits::{change_function, leading_to};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -102,12 +102,9 @@ impl CollectionEditor {
         cx: &mut Context<Self>,
         label: impl FnOnce(&str) -> String,
     ) {
-        let session = self.session.read(cx);
-        let Some(function) = session.draft(self.function) else { return };
-        let label = label(&name_of(self.function, function));
-        let kind = FunctionKind::Collection(members);
-        let command = Command::PutFunction(self.function, Function { kind, ..function.clone() });
-        self.session.update(cx, |session, cx| session.edit(label, vec![command], cx));
+        change_function(&self.session, self.function, cx, label, |function| {
+            function.kind = FunctionKind::Collection(members);
+        });
     }
 
     /// Adds the functions that are not in it yet.

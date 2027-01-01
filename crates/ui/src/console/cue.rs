@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Command, CueAction, CueList, CueProgress, CueState, DeskAction, FOREVER, Function, FunctionId,
+    CueAction, CueList, CueProgress, CueState, DeskAction, FOREVER, Function, FunctionId,
     FunctionKind, PlayButtons, Playing, QtFont, SideFader, Tempo, Widget, WidgetId, WidgetKind,
     WidgetState,
 };
@@ -21,6 +21,7 @@ use super::dial::{Typed, Typing};
 use super::widgets::{Around, OFF, rim};
 use super::zoom::is_zoom;
 use super::{Console, Held};
+use crate::functions::edits::change_function;
 use crate::functions::steps::rules::{Part, Plays, Step, Steps};
 use crate::icons::QlcIcon;
 use crate::shared::duration;
@@ -322,23 +323,21 @@ impl Console {
     /// The note belongs to the chaser, as in QLC+.
     pub(super) fn take_note(&mut self, id: WidgetId, cue: u32, note: &str, cx: &mut Context<Self>) {
         let Some(function) = self.cue_list(id, cx).and_then(|list| list.function) else { return };
-        let show = self.session.read(cx).ahead();
-        let Some(mut changed) = show.functions.get(&function).cloned() else { return };
-        let steps = Steps::outline(&changed).unwrap_or_default().list;
         let noted = self.cues.noted.take();
-        let is_it = |step: &Step| noted.as_ref() == Some(step);
-        let here = steps.get(cue as usize).is_some_and(is_it).then_some(cue as usize);
-        let Some(cue) = here.or_else(|| steps.iter().position(is_it)) else { return };
-        let old = match &mut changed.kind {
-            FunctionKind::Chaser(it) => it.steps.get_mut(cue).map(|step| &mut step.note),
-            FunctionKind::Sequence(it) => it.steps.get_mut(cue).map(|step| &mut step.note),
-            _ => None,
-        };
-        let Some(old) = old else { return };
-        note.clone_into(old);
-        let label = tr!("Note of {name}", name = changed.name);
-        self.session.update(cx, |session, cx| {
-            session.edit(label, vec![Command::PutFunction(function, changed)], cx);
+        let label = |name: &str| tr!("Note of {name}", name);
+        change_function(&self.session, function, cx, label, |function| {
+            let steps = Steps::outline(function).unwrap_or_default().list;
+            let is_it = |step: &Step| noted.as_ref() == Some(step);
+            let here = steps.get(cue as usize).is_some_and(is_it).then_some(cue as usize);
+            let Some(cue) = here.or_else(|| steps.iter().position(is_it)) else { return };
+            let old = match &mut function.kind {
+                FunctionKind::Chaser(it) => it.steps.get_mut(cue).map(|step| &mut step.note),
+                FunctionKind::Sequence(it) => it.steps.get_mut(cue).map(|step| &mut step.note),
+                _ => None,
+            };
+            if let Some(old) = old {
+                note.clone_into(old);
+            }
         });
     }
 
