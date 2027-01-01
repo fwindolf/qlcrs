@@ -1552,7 +1552,7 @@ impl Playback {
             ListenerId::Widget(id) => id,
             ListenerId::Matrix(id) => return self.runner.hear(id, &levels),
             // Not for the show.
-            ListenerId::Setup => return,
+            ListenerId::Setup | ListenerId::Preview(_) => return,
         };
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.hear_levels(&layout, playback, id, levels));

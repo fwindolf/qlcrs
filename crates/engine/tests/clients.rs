@@ -360,6 +360,37 @@ fn only_who_asks_gets_the_sound_level() {
 }
 
 #[test]
+fn who_draws_the_sound_gets_it_in_as_many_bands_as_asked() {
+    let program = Program::start("bands");
+    let adapter =
+        program.folder.join("qlcrs-audio").with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::hard_link(env!("CARGO_BIN_EXE_pads"), adapter).unwrap();
+    let (mut anna, mut bot) = (program.join(), program.join());
+    let bands = |message: &FromEngine, _: &Mirror| match message {
+        FromEngine::Event(Event::SoundBands(levels)) => Some(levels.bands.len()),
+        _ => None,
+    };
+    anna.ask(Request::WatchBands(3)).unwrap();
+    assert_eq!(anna.wait(bands), 3);
+    // More than there can be is as many as there can be.
+    bot.ask(Request::WatchBands(200)).unwrap();
+    assert_eq!(bot.wait(bands), 32);
+    anna.ask(Request::WatchBands(5)).unwrap();
+    while anna.wait(bands) != 5 {}
+    let has_audio = |now: &Snapshot| now.devices.adapters.contains_key("Audio");
+    // It ends with the right to edit, and when nobody wants it any more.
+    let client = bot.client.id();
+    anna.ask(Request::WatchBands(0)).unwrap();
+    assert!(has_audio(&anna.mirror.now));
+    anna.ask(Request::SetRights { client, rights: Rights::new() }).unwrap();
+    anna.until(|now| !has_audio(now));
+    anna.ask(Request::WatchBands(3)).unwrap();
+    anna.until(has_audio);
+    anna.ask(Request::WatchBands(0)).unwrap();
+    anna.until(|now| !has_audio(now));
+}
+
+#[test]
 fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let mut program = Program::start("unsaved");
     let mut anna = program.join();
@@ -676,6 +707,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
         (Right::EditDevices, Request::WatchSound(true)),
+        (Right::EditFunctions, Request::WatchBands(3)),
         (Right::EditDevices, Request::SetSoundDevices(SoundDevices::default())),
         (Right::Administer, Request::SetRights { client: 0, rights: Right::ALL.into() }),
         (Right::Administer, Request::Shutdown),

@@ -36,14 +36,15 @@ fn write_project(folder: &Path) -> PathBuf {
         &length.to_le_bytes(),
     ];
     fs::write(folder.join("song.wav"), [parts.concat(), data].concat()).unwrap();
-    let audio = |id, file| {
+    let audio = |id, file, duration| {
         format!(
             "<Function ID=\"{id}\" Type=\"Audio\" Name=\"{file}\">\
-             <Speed FadeIn=\"0\" FadeOut=\"0\" Duration=\"1000\"/><RunOrder>SingleShot</RunOrder>\
+             <Speed FadeIn=\"0\" FadeOut=\"0\" Duration=\"{duration}\"/><RunOrder>SingleShot</RunOrder>\
              <Source>{file}</Source></Function>"
         )
     };
-    let functions = audio(1, "song.wav") + &audio(2, "missing.wav");
+    // Opening a sound device can take seconds. Only then the program looks for the file.
+    let functions = audio(1, "song.wav", 1000) + &audio(2, "missing.wav", 60_000);
     let project = folder.join("show.qxw");
     fs::write(&project, format!("<Workspace><Engine>{functions}</Engine></Workspace>")).unwrap();
     project
@@ -65,9 +66,10 @@ fn plays_the_files_beside_the_project() {
     let mut last = start;
     let mut seen = Vec::new();
     // Without a sound device, the song has a problem, too.
-    while !mirror.now.devices.sound_problems.contains_key(&MISSING)
-        || !mirror.now.live.active.is_empty()
-    {
+    while !mirror.now.live.active.is_empty() || seen.is_empty() {
+        if mirror.now.devices.sound_problems.contains_key(&MISSING) {
+            engine.act(LiveAction::Stop(MISSING));
+        }
         assert!(start.elapsed() < Duration::from_secs(30), "{:?}", mirror.now);
         thread::sleep(Duration::from_millis(20));
         let elapsed = Duration::from_millis(last.elapsed().as_millis() as u64);

@@ -14,6 +14,8 @@ pub enum ListenerId {
     Matrix(FunctionId),
     /// Somebody who sets up the sound input.
     Setup,
+    /// Who edits a matrix that shows the sound in this many bands.
+    Preview(u8),
 }
 
 /// What a listener needs to know.
@@ -24,6 +26,11 @@ pub struct Listener {
     pub scale: BandScale,
     /// How much of the input counts, from 0 to 1.
     pub volume: f64,
+}
+
+impl Listener {
+    /// The whole input in bands like QLC+ 4. Their number is for the caller.
+    pub const WHOLE: Self = Self { bands: 16, scale: BandScale::Linear, volume: 1.0 };
 }
 
 pub const MOST_BANDS: u8 = 32;

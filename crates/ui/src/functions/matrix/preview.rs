@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
-use qlcrs_core::{Function, FunctionKind, MatrixPreview, Pixels as Picture, Show};
+use qlcrs_core::{Function, FunctionKind, Levels, MatrixPreview, Pixels as Picture, Show};
 use qlcrs_patterns::Patterns;
 
 /// As often as the stage gets new values.
@@ -57,6 +57,8 @@ pub struct Preview {
     /// Fade in and fade out.
     speed: (u32, u32),
     pub squares: bool,
+    /// What the sound input told since the last picture.
+    heard: Option<Levels>,
     run: Option<Task<()>>,
 }
 
@@ -98,7 +100,11 @@ impl Preview {
             let Some(mut matrix) = cx.background_spawn(load).await else { return };
             loop {
                 let tick = cx.background_executor().timer(TICK);
+                let Ok(heard) = this.update(cx, |this, _| this.heard.take()) else { return };
                 let draw = async move {
+                    if let Some(levels) = heard {
+                        matrix.hear(&levels);
+                    }
                     let picture = matrix.advance(TICK.as_millis() as u32);
                     (matrix, picture)
                 };
@@ -110,6 +116,11 @@ impl Preview {
                 }
             }
         })
+    }
+
+    /// How loud it is, for a matrix that shows the sound.
+    pub fn hear(&mut self, levels: &Levels) {
+        self.heard = Some(levels.clone());
     }
 
     pub fn stop(&mut self) {
@@ -160,7 +171,50 @@ impl Render for Preview {
 
 #[cfg(test)]
 mod tests {
-    use super::Lamp;
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use qlcrs_core::{
+        FixtureGroup, FixtureId, FunctionKind, GroupHead, GroupId, Levels, PatternRef, Show,
+    };
+
+    use super::{Lamp, Preview, TICK};
+    use crate::functions::edits::{self, New};
+
+    #[gpui_kit::test]
+    fn the_preview_shows_the_sound(cx: &mut TestAppContext) {
+        let head = |x| GroupHead { x, y: 0, fixture: FixtureId(1), head: 0 };
+        let heads = (0..3).map(head).collect();
+        let group = FixtureGroup { name: "Row".into(), width: 3, height: 1, heads };
+        let mut show = Show { groups: [(GroupId(0), group)].into(), ..Show::default() };
+        let (commands, id) = edits::new(&show, String::new(), New::Matrix, None);
+        show.apply(&commands).unwrap();
+        let mut function = show.functions[&id].clone();
+        function.speed.duration = 20;
+        let FunctionKind::Matrix(matrix) = &mut function.kind else { unreachable!() };
+        (matrix.group, matrix.pattern) = (Some(GroupId(0)), PatternRef::Sound);
+        let preview = cx.new(|_| Preview::default());
+        preview.update(cx, |preview, cx| {
+            preview.play(Arc::new(show), function, Default::default(), cx);
+        });
+        let lit = |cx: &mut TestAppContext| {
+            for _ in 0..5 {
+                cx.run_until_parked();
+                cx.executor().advance_clock(TICK);
+            }
+            cx.run_until_parked();
+            preview.read_with(cx, |preview, _| {
+                preview.lamps.iter().map(|lamp| lamp.to != [0.0; 3]).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(lit(cx), [false; 3]);
+        preview.update(cx, |preview, _| {
+            preview.hear(&Levels { volume: 255, bands: vec![255, 0, 255] });
+        });
+        assert_eq!(lit(cx), [true, false, true]);
+        preview.update(cx, |preview, _| preview.hear(&Levels::default()));
+        assert_eq!(lit(cx), [false; 3]);
+    }
 
     #[test]
     fn a_lamp_fades_in_and_out() {

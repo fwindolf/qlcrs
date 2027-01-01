@@ -13,7 +13,9 @@ use qlcrs_api::{
     Answer, ClientInfo, ENDED, Event, FromEngine, LibraryItem, Request, Right, Rights, ToEngine,
     VERSION, socket_name,
 };
-use qlcrs_core::{CueStackId, DeskAction, FixtureDef, Show, SimpleDeskAction, WidgetId};
+use qlcrs_core::{
+    CueStackId, DeskAction, FixtureDef, MOST_BANDS, Show, SimpleDeskAction, WidgetId,
+};
 use qlcrs_online::Repository;
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
@@ -338,6 +340,8 @@ struct Client {
     watches_frames: bool,
     watches_devices: bool,
     watches_sound: bool,
+    /// 0 if it does not ask for them.
+    bands: u8,
     /// Each of its open questions to fixtures looks at this, and ends when it is gone.
     asker: Arc<()>,
     /// The widgets that it holds down.
@@ -409,6 +413,7 @@ impl Clients {
                         watches_frames: false,
                         watches_devices: false,
                         watches_sound: false,
+                        bands: 0,
                         asker: Arc::default(),
                         holds: BTreeSet::new(),
                         keys: BTreeSet::new(),
@@ -680,6 +685,10 @@ impl Clients {
                 client.watches_sound = watch;
                 self.update_watch(engine);
             }
+            Request::WatchBands(bands) => {
+                client.bands = bands.min(MOST_BANDS);
+                self.update_watch(engine);
+            }
             Request::SetSoundDevices(devices) => engine.set_sound_devices(devices),
             Request::Open(_)
             | Request::OpenAgain(_)
@@ -715,6 +724,8 @@ impl Clients {
     fn update_watch(&self, engine: &mut Engine) {
         engine.watch_devices(self.0.values().any(|client| client.watches_devices));
         engine.watch_sound(self.0.values().any(|client| client.watches_sound));
+        let bands = self.0.values().map(|client| client.bands);
+        engine.watch_bands(bands.filter(|&bands| bands > 0).collect());
     }
 
     fn set_rights(
@@ -733,6 +744,9 @@ impl Clients {
         client.outbox.lock().may_open = rights.contains(&Right::Administer);
         client.watches_devices &= rights.contains(&Right::EditDevices);
         client.watches_sound &= rights.contains(&Right::EditDevices);
+        if !rights.contains(&Right::EditFunctions) {
+            client.bands = 0;
+        }
         client.info.rights = rights;
         self.update_watch(engine);
         self.tell_clients();
@@ -755,8 +769,12 @@ impl Clients {
 
     fn tell(&self, engine: &mut Engine) {
         for event in engine.events() {
-            let is_level = matches!(event, Event::SoundLevel(_));
-            for client in self.0.values().filter(|client| !is_level || client.watches_sound) {
+            let is_for = |client: &&Client| match &event {
+                Event::SoundLevel(_) => client.watches_sound,
+                Event::SoundBands(levels) => usize::from(client.bands) == levels.bands.len(),
+                _ => true,
+            };
+            for client in self.0.values().filter(is_for) {
                 client.outbox.push(FromEngine::Event(event.clone()));
             }
         }

@@ -1,7 +1,8 @@
 //! Stories in the editors of collections, chasers, sequences and matrices.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{fs, process, thread};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -14,12 +15,13 @@ use qlcrs_core::{
     PictureMotion, RunOrder, Scene, Sequence, Speed, SpeedSource, TextMotion, Timing,
 };
 use qlcrs_ui::session::Session;
-use qlcrs_ui::testing::Screen;
+use qlcrs_ui::testing::{Screen, own_library, project};
 
 use crate::window::{
-    CTRL, DIMMERS, EFFECT, LOOP, PALETTES, SEQUENCE, apply, click_with, in_window, is_there, row,
+    CTRL, DIMMERS, EFFECT, LOOP, PALETTES, SEQUENCE, apply, click_with, in_window, in_window_with,
+    is_there, row,
 };
-use crate::{Test, tests};
+use crate::{Test, media, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
@@ -56,12 +58,14 @@ pub fn tests() -> Vec<Test> {
         matrix_text,
         matrix_image,
         matrix_offset,
-        matrix_audio_spectrum but "the preview stays dark",
+        matrix_audio_spectrum,
         matrix_colours,
         matrix_reset_colour,
         matrix_pattern_options,
         matrix_blend_mode,
         matrix_control_mode,
+        matrix_dimmer_control,
+        matrix_own_scripts,
         matrix_run_order,
         matrix_speed,
         matrix_to_sequence,
@@ -641,7 +645,7 @@ const COLUMN: &str = r#"({
 })"#;
 
 fn in_matrix(name: &str, story: fn(&Screen, &mut TestAppContext)) {
-    in_window(name, move |screen, cx| {
+    in_window_with(media::player, name, move |screen, cx| {
         let head =
             |head: u16| GroupHead { x: head.into(), y: 0, fixture: FixtureId(DIMMERS.0), head };
         let group = FixtureGroup {
@@ -702,21 +706,21 @@ pub fn painted(
     .unwrap()
 }
 
-/// The column of the matrix that the preview shows lit. It is the only one.
-fn lit(screen: &Screen, cx: &mut TestAppContext) -> usize {
+/// The columns of the matrix that the preview shows lit.
+fn lit_columns(screen: &Screen, cx: &mut TestAppContext) -> Vec<usize> {
     let mut lamps = painted(screen, "matrix-preview", cx);
     // Without the ground that they are on.
     let widest = lamps.iter().map(|(area, _)| area.size.width).fold(px(0.0), Pixels::max);
     lamps.retain(|(area, _)| area.size.width < widest && area.size.width == area.size.height);
     lamps.sort_by(|(a, _), (b, _)| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
     assert_eq!(lamps.len(), 3, "a lamp for each head");
-    let lit: Vec<_> = lamps
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, colour))| colour.l > 0.1)
-        .map(|(at, _)| at)
-        .collect();
-    assert_eq!(lit.len(), 1, "{lamps:?}");
+    lamps.iter().enumerate().filter(|(_, (_, colour))| colour.l > 0.1).map(|(at, _)| at).collect()
+}
+
+/// The only one.
+fn lit(screen: &Screen, cx: &mut TestAppContext) -> usize {
+    let lit = lit_columns(screen, cx);
+    assert_eq!(lit.len(), 1, "{lit:?}");
     lit[0]
 }
 
@@ -890,6 +894,27 @@ fn matrix_audio_spectrum() {
     in_matrix("story-matrix-sound", |screen, cx| {
         choose_own(screen, 1, |pattern| *pattern == PatternRef::Sound, cx);
         assert!(is_there(screen, ("color", 1_usize), cx), "it has two colours");
+        // It is loud in every band, but nothing is on stage.
+        let until_lit = |cx: &mut TestAppContext| {
+            let start = Instant::now();
+            while lit_columns(screen, cx) != [0, 1, 2] {
+                assert!(start.elapsed() < Duration::from_secs(20), "the preview stays dark");
+                thread::sleep(Duration::from_millis(5));
+                cx.executor().advance_clock(Duration::from_millis(20));
+                cx.run_until_parked();
+            }
+        };
+        // The adapter for tests tells of a problem as long as somebody listens.
+        let hears = |session: &Session| session.now().devices.input_problem.is_some();
+        until_lit(cx);
+        assert!(screen.session.read_with(cx, |session, _| session.now().live.active.is_empty()));
+        // Nobody listens any more when the preview is out of sight.
+        screen.click("Fixtures", cx);
+        screen.wait(cx, |session| !hears(session));
+        screen.click("Functions", cx);
+        until_lit(cx);
+        screen.click(row(LOOP), cx);
+        screen.wait(cx, |session| !hears(session));
     });
 }
 
@@ -945,6 +970,78 @@ fn matrix_control_mode() {
         choose(screen, "Control mode", 1, cx);
         wait_for_matrix(screen, |matrix| matrix.drives == MatrixDrives::Shutter, cx);
     });
+}
+
+/// A box of old versions, which QLC+ 4 only shows for shows that have it on.
+fn matrix_dimmer_control() {
+    in_window("story-matrix-dimmers", |screen, cx| {
+        const STRIPES: FunctionId = FunctionId(20);
+        // Without its definition, each channel of the first fixture is a dimmer, and none is white.
+        let lit = |session: &Session| session.mirror.frames.get(1).map(|frame| frame[10]);
+        let drives = |session: &Session| match &session.now().show.functions[&STRIPES].kind {
+            FunctionKind::Matrix(matrix) => matrix.drives,
+            _ => unreachable!(),
+        };
+        let mut text = fs::read_to_string(project()).unwrap();
+        for (old, new) in [
+            (r#"Name="Stripes" BlendMode="Mask""#, r#"Name="Stripes""#),
+            (
+                r#"<Algorithm Type="Script">Test pattern</Algorithm>"#,
+                r#"<Algorithm Type="Plain"/>"#,
+            ),
+            ("<RunOrder>SingleShot<", "<RunOrder>Loop<"),
+            ("<ControlMode>Dimmer<", "<ControlMode>White<"),
+        ] {
+            assert!(text.contains(old), "{old}");
+            text = text.replacen(old, new, 1);
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder.path().join("old.qxw");
+        fs::write(&old, text).unwrap();
+        screen.session.update(cx, |session, cx| {
+            session.watch(true, cx);
+            session.open(old, cx);
+        });
+        let is_old = |session: &Session| session.now().folder.as_deref() == Some(folder.path());
+        screen.wait(cx, |session| is_old(session) && drives(session) == MatrixDrives::Dimmer);
+        screen.click(row(STRIPES), cx);
+        screen.click("test", cx);
+        screen.wait(cx, |session| lit(session).is_some_and(|value| value > 0));
+        screen.click("test", cx);
+        screen.wait(cx, |session| lit(session) == Some(0));
+        // Another choice leaves them alone.
+        choose(screen, "Control mode", 1, cx);
+        screen.wait(cx, |session| drives(session) != MatrixDrives::Dimmer);
+    });
+}
+
+/// As in the folder of QLC+.
+const MINE: &str = r#"(function () {
+    var algo = new Object;
+    algo.apiVersion = 2;
+    algo.name = "Mine";
+    algo.rgbMapStepCount = function (width, height) { return 1; };
+    algo.rgbMap = function (width, height, rgb, step) { return [[rgb]]; };
+    return algo;
+})()"#;
+
+fn matrix_own_scripts() {
+    const NAME: &str = "story-matrix-own";
+    let own = own_library(&format!("qlcrs-ui-{NAME}-{}", process::id()));
+    let is_linux = !cfg!(any(windows, target_os = "macos"));
+    let folder = own.join(if is_linux { "rgbscripts" } else { "RGBScripts" });
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("mine.js"), MINE).unwrap();
+    in_matrix(NAME, |screen, cx| {
+        choose_own(screen, 4, |pattern| *pattern == PatternRef::Plain, cx);
+        // It stands among the others by its name.
+        choose(screen, "pattern", 5, cx);
+        let mine = PatternRef::Script("Mine".into());
+        wait_for_matrix(screen, |matrix| matrix.pattern == mine, cx);
+        let knows = |session: &Session| session.now().show.scripts.contains_key("Mine");
+        assert!(screen.session.read_with(cx, |session, _| knows(session)));
+    });
+    fs::remove_dir_all(own).unwrap();
 }
 
 fn matrix_run_order() {

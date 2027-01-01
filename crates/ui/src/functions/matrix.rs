@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
-    MatrixPicture, MatrixText, NoSteps, PatternRef, Show, matrix_steps,
+    MatrixPicture, MatrixPreview, MatrixText, NoSteps, PatternRef, Show, matrix_steps,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_script::{Description, Property, PropertyKind};
@@ -30,7 +30,7 @@ use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::launch::script_program;
-use crate::session::Session;
+use crate::session::{Session, SoundBands};
 use crate::shared::choice::{Choice, Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{switch, test_switch, tool, toolbar};
@@ -155,6 +155,16 @@ impl MatrixEditor {
                 this.rest(cx);
             })
         }));
+        fields.push(cx.subscribe(&session, |this, _, SoundBands(levels), cx| {
+            this.preview.update(cx, |preview, _| preview.hear(levels));
+        }));
+        cx.on_release({
+            let me = cx.entity_id();
+            move |this, cx| {
+                this.session.update(cx, |session, cx| session.watch_bands(me, 0, cx));
+            }
+        })
+        .detach();
         let mut this = Self {
             session,
             id,
@@ -314,6 +324,7 @@ impl MatrixEditor {
     }
 
     fn play(&self, cx: &mut Context<Self>) {
+        self.listen(cx);
         let Some(function) = self.function.clone().filter(|_| self.is_shown) else { return };
         let (show, patterns) = (self.show.clone(), self.patterns(cx));
         self.preview.update(cx, |preview, cx| preview.play(show, function, patterns, cx));
@@ -324,8 +335,19 @@ impl MatrixEditor {
         self.is_shown = is_shown;
         match is_shown {
             true => self.play(cx),
-            false => self.preview.update(cx, |preview, _| preview.stop()),
+            false => {
+                self.listen(cx);
+                self.preview.update(cx, |preview, _| preview.stop());
+            }
         }
+    }
+
+    /// The preview hears the sound while somebody sees it.
+    fn listen(&self, cx: &mut Context<Self>) {
+        let matrix = self.matrix().filter(|_| self.is_shown);
+        let bands = matrix.map_or(0, |matrix| MatrixPreview::bands(&self.show, matrix));
+        let who = cx.entity_id();
+        self.session.update(cx, |session, cx| session.watch_bands(who, bands, cx));
     }
 
     fn describe(
@@ -799,14 +821,12 @@ impl Field {
 impl Render for MatrixEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let group = self.matrix().and_then(|matrix| matrix.group);
-        let plays_sound = self.matrix().is_some_and(|matrix| matrix.pattern == PatternRef::Sound);
         let dark = |why: &'static str| {
             let dark = h_flex().size_full().justify_center().bg(black()).text_color(white());
             dark.child(why).into_any_element()
         };
         let stage = match group {
             None => dark("No fixture group to control"),
-            Some(_) if plays_sound => dark("The preview cannot show sound yet"),
             Some(_) => self.preview.clone().into_any_element(),
         };
         let stage = div()

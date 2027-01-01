@@ -5,17 +5,20 @@ use std::path::PathBuf;
 
 use gpui_kit::TestAppContext;
 use qlcrs_api::Devices;
-use qlcrs_core::{Audio, Function, FunctionKind, Video, VideoView};
+use qlcrs_core::{
+    Audio, Chaser, Command, Function, FunctionId, FunctionKind, Speed, Timing, Video, VideoView,
+};
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::Screen;
 
-use crate::editors::{EDITED, choose, key, open_editor, type_into, wait_for};
-use crate::window::{LOOP, in_window_with, is_there, row, until_there};
+use crate::editors::{EDITED, choose, key, open_editor, pick, type_into, wait_for};
+use crate::window::{LOOP, apply, in_window_with, is_there, row, until_there};
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
     tests![
         audio_add_files,
+        audio_in_chaser,
         audio_change_file,
         audio_fades,
         audio_volume,
@@ -30,7 +33,7 @@ pub fn tests() -> Vec<Test> {
 }
 
 /// The program in `adapter/sounds.rs`, which also tells what plays.
-fn player(name: &str) -> Option<PathBuf> {
+pub fn player(name: &str) -> Option<PathBuf> {
     matches!(name, "Audio" | "Video").then(|| env!("CARGO_BIN_EXE_sounds").into())
 }
 
@@ -128,6 +131,36 @@ fn audio_add_files() {
         // All of them are one step.
         screen.click("undo", cx);
         screen.wait(cx, |session| session.now().show.functions.len() == before);
+    });
+}
+
+fn audio_in_chaser() {
+    const SONG: FunctionId = FunctionId(901);
+    const SHOW: FunctionId = FunctionId(902);
+    with_player("story-audio-chaser", |screen, cx| {
+        let steps = Chaser { steps: Vec::new(), timing: Timing::default() };
+        open_editor(screen, Vec::new(), FunctionKind::Audio(song()), cx);
+        let put = screen.session.read_with(cx, |session, _| {
+            let audio = session.now().show.functions[&EDITED].clone();
+            let speed = Speed { duration: 60_000, ..Speed::default() };
+            let chaser = Function {
+                name: "Steps".into(),
+                kind: FunctionKind::Chaser(steps),
+                ..audio.clone()
+            };
+            let audio = Function { name: "Song of the step".into(), speed, ..audio };
+            vec![Command::PutFunction(SONG, audio), Command::PutFunction(SHOW, chaser)]
+        });
+        apply(screen, put, cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&SHOW));
+        screen.click(row(SHOW), cx);
+        screen.click("add-steps", cx);
+        pick(screen, "Song of the step", cx);
+        screen.wait(cx, |session| !session.now().show.functions[&SHOW].children().is_empty());
+        screen.click("test", cx);
+        screen.wait(cx, |session| {
+            session.is_active(SONG) && session.now().devices.sound_problems.contains_key(&SONG)
+        });
     });
 }
 

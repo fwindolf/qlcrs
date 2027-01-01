@@ -27,11 +27,11 @@ use qlcrs_api::{
     Proposal, Recovery, RevisionInfo, RevisionRef, Snapshot,
 };
 use qlcrs_core::{
-    BandScale, Command, CommandError, CueProgress, DayTime, DeskAction, DeskLight, Function,
-    FunctionId, FunctionKind, History, InputProtocol, Listener, ListenerId, LiveAction, LiveState,
-    Part, PatternRef, Plan, Playback, RdmAnswer, RdmQuestion, Revision, Role, Show,
-    SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError,
-    Values, VideoInfo, Waveform, Widget, WidgetKind, is_address,
+    Command, CommandError, CueProgress, DayTime, DeskAction, DeskLight, Function, FunctionId,
+    FunctionKind, History, InputProtocol, Listener, ListenerId, LiveAction, LiveState, Part,
+    PatternRef, Plan, Playback, RdmAnswer, RdmQuestion, Revision, Role, Show, SimpleDeskAction,
+    SimpleDeskState, SoundDevices, SoundInfo, Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo,
+    Waveform, Widget, WidgetKind, is_address,
 };
 use qlcrs_device::{self as device, Adapter, Frame, Light, LineId, LineSettings, LineState};
 use qlcrs_patterns::Patterns;
@@ -82,9 +82,6 @@ const ADAPTERS: [(&str, &str); 20] = [
     ("uDMX", "qlcrs-udmx"),
 ];
 
-/// As the level in the settings of QLC+ 4.
-const SETUP: Listener = Listener { bands: 16, scale: BandScale::Linear, volume: 1.0 };
-
 type FindAdapter = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
 pub struct Engine {
@@ -103,6 +100,8 @@ pub struct Engine {
     watches_devices: bool,
     /// See [`Self::watch_sound`].
     watches_sound: bool,
+    /// See [`Self::watch_bands`].
+    watched_bands: BTreeSet<u8>,
     /// See [`Self::keep_settings_in`].
     settings: Option<Settings>,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
@@ -247,6 +246,7 @@ impl Engine {
             has_videos: false,
             watches_devices: false,
             watches_sound: false,
+            watched_bands: BTreeSet::new(),
             settings: None,
             ticked: None,
             reports,
@@ -812,8 +812,12 @@ impl Engine {
             }
             device::Event::Heard(all) => {
                 for (listener, levels) in all {
-                    if listener == ListenerId::Setup {
-                        self.events.push(Event::SoundLevel(levels.volume));
+                    match listener {
+                        ListenerId::Setup => self.events.push(Event::SoundLevel(levels.volume)),
+                        ListenerId::Preview(_) => {
+                            self.events.push(Event::SoundBands(levels.clone()));
+                        }
+                        ListenerId::Widget(_) | ListenerId::Matrix(_) => {}
                     }
                     self.playback.hear(listener, levels);
                 }
@@ -955,8 +959,13 @@ impl Engine {
         }
         let mut listeners = self.playback.listeners();
         if self.watches_sound {
-            listeners.push((ListenerId::Setup, SETUP));
+            listeners.push((ListenerId::Setup, Listener::WHOLE));
         }
+        listeners.extend(
+            self.watched_bands
+                .iter()
+                .map(|&bands| (ListenerId::Preview(bands), Listener { bands, ..Listener::WHOLE })),
+        );
         if listeners.is_empty() {
             self.devices.input_problem = None;
         }
@@ -1040,7 +1049,7 @@ impl Engine {
         self.devices.sound_problems.retain(|id, _| show.functions.get(id).is_some_and(is_heard));
         programs::forget_unused(&mut self.devices, show);
         self.devices.matrix_problems = self.playback.matrix_problems();
-        if self.has_sounds || self.watches_sound {
+        if self.has_sounds || self.is_sound_watched() {
             self.start_adapter(sounds::ADAPTER);
         }
         if self.has_videos {
@@ -1083,11 +1092,26 @@ impl Engine {
 
     /// Listens to the sound input and tells how loud it is, whatever the show needs.
     pub fn watch_sound(&mut self, watch: bool) {
-        if self.watches_sound == watch {
-            return;
+        if self.watches_sound != watch {
+            self.watches_sound = watch;
+            self.follow_watchers();
         }
-        self.watches_sound = watch;
-        match watch {
+    }
+
+    /// The same, in each of these numbers of bands.
+    pub(crate) fn watch_bands(&mut self, bands: BTreeSet<u8>) {
+        if self.watched_bands != bands {
+            self.watched_bands = bands;
+            self.follow_watchers();
+        }
+    }
+
+    fn is_sound_watched(&self) -> bool {
+        self.watches_sound || !self.watched_bands.is_empty()
+    }
+
+    fn follow_watchers(&mut self) {
+        match self.is_sound_watched() {
             true => self.start_adapter(sounds::ADAPTER),
             false => self.end_unused_adapters(),
         }
@@ -1095,7 +1119,7 @@ impl Engine {
 
     fn end_unused_adapters(&mut self) {
         let (lines, watches) = (&self.lines, self.watches_devices);
-        let needs_sounds = self.has_sounds || self.watches_sound;
+        let needs_sounds = self.has_sounds || self.is_sound_watched();
         let has_videos = self.has_videos;
         let unused = |name: &String| match name.as_str() {
             sounds::ADAPTER => !watches && !needs_sounds,

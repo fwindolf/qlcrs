@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::beat::BeatClock;
 use crate::playback::pixel_parts;
 use crate::{
-    BandScale, FixtureId, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
+    FixtureId, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
     RunningScript, Show, Tempo, Values,
 };
 
@@ -344,11 +344,8 @@ impl Canvas {
     /// What the matrix needs to know about the sound input while it runs.
     pub fn listener(&self, matrix: &Matrix) -> Option<Listener> {
         let bands = self.width.min(MOST_BANDS.into()) as u8;
-        (matrix.pattern == PatternRef::Sound && bands > 0).then_some(Listener {
-            bands,
-            scale: BandScale::Linear,
-            volume: 1.0,
-        })
+        (matrix.pattern == PatternRef::Sound && bands > 0)
+            .then_some(Listener { bands, ..Listener::WHOLE })
     }
 }
 
@@ -595,6 +592,16 @@ impl MatrixPreview {
 
     pub fn is_over(&self) -> bool {
         self.is_over
+    }
+
+    /// In how many bands it needs to hear the sound input. 0 if it does not show the sound.
+    pub fn bands(show: &Show, matrix: &Matrix) -> u8 {
+        let listener = Canvas::of(show, matrix).and_then(|canvas| canvas.listener(matrix));
+        listener.map_or(0, |listener| listener.bands)
+    }
+
+    pub fn hear(&mut self, levels: &Levels) {
+        self.loaded.hear(levels);
     }
 
     /// Returns the pixels when they change. The last ones stay when it is over.

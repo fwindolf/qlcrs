@@ -94,6 +94,8 @@ pub struct Session {
     has_pads: bool,
     watches_devices: bool,
     watches_sound: bool,
+    /// Who draws the sound now, and in how many bands.
+    bands: Option<(EntityId, u8)>,
     operate: Operate,
     /// The ID of the request to start operate mode.
     starting: Option<u64>,
@@ -143,6 +145,11 @@ pub struct SoundLevel(pub f32);
 
 impl EventEmitter<SoundLevel> for Session {}
 
+/// What a matrix that shows the sound hears.
+pub struct SoundBands(pub qlcrs_core::Levels);
+
+impl EventEmitter<SoundBands> for Session {}
+
 type Messages = UnboundedReceiver<FromEngine>;
 
 impl Session {
@@ -174,6 +181,7 @@ impl Session {
             has_pads: false,
             watches_devices: false,
             watches_sound: false,
+            bands: None,
             operate: Operate::AsItIs,
             starting: None,
             _connection: Self::keep_connected(cx),
@@ -445,6 +453,20 @@ impl Session {
         }
     }
 
+    /// Listens to the sound input in this many bands and emits [`SoundBands`]. 0 ends it, unless somebody else
+    /// has asked since then.
+    pub fn watch_bands(&mut self, who: EntityId, bands: u8, cx: &mut Context<Self>) {
+        let before = self.bands.map_or(0, |(_, bands)| bands);
+        match bands {
+            0 if self.bands.is_some_and(|(other, _)| other != who) => return,
+            0 => self.bands = None,
+            _ => self.bands = Some((who, bands)),
+        }
+        if bands != before {
+            self.ask(Request::WatchBands(bands), cx);
+        }
+    }
+
     pub fn use_resources(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.launch.resources = Some(folder);
         self.status = Status::Connecting;
@@ -541,6 +563,9 @@ impl Session {
         if self.watches_sound {
             self.ask(Request::WatchSound(true), cx);
         }
+        if let Some((_, bands)) = self.bands {
+            self.ask(Request::WatchBands(bands), cx);
+        }
         let current = self.now().project.clone();
         let reopen = self.reopen.take().filter(|_| current.is_none());
         let next = self.open_next.take().filter(|project| current.as_ref() != Some(project));
@@ -627,6 +652,7 @@ impl Session {
                         &Event::SoundLevel(level) => {
                             cx.emit(SoundLevel(f32::from(level) / 255.0));
                         }
+                        Event::SoundBands(levels) => cx.emit(SoundBands(levels.clone())),
                         Event::Saved { project, .. } => self.own = Some(project.clone()),
                         Event::Opened(_) => {
                             self.preview = None;

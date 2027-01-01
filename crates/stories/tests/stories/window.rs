@@ -33,7 +33,7 @@ use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
 use qlcrs_ui::testing::{Screen, open_as, own_library, project};
 
-use crate::{Test, tests};
+use crate::{Test, media, tests};
 
 pub fn tests() -> Vec<Test> {
     let mut all = tests![
@@ -58,7 +58,7 @@ pub fn tests() -> Vec<Test> {
         switch_areas,
         functions_by_type,
         search_functions,
-        new_function but "not audio and video",
+        new_function,
         edit_function_from_list,
         rename_function,
         clone_functions,
@@ -744,7 +744,7 @@ fn is_in_order<const N: usize>(
 }
 
 fn new_function() {
-    in_window("story-new", |screen, cx| {
+    in_window_with(media::player, "story-new", |screen, cx| {
         let count = |session: &Session| {
             session.now().show.functions.values().filter(|function| !function.hidden).count()
         };
@@ -758,12 +758,22 @@ fn new_function() {
             "new-matrix",
             "new-script",
         ];
-        // The ones for audio and video open files first, see the stories there.
         for (button, key) in buttons.into_iter().zip(["1", "2", "3", "4", "5", "6", "7"]) {
             screen.click(button, cx);
             screen.wait(cx, |session| count(session) == before + 1);
             assert!(is_there(screen, "name", cx), "{button}");
             screen.press(&[&format!("main-{key}")], cx);
+            screen.wait(cx, |session| count(session) == before + 2);
+            before += 2;
+        }
+        // These come from files.
+        for (button, key, file) in [("new-audio", "8", "/a.ogg"), ("new-video", "9", "/a.mp4")] {
+            screen.click(button, cx);
+            cx.simulate_path_prompt_response(move |_| Some(vec![file.into()]));
+            screen.wait(cx, |session| count(session) == before + 1);
+            assert!(is_there(screen, "media-file", cx), "{button}");
+            screen.press(&[&format!("main-{key}")], cx);
+            cx.simulate_path_prompt_response(move |_| Some(vec![file.into()]));
             screen.wait(cx, |session| count(session) == before + 2);
             before += 2;
         }

@@ -85,6 +85,7 @@ serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+tempfile = "3"
 gpui-kit = { version = "1.2", features = ["test-support"] }
 libtest-mimic = "0.8"
 qlcrs-ui = { workspace = true, features = ["test-support"] }

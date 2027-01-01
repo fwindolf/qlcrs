@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 48;
+pub const VERSION: u32 = 49;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -139,6 +139,9 @@ pub enum Request {
     /// show does. It ends when the client leaves. If nothing can be heard, [`Devices::input_problem`]
     /// says why, or the state of `Audio` in [`Devices::adapters`].
     WatchSound(bool),
+    /// The same for [`Event::SoundBands`] in this many bands, for who draws a matrix that shows the sound. 0 ends
+    /// it.
+    WatchBands(u8),
     /// What everything uses that names no sound device of its own. It counts for this computer, not for
     /// the show, and stays after a restart.
     SetSoundDevices(SoundDevices),
@@ -365,6 +368,9 @@ pub enum Event {
     /// How loud the whole sound input is, about 20 times in a second. Only for clients that ask with
     /// [`Request::WatchSound`]. 255 is what QLC+ 4 shows as 100%.
     SoundLevel(u8),
+    /// What a matrix that shows the sound would hear, as often. Only for clients that ask with
+    /// [`Request::WatchBands`].
+    SoundBands(Levels),
     SimpleDesk(SimpleDeskState),
     Devices(Box<Devices>),
     /// A fader or button of a controller was used.

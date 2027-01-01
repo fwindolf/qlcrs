@@ -3,9 +3,7 @@
 
 use std::time::Duration;
 
-use qlcrs_core::{
-    BandScale, DeviceRef, KnownDevice, Levels, Listener, Node, RdmAnswer, RdmQuestion, Role,
-};
+use qlcrs_core::{DeviceRef, KnownDevice, Levels, Listener, Node, RdmAnswer, RdmQuestion, Role};
 use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, serve};
 
 #[derive(Default)]
@@ -66,10 +64,10 @@ impl Driver for Pads {
             // measures like this.
             Request::Listen(listeners) => {
                 self.volume += u8::from(!listeners.is_empty());
-                let levels = Levels { volume: self.volume, bands: Vec::new() };
                 let heard = listeners.into_iter().filter_map(|(id, listener)| {
-                    let wanted = Listener { bands: 16, scale: BandScale::Linear, volume: 1.0 };
-                    (listener == wanted).then(|| (id, levels.clone()))
+                    let bands = vec![self.volume; listener.bands.into()];
+                    let wanted = Listener { bands: listener.bands, ..Listener::WHOLE };
+                    (listener == wanted).then_some((id, Levels { volume: self.volume, bands }))
                 });
                 replies.send(Reply::Heard(heard.collect()));
             }

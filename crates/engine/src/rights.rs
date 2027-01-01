@@ -55,7 +55,10 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::SoundInfo(_) | Request::VideoInfo(_) | Request::Waveform(_) => {
             allow(rights, Right::EditFunctions)
         }
-        Request::WatchDevices(false) | Request::WatchSound(false) => Ok(()),
+        Request::WatchDevices(false) | Request::WatchSound(false) | Request::WatchBands(0) => {
+            Ok(())
+        }
+        Request::WatchBands(_) => allow(rights, Right::EditFunctions),
         // It starts the program for every kind of device.
         Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
             allow(rights, Right::EditDevices)
