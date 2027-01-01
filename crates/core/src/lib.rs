@@ -75,7 +75,7 @@ pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Revision, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use layout::{
-    ControlGrid, ControlShape, ControllerCase, ControllerLayout, KeyLight, LayoutProblem,
+    ControlGrid, ControlShape, ControllerCase, ControllerLayout, DeadPart, KeyLight, LayoutProblem,
     LayoutProblems, Paint, PlacedControl, PrintedText, TextSide, TextWeight,
 };
 pub use matrix::{

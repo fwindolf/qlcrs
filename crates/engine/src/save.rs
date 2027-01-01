@@ -61,7 +61,7 @@ impl Saving {
         }
         let file = original.write(&self.show);
         let mut companion = original.companion(&self.show);
-        companion.leave_known_layouts(library);
+        companion.leave_shipped_layouts(library);
         let beside = companion.write();
         // As it will be read, too.
         let read = Companion::read(&beside).and_then(|companion| {

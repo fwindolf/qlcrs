@@ -1823,6 +1823,7 @@ fn a_layout_is_only_kept_if_it_fits_the_profile() {
             size: [40.0, 20.0],
             case: ControllerCase::default(),
             text: Vec::new(),
+            parts: Vec::new(),
             controls: vec![pads],
         })
     };

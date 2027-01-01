@@ -38,6 +38,7 @@ fn pad_layout(width: f32) -> ControllerLayout {
         size: [width, 20.0],
         case: ControllerCase::default(),
         text: Vec::new(),
+        parts: Vec::new(),
         controls: vec![pad],
     }
 }
@@ -113,6 +114,30 @@ fn every_edit_can_be_undone_and_repeated() {
         assert_eq!(history.show(), state);
     }
     assert!(!history.can_redo());
+}
+
+#[test]
+fn a_layout_goes_when_its_profile_does_not_fit_any_more() {
+    let profile = |channels: u32| {
+        let controls = (0..channels).map(|channel| (channel, ProfileControl::default())).collect();
+        let (manufacturer, model) = ("Maker".into(), "Pads".into());
+        let profile = InputProfile { manufacturer, model, controls, ..InputProfile::default() };
+        Command::PutProfile(Arc::new(profile))
+    };
+    let mut history = rig();
+    let layout = Command::PutLayout(Arc::new(pad_layout(20.0)));
+    history.apply("test", "Draw", vec![profile(1), layout]).unwrap();
+    let before = history.show().clone();
+    for edit in [Command::RemoveProfile("Maker Pads".into()), profile(2)] {
+        history.apply("test", "Edit", vec![edit]).unwrap();
+        let after = history.show().clone();
+        assert!(after.layouts.is_empty());
+        history.undo().unwrap();
+        assert_eq!(history.show(), &before);
+        history.redo().unwrap();
+        assert_eq!(history.show(), &after);
+        history.undo().unwrap();
+    }
 }
 
 #[test]

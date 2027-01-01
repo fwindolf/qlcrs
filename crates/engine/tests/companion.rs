@@ -12,8 +12,8 @@ use qlcrs_core::{
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
-    Companion, Import, Library, Original, read_fixture, read_modifier, read_profile, read_project,
-    write_profile,
+    Companion, Import, Library, Original, Skipped, read_fixture, read_modifier, read_profile,
+    read_project, write_profile,
 };
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
@@ -467,6 +467,7 @@ fn an_own_profile_goes_along_with_the_show() {
         }],
         case: ControllerCase::default(),
         text: Vec::new(),
+        parts: Vec::new(),
     };
     let wrong = Command::PutLayout(layout([90.0; 2]).into());
     let error = running.engine.apply("Test", "Draw", vec![wrong]).unwrap_err();
@@ -493,6 +494,17 @@ fn an_own_profile_goes_along_with_the_show() {
     running.save("new.qxw", &others).unwrap();
     assert!(!folder.read("new.qxw.qlcrs").contains("controls"));
     assert_eq!(*shown(&others), usual);
+    // One that the user made is not on other computers.
+    others.put_own_layout(usual.clone().into(), "Maker-MyPads.layout.json".into());
+    running.save("new.qxw", &others).unwrap();
+    assert!(folder.read("new.qxw.qlcrs").contains("controls"));
+    let mut changed = profile.clone();
+    changed.controls.insert(99, ProfileControl::default());
+    let mut third = library("Dimmer", &["Small"]);
+    third.add_profile(changed);
+    let skipped = folder.open("new.qxw", &third).skipped;
+    let misfit = Skipped::Layout { profile: "Maker My Pads".into() };
+    assert!(skipped.contains(&misfit), "{skipped:?}");
 
     // Nobody has to copy what QLC+ has.
     let mut known = library("Dimmer", &["Small"]);

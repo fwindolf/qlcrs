@@ -8,6 +8,8 @@ use qlcrs_core::{Control, Feedback, InputProfile, PadLights, ProfileControl, Sig
 use qlcrs_qlc::read_layout;
 use qlcrs_ui::session::ControlUsed;
 use qlcrs_ui::settings;
+use qlcrs_ui::settings::Skin;
+use qlcrs_ui::theme::change_skin;
 
 use super::*;
 use crate::engine::connections::{Device, find};
@@ -353,6 +355,13 @@ fn feedback_of_key() {
         let layout = Command::PutLayout(Arc::new(read_layout(layout).unwrap()));
         apply(screen, vec![layout, Command::PutWidget(A, by_pad(7))], cx);
         screen.wait(cx, |session| trigger(session, A).control.is_some());
+        // The classic look offers the same as QLC+.
+        cx.update(|cx| change_skin(Skin::Classic, cx));
+        open(screen, cx);
+        assert!(is_there(screen, "own-lights", cx));
+        screen.click("take", cx);
+        settle(cx);
+        cx.update(|cx| change_skin(Skin::Modern, cx));
         open(screen, cx);
         // It cannot blink as the others can.
         assert!(!is_there(screen, "own-lights", cx));
@@ -455,7 +464,7 @@ fn feedback_defaults_next_show() {
             console.into_iter().filter_map(strip).collect()
         });
         apply(screen, without_pads, cx);
-        screen.wait(cx, |session| PadLights::usual(&session.now().show.console).is_none());
+        screen.wait(cx, |session| PadLights::usual(&session.now().show).is_none());
         screen.click(on(A), cx);
         screen.press(&["main-e"], cx);
         screen.click("input-detect", cx);

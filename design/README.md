@@ -46,6 +46,7 @@ The app has two looks, and the button beside the one for light and dark switches
 - The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
+- Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
 A new screen takes its colours, sizes and icons from `theme.rs` and `icons.rs`, and then works in both. Look at it in both, in light and dark.
@@ -69,7 +70,7 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 - Space comes from the `space-*` steps only. In GPUI these are `gap_1` to `gap_8` and `p_1` to `p_8`. Tight inside a group, one step more between groups.
 - Controls are `control` high. Buttons use the arrow pointer, only links use the hand. What is touched during a show is `control-lg` or more. Nothing clickable is under `control-sm`.
 - `radius-md` for controls and cards, `radius-lg` for what contains them, `radius-sm` for swatches and caps. Full rounds are only for lamps, knobs, toggles and status dots.
-- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames. A drawn controller (`device-*`) looks like the real one in both looks, from the colours in its layout: a lit key keeps exactly the colour of its light and glows only around itself, and nothing outside of the drawing takes its colours.
+- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames. A drawn controller (`device-*`) is only in the modern look and looks like the real one, from the colours in its layout: a lit key keeps exactly the colour of its light and glows only around itself, and nothing outside of the drawing takes its colours.
 - Do not nest a card in a card.
 - A function or button is a card because it is an object that can be pressed, dragged and dropped. Settings, text and sections are not cards.
 - Facts in one line are joined with commas, not with dots in the middle.

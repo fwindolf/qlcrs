@@ -14,7 +14,9 @@ use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, WindowExt as _, h_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
-use qlcrs_core::{Command, ControlKind, InputProfile, InputProtocol, ProfileControl, Show};
+use qlcrs_core::{
+    Command, ControlKind, ControllerLayout, InputProfile, InputProtocol, ProfileControl, Show,
+};
 use qlcrs_language::{text, tr, translate};
 
 use super::profile_draft::{Detection, moves, set_kind};
@@ -725,7 +727,8 @@ fn follow(show: &Show, before: Option<&str>, profile: &Arc<InputProfile>) -> Vec
     let moved = renamed.map(&uses).unwrap_or_default();
     let is_known = show.profiles.get(&name).is_some_and(|known| known == profile);
     let mut commands = Vec::new();
-    if !is_known && (show.profiles.contains_key(&name) || !moved.is_empty()) {
+    let is_in_show = show.profiles.contains_key(&name) || !moved.is_empty();
+    if !is_known && is_in_show {
         commands.push(Command::PutProfile(profile.clone()));
     }
     for id in &moved {
@@ -733,6 +736,14 @@ fn follow(show: &Show, before: Option<&str>, profile: &Arc<InputProfile>) -> Vec
             .extend(show.change_universe(*id, |universe| universe.profile = Some(name.clone())));
     }
     if let Some(before) = renamed.filter(|before| show.profiles.contains_key(*before)) {
+        // Only the name is another one.
+        let is_free = is_in_show && !show.layouts.contains_key(&name);
+        if let Some(layout) = show.layouts.get(before).filter(|_| is_free) {
+            let layout = ControllerLayout { profile: name.clone(), ..(**layout).clone() };
+            if layout.check(profile).is_ok() {
+                commands.push(Command::PutLayout(layout.into()));
+            }
+        }
         commands.push(Command::RemoveProfile(before.to_owned()));
     }
     commands
@@ -1220,7 +1231,10 @@ pub fn edit_profile(
 mod tests {
     use std::sync::Arc;
 
-    use qlcrs_core::{Command, InputProfile, Show, Universe};
+    use qlcrs_core::{
+        Command, ControlGrid, ControlShape, ControllerCase, ControllerLayout, InputProfile,
+        ProfileControl, Show, Universe,
+    };
 
     use super::follow;
 
@@ -1232,6 +1246,7 @@ mod tests {
                 manufacturer,
                 model: model.into(),
                 note_off,
+                controls: [(1, ProfileControl::default())].into(),
                 ..InputProfile::default()
             })
         };
@@ -1240,6 +1255,31 @@ mod tests {
         show.profiles.insert(old.name(), old.clone());
         let universe = Universe { profile: Some(old.name()), ..Universe::default() };
         show.universes.insert(0, universe.clone());
+
+        let pad = ControlGrid {
+            first: 1,
+            grid: [1, 1],
+            next: [1, 0],
+            at: [10.0; 2],
+            every: [0.0; 2],
+            shape: ControlShape::Round,
+            size: [5.0; 2],
+            colour: None,
+            line: None,
+            rim: None,
+            on: Vec::new(),
+            below: Vec::new(),
+            lights: None,
+        };
+        let layout = ControllerLayout {
+            profile: old.name(),
+            size: [20.0; 2],
+            case: ControllerCase::default(),
+            text: Vec::new(),
+            parts: Vec::new(),
+            controls: vec![pad],
+        };
+        show.layouts.insert(old.name(), layout.clone().into());
 
         assert_eq!(follow(&show, Some("Maker Pads"), &old), []);
         let changed = profile("Pads", false);
@@ -1252,6 +1292,7 @@ mod tests {
         let expected = [
             put(&keys),
             Command::PutUniverse(0, moved),
+            Command::PutLayout(ControllerLayout { profile: keys.name(), ..layout }.into()),
             Command::RemoveProfile("Maker Pads".into()),
         ];
         assert_eq!(follow(&show, Some("Maker Pads"), &keys), expected);

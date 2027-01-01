@@ -29,6 +29,7 @@ fn layout(controls: Vec<ControlGrid>) -> ControllerLayout {
         size: [50.0, 40.0],
         case: ControllerCase::default(),
         text: Vec::new(),
+        parts: Vec::new(),
         controls,
     }
 }
@@ -72,6 +73,12 @@ fn mistakes_are_named() {
     let lights = problems(|it| it.controls[0].lights = Some(vec![light(3), light(5), light(3)]));
     assert_eq!(lights, [Light { entry: 1, value: 3 }]);
     assert_eq!(problems(|it| it.case.corner = 21.0), [Corner]);
+    let nameless = KeyLight { name: String::new(), ..light(3) };
+    let lights = problems(|it| it.controls[0].lights = Some(vec![nameless.clone()]));
+    assert_eq!(lights, [LightName { entry: 1 }]);
+    let part = |at| DeadPart { at, size: [4.0, 4.0], colour: None, round: false };
+    let parts = problems(|it| it.parts = vec![part([5.0, 5.0]), part([49.0, 5.0])]);
+    assert_eq!(parts, [Part { entry: 2 }]);
     let text = |at| PrintedText {
         text: "Pads".into(),
         at,
@@ -83,6 +90,27 @@ fn mistakes_are_named() {
     assert_eq!(texts, [Text { entry: 2 }]);
     // Neighbours may touch.
     assert_eq!(problems(|it| it.controls[0].every = [10.0, 10.0]), []);
+}
+
+#[test]
+fn a_wheel_can_have_a_button_in_it() {
+    let single = |first, shape, size| ControlGrid {
+        first,
+        grid: [1, 1],
+        at: [20.0, 20.0],
+        shape,
+        size: [size; 2],
+        ..grid()
+    };
+    let wheel = single(1, ControlShape::Knob, 20.0);
+    let button = single(2, ControlShape::Round, 10.0);
+    assert_eq!(layout(vec![wheel.clone(), button.clone()]).problems(), []);
+    // The wheel would cover it.
+    let covered = [LayoutProblem::Overlap { channel: 1, other: 2 }];
+    assert_eq!(layout(vec![button, wheel.clone()]).problems(), covered);
+    let larger = single(2, ControlShape::Round, 20.0);
+    let overlap = [LayoutProblem::Overlap { channel: 2, other: 1 }];
+    assert_eq!(layout(vec![wheel, larger]).problems(), overlap);
 }
 
 #[test]
@@ -141,8 +169,8 @@ fn pads_have_the_colours_of_their_buttons() {
     for (entry, it) in pads.controls.iter_mut().enumerate() {
         it.grid = [1 + u32::from(entry == 0), 1];
     }
-    pads.controls[1].lights =
-        Some(vec![KeyLight { value: 3, name: "On".into(), colour: Paint(0xff0000) }]);
+    let light = |value, colour| KeyLight { value, name: "On".into(), colour: Paint(colour) };
+    pads.controls[1].lights = Some(vec![light(3, 0xff0000), light(5, 0x00ff00)]);
     pads.controls[1].first = 1;
     let mut show = Show::default();
     let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
@@ -154,4 +182,15 @@ fn pads_have_the_colours_of_their_buttons() {
     }
     assert_eq!(show.pad_colours(1), [(1, 0xff0000), (2, 0x0000ff)].into());
     assert_eq!(show.pad_colours(0), [].into());
+    // Values up to the next one show the same, such as the usual 255.
+    show.console.insert(WidgetId(2), button(1, 255));
+    assert_eq!(show.pad_colours(1)[&1], 0x00ff00);
+
+    // Dim or blinking is not for a key with lights of its own.
+    assert_eq!(show.pads_with_kinds(), [1, 3, 4].map(WidgetId));
+    let to = PadLights { on: Some(4), ..PadLights::default() };
+    show.apply(&[Command::ChangePadLights { from: PadLights::default(), to }]).unwrap();
+    let lights = |id| show.console[&WidgetId(id)].pad().unwrap().lights();
+    assert_eq!([1, 2, 3, 4].map(lights), [to, PadLights::default(), to, to]);
+    assert_eq!(PadLights::usual(&show), Some(to));
 }

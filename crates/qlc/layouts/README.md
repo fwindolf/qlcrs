@@ -40,13 +40,19 @@ The `.qxi` has one list of colours and kinds of light for the whole device. If t
 - No `lights`: everything that the `.qxi` says.
 - `"lights": []`: no light, and for a fader also no motor.
 - `"lights": [{ "value": 3, "name": "On", "colour": "#ff2a2a" }]`: only these. `value` counts as in the `ColorTable` of
-  the `.qxi`, which is twice the velocity of a MIDI note or one more.
+  the `.qxi`, which is twice the velocity of a MIDI note or one more. Other values show the same as the next lower
+  one in the list. A whole palette is possible, too, for a device whose `.qxi` has no `ColorTable`.
+
+A light of its own with another note than the key, as on some larger controllers, cannot be written here, because QLC+
+only sends to the channel of the control.
 
 ## How it looks
 
 All of this is optional. Colours are written like `"#ff8800"`.
 
 - `case`: `colour`, `sides` for strips along the left and right edge, and `corner`, how round it is in millimetres.
+- `parts`: what does nothing in the `.qxi`, such as a display or a key for another page. Each has `at`, its middle, and
+  `size`. It looks like a display unless it has a `colour`. `"round": true` is possible.
 - `text`: what is printed on the case. Each has `text`, `at` and `height`, the height of its capital letters. `at` is
   half way up, at the left end of the text. With `"align": "middle"` or `"right"` it is there instead. `"weight":
   "bold"` is possible. Names are written as plain text, logos are not drawn.
@@ -59,7 +65,8 @@ All of this is optional. Colours are written like `"#ff8800"`.
 ## Checks
 
 QLCrs refuses a file with an unknown word, a control outside the controller, one that covers another, or a channel
-with two places. It also refuses more labels than controls and text outside the case. Before a new one is kept, every channel of the profile must have a place, no other channel may be
+with two places. Only a button inside a wheel that can be pressed may cover that: it comes after its `knob`. It also
+refuses more labels than controls, and text or parts outside the case. Before a new one is kept, every channel of the profile must have a place, no other channel may be
 there, and only what moves can be a `fader` or a `knob`. All mistakes are listed at once, each with its channel or the
 number of its entry.
 

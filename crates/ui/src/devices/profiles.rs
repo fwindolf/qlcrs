@@ -18,7 +18,7 @@ use super::lines::universe;
 use super::profile_editor::edit_profile;
 use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session, Status};
-use crate::shared::controller::{ControlLook, controller};
+use crate::shared::controller::{ControlLook, controller, shows_layouts};
 use crate::shared::dialog::choose;
 use crate::shared::parts::{tool, toolbar, universe_name};
 use crate::shared::tree::tree_row;
@@ -401,9 +401,6 @@ impl Profiles {
             if show.profiles.contains_key(name) {
                 commands.push(Command::RemoveProfile(name.to_owned()));
             }
-            if show.layouts.contains_key(name) {
-                commands.push(Command::RemoveLayout(name.to_owned()));
-            }
             if !commands.is_empty() {
                 session.edit(tr!("Delete input profile {name}", name), commands, cx);
             }
@@ -560,7 +557,8 @@ impl Render for Profiles {
                 tool("edit-profile", QlcIcon::Edit, tr!("Edit the selected input profile"), is_any)
                     .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
             );
-        let picture = self.picture.as_ref().and_then(|picture| picture.parts.as_ref());
+        let picture = self.picture.as_ref().filter(|_| shows_layouts(cx));
+        let picture = picture.and_then(|picture| picture.parts.as_ref());
         let picture = picture.map(|(layout, profile)| {
             // The buttons of the console are for the controller that the universe has.
             let is_chosen = self.chosen().as_ref() == Some(&layout.profile);

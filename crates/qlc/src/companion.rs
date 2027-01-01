@@ -226,19 +226,25 @@ impl Companion {
         }
     }
 
-    /// What the library has does not have to go along, so that the show gets its next version, too.
-    pub fn leave_known_layouts(&mut self, library: &Library) {
-        self.layouts.retain(|layout| library.layout(&layout.profile) != Some(layout));
+    /// What comes with QLCrs does not have to go along, so that the show gets its next version, too.
+    pub fn leave_shipped_layouts(&mut self, library: &Library) {
+        self.layouts.retain(|layout| !library.ships_layout(layout));
     }
 
-    /// Gives controllers their own layouts instead of those of the library, unless these are damaged or their profile has changed too much.
-    pub(crate) fn complete_layouts(&self, show: &mut Show) {
+    /// Gives controllers their own layouts instead of those of the library. Returns the profiles of those that do not
+    /// fit any more.
+    pub(crate) fn complete_layouts(&self, show: &mut Show) -> Vec<String> {
+        let mut misfits = Vec::new();
         for layout in &self.layouts {
             let profile = show.profiles.get(&layout.profile);
-            if profile.is_some_and(|profile| layout.check(profile).is_ok()) {
-                show.layouts.insert(layout.profile.clone(), layout.clone());
+            match profile.map(|profile| layout.check(profile)) {
+                Some(Ok(())) => _ = show.layouts.insert(layout.profile.clone(), layout.clone()),
+                Some(Err(_)) => misfits.push(layout.profile.clone()),
+                // The project does not use it any more.
+                None => {}
             }
         }
+        misfits
     }
 
     /// Where the companion of a project is.

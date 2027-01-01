@@ -19,6 +19,9 @@ pub struct ControllerLayout {
     /// What is printed on the case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text: Vec<PrintedText>,
+    /// What does nothing in the profile, such as a display.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<DeadPart>,
     pub controls: Vec<ControlGrid>,
 }
 
@@ -77,6 +80,20 @@ pub struct PrintedText {
     pub align: TextSide,
 }
 
+/// A part that is only drawn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeadPart {
+    /// Its middle.
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    /// Like a display without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<Paint>,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub round: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TextWeight {
@@ -98,7 +115,7 @@ pub enum TextSide {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyLight {
-    /// As in the colours of the profile.
+    /// As in the colours of the profile. Values up to the next light show the same.
     pub value: u8,
     pub name: String,
     pub colour: Paint,
@@ -179,6 +196,16 @@ pub struct PlacedControl<'a> {
 }
 
 impl PlacedControl<'_> {
+    /// Whether it is the button in a wheel that can be pressed.
+    fn is_in_knob(&self, knob: &Self) -> bool {
+        knob.shape == ControlShape::Knob
+            && self.shape != ControlShape::Knob
+            && (0..2).all(|axis| {
+                self.at[axis] > knob.at[axis]
+                    && self.at[axis] + self.size[axis] < knob.at[axis] + knob.size[axis]
+            })
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
         // Neighbours that touch can lie on each other by a rounding error.
         const TOUCH: f32 = 0.05;
@@ -203,6 +230,8 @@ pub enum LayoutProblem {
     Light { entry: usize, value: u8 },
     Corner,
     Text { entry: usize },
+    Part { entry: usize },
+    LightName { entry: usize },
     Outside { channel: u32 },
     Twice { channel: u32 },
     Overlap { channel: u32, other: u32 },
@@ -220,7 +249,7 @@ impl fmt::Display for LayoutProblem {
             }
             Self::Empty => write!(f, "The layout has no controls."),
             Self::TooMany => {
-                write!(f, "The layout has more than {MOST_CONTROLS} controls or texts.")
+                write!(f, "The layout has more than {MOST_CONTROLS} controls, texts or parts.")
             }
             Self::Grid { entry } => {
                 write!(f, "Entry {entry} needs one column and one row at least.")
@@ -243,6 +272,11 @@ impl fmt::Display for LayoutProblem {
             Self::Text { entry } => write!(
                 f,
                 "Text {entry} is not inside the controller, or has more than {LONGEST_TEXT} letters."
+            ),
+            Self::Part { entry } => write!(f, "Part {entry} is not inside the controller."),
+            Self::LightName { entry } => write!(
+                f,
+                "Entry {entry} has a light without a name, or a name with more than {LONGEST_TEXT} letters."
             ),
             Self::Outside { channel } => write!(f, "Channel {channel} is outside the controller."),
             Self::Twice { channel } => write!(f, "Channel {channel} has two places."),
@@ -311,7 +345,7 @@ impl ControllerLayout {
         if self.controls.is_empty() {
             problems.push(LayoutProblem::Empty);
         }
-        if count > MOST_CONTROLS || self.text.len() > MOST_TEXTS {
+        if count > MOST_CONTROLS || self.text.len().max(self.parts.len()) > MOST_TEXTS {
             problems.push(LayoutProblem::TooMany);
         }
         for (entry, it) in (1..).zip(&self.controls) {
@@ -334,6 +368,15 @@ impl ControllerLayout {
                 problems.push(LayoutProblem::Text { entry });
             }
         }
+        for (entry, it) in (1..).zip(&self.parts) {
+            let is_inside = (0..2).all(|axis| {
+                let half = it.size[axis] / 2.0;
+                half > 0.0 && it.at[axis] >= half && it.at[axis] + half <= self.size[axis]
+            });
+            if !is_inside {
+                problems.push(LayoutProblem::Part { entry });
+            }
+        }
         // The places mean nothing otherwise.
         if !problems.is_empty() {
             return problems;
@@ -350,6 +393,10 @@ impl ControllerLayout {
             };
             if !fits(&it.on) || !fits(&it.below) {
                 problems.push(LayoutProblem::Labels { entry });
+            }
+            let is_named = |light: &KeyLight| !light.name.is_empty() && is_short(&light.name);
+            if !it.lights.iter().flatten().all(is_named) {
+                problems.push(LayoutProblem::LightName { entry });
             }
             let mut values = BTreeSet::new();
             let lights = it.lights.iter().flatten();
@@ -368,7 +415,10 @@ impl ControllerLayout {
             }
             if known.insert(channel, ()).is_some() {
                 problems.push(LayoutProblem::Twice { channel });
-            } else if let Some(other) = placed[..at].iter().find(|other| control.overlaps(other)) {
+            } else if let Some(other) = placed[..at]
+                .iter()
+                .find(|other| control.overlaps(other) && !control.is_in_knob(other))
+            {
                 problems.push(LayoutProblem::Overlap { channel, other: other.channel });
             }
         }

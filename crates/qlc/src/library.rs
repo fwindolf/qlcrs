@@ -435,6 +435,12 @@ impl Library {
         self.layouts.get(profile)
     }
 
+    /// Whether the layout came with QLCrs, so that it is on every computer.
+    pub fn ships_layout(&self, layout: &ControllerLayout) -> bool {
+        let is_own = self.own_layouts.contains_key(&layout.profile);
+        !is_own && self.layout(&layout.profile).is_some_and(|known| **known == *layout)
+    }
+
     /// Sorted by the names of their profiles.
     pub fn layouts(&self) -> impl Iterator<Item = &String> {
         self.layouts.keys()

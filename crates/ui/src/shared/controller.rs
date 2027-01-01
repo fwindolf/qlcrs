@@ -7,11 +7,23 @@ use std::sync::Arc;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 use qlcrs_core::{
-    ControlShape, ControllerLayout, InputProfile, Paint, PlacedControl, PrintedText, TextSide,
-    TextWeight,
+    Control, ControlShape, ControllerLayout, InputProfile, KeyLight, Paint, PlacedControl,
+    PrintedText, Show, TextSide, TextWeight,
 };
 
-use crate::theme::{Colours, colours};
+use crate::settings::Skin;
+use crate::theme::{Colours, colours, skin};
+
+/// Whether windows use the layouts of controllers. The classic look stays as in QLC+ 4, and returning `true` here is
+/// all that it needs to get them, too.
+pub fn shows_layouts(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
+}
+
+/// The lights that a window offers for a control, if it has lights of its own.
+pub fn lights_of<'a>(show: &'a Show, control: Control, cx: &App) -> Option<&'a [KeyLight]> {
+    show.key_lights(control.universe, control.channel).filter(|_| shows_layouts(cx))
+}
 
 /// How far a knob turns to each side from the middle.
 const TURN: f32 = 0.75 * PI;
@@ -145,6 +157,13 @@ impl Pen<'_> {
         }
         self.fill(body, corner, shaded(ground));
         self.frame(body, corner, px(1.0), self.colours.device_edge);
+        for part in &layout.parts {
+            let [width, height] = part.size;
+            let area = self.area([part.at[0] - width / 2.0, part.at[1] - height / 2.0], part.size);
+            let shorter = area.size.width.min(area.size.height);
+            let corner = if part.round { shorter / 2.0 } else { (shorter * 0.15).min(px(4.0)) };
+            self.fill(area, corner, part.colour.map_or(self.colours.device_well, paint));
+        }
         for text in &layout.text {
             self.print(text, self.colours.device_ink);
         }

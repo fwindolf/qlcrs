@@ -23,10 +23,10 @@ use crate::shared::form::group;
 use crate::shared::trigger::{names_of, profile_of};
 use crate::theme::colours;
 
-/// The buttons with a pad whose lights are not the usual ones.
+/// The buttons with a pad whose kinds of light are not the usual ones.
 fn exceptions(show: &Show, usual: PadLights) -> Vec<WidgetId> {
     let is_other = |widget: &Widget| widget.pad().is_some_and(|pad| pad.lights() != usual);
-    show.console.iter().filter(|(_, widget)| is_other(widget)).map(|(&id, _)| id).collect()
+    show.pads_with_kinds().into_iter().filter(|id| is_other(&show.console[id])).collect()
 }
 
 /// Gives all pads the new lights, except for those that have their own. `common` lose their own.
@@ -169,7 +169,7 @@ impl Console {
     pub(super) fn ask_for_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.has_asked = true;
         let show = self.session.read(cx).ahead();
-        let usual = PadLights::usual(&show.console).unwrap_or_default();
+        let usual = PadLights::usual(&show).unwrap_or_default();
         let kinds = kinds(&show);
         let lights = (!kinds.is_empty())
             .then(|| cx.new(|cx| LightFields::new(&kinds, usual, States::Button, window, cx)));

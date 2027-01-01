@@ -88,7 +88,8 @@ pub enum Command {
     /// A universe that still refers to it works without the profile.
     RemoveProfile(String),
     /// Says where the controls of a controller are, in place of another layout for the same profile. The show
-    /// must have the profile, and the layout a place for each of its controls.
+    /// must have the profile, and the layout a place for each of its controls. It goes when the profile goes, or
+    /// changes so that it does not fit any more.
     PutLayout(Arc<ControllerLayout>),
     /// By the name of its profile.
     RemoveLayout(String),
@@ -542,9 +543,10 @@ impl Command {
             }
             Self::ChangePadLights { from, to } => {
                 let mut undo = Vec::new();
-                for (id, widget) in &mut show.console {
+                for id in show.pads_with_kinds() {
+                    let Some(widget) = show.console.get_mut(&id) else { continue };
                     if widget.pad().is_some_and(|pad| pad.lights() == *from) {
-                        undo.push(Self::PutWidget(*id, widget.clone()));
+                        undo.push(Self::PutWidget(id, widget.clone()));
                         widget.pad_mut().expect("has one").set_lights(*to);
                     }
                 }
@@ -591,15 +593,21 @@ impl Command {
             }
             Self::PutProfile(profile) => {
                 let name = profile.name();
-                Ok(vec![match show.profiles.insert(name.clone(), profile.clone()) {
+                let mut undo = vec![match show.profiles.insert(name.clone(), profile.clone()) {
                     Some(old) => Self::PutProfile(old),
-                    None => Self::RemoveProfile(name),
-                }])
+                    None => Self::RemoveProfile(name.clone()),
+                }];
+                // A layout always fits its profile.
+                if show.layouts.get(&name).is_some_and(|layout| layout.check(profile).is_err()) {
+                    undo.extend(show.layouts.remove(&name).map(Self::PutLayout));
+                }
+                Ok(undo)
             }
             Self::RemoveProfile(name) => {
                 let old = show.profiles.remove(name);
                 let old = old.ok_or_else(|| CommandError::UnknownProfile(name.clone()))?;
-                Ok(vec![Self::PutProfile(old)])
+                let layout = show.layouts.remove(name).map(Self::PutLayout);
+                Ok([Self::PutProfile(old)].into_iter().chain(layout).collect())
             }
             Self::PutLayout(layout) => {
                 let name = &layout.profile;

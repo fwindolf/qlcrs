@@ -195,6 +195,7 @@ pub const SAID: &[&str] = &[
     "{fixture}: response curve {name} not found",
     "MIDI template {name} not found",
     "input profile {name} not found",
+    "the layout of {name} does not fit its input profile any more",
     "{name}: left out, because script {script} was not found",
     "{name}: left out, because the number {number} stands for nothing",
     "{fixture}: left out, because its addresses are taken",

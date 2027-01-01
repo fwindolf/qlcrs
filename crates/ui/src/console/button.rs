@@ -17,6 +17,7 @@ use super::editing::names;
 use super::properties::{function_line, in_window, name_line};
 use crate::session::Session;
 use crate::settings::{change, settings};
+use crate::shared::controller::lights_of;
 use crate::shared::duration;
 use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light};
 use crate::shared::form::{Form, group, number};
@@ -81,7 +82,7 @@ impl ButtonForm {
             this.follow_control(window, cx);
         })
         .detach();
-        let usual = PadLights::usual(&show.console).unwrap_or_default();
+        let usual = PadLights::usual(&show).unwrap_or_default();
         let own = button.trigger.control.map(|control| control.feedback.lights());
         let (press, function, level) = match button.action {
             ButtonAction::Toggle { function, level } => (OnPress::Toggle, function, level),
@@ -128,9 +129,8 @@ impl ButtonForm {
         cx.notify();
         let control = self.trigger.read(cx).trigger().control;
         let show = self.session.read(cx).now().show.clone();
-        let lit = control.map(|control| {
-            (control.universe, show.key_lights(control.universe, control.channel).is_some())
-        });
+        let lit =
+            control.map(|control| (control.universe, lights_of(&show, control, cx).is_some()));
         if let (Some(control), true) = (control, self.lit == lit) {
             let now = control.feedback.lights();
             if let Some(lights) = &self.lights {

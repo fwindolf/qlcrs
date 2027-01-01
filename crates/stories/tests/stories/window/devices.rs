@@ -13,7 +13,9 @@ use qlcrs_core::{
 };
 use qlcrs_qlc::{read_profile, write_profile};
 use qlcrs_ui::session::{ControlUsed, SoundLevel};
+use qlcrs_ui::settings::Skin;
 use qlcrs_ui::testing::own_library;
+use qlcrs_ui::theme::{change_skin, skin};
 
 use adapters::{artnet_input, artnet_nodes, device_replug, loopback, midi_clock, os2l, osc, sacn};
 
@@ -861,6 +863,9 @@ fn controller_picture() {
         assert!(!is_there(screen, "controller", cx));
         // To look at it, nobody has to choose it.
         click(screen, "profile-row Maker Pads", cx);
+        screen.settle(cx);
+        assert_eq!(is_there(screen, "controller", cx), cx.update(|cx| skin(cx)) == Skin::Modern);
+        cx.update(|cx| change_skin(Skin::Modern, cx));
         until_there(screen, pad.clone(), cx);
         screen.session.read_with(cx, |session, _| assert!(session.now().show.layouts.is_empty()));
         click(screen, "profile Maker Pads", cx);

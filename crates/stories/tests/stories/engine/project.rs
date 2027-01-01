@@ -280,7 +280,7 @@ fn feedback_defaults() {
         .apply("Test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
         .unwrap();
     let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap().show;
-    assert_eq!(PadLights::usual(&saved.console), Some(new));
+    assert_eq!(PadLights::usual(&saved), Some(new));
     let lights = [1, 2, 3].map(|id| saved.console[&WidgetId(id)].pad().unwrap().lights());
     assert_eq!(lights, [new, new, own]);
 }

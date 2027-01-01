@@ -15,6 +15,7 @@ use qlcrs_language::{text, tr};
 use crate::session::{ControlUsed, Session};
 use crate::settings::settings;
 use crate::shared::choice::{Choice, Choices, choices, show};
+use crate::shared::controller::lights_of;
 use crate::shared::dialog::ask;
 use crate::shared::feedback::{States, ask_for_feedback, kinds_of_light};
 use crate::shared::form::{Form, LABEL, group, number};
@@ -71,7 +72,7 @@ pub fn names_of(show: &Show, control: Option<Control>) -> (String, String) {
 /// The lights of most pads in the show. Before it has pads, those that the user gave all pads last,
 /// if this controller has them.
 pub fn usual_lights(show: &Show, universe: u16, cx: &App) -> Option<PadLights> {
-    PadLights::usual(&show.console).or_else(|| {
+    PadLights::usual(show).or_else(|| {
         let kinds = kinds_of_light(profile_of(show, universe));
         let is_known = |kind: Option<u8>| kinds.iter().any(|known| known.value == kind);
         let lights = settings(cx).pad_lights?;
@@ -205,7 +206,7 @@ impl TriggerField {
         let this = cx.weak_entity();
         let show = self.session.read(cx).now().show.clone();
         let profile = profile_of(&show, control.universe);
-        let lights = show.key_lights(control.universe, control.channel);
+        let lights = lights_of(&show, control, cx);
         ask_for_feedback(
             profile,
             lights,
@@ -249,7 +250,7 @@ impl Render for TriggerField {
         let control = self.trigger.control;
         let show = &self.session.read(cx).now().show;
         let (universe, channel) = names_of(show, control);
-        let lights = control.and_then(|it| show.key_lights(it.universe, it.channel));
+        let lights = control.and_then(|it| lights_of(show, it, cx));
         let is_dark = lights.is_some_and(<[_]>::is_empty);
         let key = self.trigger.key.clone();
         let id = |what: &str| SharedString::from(format!("{}-{what}", self.id));

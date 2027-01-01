@@ -174,9 +174,11 @@ pub struct PadLights {
 impl PadLights {
     /// The lights that most buttons have. QLC+ saves them with each button only, so this is how a
     /// show remembers what is usual in it. `None` if no button has a pad.
-    pub fn usual(console: &Console) -> Option<Self> {
+    pub fn usual(show: &Show) -> Option<Self> {
         let mut counts = BTreeMap::<_, usize>::new();
-        for lights in console.values().filter_map(Widget::pad).map(Feedback::lights) {
+        let pads = show.pads_with_kinds().into_iter();
+        let pads = pads.filter_map(|id| show.console[&id].pad());
+        for lights in pads.map(Feedback::lights) {
             *counts.entry(lights).or_default() += 1;
         }
         // Of equally many, always the same.

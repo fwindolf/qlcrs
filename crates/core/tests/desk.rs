@@ -790,7 +790,7 @@ fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
     ];
     let mut rig = Rig::new(widgets);
     rig.playback.take_lights();
-    assert_eq!(PadLights::usual(&rig.history.show().console), Some(dim));
+    assert_eq!(PadLights::usual(rig.history.show()), Some(dim));
     let before = rig.history.show().clone();
 
     let new = lights(2, 5, Some(10));

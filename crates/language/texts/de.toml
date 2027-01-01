@@ -1903,6 +1903,7 @@
 "the engine needs version {version}, but the client has {other}" = "die Engine braucht Version {version}, aber das Programm hat {other}"
 "the fixture types of the show could not be read, so those of the library are used: {error}" = "die Gerätetypen der Show waren nicht lesbar, deshalb gelten die der Bibliothek: {error}"
 "the grand master" = "den Hauptregler"
+"the layout of {name} does not fit its input profile any more" = "Die Anordnung von {name} passt nicht mehr zu ihrem Eingangsprofil"
 "the manufacturer" = "der Hersteller"
 "the model" = "das Modell"
 "the name" = "der Name"

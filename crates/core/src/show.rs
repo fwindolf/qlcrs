@@ -606,7 +606,7 @@ pub struct Show {
     /// By the name that universes refer to.
     #[serde(default)]
     pub profiles: BTreeMap<String, Arc<InputProfile>>,
-    /// Where the controls of controllers are, by the names of their profiles. A profile can have changed since.
+    /// Where the controls of controllers are, by the names of their profiles. Each fits its profile.
     #[serde(default)]
     pub layouts: BTreeMap<String, Arc<ControllerLayout>>,
     #[serde(default)]

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Command, KeyLight, Show, Universe, WidgetKind};
+use crate::{Command, KeyLight, Show, Universe, WidgetId, WidgetKind};
 
 /// QLC+ has as many in a new project.
 const AT_FIRST: u16 = 4;
@@ -28,6 +28,17 @@ impl Show {
         self.layouts.get(profile)?.lights(channel)
     }
 
+    /// The buttons whose pads can show the kinds of light of their controller, such as dim or blinking.
+    pub fn pads_with_kinds(&self) -> Vec<WidgetId> {
+        let pads = self.console.iter().filter(|(_, widget)| match &widget.kind {
+            WidgetKind::Button(button) => button.trigger.control.is_some_and(|control| {
+                self.key_lights(control.universe, control.channel).is_none()
+            }),
+            _ => false,
+        });
+        pads.map(|(id, _)| *id).collect()
+    }
+
     /// The colours that the controller of this universe shows while the functions of its buttons run, as 0xRRGGBB
     /// and by channel.
     pub fn pad_colours(&self, universe: u16) -> BTreeMap<u32, u32> {
@@ -43,7 +54,12 @@ impl Show {
         here.filter_map(|control| {
             let value = Some(profile.feedback(control).on.value).filter(|value| *value > 0)?;
             let colour = match self.key_lights(universe, control.channel) {
-                Some(lights) => lights.iter().find(|light| light.value == value)?.colour.0,
+                Some(lights) => {
+                    // Values in between show the same as the next lower one.
+                    let lower = lights.iter().filter(|light| light.value <= value);
+                    let light = lower.max_by_key(|light| light.value);
+                    light.or_else(|| lights.iter().min_by_key(|light| light.value))?.colour.0
+                }
                 None => profile.colours.get(&value)?.1,
             };
             Some((control.channel, colour))
