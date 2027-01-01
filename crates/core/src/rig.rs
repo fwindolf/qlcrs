@@ -1,5 +1,6 @@
 //! New and changed fixtures, as the commands that the engine applies in one step.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::{
@@ -59,7 +60,7 @@ impl Show {
     }
 
     /// Fixtures that are in use keep the definition they have. It only gets a mode that is missing.
-    fn put_definition(&self, def: &Arc<FixtureDef>, mode: &str) -> Option<Command> {
+    pub(crate) fn put_definition(&self, def: &Arc<FixtureDef>, mode: &str) -> Option<Command> {
         let Some(known) = self.definitions.get(&DefKey::of(def)) else {
             return Some(Command::PutDefinition(def.clone()));
         };
@@ -203,6 +204,55 @@ pub fn change_fixture(
     after.modifiers.retain(|&channel, _| channel < channels);
     commands.push(Command::PutFixture(id, after));
     commands
+}
+
+/// Adds the fixtures and fixture groups of another show, under new numbers. The groups refer to the new
+/// fixtures. A fixture whose channels are in use here is left out; the names of these come second.
+pub fn add_rig(show: &Show, other: &Show) -> (Vec<Command>, Vec<String>) {
+    let mut after = show.clone();
+    let mut commands = Vec::new();
+    let mut left_out = Vec::new();
+    let mut numbers = BTreeMap::new();
+    for (&old, fixture) in &other.fixtures {
+        let channels = other.channel_count(fixture);
+        let def = other.definitions.get(&fixture.def);
+        let is_free = show.is_free(fixture.universe, fixture.address, channels, None);
+        let (Some(def), true) = (def, is_free) else {
+            left_out.push(fixture.name.clone());
+            continue;
+        };
+        let id = after.next_fixture_id();
+        let curves = fixture.modifiers.values().filter(|name| !after.modifiers.contains_key(*name));
+        let curves = curves.filter_map(|name| other.modifiers.get(name).cloned());
+        let mut new: Vec<_> = curves.map(Command::PutModifier).collect();
+        new.extend(after.put_definition(def, &fixture.mode));
+        new.push(Command::PutFixture(id, fixture.clone()));
+        // The mode of this show counts, and it can have fewer or more channels.
+        match after.apply(&new) {
+            Ok(_) => {
+                numbers.insert(old, id);
+                commands.extend(new);
+            }
+            Err(_) => left_out.push(fixture.name.clone()),
+        }
+    }
+    let first = show.next_group_id().0;
+    let is_left = |group: &&FixtureGroup| {
+        let heads = &group.heads;
+        heads.is_empty() || heads.iter().any(|head| numbers.contains_key(&head.fixture))
+    };
+    for (id, group) in (first..).zip(other.groups.values().filter(is_left)) {
+        let mut group = group.clone();
+        group.heads.retain_mut(|head| {
+            let new = numbers.get(&head.fixture);
+            new.is_some_and(|new| {
+                head.fixture = *new;
+                true
+            })
+        });
+        commands.push(Command::PutGroup(GroupId(id), group));
+    }
+    (commands, left_out)
 }
 
 /// Where the first pixel of a panel is.

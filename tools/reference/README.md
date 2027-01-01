@@ -270,6 +270,17 @@ An RGB panel is wired as in QLC+ 4, but
   each of them is. Their size is that of a column, where QLC+ divides the height by the number of columns.
 - a fixture never goes on in the next universe. QLC+ offers that as an experiment.
 
+The list of fixtures that QLC+ 4 exports (`.qxfl`) is the same here. An import differs: the groups of the list get the
+fixtures of the list, where QLC+ 4 keeps the numbers of the file, which can be other fixtures by then. A group whose number is
+in use gets another one, where QLC+ 4 leaves it out.
+
+Exchanging fixtures for others ("Remap fixtures") connects the same channels as QLC+ 4. What it would lose without a need is kept:
+
+- the heads of effects and XY pads, if the new fixture has as many. QLC+ 4 makes all of them the first one.
+- entries of effects on the dimmer or the colour. QLC+ 4 only keeps those with pan or tilt.
+- each channel of generic dimmers, if the new ones are more or fewer. QLC+ 4 puts all of them on the first one.
+- the palettes of scenes, and the part of the area that each head of an XY pad has.
+
 ## Virtual console
 
 `build.sh 4.14.3` also builds `reference-console`, which has the virtual console of QLC+ 4:

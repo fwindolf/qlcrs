@@ -593,7 +593,7 @@ impl Engine {
     /// Starts to save the show as it is now. [`Self::end_saving`] has to follow.
     pub fn start_saving(&mut self, path: PathBuf) -> Result<Saving, String> {
         if !path.is_absolute() {
-            return Err(format!("{} does not say in which folder to save", path.display()));
+            return Err(save::no_folder(&path));
         }
         // The older of two could end last and replace the newer one.
         if std::mem::replace(&mut self.is_saving, true) {
@@ -603,6 +603,16 @@ impl Engine {
         let own = self.own.clone().filter(|_| self.project.as_ref() == Some(&path));
         let show = self.show().clone();
         Ok(Saving { path, show, number: self.number, original, from, own })
+    }
+
+    /// Writes the fixtures and fixture groups as they are now. It waits for the disk, so it is for
+    /// another thread.
+    pub(crate) fn write_fixture_list(
+        &self,
+        path: PathBuf,
+    ) -> impl FnOnce(&qlcrs_qlc::Library) -> Result<Vec<String>, String> + use<> {
+        let (original, show) = (self.original.0.clone(), self.show().clone());
+        move |library| save::write_fixture_list(&path, &original, &show, library)
     }
 
     pub fn is_saving(&self) -> bool {

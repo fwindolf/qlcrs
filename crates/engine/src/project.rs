@@ -1,25 +1,38 @@
 //! Opens a project file of QLC+ together with its companion.
 
+use std::fmt::Display;
 use std::path::Path;
 use std::{fs, io};
 
-use qlcrs_qlc::{Companion, Import, Library, Skipped, read_project_with};
+use qlcrs_qlc::{Companion, Import, Library, Skipped, read_fixture_list, read_project_with};
 
 pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
-    let error = |error: &dyn std::fmt::Display| format!("cannot open {}: {error}", path.display());
-    if !path.is_absolute() {
-        return Err(error(&"the name of its folder is missing"));
-    }
-    let file = fs::read(path).map_err(|e| error(&e))?;
+    let file = read(path)?;
     // The show also opens without it.
     let (companion, problem) = match read_companion(path) {
         Ok(companion) => (companion.unwrap_or_default(), None),
         Err(problem) => (Companion::default(), Some(problem)),
     };
-    let mut import = read_project_with(&String::from_utf8_lossy(&file), library, &companion)
-        .map_err(|e| error(&e))?;
+    let mut import =
+        read_project_with(&file, library, &companion).map_err(|error| cannot_open(path, &error))?;
     import.skipped.extend(problem.map(|error| Skipped::Companion { error }));
     Ok(import)
+}
+
+pub fn open_fixture_list(path: &Path, library: &Library) -> Result<Import, String> {
+    read_fixture_list(&read(path)?, library).map_err(|error| cannot_open(path, &error))
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    if !path.is_absolute() {
+        return Err(cannot_open(path, &"the name of its folder is missing"));
+    }
+    let file = fs::read(path).map_err(|error| cannot_open(path, &error))?;
+    Ok(String::from_utf8_lossy(&file).into_owned())
+}
+
+fn cannot_open(path: &Path, error: &dyn Display) -> String {
+    format!("cannot open {}: {error}", path.display())
 }
 
 fn read_companion(project: &Path) -> Result<Option<Companion>, String> {

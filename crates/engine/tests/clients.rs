@@ -551,6 +551,8 @@ fn a_client_does_only_what_it_may() {
         (Right::Administer, Request::Open(show_file())),
         (Right::Administer, Request::OpenAgain(show_file())),
         (Right::Administer, Request::Save("/none/show.qxw".into())),
+        (Right::EditFixtures, Request::ReadFixtureList("/none/rig.qxfl".into())),
+        (Right::Administer, Request::WriteFixtureList("/none/rig.qxfl".into())),
         (Right::Administer, Request::RestartAdapter("Pads".into())),
         (Right::Administer, find_devices(0)),
         (Right::EditDevices, Request::WatchDevices(true)),
@@ -1262,6 +1264,57 @@ fn a_client_can_look_into_the_library() {
     }
     let missing = anna.ask(Request::LibraryItem(LibraryKey::Script("Waves".into())));
     assert_eq!(missing, Err("\u{201c}Waves\u{201d} is not in the library of QLC+.".into()));
+}
+
+#[test]
+fn fixture_lists_are_written_and_read() {
+    let (socket, _engine) = start("lists");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let path = std::env::temp_dir().join(format!("{socket}.qxfl"));
+    let write = Request::WriteFixtureList(path.clone());
+    assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![] }));
+    let list = std::fs::read_to_string(&path).unwrap();
+    assert!(anna.ask(write).unwrap_err().contains("exists already"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
+
+    let before = anna.mirror.now.show.clone();
+    let found = anna.ask(Request::ReadFixtureList(path.clone()));
+    let Ok(Answer::FixtureList { rig, skipped }) = found else { panic!("{found:?}") };
+    // The library of this test is empty.
+    assert!(skipped[0].starts_with("Front: no definition for Generic/Generic RGBW"), "{skipped:?}");
+    assert!(rig.fixtures.values().eq(before.fixtures.values()));
+    assert_eq!(rig.groups, before.groups);
+    assert_eq!(anna.mirror.now.show, before, "reading changes nothing");
+
+    // What only this show has is named, because the list cannot have it.
+    let (&id, lamp) = before.fixtures.iter().next().unwrap();
+    let mut def = std::sync::Arc::new(FixtureDef::generic("Own", "Lamp"));
+    GenericMode::dimmers(5).add_to(&mut def);
+    std::sync::Arc::make_mut(&mut def).channels[1].name = "Smoke".into();
+    let lamp = Fixture {
+        def: DefKey::of(&def),
+        mode: def.modes[0].name.clone(),
+        modifiers: [(0, "Bent".into())].into(),
+        no_fade: Default::default(),
+        merge: Default::default(),
+        ..lamp.clone()
+    };
+    let curve = Modifier { name: "Bent".into(), points: vec![(0, 9), (255, 255)] };
+    let commands = [
+        Command::PutModifier(curve.into()),
+        Command::PutDefinition(def),
+        Command::PutFixture(id, lamp),
+    ];
+    anna.edit(commands.into()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let changed = ["curve Bent", "fixture type Own/Lamp"].map(String::from).into();
+    let write = Request::WriteFixtureList(path.clone());
+    assert_eq!(anna.ask(write), Ok(Answer::Saved { changed }));
+
+    std::fs::write(&path, "no list").unwrap();
+    assert!(anna.ask(Request::ReadFixtureList(path.clone())).is_err());
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]

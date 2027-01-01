@@ -948,14 +948,19 @@ impl Widget {
     }
 
     pub(crate) fn retain_channels(&mut self, stays: impl Fn(&(FixtureId, u16)) -> bool) {
+        self.change_channels(|channels| channels.retain(&stays));
+    }
+
+    /// Changes each list of channels.
+    pub(crate) fn change_channels(&mut self, change: impl Fn(&mut Vec<(FixtureId, u16)>)) {
         if let WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) =
             &mut self.kind
         {
-            level.channels.retain(&stays);
+            change(&mut level.channels);
         }
         for bar in self.bars_mut() {
             if let BarDrives::Channels(channels) = &mut bar.drives {
-                channels.retain(&stays);
+                change(channels);
             }
         }
     }

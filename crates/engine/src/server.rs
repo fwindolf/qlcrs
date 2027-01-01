@@ -17,7 +17,7 @@ use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
 use crate::library::{self, Shelf};
-use crate::project::open_project;
+use crate::project::{open_fixture_list, open_project};
 use crate::{Engine, Saved, Unsaved, rights};
 
 const TICK: Duration = Duration::from_millis(20);
@@ -447,6 +447,24 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::ReadFixtureList(file) } => {
+                let (sender, library) = (server.sender.clone(), server.library.library());
+                thread::spawn(move || {
+                    let result = open_fixture_list(&file, &library).map(|list| {
+                        let skipped = list.skipped.iter().map(ToString::to_string).collect();
+                        Answer::FixtureList { rig: Box::new(list.show), skipped }
+                    });
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::WriteFixtureList(file) } => {
+                let (sender, library) = (server.sender.clone(), server.library.library());
+                let write = engine.write_fixture_list(file);
+                thread::spawn(move || {
+                    let result = write(&library).map(|changed| Answer::Saved { changed });
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Done { client, id, result } => self.answer(client, id, result),
             Incoming::Ask { client, id, request: Request::SetRights { client: of, rights } } => {
                 let result = self.set_rights(engine, of, rights);
@@ -549,6 +567,8 @@ impl Clients {
             | Request::SoundInfo(_)
             | Request::SaveModifier(_)
             | Request::Rdm { .. }
+            | Request::ReadFixtureList(_)
+            | Request::WriteFixtureList(_)
             | Request::SetRights { .. }
             | Request::Library
             | Request::LibraryItem(_)

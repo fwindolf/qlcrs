@@ -1,14 +1,16 @@
 //! Writes the show into a project file of QLC+.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use qlcrs_core::{Modifier, Show};
+use qlcrs_core::{Fixture, Modifier, Show};
 use qlcrs_qlc::{
-    Companion, Library, Original, curves_of_qlc, file_names, read_modifier, write_modifier,
+    Companion, Library, Original, curves_of_qlc, file_names, read_fixture_list, read_modifier,
+    write_modifier,
 };
 
 use crate::journal::Fingerprint;
@@ -146,6 +148,45 @@ fn replace(path: &Path, content: Option<&[u8]>, own: Option<&[u8]>) -> Result<()
         }
         _ => format!("cannot save {name}: {error}"),
     })
+}
+
+/// Writes the fixtures and fixture groups of `show` into a file that nobody has yet. Returns what QLC+ will
+/// not have from it.
+pub(crate) fn write_fixture_list(
+    path: &Path,
+    original: &Original,
+    show: &Show,
+    library: &Library,
+) -> Result<Vec<String>, String> {
+    if !path.is_absolute() {
+        return Err(no_folder(path));
+    }
+    let list = original.write_fixture_list(show);
+    let read = read_fixture_list(&list, library)
+        .map_err(|error| format!("{} was not saved: {error}", path.display()))?;
+    replace(path, Some(list.as_bytes()), None)?;
+    Ok(only_here(show, &read.show, library))
+}
+
+/// The list only has the names of types and curves.
+fn only_here(show: &Show, read: &Show, library: &Library) -> Vec<String> {
+    let mut lost = BTreeSet::new();
+    for fixture in show.fixtures.values() {
+        // The numbers can be others.
+        let at = |it: &&Fixture| (it.universe, it.address) == (fixture.universe, fixture.address);
+        let same = read.fixtures.values().find(at);
+        if same.and_then(|same| read.channels(same)) != show.channels(fixture) {
+            lost.insert(format!("fixture type {}", fixture.def.0));
+        }
+        let curves = fixture.modifiers.values().filter_map(|name| show.modifiers.get(name));
+        let curves = curves.filter(|curve| !library.qlc_has(curve));
+        lost.extend(curves.map(|curve| format!("curve {}", curve.name)));
+    }
+    lost.into_iter().collect()
+}
+
+pub(crate) fn no_folder(path: &Path) -> String {
+    format!("{} does not say in which folder to save", path.display())
 }
 
 /// Never leaves half a file behind. Fails if there is a file with anything else than `own`.

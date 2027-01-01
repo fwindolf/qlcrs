@@ -67,6 +67,21 @@ impl Original {
         Self { file, show, folder: None }
     }
 
+    /// The fixtures and fixture groups of `show` as a `.qxfl` file, which QLC+ 4 imports.
+    pub fn write_fixture_list(&self, show: &Show) -> String {
+        let ids = Ids::new(&self.file, &self.show, show);
+        let writer = Writer { show, ids: &ids, file: &self.file, original: &self.show };
+        let namespace = "http://www.qlcplus.org/FixtureList";
+        let mut list = Element::new("FixtureList").with("xmlns", namespace);
+        let creator = list.child_or_new("Creator", FILE);
+        creator.field("Name", "QLCrs");
+        creator.field("Version", env!("CARGO_PKG_VERSION"));
+        let fixtures = show.fixtures.iter().map(|(&id, fixture)| writer.fixture(id, fixture));
+        list.children.extend(fixtures);
+        list.children.extend(show.groups.iter().map(|(&id, group)| writer.group(id, group)));
+        list.to_file()
+    }
+
     /// Returns `show` as a `.qxw` file.
     ///
     /// New functions, fixtures, groups and palettes get other numbers if the file has something

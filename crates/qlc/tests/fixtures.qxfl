@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureList>
+<FixtureList xmlns="http://www.qlcplus.org/FixtureList">
+ <Creator>
+  <Name>Q Light Controller Plus</Name>
+  <Version>4.14.3</Version>
+ </Creator>
+ <Fixture>
+  <Manufacturer>Generic</Manufacturer>
+  <Model>Generic RGBW</Model>
+  <Mode>RGBW Dimmer</Mode>
+  <ID>0</ID>
+  <Name>Front</Name>
+  <Universe>1</Universe>
+  <Address>10</Address>
+  <Channels>5</Channels>
+  <ForcedLTP>0</ForcedLTP>
+ </Fixture>
+ <Fixture>
+  <Manufacturer>Generic</Manufacturer>
+  <Model>Generic</Model>
+  <Mode>4 Channel</Mode>
+  <ID>1</ID>
+  <Name>Dimmers</Name>
+  <Universe>0</Universe>
+  <Address>0</Address>
+  <Channels>4</Channels>
+ </Fixture>
+ <Fixture>
+  <Manufacturer>Generic</Manufacturer>
+  <Model>Generic</Model>
+  <Mode>3 Channel</Mode>
+  <ID>2</ID>
+  <Name>Laser</Name>
+  <Universe>0</Universe>
+  <Address>100</Address>
+  <Channels>3</Channels>
+ </Fixture>
+ <FixtureGroup ID="4">
+  <Name>Front</Name>
+  <Size X="3" Y="2"/>
+  <Head X="2" Y="0" Fixture="0">1</Head>
+  <Head X="0" Y="1" Fixture="0">0</Head>
+ </FixtureGroup>
+</FixtureList>

@@ -147,20 +147,7 @@ pub fn read_project_with(
             "Creator" => {}
             "Engine" => {
                 // Scenes refer to fixtures, so all fixtures come first.
-                let fixtures = || elements(part).filter(|node| node.tag_name().name() == "Fixture");
-                let own = own_definitions(fixtures(), companion, library);
-                for node in fixtures() {
-                    import.read_fixture(node, library, companion, &own, &mut skip);
-                }
-                for (key, def) in &own {
-                    let is_other = library.get(key).is_some_and(|other| other != def);
-                    if is_other && import.show.definitions.contains_key(key) {
-                        import.skipped.push(Skipped::OtherDefinition { def: key.clone() });
-                    }
-                }
-                for node in elements(part).filter(|node| node.tag_name().name() == "FixtureGroup") {
-                    import.read_group(node);
-                }
+                import.read_rig(part, library, companion, &mut skip);
                 for node in elements(part).filter(|node| node.tag_name().name() == "ChannelsGroup")
                 {
                     import.read_channels_group(node, &mut skip);
@@ -220,6 +207,24 @@ pub fn read_project_with(
     // The original does not have it, so the next file gets it again.
     companion.complete(&mut import.show, &import.original.places_from_qlc4());
     companion.complete_tempos(&mut import.show);
+    Ok(import)
+}
+
+/// Reads a `.qxfl` file, the fixtures and fixture groups that QLC+ 4 exports. The show has nothing else.
+pub fn read_fixture_list(file: &str, library: &Library) -> Result<Import, Error> {
+    let document = parse(file, "FixtureList")?;
+    let mut import = Import::default();
+    let mut unsupported = BTreeMap::new();
+    let mut skip = |what: String| *unsupported.entry(what).or_insert(0) += 1;
+    import.read_rig(document.root_element(), library, &Companion::default(), &mut skip);
+    for node in elements(document.root_element()) {
+        match node.tag_name().name() {
+            "Creator" | "Fixture" | "FixtureGroup" => {}
+            name => skip(name.to_owned()),
+        }
+    }
+    let unsupported = unsupported.into_iter();
+    import.skipped.extend(unsupported.map(|(what, count)| Skipped::Unsupported { what, count }));
     Ok(import)
 }
 
@@ -315,6 +320,30 @@ impl Import {
             let id = id.unwrap_or(index as u16);
             self.show.universes.insert(id, universe);
             self.parts.insert(node.id(), Part::Universe(id));
+        }
+    }
+
+    /// The fixtures and fixture groups.
+    fn read_rig(
+        &mut self,
+        part: Node,
+        library: &Library,
+        companion: &Companion,
+        skip: &mut impl FnMut(String),
+    ) {
+        let fixtures = || elements(part).filter(|node| node.tag_name().name() == "Fixture");
+        let own = own_definitions(fixtures(), companion, library);
+        for node in fixtures() {
+            self.read_fixture(node, library, companion, &own, skip);
+        }
+        for (key, def) in &own {
+            let is_other = library.get(key).is_some_and(|other| other != def);
+            if is_other && self.show.definitions.contains_key(key) {
+                self.skipped.push(Skipped::OtherDefinition { def: key.clone() });
+            }
+        }
+        for node in elements(part).filter(|node| node.tag_name().name() == "FixtureGroup") {
+            self.read_group(node);
         }
     }
 

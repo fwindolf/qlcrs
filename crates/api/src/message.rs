@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -70,6 +70,11 @@ pub enum Request {
     Revision(RevisionRef),
     /// What an audio file is, or why it cannot be played. The full path is needed.
     SoundInfo(PathBuf),
+    /// The fixtures and fixture groups in a `.qxfl` file of QLC+ 4, for [`qlcrs_core::add_rig`] or
+    /// [`qlcrs_core::Remap`]. The open show stays as it is.
+    ReadFixtureList(PathBuf),
+    /// Writes those of the open show into a new file of that kind. The answer is [`Answer::Saved`].
+    WriteFixtureList(PathBuf),
     /// What can be taken into a show from the files of QLC+.
     Library,
     /// One item of it.
@@ -173,6 +178,11 @@ pub enum Answer {
     },
     SoundInfo(SoundInfo),
     Rdm(RdmAnswer),
+    FixtureList {
+        rig: Box<Show>,
+        /// What the list has and QLCrs cannot use.
+        skipped: Vec<String>,
+    },
     Library(Arc<LibraryList>),
     LibraryItem(LibraryItem),
 }
