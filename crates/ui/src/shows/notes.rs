@@ -11,7 +11,7 @@ use gpui_kit::*;
 use qlcrs_language::{text, tr};
 
 use super::Shows;
-use super::edits::{Board, Edit, Result};
+use super::edits::{Board, Edit, Result, take_edit};
 use super::scale::clock;
 use super::timeline::{Held, LOW_TRACK};
 use super::tools::{Change, Do, PAGE};
@@ -20,6 +20,7 @@ use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
 use crate::shared::parts::tool;
 use crate::shared::scaled::unit;
+use crate::shared::sent_dialog::Taken;
 use crate::theme::{colours, sizes};
 
 const TAKEN: &str = text!("Another text starts there.");
@@ -120,14 +121,25 @@ impl Shows {
             Some(_) => (tr!("Edit text"), tr!("Text"), tr!("OK")),
             None => (tr!("Add text"), tr!("Text"), tr!("Add")),
         };
-        let this = cx.weak_entity();
-        ask_name(names, before.clone().unwrap_or_default(), window, cx, move |text, window, cx| {
-            _ = this.update(cx, |this, cx| {
-                // Somebody else may have changed it meanwhile.
-                let board = this.board.as_ref().filter(|board| board.id == on);
-                let board = board.filter(|board| board.note(start) == before.as_deref());
-                let edit = board.and_then(|board| board.write_note(start, text));
-                this.take_note(Ok(edit), Some(start), window, cx);
+        let (this, written) = (cx.weak_entity(), cx.weak_entity());
+        let now = before.clone().unwrap_or_default();
+        let take = move |text, was_refused: bool, cx: &mut App| {
+            let Some(this) = this.upgrade() else { return Taken::Nothing };
+            let Some(board) = this.read(cx).board.as_ref().filter(|board| board.id == on) else {
+                return Taken::Refused(tr!("The show is not open any more.").into());
+            };
+            if board.note(start) != before.as_deref() && !was_refused {
+                return Taken::Refused(
+                    tr!("Somebody else has changed this text in the meantime. OK replaces it.")
+                        .into(),
+                );
+            }
+            take_edit(board.write_note(start, text))
+        };
+        ask_name(names, now, self.session.clone(), window, cx, take, move |window, cx| {
+            _ = written.update(cx, |this, cx| {
+                this.after_edit(None, None, window, cx);
+                this.select_note(Some(start), window, cx);
             });
         });
     }

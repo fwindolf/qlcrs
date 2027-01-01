@@ -664,8 +664,19 @@ fn show_text_track() {
         screen.press(&["a", "space", "b", "enter"], cx);
         screen.wait(cx, |session| texts(session) == [(0, "a b".into())]);
         assert!(!screen.session.read_with(cx, |session, _| session.is_active(EVENING)));
+        // Somebody else changes it while the window is open.
         screen.press(&["f2"], cx);
+        screen.session.update(cx, |session, cx| {
+            let mut function = session.now().show.functions[&EVENING].clone();
+            let FunctionKind::Timeline(timeline) = &mut function.kind else { unreachable!() };
+            timeline.notes.insert(0, "Other".into());
+            session.edit("Other".into(), vec![Command::PutFunction(EVENING, function)], cx);
+        });
+        screen.wait(cx, |session| texts(session) == [(0, "Other".into())]);
         write("Intro", cx);
+        screen.center("refused", cx);
+        screen.wait(cx, |session| texts(session) == [(0, "Other".into())]);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| texts(session) == [(0, "Intro".into())]);
         screen.press(&["delete"], cx);
         screen.wait(cx, |session| texts(session).is_empty());

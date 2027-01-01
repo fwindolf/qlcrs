@@ -10,7 +10,7 @@ use qlcrs_api::{Answer, Request};
 use qlcrs_core::{FunctionKind, Timeline};
 use qlcrs_language::{text, tr, translate};
 
-use super::edits::{Spot, new_show};
+use super::edits::{Board, Spot, new_show, take_edit};
 use super::lengths::measure;
 use super::scale::clock;
 use super::times::{Fields, Times, ask_for_times};
@@ -25,6 +25,7 @@ use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
 use crate::shared::parts::{divider, line_switch, number, switch, tool, toolbar};
+use crate::shared::sent_dialog::Taken;
 use crate::theme::colours;
 
 /// Changes the show on the page.
@@ -358,16 +359,18 @@ impl Shows {
         ask_name(
             (tr!("New show"), tr!("Name"), tr!("Add")),
             name,
+            self.session.clone(),
             window,
             cx,
             move |name, _, cx| {
-                _ = this.update(cx, |this, cx| {
+                let taken = this.update(cx, |this, cx| {
                     let (edit, id) = new_show(&this.session.read(cx).ahead(), name);
                     this.awaited = Some(id);
-                    this.session
-                        .update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
+                    Taken::Change((edit.label, edit.commands))
                 });
+                taken.unwrap_or(Taken::Nothing)
             },
+            |_, _| {},
         );
     }
 
@@ -375,25 +378,34 @@ impl Shows {
         let Some(timeline) = self.board.as_ref().and_then(|board| board.timeline()) else { return };
         let Some(known) = timeline.tracks.get(track) else { return };
         let name = known.name.clone();
+        let on = self.board.as_ref().map(|board| board.id);
         let (this, before) = (cx.weak_entity(), name.clone());
+        let renamed = this.clone();
         ask_name(
             (tr!("Rename track"), tr!("Name"), tr!("Rename")),
             name,
+            self.session.clone(),
             window,
             cx,
-            move |name, window, cx| {
-                _ = this.update(cx, |this, cx| {
-                    let Some(board) = &this.board else { return };
-                    // Somebody else may have moved it meanwhile.
-                    let is_same = board
-                        .timeline()
-                        .and_then(|it| it.tracks.get(track))
-                        .is_some_and(|track| track.name == before);
-                    if is_same && name != before {
-                        let edit = Ok(board.rename_track(track, name));
-                        this.take(edit, window, cx);
-                    }
-                });
+            move |name, _, cx| {
+                let Some(this) = this.upgrade().filter(|_| name != before) else {
+                    return Taken::Nothing;
+                };
+                // Somebody else may have moved it meanwhile.
+                let board = this.read(cx).board.as_ref().filter(|board| Some(board.id) == on);
+                let is_same = |board: &&Board| {
+                    let track = board.timeline().and_then(|it| it.tracks.get(track));
+                    track.is_some_and(|track| track.name == before)
+                };
+                match board.filter(is_same) {
+                    Some(board) => take_edit(board.rename_track(track, name)),
+                    None => Taken::Refused(
+                        tr!("Somebody else has changed this track in the meantime.").into(),
+                    ),
+                }
+            },
+            move |window, cx| {
+                _ = renamed.update(cx, |this, cx| this.after_edit(None, Some(track), window, cx));
             },
         );
     }

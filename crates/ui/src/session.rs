@@ -423,6 +423,18 @@ impl Session {
         self.question(Request::Apply(Proposal { label, commands, blind: false, number }), cx)
     }
 
+    /// An edit of the show that `number` belongs to. The caller tells the user why it was refused.
+    pub fn edit_from_window(
+        &mut self,
+        (label, commands): (String, Vec<Command>),
+        number: u64,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let commands = self.own(commands);
+        let edit = Proposal { label, commands, blind: false, number };
+        self.question_from_window(Request::Apply(edit), cx)
+    }
+
     fn own(&self, commands: Vec<Command>) -> Vec<Command> {
         match self.spare {
             Some(_) => commands.into_iter().map(Command::for_spare).collect(),

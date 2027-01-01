@@ -53,6 +53,12 @@ fn second_console_copy() {
             widgets.filter(|it| it.kind == before[&A].kind).count()
         };
         screen.wait(cx, |session| copies(session) == 3);
+        // The window for a name is also about the one that is shown.
+        screen.click(on(A), cx);
+        screen.click("rename", cx);
+        type_into(screen, "caption", "Spare", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| spare(session).unwrap().widgets[&A].caption == "Spare");
         screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.console, before));
     });
 }

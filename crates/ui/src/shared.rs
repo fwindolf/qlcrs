@@ -31,6 +31,7 @@ pub mod position_dialog;
 pub mod range_picker;
 pub mod scaled;
 pub mod script_field;
+pub mod sent_dialog;
 pub mod steady;
 pub mod tree;
 pub mod trigger;

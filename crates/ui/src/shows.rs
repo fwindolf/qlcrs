@@ -381,22 +381,32 @@ impl Shows {
                     self.session.update(cx, |session, cx| session.dismiss_notice(cx));
                 }
                 let Edit { label, commands, item, track } = edit;
-                if item.is_some() || track.is_some() {
-                    self.note = None;
-                }
                 self.session.update(cx, |session, cx| session.edit(label, commands, cx));
-                // Otherwise the next step would start from the show before.
-                self.load(window, cx);
-                self.track = track.or(self.track);
-                self.is_track_chosen = item.is_none() && self.is_track_chosen;
-                let item =
-                    item.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
-                self.selected = item;
-                self.open_editor(window, cx);
-                self.reveal_track(window, cx);
-                cx.notify();
+                self.after_edit(item, track, window, cx);
             }
         }
+    }
+
+    /// Selects what an edit has changed.
+    fn after_edit(
+        &mut self,
+        item: Option<Spot>,
+        track: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if item.is_some() || track.is_some() {
+            self.note = None;
+        }
+        // Otherwise the next step would start from the show before.
+        self.load(window, cx);
+        self.track = track.or(self.track);
+        self.is_track_chosen = item.is_none() && self.is_track_chosen;
+        let item = item.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
+        self.selected = item;
+        self.open_editor(window, cx);
+        self.reveal_track(window, cx);
+        cx.notify();
     }
 
     fn change_grid(&mut self, change: impl FnOnce(&mut Timeline), cx: &mut Context<Self>) {

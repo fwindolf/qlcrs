@@ -16,6 +16,7 @@ use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
 use crate::settings::settings;
 use crate::shared::scaled::unit;
+use crate::shared::sent_dialog::Change;
 use crate::theme::{colours, sizes};
 
 /// How large the corner is that changes the size, as in QLC+.
@@ -492,10 +493,20 @@ impl Console {
         change: impl Fn(&mut Widget),
         cx: &mut Context<Self>,
     ) {
+        let (label, commands) = self.change_of_all(what, ids, change, cx);
+        self.edit(label, commands, cx);
+    }
+
+    pub(super) fn change_of_all(
+        &self,
+        what: &str,
+        ids: &[WidgetId],
+        change: impl Fn(&mut Widget),
+        cx: &App,
+    ) -> Change {
         let show = &self.session.read(cx).ahead();
         let commands = edits::change(show, ids.iter().copied(), |_, widget| change(widget));
-        let label = format!("{what}: {}", names(show, ids));
-        self.edit(label, commands, cx);
+        (format!("{what}: {}", names(show, ids)), commands)
     }
 
     /// Selects everything beside the last selected widget, or on the page that is open.

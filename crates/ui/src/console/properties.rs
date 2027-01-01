@@ -1,48 +1,22 @@
 //! What the windows with the properties of a widget share.
 
-use std::rc::Rc;
-
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_api::{Proposal, Request};
-use qlcrs_core::{Command, FunctionId, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{FunctionId, Show, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{tr, translate};
 
 use super::editing::{names, only_designing};
 use super::{Console, edits};
-use crate::shared::dialog::ask_and_keep;
-use crate::shared::form::{LABEL, problem};
+use crate::shared::form::LABEL;
 use crate::shared::function_tree::name_of;
+use crate::shared::sent_dialog::{Change, Question, Taken, ask_and_send};
 use crate::theme::colours;
 
 const WIDTH: Pixels = px(880.0);
-
-/// What a window changes: the name of the edit for undo, and its commands.
-pub(super) type Change = (String, Vec<Command>);
-
-/// What a window shows, and why the engine refused it.
-struct Page {
-    form: AnyView,
-    /// The show that the window was filled from. The form would take back what others changed since then, so the
-    /// engine refuses that.
-    since: u64,
-    problem: Option<String>,
-    sending: Option<Task<()>>,
-}
-
-impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = self.problem.clone().map(|text| {
-            let again = tr!("Your input is still here. OK tries it again, and replaces what others have changed.");
-            div().id("refused").test_support().child(problem(format!("{text} {again}"), cx))
-        });
-        v_flex().gap_2().child(self.form.clone()).children(problem)
-    }
-}
 
 impl Console {
     /// Opens the window with the focus in the field for the caption. `take` gives what "OK" changes, or `None`
@@ -76,80 +50,40 @@ impl Console {
         take: impl Fn(&mut Self, &Entity<Form>, &mut Context<Self>) -> Option<Change> + 'static,
     ) {
         self.has_asked = true;
-        let since = self.session.read(cx).now().number;
-        let view = form.clone().into();
-        let page = cx.new(|_| Page { form: view, since, problem: None, sending: None });
-        let (this, take) = (cx.weak_entity(), Rc::new(take));
-        let (filled, asked, leaving) = (form.clone(), page.clone(), page.clone());
-        let ready = move |cx: &App| asked.read(cx).sending.is_none() && ready(filled.read(cx), cx);
-        let shown = page.clone();
-        let send = move |window: &mut Window, cx: &mut App| {
-            if page.read(cx).sending.is_some() {
-                return false;
-            }
-            form.update(cx, |form, cx| finish(form, cx));
-            let (this, take) = (this.clone(), take.clone());
-            let (form, page) = (form.clone(), page.clone());
-            // Once the form has heard of it.
-            window.defer(cx, move |window, cx| {
-                let sent = this.update(cx, |this, cx| {
-                    if let Some(change) = take(this, &form, cx) {
-                        this.send_properties(&page, change, window, cx);
-                    }
-                });
-                // Without a console, there is nothing left to change.
-                if sent.is_err() {
-                    window.close_dialog(cx);
-                }
-            });
-            false
+        let question = Question {
+            title: title.into(),
+            form: form.clone().into(),
+            action: tr!("OK").into(),
+            width: WIDTH,
+            since: Some(self.session.read(cx).now().number),
         };
-        // Otherwise the answer would close whatever is open then.
-        let leave = move |_: &mut Window, cx: &mut App| leaving.read(cx).sending.is_none();
-        ask_and_keep(title, shown, (tr!("OK"), ready), WIDTH, window, cx, (send, leave));
+        let (filled, typed) = (form.clone(), form.clone());
+        let steps = (
+            move |cx: &App| ready(filled.read(cx), cx),
+            move |cx: &mut App| typed.update(cx, |form, cx| finish(form, cx)),
+        );
+        let (this, session) = (cx.weak_entity(), self.session.clone());
+        let take = move |_, cx: &mut App| {
+            let taken = this.update(cx, |this, cx| match take(this, &form, cx) {
+                Some(change) => this.if_designing(change),
+                None => Taken::Missing,
+            });
+            // Without a console, there is nothing left to change.
+            taken.unwrap_or(Taken::Nothing)
+        };
+        ask_and_send(question, session, window, cx, steps, take, |_, _| {});
         caption.update(cx, |caption, cx| {
             caption.focus(window, cx);
             caption.select_all(window, cx);
         });
     }
 
-    fn send_properties(
-        &mut self,
-        page: &Entity<Page>,
-        (label, commands): Change,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if commands.is_empty() {
-            return window.close_dialog(cx);
+    /// The mode can change while a window is open.
+    pub(super) fn if_designing(&self, change: Change) -> Taken {
+        match self.is_designing() {
+            true => Taken::Change(change),
+            false => Taken::Refused(only_designing().into()),
         }
-        let is_designing = self.is_designing();
-        let session = self.session.clone();
-        page.update(cx, |page, cx| {
-            cx.notify();
-            // The mode can change while the window is open.
-            if !is_designing {
-                page.problem = Some(only_designing().into());
-                return;
-            }
-            let edit = Proposal { label, commands, blind: false, number: page.since };
-            let answer = session
-                .update(cx, |session, cx| session.question_from_window(Request::Apply(edit), cx));
-            page.sending = Some(cx.spawn_in(window, async move |page, cx| {
-                let answer = answer.await;
-                _ = page.update_in(cx, |page, window, cx| {
-                    page.sending = None;
-                    match answer {
-                        Ok(_) => window.close_dialog(cx),
-                        Err(error) => {
-                            page.problem = Some(error);
-                            page.since = session.read(cx).now().number;
-                        }
-                    }
-                    cx.notify();
-                });
-            }));
-        });
     }
 
     /// What the window says about a widget.

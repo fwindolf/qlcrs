@@ -444,7 +444,13 @@ fn an_open_window_does_not_change_the_show_in_operate_mode(cx: &mut TestAppConte
     screen.press(&["enter"], cx);
     screen.settle(cx);
     assert_eq!(caption(&screen, B, cx), before);
-    screen.session.read_with(cx, |session, _| assert!(session.notice.is_some()));
+    screen.center("refused", cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), "Late");
+    assert!(!has_window(&screen, cx));
 }
 
 #[gpui_kit::test]
