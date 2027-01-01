@@ -196,6 +196,9 @@ fn script_functions() {
         screen.click("script-text", cx);
         screen.press(&["main-a", "delete"], cx);
         screen.write("startfunction:6", cx);
+        // When the script ends, it stops what it started, and that can be too soon to be seen.
+        screen.press(&["enter"], cx);
+        screen.write("wait:1m", cx);
         plays(screen, |session| session.is_active(LOOP), cx);
     });
 }
