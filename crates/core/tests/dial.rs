@@ -70,7 +70,7 @@ fn tapped(pauses: &[i64]) -> u32 {
         now += pause;
         run(&mut playback, (now / 20 - ticks) as usize);
         ticks = now / 20;
-        playback.operate_at(DeskAction::Dial(DIAL, DialAction::Tap), now % 20);
+        playback.operate_at(None, DeskAction::Dial(DIAL, DialAction::Tap), now % 20);
     }
     time(&playback)
 }

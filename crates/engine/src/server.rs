@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -13,9 +13,7 @@ use qlcrs_api::{
     Answer, ClientInfo, ENDED, Event, FromEngine, LibraryItem, Request, Right, Rights, ToEngine,
     VERSION, read_message, socket_name,
 };
-use qlcrs_core::{
-    CueStackId, DeskAction, FixtureDef, MOST_BANDS, Show, SimpleDeskAction, WidgetId,
-};
+use qlcrs_core::{FixtureDef, MOST_BANDS, Show};
 use qlcrs_online::Repository;
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
@@ -364,46 +362,6 @@ struct Client {
     bands: u8,
     /// Each of its open questions to fixtures looks at this, and ends when it is gone.
     asker: Arc<()>,
-    /// The widgets that it holds down.
-    holds: BTreeSet<WidgetId>,
-    keys: BTreeSet<String>,
-    /// The playbacks of Simple Desk that it flashes.
-    flashes: BTreeSet<CueStackId>,
-}
-
-impl Client {
-    fn operate(&mut self, engine: &mut Engine, action: DeskAction) {
-        match &action {
-            DeskAction::Press(id) => drop(self.holds.insert(*id)),
-            DeskAction::Release(id) => drop(self.holds.remove(id)),
-            DeskAction::Key { key, down: true, .. } => drop(self.keys.insert(key.clone())),
-            DeskAction::Key { key, down: false, .. } => drop(self.keys.remove(key)),
-            _ => {}
-        }
-        engine.operate(action);
-    }
-
-    fn act_simple_desk(&mut self, engine: &mut Engine, action: SimpleDeskAction) {
-        match action {
-            SimpleDeskAction::Flash(id, true) => drop(self.flashes.insert(id)),
-            SimpleDeskAction::Flash(id, false) => drop(self.flashes.remove(&id)),
-            _ => {}
-        }
-        engine.act_simple_desk(action);
-    }
-
-    /// Nobody else would end its flashes.
-    fn release(&mut self, engine: &mut Engine) {
-        for id in std::mem::take(&mut self.holds) {
-            engine.operate(DeskAction::Release(id));
-        }
-        for key in std::mem::take(&mut self.keys) {
-            engine.operate(DeskAction::Key { key, down: false, page: None });
-        }
-        for id in std::mem::take(&mut self.flashes) {
-            engine.act_simple_desk(SimpleDeskAction::Flash(id, false));
-        }
-    }
 }
 
 /// What a request leads to, if it does not fail at once.
@@ -437,17 +395,14 @@ impl Clients {
                         watches_sound: false,
                         bands: 0,
                         asker: Arc::default(),
-                        holds: BTreeSet::new(),
-                        keys: BTreeSet::new(),
-                        flashes: BTreeSet::new(),
                     },
                 );
                 self.tell_clients();
             }
             Incoming::Left(client) => {
                 engine.preview(client, None);
-                if let Some(mut client) = self.0.remove(&client) {
-                    client.release(engine);
+                engine.let_go_of_client(client);
+                if let Some(client) = self.0.remove(&client) {
                     // Also lets go of the connection, if it is still there.
                     client.outbox.close();
                 }
@@ -537,8 +492,8 @@ impl Clients {
                 return Ok(Reply::Now(answer));
             }
             Request::Act(action) => engine.act(action),
-            Request::Operate(action) => client.operate(engine, action),
-            Request::SimpleDesk(action) => client.act_simple_desk(engine, action),
+            Request::Operate(action) => engine.operate(Some(id), action),
+            Request::SimpleDesk(action) => engine.act_simple_desk(Some(id), action),
             Request::Preview(staged) => engine.preview(id, staged),
             Request::New => {
                 engine.open(None, Show::default(), Original::default(), Unsaved::default());
@@ -690,7 +645,7 @@ impl Clients {
     ) -> Result<(), String> {
         let client = self.0.get_mut(&of).ok_or("This client is gone.")?;
         if !rights.contains(&Right::Operate) {
-            client.release(engine);
+            engine.let_go_of_client(of);
         }
         if !rights.contains(&Right::SetChannels) {
             engine.preview(of, None);

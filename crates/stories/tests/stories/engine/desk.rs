@@ -32,7 +32,7 @@ const SECOND: CueStackId = CueStackId(1);
 const DIMMER: DmxChannel = DmxChannel(0);
 
 fn act(stage: &mut Stage, action: SimpleDeskAction) {
-    stage.engine.act_simple_desk(action);
+    stage.engine.act_simple_desk(None, action);
 }
 
 fn set(stage: &mut Stage, channel: DmxChannel, value: u8) {

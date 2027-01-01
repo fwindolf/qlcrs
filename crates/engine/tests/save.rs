@@ -307,7 +307,7 @@ fn sliders_without_numbers_keep_their_places_after_a_restart() {
     };
     let (first, second) = (slider("0"), slider("1"));
     engine.apply("Test", "Delete", vec![Command::RemoveWidget(first)]).unwrap();
-    engine.operate(DeskAction::Move(second, 200));
+    engine.operate(None, DeskAction::Move(second, 200));
     folder.save(&mut engine, "new.qxw").unwrap();
     engine.tick(Duration::from_millis(20));
     assert_eq!(engine.frames()[0][..3], [0, 200, 0]);

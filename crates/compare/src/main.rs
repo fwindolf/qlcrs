@@ -458,7 +458,7 @@ fn play_both(
         for (_, step) in events.iter().filter(|(at, _)| *at == tick) {
             match step {
                 Step::Live(action) => playback.act(*action),
-                Step::SimpleDesk(action) => playback.act_simple_desk(action.clone()),
+                Step::SimpleDesk(action) => playback.act_simple_desk(None, action.clone()),
                 Step::Desk(action) => {
                     playback.operate(action.clone());
                     lights.operated(action);

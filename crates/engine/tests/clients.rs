@@ -1042,13 +1042,7 @@ fn a_flash_ends_with_the_client_that_holds_it() {
     let mut anna = Peer::join(&socket, "Anna");
     anna.open_show();
     let id = WidgetId(6);
-    let mut stop = anna.mirror.now.show.console[&id].clone();
-    let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
-    button.action =
-        ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
-    button.trigger.key = Some("F".into());
-    let commands = vec![Command::PutWidget(id, stop)];
-    anna.edit(commands).unwrap();
+    edit_flash(&mut anna, id);
 
     let shows = |button| {
         move |_: &FromEngine, mirror: &Mirror| {
@@ -1070,6 +1064,62 @@ fn a_flash_ends_with_the_client_that_holds_it() {
         drop(ben);
         anna.wait(shows(ButtonState::Off));
     }
+}
+
+/// Gives the button a flash that the key F works too.
+fn edit_flash(peer: &mut Peer, id: WidgetId) {
+    let mut widget = peer.mirror.now.show.console[&id].clone();
+    let WidgetKind::Button(button) = &mut widget.kind else { panic!("{widget:?}") };
+    button.action =
+        ButtonAction::Flash { function: Some(SCENE), level: None, force: false, on_top: false };
+    button.trigger.key = Some("F".into());
+    peer.edit(vec![Command::PutWidget(id, widget)]).unwrap();
+}
+
+#[test]
+fn a_flash_goes_on_until_the_last_client_lets_go() {
+    let (socket, _) = start("flashes");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    edit_flash(&mut anna, id);
+    let mouse = |down| if down { DeskAction::Press(id) } else { DeskAction::Release(id) };
+    let key = |down| DeskAction::Key { key: "F".into(), down, page: None };
+    let mouse: &dyn Fn(bool) -> DeskAction = &mouse;
+    let state = |peer: &Peer| peer.mirror.now.desk[&id].clone();
+    for (own, other) in [(mouse, mouse), (mouse, &key), (&key, mouse), (&key, &key)] {
+        let mut ben = Peer::join(&socket, "Ben");
+        anna.ask(Request::Operate(own(true))).unwrap();
+        ben.ask(Request::Operate(other(true))).unwrap();
+        ben.ask(Request::Operate(other(false))).unwrap();
+        assert_eq!(state(&ben), WidgetState::Button(ButtonState::On), "{:?}", other(false));
+
+        ben.ask(Request::Operate(other(true))).unwrap();
+        anna.ask(Request::Operate(own(false))).unwrap();
+        assert_eq!(state(&anna), WidgetState::Button(ButtonState::On), "{:?}", own(false));
+        drop(ben);
+        anna.wait(|_, mirror| {
+            (mirror.now.desk[&id] == WidgetState::Button(ButtonState::Off)).then_some(())
+        });
+    }
+}
+
+#[test]
+fn a_flash_of_simple_desk_goes_on_until_the_last_client_lets_go() {
+    let (socket, _) = start("desk-flashes");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut ben = Peer::join(&socket, "Ben");
+    let stack = CueStack { cues: vec![Cue::default()], ..CueStack::default() };
+    anna.edit(vec![Command::PutCueStack(STACK, stack)]).unwrap();
+    let flash = |peer: &mut Peer, on| {
+        peer.ask(Request::SimpleDesk(SimpleDeskAction::Flash(STACK, on))).unwrap();
+        let playbacks = &peer.mirror.now.simple_desk.playbacks;
+        playbacks.get(&STACK).is_some_and(|at| at.is_flashing)
+    };
+    flash(&mut anna, true);
+    flash(&mut ben, true);
+    assert!(flash(&mut ben, false));
+    assert!(!flash(&mut anna, false));
 }
 
 #[test]

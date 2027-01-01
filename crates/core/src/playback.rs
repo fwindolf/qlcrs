@@ -1635,12 +1635,13 @@ impl Playback {
 
     /// Uses the console.
     pub fn operate(&mut self, action: DeskAction) {
-        self.operate_at(action, 0);
+        self.operate_at(None, action, 0);
     }
 
     /// Uses the console so many milliseconds after the last tick, or before it if negative. That
-    /// makes taps more precise than ticks.
-    pub fn operate_at(&mut self, action: DeskAction, offset_ms: i64) {
+    /// makes taps more precise than ticks. `by` tells clients apart, because a flash goes on until
+    /// the last of them lets go.
+    pub fn operate_at(&mut self, by: Option<u64>, action: DeskAction, offset_ms: i64) {
         if let DeskAction::Input { universe, channel, value } = action {
             if self.pass_on(universe, channel, value) {
                 return;
@@ -1651,8 +1652,15 @@ impl Playback {
         }
         self.offset_ms = offset_ms;
         let layout = self.plan.layout.clone();
-        self.with_desk(|desk, playback| desk.act(&layout, playback, action));
+        self.with_desk(|desk, playback| desk.act(&layout, playback, by, action));
         self.offset_ms = 0;
+    }
+
+    /// Ends the flashes that nobody but this client holds.
+    pub fn let_go_of_client(&mut self, by: u64) {
+        let layout = self.plan.layout.clone();
+        self.with_desk(|desk, playback| desk.let_go_of_client(&layout.console, playback, by));
+        self.simple_desk.let_go_of_client(by);
     }
 
     /// Takes an input for the output of its universe, if that passes it on. Otherwise it is for
@@ -1776,10 +1784,11 @@ impl Playback {
         self.operating
     }
 
-    pub fn act_simple_desk(&mut self, action: SimpleDeskAction) {
+    /// `by` is as in [`Self::operate_at`].
+    pub fn act_simple_desk(&mut self, by: Option<u64>, action: SimpleDeskAction) {
         let plan = self.plan.clone();
         let mut simple_desk = std::mem::take(&mut self.simple_desk);
-        simple_desk.act(&plan, self, action);
+        simple_desk.act(&plan, self, by, action);
         self.simple_desk = simple_desk;
     }
 

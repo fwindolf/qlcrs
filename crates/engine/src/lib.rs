@@ -474,9 +474,10 @@ impl Engine {
         self.playback.act(action);
     }
 
-    pub fn act_simple_desk(&mut self, action: SimpleDeskAction) {
+    /// `by` is the client that does it, if it is one.
+    pub fn act_simple_desk(&mut self, by: Option<u64>, action: SimpleDeskAction) {
         self.touched();
-        self.playback.act_simple_desk(action);
+        self.playback.act_simple_desk(by, action);
     }
 
     /// See [`Playback::preview`].
@@ -489,19 +490,25 @@ impl Engine {
         self.playback.stage_values()
     }
 
-    /// Uses the virtual console, like the mouse and controllers do.
-    pub fn operate(&mut self, action: DeskAction) {
-        self.operate_at(action, Instant::now());
+    /// Uses the virtual console, like the mouse and controllers do. `by` is the client that does it, if
+    /// it is one.
+    pub fn operate(&mut self, by: Option<u64>, action: DeskAction) {
+        self.operate_at(by, action, Instant::now());
     }
 
-    fn operate_at(&mut self, action: DeskAction, at: Instant) {
+    /// See [`Playback::let_go_of_client`].
+    pub(crate) fn let_go_of_client(&mut self, by: u64) {
+        self.playback.let_go_of_client(by);
+    }
+
+    fn operate_at(&mut self, by: Option<u64>, action: DeskAction, at: Instant) {
         self.touched();
         let offset = self.ticked.map_or(0, |ticked| {
             let millis = |time: Duration| time.as_millis() as i64;
             millis(at.saturating_duration_since(ticked))
                 - millis(ticked.saturating_duration_since(at))
         });
-        self.playback.operate_at(action, offset);
+        self.playback.operate_at(by, action, offset);
     }
 
     /// Tells when the next tick is due, so that taps between ticks are precise.
@@ -622,7 +629,7 @@ impl Engine {
                 self.events.push(Event::Input { universe, channel, value, name });
                 // This can change with every frame, so it must not count as something to save.
                 if !self.playback.pass_on(universe, channel, value) {
-                    self.operate_at(DeskAction::Input { universe, channel, value }, at);
+                    self.operate_at(None, DeskAction::Input { universe, channel, value }, at);
                 }
             }
         }

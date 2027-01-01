@@ -264,7 +264,7 @@ fn button_stop_all() {
         let mut stage = console(plain(), vec![(A, stop)]);
         stage.start(LEFT);
         stage.play(1, 1);
-        stage.engine.operate(Press(A));
+        stage.engine.operate(None, Press(A));
         assert_eq!(stage.play(1, 2), expected, "{fade_out} ms");
         stage.play(1, 2);
         assert_eq!(stage.running(), []);
@@ -564,7 +564,7 @@ fn dial_tap() {
         assert_dial(&mut stage, 1000, 0);
         assert_eq!(stage.play(0, 3), [10; 3]);
         // 5 ticks after the first tap.
-        stage.engine.operate(action);
+        stage.engine.operate(None, action);
         assert_eq!(stage.play(0, 5), [20; 5], "the tap starts the next step");
         assert_dial(&mut stage, 500, 0);
         assert_eq!(stage.play(0, 1), [30]);

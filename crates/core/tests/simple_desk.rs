@@ -49,7 +49,7 @@ fn playing(history: &History) -> Playback {
 
 /// The first par and the red of the second one in the tick after the action.
 fn after(playback: &mut Playback, action: SimpleDeskAction) -> [u8; 4] {
-    playback.act_simple_desk(action);
+    playback.act_simple_desk(None, action);
     look(playback)
 }
 
@@ -97,13 +97,13 @@ fn a_reset_goes_back_to_the_defaults() {
 fn sends_channels_that_have_no_fixture() {
     let mut playback = playing(&show(vec![]));
     let used = playback.used_channels(0);
-    playback.act_simple_desk(set(&[(DmxChannel(300), 9), (DmxChannel(4 * 512), 9)]));
+    playback.act_simple_desk(None, set(&[(DmxChannel(300), 9), (DmxChannel(4 * 512), 9)]));
     assert_eq!(playback.tick(TICK)[0][300], 9);
     assert_eq!(playback.simple_desk().values.len(), 1, "there is no fifth universe");
     assert!(used < 300);
     assert_eq!(playback.used_channels(0), 301);
     assert_eq!(playback.patched_channels(0), used);
-    playback.act_simple_desk(SimpleDeskAction::Reset(DmxChannel(300)));
+    playback.act_simple_desk(None, SimpleDeskAction::Reset(DmxChannel(300)));
     assert_eq!(playback.tick(TICK)[0][300], 0);
     assert_eq!(playback.used_channels(0), 301, "the device has to hear about the 0");
 }
@@ -308,7 +308,7 @@ fn a_reset_of_the_universe_also_clears_what_others_left() {
 fn a_new_show_has_four_universes() {
     let mut playback = playing(&History::default());
     let values = [(DmxChannel(0), 9), (DmxChannel(4 * 512 - 1), 8), (DmxChannel(4 * 512), 7)];
-    playback.act_simple_desk(set(&values));
+    playback.act_simple_desk(None, set(&values));
     let frames = playback.tick(TICK);
     assert_eq!((frames.len(), frames[0][0], frames[3][511]), (4, 9, 8));
 }

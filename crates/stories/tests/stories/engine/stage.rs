@@ -126,7 +126,7 @@ impl Stage {
 
     /// Uses the console. A slider takes one more tick to start a function, so this takes two.
     pub fn operate(&mut self, action: DeskAction) {
-        self.engine.operate(action);
+        self.engine.operate(None, action);
         self.play(0, 2);
     }
 

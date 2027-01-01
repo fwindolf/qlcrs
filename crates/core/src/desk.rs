@@ -299,6 +299,10 @@ pub(crate) struct Desk {
     seen: BTreeMap<WidgetId, f64>,
     /// Where sliders were before they were flashed.
     before_flash: BTreeMap<WidgetId, u8>,
+    /// Which clients hold each button or slider that flashes. Controllers are not among them: like in QLC+,
+    /// letting go of a flash ends it, so the mouse still can when a controller never does.
+    #[serde(skip)]
+    flashed_by: BTreeMap<WidgetId, BTreeSet<u64>>,
     /// What the fader of the controller sent last.
     last_input: BTreeMap<WidgetId, u8>,
     /// The values of the channels that a slider follows.
@@ -323,9 +327,10 @@ pub(crate) struct Desk {
     /// stop what was pressed after them. In QLC+ it does, and it must when one control presses both buttons.
     #[serde(skip)]
     overtaken: BTreeSet<FunctionId>,
-    /// What each key that is down was pressed on, because the page can change meanwhile.
-    #[serde(default)]
-    held_keys: BTreeMap<String, BTreeSet<WidgetId>>,
+    /// What each key that is down was pressed on, because the page can change meanwhile. Each client has
+    /// a keyboard of its own.
+    #[serde(skip)]
+    held_keys: BTreeMap<(Option<u64>, String), BTreeSet<WidgetId>>,
     /// The same for the controls of controllers, by universe and channel.
     #[serde(skip)]
     held_controls: BTreeMap<(u16, u32), BTreeSet<WidgetId>>,
@@ -360,7 +365,14 @@ impl Desk {
         &self.state
     }
 
-    pub fn act(&mut self, layout: &Layout, playback: &mut Playback, action: DeskAction) {
+    /// `by` is the client that does it, if it is one.
+    pub fn act(
+        &mut self,
+        layout: &Layout,
+        playback: &mut Playback,
+        by: Option<u64>,
+        action: DeskAction,
+    ) {
         let console = &layout.console;
         self.actions = self.actions.wrapping_add(1);
         match action {
@@ -369,9 +381,9 @@ impl Desk {
             }
             DeskAction::Key { key, down, page } => {
                 if down {
-                    self.press_key(console, playback, key, page);
+                    self.press_key(console, playback, by, key, page);
                 } else {
-                    self.let_go_of_key(console, playback, &key);
+                    self.let_go_of_key(console, playback, by, key);
                 }
             }
             DeskAction::Enable(id, enabled) if self.triggers.contains_key(&id) => {
@@ -391,7 +403,7 @@ impl Desk {
                 }
             }
             // Whatever was held has to end, also when its frame was turned off in the meantime.
-            DeskAction::Release(id) => self.release(console, playback, id),
+            DeskAction::Release(id) => self.release(console, playback, by, id),
             DeskAction::Press(id)
             | DeskAction::Move(id, _)
             | DeskAction::Pick(id, _)
@@ -402,7 +414,7 @@ impl Desk {
             | DeskAction::Clock(id, _)
             | DeskAction::Matrix(id, _)
                 if !self.is_usable(console, id) => {}
-            DeskAction::Press(id) => self.press(console, playback, id),
+            DeskAction::Press(id) => self.press(console, playback, by, id),
             DeskAction::Move(id, value) if self.triggers.contains_key(&id) => {
                 self.set_input_volume(id, value);
             }
@@ -746,13 +758,14 @@ impl Desk {
                     matches!(&new.kind, WidgetKind::Button(new) if new.action.does_same(action))
                 });
                 if !still_same {
-                    self.release(old, playback, id);
+                    self.end_flash(old, playback, id);
                 }
             }
             let still_slides = new.get(&id).is_some_and(|new| {
                 matches!(new.kind, WidgetKind::Slider(_)) && new.function() == Some(function)
             });
             if !still_slides && let Some(value) = self.before_flash.remove(&id) {
+                self.flashed_by.remove(&id);
                 playback.act(if value == 0 {
                     LiveAction::Stop(function)
                 } else {
@@ -779,7 +792,7 @@ impl Desk {
             let is_flash = matches!(&widget.kind, WidgetKind::Button(button)
                 if matches!(button.action, ButtonAction::Flash { .. }));
             if is_flash || self.before_flash.contains_key(&id) {
-                self.release(console, playback, id);
+                self.end_flash(console, playback, id);
             }
         }
     }
@@ -1153,7 +1166,12 @@ impl Desk {
         }
     }
 
-    fn press(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+    fn press(&mut self, console: &Console, playback: &mut Playback, by: Option<u64>, id: WidgetId) {
+        if let Some(by) = by
+            && !flashed_with(console, id).is_empty()
+        {
+            self.flashed_by.entry(id).or_default().insert(by);
+        }
         let button = match console.get(&id).map(|widget| &widget.kind) {
             Some(WidgetKind::Button(button)) => button,
             Some(WidgetKind::Slider(Slider {
@@ -1204,7 +1222,40 @@ impl Desk {
         }
     }
 
-    fn release(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+    /// Ends the flash, unless another client holds it too.
+    fn release(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        by: Option<u64>,
+        id: WidgetId,
+    ) {
+        if let Some(by) = by {
+            if let Some(holders) = self.flashed_by.get_mut(&id) {
+                holders.remove(&by);
+            }
+            let mut holders =
+                flashed_with(console, id).into_iter().filter_map(|id| self.flashed_by.get(&id));
+            if holders.any(|holders| holders.iter().any(|other| *other != by)) {
+                return;
+            }
+        }
+        self.end_flash(console, playback, id);
+    }
+
+    /// Lets go of everything that a client holds.
+    pub fn let_go_of_client(&mut self, console: &Console, playback: &mut Playback, by: u64) {
+        self.held_keys.retain(|(client, _), _| *client != Some(by));
+        let held = self.flashed_by.iter().filter(|(_, holders)| holders.contains(&by));
+        for id in Vec::from_iter(held.map(|(&id, _)| id)) {
+            self.release(console, playback, Some(by), id);
+        }
+    }
+
+    fn end_flash(&mut self, console: &Console, playback: &mut Playback, id: WidgetId) {
+        for id in flashed_with(console, id) {
+            self.flashed_by.remove(&id);
+        }
         if let Some(value) = self.before_flash.remove(&id) {
             return self.slide(console, playback, id, value);
         }
@@ -1837,10 +1888,10 @@ impl Desk {
             Some(WidgetKind::Button(_)) => {
                 let is_off = self.button(id) == ButtonState::Off;
                 if is_loud && is_off {
-                    self.press(console, playback, id);
+                    self.press(console, playback, None, id);
                 } else if is_quiet && !is_off {
-                    self.press(console, playback, id);
-                    self.release(console, playback, id);
+                    self.press(console, playback, None, id);
+                    self.release(console, playback, None, id);
                 }
             }
             Some(WidgetKind::Slider(slider)) => {
@@ -2216,9 +2267,9 @@ impl Desk {
                     self.use_pad(console, id, |own, pad| own.act(id, pad, playback, action));
                 }
             }
-            WidgetKind::Button(_) if value > 0 => self.press(console, playback, id),
+            WidgetKind::Button(_) if value > 0 => self.press(console, playback, None, id),
             WidgetKind::Button(_) => {
-                self.release(console, playback, id);
+                self.release(console, playback, None, id);
                 // Some controllers change the light themselves when a button is released.
                 self.lights.remove(&(id, 0));
                 self.stale.insert(id);
@@ -2232,7 +2283,7 @@ impl Desk {
                 self.slide(console, playback, id, scale(part, low, high));
                 self.is_there_already(console, id, (source, value));
             }
-            WidgetKind::Slider(_) => self.operate_slider(console, playback, id, value > 0),
+            WidgetKind::Slider(_) => self.operate_slider(console, playback, None, id, value > 0),
             WidgetKind::SpeedDial(dial) if is_used(&dial.fader) && !is_used(&dial.tap) => {
                 let (from, to) = dial.range;
                 let span = f64::from(to) - f64::from(from);
@@ -2262,6 +2313,7 @@ impl Desk {
         &mut self,
         console: &Console,
         playback: &mut Playback,
+        by: Option<u64>,
         id: WidgetId,
         down: bool,
     ) {
@@ -2270,9 +2322,9 @@ impl Desk {
                 self.let_go(playback, id);
             }
         } else if down {
-            self.press(console, playback, id);
+            self.press(console, playback, by, id);
         } else {
-            self.release(console, playback, id);
+            self.release(console, playback, by, id);
         }
     }
 
@@ -2299,6 +2351,7 @@ impl Desk {
         &mut self,
         console: &Console,
         playback: &mut Playback,
+        by: Option<u64>,
         key: String,
         page: Option<WidgetId>,
     ) {
@@ -2357,11 +2410,11 @@ impl Desk {
                 }
                 WidgetKind::Button(_) => {
                     held.insert(id);
-                    self.press(console, playback, id);
+                    self.press(console, playback, by, id);
                 }
                 WidgetKind::Slider(_) => {
                     held.insert(id);
-                    self.operate_slider(console, playback, id, true);
+                    self.operate_slider(console, playback, by, id, true);
                 }
                 WidgetKind::SpeedDial(dial) => {
                     self.use_dial(console, playback, id, dial, &is_used, false);
@@ -2369,15 +2422,23 @@ impl Desk {
             }
         }
         if !held.is_empty() {
-            self.held_keys.entry(key).or_default().extend(held);
+            self.held_keys.entry((by, key)).or_default().extend(held);
         }
     }
 
-    fn let_go_of_key(&mut self, console: &Console, playback: &mut Playback, key: &str) {
-        for id in self.held_keys.remove(key).unwrap_or_default() {
+    fn let_go_of_key(
+        &mut self,
+        console: &Console,
+        playback: &mut Playback,
+        by: Option<u64>,
+        key: String,
+    ) {
+        for id in self.held_keys.remove(&(by, key)).unwrap_or_default() {
             match console.get(&id).map(|widget| &widget.kind) {
-                Some(WidgetKind::Button(_)) => self.release(console, playback, id),
-                Some(WidgetKind::Slider(_)) => self.operate_slider(console, playback, id, false),
+                Some(WidgetKind::Button(_)) => self.release(console, playback, by, id),
+                Some(WidgetKind::Slider(_)) => {
+                    self.operate_slider(console, playback, by, id, false);
+                }
                 _ => {}
             }
         }
@@ -2480,6 +2541,21 @@ fn cue_buttons(list: &CueList) -> [(&Trigger, CueAction); 4] {
         (&list.play, CueAction::Play),
         (&list.stop, CueAction::Stop),
     ]
+}
+
+/// The widgets that hold the same flash as this one, with itself. Empty if it does not flash.
+fn flashed_with(console: &Console, id: WidgetId) -> Vec<WidgetId> {
+    match console.get(&id).map(|widget| &widget.kind) {
+        Some(WidgetKind::Button(Button {
+            action: ButtonAction::Flash { function: Some(function), .. },
+            ..
+        })) => buttons_of(console, *function),
+        Some(WidgetKind::Slider(Slider {
+            drives: SliderDrives::Function { flash: Some(_), .. },
+            ..
+        })) => vec![id],
+        _ => Vec::new(),
+    }
 }
 
 /// The buttons that toggle or flash a function.

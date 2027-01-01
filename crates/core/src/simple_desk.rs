@@ -1,6 +1,6 @@
 //! Simple Desk: a fader for every DMX channel, and playbacks for stacks of cues made with them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +99,9 @@ pub(crate) struct SimpleDesk {
     resets: Vec<Reset>,
     is_changed: bool,
     waiting: BTreeMap<CueStackId, Go>,
+    /// Which clients hold each flash.
+    #[serde(skip)]
+    flashed_by: BTreeMap<CueStackId, BTreeSet<u64>>,
 }
 
 impl SimpleDesk {
@@ -106,7 +109,13 @@ impl SimpleDesk {
         &self.state
     }
 
-    pub fn act(&mut self, plan: &Plan, playback: &mut Playback, action: SimpleDeskAction) {
+    pub fn act(
+        &mut self,
+        plan: &Plan,
+        playback: &mut Playback,
+        by: Option<u64>,
+        action: SimpleDeskAction,
+    ) {
         match action {
             SimpleDeskAction::Set(values) => self.set(plan, values),
             SimpleDeskAction::Replace(values) => {
@@ -147,12 +156,38 @@ impl SimpleDesk {
                     self.waiting.insert(id, Go::Next);
                 }
             }
-            SimpleDeskAction::Flash(id, on) => {
-                let has_cues = plan.cue_stacks.get(&id).is_some_and(|stack| !stack.cues.is_empty());
-                if has_cues || !on {
-                    self.state.playbacks.entry(id).or_default().is_flashing = on;
+            SimpleDeskAction::Flash(id, true) => {
+                if plan.cue_stacks.get(&id).is_some_and(|stack| !stack.cues.is_empty()) {
+                    if let Some(by) = by {
+                        self.flashed_by.entry(id).or_default().insert(by);
+                    }
+                    self.state.playbacks.entry(id).or_default().is_flashing = true;
                 }
             }
+            SimpleDeskAction::Flash(id, false) => self.end_flash(id, by),
+        }
+    }
+
+    /// Ends the flash, unless another client holds it too.
+    fn end_flash(&mut self, id: CueStackId, by: Option<u64>) {
+        if let Some(by) = by
+            && let Some(holders) = self.flashed_by.get_mut(&id)
+        {
+            holders.remove(&by);
+            if !holders.is_empty() {
+                return;
+            }
+        }
+        self.flashed_by.remove(&id);
+        if let Some(at) = self.state.playbacks.get_mut(&id) {
+            at.is_flashing = false;
+        }
+    }
+
+    pub fn let_go_of_client(&mut self, by: u64) {
+        let held = self.flashed_by.iter().filter(|(_, holders)| holders.contains(&by));
+        for id in Vec::from_iter(held.map(|(&id, _)| id)) {
+            self.end_flash(id, Some(by));
         }
     }
 
@@ -205,6 +240,7 @@ impl SimpleDesk {
 
     /// Ends all flashes, because whoever held the buttons is gone.
     pub fn let_go(&mut self) {
+        self.flashed_by.clear();
         for at in self.state.playbacks.values_mut() {
             at.is_flashing = false;
         }
@@ -263,6 +299,9 @@ impl SimpleDesk {
             let cues = new.cue_stacks.get(id).map_or(&[][..], |stack| &stack.cues);
             // Otherwise it would show again when the cues come back.
             at.is_flashing &= !cues.is_empty();
+            if !at.is_flashing {
+                self.flashed_by.remove(id);
+            }
             let Some(cue) = at.cue else { continue };
             let running = old.cue_stacks.get(id).and_then(|stack| stack.cues.get(cue as usize));
             if cues.is_empty() {

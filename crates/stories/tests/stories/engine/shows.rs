@@ -144,6 +144,6 @@ fn show_from_console() {
     let mut stage = Stage::new();
     stage.put(show(ten_and_twenty()));
     stage.edit(vec![Command::PutWidget(button, widget(None, WidgetKind::Button(starts)))]);
-    stage.engine.operate(DeskAction::Press(button));
+    stage.engine.operate(None, DeskAction::Press(button));
     assert_eq!(stage.play(0, 5), [0, 10, 0, 20, 0]);
 }
