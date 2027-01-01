@@ -1,9 +1,12 @@
 //! Universes, and the devices that are connected with them. The devices are only simulated.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use qlcrs_api::{AdapterState, ConnectionState, Devices};
-use qlcrs_core::{DeviceOption, DeviceRef, KnownDevice, OptionKind, Patch, Role, Universe};
+use qlcrs_core::{
+    DeviceOption, DeviceRef, KnownDevice, OptionKind, Passthrough, Patch, Role, Universe,
+};
 
 use super::*;
 
@@ -15,6 +18,7 @@ pub fn tests() -> Vec<Test> {
         universe_output,
         universe_input,
         universe_feedback,
+        universe_passthrough,
         universe_disconnect,
         input_activity,
         device_list,
@@ -197,6 +201,37 @@ fn universe_feedback() {
             let universe = universe(session, 0);
             id_of(universe.input.as_ref()) == Some("usb-1") && universe.feedback == universe.input
         });
+    });
+}
+
+fn universe_passthrough() {
+    in_devices("story-universe-passthrough", |screen, cx| {
+        let passes = |mode| move |session: &Session| universe(session, 1).passthrough == mode;
+        for mode in [Some(Passthrough::Highest), None] {
+            select(screen, 1, cx);
+            screen.click("passthrough", cx);
+            screen.wait(cx, passes(mode));
+            screen.session.read_with(cx, |session, _| {
+                assert_eq!(universe(session, 0).passthrough, None);
+            });
+            select(screen, 0, cx);
+        }
+
+        // QLC+ 5 has more kinds.
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
+        let project = std::fs::read_to_string(project).unwrap();
+        let project = project.replace("<Version>4.14.3<", "<Version>5.4.0<");
+        let path = std::env::temp_dir().join(format!("qlcrs-pass-{}.qxw", std::process::id()));
+        std::fs::write(&path, project).unwrap();
+        let chosen = path.clone();
+        screen.session.update(cx, |session, cx| session.open(chosen, cx));
+        screen.wait(cx, |session| session.now().is_qlc5);
+        plug_in(screen, cx);
+        select(screen, 1, cx);
+        screen.click("passthrough", cx);
+        choose(screen, 2, cx);
+        screen.wait(cx, passes(Some(Passthrough::Latest)));
+        std::fs::remove_file(path).unwrap();
     });
 }
 

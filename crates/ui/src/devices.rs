@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::select::Select;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
@@ -18,13 +20,14 @@ use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{AdapterState, ConnectionState, Snapshot};
-use qlcrs_core::{Command, Control, Feedback, Role, Show};
+use qlcrs_core::{Command, Control, Feedback, Passthrough, Role, Show};
 
 use self::lines::{full_name, name_of, patches, problem};
 use self::mapping::Mapping;
 use self::profiles::Profiles;
 use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session};
+use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{count, divider, tool, toolbar, universe_name};
 use crate::shared::tree::{id_of, item_of, tree_row};
@@ -49,6 +52,7 @@ pub struct Devices {
     /// What the list was made from.
     show: Arc<Show>,
     opened: u64,
+    passthrough: (Entity<Choices<Option<Passthrough>>>, Subscription),
     tree: Entity<TreeState>,
     /// Passes the focus on to the tree.
     way_in: FocusHandle,
@@ -76,6 +80,14 @@ pub fn problems(now: &Snapshot) -> usize {
         now.devices.connections.iter().filter(|(_, state)| *state != ConnectionState::Connected);
     bad_adapters.count() + bad_connections.count()
 }
+
+/// Only QLC+ 5 knows all of them.
+const PASSTHROUGH: &[(Option<Passthrough>, &str)] = &[
+    (None, "Off"),
+    (Some(Passthrough::Highest), "HTP"),
+    (Some(Passthrough::Latest), "LTP"),
+    (Some(Passthrough::Input), "Only the input"),
+];
 
 impl Devices {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -107,7 +119,11 @@ impl Devices {
             }
         })
         .detach();
+        let passthrough = choices(named(PASSTHROUGH), window, cx, |this, mode, _, cx| {
+            this.pass_through(mode, cx);
+        });
         let mut this = Self {
+            passthrough,
             show: session.read(cx).now().show.clone(),
             opened: session.read(cx).opened,
             tree,
@@ -154,6 +170,7 @@ impl Devices {
             self.selected = id;
             self.name = name_field(&self.session, id, window, cx);
         }
+        show(&self.passthrough.0, &lines::universe(&self.show, id).passthrough, window, cx);
         self.mapping.update(cx, |mapping, cx| mapping.show(id, cx));
         self.profiles.update(cx, |profiles, cx| profiles.show(id, cx));
         self.tree.update(cx, |tree, cx| {
@@ -238,6 +255,35 @@ impl Devices {
             self.session.update(cx, |session, cx| session.tell(text.clone(), cx));
             self.told = Some((last, text));
         }
+    }
+
+    fn pass_through(&mut self, mode: Option<Passthrough>, cx: &mut Context<Self>) {
+        let show = self.session.read(cx).ahead();
+        let commands = show.change_universe(self.selected, |universe| universe.passthrough = mode);
+        let name = universe_name(&show, self.selected);
+        let label = match mode {
+            Some(_) => format!("Turn on passthrough of {name}"),
+            None => format!("Turn off passthrough of {name}"),
+        };
+        self.edit(label, commands, cx);
+    }
+
+    /// QLC+ 4 can only turn it on and off.
+    fn passthrough_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.session.read(cx).now();
+        let mode = lines::universe(&self.show, self.selected).passthrough;
+        if now.is_qlc5 {
+            let field = Select::new(&self.passthrough.0).accessibility_label("Passthrough");
+            let field = div().id("passthrough").test_support().w(rems(10.0)).child(field);
+            return h_flex().gap_2().text_sm().child("Passthrough").child(field).into_any_element();
+        }
+        Checkbox::new("passthrough")
+            .label("Passthrough")
+            .checked(mode.is_some())
+            .on_change(cx.listener(|this, &on: &bool, _, cx| {
+                this.pass_through(on.then_some(Passthrough::Highest), cx);
+            }))
+            .into_any_element()
     }
 
     fn universe_row(&self, id: u16, cx: &App) -> AnyElement {
@@ -352,7 +398,8 @@ impl Render for Devices {
                     .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
             )
             .child(divider(cx))
-            .child(div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone()));
+            .child(div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone()))
+            .child(self.passthrough_view(cx));
         let rows = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let id = id_of(&entry.item().id).unwrap_or(0) as u16;

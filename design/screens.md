@@ -155,7 +155,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | Inputs/Outputs | partly |
+| Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | Inputs/Outputs | yes |
 | Tab Mapping: devices with input, output and feedback | tab | inputoutputpatcheditor | `universe-output`, `universe-input`, `universe-feedback`, `universe-disconnect`, `device-list`, `device-replug`, `device-missing`, `device-same-model`, `loopback` | Inputs/Outputs, partly: without `device-replug` | partly |
 | Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own` | Inputs/Outputs | partly |
 | Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | Inputs/Outputs | no |
