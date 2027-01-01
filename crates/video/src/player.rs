@@ -487,12 +487,16 @@ mod tests {
         stage.play(clip());
         stage.load(None);
         stage.states();
-        stage.handle(Request::EndSound { sound: IT, fade_out_ms: 200 });
-        thread::sleep(Duration::from_millis(100));
-        stage.player.idle(&stage.replies);
-        assert!(stage.volume() < 90.0 && !stage.is_gone());
-        thread::sleep(Duration::from_millis(150));
-        stage.player.idle(&stage.replies);
+        stage.handle(Request::EndSound { sound: IT, fade_out_ms: 60_000 });
+        // Moving the end instead of waiting works on a slow computer, too.
+        let sooner = |stage: &mut Stage, time| {
+            let (end, _) = stage.player.videos.get_mut(&IT).unwrap().fade_out.as_mut().unwrap();
+            *end = end.checked_sub(time).unwrap();
+            stage.player.idle(&stage.replies);
+        };
+        sooner(&mut stage, Duration::from_secs(20));
+        assert!((80.0..90.0).contains(&stage.volume()) && !stage.is_gone());
+        sooner(&mut stage, Duration::from_secs(40));
         assert!(stage.is_gone());
         assert_eq!(stage.states(), []);
     }

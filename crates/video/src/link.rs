@@ -227,40 +227,35 @@ mod system {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
-    /// Starts a shell script in place of the player.
-    fn start_script(script: &str) -> (Link, Answers, tempfile::TempDir) {
-        let folder = tempfile::tempdir().unwrap();
-        let program = folder.path().join("player");
-        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-        let (link, answers) = start(&program, &[]).unwrap();
-        (link, answers, folder)
+    /// Starts a shell script in place of the player. Without a file, because one that was just written cannot start
+    /// while another test starts a program.
+    fn start_script(script: &str) -> (Link, Answers) {
+        start(Path::new("/bin/sh"), &["-c".into(), script.into()]).unwrap()
     }
 
     #[test]
     fn talks_to_the_player() {
-        let (link, mut answers, _folder) =
-            start_script("read line <&1; echo \"$line\"; read line <&1");
+        let script =
+            r#"while read line <&1; do echo "$line"; case "$line" in *quit*) exit;; esac; done"#;
+        let (link, mut answers) = start_script(script);
         link.send(&json!({ "a": 1 }));
-        assert_eq!(answers.next(), Some(json!({ "a": 1 })));
+        // On a busy computer, the question whether it is alive can come first.
+        assert!(answers.any(|answer| answer == json!({ "a": 1 })));
         drop(link);
         assert!(answers.all(|answer| answer["event"].is_null()));
     }
 
     #[test]
     fn ends_a_player_that_hangs() {
-        let (link, answers, _folder) = start_script("exec sleep 60");
+        let (link, answers) = start_script("exec sleep 60");
         let start = Instant::now();
         assert_eq!(answers.count(), 0);
         assert!((4..20).contains(&start.elapsed().as_secs()));
 
         drop(link);
-        let (link, answers, _folder) = start_script("exec sleep 60");
+        let (link, answers) = start_script("exec sleep 60");
         let start = Instant::now();
         drop(link);
         assert_eq!(answers.count(), 0);
