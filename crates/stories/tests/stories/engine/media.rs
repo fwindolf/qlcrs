@@ -46,17 +46,6 @@ impl Stage {
             told.get(&IT).is_some_and(|told| told.contains(part))
         });
     }
-
-    fn until(&mut self, what: &str, is_so: impl Fn(&Stage) -> bool) {
-        let start = Instant::now();
-        while !is_so(self) {
-            let known = self.engine.snapshot().devices;
-            assert!(start.elapsed() < Duration::from_secs(30), "{what}, but: {known:?}");
-            thread::sleep(Duration::from_millis(5));
-            self.engine.tick(Duration::from_millis(5));
-            self.engine.events();
-        }
-    }
 }
 
 fn audio_fades() {

@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use qlcrs_core::*;
 use qlcrs_engine::Engine;
@@ -103,6 +104,18 @@ impl Stage {
             self.engine.frames()[0][channel]
         };
         (0..ticks).map(tick).collect()
+    }
+
+    /// Lets time pass until this is so, for what devices do on their own.
+    pub fn until(&mut self, what: &str, mut is_so: impl FnMut(&Stage) -> bool) {
+        let start = Instant::now();
+        while !is_so(self) {
+            let known = self.engine.snapshot().devices;
+            assert!(start.elapsed() < Duration::from_secs(30), "{what}, but: {known:?}");
+            thread::sleep(Duration::from_millis(5));
+            self.engine.tick(Duration::from_millis(5));
+            self.engine.events();
+        }
     }
 
     /// The first channels of the universe after the next tick.

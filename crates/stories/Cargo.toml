@@ -22,12 +22,41 @@ name = "program"
 path = "tests/adapter/program.rs"
 test = false
 
+[[bin]]
+name = "devices"
+path = "tests/adapter/devices.rs"
+test = false
+
+# The real adapters. Cargo only builds programs of the package that is tested.
+[[bin]]
+name = "story-loopback"
+path = "../loopback/src/main.rs"
+test = false
+
+[[bin]]
+name = "story-os2l"
+path = "../os2l/src/main.rs"
+test = false
+
+[[bin]]
+name = "story-osc"
+path = "../osc/src/main.rs"
+test = false
+
+[[bin]]
+name = "story-sacn"
+path = "../sacn/src/main.rs"
+test = false
+
 [lints]
 workspace = true
 
 [dependencies]
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
+qlcrs-net.workspace = true
+serde_json.workspace = true
+socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 gpui-kit = { version = "1.2", features = ["test-support"] }

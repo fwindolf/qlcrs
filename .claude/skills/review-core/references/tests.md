@@ -4,7 +4,7 @@ The question is not how many lines are covered, but which mistakes would go unno
 
 | Id | Check | Fails when |
 |---|---|---|
-| T1 | Is each changed behaviour protected? | You can break it in a plausible way (a wrong sign, a missed case, a swapped order, a removed line) and no test fails. Try the most important one in a copy |
+| T1 | Is each changed behaviour protected? | You can break it in a plausible way (a wrong sign, a missed case, a swapped order, a removed line) and no test fails. Try the most important one in a copy. Or `tools/check.py` skips the test although the code that it protects changed |
 | T2 | Are the failure cases tested? | Only the good case is, for bad input, a device that disappears, a client that stops reading, an undo, an empty show |
 | T3 | Is the test at the right level? | It checks internals; it replaces a part of ours with a stand-in; it starts processes for something the core can show with ticks |
 | T4 | Where do the expected values come from? | They were copied from our own output, or the test repeats the calculation of the code. A simulated device cuts or marks its bytes as we expect, not as its driver does and when |

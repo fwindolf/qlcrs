@@ -64,7 +64,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 - **works** when a test does it through the real window, with clicks and keys,
 - works **partly** when that test names something the story promises and QLCrs does not do,
 - is **engine only** when just the engine can do it, so a client could, but nobody at the window,
-- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as Art-Net, replugging, and
+- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as USB adapters, joysticks, and
   saved projects in QLC+ 4.14.3 (`qlcrs-compare --saved`).
 
 Only a test that fails makes the run fail. All that does not work yet is listed as ignored, and

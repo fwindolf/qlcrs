@@ -764,7 +764,7 @@ impl Engine {
     }
 
     /// Asks the devices behind an output. See [`Adapter::ask`].
-    pub(crate) fn ask_devices(
+    pub fn ask_devices(
         &self,
         connection: Connection,
         question: RdmQuestion,

@@ -11,6 +11,7 @@ const LINE: LineId = LineId(0);
 /// macOS starts its MIDI server for the first program that needs it, which can take 10 seconds.
 const LONGEST: Duration = Duration::from_secs(60);
 
+/// A computer where the controller is not there.
 fn start(name: &str) -> (Adapter, Receiver<Event>) {
     let (sender, events) = mpsc::channel();
     let adapter = Adapter::start(env!("CARGO_BIN_EXE_qlcrs-midi").into(), move |event| {
@@ -23,20 +24,21 @@ fn start(name: &str) -> (Adapter, Receiver<Event>) {
         LineSettings { universe: 0, role: Role::Input, patch, init: None, names: BTreeMap::new() },
     );
     // Also while the MIDI server of macOS is still starting. Otherwise the engine ends the adapter.
-    wait_for(&events, &Event::Running);
+    wait_for(&events, &[Event::Running, line(LineState::Missing)]);
     (adapter, events)
 }
 
-fn wait_for(events: &Receiver<Event>, wanted: &Event) {
+/// In any order.
+fn wait_for(events: &Receiver<Event>, wanted: &[Event]) {
     let start = Instant::now();
-    let mut others = Vec::new();
-    loop {
+    let (mut wanted, mut others) = (wanted.to_vec(), Vec::new());
+    while !wanted.is_empty() {
         let left = LONGEST.saturating_sub(start.elapsed());
         let Ok(event) = events.recv_timeout(left) else { panic!("no {wanted:?} in {others:?}") };
-        if event == *wanted {
-            return;
+        match wanted.iter().position(|it| *it == event) {
+            Some(at) => _ = wanted.remove(at),
+            None => others.push((start.elapsed(), event)),
         }
-        others.push((start.elapsed(), event));
     }
 }
 
@@ -46,8 +48,7 @@ fn line(state: LineState) -> Event {
 
 #[test]
 fn a_computer_without_controllers_is_no_problem() {
-    let (_adapter, events) = start("Not there");
-    wait_for(&events, &line(LineState::Missing));
+    start("Not there");
 }
 
 /// Uses the MIDI system of the computer with a virtual controller. Windows has no such thing, and
@@ -61,13 +62,12 @@ fn a_real_port_can_come_and_go() {
     const NAME: &str = "Test pad";
     let plug_in = || MidiOutput::new("Test").unwrap().create_virtual(NAME).unwrap();
     let (_adapter, events) = start(NAME);
-    wait_for(&events, &line(LineState::Missing));
     for _ in 0..2 {
         let mut pad = plug_in();
-        wait_for(&events, &line(LineState::Connected));
+        wait_for(&events, &[line(LineState::Connected)]);
         pad.send(&[0x90, 5, 127]).unwrap();
-        wait_for(&events, &Event::Input { line: LINE, channel: 133, value: 255 });
+        wait_for(&events, &[Event::Input { line: LINE, channel: 133, value: 255 }]);
         drop(pad);
-        wait_for(&events, &line(LineState::Missing));
+        wait_for(&events, &[line(LineState::Missing)]);
     }
 }

@@ -118,6 +118,12 @@ class Crates:
             package["name"]: {d["name"] for d in package["dependencies"]} & self.names
             for package in packages
         }
+        # The stories build programs of other crates without using these crates.
+        for package in packages:
+            for target in package["targets"]:
+                path = Path(target["src_path"]).relative_to(ROOT).as_posix()
+                owners = {name for folder, name in self.folders.items() if path.startswith(folder)}
+                self.uses[package["name"]] |= owners - {package["name"]}
         self.with_tests = {
             (package["name"], target["name"])
             for package in packages
