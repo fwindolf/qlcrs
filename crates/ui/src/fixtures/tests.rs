@@ -46,6 +46,15 @@ fn is_there(screen: &Screen, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAp
     .unwrap()
 }
 
+fn label(screen: &Screen, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) -> String {
+    let id = id.into();
+    let label = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(id).label().unwrap_or_default().to_string()
+    });
+    label.unwrap()
+}
+
 #[gpui_kit::test]
 fn nothing_changes_during_a_show(cx: &mut TestAppContext) {
     let screen = open_fixtures("fixtures-operate", cx);
@@ -476,4 +485,108 @@ fn every_step_in_the_definition_editor_can_be_undone(cx: &mut TestAppContext) {
     assert!(has(0, cx) && !has(1, cx));
     assert!(screen.session.read_with(cx, |session, _| session.now().history.undo.is_none()));
     std::fs::remove_dir_all(crate::testing::own_library(&socket)).ok();
+}
+
+#[gpui_kit::test]
+fn a_show_keeps_its_types_when_the_library_is_updated(cx: &mut TestAppContext) {
+    use crate::testing::{beam, have_old_beam};
+    have_old_beam("online-update");
+    let (screen, socket) = open("online-update", cx);
+    screen.click("Fixtures", cx);
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write("maker beam", cx);
+    click(&screen, "type Maker/Beam", cx);
+    screen.settle(cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    let of_show = |cx: &mut TestAppContext| {
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        show.definitions.values().find(|it| it.model == "Beam").map(|def| (**def).clone())
+    };
+    assert_eq!(of_show(cx), Some(beam("Beam", false)));
+
+    let update = |cx: &mut TestAppContext| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.click("update-library", cx);
+        screen.settle(cx);
+    };
+    let close = |cx: &mut TestAppContext| screen.press(&["escape"], cx);
+    update(cx);
+    assert!(is_there(&screen, "online Maker/Maker-Beam.qxf", cx));
+    assert!(label(&screen, ("moves", 0_usize), cx).contains("Zoom moves from channel 2 to 3."));
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert!(!is_there(&screen, ("moves", 0_usize), cx), "it closes after that");
+    assert_eq!(of_show(cx), Some(beam("Beam", false)), "nobody wanted another one");
+    close(cx);
+
+    // The show can still get it later.
+    update(cx);
+    screen.click("new-version", cx);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert_eq!(of_show(cx), Some(beam("Beam", true)));
+    screen.click("update-library", cx);
+    screen.settle(cx);
+    assert!(!is_there(&screen, ("moves", 0_usize), cx), "there is nothing left");
+    close(cx);
+    close(cx);
+    screen.click("undo", cx);
+    screen.settle(cx);
+    assert_eq!(of_show(cx), Some(beam("Beam", false)));
+    std::fs::remove_dir_all(crate::testing::own_library(&socket)).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_show_can_have_a_type_that_only_the_repository_has(cx: &mut TestAppContext) {
+    let (screen, _) = open("online-only", cx);
+    let old = crate::testing::beam("Blinder", false);
+    let new = NewFixtures {
+        name: "Blinder".into(),
+        mode: old.modes[0].name.clone(),
+        def: old.into(),
+        universe: 1,
+        address: 100,
+        amount: 1,
+        gap: 0,
+    };
+    screen.session.update(cx, |session, cx| {
+        let (_, commands) = new.commands(&session.now().show.clone(), None);
+        session.edit("Add Blinder".into(), commands, cx);
+    });
+    screen.settle(cx);
+    screen.click("Fixtures", cx);
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.click("update-library", cx);
+    screen.settle(cx);
+    assert!(is_there(&screen, ("moves", 0_usize), cx));
+    assert!(screen.session.read_with(cx, |session, _| session.notice.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_window_says_itself_why_the_repository_did_not_answer(cx: &mut TestAppContext) {
+    crate::testing::refuse(&["Beam", "Blinder"]);
+    crate::testing::have_old_beam("online-refused");
+    let (screen, socket) = open("online-refused", cx);
+    screen.click("Fixtures", cx);
+    screen.click("add-fixture", cx);
+    screen.settle(cx);
+    screen.write("blinder", cx);
+    screen.click("search-online", cx);
+    screen.settle(cx);
+    assert!(!is_there(&screen, "online-problem", cx));
+    click(&screen, "download Maker/Maker-Blinder.qxf", cx);
+    screen.settle(cx);
+    assert!(label(&screen, "online-problem", cx).contains("GitHub refused"));
+    screen.click("update-library", cx);
+    screen.settle(cx);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert!(label(&screen, "update-problem", cx).contains("GitHub refused"));
+    assert!(is_there(&screen, "online Maker/Maker-Beam.qxf", cx), "the user can try again");
+    assert!(screen.session.read_with(cx, |session, _| session.notice.is_none()));
+    std::fs::remove_dir_all(crate::testing::own_library(&socket)).unwrap();
 }

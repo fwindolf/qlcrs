@@ -106,6 +106,24 @@ impl Shelf {
         shelf.1 = list(&shelf.0).into();
         Ok(())
     }
+
+    /// Keeps a definition from the repository of QLC+, as it is there.
+    pub fn put_loaded(
+        &self,
+        def: Arc<FixtureDef>,
+        name: &str,
+        content: &[u8],
+    ) -> Result<(), String> {
+        let mut shelf = self.lock();
+        let library = Arc::make_mut(&mut shelf.0);
+        let file = library.place_to_load(name);
+        let file = file.ok_or("There is no folder for fixtures on this computer.")?;
+        write_whole(&file, content)
+            .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+        library.put_loaded(def, file);
+        shelf.1 = list(&shelf.0).into();
+        Ok(())
+    }
 }
 
 /// The `.qxf` file of a definition, if it can be used and nothing of it would be lost.
@@ -148,7 +166,7 @@ fn list(library: &Library) -> LibraryList {
 pub fn item(library: &Library, key: &LibraryKey) -> Result<LibraryItem, String> {
     let (item, name) = match key {
         LibraryKey::Definition(key) => {
-            (library.get(key).cloned().map(LibraryItem::Definition), &key.0)
+            (library.newest(key).cloned().map(LibraryItem::Definition), &key.0)
         }
         LibraryKey::Modifier(name) => {
             (library.modifier(name).cloned().map(LibraryItem::Modifier), name)

@@ -14,7 +14,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 6 |
-| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 12 |
+| [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
 | [Functions](#functions) | 19 | 8 | 10 | 1 | 13 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 25 |
@@ -22,7 +22,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 2 |
-| **All** | 125 | 54 | 39 | 32 | 90 |
+| **All** | 125 | 54 | 39 | 32 | 91 |
 
 ## Main window
 
@@ -47,7 +47,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Tab Channel Groups | tab | fixturemanager | `order-channel-groups`, `delete-channel-group` | Fixtures: channel groups | yes |
 | Tab RDM, which 4.14.3 has in its source but never shows | tab | rdmmanager | `rdm-scan`, `rdm-read-write` | no | no |
 | Add or edit a fixture | dialog | addfixture | `add-fixture`, `find-fixture-type`, `add-several-fixtures`, `add-generic-dimmer`, `add-generic-rgb`, `first-free-address`, `address-in-use`, `edit-fixture`, `change-fixture-type`, `dip-switches`, `library-of-user`, `library-types-win`, `library-search-online`, `new-type-while-adding` | Fixtures: add or edit a fixture, partly: without `add-generic-dimmer`, `add-generic-rgb`, `dip-switches`, `library-of-user`, `library-types-win` | partly |
-| Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | no |
+| Update library, own | dialog | none | `library-update`, `library-update-keeps-shows` | Fixtures: update library | yes |
 | Add RGB panel | dialog | addrgbpanel | `add-rgb-panel`, `rgb-panel-across-universes` | Fixtures: RGB panel | partly |
 | Channel properties: can fade, HTP or LTP, modifier | dialog | channelsselection | `channel-does-not-fade`, `channel-forced-htp-ltp`, `channel-modifier`, `channel-options-for-type`, `remove-channel-modifier` | Fixtures: channel properties | yes |
 | Channel modifier editor (curves) | dialog | channelmodifiereditor | `edit-modifier` | Fixtures: channel modifier editor | yes |

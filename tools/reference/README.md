@@ -284,6 +284,9 @@ A fixture that is changed to a mode with fewer channels loses the values of the 
 sequences, sliders and channel groups. QLC+ 4 keeps them in scenes and sends them to the addresses behind the fixture,
 where they move another one.
 
+A project of QLC+ with a type that QLC+ does not have gets the one that was loaded from its repository, if there is
+one. QLC+ makes plain dimmers of such fixtures.
+
 An RGB panel is wired as in QLC+ 4, but
 
 - the fixtures of a panel that is wired along its columns are called "Column 1", not "Row 1", because that is what

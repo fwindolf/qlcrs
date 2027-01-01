@@ -22,8 +22,8 @@ pub fn number(
 }
 
 /// A part of the window with a name.
-pub fn group(name: &'static str) -> Div {
-    v_flex().pb_2().gap_2().child(div().text_sm().font_semibold().child(name))
+pub fn group(name: impl Into<SharedString>) -> Div {
+    v_flex().pb_2().gap_2().child(div().text_sm().font_semibold().child(name.into()))
 }
 
 type Draw = dyn Fn(&mut Window, &mut App) -> AnyElement;

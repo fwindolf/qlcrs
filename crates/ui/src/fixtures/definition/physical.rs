@@ -357,7 +357,7 @@ impl Render for PhysicalForm {
                 };
                 line(label, field, cx)
             });
-            group(name).children(lines)
+            group(*name).children(lines)
         });
         let mut left: Vec<_> = groups.collect();
         let right = left.split_off(LEFT);

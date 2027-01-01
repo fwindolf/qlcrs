@@ -10,10 +10,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_api::{Answer, FixtureType, LibraryItem, LibraryKey, Request};
+use qlcrs_api::{Answer, FixtureType, LibraryItem, LibraryKey, OnlineState, OnlineType, Request};
 use qlcrs_core::{
     Command, DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle,
     Show, UNIVERSE_SIZE, change_fixture,
@@ -21,6 +23,8 @@ use qlcrs_core::{
 
 use super::address_tool::ask_for_address;
 use super::definition::{Start, edit_definition};
+use super::online::{FocusedRows, Online, fits, problem_line, title_of, type_list};
+use super::update_library::{update_library, what_moves};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::dialog::{ask_when, choose, tell};
@@ -28,12 +32,16 @@ use crate::shared::file::pick_file;
 use crate::shared::number_field::NumberField;
 use crate::shared::parts::{count, empty, form_line, number, tool, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 /// In rems.
-const WIDTH: f32 = 56.0;
+const WIDTH: f32 = 60.0;
 const HEIGHT: f32 = 34.0;
 const HEAD_AND_FOOT: f32 = 13.0;
+
+/// So many rows are in sight.
+const ONLINE_ROWS: usize = 4;
+const SMALL_ONLINE_ROWS: usize = 1;
 
 /// The dimmers of QLC+, which have as many channels as the user wants.
 const GENERIC: &str = "Generic";
@@ -86,6 +94,14 @@ pub struct FixtureForm {
     open: BTreeSet<SharedString>,
     /// How many types fit the search.
     found: usize,
+    /// Those that the library does not have.
+    online: Online,
+    online_rows: FocusedRows,
+    online_scroll: UniformListScrollHandle,
+    /// Why the last search or download did not work.
+    problem: Option<SharedString>,
+    /// The file of the type that comes from there now.
+    loading: Option<String>,
     /// The type that is selected, as soon as its definition is here.
     def: Option<Arc<FixtureDef>>,
     /// The type whose definition was asked for last.
@@ -103,6 +119,7 @@ pub struct FixtureForm {
     _waits: Task<()>,
     /// Opens a file, or asks whether the show follows a change.
     _opens: Task<()>,
+    _loads: Task<()>,
 }
 
 fn item_of(key: &DefKey) -> SharedString {
@@ -149,23 +166,6 @@ fn by_maker(library: &[FixtureType], show: &Show) -> Vec<(String, Vec<String>)> 
 pub(super) fn universe_names(show: &Show, at: u16) -> Vec<SharedString> {
     let many = show.universe_range().end.max(at.saturating_add(1));
     (0..many).map(|universe| universe_name(show, universe).into()).collect()
-}
-
-/// Which modes of the show get more or fewer channels with the new definition. Then addresses overlap, or stay
-/// free.
-fn new_sizes(show: &Show, old: &FixtureDef, new: &FixtureDef) -> Option<SharedString> {
-    let key = DefKey::of(new);
-    let modes: BTreeSet<_> =
-        show.fixtures.values().filter(|it| it.def == key).map(|it| &it.mode).collect();
-    let size = |def: &FixtureDef, mode: &str| def.mode_channels(mode).map_or(0, |it| it.len());
-    let changes = modes.into_iter().filter_map(|mode| {
-        let (before, now) = (size(old, mode), size(new, mode) as u64);
-        (before as u64 != now).then(|| {
-            format!("Mode {mode} now has {} instead of {before}.", count(now as _, "channel"))
-        })
-    });
-    let changes = changes.collect::<Vec<_>>().join(" ");
-    (!changes.is_empty()).then(|| changes.into())
 }
 
 impl FixtureForm {
@@ -271,6 +271,11 @@ impl FixtureForm {
             tree,
             open: remembered.makers,
             found: 0,
+            online: Online::default(),
+            online_rows: FocusedRows::default(),
+            online_scroll: UniformListScrollHandle::new(),
+            problem: None,
+            loading: None,
             def: None,
             wanted: None,
             name,
@@ -279,6 +284,7 @@ impl FixtureForm {
             universe,
             _waits: Task::ready(()),
             _opens: Task::ready(()),
+            _loads: Task::ready(()),
             show,
         };
         this.types = by_maker(&[], &this.show);
@@ -300,6 +306,16 @@ impl FixtureForm {
     }
 
     fn ask_for_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_for_library_with(None, window, cx);
+    }
+
+    /// Selects a type that is new there.
+    fn ask_for_library_with(
+        &mut self,
+        new: Option<DefKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let answer = self.session.update(cx, |session, cx| session.question(Request::Library, cx));
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Answer::Library(library)) = answer.await {
@@ -308,6 +324,14 @@ impl FixtureForm {
                     this.types = by_maker(&library.fixtures, &this.show);
                     let all = library.fixtures.iter();
                     this.library = all.map(|it| DefKey::new(&it.manufacturer, &it.model)).collect();
+                    if let Some(new) = new {
+                        let is_it =
+                            |it: &&FixtureType| DefKey::new(&it.manufacturer, &it.model) == new;
+                        let maker = library.fixtures.iter().find(is_it).map(|it| &it.manufacturer);
+                        this.open.extend(maker.map(|maker| maker.clone().into()));
+                        this.search.update(cx, |search, cx| search.set_value("", window, cx));
+                        this.want(new, window, cx);
+                    }
                     this.list(window, cx);
                 });
             }
@@ -318,14 +342,11 @@ impl FixtureForm {
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.read(cx).value().to_lowercase();
         let searching = !search.trim().is_empty();
-        let fits = |maker: &str, model: &str| {
-            let name = format!("{maker} {model}").to_lowercase();
-            search.split_whitespace().all(|word| name.contains(word))
-        };
         self.found = 0;
         let mut items = Vec::new();
         for (maker, models) in &self.types {
-            let models: Vec<_> = models.iter().filter(|model| fits(maker, model)).collect();
+            let models: Vec<_> =
+                models.iter().filter(|model| fits(&format!("{maker} {model}"), &search)).collect();
             if models.is_empty() {
                 continue;
             }
@@ -453,6 +474,132 @@ impl FixtureForm {
         });
     }
 
+    fn update_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        update_library(self.session.clone(), window, cx, move |window, cx| {
+            // The form may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                this.online = Online::Unasked;
+                this.ask_for_library(window, cx);
+            });
+        });
+    }
+
+    fn search_online(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.online, self.problem) = (Online::Asked, None);
+        let request = Request::OnlineTypes;
+        let answer =
+            self.session.update(cx, |session, cx| session.question_from_window(request, cx));
+        self._loads = cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            _ = this.update(cx, |this, cx| {
+                this.online = match answer {
+                    Ok(Answer::OnlineTypes(mut types)) => {
+                        types.retain(|it| it.state == OnlineState::New);
+                        Online::Here(types)
+                    }
+                    // The user can try again.
+                    other => {
+                        this.problem = other.err().map(SharedString::from);
+                        Online::Unasked
+                    }
+                };
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    /// Takes one type into the library and selects it.
+    fn download(&mut self, file: String, window: &mut Window, cx: &mut Context<Self>) {
+        (self.loading, self.problem) = (Some(file.clone()), None);
+        let request = Request::LoadOnlineTypes(vec![file.clone()]);
+        let answer =
+            self.session.update(cx, |session, cx| session.question_from_window(request, cx));
+        self._loads = cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.loading = None;
+                cx.notify();
+                let (loaded, failed) = match answer {
+                    Ok(Answer::LoadedTypes { loaded, failed }) => (loaded, failed),
+                    other => {
+                        this.problem = other.err().map(SharedString::from);
+                        return;
+                    }
+                };
+                let Some(key) = loaded.into_iter().next() else {
+                    return tell("The fixture could not be loaded", failed, window, cx);
+                };
+                if let Online::Here(types) = &mut this.online {
+                    types.retain(|it| it.file != file);
+                }
+                this.ask_for_library_with(Some(key), window, cx);
+            });
+        });
+        cx.notify();
+    }
+
+    /// What stands beside and below the number of types during a search.
+    fn online_part(
+        &mut self,
+        is_small: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let search = self.search.read(cx).value().to_lowercase();
+        if search.trim().is_empty() {
+            return (None, None);
+        }
+        let all = match &self.online {
+            Online::Unasked => {
+                let button = Button::new("search-online").label("Search online");
+                let button = button
+                    .on_click(cx.listener(|this, _, window, cx| this.search_online(window, cx)));
+                return (Some(button.into_any_element()), None);
+            }
+            Online::Asked => return (Some("Searching …".into_any_element()), None),
+            Online::Here(types) => types,
+        };
+        let found: Vec<_> = all.iter().filter(|it| fits(&title_of(it), &search)).cloned().collect();
+        if found.is_empty() {
+            let none = div().id("none-online").test_support();
+            let none = none.child("No other fixture online");
+            return (Some(none.into_any_element()), None);
+        }
+        let many = found.len();
+        // A part of one more row shows that there are more.
+        let most = if is_small { SMALL_ONLINE_ROWS } else { ONLINE_ROWS };
+        let height = sizes().row_sm * (many as f32).min(most as f32 + 0.5);
+        // The rows beside the focused one have to be there, or the keyboard would leave the list.
+        if let Some((at, before)) = self.online_rows.follow(many, window, cx) {
+            let next = match before {
+                Some(before) if before > at => at.saturating_sub(1),
+                _ => (at + 1).min(many - 1),
+            };
+            self.online_scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        }
+        let rows = self.online_rows.handles().to_vec();
+        let (this, loading) = (cx.weak_entity(), self.loading.clone());
+        let list = type_list("online-types", found, move |at, it: &OnlineType| {
+            let (this, file) = (this.clone(), it.file.clone());
+            let button = Button::new(SharedString::from(format!("download {file}")))
+                .small()
+                .label("Download")
+                .accessibility_label(format!("Download {}", title_of(it)))
+                .loading(loading.as_ref() == Some(&file))
+                .disabled(loading.is_some())
+                .on_click(move |_, window, cx| {
+                    // The form may be closed by now.
+                    _ = this.update(cx, |this, cx| this.download(file.clone(), window, cx));
+                });
+            Some(div().track_focus(&rows[at]).child(button).into_any_element())
+        });
+        let list = list.track_scroll(&self.online_scroll).h(height);
+        let about = div().id("found-online").test_support().child(format!("{many} more from QLC+"));
+        (Some(about.into_any_element()), Some(list.into_any_element()))
+    }
+
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         pick_file("Open fixture definition", window, cx, |this, path, window, cx| {
             let request = Request::ReadDefinition(path);
@@ -496,7 +643,7 @@ impl FixtureForm {
         const ANSWERS: &[&str] = &["Use the new one", "Keep for this show"];
         let users = count(users, "fixture");
         let question = format!("{title} changed. This show uses it for {users}");
-        let about = new_sizes(&self.show, &old, &def);
+        let about = what_moves(&self.show, &old, &def);
         let answer = choose(question, about, (ANSWERS, 1), window, cx);
         self._opens = cx.spawn_in(window, async move |this, cx| {
             let takes = matches!(answer.await, Ok(0));
@@ -685,6 +832,7 @@ impl Render for FixtureForm {
                 false => line.pl_6().child(QlcIcon::Fixture.image()).child(name),
             })
         });
+        let (beside, online) = self.online_part(is_small, window, cx);
         let types = v_flex()
             .flex_1()
             .min_w_0()
@@ -705,13 +853,19 @@ impl Render for FixtureForm {
                 _ => div().flex_1().min_h_0().child(list).into_any_element(),
             })
             .child(
-                div()
+                h_flex()
+                    .min_h(sizes().row)
+                    .justify_between()
                     .text_sm()
                     .text_color(look.ink_muted)
-                    .child(format!("{} found", count(self.found, "fixture"))),
+                    .child(format!("{} found", count(self.found, "fixture")))
+                    .children(beside),
             )
+            .children(self.problem.as_ref().map(|it| problem_line("online-problem", it, cx)))
+            .children(online)
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(Button::new("new-type").label("New definition").on_click(
                         cx.listener(|this, _, window, cx| this.open_editor(Start::New, window, cx)),
@@ -728,7 +882,10 @@ impl Render for FixtureForm {
                         Button::new("open-type").label("Open file…").on_click(
                             cx.listener(|this, _, window, cx| this.open_file(window, cx)),
                         ),
-                    ),
+                    )
+                    .child(Button::new("update-library").label("Update library…").on_click(
+                        cx.listener(|this, _, window, cx| this.update_library(window, cx)),
+                    )),
             );
         let channels = new.as_ref().and_then(|new| new.def.mode_channels(&new.mode));
         let channels: Vec<SharedString> = channels

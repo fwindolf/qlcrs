@@ -9,7 +9,7 @@ use qlcrs_core::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Shows,
 };
 use qlcrs_qlc::{read_fixture, write_fixture};
-use qlcrs_ui::testing::{Screen, own_library};
+use qlcrs_ui::testing::{Screen, beam, have_old_beam, own_library};
 
 use crate::window::{
     add, choose, choose_type, click, in_fixtures, is_there, sees, turn_to, type_into, until_there,
@@ -21,9 +21,14 @@ pub fn tests() -> Vec<Test> {
         library_of_user,
         library_types_win,
         import_fixture_type,
+        library_offline,
+        library_update,
+        library_update_keeps_shows,
+        library_search_online,
         library_back_to_qlc4,
         new_fixture_type,
         new_type_while_adding,
+        offer_fixture_type,
         open_fixture_type,
         edit_physical,
         add_type_channel,
@@ -230,6 +235,131 @@ fn new_type_while_adding() {
         save(screen, cx);
         let new = add(screen, 1, cx).remove(0);
         assert_eq!((new.name.as_str(), new.mode.as_str()), ("Lamp", "Short"));
+    });
+}
+
+/// The version of the type "Beam" that the show has.
+fn of_show(screen: &Screen, cx: &mut TestAppContext) -> FixtureDef {
+    screen.session.read_with(cx, |session, _| {
+        let mut all = session.now().show.definitions.values();
+        (**all.find(|def| def.model == "Beam").unwrap()).clone()
+    })
+}
+
+fn library_offline() {
+    let name = "story-offline";
+    let _own = Own::of(name);
+    have_old_beam(name);
+    in_fixtures(name, |screen, cx| {
+        // Without a word to the repository.
+        choose_type(screen, "beam", "type Maker/Beam", cx);
+        add(screen, 1, cx);
+        assert_eq!(of_show(screen, cx), beam("Beam", false));
+    });
+}
+
+fn library_update() {
+    let name = "story-update";
+    let _own = Own::of(name);
+    have_old_beam(name);
+    in_fixtures(name, |screen, cx| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.click("update-library", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "online Maker/Maker-Beam.qxf", cx), "it changed");
+        turn_to(screen, "update-tabs", 1, cx);
+        assert!(sees(screen, "online Maker/Maker-Blinder.qxf", cx), "it is new");
+        // Nothing has changed so far.
+        screen.press(&["escape"], cx);
+        screen.press(&["escape"], cx);
+        choose_type(screen, "beam", "type Maker/Beam", cx);
+        screen.click("update-library", cx);
+        screen.settle(cx);
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        screen.press(&["escape"], cx);
+        choose_type(screen, "blin", "type Maker/Blinder", cx);
+        screen.press(&["escape"], cx);
+        choose_type(screen, "beam", "type Maker/Beam", cx);
+        add(screen, 1, cx);
+        assert_eq!(of_show(screen, cx), beam("Beam", true));
+    });
+}
+
+fn library_update_keeps_shows() {
+    let name = "story-update-keeps";
+    let _own = Own::of(name);
+    have_old_beam(name);
+    in_fixtures(name, |screen, cx| {
+        choose_type(screen, "beam", "type Maker/Beam", cx);
+        add(screen, 1, cx);
+        for (agrees, version) in [(false, false), (true, true)] {
+            screen.click("add-fixture", cx);
+            screen.settle(cx);
+            screen.click("update-library", cx);
+            screen.settle(cx);
+            assert!(is_there(screen, ("moves", 0_usize), cx), "it says what moves");
+            if agrees {
+                screen.click("new-version", cx);
+            }
+            screen.press(&["enter"], cx);
+            screen.settle(cx);
+            screen.press(&["escape"], cx);
+            assert_eq!(of_show(screen, cx), beam("Beam", version));
+        }
+    });
+}
+
+fn library_search_online() {
+    let name = "story-search-online";
+    let own = Own::of(name);
+    have_old_beam(name);
+    in_fixtures(name, |screen, cx| {
+        screen.click("add-fixture", cx);
+        screen.settle(cx);
+        screen.write("blinder", cx);
+        screen.click("search-online", cx);
+        screen.settle(cx);
+        click(screen, "download Maker/Maker-Blinder.qxf", cx);
+        screen.settle(cx);
+        assert_eq!(add(screen, 1, cx)[0].name, "Blinder");
+    });
+    let loaded = fs::read_dir(own.0.join("loaded")).unwrap();
+    assert_eq!(loaded.count(), 2, "only this one came to the older one");
+}
+
+fn offer_fixture_type() {
+    let name = "story-offer-type";
+    let own = Own::of(name);
+    let mut def = lamp("Mine", &["Glow"]);
+    def.channels[0].capabilities =
+        vec![Capability { max: 255, name: "Dark to bright".into(), ..Capability::default() }];
+    def.physical.watts = 50;
+    (def.physical.width_mm, def.physical.height_mm, def.physical.depth_mm) = (100, 100, 100);
+    own.put(&def);
+    in_fixtures(name, |screen, cx| {
+        choose_type(screen, "mine", "type Maker/Mine", cx);
+        screen.click("edit-type", cx);
+        until_there(screen, "save-definition", cx);
+        screen.click("offer-definition", cx);
+        screen.settle(cx);
+        assert!(sees(screen, "The author is missing.", cx));
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        assert_eq!(cx.opened_url(), None, "not before it is complete");
+        screen.press(&["escape"], cx);
+        type_into(screen, "def-author", "Anna", cx);
+        screen.click("offer-definition", cx);
+        screen.settle(cx);
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        // The rest happens there, with the account of the user.
+        let page = cx.opened_url().unwrap();
+        assert!(page.ends_with("resources/fixtures?filename=Maker/Maker-Mine.qxf"), "{page}");
+        let copied = cx.read_from_clipboard().and_then(|it| it.text()).unwrap();
+        let expected = FixtureDef { author: "Anna".into(), ..def.clone() };
+        assert_eq!(read_fixture(&copied).unwrap(), expected);
     });
 }
 

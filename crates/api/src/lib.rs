@@ -16,8 +16,9 @@ pub use client::{Client, DEFAULT_SOCKET, ENDED, WEB_CLIENTS, socket_name};
 pub use files::{own_folder, write_whole};
 pub use message::{
     AdapterState, Answer, Change, Connection, ConnectionState, Devices, Event, FixtureType,
-    FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, ProfileEntry, Proposal,
-    Recovery, Request, RevisionInfo, RevisionRef, Snapshot, ToEngine, VERSION,
+    FromEngine, HistoryState, IdKind, LibraryItem, LibraryKey, LibraryList, OnlineState,
+    OnlineType, ProfileEntry, Proposal, Recovery, Request, RevisionInfo, RevisionRef, Snapshot,
+    ToEngine, VERSION,
 };
 pub use mirror::{Mirror, OutOfStep};
 pub use rights::{ClientInfo, Right, Rights};

@@ -4,6 +4,7 @@ mod edits;
 mod journal;
 mod keeper;
 mod library;
+mod online;
 mod programs;
 mod project;
 mod rights;

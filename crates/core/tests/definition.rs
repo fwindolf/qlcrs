@@ -203,3 +203,46 @@ fn a_channel_belongs_to_one_head_but_a_dimmer_to_all() {
     mode.set_in_head(0, 1, false);
     assert_eq!(mode.heads[0], [0, 2]);
 }
+
+#[test]
+fn a_type_for_qlc_is_described_completely() {
+    let mut def = lamp();
+    let missing = def.missing_for_qlc();
+    let expected = [
+        "The author is missing.",
+        "The type is missing.",
+        "Physical: width, height or depth is missing.",
+        "Physical: the power consumption is missing.",
+        "Channel Dimmer: 0 to 255 is not described.",
+    ];
+    assert_eq!(missing[..5], expected);
+    assert_eq!(missing.len(), 8, "the same for red, green and blue: {missing:?}");
+
+    def.author = "Anna".into();
+    def.kind = "Other".into();
+    (def.physical.width_mm, def.physical.height_mm, def.physical.depth_mm) = (100, 200, 300);
+    def.physical.watts = 50;
+    for channel in &mut def.channels[..4] {
+        channel.capabilities = vec![range(0, 255, "Less to more")];
+    }
+    assert_eq!(def.missing_for_qlc(), [""; 0]);
+
+    let wrong = |change: fn(&mut FixtureDef)| {
+        let mut def = def.clone();
+        change(&mut def);
+        def.missing_for_qlc().join(" ")
+    };
+    assert!(wrong(|def| def.author = "anna@example.org".into()).contains("without an address"));
+    assert!(wrong(|def| def.modes[0].name = "8 Channel Mode".into()).contains("the word"));
+    assert!(wrong(|def| def.modes[0].heads = vec![vec![1, 2]]).contains("single head"));
+    assert!(wrong(|def| _ = def.modes[0].acts_on.insert(1, 1)).contains("acts on itself"));
+    assert!(wrong(|def| def.channels[0].group = ChannelGroup::Pan).contains("how far it pans"));
+    let colour =
+        |def: &mut FixtureDef| def.channels[4].capabilities[0].preset = "ColorMacro".into();
+    assert!(wrong(colour).contains("0 to 127 has no colour"));
+    let gaps = wrong(|def| {
+        def.channels[4].capabilities = vec![range(200, 250, ""), range(10, 99, "On")];
+    });
+    let expected = ["0 to 9 is not", "100 to 199 is not", "200 to 250 has no", "251 to 255 is not"];
+    assert!(expected.iter().all(|it| gaps.contains(it)), "{gaps}");
+}

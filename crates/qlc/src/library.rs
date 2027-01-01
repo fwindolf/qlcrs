@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
@@ -24,6 +24,9 @@ const OWN_MODIFIERS: &str = if cfg!(any(windows, target_os = "macos")) {
 
 const OWN_PROFILES: &str =
     if cfg!(any(windows, target_os = "macos")) { "InputProfiles" } else { "inputprofiles" };
+
+/// Below the folder of QLCrs, for definitions from the repository of QLC+.
+const LOADED: &str = "loaded";
 
 /// More files whose names only differ in what no file can be called are not worth a search.
 const MOST_FILES: u32 = 100;
@@ -97,7 +100,14 @@ pub struct Library {
     own_definitions: BTreeMap<DefKey, PathBuf>,
     /// The definitions that QLC+ has on this computer.
     definitions_of_qlc: BTreeMap<DefKey, Arc<FixtureDef>>,
+    /// The definitions that the user has in the folder of QLC+.
+    definitions_of_user: BTreeSet<DefKey>,
     definitions: BTreeMap<DefKey, Arc<FixtureDef>>,
+    /// The definitions that were loaded from the repository of QLC+.
+    loaded: BTreeMap<DefKey, Arc<FixtureDef>>,
+    /// The files of the definitions that came with QLC+ or were loaded, by their names. They have the same ones
+    /// in the repository.
+    files: BTreeMap<String, (DefKey, PathBuf)>,
     modifiers: BTreeMap<String, Arc<Modifier>>,
     scripts: BTreeMap<String, Arc<str>>,
     midi_templates: BTreeMap<String, Vec<u8>>,
@@ -150,6 +160,7 @@ impl Library {
         }
         self.modifiers_of_qlc = self.modifiers.clone();
         self.profiles_of_qlc.extend(own.profiles.clone());
+        self.definitions_of_user.extend(own.definitions.keys().cloned());
         self.take(own);
         self.definitions_of_qlc = self.definitions.clone();
         failed
@@ -158,7 +169,18 @@ impl Library {
     /// Adds what the user has in a folder of QLCrs, which is made like that of QLC+ and does not have
     /// to exist. New curves, profiles and definitions go there. It replaces what is in the folder of QLC+.
     pub fn keep_own_in(&mut self, folder: PathBuf) -> Vec<(PathBuf, Error)> {
-        let (own, files, failed) = Self::read_own(&folder);
+        let (own, files, mut failed) = Self::read_own(&folder);
+        let loaded = folder.join(LOADED);
+        if loaded.is_dir() {
+            match Self::read_folder(&loaded) {
+                Ok((loaded, wrong)) => {
+                    self.loaded = loaded.definitions;
+                    self.files.extend(loaded.files);
+                    failed.extend(wrong);
+                }
+                Err(error) => failed.push((loaded, Error::File(error.to_string()))),
+            }
+        }
         for (name, file) in files.curves {
             if self.can_change_modifier(&name) {
                 self.put_own_modifier(own.modifiers[&name].clone(), file);
@@ -281,7 +303,11 @@ impl Library {
     fn read_file(&mut self, path: &Path) -> io::Result<Result<(), Error>> {
         let text = || Ok::<_, io::Error>(String::from_utf8_lossy(&fs::read(path)?).into_owned());
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
-            Some("qxf") => read_fixture(&text()?).map(|def| self.add(def)),
+            Some("qxf") => read_fixture(&text()?).map(|def| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.files.entry(name).or_insert_with(|| (DefKey::of(&def), path.to_owned()));
+                self.add(def);
+            }),
             Some("qxmt") => read_modifier(&text()?).map(|modifier| self.add_modifier(modifier)),
             Some("qxm") => read_midi_template(&text()?)
                 .map(|(name, message)| self.add_midi_template(name, message)),
@@ -382,12 +408,46 @@ impl Library {
         self.modifiers.get(name)
     }
 
+    /// For a project that does not bring its own. The one that QLC+ would take goes before one that was loaded.
     pub fn get(&self, key: &DefKey) -> Option<&Arc<FixtureDef>> {
-        self.definitions.get(key)
+        self.definitions.get(key).or_else(|| self.loaded.get(key))
     }
 
-    pub fn definitions(&self) -> impl ExactSizeIterator<Item = &Arc<FixtureDef>> {
-        self.definitions.values()
+    /// For what is new in a show. One of the user goes before one that was loaded, and that before the one that
+    /// came with QLC+.
+    pub fn newest(&self, key: &DefKey) -> Option<&Arc<FixtureDef>> {
+        let loaded = self.loaded.get(key).filter(|_| !self.is_of_user(key));
+        loaded.or_else(|| self.definitions.get(key))
+    }
+
+    /// Whether the user made the definition, here or in QLC+.
+    pub fn is_of_user(&self, key: &DefKey) -> bool {
+        self.own_definitions.contains_key(key) || self.definitions_of_user.contains(key)
+    }
+
+    /// The newest of each.
+    pub fn definitions(&self) -> impl Iterator<Item = &Arc<FixtureDef>> {
+        let keys: BTreeSet<_> = self.definitions.keys().chain(self.loaded.keys()).collect();
+        keys.into_iter().filter_map(|key| self.newest(key))
+    }
+
+    /// The file with this name that came with QLC+ or was loaded, and what is in it.
+    pub fn file(&self, name: &str) -> Option<&(DefKey, PathBuf)> {
+        self.files.get(name)
+    }
+
+    /// Where a file belongs that is loaded. Nothing without [`Self::keep_own_in`].
+    pub fn place_to_load(&self, name: &str) -> Option<PathBuf> {
+        Some(self.own.as_ref()?.join(LOADED).join(name))
+    }
+
+    /// Adds a definition that was loaded, and is in this file now.
+    pub fn put_loaded(&mut self, def: Arc<FixtureDef>, file: PathBuf) {
+        let key = DefKey::of(&def);
+        if let Some(name) = file.file_name() {
+            self.files.insert(name.to_string_lossy().into_owned(), (key.clone(), file));
+        }
+        self.loaded.insert(key, def);
     }
 
     pub fn modifiers(&self) -> impl Iterator<Item = &String> {

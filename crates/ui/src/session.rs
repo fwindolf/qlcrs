@@ -74,7 +74,7 @@ pub struct Session {
     /// Edits that the engine has not answered yet.
     edits: BTreeMap<u64, Vec<Command>>,
     /// Who waits for the answer to a question.
-    questions: BTreeMap<u64, oneshot::Sender<Answer>>,
+    questions: BTreeMap<u64, Asker>,
     /// Who shows values on stage before they are saved, and which.
     preview: Option<(EntityId, Values)>,
     /// Counts the projects that were opened.
@@ -247,9 +247,22 @@ impl Session {
     ) -> oneshot::Receiver<Answer> {
         let (answer, wait) = oneshot::channel();
         if let Some(id) = self.ask(request, cx) {
-            self.questions.insert(id, answer);
+            self.questions.insert(id, Asker::Answer(answer));
         }
         wait
+    }
+
+    /// The same, but the caller tells the user why there is no answer. For windows, which cover the notice.
+    pub fn question_from_window(
+        &mut self,
+        request: Request,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let (answer, wait) = oneshot::channel();
+        if let Some(id) = self.ask(request, cx) {
+            self.questions.insert(id, Asker::Result(answer));
+        }
+        async { wait.await.unwrap_or_else(|_| Err("The engine is gone.".into())) }
     }
 
     /// Whether a question has no answer yet.
@@ -625,14 +638,25 @@ impl Session {
                 }
             }
             Ok(answer) => {
-                if let Some(question) = question {
-                    // Nobody has to wait for it.
-                    let _ = question.send(answer);
+                // Nobody has to wait for it.
+                match question {
+                    Some(Asker::Answer(question)) => _ = question.send(answer),
+                    Some(Asker::Result(question)) => _ = question.send(Ok(answer)),
+                    None => {}
                 }
             }
-            Err(error) => self.tell(error, cx),
+            Err(error) => match question {
+                Some(Asker::Result(question)) => _ = question.send(Err(error)),
+                _ => self.tell(error, cx),
+            },
         }
     }
+}
+
+/// Who waits for an answer.
+enum Asker {
+    Answer(oneshot::Sender<Answer>),
+    Result(oneshot::Sender<Result<Answer, String>>),
 }
 
 /// Like [`Launch::connect`], but the messages can be awaited.

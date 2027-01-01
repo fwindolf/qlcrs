@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use qlcrs_core::{
     ProfileControl, Show,
 };
 use qlcrs_engine::{Engine, Server, serve};
+use qlcrs_online::Repository;
 use qlcrs_qlc::Library;
 
 use crate::app::App;
@@ -31,6 +32,61 @@ pub struct Screen {
 /// The folder for what the user adds to the library. It is only there after something was.
 pub fn own_library(socket: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{socket}-library"))
+}
+
+/// Maker's "Beam" and "Blinder" are in the repository of QLC+, as the newer version: its zoom is one channel
+/// further up.
+pub fn beam(model: &str, is_newer: bool) -> FixtureDef {
+    let names: &[&str] =
+        if is_newer { &["Dimmer", "Shutter", "Zoom"] } else { &["Dimmer", "Zoom"] };
+    let channel = |name: &&str| ChannelDef { name: (*name).into(), ..ChannelDef::default() };
+    FixtureDef {
+        manufacturer: "Maker".into(),
+        model: model.into(),
+        channels: names.iter().map(channel).collect(),
+        modes: vec![FixtureMode {
+            name: "All".into(),
+            channels: (0..names.len()).collect(),
+            ..FixtureMode::default()
+        }],
+        ..FixtureDef::default()
+    }
+}
+
+/// No test asks the real one.
+fn online() -> Repository {
+    static ONLINE: OnceLock<Repository> = OnceLock::new();
+    let repository = ONLINE.get_or_init(|| {
+        let file = |def: FixtureDef| {
+            (format!("Maker/Maker-{}.qxf", def.model), qlcrs_qlc::write_fixture(&def))
+        };
+        qlcrs_online::serve(["Beam", "Blinder"].map(|model| file(beam(model, true))).into())
+    });
+    repository.clone()
+}
+
+thread_local! {
+    static REPOSITORY: std::cell::Cell<Option<qlcrs_online::Repository>> = const { std::cell::Cell::new(None) };
+}
+
+/// The next window of this test has one where GitHub refuses these models.
+pub fn refuse(models: &[&str]) {
+    let path = |model: &str| format!("Maker/Maker-{model}.qxf");
+    let file = |model| (path(model), qlcrs_qlc::write_fixture(&beam(model, true)));
+    let faults = models.iter().map(|model| (path(model), qlcrs_online::Fault::Refused)).collect();
+    REPOSITORY.set(Some(qlcrs_online::serve_badly(["Beam", "Blinder"].map(file).into(), &faults)));
+}
+
+/// Puts the older "Beam" into the library, as if it was loaded before. To call before the test opens its window.
+pub fn have_old_beam(test: &str) {
+    let folder = own_library(&socket_of(test)).join("loaded");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = qlcrs_qlc::write_fixture(&beam("Beam", false));
+    std::fs::write(folder.join("Maker-Beam.qxf"), file).unwrap();
+}
+
+fn socket_of(test: &str) -> String {
+    format!("qlcrs-ui-{test}-{}", std::process::id())
 }
 
 /// Switches the whole grid on and off. Has an option of its own.
@@ -99,7 +155,8 @@ thread_local! {
 }
 
 pub(crate) fn start_engine(socket: &str, find: fn(&str) -> Option<PathBuf>) {
-    let server = Server::listen(socket, library(socket), None).unwrap();
+    let mut server = Server::listen(socket, library(socket), None).unwrap();
+    server.load_from(REPOSITORY.take().unwrap_or_else(online));
     ENGINES.with_borrow_mut(|engines| engines.push(Box::new(server.ender())));
     thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
 }
@@ -138,7 +195,7 @@ pub fn open_as(
 ) -> (Screen, String) {
     // Answers come from real threads.
     cx.executor().allow_parking();
-    let socket = format!("qlcrs-ui-{test}-{}", std::process::id());
+    let socket = socket_of(test);
     start_engine(&socket, find);
     cx.update(crate::init);
     // Dialogs slide in real time, so on a slow computer a click would miss what it is for. One that fades out

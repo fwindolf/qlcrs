@@ -62,6 +62,10 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         Request::SaveModifier(_)
         | Request::SaveDefinition { .. }
         | Request::ReadDefinition(_)
+        | Request::OfferType(_)
+        | Request::OnlineTypes
+        | Request::ReadOnlineType(_)
+        | Request::LoadOnlineTypes(_)
         | Request::ReadFixtureList(_) => allow(rights, Right::EditFixtures),
         Request::New
         | Request::Open(_)

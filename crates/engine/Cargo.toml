@@ -17,10 +17,14 @@ jiff = "1.1"
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
 qlcrs-device.workspace = true
+qlcrs-online.workspace = true
 qlcrs-qlc.workspace = true
 qlcrs-patterns.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+qlcrs-online = { workspace = true, features = ["fake"] }
 
 # Only for the tests.
 [[bin]]

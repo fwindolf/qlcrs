@@ -17,11 +17,13 @@ mod lists;
 mod new_fixture;
 mod new_group;
 mod new_panel;
+mod online;
 mod options;
 mod remap;
 mod rows;
 #[cfg(test)]
 mod tests;
+mod update_library;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

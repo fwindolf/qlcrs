@@ -134,7 +134,7 @@ fn main() -> Result<ExitCode, Error> {
     for (path, error) in &failed {
         println!("cannot read {}: {error}", path.display());
     }
-    println!("{} fixture definitions", library.definitions().len());
+    println!("{} fixture definitions", library.definitions().count());
     let saved = (saved || edited)
         .then(|| env::temp_dir().join(format!("qlcrs-saved-{}", std::process::id())));
     if let Some(folder) = &saved {

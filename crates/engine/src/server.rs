@@ -14,10 +14,12 @@ use qlcrs_api::{
     VERSION, socket_name,
 };
 use qlcrs_core::{CueStackId, DeskAction, FixtureDef, Show, SimpleDeskAction, WidgetId};
+use qlcrs_online::Repository;
 use qlcrs_qlc::{Import, Library, Original};
 use serde::Deserialize;
 
 use crate::library::{self, Shelf};
+use crate::online::Online;
 use crate::project::{open_definition, open_fixture_list, open_project};
 use crate::save::write_definition;
 use crate::{Engine, Saved, Unsaved, rights};
@@ -80,9 +82,15 @@ pub struct Server {
     /// For what the engine starts itself.
     sender: Sender<Incoming>,
     library: Arc<Shelf>,
+    online: Arc<Online>,
 }
 
 impl Server {
+    /// Takes fixture definitions from there, instead of from QLC+.
+    pub fn load_from(&mut self, repository: Repository) {
+        self.online = Online::new(repository).into();
+    }
+
     /// Fails if another engine uses the socket. `state` is where the engine keeps what is running,
     /// see [`Engine::keep_state_in`].
     pub fn listen(socket: &str, library: Library, state: Option<PathBuf>) -> io::Result<Self> {
@@ -107,7 +115,7 @@ impl Server {
         let library = Arc::new(Shelf::new(library));
         let (clients, definitions) = (sender.clone(), library.clone());
         thread::spawn(move || accept(&listener, &clients, &definitions, state.as_deref()));
-        Ok(Self { incoming, sender, library })
+        Ok(Self { incoming, sender, library, online: Arc::default() })
     }
 
     /// Ends the engine from inside its program, as [`Request::Shutdown`] does for a client.
@@ -486,6 +494,37 @@ impl Clients {
                     let _ = sender.send(Incoming::Done { client, id, result });
                 });
             }
+            Incoming::Ask { client, id, request: Request::OfferType(definition) } => {
+                let (sender, online) = (server.sender.clone(), server.online.clone());
+                thread::spawn(move || {
+                    let result = online.offer(&definition);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::OnlineTypes } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                let online = server.online.clone();
+                thread::spawn(move || {
+                    let result = online.types(&library.library()).map(Answer::OnlineTypes);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::ReadOnlineType(file) } => {
+                let (sender, online) = (server.sender.clone(), server.online.clone());
+                thread::spawn(move || {
+                    let item = |def| Answer::LibraryItem(LibraryItem::Definition(def));
+                    let result = online.read(&file).map(item);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
+            Incoming::Ask { client, id, request: Request::LoadOnlineTypes(files) } => {
+                let (sender, library) = (server.sender.clone(), server.library.clone());
+                let online = server.online.clone();
+                thread::spawn(move || {
+                    let result = online.load(&files, &library);
+                    let _ = sender.send(Incoming::Done { client, id, result });
+                });
+            }
             Incoming::Ask { client, id, request: Request::ReadDefinition(file) } => {
                 let sender = server.sender.clone();
                 thread::spawn(move || {
@@ -634,6 +673,10 @@ impl Clients {
             | Request::DeleteProfile(_)
             | Request::SaveDefinition { .. }
             | Request::ReadDefinition(_)
+            | Request::OfferType(_)
+            | Request::OnlineTypes
+            | Request::ReadOnlineType(_)
+            | Request::LoadOnlineTypes(_)
             | Request::WriteDefinition { .. }
             | Request::Rdm { .. }
             | Request::ReadFixtureList(_)

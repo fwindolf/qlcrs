@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 43;
+pub const VERSION: u32 = 44;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -106,6 +106,16 @@ pub enum Request {
         path: PathBuf,
         definition: Arc<FixtureDef>,
     },
+    /// Asks the repository of QLC+ for its fixture definitions. Nothing else in the engine uses the internet.
+    OnlineTypes,
+    /// A definition of the last [`Answer::OnlineTypes`], without keeping it. The answer is
+    /// [`Answer::LibraryItem`].
+    ReadOnlineType(String),
+    /// Takes these files of the last [`Answer::OnlineTypes`] into the library. Shows keep the definitions that
+    /// they have.
+    LoadOnlineTypes(Vec<String>),
+    /// Prepares a definition for the repository of QLC+. It sends nothing, only the user can do that.
+    OfferType(Arc<FixtureDef>),
     /// Restarts the adapter for one kind of device.
     RestartAdapter(String),
     /// Asks the fixtures behind an output over RDM, which not every kind of device can do. The light
@@ -216,6 +226,37 @@ pub enum Answer {
     },
     Library(Arc<LibraryList>),
     LibraryItem(LibraryItem),
+    OnlineTypes(Vec<OnlineType>),
+    Offer {
+        /// Where the user proposes it.
+        page: String,
+        /// What belongs on that page.
+        content: String,
+    },
+    LoadedTypes {
+        loaded: Vec<DefKey>,
+        /// The other files, each with the reason.
+        failed: Vec<String>,
+    },
+}
+
+/// A fixture definition in the repository of QLC+.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnlineType {
+    /// Below the folder with all of them.
+    pub file: String,
+    pub manufacturer: String,
+    pub model: String,
+    pub state: OnlineState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnlineState {
+    New,
+    /// The library has another version of it.
+    Changed,
+    /// The library has it, or the user made one that counts instead.
+    Known,
 }
 
 /// The names of everything in the library, sorted. A show only has what it uses.

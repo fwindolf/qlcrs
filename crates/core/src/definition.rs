@@ -1,5 +1,6 @@
 //! Making and changing fixture definitions.
 
+mod offer;
 mod presets;
 
 use std::collections::{BTreeMap, BTreeSet};

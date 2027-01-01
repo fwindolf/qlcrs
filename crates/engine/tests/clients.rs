@@ -1569,7 +1569,7 @@ fn a_fixture_type_is_saved_for_all_projects() {
     assert_eq!(**again.get(&key("Built in")).unwrap(), lamp("Built in", "Mine"));
     assert_eq!(**again.get(&key("Spot")).unwrap(), lamp("Spot", "Mine"));
     assert!(again.qlc_has_definition(&lamp("Built in", "Before")));
-    assert_eq!(again.definitions().len(), 2);
+    assert_eq!(again.definitions().count(), 2);
 
     // A file for QLC+, which never replaces another one.
     let path = folder.join("for QLC+.qxf");
@@ -1581,5 +1581,143 @@ fn a_fixture_type_is_saved_for_all_projects() {
     assert_eq!(read, Ok(Answer::LibraryItem(LibraryItem::Definition(definition))));
     std::fs::write(&path, "no type").unwrap();
     assert!(anna.ask(Request::ReadDefinition(path)).is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn types_from_the_repository_of_qlc_come_into_the_library() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("online types");
+    _ = std::fs::remove_dir_all(&folder);
+    let qlc = folder.join("qlc");
+    std::fs::create_dir_all(&qlc).unwrap();
+    let lamp = |model: &str, author: &str| FixtureDef {
+        manufacturer: "Acme".into(),
+        model: model.into(),
+        author: author.into(),
+        channels: vec![ChannelDef { name: "Red".into(), ..ChannelDef::default() }],
+        modes: vec![FixtureMode {
+            name: "One".into(),
+            channels: vec![0],
+            ..FixtureMode::default()
+        }],
+        ..FixtureDef::default()
+    };
+    let file = |model: &str, author: &str| qlcrs_qlc::write_fixture(&lamp(model, author));
+    for model in ["Same", "Old", "Mine"] {
+        std::fs::write(qlc.join(format!("Acme-{model}.qxf")), file(model, "Before")).unwrap();
+    }
+    // As Windows may have it.
+    let same = file("Same", "Before").replace('\n', "\r\n");
+    std::fs::write(qlc.join("Acme-Same.qxf"), same).unwrap();
+    let online = [("Same", "Before"), ("Old", "Now"), ("Mine", "Now"), ("New", "Now")];
+    let online = online.map(|(model, by)| (format!("Acme/Acme-{model}.qxf"), file(model, by)));
+    let mut online: BTreeMap<_, _> = online.into();
+    online.insert("Acme/Acme-Broken.qxf".into(), "no type".into());
+
+    let read = || {
+        let mut library = Library::read_folder(&qlc).unwrap().0;
+        assert_eq!(library.keep_own_in(folder.join("own")), []);
+        library
+    };
+    let socket = format!("qlcrs-test-online-{}", std::process::id());
+    let mut server = Server::listen(&socket, read(), None).unwrap();
+    server.load_from(qlcrs_online::serve(online));
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    let key = |model: &str| DefKey::new("Acme", model);
+    let definition = lamp("Mine", "Me").into();
+    anna.ask(Request::SaveDefinition { definition, replaces: Some(key("Mine")) }).unwrap();
+
+    let states = |anna: &mut Peer| {
+        let Ok(Answer::OnlineTypes(types)) = anna.ask(Request::OnlineTypes) else {
+            panic!("no list")
+        };
+        types.into_iter().map(|it| (it.model, it.state)).collect::<Vec<_>>()
+    };
+    let path = |model: &str| format!("Acme/Acme-{model}.qxf");
+    assert!(anna.ask(Request::ReadOnlineType(path("New"))).is_err(), "nobody asked for the list");
+    use OnlineState::{Changed, Known, New};
+    let expected =
+        [("Broken", New), ("Mine", Known), ("New", New), ("Old", Changed), ("Same", Known)];
+    assert_eq!(states(&mut anna), expected.map(|(model, state)| (model.to_owned(), state)));
+
+    let item = |def: FixtureDef| Ok(Answer::LibraryItem(LibraryItem::Definition(def.into())));
+    let in_library = |anna: &mut Peer, model: &str| {
+        anna.ask(Request::LibraryItem(LibraryKey::Definition(key(model))))
+    };
+    assert_eq!(anna.ask(Request::ReadOnlineType(path("Old"))), item(lamp("Old", "Now")));
+    assert_eq!(in_library(&mut anna, "Old"), item(lamp("Old", "Before")), "it was only looked at");
+    let wanted = ["Old", "New", "Broken", "../Acme-Same"].map(path).into();
+    let Ok(Answer::LoadedTypes { loaded, failed }) = anna.ask(Request::LoadOnlineTypes(wanted))
+    else {
+        panic!("nothing was loaded")
+    };
+    assert_eq!(loaded, [key("Old"), key("New")]);
+    assert_eq!(failed.len(), 2, "{failed:?}");
+    for model in ["Old", "New"] {
+        assert_eq!(in_library(&mut anna, model), item(lamp(model, "Now")));
+    }
+    assert_eq!(in_library(&mut anna, "Mine"), item(lamp("Mine", "Me")));
+    assert!(states(&mut anna).into_iter().all(|(name, state)| state == Known || name == "Broken"));
+
+    let mut newest = lamp("Newest", "Anna");
+    let incomplete = anna.ask(Request::OfferType(newest.clone().into()));
+    assert!(incomplete.unwrap_err().contains("is missing"));
+    newest.kind = "Other".into();
+    newest.physical.watts = 50;
+    (newest.physical.width_mm, newest.physical.height_mm, newest.physical.depth_mm) = (1, 1, 1);
+    newest.channels[0].capabilities =
+        vec![Capability { max: 255, name: "More".into(), ..Capability::default() }];
+    let offer = anna.ask(Request::OfferType(newest.clone().into()));
+    let Ok(Answer::Offer { page, content }) = offer else { panic!("{offer:?}") };
+    assert!(page.ends_with("?filename=Acme/Acme-Newest.qxf"), "{page}");
+    assert_eq!(qlcrs_qlc::read_fixture(&content).unwrap(), newest);
+
+    // Also after the next start. A project of QLC+ gets what QLC+ would take.
+    let again = read();
+    assert_eq!(**again.newest(&key("Old")).unwrap(), lamp("Old", "Now"));
+    assert_eq!(**again.get(&key("Old")).unwrap(), lamp("Old", "Before"));
+    assert_eq!(**again.get(&key("New")).unwrap(), lamp("New", "Now"));
+    assert!(!again.qlc_has_definition(&lamp("New", "Now")));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn what_was_loaded_before_the_network_failed_is_kept() {
+    use qlcrs_online::Fault;
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bad network");
+    _ = std::fs::remove_dir_all(&folder);
+    let path = |model: &str| format!("Acme/Acme-{model}.qxf");
+    let file = |model: &str| {
+        let mode = FixtureMode { name: "One".into(), channels: vec![0], ..FixtureMode::default() };
+        let def = FixtureDef {
+            manufacturer: "Acme".into(),
+            model: model.into(),
+            channels: vec![ChannelDef { name: "Red".into(), ..ChannelDef::default() }],
+            modes: vec![mode],
+            ..FixtureDef::default()
+        };
+        (path(model), qlcrs_qlc::write_fixture(&def))
+    };
+    let faults = [(path("Other"), Fault::Other), (path("Refused"), Fault::Refused)].into();
+    let online = ["Good", "Other", "Refused", "Late"].map(file).into();
+    let mut library = Library::default();
+    library.keep_own_in(folder.clone());
+    let socket = socket("bad-network");
+    let mut server = Server::listen(&socket, library, None).unwrap();
+    server.load_from(qlcrs_online::serve_badly(online, &faults));
+    thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.ask(Request::OnlineTypes).unwrap();
+
+    let all = ["Good", "Other", "Refused", "Late"].map(path).into();
+    let error = anna.ask(Request::LoadOnlineTypes(all)).unwrap_err();
+    assert!(error.contains("too many questions") && error.contains("is in the library"), "{error}");
+    let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
+    assert_eq!(list.fixtures.iter().map(|it| &*it.model).collect::<Vec<_>>(), ["Good"]);
+    let other = anna.ask(Request::LoadOnlineTypes(vec![path("Other"), path("Late")]));
+    let Ok(Answer::LoadedTypes { loaded, failed }) = other else { panic!("{other:?}") };
+    assert_eq!(loaded, [DefKey::new("Acme", "Late")]);
+    assert!(failed.len() == 1 && failed[0].contains("is not what the list says"), "{failed:?}");
     std::fs::remove_dir_all(&folder).unwrap();
 }

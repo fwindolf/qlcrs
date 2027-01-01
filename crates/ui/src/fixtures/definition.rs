@@ -8,6 +8,7 @@ mod fields;
 mod heads;
 mod mode_channels;
 mod modes;
+mod offer;
 mod physical;
 mod wizard;
 
@@ -32,6 +33,7 @@ pub use self::draft::Start;
 use self::draft::{Draft, Went, edit, go, type_in};
 use self::fields::{input, line, put, start, text};
 use self::modes::ModePage;
+use self::offer::offer;
 use self::physical::{Changed, PhysicalForm};
 use crate::app::{Redo, Undo};
 use crate::main_key;
@@ -365,7 +367,8 @@ pub fn edit_definition(
     let editor = cx.new(|cx| DefinitionEditor::new(session, draft, Rc::new(then), window, cx));
     let first = editor.read(cx).manufacturer.clone();
     window.open_dialog(cx, move |dialog, window, cx| {
-        let (exports, saves, closes) = (editor.clone(), editor.clone(), editor.clone());
+        let (exports, offers) = (editor.clone(), editor.clone());
+        let (saves, closes) = (editor.clone(), editor.clone());
         let is_saving = editor.read(cx).is_saving;
         let name = editor.read(cx).draft.read(cx).def().title();
         let title = match name.trim() {
@@ -375,6 +378,13 @@ pub fn edit_definition(
         let footer = DialogFooter::new()
             .child(Button::new("export-definition").label("Export…").on_click(
                 move |_, window, cx| exports.update(cx, |editor, cx| editor.export(window, cx)),
+            ))
+            .child(Button::new("offer-definition").label("Offer to QLC+…").on_click(
+                move |_, window, cx| {
+                    let editor = offers.read(cx);
+                    let def = editor.draft.read(cx).def().clone().trimmed();
+                    offer(editor.session.clone(), def, window, cx);
+                },
             ))
             .child(div().flex_1())
             .child(div().child(DialogClose::new().trigger(|button| button.label("Cancel"))))

@@ -181,7 +181,9 @@ impl fmt::Display for CommandError {
                 write!(f, "function {} is still used by function {}", function.0, by.0)
             }
             Self::StartsItself(id) => write!(f, "function {} would start itself", id.0),
-            Self::UnknownMode { def, mode } => write!(f, "{} has no mode \"{mode}\"", def.0),
+            Self::UnknownMode { def, mode } => {
+                write!(f, "{} has no mode \"{mode}\"", def.0.replacen('/', " ", 1))
+            }
             Self::InvalidDefinition(key) => {
                 write!(f, "fixture type {} has a mode with a missing channel", key.0)
             }
