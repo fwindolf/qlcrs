@@ -263,6 +263,9 @@ fn tick(
 
 const LONGEST: Duration = Duration::from_secs(1);
 
+/// The playback waits for 10 ms in a tick. The rest is for computers that are busy.
+const LONGEST_TICK: Duration = Duration::from_millis(200);
+
 #[test]
 fn a_script_that_is_stuck_only_holds_itself() {
     let engine = playback();
@@ -270,11 +273,11 @@ fn a_script_that_is_stuck_only_holds_itself() {
     // In every program.
     let mut stuck = load(&engine, 4, &slow_script(900_000));
     let (_, time) = tick(&engine, &mut [&mut stuck, &mut all], 1);
-    assert!(time < LONGEST, "{time:?}");
+    assert!(time < LONGEST_TICK, "{time:?}");
     // Nobody waits for it again, also not in another matrix.
     let mut another = load(&engine, 1, &slow_script(900_000));
     let (_, time) = tick(&engine, &mut [&mut another, &mut stuck, &mut all], 1);
-    assert!(time < Duration::from_millis(350), "{time:?}");
+    assert!(time < LONGEST_TICK, "{time:?}");
     for script in &mut all {
         assert_eq!(script.problem(), None);
     }
@@ -290,7 +293,7 @@ fn a_script_that_uses_all_memory_holds_nobody_up() {
     let mut all = load(&engine, 4, COLUMN);
     let mut hogs = load(&engine, 8, HOG);
     let (_, time) = tick(&engine, &mut [&mut hogs, &mut all], 1);
-    assert!(time < LONGEST, "{time:?}");
+    assert!(time < LONGEST_TICK, "{time:?}");
     for hog in &mut hogs {
         assert_eq!(wait_for(hog), None);
         assert_eq!(hog.problem().unwrap(), "The script needs more than 256 MB of memory.");
@@ -314,7 +317,7 @@ fn many_slow_scripts_share_the_time_of_a_tick() {
     let mut scripts = load(&engine, 16, &script_of(Duration::from_millis(250)));
     // Without that, each program would be busy for more than a second.
     let (drawn, time) = tick(&engine, &mut [&mut scripts], 1);
-    assert!(time < LONGEST, "{time:?}");
+    assert!(time < LONGEST_TICK, "{time:?}");
     assert!(drawn < 16);
     // The last one in the queue comes, too.
     assert!(wait_for(scripts.last_mut().unwrap()).is_some());
@@ -396,7 +399,7 @@ fn stuck_scripts_do_not_stop_the_others() {
             let bad = (0..count).map(|number| engine.load(&source(number)).unwrap());
             let mut bad = Vec::from_iter(bad);
             let [dark, tick] = watch(&engine, &mut good, &mut bad);
-            assert!(tick < LONGEST, "{count} {differ}: {tick:?}");
+            assert!(tick < LONGEST_TICK, "{count} {differ}: {tick:?}");
             // Different ones are found out one after the other.
             let most = if differ { count } else { 1 };
             assert!(dark < LONGEST * most, "{count} {differ}: {dark:?}");
@@ -448,13 +451,13 @@ fn a_setting_that_takes_long_does_not_hold_up_the_tick() {
         script.set_property("size", "2");
     }
     engine.end_tick();
-    assert!(start.elapsed() < LONGEST, "{:?}", start.elapsed());
+    assert!(start.elapsed() < LONGEST_TICK, "{:?}", start.elapsed());
     // A setting that had no time is not lost.
     assert!(all[0].set_property("size", "3"));
     assert_eq!(all[0].step_count(3, 2), 9);
     drop(stuck);
     let [dark, tick] = watch(&engine, &mut all, &mut []);
-    assert!(dark < LONGEST && tick < LONGEST, "{dark:?} {tick:?}");
+    assert!(dark < LONGEST && tick < LONGEST_TICK, "{dark:?} {tick:?}");
 }
 
 #[test]
@@ -495,7 +498,7 @@ fn nobody_waits_until_a_program_starts_again() {
     let mut all = load(&engine, 4, COLUMN);
     let mut stuck = load(&engine, 4, &slow_script(900_000));
     let (_, time) = tick(&engine, &mut [&mut stuck, &mut all], 1);
-    assert!(time < LONGEST, "{time:?}");
+    assert!(time < LONGEST_TICK, "{time:?}");
     drop(stuck);
     // All draw on, late at first, and then in time again.
     let start = Instant::now();
@@ -504,7 +507,7 @@ fn nobody_waits_until_a_program_starts_again() {
         sleep(Duration::from_millis(20));
         all.iter_mut().for_each(|script| _ = script.late());
     }
-    assert!(tick(&engine, &mut [&mut all], 2).1 < LONGEST);
+    assert!(tick(&engine, &mut [&mut all], 2).1 < LONGEST_TICK);
 }
 
 #[test]

@@ -10,22 +10,27 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use qlcrs_core::{Pattern, Pixels};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::Description;
 use crate::late::{LatePictures, Setup, SlowLane};
 use crate::machine::{Ask, Machine, Picture, Question};
-use crate::process::PatternProgram;
+use crate::process::{Answer, PatternProgram};
 use crate::running::on_thread;
 
 /// How long somebody waits for an answer who needs it, or who has nothing else to do.
 const LONGEST_ANSWER: Duration = Duration::from_secs(3);
 
-/// The same for the playback. The lights must not stand still for more than a second.
+/// How long a program of the playback can work on one answer before it has to start again. Its other scripts get
+/// no pictures meanwhile.
 const PATIENCE: Duration = Duration::from_millis(400);
 
-/// How long the playback waits for all scripts in a tick.
-const LONGEST_TICK: Duration = Duration::from_millis(600);
+/// How long the playback waits for all scripts in a tick, which comes every 20 ms. The matrices keep their pictures
+/// until the new ones come, and the rest of the light goes on.
+const LONGEST_TICK: Duration = Duration::from_millis(10);
+
+/// A script that takes longer for a picture is drawn apart from the others, so that they do not wait for it.
+const SLOW: Duration = Duration::from_millis(60);
 
 /// What takes too long is tried again after this, and not earlier, because the playback waits for it.
 const PAUSE: Duration = Duration::from_secs(300);
@@ -54,33 +59,21 @@ pub struct JavaScript {
 
 /// What is left of a tick, or `None` between them. Copies are the same.
 #[derive(Clone, Debug, Default)]
-struct TimeLeft(Arc<Mutex<Option<Tick>>>);
-
-#[derive(Debug)]
-struct Tick {
-    left: Duration,
-    /// What took longest, with the script if that was a picture.
-    longest: (Duration, Option<Arc<str>>),
-}
+struct TimeLeft(Arc<Mutex<Option<Duration>>>);
 
 impl TimeLeft {
-    fn tick(&self) -> MutexGuard<'_, Option<Tick>> {
+    fn tick(&self) -> MutexGuard<'_, Option<Duration>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn get(&self) -> Option<Duration> {
-        self.tick().as_ref().map(|tick| tick.left)
+        *self.tick()
     }
 
-    /// Returns the script whose picture took longest if nothing is left now.
-    fn spend(&self, time: Duration, drawing: Option<&Arc<str>>) -> Option<Arc<str>> {
-        let mut tick = self.tick();
-        let tick = tick.as_mut().filter(|tick| !tick.left.is_zero())?;
-        if time > tick.longest.0 {
-            tick.longest = (time, drawing.cloned());
+    fn spend(&self, time: Duration) {
+        if let Some(left) = self.tick().as_mut() {
+            *left = left.saturating_sub(time);
         }
-        tick.left = tick.left.saturating_sub(time);
-        if tick.left.is_zero() { tick.longest.1.take() } else { None }
     }
 }
 
@@ -124,6 +117,10 @@ impl Timeouts {
         let known = counts.get(source).filter(|known| !known.is_forgiven)?;
         let is_over = known.count >= self.most && known.last.elapsed() < PAUSE;
         is_over.then(|| known.failure.clone())
+    }
+
+    fn has(&self, source: &str) -> bool {
+        self.counts().contains_key(source)
     }
 
     /// The script has answered.
@@ -248,7 +245,7 @@ struct Host {
     last_id: u64,
     /// What has no answer yet, in the order in which the answers come.
     pending: VecDeque<Pending>,
-    /// Since when it works on the first of them, at most.
+    /// Since when it works on the first of them.
     busy_since: Instant,
     /// The pictures that have come.
     drawn: BTreeMap<u64, String>,
@@ -266,11 +263,12 @@ struct Pending {
     id: u64,
     source: Arc<str>,
     is_picture: bool,
+    asked: Instant,
 }
 
 #[derive(Debug)]
 enum Place {
-    Thread { questions: Sender<Question>, answers: Receiver<Result<String, Failure>> },
+    Thread { questions: Sender<Question>, answers: Receiver<Answer> },
     Program(PatternProgram),
 }
 
@@ -350,7 +348,7 @@ impl JavaScript {
 
     /// A tick of the playback begins, which can wait for pictures again.
     pub fn begin_tick(&self) {
-        *self.time_left.tick() = Some(Tick { left: LONGEST_TICK, longest: (Duration::ZERO, None) });
+        *self.time_left.tick() = Some(LONGEST_TICK);
     }
 
     pub fn end_tick(&self) {
@@ -481,19 +479,15 @@ impl Host {
         (id, source): (u64, &Arc<str>),
         ask: Ask,
     ) -> Result<T, Miss> {
-        if !self.is_up() {
-            return Err(self.starter.failure().map_or(Miss::NoTime, Miss::Failed));
-        }
-        self.tell(id, ask);
-        self.add(id, source, false);
+        self.tell_only((id, source), ask)?;
         let start = Instant::now();
         loop {
-            let json = self.next_answer(true)?;
+            let (json, at) = self.next_answer(true)?;
             if self.pending.len() == 1 {
                 self.pending.clear();
                 return Ok(from_json(&json)?);
             }
-            self.keep(json);
+            self.keep(json, at);
             // Nobody may need the pictures before it any more.
             if self.has_lane && start.elapsed() > self.patience {
                 return Err(self.blame(TOO_LONG.into()));
@@ -501,11 +495,22 @@ impl Host {
         }
     }
 
-    fn add(&mut self, id: u64, source: &Arc<str>, is_picture: bool) {
-        if self.pending.is_empty() {
-            self.busy_since = Instant::now();
+    /// Nobody waits for the answer. If there is none, whoever waits for a later one notices.
+    fn tell_only(&mut self, (id, source): (u64, &Arc<str>), ask: Ask) -> Result<(), Miss> {
+        if !self.is_up() {
+            return Err(self.starter.failure().map_or(Miss::NoTime, Miss::Failed));
         }
-        self.pending.push_back(Pending { id, source: source.clone(), is_picture });
+        self.tell(id, ask);
+        self.add(id, source, false);
+        Ok(())
+    }
+
+    fn add(&mut self, id: u64, source: &Arc<str>, is_picture: bool) {
+        let asked = Instant::now();
+        if self.pending.is_empty() {
+            self.busy_since = asked;
+        }
+        self.pending.push_back(Pending { id, source: source.clone(), is_picture, asked });
     }
 
     fn begin(&mut self, id: u64, source: &Arc<str>, picture: Picture) {
@@ -519,8 +524,8 @@ impl Host {
             if let Some(json) = self.drawn.remove(&id) {
                 return Ok(from_json(&json)?);
             }
-            let json = self.next_answer(waits)?;
-            self.keep(json);
+            let (json, at) = self.next_answer(waits)?;
+            self.keep(json, at);
         }
     }
 
@@ -538,25 +543,38 @@ impl Host {
     }
 
     /// Keeps the answer if it is a picture that somebody waits for.
-    fn keep(&mut self, json: String) {
-        self.busy_since = Instant::now();
-        let Pending { id, is_picture, .. } = self.pending.pop_front().expect("it had no answer");
-        if is_picture && id != NOBODY {
+    fn keep(&mut self, json: String, at: Instant) {
+        let time = at.saturating_duration_since(self.busy_since);
+        let Pending { id, source, is_picture, .. } =
+            self.pending.pop_front().expect("it had no answer");
+        self.busy_since = self.pending.front().map_or(at, |next| next.asked.max(at));
+        if !is_picture {
+            return;
+        }
+        // It has taken its colours and settings, too.
+        self.stuck.forget(&source);
+        if self.has_lane && id != NOBODY && time > SLOW && self.slow.failure(&source).is_none() {
+            self.slow.add(source, TOO_LONG.into());
+        }
+        if id != NOBODY {
             self.drawn.insert(id, json);
         }
     }
 
     /// The first one that has no answer is at fault, because they come in order.
     fn blame(&self, failure: Failure) -> Miss {
-        if let Some(Pending { source, is_picture, .. }) = self.pending.front() {
+        if let Some(Pending { id, source, is_picture, .. }) = self.pending.front() {
             let timeouts = if *is_picture { &self.slow } else { &self.stuck };
-            timeouts.add(source.clone(), failure.clone());
+            // A picture that nobody waits for any more only repeats what is known already.
+            if *id != NOBODY || !timeouts.has(source) {
+                timeouts.add(source.clone(), failure.clone());
+            }
         }
         Miss::Failed(failure)
     }
 
-    /// The answer to the first of what is pending.
-    fn next_answer(&mut self, waits: bool) -> Result<String, Miss> {
+    /// The answer to the first of what is pending, and when it came.
+    fn next_answer(&mut self, waits: bool) -> Result<(String, Instant), Miss> {
         let answers = match &self.place {
             Some(Place::Thread { answers, .. }) => answers,
             Some(Place::Program(program)) => &program.answers,
@@ -570,14 +588,12 @@ impl Host {
         let is_over = known.is_some() || !waits;
         let start = Instant::now();
         let answer = answers.recv_timeout(if is_over { Duration::ZERO } else { longest });
-        let drawing = first.is_picture.then_some(&first.source);
-        let slowest = match self.is_hurried {
-            true => self.time_left.spend(start.elapsed(), drawing),
-            false => None,
-        };
-        let answer = match answer {
-            Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(failure)) => Err(self.blame(failure)),
+        if self.is_hurried {
+            self.time_left.spend(start.elapsed());
+        }
+        match answer {
+            Ok(Answer { json: Ok(json), at }) => Ok((json, at)),
+            Ok(Answer { json: Err(failure), .. }) => Err(self.blame(failure)),
             Err(RecvTimeoutError::Disconnected) => {
                 Err(self.blame("The script ended unexpectedly.".into()))
             }
@@ -586,12 +602,7 @@ impl Host {
                 None if self.busy_since.elapsed() < self.patience => Err(Miss::NoTime),
                 None => Err(self.blame(TOO_LONG.into())),
             },
-        };
-        // It may just have got the blame.
-        if let Some(source) = slowest.filter(|source| self.slow.failure(source).is_none()) {
-            self.slow.add(source, TOO_LONG.into());
         }
-        answer
     }
 }
 
@@ -608,7 +619,7 @@ impl Place {
                 let mut machine = Machine::new();
                 for answer in asked.iter().filter_map(|question| machine.answer(question)) {
                     // Nobody waits for it after that took too long.
-                    _ = sender.send(Ok(answer));
+                    _ = sender.send(Answer::now(Ok(answer)));
                 }
             })?;
             return Ok(Self::Thread { questions, answers });
@@ -661,7 +672,9 @@ impl Script {
             match ask(self, &mut host) {
                 Ok(answer) => {
                     self.failure = None;
-                    stuck.forget(&self.source);
+                    if !host.is_hurried {
+                        stuck.forget(&self.source);
+                    }
                     return Some(answer);
                 }
                 Err(Miss::NoTime) => {
@@ -685,17 +698,21 @@ impl Script {
         })
     }
 
-    /// The same for a setting, which is kept for the next time if there is no time for it in this tick.
+    /// The same for a setting. In a tick, nobody waits for the answer, so there is none.
     fn set<T: DeserializeOwned>(&mut self, ask: impl Fn() -> Ask) -> Option<T> {
         let java_script = self.java_script.clone();
         let answer = self.twice(java_script.hurried_host(self.host), |script, host| {
             script.load(host)?;
-            host.ask((script.id, &script.source), ask())
+            let script = (script.id, &script.source);
+            match host.is_hurried {
+                true => host.tell_only(script, ask()).map(|()| None),
+                false => host.ask(script, ask()).map(Some),
+            }
         });
         if answer.is_none() {
             self.loaded_in = None;
         }
-        answer
+        answer.flatten()
     }
 
     /// The playback waits for the script again if that was only slow for a moment.
@@ -711,8 +728,13 @@ impl Script {
         }
     }
 
-    /// Draws, or waits for what was begun.
-    fn finish(&mut self, host: &mut Host, picture: Picture) -> Result<Option<Pixels>, Miss> {
+    /// Draws, or waits for what was begun. If that is another picture, it goes to `older`.
+    fn finish(
+        &mut self,
+        host: &mut Host,
+        picture: Picture,
+        older: &mut Option<Pixels>,
+    ) -> Result<Option<Pixels>, Miss> {
         if self.loaded_in == Some(host.starts)
             && let Some(begun) = self.drawing
         {
@@ -721,6 +743,7 @@ impl Script {
             if begun == picture {
                 return Ok(pixels);
             }
+            *older = pixels;
         }
         self.load(host)?;
         host.begin(self.id, &self.source, picture);
@@ -743,14 +766,23 @@ impl Script {
             && let Some(begun) = self.drawing
         {
             match host.finish(self.id, false) {
-                Ok(drawn) => pixels = drawn,
+                Ok(drawn) => {
+                    self.drawing = None;
+                    if begun == wanted {
+                        self.waiting = None;
+                        return drawn;
+                    }
+                    pixels = drawn;
+                }
                 Err(Miss::NoTime) => return None,
-                Err(Miss::Failed(_)) => host.restart(),
-            }
-            self.drawing = None;
-            if begun == wanted {
-                self.waiting = None;
-                return pixels;
+                Err(Miss::Failed(_)) => {
+                    self.drawing = None;
+                    host.restart();
+                    if java_script.slow.failure(&self.source).is_some() {
+                        drop(host);
+                        return self.draw_late(wanted);
+                    }
+                }
             }
         }
         if !host.is_up() {
@@ -788,15 +820,24 @@ impl Script {
         // What it has begun before is lost.
         self.drawing = None;
         host.drop_pictures(self.id);
-        if !host.ask((self.id, &self.source), Ask::Load(self.source.to_string()))? {
-            return Ok(false);
-        }
-        if let Some(colours) = &self.colours {
-            host.ask::<()>((self.id, &self.source), Ask::SetColours(colours.clone()))?;
-        }
-        for (name, value) in &self.properties {
-            let set = Ask::SetProperty(name.clone(), value.clone());
-            host.ask::<bool>((self.id, &self.source), set)?;
+        let script = (self.id, &self.source);
+        let colours = self.colours.iter().map(|colours| Ask::SetColours(colours.clone()));
+        let properties = self.properties.iter();
+        let properties =
+            properties.map(|(name, value)| Ask::SetProperty(name.clone(), value.clone()));
+        let load = Ask::Load(self.source.to_string());
+        if host.is_hurried {
+            // It was a valid one the first time.
+            for ask in [load].into_iter().chain(colours).chain(properties) {
+                host.tell_only(script, ask)?;
+            }
+        } else {
+            if !host.ask(script, load)? {
+                return Ok(false);
+            }
+            for ask in colours.chain(properties) {
+                host.ask::<IgnoredAny>(script, ask)?;
+            }
         }
         self.loaded_in = Some(host.starts);
         Ok(true)
@@ -855,16 +896,9 @@ impl Pattern for Script {
             late.want(picture);
             return self.late();
         }
-        if self.waiting.is_some() {
-            let older = self.go_on();
-            if self.waiting.is_some() {
-                self.waiting = Some(picture);
-                return older;
-            }
-            if self.failure.is_some() || self.late.is_some() {
-                return self.draw(width, height, colour, step);
-            }
-        }
+        // It waits for this one from here on. What it has begun comes before.
+        self.waiting = None;
+        let mut older = None;
         let java_script = self.java_script.clone();
         let mut host = java_script.hurried_host(self.host);
         // It can be the fault of another script, so it is drawn again.
@@ -875,7 +909,7 @@ impl Pattern for Script {
                 self.failure = Some(failure);
                 break;
             }
-            match self.finish(&mut host, picture) {
+            match self.finish(&mut host, picture, &mut older) {
                 Ok(pixels) => {
                     self.failure = None;
                     return pixels;
@@ -902,7 +936,7 @@ impl Pattern for Script {
                 self.waiting = Some(picture);
             }
         }
-        None
+        older
     }
 
     fn begin(&mut self, width: u32, height: u32, colour: u32, step: i32) {
