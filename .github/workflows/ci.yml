@@ -62,7 +62,8 @@ jobs:
               qtbase5-dev qtdeclarative5-dev qtmultimedia5-dev qtscript5-dev qttools5-dev
               qttools5-dev-tools libqt5svg5-dev libqt5serialport5-dev libqt5websockets5-dev libqt5opengl5-dev
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # It took 29 on a slow machine, 10 of them for the packages.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
