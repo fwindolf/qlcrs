@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -322,6 +322,8 @@ pub struct Devices {
     /// The devices that can be used right now, by their kind. A kind is only complete while the show
     /// uses it or a client asks with [`Request::WatchDevices`].
     pub known: BTreeMap<String, Vec<KnownDevice>>,
+    /// Which of them a connection has, even if it does not work: the `id` in [`Self::known`].
+    pub used: Vec<(Connection, String)>,
     /// What answers in the network, by the kind of device. They are looked for while the show has an
     /// output of that kind.
     pub nodes: BTreeMap<String, Vec<Node>>,

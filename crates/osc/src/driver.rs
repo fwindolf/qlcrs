@@ -153,6 +153,10 @@ impl Osc {
         if !std::mem::take(&mut self.has_new_lines) {
             return;
         }
+        for (&id, line) in &mut self.lines {
+            let interface = find_interface(&line.patch, &self.interfaces);
+            line.told.uses(id, interface.map(|interface| interface.id()), replies);
+        }
         for id in self.lines.keys().copied().collect::<Vec<_>>() {
             let state = match self.connect(id, replies) {
                 Ok(true) => LineState::Connected,

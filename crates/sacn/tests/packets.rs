@@ -198,4 +198,8 @@ fn a_network_that_is_not_there_is_no_problem() {
     let device = DeviceRef { id: Some("192.0.2.77".into()), ..DeviceRef::default() };
     open(&adapter, 0, Role::Output, Patch { device, ..input(&[]) });
     wait_for(&events, &Event::Line { line: line(0), state: LineState::Missing });
+    // Older projects have the address as the name.
+    let device = DeviceRef { name: Some("127.0.0.1".into()), ..DeviceRef::default() };
+    open(&adapter, 1, Role::Output, Patch { device, ..input(&[]) });
+    wait_for(&events, &Event::Uses { line: line(1), device: Some("127.0.0.1".into()) });
 }

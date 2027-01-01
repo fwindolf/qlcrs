@@ -4,17 +4,33 @@
 use std::time::Duration;
 
 use qlcrs_core::{DeviceRef, KnownDevice, Node, Role};
-use qlcrs_device::{Driver, LineState, Replies, Reply, Request, serve};
+use qlcrs_device::{Driver, LineId, LineState, Replies, Reply, Request, serve};
 
-/// Whether it has told the engine which devices there are.
-struct Pads(bool);
+#[derive(Default)]
+struct Pads {
+    /// Whether it has told the engine which devices there are.
+    has_told: bool,
+    /// The input that was opened last.
+    input: Option<LineId>,
+}
 
 impl Driver for Pads {
     const INTERVAL: Duration = Duration::from_secs(1);
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line, role: Role::Input, .. } => {
+            Request::Open { line, role: Role::Input, patch, .. } => {
+                if patch.options.contains_key("broken") {
+                    std::process::exit(3);
+                }
+                // As if somebody pulled the plug of the line before.
+                if patch.options.contains_key("unplug") {
+                    let Some(line) = self.input else { return };
+                    replies.send(Reply::Uses { line, device: None });
+                    return;
+                }
+                self.input = Some(line);
+                replies.send(Reply::Uses { line, device: Some("1".into()) });
                 for value in [127, 0] {
                     replies.send(Reply::Input { line, channel: 5, value });
                 }
@@ -30,7 +46,7 @@ impl Driver for Pads {
     }
 
     fn idle(&mut self, replies: &Replies) {
-        if !std::mem::replace(&mut self.0, true) {
+        if !std::mem::replace(&mut self.has_told, true) {
             let device = DeviceRef { id: Some("1".into()), ..DeviceRef::default() };
             let roles = [(Role::Input, vec![])].into();
             replies.send(Reply::Devices(vec![KnownDevice { device, name: "Pad".into(), roles }]));
@@ -42,5 +58,5 @@ impl Driver for Pads {
 }
 
 fn main() {
-    serve(Pads(false));
+    serve(Pads::default());
 }

@@ -16,11 +16,12 @@ pub enum Found {
 /// Finds the devices of all lines of the same direction.
 ///
 /// `connected` holds the IDs of devices that lines use already. A device goes to a second line only
-/// if the project says so.
+/// if the project says so. `foreign` holds the devices that a line must not get.
 pub fn find(
     lines: &BTreeMap<LineId, DeviceRef>,
     devices: &[Device],
     connected: &BTreeSet<String>,
+    foreign: &BTreeSet<(LineId, String)>,
 ) -> BTreeMap<LineId, Found> {
     let mut taken = connected.clone();
     let mut found = BTreeMap::new();
@@ -36,7 +37,9 @@ pub fn find(
     }
 
     for &(line, wanted) in &open {
-        let free = |device: &&Device| !taken.contains(&device.id);
+        let free = |device: &&Device| {
+            !taken.contains(&device.id) && !foreign.contains(&(line, device.id.clone()))
+        };
         let by_line = wanted.line.and_then(|line| devices.get(line as usize)).filter(free);
         let Some(name) = name(wanted) else {
             // Nothing but a position is known.

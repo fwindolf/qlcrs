@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::{Patch, Role, UNIVERSE_SIZE};
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Interface, Listener, bind_shared, interfaces, known_devices};
+use qlcrs_net::{Interface, Listener, bind_shared, find_interface, interfaces, known_devices};
 use socket2::SockRef;
 
 use crate::packet::{self, Sequence};
@@ -106,6 +106,8 @@ impl Sacn {
     /// Connects a line, unless it works with the same settings already.
     fn connect(&mut self, id: LineId, replies: &Replies) {
         let Some(line) = self.lines.get_mut(&id) else { return };
+        let interface = find_interface(&line.patch, &self.interfaces);
+        line.told.uses(id, interface.map(|interface| interface.id()), replies);
         let state = match Settings::new(line.universe, &line.patch, &self.interfaces) {
             Ok(settings) => {
                 let is_new = line.settings.as_ref() != Some(&settings);

@@ -195,7 +195,7 @@ impl<D: Device> Plugged<D> {
         let known = known_devices(&devices);
         if self.told.as_ref() != Some(&known) {
             replies.send(Reply::Devices(known.clone()));
-            self.told = Some(known);
+            self.told = Some(known.clone());
         }
         let mut wanted = BTreeMap::new();
         for (&id, line) in &mut self.lines {
@@ -205,6 +205,9 @@ impl<D: Device> Plugged<D> {
                     LineState::Failed("Devices of this kind have no lights to control".into())
                 }
                 Found::Device(device) => {
+                    let is_same = |known: &&KnownDevice| known.name.trim() == device.name().trim();
+                    let known = known.iter().find(is_same);
+                    line.told.uses(id, known.and_then(|it| it.device.id.clone()), replies);
                     line.place = Some((device.path().to_owned(), device.output(line.universe)));
                     wanted.entry(device.path().to_owned()).or_insert(device);
                     // The state of the device follows.

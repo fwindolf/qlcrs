@@ -44,13 +44,28 @@ impl Replies {
 
 /// Tells the engine the state of a line when it changes.
 #[derive(Clone, Debug, Default)]
-pub struct Told(Option<LineState>);
+pub struct Told {
+    state: Option<LineState>,
+    /// `None` until it was told once. The engine may still have what an older patch led to.
+    device: Option<Option<String>>,
+}
 
 impl Told {
     pub fn tell(&mut self, line: LineId, state: LineState, replies: &Replies) {
-        if self.0.as_ref() != Some(&state) {
+        if matches!(state, LineState::Missing | LineState::Ambiguous(_)) {
+            self.uses(line, None, replies);
+        }
+        if self.state.as_ref() != Some(&state) {
             replies.line(line, state.clone());
-            self.0 = Some(state);
+            self.state = Some(state);
+        }
+    }
+
+    /// See [`Reply::Uses`].
+    pub fn uses(&mut self, line: LineId, device: Option<String>, replies: &Replies) {
+        if self.device.as_ref() != Some(&device) {
+            replies.send(Reply::Uses { line, device: device.clone() });
+            self.device = Some(device);
         }
     }
 }

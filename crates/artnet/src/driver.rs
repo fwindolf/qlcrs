@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use qlcrs_core::{Node, Patch, Role};
 use qlcrs_device::{Driver, Frame, Heard, LineId, LineState, Replies, Reply, Request, Told};
-use qlcrs_net::{Listener, bind_shared, interfaces, known_devices};
+use qlcrs_net::{Listener, bind_shared, find_interface, interfaces, known_devices};
 
 use crate::network::{Network, Port};
 use crate::packet::{self, Sequence};
@@ -163,6 +163,8 @@ impl ArtNet {
         let Some(line) = self.lines.get_mut(&id) else { return };
         let mut settings =
             Settings::new(line.universe, line.role, &line.patch, &network.interfaces);
+        let interface = find_interface(&line.patch, &network.interfaces);
+        line.told.uses(id, interface.map(|interface| interface.id()), replies);
         if line.role == Role::Input && self.listener.is_none() {
             let reason = format!("Another program uses port {}", packet::PORT);
             settings = Err(LineState::Failed(reason));

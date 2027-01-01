@@ -141,6 +141,14 @@ fn line_of(connection: Connection) -> LineId {
     LineId(u32::from(universe) << 16 | u32::from(index))
 }
 
+/// Sets the value of a connection in a list that is sorted by them.
+fn put<T>(all: &mut Vec<(Connection, T)>, connection: Connection, value: T) {
+    match all.binary_search_by_key(&connection, |(known, _)| *known) {
+        Ok(at) => all[at].1 = value,
+        Err(at) => all.insert(at, (connection, value)),
+    }
+}
+
 fn connection_of(LineId(id): LineId) -> Connection {
     let universe = (id >> 16) as u16;
     match id as u16 {
@@ -672,6 +680,11 @@ impl Engine {
                         *state = ConnectionState::Missing;
                     }
                 }
+                let lines = &self.lines;
+                let is_other = |connection| {
+                    lines.get(&line_of(connection)).is_some_and(|it| it.patch.adapter != adapter)
+                };
+                self.devices.used.retain(|(connection, _)| is_other(*connection));
             }
             device::Event::Line { line, state } => {
                 let connection = connection_of(line);
@@ -687,11 +700,18 @@ impl Engine {
             }
             device::Event::Settings { line, options } => {
                 if self.lines.contains_key(&line) {
-                    let (connection, settings) = (connection_of(line), &mut self.devices.settings);
-                    match settings.binary_search_by_key(&connection, |(known, _)| *known) {
-                        Ok(at) => settings[at].1 = options,
-                        Err(at) => settings.insert(at, (connection, options)),
-                    }
+                    put(&mut self.devices.settings, connection_of(line), options);
+                }
+            }
+            device::Event::Uses { line, device } => {
+                // The adapter that had the line before can be late.
+                if self.lines.get(&line).is_none_or(|it| it.patch.adapter != adapter) {
+                    return;
+                }
+                let (connection, used) = (connection_of(line), &mut self.devices.used);
+                match device {
+                    Some(device) => put(used, connection, device),
+                    None => used.retain(|(other, _)| *other != connection),
                 }
             }
             device::Event::Devices(devices) => {
@@ -839,6 +859,8 @@ impl Engine {
                 }
             }
         }
+        let is_same = |line| self.lines.get(&line) == wanted.get(&line);
+        self.devices.used.retain(|(connection, _)| is_same(line_of(*connection)));
         self.lines = wanted;
         let show = self.history.show();
         let is_audio = |function: &Function| matches!(function.kind, FunctionKind::Audio(_));

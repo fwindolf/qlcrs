@@ -114,6 +114,11 @@ pub enum Reply {
         line: LineId,
         device: DeviceRef,
     },
+    /// The `id` of the one in [`Reply::Devices`] that the line has now, even if it does not work.
+    Uses {
+        line: LineId,
+        device: Option<String>,
+    },
     Input {
         line: LineId,
         channel: u32,

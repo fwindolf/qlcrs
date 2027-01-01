@@ -230,6 +230,7 @@ impl State {
             self.told = Some(devices);
         }
         for (&id, line) in &mut self.lines {
+            line.told.uses(id, line.wing.as_ref().map(name), replies);
             let state = match (&problem, &line.wing) {
                 _ if line.role == Role::Output => {
                     LineState::Failed("ENTTEC wings do not send DMX".into())

@@ -135,6 +135,32 @@ fn named(name: &str, line: u32) -> DeviceRef {
 use LineState::{Connected, Missing};
 
 #[test]
+fn a_line_tells_which_of_equal_controllers_it_has() {
+    let mut rig = Rig::new();
+    let uses = |replies: Vec<Reply>| {
+        let uses = replies.into_iter().filter_map(|reply| match reply {
+            Reply::Uses { line, device } => Some((line.0, device)),
+            _ => None,
+        });
+        uses.collect::<Vec<_>>()
+    };
+    let usb = |number| Some(format!("usb-{number}"));
+    for id in ["usb-1", "usb-2"] {
+        rig.desk.plug_in(id, "Pad");
+    }
+    rig.open(0, Role::Input, DeviceRef { line: Some(1), ..DeviceRef::default() });
+    rig.open(1, Role::Feedback, DeviceRef { line: Some(0), ..DeviceRef::default() });
+    assert_eq!(uses(rig.look()), [(0, usb(2)), (1, usb(1))]);
+    assert_eq!(uses(rig.look()), []);
+    rig.desk.unplug("usb-1");
+    assert_eq!(uses(rig.look()), [(1, None)]);
+    rig.light(1, 133, 255);
+    assert!(rig.desk.received("usb-2").is_empty(), "it belongs to another universe");
+    rig.desk.plug_in("usb-1", "Pad");
+    assert_eq!(uses(rig.look()), [(1, usb(1))]);
+}
+
+#[test]
 fn a_controller_that_returns_is_set_up_again() {
     let mut rig = Rig::new();
     rig.desk.plug_in("usb-1", "Pad");
@@ -209,6 +235,62 @@ fn a_controller_may_move_to_another_usb_port() {
     rig.desk.plug_in("usb-9", "5- Pad");
     assert_eq!(rig.states(), [(2, Connected)]);
     assert_eq!(lines(&rig)[2], Some("usb-9"));
+}
+
+#[test]
+fn the_lights_move_to_another_usb_port_with_the_buttons() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("usb-1", "Pad");
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.open(1, Role::Feedback, named("Pad", 0));
+    rig.look();
+    rig.desk.unplug("usb-1");
+    rig.look();
+    rig.desk.plug_in("usb-9", "5- Pad");
+    assert_eq!(rig.states(), [(0, Connected), (1, Connected)]);
+    assert_eq!(lines(&rig), [Some("usb-9"), Some("usb-9")]);
+}
+
+#[test]
+fn the_lights_can_be_changed_while_the_project_has_another_usb_port() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("usb-9", "Pad");
+    let wanted = DeviceRef { id: Some("usb-1".into()), ..named("Pad", 0) };
+    let wanted = DeviceRef { name: Some("Pad".into()), ..wanted };
+    rig.open(0, Role::Input, wanted.clone());
+    rig.open(1, Role::Feedback, wanted.clone());
+    rig.look();
+    rig.open(1, Role::Feedback, wanted);
+    rig.look();
+    assert_eq!(lines(&rig), [Some("usb-9"), Some("usb-9")]);
+}
+
+#[test]
+fn the_lights_come_back_if_the_buttons_were_changed_meanwhile() {
+    let mut rig = Rig::new();
+    rig.desk.plug_in("usb-1", "Pad");
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.open(1, Role::Feedback, named("Pad", 0));
+    rig.look();
+    rig.desk.unplug("usb-1");
+    rig.look();
+    rig.open(0, Role::Input, named("Pad", 0));
+    rig.desk.plug_in("usb-9", "Pad");
+    rig.look();
+    assert_eq!(lines(&rig), [Some("usb-9"), Some("usb-9")]);
+}
+
+#[test]
+fn equal_controllers_have_their_buttons_and_lights() {
+    let mut rig = Rig::new();
+    for index in 0..2 {
+        rig.desk.plug_in(&format!("usb-{index}"), "Pad");
+        rig.open(index, Role::Input, named("Pad", index));
+        rig.open(index + 2, Role::Feedback, named("Pad", index));
+    }
+    rig.look();
+    let both = [Some("usb-0"), Some("usb-1")];
+    assert_eq!(lines(&rig), [both, both].concat());
 }
 
 #[test]

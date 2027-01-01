@@ -153,6 +153,7 @@ impl UsbDmx {
     fn connect(&mut self, replies: &Replies) {
         let known: Vec<_> = self.cables.iter().filter_map(Plugged::known).collect();
         let mut wanted: BTreeMap<String, Vec<LineId>> = BTreeMap::new();
+        let mut places = Vec::new();
         for (&id, line) in &mut self.lines {
             line.place = None;
             let state = match find(&line.patch.device, line.role, &known) {
@@ -165,6 +166,7 @@ impl UsbDmx {
                     if self.cables.iter().find(is_path).is_some_and(Plugged::is_asking) {
                         continue;
                     }
+                    places.push((id, path.clone(), number));
                     wanted.entry(path).or_default().push(id);
                     continue;
                 }
@@ -189,6 +191,19 @@ impl UsbDmx {
             if let Some(known) = known.iter().find(|known| known.cable.path == path) {
                 self.use_cable(known, &ids, replies);
             }
+        }
+        for (id, path, number) in places {
+            let Some(known) = known.iter().find(|known| known.cable.path == path) else { continue };
+            let widget = Widget::new(&known.cable, &known.answers, self.chosen_mode(&path));
+            let Some(line) = self.lines.get_mut(&id) else { continue };
+            let device = match line.role {
+                Role::Input => Some(widget.input_id()),
+                _ => {
+                    let output = widget.outputs.iter().find(|output| output.number == number);
+                    output.map(|output| widget.output_id(output))
+                }
+            };
+            line.told.uses(id, device, replies);
         }
         if known.len() == self.cables.len() && self.looked.is_some() {
             let devices = known_devices(&known, |path| self.chosen_mode(path));

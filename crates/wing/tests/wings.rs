@@ -169,6 +169,13 @@ fn a_patch_without_a_name_keeps_its_wing() {
     rig.wait_for(0, |state| *state == LineState::Missing);
     let (first, other) = (wing(Ipv4Addr::new(127, 0, 0, 5)), wing(Ipv4Addr::new(127, 0, 0, 3)));
     send(&first, &playback([0, 0]));
+    let until = Instant::now() + LONGEST;
+    let used = loop {
+        if let Event::Uses { device, .. } = rig.next(until) {
+            break device;
+        }
+    };
+    assert_eq!(used.as_deref(), Some("Playback at 127.0.0.5"));
     rig.connected(0);
     rig.adapter.restart();
     rig.wait_for(0, |state| *state == LineState::Missing);

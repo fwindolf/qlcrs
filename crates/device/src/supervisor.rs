@@ -43,6 +43,11 @@ pub enum Event {
         line: LineId,
         state: LineState,
     },
+    /// See [`Reply::Uses`].
+    Uses {
+        line: LineId,
+        device: Option<String>,
+    },
     Input {
         line: LineId,
         channel: u32,
@@ -479,6 +484,9 @@ impl<R: Fn(Event)> Supervisor<R> {
                 }
                 Ok(Signal::Reply(Reply::Line { line, state })) => {
                     (self.report)(Event::Line { line, state });
+                }
+                Ok(Signal::Reply(Reply::Uses { line, device })) => {
+                    (self.report)(Event::Uses { line, device });
                 }
                 Ok(Signal::Reply(Reply::Found { line, device })) => {
                     if let Some(open) = self.shared.lock().lines.get_mut(&line) {

@@ -409,10 +409,15 @@ fn the_list_shows_the_ports_of_the_chosen_mode() {
         }
     };
     let (second, input) = (is_there("Output 2", Role::Output), is_there("Input", Role::Input));
-    loop {
+    let (mut is_listed, mut is_used) = (false, false);
+    while !is_listed || !is_used {
         let left = until.saturating_duration_since(Instant::now());
         match setup.events.recv_timeout(left).expect("the list never had these ports") {
-            Event::Devices(devices) if second(&devices) && input(&devices) => break,
+            Event::Devices(devices) => is_listed |= second(&devices) && input(&devices),
+            Event::Uses { device, .. } => {
+                assert_eq!(device.unwrap(), "FT232R USB UART - DMX Input - (S/N: A1)");
+                is_used = true;
+            }
             _ => {}
         }
     }

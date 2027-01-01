@@ -131,6 +131,7 @@ fn two_equal_joysticks_need_a_choice() {
     let both = vec!["1-1".to_owned(), "1-2".to_owned()];
     setup.wait_for(0, |state| *state == LineState::Ambiguous(both.clone()));
     setup.open(0, Role::Input, "Acme Pad", &[("port", "1-2")]);
+    assert_eq!(setup.used().as_deref(), Some("Acme Pad"));
     second.opened();
     second.send(&[10, 1]);
     assert_eq!(setup.inputs(2), [(0, 10), (1, 255)]);

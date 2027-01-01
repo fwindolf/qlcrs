@@ -252,6 +252,8 @@ fn both_sides_find_each_other() {
     let [output, search, ..] = &steps[..] else { panic!("too short") };
     let (adapter, events) = start();
     open(&adapter, 0, Role::Output, output.patch("ArtNet", &[]));
+    let uses = Event::Uses { line: line(0), device: Some("127.0.0.1".into()) };
+    wait_for(&events, |event| *event == uses);
     wait_for(&events, |event| *event == connected(0));
 
     assert_eq!(next(0x20), output.sent[0]);

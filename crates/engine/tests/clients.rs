@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -13,9 +14,16 @@ const STACK: CueStackId = CueStackId(0);
 const SCENE: FunctionId = FunctionId(3);
 const FOLLOWER: WidgetId = WidgetId(7);
 
+/// A name that no other test has.
+fn socket(test: &str) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("qlcrs-test-{test}-{}-{number}", std::process::id())
+}
+
 /// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`, also for OSC.
 fn start(test: &str) -> (String, JoinHandle<()>) {
-    let socket = format!("qlcrs-test-{test}-{}", std::process::id());
+    let socket = socket(test);
     let server = Server::listen(&socket, Library::default(), None).unwrap();
     let find =
         |name: &str| ["Pads", "OSC"].contains(&name).then(|| env!("CARGO_BIN_EXE_pads").into());
@@ -121,7 +129,7 @@ struct Program {
 
 impl Program {
     fn start(test: &str) -> Self {
-        let socket = format!("qlcrs-test-{test}-{}", std::process::id());
+        let socket = socket(test);
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&socket);
         std::fs::create_dir_all(folder.join("resources/fixtures")).unwrap();
         // It starts the adapters that are beside it. The real ones would find real devices, and take
@@ -926,6 +934,33 @@ fn a_client_that_watches_again_gets_the_values_that_did_not_change() {
 }
 
 #[test]
+fn clients_see_which_device_a_connection_uses() {
+    let (socket, _) = start("used");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let input = |universe, options: &[&str]| {
+        let options = options.iter().map(|&name| (name.into(), String::new())).collect();
+        let pads = Patch { adapter: "Pads".into(), device: DeviceRef::default(), options };
+        vec![Command::PutUniverse(universe, Universe { input: Some(pads), ..Universe::default() })]
+    };
+    let used = |now: &Snapshot| now.devices.used == [(Connection::Input(0), "1".into())];
+    anna.edit(input(0, &[])).unwrap();
+    anna.until(used);
+    // The program ends again and again, and the pauses get longer.
+    anna.edit(input(1, &["broken"])).unwrap();
+    anna.until(|now| now.devices.used.is_empty());
+    anna.edit(vec![Command::PutUniverse(1, Universe::default())]).unwrap();
+    anna.until(used);
+    anna.edit(input(1, &["unplug"])).unwrap();
+    anna.until(|now| now.devices.used.is_empty());
+    anna.edit(vec![Command::PutUniverse(1, Universe::default())]).unwrap();
+    anna.ask(Request::RestartAdapter("Pads".into())).unwrap();
+    anna.until(used);
+    anna.edit(vec![Command::PutUniverse(0, Universe::default())]).unwrap();
+    anna.until(|now| now.devices.used.is_empty());
+}
+
+#[test]
 fn a_client_that_looks_for_devices_gets_those_that_the_show_does_not_use() {
     let (socket, _) = start("devices");
     let mut anna = Peer::join(&socket, "Anna");
@@ -1167,7 +1202,7 @@ fn a_client_can_look_into_the_library() {
     let profile = InputProfile { manufacturer: "Maker".into(), ..InputProfile::default() };
     library.add_profile(profile.clone());
 
-    let socket = format!("qlcrs-test-library-{}", std::process::id());
+    let socket = socket("library");
     let server = Server::listen(&socket, library, None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
     let mut anna = Peer::join(&socket, "Anna");

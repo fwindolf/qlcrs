@@ -59,6 +59,7 @@ impl Driver for Loopback {
             Request::Open { line, universe, role, patch, heard, .. } => {
                 let number = find(&patch);
                 let state = number.map_or(LineState::Missing, |_| LineState::Connected);
+                replies.send(Reply::Uses { line, device: number.map(name) });
                 replies.send(Reply::Line { line, state });
                 let old = self.lines.remove(&line);
                 if let Some(number) = number {

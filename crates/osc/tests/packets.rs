@@ -223,6 +223,8 @@ fn outputs_in_other_networks_keep_their_own_settings() {
     let local = LineSettings { universe: 3, role: Role::Output, patch, init: None, names };
     rig.adapter.open(LineId(1), local);
     let until = Instant::now() + LONGEST;
+    let uses = Event::Uses { line: LineId(1), device: Some("127.0.0.1".into()) };
+    while rig.next(until) != uses {}
     let options = loop {
         if let Event::Settings { line: LineId(1), options } = rig.next(until) {
             break options;

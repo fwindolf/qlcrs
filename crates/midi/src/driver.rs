@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use qlcrs_core::{DeviceRef, KnownDevice, Role};
-use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request};
+use qlcrs_device::{Driver, Light, LineId, LineState, Replies, Reply, Request, Told};
 
 use crate::find::{Found, find};
 use crate::message::{self, Clock, OUTPUTS, Settings};
@@ -15,6 +15,9 @@ pub struct Midi<P: Ports> {
     /// Open devices by ID. Lines can share them, because some systems open a device only once.
     inputs: BTreeMap<String, (P::Input, Listeners)>,
     outputs: BTreeMap<String, P::Output>,
+    /// Inputs and outputs that had different devices at the same time. So when the device of one is
+    /// gone, that of the other cannot be the same one at another USB port.
+    apart: BTreeSet<(LineId, LineId)>,
     /// What the engine was told last.
     known: Option<Vec<KnownDevice>>,
 }
@@ -30,8 +33,7 @@ struct Line {
     wanted: DeviceRef,
     /// The ID of the open device.
     device: Option<String>,
-    /// What the engine was told last.
-    state: Option<LineState>,
+    told: Told,
     lights: BTreeMap<u32, Light>,
     values: Option<Vec<u8>>,
     /// What the device shows, as far as known.
@@ -41,7 +43,7 @@ struct Line {
 impl<P: Ports> Midi<P> {
     pub fn new(ports: P) -> Self {
         let (inputs, outputs) = Default::default();
-        Self { ports, lines: BTreeMap::new(), inputs, outputs, known: None }
+        Self { ports, lines: BTreeMap::new(), inputs, outputs, apart: BTreeSet::new(), known: None }
     }
 
     /// Notices devices that came or went.
@@ -62,17 +64,43 @@ impl<P: Ports> Midi<P> {
         }
         self.connect(true, &inputs, replies);
         self.connect(false, &outputs, replies);
+        self.compare();
         self.close_unused();
+    }
+
+    /// Notes which lines have different devices.
+    fn compare(&mut self) {
+        let (inputs, outputs): (Vec<_>, Vec<_>) =
+            self.lines.iter().partition(|(_, line)| line.role == Role::Input);
+        for (&input, line) in inputs {
+            for &(&output, other) in &outputs {
+                if line.device.is_none() || other.device.is_none() {
+                    // It may come back at another USB port.
+                    continue;
+                }
+                if line.device == other.device {
+                    self.apart.remove(&(input, output));
+                } else {
+                    self.apart.insert((input, output));
+                }
+            }
+        }
     }
 
     /// Connects the lines of one direction that have no device.
     fn connect(&mut self, is_input: bool, devices: &[Device], replies: &Replies) {
         let lines = self.lines.iter().filter(|(_, line)| (line.role == Role::Input) == is_input);
+        let device = |id: &LineId| self.lines.get(id)?.device.clone();
+        let foreign = self.apart.iter().filter_map(|(input, output)| {
+            let (line, other) = if is_input { (input, output) } else { (output, input) };
+            Some((*line, device(other)?))
+        });
+        let foreign = foreign.collect();
         let (connected, open): (Vec<_>, Vec<_>) =
             lines.partition(|(_, line)| line.device.is_some());
         let connected = connected.into_iter().filter_map(|(_, line)| line.device.clone()).collect();
         let open = open.into_iter().map(|(&id, line)| (id, line.wanted.clone())).collect();
-        for (id, found) in find(&open, devices, &connected) {
+        for (id, found) in find(&open, devices, &connected, &foreign) {
             let state = match found {
                 Found::Device(device) => match self.open(id, &device, replies) {
                     Ok(()) => LineState::Connected,
@@ -87,6 +115,7 @@ impl<P: Ports> Midi<P> {
 
     fn open(&mut self, id: LineId, device: &Device, replies: &Replies) -> Result<(), String> {
         let line = self.lines.get_mut(&id).expect("only known lines are connected");
+        line.told.uses(id, Some(device.id.clone()), replies);
         if line.role == Role::Input {
             if !self.inputs.contains_key(&device.id) {
                 let listeners = Listeners::default();
@@ -142,11 +171,8 @@ impl<P: Ports> Midi<P> {
     }
 
     fn report(&mut self, id: LineId, state: LineState, replies: &Replies) {
-        if let Some(line) = self.lines.get_mut(&id)
-            && line.state.as_ref() != Some(&state)
-        {
-            replies.line(id, state.clone());
-            line.state = Some(state);
+        if let Some(line) = self.lines.get_mut(&id) {
+            line.told.tell(id, state, replies);
         }
     }
 
@@ -161,6 +187,7 @@ impl<P: Ports> Midi<P> {
     }
 
     fn forget(&mut self, id: LineId) {
+        self.apart.retain(|&(input, output)| input != id && output != id);
         self.lines.remove(&id);
         for (_, listeners) in self.inputs.values() {
             listeners.lock().expect("listening does not panic").remove(&id);
@@ -235,7 +262,7 @@ impl<P: Ports> Driver for Midi<P> {
                     init,
                     wanted: patch.device,
                     device: None,
-                    state: None,
+                    told: Told::default(),
                     lights: BTreeMap::new(),
                     values: None,
                     sent: [None; OUTPUTS],

@@ -15,6 +15,11 @@ pub struct Interface {
 }
 
 impl Interface {
+    /// The name of QLC+ for it, and the `id` in [`known_devices`].
+    pub fn id(&self) -> String {
+        self.address.to_string()
+    }
+
     /// Whether the address is in the network that this one leads to.
     pub fn reaches(&self, address: Ipv4Addr) -> bool {
         self.address & self.mask == address & self.mask
@@ -61,7 +66,7 @@ pub fn known_devices(
     roles: &BTreeMap<Role, Vec<DeviceOption>>,
 ) -> Vec<KnownDevice> {
     let device = |(line, interface): (u32, &Interface)| {
-        let name = interface.address.to_string();
+        let name = interface.id();
         let device = DeviceRef { id: Some(name.clone()), name: None, line: Some(line) };
         KnownDevice { device, name, roles: roles.clone() }
     };

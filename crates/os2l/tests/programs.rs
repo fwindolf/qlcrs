@@ -83,6 +83,13 @@ fn programs_send_buttons_and_beats_again_and_again() {
     let taken = take_port();
     let port = taken.local_addr().unwrap().port();
     rig.open(0, Role::Input, "OS2L line", port);
+    let until = Instant::now() + LONGEST;
+    let used = loop {
+        if let Event::Uses { device, .. } = rig.next(until) {
+            break device;
+        }
+    };
+    assert_eq!(used.as_deref(), Some("OS2L line"), "also while it does not work");
     rig.wait_for(0, |state| matches!(state, LineState::Failed(_)));
     drop(taken);
     rig.connected(0);

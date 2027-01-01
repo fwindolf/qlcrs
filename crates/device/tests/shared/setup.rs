@@ -85,6 +85,17 @@ impl Setup {
         }
     }
 
+    /// The device that the next line to get one has.
+    pub fn used(&self) -> Option<String> {
+        let until = Instant::now() + LONGEST;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if let Event::Uses { device, .. } = self.events.recv_timeout(left).unwrap() {
+                return device;
+            }
+        }
+    }
+
     /// The next values of inputs: the channel and the value.
     pub fn inputs(&self, count: usize) -> Vec<(u32, u8)> {
         let until = Instant::now() + LONGEST;

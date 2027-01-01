@@ -70,7 +70,10 @@ fn an_output_comes_back_on_the_input_with_the_same_number() {
     rig.open(2, 2, Role::Input, "Loopback 2");
     rig.open(3, 2, Role::Feedback, "Loopback 2");
     rig.open(4, 1, Role::Feedback, "Loopback 2");
-    for line in 0..5 {
+    for (line, number) in (0..5).zip([2, 1, 2, 2, 2]) {
+        let wanted = Event::Uses { line: LineId(line), device: Some(format!("Loopback {number}")) };
+        let until = Instant::now() + LONGEST;
+        while rig.next(until) != wanted {}
         rig.connected(line);
     }
     let send = |first: [u8; 3]| {

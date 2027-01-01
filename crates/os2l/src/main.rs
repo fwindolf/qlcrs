@@ -58,7 +58,9 @@ impl Driver for Os2l {
                     let options = [(PORT_OPTION.into(), port.to_string())].into();
                     replies.send(Reply::Settings { line, options });
                 }
-                self.lines.insert(line, Line { port, told: Told::default() });
+                let mut told = Told::default();
+                told.uses(line, is_there.then(|| NAME.into()), replies);
+                self.lines.insert(line, Line { port, told });
                 self.settle(replies);
             }
             Request::Close { line } => {
