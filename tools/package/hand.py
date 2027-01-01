@@ -17,7 +17,8 @@ from pathlib import Path
 
 WIDTH, HEIGHT = 1000, 680
 IS_WINDOWS = sys.platform == "win32"
-KEYS = {"shift": (0x10, 0), "ctrl": (0x11, 0), "down": (0x28, 1), "delete": (0x2E, 1), "enter": (0x0D, 0)}
+KEYS = {"shift": (0x10, 0), "ctrl": (0x11, 0), "down": (0x28, 1), "delete": (0x2E, 1), "enter": (0x0D, 0),
+        "tab": (0x09, 0)}
 NAMES = {"down": "Down", "delete": "Delete", "enter": "Return"}
 origin = (0, 0)
 
@@ -219,4 +220,5 @@ def main():
     sys.exit(len(failed))
 
 
-main()
+if __name__ == "__main__":
+    main()
