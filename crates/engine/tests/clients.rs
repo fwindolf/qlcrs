@@ -668,6 +668,21 @@ fn new_ids_are_only_given_once() {
     assert!(bot.ask(Request::Check(check.clone())).is_err());
     bot.ask(Request::Check(check)).unwrap();
     assert!(bot.ask(Request::NewIds { kind: IdKind::Widget, count: u32::MAX }).is_err());
+
+    // A script would start or set what gets a number that it names.
+    let script = |text| Function {
+        kind: FunctionKind::Script(Script::new(text)),
+        ..anna.mirror.now.show.functions[&SCENE].clone()
+    };
+    let script = script("startfunction:500\nsetfixture:60 ch:0 val:1");
+    anna.edit(vec![Command::PutFunction(SCENE, script)]).unwrap();
+    assert_eq!(new(&mut bot, IdKind::Function, 1), 501);
+    assert_eq!(new(&mut bot, IdKind::Fixture, 1), 61);
+
+    let last = anna.mirror.now.show.functions[&SCENE].clone();
+    anna.edit(vec![Command::PutFunction(FunctionId(u32::MAX), last)]).unwrap();
+    let error = bot.ask(Request::NewIds { kind: IdKind::Function, count: 1 }).unwrap_err();
+    assert_eq!(error, "There are no numbers left.");
 }
 
 #[test]

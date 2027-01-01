@@ -631,7 +631,9 @@ impl Show {
     /// Free from here on, also in scripts: they can name fixtures that are gone.
     pub fn next_fixture_id(&self) -> FixtureId {
         let named = self.scripts().flat_map(Script::fixtures).filter(|id| id.0 < HIGHEST_NAMED);
-        FixtureId(self.fixtures.keys().copied().chain(named).max().map_or(1, |id| id.0 + 1))
+        FixtureId(
+            self.fixtures.keys().copied().chain(named).max().map_or(1, |id| id.0.saturating_add(1)),
+        )
     }
 
     fn scripts(&self) -> impl Iterator<Item = &Script> {
@@ -657,7 +659,14 @@ impl Show {
     /// Free from here on, also in scripts: they can name functions that are gone.
     pub fn next_function_id(&self) -> FunctionId {
         let named = self.scripts().flat_map(Script::functions).filter(|id| id.0 < HIGHEST_NAMED);
-        FunctionId(self.functions.keys().copied().chain(named).max().map_or(1, |id| id.0 + 1))
+        FunctionId(
+            self.functions
+                .keys()
+                .copied()
+                .chain(named)
+                .max()
+                .map_or(1, |id| id.0.saturating_add(1)),
+        )
     }
 
     pub fn next_group_id(&self) -> GroupId {

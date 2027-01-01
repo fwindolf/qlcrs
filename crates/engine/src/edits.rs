@@ -93,16 +93,17 @@ impl Ids {
         if count > MOST_IDS {
             return Err(format!("At most {MOST_IDS} new numbers can be taken at once."));
         }
-        let last = match kind {
-            IdKind::Fixture => show.fixtures.keys().last().map(|id| id.0),
-            IdKind::Function => show.functions.keys().last().map(|id| id.0),
-            IdKind::Group => show.groups.keys().last().map(|id| id.0),
-            IdKind::ChannelsGroup => show.channels_groups.iter().map(|(id, _)| id.0).max(),
-            IdKind::Palette => show.palettes.keys().last().map(|id| id.0),
-            IdKind::Widget => show.console.keys().last().map(|id| id.0),
+        let above = |last: Option<u32>| last.map_or(1, |last| last.saturating_add(1));
+        let free = match kind {
+            IdKind::Fixture => show.next_fixture_id().0,
+            IdKind::Function => show.next_function_id().0,
+            IdKind::Group => above(show.groups.keys().last().map(|id| id.0)),
+            IdKind::ChannelsGroup => above(show.channels_groups.iter().map(|(id, _)| id.0).max()),
+            IdKind::Palette => above(show.palettes.keys().last().map(|id| id.0)),
+            IdKind::Widget => above(show.console.keys().last().map(|id| id.0)),
         };
         let next = self.next.entry(kind).or_insert(1);
-        let first = (*next).max(last.map_or(1, |last| last.saturating_add(1)));
+        let first = (*next).max(free);
         *next = first.checked_add(count).ok_or("There are no numbers left.")?;
         self.given.extend((first..*next).map(|id| ((kind, id), by)));
         Ok(first)
