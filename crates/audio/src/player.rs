@@ -16,6 +16,8 @@ use crate::voice::{Control, Voice};
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 /// How long to wait before looking for a device again.
 const RETRY: Duration = Duration::from_secs(1);
+/// A device that takes longer to open counts as missing until it is there.
+const OPEN_WITHIN: Duration = Duration::from_secs(2);
 /// A sound that has to wait for longer goes on where it would be by then.
 const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -33,7 +35,9 @@ pub struct Player {
 }
 
 enum Line {
-    Opening,
+    Opening {
+        since: Instant,
+    },
     Open {
         output: Output,
         since: Instant,
@@ -181,7 +185,7 @@ impl Player {
     fn open_line(&mut self, device: DeviceRef) {
         match self.lines.get_mut(&device) {
             Some(Line::Missing { is_searched, .. }) => *is_searched = true,
-            _ => _ = self.lines.insert(device.clone(), Line::Opening),
+            _ => _ = self.lines.insert(device.clone(), Line::Opening { since: Instant::now() }),
         }
         // Another one can be the same card under another name, which would be busy.
         let idle = if device == self.chosen { self.take_idle() } else { Vec::new() };
@@ -263,6 +267,16 @@ impl Player {
                 self.lines.insert(device, Line::missing(error));
             }
         }
+        for line in self.lines.values_mut() {
+            if matches!(line, Line::Opening { since } if since.elapsed() >= OPEN_WITHIN) {
+                // Its thread still waits, and another one would only hang, too.
+                *line = Line::Missing {
+                    since: Instant::now(),
+                    error: "The sound device does not answer.".into(),
+                    is_searched: true,
+                };
+            }
+        }
         for device in self.wanted() {
             let is_due = match self.lines.get(&device) {
                 // Nobody has chosen anything yet.
@@ -270,7 +284,7 @@ impl Player {
                 Some(Line::Missing { since, is_searched, .. }) => {
                     !is_searched && since.elapsed() >= RETRY
                 }
-                Some(Line::Opening | Line::Open { .. }) => false,
+                Some(Line::Opening { .. } | Line::Open { .. }) => false,
             };
             if is_due {
                 self.open_line(device);
@@ -487,7 +501,7 @@ mod tests {
                 }
             };
             (self.speaker, self.lost) = (Some(speaker), lost);
-            while self.player.lines.values().any(|line| matches!(line, Line::Opening)) {
+            while self.player.lines.values().any(|line| matches!(line, Line::Opening { .. })) {
                 self.player.idle(&self.replies);
                 thread::sleep(Duration::from_millis(1));
             }
@@ -640,6 +654,22 @@ mod tests {
             assert_eq!(rig.hear(1), [0.0]);
             rig.player.idle(&rig.replies);
         }
+    }
+
+    #[test]
+    fn a_device_that_hangs_holds_no_sound_up() {
+        let (_folder, settings) = stairs();
+        write(&settings.file, (0..RATE).map(|_| 1.0));
+        let mut rig = Rig::new();
+        rig.player.open_output = Arc::new(|_| {
+            loop {
+                thread::park();
+            }
+        });
+        rig.play(SoundSettings { device: "Stage left".into(), loops: true, ..settings });
+        assert_eq!(rig.hear(1), [1.0]);
+        let problem = "The sound device does not answer. It plays on the default one.";
+        assert!(rig.states().contains(&SoundState::Problem(Some(problem.into()))));
     }
 
     #[test]
@@ -839,7 +869,8 @@ mod tests {
     fn tells_it_while_the_device_still_opens() {
         let (_folder, settings) = stairs();
         let mut rig = Rig::new();
-        rig.player.lines = BTreeMap::from([(DeviceRef::default(), Line::Opening)]);
+        rig.player.lines =
+            BTreeMap::from([(DeviceRef::default(), Line::Opening { since: Instant::now() })]);
         let missing = SoundSettings { file: "missing.wav".into(), ..settings };
         rig.player.handle(Request::Play { sound: ID, settings: missing }, &rig.replies);
         let start = Instant::now();
