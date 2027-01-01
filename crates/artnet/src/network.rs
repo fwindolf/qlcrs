@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn values_reach_every_input_of_the_network_that_they_come_from() {
-        let cases: [([u8; 4], &[u32]); 3] = [
+        let cases: [([u8; 4], &[u64]); 3] = [
             ([10, 0, 0, 9], &[1, 4]),
             ([10, 0, 1, 9], &[3]),
             // It can be behind either.

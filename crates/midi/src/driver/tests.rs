@@ -92,17 +92,17 @@ impl Rig {
         Self { midi: Midi::new(desk.clone()), desk, replies, receiver }
     }
 
-    fn open(&mut self, line: u32, role: Role, device: DeviceRef) {
+    fn open(&mut self, line: u64, role: Role, device: DeviceRef) {
         self.open_again(line, role, device, false);
     }
 
-    fn open_again(&mut self, line: u32, role: Role, device: DeviceRef, was_found: bool) {
+    fn open_again(&mut self, line: u64, role: Role, device: DeviceRef, was_found: bool) {
         self.open_patch(line, role, device, &[], was_found);
     }
 
     fn open_patch(
         &mut self,
-        line: u32,
+        line: u64,
         role: Role,
         device: DeviceRef,
         options: &[(&str, &str)],
@@ -124,14 +124,14 @@ impl Rig {
         self.midi.handle(request, &self.replies);
     }
 
-    fn light(&mut self, line: u32, channel: u32, value: u8) {
+    fn light(&mut self, line: u64, channel: u32, value: u8) {
         let light = Light { value, variant: 0 };
         let request = Request::Light { line: LineId(line), channel, light };
         self.midi.handle(request, &self.replies);
     }
 
     /// Sends a universe that is dark after the first channels, and returns what the device gets.
-    fn frame(&mut self, line: u32, first: &[u8], id: &str) -> Vec<Vec<u8>> {
+    fn frame(&mut self, line: u64, first: &[u8], id: &str) -> Vec<Vec<u8>> {
         let mut values = first.to_vec();
         values.resize(512, 0);
         let frame = Frame { values, used: 512, patched: 512 };
@@ -146,7 +146,7 @@ impl Rig {
     }
 
     /// Looks around once and returns the new states of the lines.
-    fn states(&mut self) -> Vec<(u32, LineState)> {
+    fn states(&mut self) -> Vec<(u64, LineState)> {
         let states = self.look().into_iter().filter_map(|reply| match reply {
             Reply::Line { line, state } => Some((line.0, state)),
             _ => None,
@@ -221,7 +221,7 @@ fn four_pads() -> Rig {
     let mut rig = Rig::new();
     for index in 0..4 {
         rig.desk.plug_in(&format!("usb-{index}"), "Pad");
-        rig.open(index, Role::Input, named("Pad", index));
+        rig.open(index.into(), Role::Input, named("Pad", index));
     }
     assert_eq!(rig.states().len(), 4);
     rig
@@ -313,8 +313,8 @@ fn equal_controllers_have_their_buttons_and_lights() {
     let mut rig = Rig::new();
     for index in 0..2 {
         rig.desk.plug_in(&format!("usb-{index}"), "Pad");
-        rig.open(index, Role::Input, named("Pad", index));
-        rig.open(index + 2, Role::Feedback, named("Pad", index));
+        rig.open(index.into(), Role::Input, named("Pad", index));
+        rig.open(u64::from(index) + 2, Role::Feedback, named("Pad", index));
     }
     rig.look();
     let both = [Some("usb-0"), Some("usb-1")];
@@ -380,7 +380,7 @@ fn numbered_names_of_windows_are_told_apart() {
         rig.desk.plug_in(id, name);
     }
     for (line, name) in [(0, "Pad"), (1, "2- Pad"), (2, "3- Pad")] {
-        rig.open(line, Role::Input, named(name, line));
+        rig.open(line.into(), Role::Input, named(name, line));
     }
     rig.look();
     assert_eq!(lines(&rig), [Some("b"), Some("c"), Some("a")]);

@@ -7,9 +7,10 @@ use qlcrs_core::{
 };
 use serde::{Deserialize, Serialize};
 
-/// A connection between the engine and one device, numbered by the engine.
+/// A connection between the engine and one device, numbered by the engine. With another device, a
+/// connection gets another number, so that nothing late of the one before counts for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct LineId(pub u32);
+pub struct LineId(pub u64);
 
 /// The DMX values of a universe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -57,6 +57,8 @@ pub struct Connections {
     find_adapter: FindAdapter,
     adapters: BTreeMap<String, Adapter>,
     lines: BTreeMap<LineId, LineSettings>,
+    /// How many lines have got a number.
+    numbered: u32,
     has_sounds: bool,
     has_videos: bool,
     /// See [`Self::watch_devices`].
@@ -87,13 +89,20 @@ pub fn installed_adapter(name: &str) -> Option<PathBuf> {
 const INPUT: u16 = u16::MAX;
 const FEEDBACK: u16 = u16::MAX - 1;
 
-pub fn line_of(connection: Connection) -> LineId {
+/// The lines of adapters keep the order of the connections, however often one gets another number.
+fn line_of(connection: Connection, number: u32) -> LineId {
     let (universe, index) = match connection {
         Connection::Output(universe, index) => (universe, index),
         Connection::Input(universe) => (universe, INPUT),
         Connection::Feedback(universe) => (universe, FEEDBACK),
     };
-    LineId(u32::from(universe) << 16 | u32::from(index))
+    LineId(u64::from(universe) << 48 | u64::from(index) << 32 | u64::from(number))
+}
+
+/// The line of a connection, whatever its number is.
+fn find_line(lines: &BTreeMap<LineId, LineSettings>, connection: Connection) -> Option<LineId> {
+    let mut same = lines.range(line_of(connection, 0)..=line_of(connection, u32::MAX));
+    same.next().map(|(&line, _)| line)
 }
 
 /// Sets the value of a connection in a list that is sorted by them.
@@ -105,16 +114,27 @@ fn put<T>(all: &mut Vec<(Connection, T)>, connection: Connection, value: T) {
 }
 
 fn connection_of(LineId(id): LineId) -> Connection {
-    let universe = (id >> 16) as u16;
-    match id as u16 {
+    let universe = (id >> 48) as u16;
+    match (id >> 32) as u16 {
         INPUT => Connection::Input(universe),
         FEEDBACK => Connection::Feedback(universe),
         index => Connection::Output(universe, index),
     }
 }
 
+/// Whether a line goes on with what it got from its device, or begins with another one.
+fn is_same_source(old: &LineSettings, new: &LineSettings) -> bool {
+    match new.role {
+        // The options say what it listens to, such as a universe of the network.
+        Role::Input => old.patch == new.patch,
+        Role::Output | Role::Feedback => {
+            (&old.patch.adapter, &old.patch.device) == (&new.patch.adapter, &new.patch.device)
+        }
+    }
+}
+
 /// Every connection that the show wants.
-fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
+fn wanted_lines(show: &Show) -> BTreeMap<Connection, LineSettings> {
     let mut lines = BTreeMap::new();
     for (&id, universe) in &show.universes {
         for (connection, role, patch) in patches(id, universe) {
@@ -141,7 +161,7 @@ fn wanted_lines(show: &Show) -> BTreeMap<LineId, LineSettings> {
                 None => BTreeMap::new(),
             };
             let settings = LineSettings { universe: id, role, init, patch, names };
-            lines.insert(line_of(connection), settings);
+            lines.insert(connection, settings);
         }
     }
     lines
@@ -156,6 +176,7 @@ impl Connections {
             find_adapter: Box::new(find_adapter),
             adapters: BTreeMap::new(),
             lines: BTreeMap::new(),
+            numbered: 0,
             has_sounds: false,
             has_videos: false,
             watches_devices: false,
@@ -178,27 +199,35 @@ impl Connections {
 
     /// Where the adapter of a connection knows it.
     pub fn line(&self, connection: Connection) -> Option<(LineId, &Adapter)> {
-        let line = line_of(connection);
-        Some((line, self.adapters.get(&self.lines.get(&line)?.patch.adapter)?))
+        let line = find_line(&self.lines, connection)?;
+        Some((line, self.adapters.get(&self.lines[&line].patch.adapter)?))
     }
 
-    /// The kind of device that each universe listens to.
-    pub fn inputs(&self) -> BTreeMap<u16, String> {
-        let inputs = self.lines.values().filter(|line| line.role == Role::Input);
-        inputs.map(|line| (line.universe, line.patch.adapter.clone())).collect()
+    /// The universes that listen to something, with a line that is another one if they listen to
+    /// something else.
+    pub fn inputs(&self) -> BTreeMap<u16, LineId> {
+        let inputs = self.lines.iter().filter(|(_, settings)| settings.role == Role::Input);
+        inputs.map(|(&line, settings)| (settings.universe, line)).collect()
     }
 
     /// Opens and closes what the show needs. The playback forgets the values of inputs that close.
     pub fn follow(&mut self, show: &Show, playback: &mut Playback) {
-        let wanted = wanted_lines(show);
-        for (&line, LineSettings { patch, role, universe, .. }) in &self.lines {
-            let stays =
-                wanted.get(&line).is_some_and(|settings| settings.patch.adapter == patch.adapter);
-            if stays {
+        let mut wanted = BTreeMap::new();
+        for (connection, settings) in wanted_lines(show) {
+            let known = find_line(&self.lines, connection);
+            let known = known.filter(|line| is_same_source(&self.lines[line], &settings));
+            let line = known.unwrap_or_else(|| {
+                self.numbered += 1;
+                line_of(connection, self.numbered)
+            });
+            wanted.insert(line, settings);
+        }
+        for (line, LineSettings { patch, role, universe, .. }) in &self.lines {
+            if wanted.contains_key(line) {
                 continue;
             }
             if let Some(adapter) = self.adapters.get(&patch.adapter) {
-                adapter.close(line);
+                adapter.close(*line);
             }
             if *role == Role::Input {
                 playback.forget_input(*universe);
@@ -220,9 +249,11 @@ impl Connections {
                 }
             }
         }
-        let is_same = |line| self.lines.get(&line) == wanted.get(&line);
-        self.devices.used.retain(|(connection, _)| is_same(line_of(*connection)));
-        self.lines = wanted;
+        let before = std::mem::replace(&mut self.lines, wanted);
+        let lines = &self.lines;
+        self.devices.used.retain(|(connection, _)| {
+            find_line(lines, *connection).is_some_and(|line| lines.get(&line) == before.get(&line))
+        });
         let is_audio = |function: &Function| matches!(function.kind, FunctionKind::Audio(_));
         let is_video = |function: &Function| matches!(function.kind, FunctionKind::Video(_));
         let shows_sound = |function: &Function| matches!(&function.kind, FunctionKind::Matrix(matrix) if matrix.pattern == PatternRef::Sound);
@@ -248,7 +279,7 @@ impl Connections {
         self.devices.connections =
             connections.map(|connection| (connection, state(connection))).collect();
         let lines = &self.lines;
-        self.devices.settings.retain(|(open, _)| lines.contains_key(&line_of(*open)));
+        self.devices.settings.retain(|(open, _)| find_line(lines, *open).is_some());
     }
 
     /// Gives the last frame to the outputs.
@@ -327,21 +358,27 @@ impl Connections {
     ) {
         // The adapter may be gone by now.
         let Some(known) = self.devices.adapters.get_mut(&adapter) else { return };
+        if let device::Event::Line { line, .. }
+        | device::Event::Settings { line, .. }
+        | device::Event::Uses { line, .. }
+        | device::Event::Input { line, .. } = &report
+            && !self.lines.contains_key(line)
+        {
+            // It is about a device that the connection does not have any more.
+            return;
+        }
         match report {
             device::Event::Running => *known = AdapterState::Running,
             device::Event::Stopped { reason } => {
                 *known = AdapterState::Restarting { reason };
+                let own = self.lines.iter().filter(|(_, line)| line.patch.adapter == adapter);
+                let own: BTreeSet<_> = own.map(|(&line, _)| connection_of(line)).collect();
                 for (connection, state) in &mut self.devices.connections {
-                    let line = self.lines.get(&line_of(*connection));
-                    if line.is_some_and(|line| line.patch.adapter == adapter) {
+                    if own.contains(connection) {
                         *state = ConnectionState::Missing;
                     }
                 }
-                let lines = &self.lines;
-                let is_other = |connection| {
-                    lines.get(&line_of(connection)).is_some_and(|it| it.patch.adapter != adapter)
-                };
-                self.devices.used.retain(|(connection, _)| is_other(*connection));
+                self.devices.used.retain(|(connection, _)| !own.contains(connection));
             }
             device::Event::Line { line, state } => {
                 let connection = connection_of(line);
@@ -356,15 +393,9 @@ impl Connections {
                 }
             }
             device::Event::Settings { line, options } => {
-                if self.lines.contains_key(&line) {
-                    put(&mut self.devices.settings, connection_of(line), options);
-                }
+                put(&mut self.devices.settings, connection_of(line), options);
             }
             device::Event::Uses { line, device } => {
-                // The adapter that had the line before can be late.
-                if self.lines.get(&line).is_none_or(|it| it.patch.adapter != adapter) {
-                    return;
-                }
                 let (connection, used) = (connection_of(line), &mut self.devices.used);
                 match device {
                     Some(device) => put(used, connection, device),
@@ -510,7 +541,7 @@ mod tests {
             show.universes.insert(0, universe);
             show.profiles.insert("Test Pad".into(), Arc::new(profile));
             let lines = wanted_lines(&show);
-            let of = |connection| lines[&line_of(connection)].patch.options.clone();
+            let of = |connection| lines[&connection].patch.options.clone();
             assert!(of(Connection::Input(0)).is_empty());
             of(Connection::Feedback(0)).remove("MIDISendNoteOff")
         };

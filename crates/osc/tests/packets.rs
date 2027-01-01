@@ -16,7 +16,7 @@ mod steps;
 
 const FILE: &str = include_str!("../../../tools/reference/packets/osc.txt");
 /// Numbers of lines are free, and a universe can have both.
-const FEEDBACK: u32 = 1000;
+const FEEDBACK: u64 = 1000;
 
 struct Setup {
     rig: Rig,
@@ -34,7 +34,7 @@ impl Setup {
         Self { rig, receiver, input_port }
     }
 
-    fn open(&self, line: u32, universe: u16, role: Role, patch: Patch) {
+    fn open(&self, line: u64, universe: u16, role: Role, patch: Patch) {
         self.rig.open(line, universe, role, patch);
         self.rig.connected(line);
     }
@@ -110,7 +110,7 @@ fn frames_packets_and_lights_have_the_effect_that_they_have_in_qlc() {
             }
             "feedback" => {
                 let light = Light { value: bytes(&step.words[1..2])[0], variant: 0 };
-                let line = LineId(u32::from(step.number) + FEEDBACK);
+                let line = LineId(u64::from(step.number) + FEEDBACK);
                 setup.rig.adapter.light(line, channels[&step.words[2]], light);
                 assert_eq!(setup.receive(), step.sent[0], "{}", step.text);
                 sent += 1;

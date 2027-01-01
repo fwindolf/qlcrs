@@ -28,13 +28,13 @@ impl Rig {
         Self { adapter, events }
     }
 
-    pub fn open(&self, line: u32, universe: u16, role: Role, patch: Patch) {
+    pub fn open(&self, line: u64, universe: u16, role: Role, patch: Patch) {
         let settings = LineSettings { universe, role, patch, init: None, names: BTreeMap::new() };
         self.adapter.open(LineId(line), settings);
     }
 
     /// Sends a whole universe, which is dark after the first channels.
-    pub fn send(&self, line: u32, first: &[u8]) {
+    pub fn send(&self, line: u64, first: &[u8]) {
         let mut values = first.to_vec();
         values.resize(512, 0);
         self.adapter.send(LineId(line), Frame { values, used: 512, patched: 512 });
@@ -72,14 +72,14 @@ impl Rig {
     }
 
     #[track_caller]
-    pub fn wait_for(&self, line: u32, is_wanted: impl Fn(&LineState) -> bool) {
+    pub fn wait_for(&self, line: u64, is_wanted: impl Fn(&LineState) -> bool) {
         self.wait(|event| {
             matches!(event, Event::Line { line: found, state } if found.0 == line && is_wanted(state))
         });
     }
 
     #[track_caller]
-    pub fn connected(&self, line: u32) {
+    pub fn connected(&self, line: u64) {
         self.wait_for(line, |state| *state == LineState::Connected);
     }
 
@@ -94,7 +94,7 @@ impl Rig {
 
     /// The next values of inputs: the line, the channel and the value.
     #[track_caller]
-    pub fn inputs(&self, count: usize) -> Vec<(u32, u32, u8)> {
+    pub fn inputs(&self, count: usize) -> Vec<(u64, u32, u8)> {
         let mut values = Vec::new();
         if count == 0 {
             return values;

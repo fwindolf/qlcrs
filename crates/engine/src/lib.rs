@@ -31,6 +31,7 @@ use qlcrs_core::{
     Revision, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged,
     UNIVERSE_SIZE, UndoError, Values, VideoInfo, Waveform, is_address,
 };
+use qlcrs_device::LineId;
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::Original;
 use serde::de::DeserializeOwned;
@@ -243,7 +244,7 @@ impl Engine {
         self.show_changed(false);
         // These lines stay open, and would tell nothing until something changes.
         let open = self.connections.inputs();
-        let stays = |(universe, adapter): &(&u16, &String)| open.get(universe) == Some(adapter);
+        let stays = |(universe, line): &(&u16, &LineId)| open.get(universe) == Some(line);
         self.playback.take_inputs(&before, inputs.iter().filter(stays).map(|(id, _)| *id));
         // The snapshot is newer than all of them.
         self.events.clear();
@@ -795,11 +796,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_api::AdapterState;
     use qlcrs_core::{DeviceRef, Passthrough, Patch, Universe};
     use qlcrs_device as device;
-
-    use crate::connections::line_of;
 
     use super::*;
 
@@ -832,22 +830,26 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    fn with_input(adapter: &str, device: &str, passthrough: Option<Passthrough>) -> Show {
+        let device = DeviceRef { id: Some(device.into()), ..DeviceRef::default() };
+        let input = Some(Patch { adapter: adapter.into(), device, options: BTreeMap::new() });
+        let universe = Universe { input, passthrough, ..Universe::default() };
+        Show { universes: [(0, universe)].into(), ..Show::default() }
+    }
+
+    /// What the input of the first universe sends when its channel 3 goes to 90.
+    fn moved(engine: &Engine) -> device::Event {
+        let line = engine.connections.inputs()[&0];
+        device::Event::Input { line, channel: 3, value: 90, name: None }
+    }
+
     /// A desk that is passed on sends all the time, and each value would be written to the disk.
     #[test]
     fn an_input_that_passes_is_nothing_to_save() {
         for passthrough in [None, Some(Passthrough::Highest)] {
-            let mut show = Show::default();
-            show.universes.insert(0, Universe { passthrough, ..Universe::default() });
-            let mut engine = Engine::new(show, |_| None);
+            let mut engine = Engine::new(with_input("Desk", "A", passthrough), |_| None);
             engine.is_in_use = false;
-            engine.connections.devices.adapters.insert("Desk".into(), AdapterState::Running);
-            let input = device::Event::Input {
-                line: line_of(Connection::Input(0)),
-                channel: 3,
-                value: 90,
-                name: None,
-            };
-            engine.connections.reporter("Desk")(input);
+            engine.connections.reporter("Desk")(moved(&engine));
             engine.events();
             assert_eq!(engine.is_in_use, passthrough.is_none());
             engine.tick(Duration::from_millis(20));
@@ -857,30 +859,31 @@ mod tests {
 
     #[test]
     fn what_an_input_sent_stays_as_long_as_its_line() {
-        let show = |adapter: &str| {
-            let device = DeviceRef::default();
-            let input = Some(Patch { adapter: adapter.into(), device, options: BTreeMap::new() });
-            let passthrough = Some(Passthrough::Highest);
-            let universe = Universe { input, passthrough, ..Universe::default() };
-            Show { universes: [(0, universe)].into(), ..Show::default() }
-        };
+        let show = |adapter, device| with_input(adapter, device, Some(Passthrough::Highest));
         let tick = |engine: &mut Engine| {
             engine.tick(Duration::from_millis(20));
             engine.frames()[0][3]
         };
-        let mut engine = Engine::new(show("Desk"), |_| None);
-        let input = device::Event::Input {
-            line: line_of(Connection::Input(0)),
-            channel: 3,
-            value: 90,
-            name: None,
-        };
-        engine.connections.reporter("Desk")(input);
+        let mut engine = Engine::new(show("Desk", "A"), |_| None);
+        engine.connections.reporter("Desk")(moved(&engine));
         engine.events();
         assert_eq!(tick(&mut engine), 90);
-        for (adapter, light) in [("Desk", 90), ("Other", 0)] {
-            engine.open(None, show(adapter), Original::default(), Unsaved::default());
-            assert_eq!(tick(&mut engine), light, "{adapter}");
+        for (adapter, device, light) in [("Desk", "A", 90), ("Desk", "B", 0), ("Other", "B", 0)] {
+            engine.open(None, show(adapter, device), Original::default(), Unsaved::default());
+            assert_eq!(tick(&mut engine), light, "{adapter} {device}");
         }
+    }
+
+    #[test]
+    fn what_a_replaced_input_still_sends_does_not_count() {
+        let passthrough = Some(Passthrough::Highest);
+        let mut engine = Engine::new(with_input("Desk", "A", passthrough), |_| None);
+        let late = moved(&engine);
+        let universe = with_input("Desk", "B", passthrough).universes[&0].clone();
+        engine.apply("test", "Patch", vec![Command::PutUniverse(0, universe)]).unwrap();
+        engine.connections.reporter("Desk")(late);
+        engine.events();
+        engine.tick(Duration::from_millis(20));
+        assert_eq!(engine.frames()[0][3], 0);
     }
 }

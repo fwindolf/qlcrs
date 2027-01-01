@@ -62,18 +62,18 @@ impl Setup {
         std::fs::rename(new, self.folder.join("devices")).unwrap();
     }
 
-    pub fn open(&self, line: u32, role: Role, name: &str, options: &[(&str, &str)]) {
+    pub fn open(&self, line: u64, role: Role, name: &str, options: &[(&str, &str)]) {
         self.rig.open(line, line as u16, role, patch("Simulated", name, options));
     }
 
     /// Opens an output like an old project, which only knows the position of the device.
-    pub fn open_at(&self, line: u32, position: u32) {
+    pub fn open_at(&self, line: u64, position: u32) {
         let device = DeviceRef { line: Some(position), ..DeviceRef::default() };
         let patch = Patch { adapter: "Simulated".into(), device, options: BTreeMap::new() };
         self.rig.open(line, line as u16, Role::Output, patch);
     }
 
-    pub fn send_used(&self, line: u32, first: &[u8], used: u16) {
+    pub fn send_used(&self, line: u64, first: &[u8], used: u16) {
         let mut values = first.to_vec();
         values.resize(512, 0);
         self.adapter.send(LineId(line), Frame { values, used, patched: used });
