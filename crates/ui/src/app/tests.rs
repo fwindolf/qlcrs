@@ -140,7 +140,6 @@ fn a_dialog_covers_neither_blackout_nor_stop_all(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_dialog_leaves_the_grand_master_usable(cx: &mut TestAppContext) {
     let screen = asked_to_end("dialog-master", cx);
-    fade_in(cx);
     cx.update_window(screen.window, |_, window, cx| {
         window.render_frame(cx);
         let track = window.find("grand-master").bounds();
@@ -171,6 +170,7 @@ fn a_click_beside_a_question_does_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_same_question_is_asked_once(cx: &mut TestAppContext) {
     let screen = asked_to_end("dialog-once", cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
     // Right after it was closed, while it still fades out.
     fade_in(cx);
     screen.press(&["escape"], cx);

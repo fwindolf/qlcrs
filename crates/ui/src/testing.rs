@@ -92,6 +92,8 @@ pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
     let socket = format!("qlcrs-ui-{test}-{}", std::process::id());
     start_engine(&socket);
     cx.update(crate::init);
+    // Dialogs slide in real time, so on a slow computer a click would miss what it is for.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
     // There is no engine to start next to a test, so it keeps trying.
     let launch = Launch { socket: socket.clone(), resources: Some("unused".into()) };

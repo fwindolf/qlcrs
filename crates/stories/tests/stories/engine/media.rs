@@ -171,7 +171,8 @@ fn trigger_on_off() {
     stage.play(0, 1);
     let off = TriggersState { enabled: false, volume: 80 };
     assert_eq!(stage.state(EAR), WidgetState::AudioTriggers(off));
-    assert!(!hears_problem(&stage), "nobody needs it");
+    // The input may have told about it once more before it heard that it is off.
+    stage.until("nobody needs it", |stage| !hears_problem(stage));
 }
 
 fn trigger_bars() {

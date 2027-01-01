@@ -4,6 +4,8 @@ mod console;
 
 use std::panic::RefUnwindSafe;
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -175,6 +177,16 @@ pub fn is_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppConte
         window.try_find(id).is_some()
     })
     .unwrap()
+}
+
+/// Waits for something that is only drawn once the engine has answered a question.
+pub fn until_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+    let id = id.into();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !is_there(screen, id.clone(), cx) {
+        assert!(Instant::now() < until, "{id:?} does not appear");
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Switches the scene editor to "General" (0) or "All fixtures" (1).
@@ -1326,20 +1338,30 @@ fn curve_of_dimmer(session: &Session) -> Option<Vec<(u8, u8)>> {
     Some(show.modifiers[name].points.clone())
 }
 
+/// Opens the curve of the first channel of the dimmers. The engine reads it, and the list, first.
+fn open_curve(screen: &Screen, cx: &mut TestAppContext) {
+    click(screen, "curve-1-0", cx);
+    until_there(screen, ("curve-point", 0_usize), cx);
+    until_there(screen, SharedString::from("curve Invert"), cx);
+}
+
 /// Accepts the curve, and then the channels.
 fn take_curve(screen: &Screen, cx: &mut TestAppContext) {
     screen.click("curve", cx);
-    screen.press(&["enter"], cx);
-    cx.run_until_parked();
-    assert!(!is_there(screen, "curve", cx), "the window of the curve closes");
+    // Until the curve has come back from the engine, Enter does nothing.
+    let closes = (0..100).any(|_| {
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        !is_there(screen, "curve", cx)
+    });
+    assert!(closes, "the window of the curve closes");
     screen.click("take", cx);
 }
 
 fn channel_modifier() {
     in_fixtures("story-modifier", |screen, cx| {
         open_channels(screen, "dimmers", cx);
-        click(screen, "curve-1-0", cx);
-        screen.settle(cx);
+        open_curve(screen, cx);
         click(screen, "curve Invert", cx);
         screen.settle(cx);
         take_curve(screen, cx);
@@ -1361,8 +1383,7 @@ fn remove_channel_modifier() {
         apply(screen, commands, cx);
         screen.wait(cx, |session| curve_of_dimmer(session).is_some());
         open_channels(screen, "dimmers", cx);
-        click(screen, "curve-1-0", cx);
-        screen.settle(cx);
+        open_curve(screen, cx);
         assert!(sees(screen, "curve Mine", cx), "also one that only the show has");
         screen.click("unset-curve", cx);
         cx.run_until_parked();
@@ -1375,8 +1396,7 @@ fn edit_modifier() {
     let name = "story-edit-modifier";
     in_fixtures(name, |screen, cx| {
         open_channels(screen, "dimmers", cx);
-        click(screen, "curve-1-0", cx);
-        screen.settle(cx);
+        open_curve(screen, cx);
         // The one that is there to begin with, with a point more.
         screen.click("add-point", cx);
         type_into(screen, "curve-input", "100", cx);
@@ -1394,8 +1414,7 @@ fn edit_modifier() {
         type_into(screen, "curve-name", "Mine", cx);
         assert!(!sees(screen, "curve-taken", cx) && !sees(screen, "curve-replaces", cx));
         screen.click("save-curve", cx);
-        screen.settle(cx);
-        assert!(sees(screen, "curve Mine", cx));
+        until_there(screen, SharedString::from("curve Mine"), cx);
         take_curve(screen, cx);
         let drawn = vec![(0, 0), (100, 8), (255, 127)];
         screen.wait(cx, |session| curve_of_dimmer(session).as_ref() == Some(&drawn));
@@ -1405,8 +1424,7 @@ fn edit_modifier() {
         screen.click("channels", cx);
         screen.write("dimmers", cx);
         screen.click("expand-all", cx);
-        click(screen, "curve-1-0", cx);
-        screen.settle(cx);
+        open_curve(screen, cx);
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
             window.drag_to(("curve-point", 0_usize), ("curve-point", 1_usize), cx);
