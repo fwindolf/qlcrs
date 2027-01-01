@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::draft::{Draft, with_waiting};
 use crate::items::{self, Fields};
 use crate::link::{Link, unexpected};
+use crate::meaning;
 use crate::names::{Kind, Label};
 use crate::values::parse;
 
@@ -23,7 +24,7 @@ struct Arguments {
     dry_run: bool,
 }
 
-/// One of the three.
+/// One of the four.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Operation {
@@ -31,6 +32,7 @@ struct Operation {
     change: Option<String>,
     to: Option<Fields>,
     delete: Option<String>,
+    swap_lamps: Option<[String; 2]>,
 }
 
 pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
@@ -58,7 +60,7 @@ pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     let show = with_waiting(&before, waiting.iter());
     let amount = operations.len();
     let mut draft = Draft::new(show, format!("Agent/{}", name.replace('/', "-")), link);
-    draw_up(&mut draft, operations)?;
+    let mut notes = draw_up(&mut draft, operations)?;
     let Draft { show: after, commands, new, .. } = draft;
 
     // What is deleted is only in the show before.
@@ -67,7 +69,7 @@ pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
         Label(show, part).to_string()
     };
     let new: Vec<_> = new.iter().map(label).collect();
-    let notes = shared_triggers(&after, &commands);
+    notes.extend(shared_triggers(&before, &after, &commands));
     let proposal = |commands| Proposal { label: name.clone(), commands, blind: false, number };
     let edit = AgentEdit { task, edit: proposal(commands), dry_run };
     let (task, outcome) = match link.ask(Request::AgentEdit(edit))? {
@@ -118,8 +120,8 @@ pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     })
 }
 
-/// Translates the operations, in their order.
-fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<(), String> {
+/// Translates the operations, in their order. Gives what the agent should know about them.
+fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>, String> {
     let mut amounts = BTreeMap::<IdKind, u32>::new();
     for operation in &operations {
         let kind = operation.add.as_ref().and_then(|fields| fields.get("kind")?.as_str());
@@ -130,29 +132,56 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<(), String> 
     for (kind, amount) in amounts {
         draft.reserve(kind, amount)?;
     }
-    let mut deletions = Vec::new();
+    let (mut deletions, mut notes) = (Vec::new(), Vec::new());
     for (at, operation) in (1..).zip(operations) {
         let in_place = |error: String| format!("Operation {at}: {error} Nothing was changed.");
         match operation {
-            Operation { add: Some(fields), change: None, to: None, delete: None } => {
+            Operation {
+                add: Some(fields),
+                change: None,
+                to: None,
+                delete: None,
+                swap_lamps: None,
+            } => {
                 items::add(draft, fields).map_err(in_place)?;
             }
-            Operation { add: None, change: Some(text), to: Some(fields), delete: None } => {
+            Operation {
+                add: None,
+                change: Some(text),
+                to: Some(fields),
+                delete: None,
+                swap_lamps: None,
+            } => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 let label = draft.label(&part);
                 items::change(draft, &part, fields)
                     .map_err(|error| in_place(format!("{label}: {error}")))?;
             }
-            Operation { add: None, change: None, to: None, delete: Some(text) } => {
+            Operation {
+                add: None,
+                change: None,
+                to: None,
+                delete: Some(text),
+                swap_lamps: None,
+            } => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 if items::delete(draft, &part).is_err() {
                     deletions.push((at, part));
                 }
             }
+            Operation {
+                add: None,
+                change: None,
+                to: None,
+                delete: None,
+                swap_lamps: Some(both),
+            } => {
+                notes.extend(meaning::swap_lamps(draft, &both).map_err(in_place)?);
+            }
             _ => {
                 return Err(in_place(
-                    "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}} or \
-                     {\"delete\": \"...\"}."
+                    "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}}, \
+                     {\"delete\": \"...\"} or {\"swap_lamps\": [\"...\", \"...\"]}."
                         .into(),
                 ));
             }
@@ -172,7 +201,7 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<(), String> 
             return Err(reason);
         }
     }
-    Ok(())
+    Ok(notes)
 }
 
 pub fn reasons(
@@ -192,12 +221,13 @@ pub fn reasons(
     reasons.collect()
 }
 
-/// Which keys and controls of the widgets in the edit operate something else, too. QLC+ allows that.
-fn shared_triggers(show: &Show, commands: &[Command]) -> Vec<String> {
+/// Which keys and controls that the edit gives to widgets operate something else, too. QLC+ allows that.
+fn shared_triggers(before: &Show, show: &Show, commands: &[Command]) -> Vec<String> {
     let mut notes = Vec::new();
     for command in commands {
         let Command::PutWidget(id, widget) = command else { continue };
-        for own in widget.triggers() {
+        let old = before.console.get(id).map(|widget| widget.triggers()).unwrap_or_default();
+        for own in widget.triggers().into_iter().filter(|own| !old.contains(own)) {
             let control = |trigger: &Trigger| trigger.control.map(|it| (it.universe, it.channel));
             let is_same = |other: &Trigger| {
                 (own.key.is_some() && own.key == other.key)

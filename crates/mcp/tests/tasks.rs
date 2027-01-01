@@ -257,6 +257,81 @@ fn two_rows_of_pads_are_swapped_in_one_step() {
 }
 
 #[test]
+fn lamps_are_swapped_by_what_they_mean() {
+    let (mut user, mut agent) = start("swap");
+    // Two lamps of their own, so that nothing else in the show is for them.
+    let lamp = user.now().show.fixtures[&FixtureId(0)].clone();
+    let (outer, inner) = (FixtureId(900), FixtureId(901));
+    let mut setup = Vec::new();
+    for (id, name) in [(outer, "Outer"), (inner, "Inner")] {
+        let (universe, address) = (20 + id.0 as u16 - 900, 0);
+        setup.push(Command::PutFixture(
+            id,
+            Fixture { name: name.into(), universe, address, ..lamp.clone() },
+        ));
+    }
+    let warm = user.now().show.functions[&WARM].clone();
+    let button = |lamp: u32, row: u32| {
+        let id = 900 + 10 * lamp + row;
+        let values = [(FixtureId(900 + lamp), [(0, 255)].into())].into();
+        let scene = Scene { values, ..Scene::default() };
+        let name = format!("{} {row}", ["Outer", "Inner"][lamp as usize]);
+        let scene =
+            Function { name: name.clone(), kind: FunctionKind::Scene(scene), ..warm.clone() };
+        let button = Button {
+            action: ButtonAction::Toggle { function: Some(FunctionId(id)), level: None },
+            trigger: Trigger::default(),
+            icon: None,
+        };
+        let widget = Widget {
+            parent: Some(FRAME),
+            page: 0,
+            layer: 0,
+            caption: name,
+            area: Area { x: 2000 + lamp as i32 * 100, y: row as i32 * 50, width: 50, height: 50 },
+            style: Style::default(),
+            kind: WidgetKind::Button(button),
+        };
+        [Command::PutFunction(FunctionId(id), scene), Command::PutWidget(WidgetId(id), widget)]
+    };
+    setup.extend(
+        [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2)].into_iter().flat_map(|(a, b)| button(a, b)),
+    );
+    user.edit(setup);
+
+    let got = agent.call("get", json!({ "items": ["widget:900"] }))["items"][0].clone();
+    assert_eq!(got["does"]["lamps"], json!(["fixture:900 (Outer)"]), "{got}");
+    let like = agent.call("find", json!({ "like": "widget:900" }))["found"].clone();
+    let like: Vec<_> = like.as_array().unwrap().iter().collect();
+    let other = like.iter().find(|line| line["item"] == "widget:901 (Outer 1)").unwrap();
+    assert!(texts(&other["same"]).contains(&"lamps"), "{other}");
+
+    // A lamp by its name, and a widget that is for the other one.
+    let edit = json!({ "new_task": "Swap", "operations": [{ "swap_lamps": ["fixture:900", "widget:911"] }] });
+    let answer = agent.call("edit", edit);
+    assert_eq!(
+        texts(&answer["notes"]),
+        ["widget:912 (Inner 2) has no partner and stays as it is."]
+    );
+    let waiting = user.waiting();
+    assert_eq!(waiting.parts.len(), 4);
+    user.ask(Request::AcceptChange { change: waiting.id, parts: waiting.parts, always: false })
+        .unwrap();
+    let show = &user.now().show;
+    let captions = [900, 901, 910, 911, 912].map(|id| &*show.console[&WidgetId(id)].caption);
+    assert_eq!(captions, ["Inner 0", "Inner 1", "Outer 0", "Outer 1", "Inner 2"]);
+
+    for (both, hint) in [
+        (["fixture:900", "widget:910"], "cannot change places with itself"),
+        (["fixture:900", "widget:0"], "has no lamps"),
+    ] {
+        let edit = json!({ "new_task": "Swap", "operations": [{ "swap_lamps": both }] });
+        let refused = agent.fail("edit", edit);
+        assert!(refused.contains(hint), "{refused}");
+    }
+}
+
+#[test]
 fn a_new_lamp_does_what_its_neighbour_does() {
     let (mut user, mut agent) = start("like-the-other");
     let old = agent.call("get", json!({ "items": ["fixture:0"] }))["items"][0].clone();

@@ -8,10 +8,6 @@ use qlcrs_core::{
 };
 use serde_json::{Value, json};
 
-fn texts(list: &Value) -> Vec<&str> {
-    list.as_array().unwrap().iter().filter_map(Value::as_str).collect()
-}
-
 /// Other kinds need those before them.
 const KINDS: [&str; 21] = [
     "fixture_type",

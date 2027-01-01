@@ -223,7 +223,7 @@ pub(crate) fn palette_values(show: &Show, scene: &Scene) -> Values {
 }
 
 /// Each fixture once, in the order of their first heads, row by row.
-fn fixtures_of(group: &FixtureGroup) -> Vec<FixtureId> {
+pub(crate) fn fixtures_of(group: &FixtureGroup) -> Vec<FixtureId> {
     let mut heads: Vec<_> = group.heads.iter().collect();
     heads.sort_by_key(|head| (head.y, head.x));
     let mut known = BTreeSet::new();

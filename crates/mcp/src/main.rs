@@ -9,6 +9,7 @@ mod edit;
 mod find;
 mod items;
 mod link;
+mod meaning;
 mod names;
 mod output;
 mod overview;

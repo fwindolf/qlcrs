@@ -23,6 +23,7 @@ mod history;
 mod java_script;
 mod matrix;
 mod matrix_widget;
+mod meaning;
 mod monitor;
 mod pad;
 mod palette;
@@ -40,6 +41,7 @@ mod show;
 mod simple_desk;
 mod sound;
 mod stage;
+mod swap;
 mod timeline;
 mod triggers;
 mod universes;
@@ -85,6 +87,7 @@ pub use matrix_widget::{
     FIRST_MATRIX_CONTROL, MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting,
     MatrixState, MatrixWidget, Primary,
 };
+pub use meaning::{Aspect, Likeness, Meaning, Meanings};
 pub use monitor::{Backdrop, Monitor};
 pub use pad::{Aimed, PadAction, PadState};
 pub use palette::{Fan, FanAxis, FanOrder, FanShape, Look, Palette, PaletteId};
@@ -115,5 +118,6 @@ pub use simple_desk::{
 };
 pub use sound::{Sound, SoundId, SoundInfo, VideoInfo, Waveform};
 pub use stage::{Place, StagePlan, StageView};
+pub use swap::Swap;
 pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};
 pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

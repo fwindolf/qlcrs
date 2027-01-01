@@ -38,6 +38,10 @@
           "type": "string",
           "description": "Only what uses this item, by name, or by a reference such as function:12."
         },
+        "like": {
+          "type": "string",
+          "description": "Only widgets that are like this one. `same` tells in what: lamps, lamp_type or colour."
+        },
         "library": {
           "type": "boolean",
           "description": "Look in the library instead of the show."
@@ -60,7 +64,7 @@
   {
     "name": "get",
     "title": "Get items",
-    "description": "All fields of items, as `edit` takes them, and what uses them. Of a fixture also its channels and heads, and of a universe the colours that its controller can show.",
+    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, and of a universe the colours that its controller can show.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -184,6 +188,13 @@
               "delete": {
                 "type": "string",
                 "description": "The item to delete, by name, or by a reference such as function:12."
+              },
+              "swap_lamps": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Exchanges what two sets of lamps have on the whole console: functions, names, looks and pad lights. The places, controls and keys stay. Name a fixture or a group for each set, or a function or widget that is for exactly these lamps. `notes` lists the widgets without a partner."
               }
             },
             "additionalProperties": false

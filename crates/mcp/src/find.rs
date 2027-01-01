@@ -1,13 +1,15 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use qlcrs_api::{Answer, Request};
-use qlcrs_core::{Command, FunctionId, FunctionKind, Part, Show};
+use qlcrs_core::{Command, FunctionId, FunctionKind, Meanings, Part, Show};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::draft::with_waiting;
 use crate::items::{self, Fields};
 use crate::link::{Link, unexpected};
+use crate::meaning;
 use crate::names::{Kind, Label, find as find_item, kind_of, name_of};
 use crate::values::parse;
 
@@ -22,6 +24,7 @@ struct Wanted {
     kind: Option<String>,
     folder: Option<String>,
     uses: Option<String>,
+    like: Option<String>,
     library: bool,
     skip: usize,
 }
@@ -30,16 +33,19 @@ pub fn find(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     let wanted: Wanted = parse(arguments)?;
     let text = wanted.text.to_lowercase();
     if wanted.library {
-        if wanted.folder.is_some() || wanted.uses.is_some() {
-            return Err("`folder` and `uses` are for the show, not for the library.".into());
+        if wanted.folder.is_some() || wanted.uses.is_some() || wanted.like.is_some() {
+            return Err("`folder`, `uses` and `like` are for the show, not for the library.".into());
         }
         return find_in_library(link, &text, wanted.kind.as_deref(), wanted.skip);
     }
     let show = &link.connect()?.now().show;
     let used = wanted.uses.map(|text| find_item(show, &BTreeSet::new(), &text, &Kind::ALL));
-    let parts = match used.transpose()? {
-        Some(part) => users(show, &part),
-        None => Kind::ALL.into_iter().flat_map(|kind| kind.items(show)).collect(),
+    let like = wanted.like.map(|text| meaning::like(show, &text)).transpose()?;
+    let parts = match (used.transpose()?, &like) {
+        (Some(_), Some(_)) => return Err("Give either `uses` or `like`.".into()),
+        (Some(part), None) => users(show, &part),
+        (None, Some(like)) => like.keys().cloned().collect(),
+        (None, None) => Kind::ALL.into_iter().flat_map(|kind| kind.items(show)).collect(),
     };
     let is_wanted = |part: &Part| {
         let is_kind = |kind: &str| {
@@ -80,6 +86,9 @@ pub fn find(link: &mut Link, arguments: Fields) -> Result<Value, String> {
                 }
             }
             _ => {}
+        }
+        if let Some(why) = like.as_ref().and_then(|like| like.get(*part)) {
+            line["same"] = json!(why);
         }
         line
     }))
@@ -207,12 +216,14 @@ pub fn get(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     let connection = link.connect()?;
     let show = &connection.now().show;
     let after = with_waiting(show, connection.waiting());
+    // Only for those who ask for something that has a meaning.
+    let (meanings, meanings_after) = (OnceCell::new(), OnceCell::new());
     let items = items.iter().map(|text| {
-        let (show, part) = match find_item(show, &BTreeSet::new(), text, &Kind::ALL) {
-            Ok(part) => (&**show, part),
+        let (show, meanings, part) = match find_item(show, &BTreeSet::new(), text, &Kind::ALL) {
+            Ok(part) => (&**show, &meanings, part),
             // It can wait for the user.
             Err(error) => match find_item(&after, &BTreeSet::new(), text, &Kind::ALL) {
-                Ok(part) => (&after, part),
+                Ok(part) => (&after, &meanings_after, part),
                 Err(_) => return json!({ "item": text, "error": error }),
             },
         };
@@ -222,6 +233,12 @@ pub fn get(link: &mut Link, arguments: Fields) -> Result<Value, String> {
         });
         if let Some(info) = items::info(show, &part) {
             item["info"] = info;
+        }
+        if matches!(part, Part::Function(_) | Part::Widget(_)) {
+            let meanings = meanings.get_or_init(|| Meanings::of(show));
+            if let Some(does) = meaning::does(show, meanings, &part) {
+                item["does"] = does;
+            }
         }
         let change = connection.waiting().find(|change| change.parts.contains(&part));
         if let Some(change) = change {
