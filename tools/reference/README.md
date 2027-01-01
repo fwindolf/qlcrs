@@ -271,6 +271,9 @@ have is also saved as a `.qxmt` file beside the show, and saving says where to c
 The input profiles that the show uses are in the file as well, and as `.qxi` files beside the show if QLC+ does not
 have them. QLC+ finds them there, so saving only says something if it would take another one with the same name.
 Those of the library count more here, because a profile describes the controller and not the show.
+The file only has the name of a matrix script. If the library has another one with this name, saving says so.
+A step of a sequence can set a channel to zero that the scene of the sequence lights. QLC+ plays that, but leaves the zero
+out when it saves the project itself. After that, the step has the value of the scene.
 
 ## Texts, pictures and sound in matrices
 

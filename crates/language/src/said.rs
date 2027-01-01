@@ -50,6 +50,7 @@ pub const SAID: &[&str] = &[
     "its own folder in QLC+",
     "{what}, which was not in the show",
     "input profile {name}, which is another one in the library",
+    "matrix script {name}, which is another one in the library",
     "cues of playback {number}",
     "function that starts with the show",
     "size of the console",

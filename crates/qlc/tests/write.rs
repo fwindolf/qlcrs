@@ -1197,3 +1197,27 @@ fn sliders_of_qlc_5_stay_what_they_are() {
         assert_eq!(open(&file).show.console, import.show.console, "{file}");
     }
 }
+
+#[test]
+fn a_show_without_widgets_keeps_its_console() {
+    let file = format!("<Workspace><Engine>{DIMMERS}</Engine></Workspace>");
+    let mut import = open(&file);
+    assert!(!import.original.write(&import.show).contains("VirtualConsole"));
+    import.show.grand_master = GrandMaster { control: Some((1, 2)), ..GrandMaster::default() };
+    let master = import.show.grand_master;
+    assert_eq!(open(&import.original.write(&import.show)).show.grand_master, master);
+    import.show.grand_master = GrandMaster::default();
+    import.show.console_size = ConsoleSize { width: 800, height: 600 };
+    let again = open(&import.original.write(&import.show)).show;
+    assert_eq!(again.console_size, import.show.console_size);
+}
+
+#[test]
+fn names_a_script_that_is_another_one_in_the_library() {
+    let mut import = open(SHOW);
+    let (name, source) = import.show.scripts.first_key_value().unwrap();
+    let (name, other) = (name.clone(), format!("{source}// changed"));
+    import.show.scripts.insert(name.clone(), other.into());
+    let expected = format!("matrix script {name}, which is another one in the library");
+    assert_eq!(differences(&import), [expected]);
+}

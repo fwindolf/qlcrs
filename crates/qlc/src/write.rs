@@ -209,7 +209,8 @@ impl Original {
 
         let known = file.children.iter().position(|child| child.name == "VirtualConsole");
         let console = known.map(|at| file.children.remove(at));
-        if console.is_some() || !show.console.is_empty() {
+        let parts = |show: &Show| (show.console_size, show.grand_master);
+        if console.is_some() || !show.console.is_empty() || parts(show) != parts(&self.show) {
             let console = console.unwrap_or_else(|| Element::new("VirtualConsole"));
             let at = known.unwrap_or_else(|| file.place_for("VirtualConsole", FILE));
             file.children.insert(at, console::write(console, before, after));
@@ -294,6 +295,12 @@ impl Original {
             let name = profile.name();
             if again.profiles.get(&name).is_some_and(|other| other != profile) {
                 names.push(format!("input profile {name}, which is another one in the library"));
+            }
+        }
+        // The file only has the name of a script.
+        for (name, source) in &show.scripts {
+            if again.scripts.get(name).is_some_and(|other| other != source) {
+                names.push(format!("matrix script {name}, which is another one in the library"));
             }
         }
         for (id, stack) in &show.cue_stacks {

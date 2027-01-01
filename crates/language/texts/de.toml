@@ -1833,6 +1833,7 @@
 "later edits need it: {error}" = "spätere Änderungen brauchen es: {error}"
 "let scripts start other programs" = "Skripte andere Programme starten lassen"
 "manage projects and the engine" = "Projekte und die Engine verwalten"
+"matrix script {name}, which is another one in the library" = "Matrix-Skript {name}, in der Bibliothek ist es ein anderes"
 "matrix widget {id} has a control for a colour that does not exist" = "Matrix-Widget {id} hat ein Bedienelement für eine Farbe, die es nicht gibt"
 "mm" = "mm"
 "more than {most} elements are inside each other" = "mehr als {most} Elemente sind ineinander"
