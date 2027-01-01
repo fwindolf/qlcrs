@@ -3,6 +3,7 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
@@ -555,9 +556,11 @@ impl<R: Fn(Event)> Supervisor<R> {
         let shared = self.shared.clone();
         let writer = thread::spawn(move || write_requests(&shared, input));
         let signals = self.signals.clone();
-        let reader = thread::spawn(move || read_replies(BufReader::new(output), &signals));
+        let newest_answer = Arc::<AtomicU64>::default();
+        let newest = newest_answer.clone();
+        let reader = thread::spawn(move || read_replies(BufReader::new(output), &signals, &newest));
 
-        let outcome = self.watch();
+        let outcome = self.watch(&newest_answer);
 
         self.shared.lock().ended = true;
         self.shared.changed.notify_all();
@@ -620,25 +623,29 @@ impl<R: Fn(Event)> Supervisor<R> {
         true
     }
 
-    fn watch(&self) -> Outcome {
+    /// `newest_answer` is the number of the last ping that the program has answered.
+    fn watch(&self, newest_answer: &AtomicU64) -> Outcome {
         let mut number = 0;
         let mut running = false;
         let mut asked = Instant::now();
-        let mut answered = true;
         loop {
             self.end_late_questions();
-            if answered && (number == 0 || asked.elapsed() >= PING_INTERVAL) {
+            // Not from the queue, where an answer can wait behind many inputs.
+            let is_answered = newest_answer.load(Ordering::Relaxed) == number;
+            let limit = if running { ANSWER_WITHIN } else { START_WITHIN };
+            if !is_answered && asked.elapsed() >= limit {
+                return Outcome::Failed("the adapter does not answer".into());
+            }
+            if is_answered && (number == 0 || asked.elapsed() >= PING_INTERVAL) {
                 number += 1;
                 asked = Instant::now();
-                answered = false;
                 self.shared.lock().ping = Some(number);
                 self.shared.changed.notify_all();
             }
             match self.received.recv_timeout(
                 PING_INTERVAL.saturating_sub(asked.elapsed()).max(Duration::from_millis(10)),
             ) {
-                Ok(Signal::Reply(Reply::Pong { number: answer })) => {
-                    answered |= answer == number;
+                Ok(Signal::Reply(Reply::Pong { .. })) => {
                     if !running {
                         running = true;
                         (self.report)(Event::Running);
@@ -710,13 +717,7 @@ impl<R: Fn(Event)> Supervisor<R> {
                 Ok(Signal::Closed) => return Outcome::Failed(String::new()),
                 Ok(Signal::Restart) => return Outcome::Failed("restarted by hand".into()),
                 Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => return Outcome::Stop,
-                // Only here, so that an answer that waits to be read is never overlooked.
-                Err(RecvTimeoutError::Timeout) => {
-                    let limit = if running { ANSWER_WITHIN } else { START_WITHIN };
-                    if !answered && asked.elapsed() >= limit {
-                        return Outcome::Failed("the adapter does not answer".into());
-                    }
-                }
+                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
@@ -773,11 +774,14 @@ fn write_all(input: &mut impl Write, requests: &[Request]) -> io::Result<()> {
     input.flush()
 }
 
-fn read_replies(output: impl BufRead, signals: &Sender<Signal>) {
+fn read_replies(output: impl BufRead, signals: &Sender<Signal>, newest_answer: &AtomicU64) {
     for line in output.lines() {
         let Ok(line) = line else { break };
         match serde_json::from_str(&line) {
             Ok(reply) => {
+                if let Reply::Pong { number } = reply {
+                    newest_answer.store(number, Ordering::Relaxed);
+                }
                 let _ = signals.send(Signal::Reply(reply));
             }
             Err(error) => eprintln!("reply of an adapter ignored: {error}"),

@@ -10,6 +10,7 @@ use qlcrs_device::{Adapter, Event, Frame, Light, LineId, LineSettings, LineState
 const LINE: LineId = LineId(1);
 const CRASH: u8 = 1;
 const HANG: u8 = 2;
+const HANG_WHILE_INPUTS_ARRIVE: u8 = 3;
 
 fn faulty() -> PathBuf {
     env!("CARGO_BIN_EXE_faulty").into()
@@ -74,9 +75,9 @@ fn fail(fault: u8) -> (String, Duration) {
     wait_for(&events, got(9));
     let failed = Instant::now();
     adapter.send(LINE, frame(fault));
-    if fault == HANG {
+    if fault != CRASH {
         // Before the next frame replaces it.
-        wait_for(&events, got(HANG));
+        wait_for(&events, got(fault));
         adapter.send(LINE, frame(7));
     }
     let Event::Stopped { reason } = wait_for(&events, stopped) else { unreachable!() };
@@ -99,6 +100,12 @@ fn a_crash_is_over_in_less_than_a_second() {
 #[test]
 fn a_hang_is_over_in_less_than_a_second() {
     let reason = within(Duration::from_secs(1), || fail(HANG));
+    assert_eq!(reason, "the adapter does not answer");
+}
+
+#[test]
+fn a_hang_is_noticed_while_a_controller_sends_without_a_pause() {
+    let reason = within(Duration::from_secs(1), || fail(HANG_WHILE_INPUTS_ARRIVE));
     assert_eq!(reason, "the adapter does not answer");
 }
 

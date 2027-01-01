@@ -1,7 +1,7 @@
 //! An adapter for tests that fails on demand. The first value of a frame decides what it does.
 
 use std::process::exit;
-use std::thread::sleep;
+use std::thread::{sleep, spawn};
 use std::time::Duration;
 
 use qlcrs_core::{DeviceRef, Levels, Listener, RdmAnswer, RdmQuestion};
@@ -28,6 +28,18 @@ impl Driver for Faulty {
             Request::Frame { frame, .. } if frame.values[0] == 1 => exit(2),
             Request::Frame { line, frame } if frame.values[0] == 2 => {
                 replies.line(line, LineState::Failed("got 2".into()));
+                sleep(Duration::MAX);
+            }
+            // Hangs, while its device goes on.
+            Request::Frame { line, frame } if frame.values[0] == 3 => {
+                replies.line(line, LineState::Failed("got 3".into()));
+                let replies = replies.clone();
+                spawn(move || {
+                    loop {
+                        replies.send(Reply::Input { line, channel: 0, value: 3 });
+                        sleep(Duration::from_millis(1));
+                    }
+                });
                 sleep(Duration::MAX);
             }
             // The only way to tell the test what arrived.
