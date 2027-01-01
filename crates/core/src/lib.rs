@@ -2,6 +2,7 @@
 //!
 //! This crate does no I/O and reads no clock, so everything in it can be tested directly.
 
+mod abilities;
 mod aim;
 mod beat;
 mod channels_group;
@@ -14,6 +15,7 @@ mod desk;
 mod dial;
 mod dump;
 pub mod duration;
+mod effects;
 mod efx;
 mod fixture;
 mod font;
@@ -71,6 +73,7 @@ pub use desk::{
 };
 pub use dial::{DialAction, Tapping};
 pub use dump::Dump;
+pub use effects::{EffectNumbers, EffectWish, Effects, WishedPattern};
 pub use efx::{Axis, Drives, Efx, EfxFixture, EfxPreview, Shape, Spread, gradient};
 pub use fixture::{
     Alias, Capability, ChannelDef, ChannelGroup, Colour, FixtureDef, FixtureMode, Head, Merge,

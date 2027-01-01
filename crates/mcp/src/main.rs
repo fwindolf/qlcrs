@@ -6,6 +6,7 @@ mod check;
 mod describe;
 mod draft;
 mod edit;
+mod effects;
 mod find;
 mod items;
 mod link;

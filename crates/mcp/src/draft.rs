@@ -39,12 +39,17 @@ impl<'a> Draft<'a> {
         Self { show, commands, new, folder, link, ids }
     }
 
-    /// Gets numbers that nobody else uses.
+    /// The first of as many numbers in a row that nobody else uses.
+    pub fn take_ids(&mut self, kind: IdKind, count: u32) -> Result<u32, String> {
+        match self.link.ask(Request::NewIds { kind, count })? {
+            Answer::NewIds(first) => Ok(first),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Gets numbers for [`next_id`](Self::next_id).
     pub fn reserve(&mut self, kind: IdKind, count: u32) -> Result<(), String> {
-        let first = match self.link.ask(Request::NewIds { kind, count })? {
-            Answer::NewIds(first) => first,
-            other => return Err(unexpected(&other)),
-        };
+        let first = self.take_ids(kind, count)?;
         // The last one is taken first.
         self.ids.insert(kind, (first..first + count).rev().collect());
         Ok(())

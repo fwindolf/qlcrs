@@ -456,8 +456,7 @@ fn a_new_lamp_does_what_its_neighbours_do() {
     let both = |a: [u8; 2], b: [u8; 2]| {
         scene(&[(LEFT, 0, a[0]), (LEFT, 4, a[1]), (RIGHT, 0, b[0]), (RIGHT, 4, b[1])])
     };
-    let mut efx = Efx::default();
-    efx.fixtures = [(LEFT, false), (RIGHT, true)]
+    let fixtures = [(LEFT, false), (RIGHT, true)]
         .map(|(fixture, backward)| EfxFixture {
             fixture,
             head: 0,
@@ -466,6 +465,7 @@ fn a_new_lamp_does_what_its_neighbours_do() {
             start_offset: 0,
         })
         .into();
+    let efx = Efx { fixtures, ..Efx::default() };
     let mut history = show(vec![
         both([255, 7], [255, 7]),
         both([255, 10], [255, 200]),

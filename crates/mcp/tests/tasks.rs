@@ -505,3 +505,34 @@ fn a_new_lamp_joins_its_neighbours_and_asks_where_they_differ() {
         (value("Alike"), value("Apart")) == (Some(9), Some(2))
     });
 }
+
+#[test]
+fn effects_for_lamps_come_as_one_change() {
+    let (mut user, mut agent) = start("effects");
+    let before = user.now().show.functions.len();
+    let wanted = json!({
+        "new_task": "Effects for the first lamp",
+        "folder": "New/Effects",
+        "groups": { "First": ["fixture:0"] },
+        "colours": [{ "name": "Warm", "colour": "#ff8800" }],
+    });
+    let mut dry = wanted.clone();
+    dry["dry_run"] = true.into();
+    let tried = agent.call("build_effects", dry);
+    assert!(!tried["would_change"].as_array().unwrap().is_empty(), "{tried}");
+    assert_eq!(user.now().show.functions.len(), before);
+
+    let answer = agent.call("build_effects", wanted.clone());
+    assert!(answer["applied"].as_u64().is_some_and(|count| count > 1), "{answer}");
+    assert!(!texts(&answer["new"]).is_empty(), "{answer}");
+    user.until(|now| now.show.functions.len() > before);
+    let after = user.now().show.clone();
+    assert!(after.functions.values().any(|it| it.folder.starts_with("New/Effects/First")));
+    // All of it goes together.
+    user.ask(Request::UndoTask(answer["task"].as_u64().unwrap())).unwrap();
+    user.until(|now| now.show.functions.len() == before);
+
+    let mut wrong = wanted;
+    wrong["groups"] = json!({ "First": ["Nowhere"] });
+    assert!(agent.fail("build_effects", wrong).contains("Nowhere"));
+}

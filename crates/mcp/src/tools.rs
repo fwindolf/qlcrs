@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::items::Fields;
 use crate::link::Link;
-use crate::{changes, check, describe, edit, find, output, overview};
+use crate::{changes, check, describe, edit, effects, find, output, overview};
 
 /// What an agent sees of the tools.
 const TOOLS: &str = include_str!("tools.json");
@@ -40,6 +40,7 @@ pub fn call(link: &mut Link, name: &str, arguments: Fields) -> Result<Report, In
         "read_output" => output::read_output(link, arguments),
         "describe" => describe::describe(arguments),
         "edit" => edit::edit(link, arguments),
+        "build_effects" => effects::build_effects(link, arguments),
         _ => match changes::changes(link, arguments) {
             Ok(Outcome::Done(answer)) => Ok(answer),
             Ok(Outcome::Wait(until)) => return Err(until),
@@ -47,7 +48,7 @@ pub fn call(link: &mut Link, name: &str, arguments: Fields) -> Result<Report, In
         },
     };
     let is_error = result.is_err();
-    let key = if name == "edit" { "refused" } else { "error" };
+    let key = if matches!(name, "edit" | "build_effects") { "refused" } else { "error" };
     let content = result.unwrap_or_else(|error| json!({ key: error }));
     Ok(Report { content: with_news(link, content), is_error })
 }

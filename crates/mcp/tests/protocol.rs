@@ -32,6 +32,7 @@ fn clients_of_all_versions_get_the_tools() {
         "read_output",
         "describe",
         "edit",
+        "build_effects",
         "changes",
     ];
     assert!(names.eq(expected.iter()));

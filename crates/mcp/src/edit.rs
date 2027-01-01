@@ -47,6 +47,20 @@ enum Names {
 
 pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     let Arguments { new_task, task, operations, dry_run } = parse(arguments)?;
+    submit(link, new_task, task, dry_run, |draft| {
+        let amount = operations.len();
+        Ok((amount, draw_up(draft, operations)?))
+    })
+}
+
+/// Makes one edit. `draw` fills it, and gives how much it does and what the agent should know about it.
+pub fn submit(
+    link: &mut Link,
+    new_task: Option<String>,
+    task: Option<u64>,
+    dry_run: bool,
+    draw: impl FnOnce(&mut Draft) -> Result<(usize, Vec<String>), String>,
+) -> Result<Value, String> {
     let task = match (new_task, task) {
         (Some(name), None) => TaskRef::New(name),
         (None, Some(number)) => TaskRef::Known(number),
@@ -68,9 +82,8 @@ pub fn edit(link: &mut Link, arguments: Fields) -> Result<Value, String> {
     };
     let waiting: Vec<WaitingChange> = connection.waiting().cloned().collect();
     let show = with_waiting(&before, waiting.iter());
-    let amount = operations.len();
     let mut draft = Draft::new(show, format!("Agent/{}", name.replace('/', "-")), link);
-    let mut notes = draw_up(&mut draft, operations)?;
+    let (amount, mut notes) = draw(&mut draft)?;
     let Draft { show: after, commands, new, .. } = draft;
 
     // What is deleted is only in the show before.

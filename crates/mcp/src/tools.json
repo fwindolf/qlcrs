@@ -245,6 +245,148 @@
     }
   },
   {
+    "name": "build_effects",
+    "title": "Build effects",
+    "description": "Builds a set of functions for lamps from what their types can do: brightness, colours, a colour change, waves, strobes, gobos, prisms, zoom, patterns, positions and movements. It never uses fog, fans or lasers. `notes` tells what it left out, and why. It follows the same rules as `edit`. Look at what it would build with `dry_run` first, if the user has not said for which lamps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "new_task": {
+          "type": "string",
+          "description": "Starts a task. In the language of the user, in one line of at most 60 characters, what they want, such as \"Warmer scenes\". The user sees it.",
+          "maxLength": 60
+        },
+        "task": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Goes on with a task of yours, by its number."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only check it, and change nothing."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Where the functions go. Building again with the same folder changes them instead of adding more. Without it, the folder of the task."
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "description": "Names with the lamps of each group, from left to right. Without it, one group for each type of lamp in the show."
+        },
+        "colours": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "colour": {
+                "type": "string",
+                "description": "Such as #ff8800."
+              }
+            },
+            "required": [
+              "name",
+              "colour"
+            ],
+            "additionalProperties": false
+          },
+          "description": "In the order of the colour change. Without it, eight usual ones."
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "description": "Names with points that moving lamps aim at, in metres: from the left, from the floor, from the back. Only for lamps with a place on the stage."
+        },
+        "round": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "How long one round of a movement or wave takes, such as \"6s\", or in milliseconds. Usually 6s."
+        },
+        "swing": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180,
+          "description": "How far a movement goes to each side, in degrees. Usually 25."
+        },
+        "programs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Scenes from programs that the lamps have themselves, such as the effects of a controller for LED strips: a name, and for each channel the name of a range or a value from 0 to 255."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string",
+                "description": "A pattern script of the show or the library."
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "colours": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names from `colours`."
+              },
+              "step": {
+                "type": [
+                  "string",
+                  "integer"
+                ],
+                "description": "How long each picture stays. Usually 100ms."
+              }
+            },
+            "required": [
+              "name",
+              "script"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Patterns over the heads of each group. Without it, seven usual ones. An empty list is for none."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "changes",
     "title": "Your changes",
     "description": "Lists your tasks and what waits for the user. It can also wait for a decision, withdraw a change that waits, or undo a whole task.",

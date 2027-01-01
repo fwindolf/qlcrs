@@ -37,8 +37,8 @@ impl Duty {
     }
 
     fn in_function(function: &Function, lamp: FixtureId) -> Self {
-        let mut duty = Self::default();
-        duty.values = function.values().iter().map(|values| values.get(&lamp).cloned()).collect();
+        let values = function.values().iter().map(|values| values.get(&lamp).cloned()).collect();
+        let mut duty = Self { values, ..Self::default() };
         match &function.kind {
             FunctionKind::Scene(scene) => {
                 duty.has_palettes = scene.palette_fixtures.contains(&lamp);
