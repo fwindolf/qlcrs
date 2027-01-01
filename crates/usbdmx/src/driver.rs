@@ -232,8 +232,11 @@ impl UsbDmx {
             let Some(line) = self.lines.get_mut(&id) else { continue };
             let device = widget.port_id(port, line.role == Role::Input);
             if is_position(&line.patch.device) && device.is_some() {
-                // From now on it has to be this cable. Its position means nothing any more.
-                let found = DeviceRef { id: device.clone(), name: Some(path), line: None };
+                // From now on it has to be this cable. Its position means nothing any more. `find` does not
+                // know the mode that a user has chosen, which can give the cable another name.
+                let cable = Widget::new(&known.cable, &known.answers, None);
+                let found_as = cable.port_id(port, line.role == Role::Input);
+                let found = DeviceRef { id: found_as, name: Some(path), line: None };
                 (line.patch.device, line.was_found) = (found.clone(), true);
                 replies.send(Reply::Found { line: id, device: found });
             }
@@ -512,34 +515,39 @@ mod tests {
             name: Some("FT232R USB UART".into()),
             serial: serial.into(),
         };
-        let (line, (replies, received)) = (LineId(1), Replies::channel());
-        let mut driver = UsbDmx::new(|| None);
-        driver.take(vec![cable("A1"), cable("A2")]);
-        let device = DeviceRef { line: Some(0), ..DeviceRef::default() };
-        let patch = Patch { adapter: "DMX USB".into(), device, options: BTreeMap::new() };
-        let open = Request::Open {
-            line,
-            universe: 0,
-            role: Role::Output,
-            patch,
-            init: None,
-            names: BTreeMap::new(),
-            heard: BTreeMap::new(),
-            was_found: false,
-        };
-        driver.handle(open, &replies);
-        driver.take(vec![cable("A2")]);
-        driver.connect(&replies);
-        let used: Vec<_> = received
-            .try_iter()
-            .filter(|reply| matches!(reply, Reply::Uses { .. } | Reply::Line { .. }))
-            .collect();
-        let first = Some("FT232R USB UART (S/N: A1)".into());
-        let expected = [
-            Reply::Uses { line, device: first },
-            Reply::Uses { line, device: None },
-            Reply::Line { line, state: LineState::Missing },
-        ];
-        assert_eq!(used, expected);
+        for (mode, name) in
+            [("Open TX", "FT232R USB UART (S/N: A1)"), ("Eurolite", "FT232R USB UART")]
+        {
+            let (line, (replies, received)) = (LineId(1), Replies::channel());
+            let mut driver = UsbDmx::new(|| None);
+            driver.take(vec![cable("A1"), cable("A2")]);
+            let device = DeviceRef { line: Some(0), ..DeviceRef::default() };
+            let options = BTreeMap::from([("mode".into(), mode.into())]);
+            let patch = Patch { adapter: "DMX USB".into(), device, options };
+            let open = Request::Open {
+                line,
+                universe: 0,
+                role: Role::Output,
+                patch,
+                init: None,
+                names: BTreeMap::new(),
+                heard: BTreeMap::new(),
+                was_found: false,
+            };
+            driver.handle(open, &replies);
+            driver.connect(&replies);
+            driver.take(vec![cable("A2")]);
+            driver.connect(&replies);
+            let used: Vec<_> = received
+                .try_iter()
+                .filter(|reply| matches!(reply, Reply::Uses { .. } | Reply::Line { .. }))
+                .collect();
+            let expected = [
+                Reply::Uses { line, device: Some(name.into()) },
+                Reply::Uses { line, device: None },
+                Reply::Line { line, state: LineState::Missing },
+            ];
+            assert_eq!(used, expected, "{mode}");
+        }
     }
 }
