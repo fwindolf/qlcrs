@@ -1,10 +1,11 @@
 //! The list of functions and what its commands do.
 
-use std::path::Path;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
-use qlcrs_core::{Command, FunctionId, FunctionKind, LiveAction, Script};
+use qlcrs_api::{Event, FromEngine, Snapshot};
+use qlcrs_core::{Command, FunctionId, FunctionKind, LiveAction, Script, Show};
 
 use crate::functions::form::problems_of;
 use crate::testing::{Screen, open};
@@ -110,14 +111,14 @@ fn another_project_closes_the_editor(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_matrix_does_not_go_to_a_project_that_was_opened_meanwhile(cx: &mut TestAppContext) {
     let (screen, _) = open("matrix-other", cx);
-    let (functions, opened) = screen
-        .session
-        .read_with(cx, |session, _| (session.now().show.functions.len(), session.opened));
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
-    // The engine opens it before it hears which script the window wants.
+    let functions = screen.session.read_with(cx, |session, _| session.now().show.functions.len());
+    // Another project comes before the script that the window asks for, however fast the engine is.
     screen.press(&["main-6"], cx);
-    screen.session.update(cx, |session, cx| session.open(project, cx));
-    screen.wait(cx, |session| session.opened == opened + 1);
+    screen.session.update(cx, |session, cx| {
+        let now = session.now();
+        let other = Snapshot { show: Arc::new(Show::clone(&now.show)), ..now.clone() };
+        session.take(vec![FromEngine::Event(Event::Opened(Box::new(other)))], cx).unwrap();
+    });
     screen.settle(cx);
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| {
