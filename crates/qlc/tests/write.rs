@@ -837,6 +837,20 @@ fn scenes_keep_their_channels_groups() {
 }
 
 #[test]
+fn a_copy_of_a_fixture_of_an_unknown_type_keeps_all_its_names() {
+    let names = "<Manufacturer>Acme</Manufacturer><Model>Laser</Model><Mode>Small </Mode>";
+    let fixture = format!(
+        "<Fixture>{names}<ID>0</ID><Name>A</Name><Universe>0</Universe><Address>0</Address>\
+         <Channels>4</Channels></Fixture>"
+    );
+    let mut import = read_project(&project(&fixture, ""), &Library::default()).unwrap();
+    let copy = Fixture { address: 10, ..import.show.fixtures[&FixtureId(0)].clone() };
+    import.show.fixtures.insert(FixtureId(1), copy);
+    let file = import.original.write(&import.show);
+    assert_eq!(file.matches("<Mode>Small </Mode>").count(), 2, "{file}");
+}
+
+#[test]
 fn audio_triggers_survive_an_edit() {
     let project = |version: &str, inside: &str| {
         format!(

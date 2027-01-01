@@ -619,7 +619,7 @@ impl Writer<'_> {
         fixtures.into_iter().find_map(|fixture| {
             let field = |name| fixture.child(name).map_or("", |field| field.text.trim());
             let name = |name| fixture.child(name).map_or("", |field| field.text.as_str());
-            let names = (name("Manufacturer"), name("Model"), field("Mode"));
+            let names = (name("Manufacturer"), name("Model"), name("Mode"));
             let is_same = format!("{} {}", names.0, names.1) == model
                 && field("Channels").parse() == Ok(channels);
             is_same.then_some(names)
