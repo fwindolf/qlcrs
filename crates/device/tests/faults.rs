@@ -177,6 +177,8 @@ fn a_question_is_answered_once_or_ends_with_whoever_asked() {
         move |event: &Event| *event == Event::Line { line: LINE, state: state.clone() }
     };
     let limit = Duration::from_secs(30);
+    // A program that takes too long to start is started again, which ends all questions.
+    wait_for(&events, |event| *event == Event::Running);
     assert_eq!(ask(1, &asker).recv_timeout(limit), Ok(Ok(RdmAnswer::Data(vec![5]))));
 
     let leaves = Arc::new(());
