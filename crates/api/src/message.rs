@@ -5,22 +5,24 @@ use std::sync::Arc;
 use qlcrs_core::{
     Command, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile,
     InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position,
-    RdmAnswer, RdmQuestion, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
-    Staged, Values, VideoInfo, Waveform, WidgetId,
+    RdmAnswer, RdmQuestion, Scope, Show, SimpleDeskAction, SimpleDeskState, SoundDevices,
+    SoundInfo, Staged, Values, VideoInfo, Waveform, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{ClientInfo, Rights};
+use crate::{
+    AgentEdit, AgentMode, AgentOutcome, AgentState, ChangeRef, ClientInfo, Decision, Rights,
+};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 55;
+pub const VERSION: u32 = 56;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
     /// Always first. The name appears as the author of edits.
     /// The rights are those that the client needs. Every program of this user can ask for all of
     /// them, so whoever lets others in from outside asks only for what they may do.
-    Hello { version: u32, name: String, rights: Rights },
+    Hello { version: u32, client: ClientInfo },
     /// Is answered with the same ID.
     Ask { id: u64, request: Request },
     /// The client leaves.
@@ -45,7 +47,31 @@ pub enum Request {
     Apply(Proposal),
     /// Tells what an edit would change, or why it is refused, and changes nothing.
     Check(Proposal),
-    /// Undoes the latest edit, whoever made it.
+    /// The only way for an agent to edit, and only for agents. The show takes it at once, or it waits for
+    /// the user. The answer is [`Answer::AgentEdit`].
+    AgentEdit(AgentEdit),
+    /// Makes these parts of a waiting change an edit of the show. The rest goes on waiting.
+    AcceptChange {
+        change: ChangeRef,
+        parts: BTreeSet<Part>,
+        /// Adds the folders and frames around them to [`AgentState::released`].
+        always: bool,
+    },
+    /// Drops these parts of a waiting change, and what cannot be without them. An agent can only do that
+    /// to its own.
+    RejectChange {
+        change: ChangeRef,
+        parts: BTreeSet<Part>,
+    },
+    /// Undoes everything that an agent did for a task as one new edit, and rejects what still waits. What
+    /// others have built on since stays. An agent can only undo its own tasks, and not while the show is
+    /// operated. The answer is [`Answer::TaskUndone`].
+    UndoTask(u64),
+    /// Counts for this computer, and stays after a restart.
+    SetAgentMode(AgentMode),
+    /// Replaces [`AgentState::released`].
+    SetReleased(BTreeSet<Scope>),
+    /// Undoes the latest edit that is not part of an agent's task, whoever made it.
     Undo,
     Redo,
     /// Undoes one edit as a new edit, unless a later one builds on it.
@@ -225,6 +251,15 @@ pub enum Answer {
     },
     /// Everything that would change.
     Checked(BTreeSet<Part>),
+    AgentEdit {
+        /// The number of the task, unless it is a new one that was not started.
+        task: Option<u64>,
+        outcome: AgentOutcome,
+    },
+    TaskUndone {
+        /// What others have changed or used since.
+        kept: BTreeSet<Part>,
+    },
     /// The first of the new numbers. The others follow it.
     NewIds(u32),
     /// The values of all channels, without the grand master, the blackout and the curves.
@@ -346,6 +381,8 @@ pub struct RevisionInfo {
     pub at_s: u64,
     /// Everything that it changed.
     pub parts: BTreeSet<Part>,
+    /// The number of the agent's task that it belongs to.
+    pub task: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -361,6 +398,10 @@ pub enum Event {
     /// Everybody who is connected, by the ID of the client: after the welcome, and whenever
     /// somebody comes or leaves or has other rights.
     Clients(BTreeMap<u64, ClientInfo>),
+    /// The same as [`Snapshot::agents`], whenever it changes.
+    Agents(Box<AgentState>),
+    /// It comes before the state without what was decided, and after the edit if there is one.
+    Decided(Decision),
     /// Functions started or ended, or the grand master moved.
     Live(LiveState),
     /// Where all timelines and sounds are that run: when one of them starts, pauses or ends, and
@@ -430,6 +471,7 @@ pub struct Snapshot {
     pub levels: BTreeMap<WidgetId, Levels>,
     pub simple_desk: SimpleDeskState,
     pub devices: Devices,
+    pub agents: AgentState,
 }
 
 /// An edit of the show, or its undo or redo. Applying the commands gives the new show.

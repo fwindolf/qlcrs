@@ -7,8 +7,8 @@ use crate::duration;
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize, CueStack,
     CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Level, Matrix,
-    Merge, Modifier, Monitor, Palette, PaletteId, Place, Script, SpareConsole, StagePlan, Timeline,
-    Universe, Widget, WidgetId,
+    Merge, Modifier, Monitor, Palette, PaletteId, Place, Scope, Script, SpareConsole, StagePlan,
+    Timeline, Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -82,7 +82,7 @@ impl From<Values> for Staged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
-    /// Where it is in the list of functions, like "Church/Left". Empty at the top.
+    /// Where it is in the list of functions, like "Hall/Left". Empty at the top.
     #[serde(default)]
     pub folder: String,
     /// Not in the list of functions, for example because a show made it for itself.
@@ -625,6 +625,9 @@ pub struct Show {
     /// By the playback of Simple Desk.
     #[serde(default)]
     pub cue_stacks: BTreeMap<CueStackId, CueStack>,
+    /// What no agent may change.
+    #[serde(default)]
+    pub locks: BTreeSet<Scope>,
 }
 
 /// Scripts can name any number. Those above are not kept free, so that numbers do not run out.

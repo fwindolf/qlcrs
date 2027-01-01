@@ -4,7 +4,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId,
+    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId, Show,
     WidgetId,
 };
 
@@ -40,6 +40,8 @@ pub enum Part {
     Universe(u16),
     MidiTemplate(String),
     Profile(String),
+    /// What no agent may change.
+    Locks,
 }
 
 impl fmt::Display for Part {
@@ -68,6 +70,7 @@ impl fmt::Display for Part {
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
+            Self::Locks => write!(f, "what is locked"),
         }
     }
 }
@@ -111,7 +114,43 @@ impl Command {
             }
             Self::PutProfile(profile) => Part::Profile(profile.name()),
             Self::RemoveProfile(name) => Part::Profile(name.clone()),
+            Self::SetLocks(_) => Part::Locks,
         })
+    }
+}
+
+impl Show {
+    /// Whether there is such a part. What every show has is always there.
+    pub fn has(&self, part: &Part) -> bool {
+        match part {
+            Part::Definition(key) => self.definitions.contains_key(key),
+            Part::Modifier(name) => self.modifiers.contains_key(name),
+            Part::Fixture(id) => self.fixtures.contains_key(id),
+            Part::Places(id) => self.places.contains_key(id),
+            Part::Script(name) => self.scripts.contains_key(name),
+            Part::Group(id) => self.groups.contains_key(id),
+            Part::ChannelsGroup(id) => self.channels_groups.iter().any(|(known, _)| known == id),
+            Part::CueStack(id) => self.cue_stacks.contains_key(id),
+            Part::Palette(id) => self.palettes.contains_key(id),
+            Part::Function(id) => self.functions.contains_key(id),
+            Part::Widget(id) => self.console.contains_key(id),
+            Part::InSpare(part) => self.spare.as_ref().is_some_and(|spare| match &**part {
+                Part::Widget(id) => spare.widgets.contains_key(id),
+                _ => true,
+            }),
+            Part::Spare => self.spare.is_some(),
+            Part::Universe(id) => self.universes.contains_key(id),
+            Part::MidiTemplate(name) => self.midi_templates.contains_key(name),
+            Part::Profile(name) => self.profiles.contains_key(name),
+            Part::Stage
+            | Part::Monitor
+            | Part::Startup
+            | Part::Beats
+            | Part::ConsoleSize
+            | Part::Consoles
+            | Part::GrandMaster
+            | Part::Locks => true,
+        }
     }
 }
 

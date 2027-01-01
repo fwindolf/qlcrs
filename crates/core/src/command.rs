@@ -9,8 +9,8 @@ use crate::console::{PadLights, check_console, check_widget};
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
     FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GrandMaster, GroupId,
-    InputProfile, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, Scene, Show,
-    SpareConsole, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    InputProfile, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, Scene, Scope,
+    Show, SpareConsole, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -65,6 +65,8 @@ pub enum Command {
     SetConsoleSize(ConsoleSize),
     SetGrandMaster(GrandMaster),
     SetBeats(Beats),
+    /// Chooses what no agent may change.
+    SetLocks(BTreeSet<Scope>),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
     /// Also removes everything in the widget.
@@ -613,6 +615,9 @@ impl Command {
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
+            }
+            Self::SetLocks(locks) => {
+                Ok(vec![Self::SetLocks(std::mem::replace(&mut show.locks, locks.clone()))])
             }
             Self::PutUniverse(id, universe) => {
                 Ok(vec![match show.universes.insert(*id, universe.clone()) {

@@ -459,12 +459,20 @@ fn reads_all_versions() {
     let beats = r#""beats": {"source": "Internal", "bpm": 120500}"#;
     let curves = r#""modifiers": [{"name": "Mine", "points": [[0, 0], [255, 9]]}]"#;
     let profiles = r#""profiles": ["<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model></InputProfile>"]"#;
+    let notes = r#""notes": [{"function": 4, "name": "Song", "notes": {"1500": "Chorus"}}]"#;
+    let locks = r#""locks": [{"Folder": "Hall"}, {"Frame": 3}, {"Item": {"Fixture": 0}}]"#;
     for file in [
         format!(r#"{{"version": 1, {fixtures}}}"#),
         format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
         format!(r#"{{"version": 3, {fixtures}, {places}, {beats}}}"#),
         format!(r#"{{"version": 4, {fixtures}, {places}, {beats}, {curves}}}"#),
         format!(r#"{{"version": 5, {fixtures}, {places}, {beats}, {curves}, {profiles}}}"#),
+        format!(
+            r#"{{"version": 6, {fixtures}, {places}, {beats}, {curves}, {profiles}, {notes}}}"#
+        ),
+        format!(
+            r#"{{"version": 8, {fixtures}, {places}, {beats}, {curves}, {profiles}, {notes}, {locks}}}"#
+        ),
     ] {
         let companion = Companion::read(&file).unwrap();
         assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
@@ -476,6 +484,10 @@ fn reads_all_versions() {
         assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
         assert_eq!(companion.profiles.len(), file.matches("Maker").count());
         assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
+        let notes = as_json(&companion.write())["notes"].as_array().unwrap().len();
+        assert_eq!(notes, file.matches("Chorus").count());
+        let locks = as_json(&companion.write())["locks"].as_array().unwrap().len();
+        assert_eq!(locks, if file.contains("locks") { 3 } else { 0 });
     }
 }
 

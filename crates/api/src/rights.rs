@@ -29,6 +29,17 @@ pub enum Right {
 }
 
 impl Right {
+    /// Those that an agent can have. It asks for its own way to edit, and never plays the show, starts
+    /// programs, or opens and saves projects.
+    pub const FOR_AGENTS: [Self; 6] = [
+        Self::Propose,
+        Self::EditFixtures,
+        Self::EditFunctions,
+        Self::EditShows,
+        Self::EditConsole,
+        Self::EditDevices,
+    ];
+
     pub const ALL: [Self; 10] = [
         Self::Propose,
         Self::EditFixtures,
@@ -67,4 +78,7 @@ pub type Rights = BTreeSet<Right>;
 pub struct ClientInfo {
     pub name: String,
     pub rights: Rights,
+    /// A program that decides by itself what it does. It edits with
+    /// [`Request::AgentEdit`](crate::Request::AgentEdit) only.
+    pub is_agent: bool,
 }

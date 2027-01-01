@@ -259,6 +259,7 @@ pub fn read_project_with(
     let (skipped, spare) = companion.complete_spare(&mut import.show, library)?;
     import.skipped.extend(skipped);
     import.original.spare = spare;
+    companion.complete_locks(&mut import.show);
     Ok(import)
 }
 

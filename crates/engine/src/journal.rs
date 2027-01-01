@@ -12,7 +12,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use qlcrs_core::{Command, History, Show};
+use qlcrs_core::{Command, History, Purpose, Show};
 use serde::{Deserialize, Serialize};
 
 use crate::save::Saved;
@@ -52,6 +52,8 @@ pub enum Edit<'a> {
         blind: bool,
         #[serde(default)]
         at_s: u64,
+        #[serde(default)]
+        purpose: Purpose,
     },
     Undo,
     Redo,
@@ -60,11 +62,12 @@ pub enum Edit<'a> {
 impl Edit<'_> {
     fn repeat(self, history: &mut History) -> bool {
         match self {
-            Edit::Apply { author, label, commands, blind, at_s } => {
-                history.edit(&author, &label, commands.into_owned(), blind, at_s).is_ok()
+            Edit::Apply { author, label, commands, blind, at_s, purpose } => {
+                let commands = commands.into_owned();
+                history.edit(&author, &label, commands, blind, at_s, purpose).is_ok()
             }
-            Edit::Undo => history.undo().is_some(),
-            Edit::Redo => history.redo().is_some(),
+            Edit::Undo => history.undo().is_ok(),
+            Edit::Redo => history.redo().is_ok(),
         }
     }
 }
@@ -359,7 +362,8 @@ impl Journal {
                 kept_show = Some(history.show().clone());
             }
         }
-        (self.undoable, self.redoable) = (history.done().len(), history.undone().len());
+        let undoable = history.done().iter().filter(|revision| revision.purpose.is_by_user());
+        (self.undoable, self.redoable) = (undoable.count(), history.undone().len());
         self.written = kept.good as usize;
         self.needs_show = is_damaged;
         self.is_started = !is_damaged;
@@ -370,9 +374,9 @@ impl Journal {
             }
         }
         Recovered {
-            history,
             // They may all be undone.
-            is_edited: is_whole || self.undoable > 0,
+            is_edited: is_whole || !history.done().is_empty(),
+            history,
             kept: kept_show,
             problem: is_damaged.then(|| {
                 "Only some edits that were not saved are back. The rest cannot be read.".into()
@@ -407,8 +411,10 @@ impl Journal {
         self.is_edited = true;
         // Edits from before the project file was saved are not in here.
         let is_known = match edit {
-            Edit::Apply { .. } => {
-                (self.undoable, self.redoable) = (self.undoable + 1, 0);
+            Edit::Apply { ref purpose, .. } => {
+                if purpose.is_by_user() {
+                    (self.undoable, self.redoable) = (self.undoable + 1, 0);
+                }
                 true
             }
             Edit::Undo if self.undoable > 0 => {

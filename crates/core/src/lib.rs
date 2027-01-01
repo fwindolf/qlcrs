@@ -34,6 +34,7 @@ mod rdm;
 mod remap;
 mod rig;
 mod runner;
+mod scope;
 mod script;
 mod show;
 mod simple_desk;
@@ -73,7 +74,7 @@ pub use fixture::{
 pub use font::QtFont;
 pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
-pub use history::{History, Revision, UndoError};
+pub use history::{History, Purpose, Revision, Task, TaskUndo, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
@@ -101,6 +102,7 @@ pub use rig::{
     Addition, Corner, LeftOut, LeftOutReason, NewFixtures, NewPanel, Obstacle, add_rig,
     change_fixture,
 };
+pub use scope::Scope;
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,

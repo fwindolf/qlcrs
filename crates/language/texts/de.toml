@@ -1946,6 +1946,7 @@
 "used by {universe}" = "benutzt von {universe}"
 "used for feedback" = "benutzt für die Rückmeldung"
 "what QLCrs keeps with this project could not be read: {error}" = "was QLCrs mit diesem Projekt aufhebt, war nicht lesbar: {error}"
+"what is locked for agents" = "was für Agenten gesperrt ist"
 "which console is in use" = "welche Konsole in Benutzung ist"
 "widget {id} does not exist" = "Widget {id} gibt es nicht"
 "widget {id} is not a frame" = "Widget {id} ist kein Rahmen"

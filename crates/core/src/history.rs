@@ -1,8 +1,46 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::part::parts;
 use crate::{ChannelDef, Command, CommandError, Fixture, FixtureId, Part, Show};
+
+/// Edits of an agent that belong together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub number: u64,
+    /// In the words of the agent.
+    pub name: String,
+}
+
+/// What an edit is for, if an agent or a whole task has to do with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Purpose {
+    /// What an agent makes it for. `None` if the user makes it.
+    pub task: Option<Task>,
+    /// The number of the task that it undoes.
+    pub undoes: Option<u64>,
+    /// The user has looked at it and accepted it.
+    #[serde(default)]
+    pub is_accepted: bool,
+}
+
+impl Purpose {
+    /// Whether the user made or accepted the edit, so that their next undo takes it back.
+    pub fn is_by_user(&self) -> bool {
+        self.task.is_none() || self.is_accepted
+    }
+}
+
+/// How to undo a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskUndo {
+    /// They have to be applied as a new edit.
+    pub commands: Vec<Command>,
+    /// What stays as it is, because somebody else has changed or used it since.
+    pub kept: BTreeSet<Part>,
+}
 
 /// One edit, made of commands that belong together.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +54,7 @@ pub struct Revision {
     pub blind: bool,
     /// When it was made, in seconds since 1970, or 0 if nobody knows.
     pub at_s: u64,
+    pub purpose: Purpose,
     redo: Vec<Command>,
     undo: Vec<Command>,
     changed_layouts: BTreeSet<FixtureId>,
@@ -53,6 +92,8 @@ impl Show {
 /// Why one edit cannot be undone alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UndoError {
+    /// There is no edit to undo or repeat.
+    Nothing,
     /// It was undone already, or is too old.
     Unknown(u64),
     /// A later edit changed the same, or needs it.
@@ -67,6 +108,7 @@ pub enum UndoError {
 impl fmt::Display for UndoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Nothing => write!(f, "there is no such edit"),
             Self::Unknown(id) => write!(f, "edit {id} is not among those that can be undone"),
             Self::BuiltOn { part, by } => write!(f, "a later edit, \"{by}\", changed {part}"),
             Self::Refused(error) => write!(f, "later edits need it: {error}"),
@@ -100,8 +142,13 @@ impl History {
         &self.done
     }
 
+    /// The latest edit that the user made or accepted.
+    pub fn next_undo(&self) -> Option<&Revision> {
+        self.done.iter().rfind(|revision| revision.purpose.is_by_user())
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.done.is_empty()
+        self.next_undo().is_some()
     }
 
     pub fn can_redo(&self) -> bool {
@@ -115,10 +162,10 @@ impl History {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
-        self.edit(author, label, commands, false, 0)
+        self.edit(author, label, commands, false, 0, Purpose::default())
     }
 
-    /// The same, and remembers whether the edit is blind and when it was made.
+    /// The same, and remembers whether the edit is blind, when it was made and what for.
     pub fn edit(
         &mut self,
         author: &str,
@@ -126,6 +173,7 @@ impl History {
         commands: Vec<Command>,
         blind: bool,
         at_s: u64,
+        purpose: Purpose,
     ) -> Result<(), CommandError> {
         if commands.is_empty() {
             return Ok(());
@@ -133,26 +181,44 @@ impl History {
         let layouts = Layouts::of(&self.show, parts(&commands));
         let undo = run(&mut self.show, &commands)?;
         let changed_layouts = layouts.changed(&self.show);
-        self.undone.clear();
         self.count += 1;
-        self.done.push(Revision {
+        let revision = Revision {
             id: self.count,
             label: label.to_owned(),
             author: author.to_owned(),
             blind,
             at_s,
+            purpose,
             redo: commands,
             undo,
             changed_layouts,
-        });
+        };
+        // An agent that works meanwhile does not take the user's next redo away.
+        let parts = revision.parts();
+        let is_apart = |undone: &Revision| Part::in_both(&undone.parts(), &parts).is_none();
+        let stays = !revision.purpose.is_by_user() && revision.changed_layouts.is_empty();
+        if !(stays && self.undone.iter().all(is_apart)) {
+            self.undone.clear();
+        }
+        self.done.push(revision);
         Ok(())
     }
 
     /// Tells what an edit would change, without making it.
     pub fn check(&mut self, commands: &[Command]) -> Result<BTreeSet<Part>, CommandError> {
+        self.try_out(commands, |_| ()).map(|(parts, ())| parts)
+    }
+
+    /// The same, and looks at the show as it would be.
+    pub fn try_out<T>(
+        &mut self,
+        commands: &[Command],
+        look: impl FnOnce(&Show) -> T,
+    ) -> Result<(BTreeSet<Part>, T), CommandError> {
         let undo = run(&mut self.show, commands)?;
+        let seen = look(&self.show);
         run(&mut self.show, &undo).expect("undo restores a state that was valid");
-        Ok(parts(commands.iter().chain(&undo)))
+        Ok((parts(commands.iter().chain(&undo)), seen))
     }
 
     /// The commands that undo a single edit and leave all later ones as they are. They have to be
@@ -204,21 +270,78 @@ impl History {
         &self.undone
     }
 
-    /// Undoes the latest edit and returns it.
-    pub fn undo(&mut self) -> Option<&Revision> {
-        let revision = self.done.pop()?;
+    /// Undoes the user's latest edit and returns it. What agents did since stays, and it fails if that
+    /// builds on the edit.
+    pub fn undo(&mut self) -> Result<&Revision, UndoError> {
+        let id = self.next_undo().ok_or(UndoError::Nothing)?.id;
+        if self.done.last().is_some_and(|last| last.id != id) {
+            self.undo_alone(id)?;
+        }
+        let index = self.done.iter().rposition(|revision| revision.id == id);
+        let revision = self.done.remove(index.expect("it was just found"));
         run(&mut self.show, &revision.undo).expect("undo restores a state that was valid");
         self.undone.push(revision);
-        self.undone.last()
+        Ok(self.undone.last().expect("it was just added"))
     }
 
-    /// Repeats the latest undone edit and returns it.
-    pub fn redo(&mut self) -> Option<&Revision> {
-        let revision = self.undone.pop()?;
-        run(&mut self.show, &revision.redo).expect("redo restores a state that was valid");
-        self.done.push(revision);
-        self.done.last()
+    /// Repeats the latest undone edit and returns it. It fails if what an agent did since is in its way.
+    pub fn redo(&mut self) -> Result<&Revision, UndoError> {
+        let next = self.undone.last().ok_or(UndoError::Nothing)?;
+        let undo = run(&mut self.show, &next.redo).map_err(UndoError::Refused)?;
+        let revision = self.undone.pop().expect("it was just read");
+        self.done.push(Revision { undo, ..revision });
+        Ok(self.done.last().expect("it was just added"))
     }
+
+    /// How to undo everything that belongs to a task, except for what others have built on since.
+    pub fn undo_task(&self, number: u64) -> TaskUndo {
+        let mut show = self.show.clone();
+        let mut undo = TaskUndo::default();
+        let mut later = Vec::new();
+        // What nobody may lose: changed by others, or kept because of them.
+        let mut needed = BTreeSet::new();
+        for revision in self.done.iter().rev() {
+            if revision.purpose.task.as_ref().is_none_or(|task| task.number != number) {
+                needed.extend(revision.parts());
+                needed.extend(revision.redo.iter().flat_map(Command::names));
+                later.push(revision);
+                continue;
+            }
+            for command in &revision.undo {
+                if undo_if_free(&mut show, command, &needed, &later) {
+                    undo.commands.push(command.clone());
+                } else if let Some(part) = command.part() {
+                    needed.insert(part.clone());
+                    undo.kept.insert(part);
+                }
+            }
+        }
+        undo.kept.retain(|part| show.has(part));
+        undo
+    }
+}
+
+/// Runs the command, unless it changes something that is needed or fixtures that later edits set.
+fn undo_if_free(
+    show: &mut Show,
+    command: &Command,
+    needed: &BTreeSet<Part>,
+    later: &[&Revision],
+) -> bool {
+    let own = parts([command]);
+    if own.is_empty() || Part::in_both(&own, needed).is_some() {
+        return false;
+    }
+    let layouts = Layouts::of(show, own);
+    let Ok(redo) = run(show, std::slice::from_ref(command)) else { return false };
+    let changed = layouts.changed(show);
+    let mut commands = later.iter().flat_map(|revision| &revision.redo);
+    let is_used = commands.any(|later| changed.iter().any(|id| later.uses_fixture(*id)));
+    let is_free = !is_used && Part::in_both(&parts(&redo), needed).is_none();
+    if !is_free {
+        run(show, &redo).expect("undo restores a state that was valid");
+    }
+    is_free
 }
 
 /// The channels of the fixtures that an edit can give others.

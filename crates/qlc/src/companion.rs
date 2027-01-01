@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, Function, FunctionId,
-    FunctionKind, InputProfile, Modifier, Place, Show, SpareConsole, TempoMap, Timeline,
+    FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show, SpareConsole, TempoMap,
+    Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +18,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -46,6 +47,8 @@ pub struct Companion {
     beats: Option<Beats>,
     /// The console that is not in use, because QLC+ only has one.
     spare: Option<SpareRest>,
+    /// See [`Show::locks`], with the numbers in the project file.
+    locks: BTreeSet<Scope>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -145,6 +148,8 @@ struct File {
     beats: Option<Beats>,
     #[serde(default)]
     spare: Option<SpareRest>,
+    #[serde(default)]
+    locks: BTreeSet<Scope>,
 }
 
 impl Companion {
@@ -194,7 +199,13 @@ impl Companion {
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
-        Self { definitions, modifiers, profiles, places, tempos, notes, beats, spare }
+        let locks = show.locks.iter().map(|lock| match lock {
+            Scope::Item(Part::Fixture(id)) => Scope::Item(Part::Fixture(fixture_in_file(*id))),
+            Scope::Item(Part::Function(id)) => Scope::Item(Part::Function(function_in_file(*id))),
+            lock => lock.clone(),
+        });
+        let locks = locks.collect();
+        Self { definitions, modifiers, profiles, places, tempos, notes, beats, spare, locks }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan. Returns
@@ -257,8 +268,17 @@ impl Companion {
     /// profiles in files of its own, if the user gives them to it.
     pub fn unknown_to_qlc(&self, is_qlc5: bool) -> Vec<String> {
         // Names all fields, so that none is forgotten here.
-        let Self { definitions: _, modifiers: _, profiles: _, places, tempos, notes, beats, spare } =
-            self;
+        let Self {
+            definitions: _,
+            modifiers: _,
+            profiles: _,
+            places,
+            tempos,
+            notes,
+            beats,
+            spare,
+            locks,
+        } = self;
         // Only QLC+ 4 forgets places.
         let places = places.iter().filter(|_| !is_qlc5);
         let mut places: Vec<_> = places.map(|rest| place_of(&rest.name)).collect();
@@ -267,7 +287,15 @@ impl Companion {
         let notes = notes.iter().map(|rest| notes_of(&rest.name));
         let beats = beats.map(|_| TEMPO.to_owned());
         let spare = spare.iter().map(|_| SPARE.to_owned());
-        places.into_iter().chain(tempos).chain(notes).chain(beats).chain(spare).collect()
+        let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
+        places
+            .into_iter()
+            .chain(tempos)
+            .chain(notes)
+            .chain(beats)
+            .chain(spare)
+            .chain(locks)
+            .collect()
     }
 
     /// What `project` has of its own, or `None` if there is nothing.
@@ -349,6 +377,16 @@ impl Companion {
         Ok((import.skipped, original))
     }
 
+    /// Leaves out what is gone. Something else could get its number.
+    pub(crate) fn complete_locks(&self, show: &mut Show) {
+        let is_there = |lock: &&Scope| match lock {
+            Scope::Folder(_) => true,
+            Scope::Frame(id) => show.widgets_of_both().any(|(_, known, _)| known == *id),
+            Scope::Item(part) => show.has(part),
+        };
+        show.locks = self.locks.iter().filter(is_there).cloned().collect();
+    }
+
     /// Where the companion of a project is.
     pub fn path(project: &Path) -> PathBuf {
         let mut path = OsString::from(project);
@@ -374,6 +412,7 @@ impl Companion {
             notes: file.notes,
             beats: file.beats,
             spare: file.spare,
+            locks: file.locks,
             ..Self::default()
         };
         if let Some(spare) = &companion.spare {
@@ -404,6 +443,7 @@ impl Companion {
             notes: self.notes.clone(),
             beats: self.beats,
             spare: self.spare.clone(),
+            locks: self.locks.clone(),
         };
         let file = serde_json::to_string_pretty(&file);
         let file = file.expect("text and numbers can always be written");
@@ -420,6 +460,7 @@ impl Companion {
             && self.notes.is_empty()
             && self.beats.is_none()
             && self.spare.is_none()
+            && self.locks.is_empty()
     }
 }
 
@@ -427,6 +468,8 @@ impl Companion {
 const TEMPO: &str = "exact tempo of the show";
 
 const SPARE: &str = "the second console";
+
+const LOCKS: &str = "what is locked for agents";
 
 fn tempo_of(function: &str) -> String {
     format!("exact tempo of {function}")

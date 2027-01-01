@@ -266,7 +266,7 @@ fn a_track_forgets_its_scene_when_that_is_deleted() {
         panic!("no timeline");
     };
     assert_eq!(timeline.tracks[0].scene, None);
-    rig.history.undo();
+    rig.history.undo().unwrap();
     assert_eq!(*rig.history.show(), before);
 }
 

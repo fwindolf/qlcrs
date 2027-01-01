@@ -1,11 +1,12 @@
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Receiver;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
+use common::*;
 use qlcrs_api::*;
 use qlcrs_core::*;
 use qlcrs_engine::{Engine, Server, serve};
@@ -13,113 +14,6 @@ use qlcrs_qlc::Library;
 
 const STACK: CueStackId = CueStackId(0);
 const SCENE: FunctionId = FunctionId(3);
-const FOLLOWER: WidgetId = WidgetId(7);
-
-/// A name that no other test has.
-fn socket(test: &str) -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("qlcrs-test-{test}-{}-{number}", std::process::id())
-}
-
-/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`, also for OSC.
-fn start(test: &str) -> (String, JoinHandle<()>) {
-    let socket = socket(test);
-    let server = Server::listen(&socket, Library::default(), None).unwrap();
-    let find =
-        |name: &str| ["Pads", "OSC"].contains(&name).then(|| env!("CARGO_BIN_EXE_pads").into());
-    let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
-    (socket, engine)
-}
-
-/// A client with a mirror of the engine.
-struct Peer {
-    client: Client,
-    messages: Receiver<FromEngine>,
-    mirror: Mirror,
-}
-
-impl Peer {
-    /// What it knows, without the clock in the show, which goes on meanwhile.
-    fn now(&self) -> Snapshot {
-        let mut now = self.mirror.now.clone();
-        now.desk.retain(|_, state| !matches!(state, WidgetState::Clock(_)));
-        now
-    }
-
-    fn join(socket: &str, name: &str) -> Self {
-        Self::join_with(socket, name, Right::ALL.into())
-    }
-
-    fn join_with(socket: &str, name: &str, rights: Rights) -> Self {
-        let (client, snapshot, messages) = Client::connect(socket, name, rights).unwrap();
-        Self { client, messages, mirror: Mirror::new(snapshot) }
-    }
-
-    /// Takes messages until one of them is wanted.
-    fn wait<T>(&mut self, mut wanted: impl FnMut(&FromEngine, &Mirror) -> Option<T>) -> T {
-        let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let message = self.messages.recv_timeout(left).expect("the message comes in time");
-            if let FromEngine::Event(event) = &message {
-                self.mirror.take(event.clone()).unwrap();
-            }
-            if let Some(result) = wanted(&message, &self.mirror) {
-                return result;
-            }
-        }
-    }
-
-    fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
-        if !is_so(&self.mirror.now) {
-            self.wait(|_, mirror| is_so(&mirror.now).then_some(()));
-        }
-    }
-
-    /// Until the slider that follows its channel shows the first tick after the show opened.
-    /// Before that, what clients know changes by itself.
-    fn settle(&mut self) {
-        let follows = |mirror: &Mirror| {
-            matches!(mirror.now.desk.get(&FOLLOWER), Some(WidgetState::Slider { value: 10, .. }))
-        };
-        if !follows(&self.mirror) {
-            self.wait(|_, mirror| follows(mirror).then_some(()));
-        }
-    }
-
-    /// An edit for the show that this client knows.
-    fn proposal(&self, commands: Vec<Command>) -> Proposal {
-        Proposal { label: "Edit".into(), commands, blind: false, number: self.mirror.now.number }
-    }
-
-    fn edit(&mut self, commands: Vec<Command>) -> Result<Answer, String> {
-        self.ask(Request::Apply(self.proposal(commands)))
-    }
-
-    fn remove(&mut self, id: u32) -> Result<Answer, String> {
-        self.edit(vec![Command::RemoveFunction(FunctionId(id))])
-    }
-
-    fn ask(&mut self, request: Request) -> Result<Answer, String> {
-        let asked = self.client.ask(request).unwrap();
-        self.wait(|message, _| match message {
-            FromEngine::Answer { id, result } if *id == asked => Some(result.clone()),
-            _ => None,
-        })
-    }
-
-    fn open_show(&mut self) -> Vec<String> {
-        match self.ask(Request::Open(show_file())) {
-            Ok(Answer::Opened { skipped }) => skipped,
-            other => panic!("{other:?}"),
-        }
-    }
-}
-
-fn show_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
-}
 
 /// The real program, with a folder of its own for its state.
 struct Program {
@@ -425,6 +319,51 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     }
     assert!(!anna.mirror.now.show.functions.contains_key(&last));
     assert_eq!(anna.mirror.now.live.grand_master, 77);
+}
+
+#[test]
+fn what_agents_did_comes_back_after_a_crash() {
+    let mut program = Program::start("agent-crash");
+    let mut anna = program.join();
+    anna.open_show();
+    anna.ask(Request::SetAgentMode(AgentMode::AskAlways)).unwrap();
+    anna.ask(Request::SetAgentMode(AgentMode::HandsOff)).unwrap();
+    let functions =
+        |peer: &Peer| peer.mirror.now.show.functions.keys().copied().collect::<Vec<_>>();
+    let [first, .., last] = functions(&anna)[..] else { panic!("too few functions") };
+    let function = anna.mirror.now.show.functions[&first].clone();
+    let new = [900, 901, 902].map(FunctionId);
+    anna.edit(vec![Command::RemoveFunction(last)]).unwrap();
+    anna.edit(vec![Command::PutFunction(new[0], function.clone())]).unwrap();
+    let info = ClientInfo { name: "Agent".into(), rights: Right::ALL.into(), is_agent: true };
+    let mut agent = Peer::join_as(&program.socket, info);
+    for (name, id) in [("Kept", new[1]), ("Undone", new[2])] {
+        let edit = agent.proposal(vec![Command::PutFunction(id, function.clone())]);
+        let edit = AgentEdit { task: TaskRef::New(name.into()), edit, dry_run: false };
+        agent.ask(Request::AgentEdit(edit)).unwrap();
+    }
+    anna.until(|now| now.agents.tasks.len() == 2);
+    let tasks: Vec<u64> = anna.mirror.now.agents.tasks.keys().copied().collect();
+    anna.ask(Request::UndoTask(tasks[1])).unwrap();
+    // The undo of the task, and then the edit before the agent came.
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::UndoTask(tasks[1])).unwrap();
+    let before = anna.mirror.now.clone();
+    assert!(!before.show.functions.contains_key(&new[0]));
+    anna.ask(Request::Act(LiveAction::GrandMaster(77))).unwrap();
+    program.wait_for_file("json", "\"grand_master\":77");
+    program.crash();
+
+    let mut anna = program.join();
+    anna.ask(Request::OpenAgain(show_file())).unwrap();
+    let now = &anna.mirror.now;
+    assert_eq!((&now.show, &now.agents), (&before.show, &before.agents));
+    assert!(now.agents.tasks[&tasks[1]].is_undone);
+    assert_eq!(now.history, before.history);
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::Undo).unwrap();
+    assert!(anna.mirror.now.show.functions.contains_key(&last));
 }
 
 #[test]
@@ -889,7 +828,10 @@ fn rights_can_be_given_and_taken() {
     let id = guest.client.id();
     let set = |peer: &mut Peer, rights: Rights| {
         peer.ask(Request::SetRights { client: id, rights: rights.clone() }).unwrap();
-        assert_eq!(peer.mirror.clients[&id], ClientInfo { name: "Guest".into(), rights });
+        assert_eq!(
+            peer.mirror.clients[&id],
+            ClientInfo { name: "Guest".into(), rights, is_agent: false }
+        );
     };
     assert!(guest.ask(Request::Act(LiveAction::Start(SCENE))).is_err());
     set(&mut anna, [Right::Operate, Right::SetChannels].into());
@@ -1649,7 +1591,12 @@ mod raw {
     }
 
     pub fn connect(socket: &str) -> (Raw, String) {
-        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck","rights":[]}}}}"#))
+        greet(
+            socket,
+            &format!(
+                r#"{{"Hello":{{"version":{VERSION},"client":{{"name":"Stuck","rights":[],"is_agent":false}}}}}}"#
+            ),
+        )
     }
 
     impl Raw {

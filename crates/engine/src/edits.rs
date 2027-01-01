@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 
 use qlcrs_api::{IdKind, Proposal};
-use qlcrs_core::{Command, FixtureId, History, Part, Revision, Show};
+use qlcrs_core::{Command, CommandError, FixtureId, History, Part, Revision, Show};
 
 const REMEMBERED: usize = 1000;
 /// More at once are a mistake, and the numbers have to last.
@@ -25,6 +26,30 @@ struct Change {
     changed_layouts: BTreeSet<FixtureId>,
 }
 
+/// Why an edit does not fit the show.
+#[derive(Debug)]
+pub enum Conflict {
+    /// Somebody else did it, and the client could not know.
+    Changed(Part),
+    TooOld,
+    /// It changes what is in both of these waiting changes.
+    SeveralWait(u64, u64),
+    Refused(CommandError),
+}
+
+impl fmt::Display for Conflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Changed(part) => write!(f, "Somebody else has changed {part} in the meantime."),
+            Self::TooOld => write!(f, "This edit was made for a show from long ago."),
+            Self::SeveralWait(first, second) => {
+                write!(f, "This changes what waits in the changes {first} and {second}. Split it.")
+            }
+            Self::Refused(error) => error.fmt(f),
+        }
+    }
+}
+
 impl Changes {
     /// `edit` was made, undone or repeated.
     pub fn add(&mut self, number: u64, by: Option<u64>, edit: &Revision) {
@@ -43,16 +68,16 @@ impl Changes {
     }
 
     /// Refuses an edit that touches what others changed since, also by what goes with it.
-    pub fn check(&self, by: u64, edit: &Proposal, history: &mut History) -> Result<(), String> {
+    pub fn check(&self, by: u64, edit: &Proposal, history: &mut History) -> Result<(), Conflict> {
         if edit.number < self.forgotten {
-            return Err("This edit was made for a show from long ago.".into());
+            return Err(Conflict::TooOld);
         }
         let others = self.list.iter().filter(|change| change.number > edit.number);
         let others: Vec<_> = others.filter(|change| change.by != Some(by)).collect();
         if others.is_empty() {
             return Ok(());
         }
-        let refuse = |part: Part| Err(format!("Somebody else has changed {part} in the meantime."));
+        let refuse = |part: Part| Err(Conflict::Changed(part));
         let find = |wanted: &BTreeSet<Part>| {
             others.iter().find_map(|change| Part::in_both(&change.parts, wanted).cloned())
         };
@@ -72,7 +97,7 @@ impl Changes {
         // One without a part takes everything as it is.
         let commands = edit.commands.iter().filter(|command| command.part().is_some());
         let commands: Vec<_> = commands.cloned().collect();
-        let wanted = history.check(&commands).map_err(|error| error.to_string())?;
+        let wanted = history.check(&commands).map_err(Conflict::Refused)?;
         find(&wanted).map_or(Ok(()), refuse)
     }
 }

@@ -29,7 +29,7 @@ fn after(command: Command) -> Console {
     let before = history.show().clone();
     history.apply("test", "Edit", vec![command]).unwrap();
     let console = history.show().console.clone();
-    history.undo();
+    history.undo().unwrap();
     assert_eq!(history.show(), &before);
     console
 }
@@ -154,7 +154,7 @@ fn the_spare_console_is_rebuilt_apart_from_the_other() {
     let other = history.show().spare.clone().unwrap();
     assert_eq!((other.widgets, other.is_first), (in_use, true));
     for state in states.iter().rev() {
-        history.undo();
+        history.undo().unwrap();
         assert_eq!(history.show(), state);
     }
 }
@@ -167,7 +167,7 @@ fn the_spare_console_loses_what_the_show_loses() {
         history.apply("test", "Remove", vec![command]).unwrap();
         assert_ne!(history.show().console, before.console);
         assert_eq!(history.show().spare.as_ref().unwrap().widgets, history.show().console);
-        history.undo();
+        history.undo().unwrap();
         assert_eq!(history.show(), &before);
     }
     let mut history = with_spare();

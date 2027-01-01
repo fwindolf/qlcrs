@@ -113,6 +113,7 @@ pub const SAID: &[&str] = &[
     "the size of the console",
     "{part} in the second console",
     "the second console",
+    "what is locked for agents",
     "which console is in use",
     "the grand master",
     "universe {name}",

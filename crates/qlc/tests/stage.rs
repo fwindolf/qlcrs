@@ -1,7 +1,7 @@
 //! The plan of the stage: read, edited and written.
 
 use qlcrs_core::*;
-use qlcrs_qlc::{Import, Library, Skipped, read_project, read_project_with};
+use qlcrs_qlc::{Companion, Import, Library, Skipped, read_project, read_project_with};
 
 /// A project with two lamps and this plan.
 fn project(monitor: &str) -> String {
@@ -418,4 +418,23 @@ fn a_project_in_another_folder_still_finds_its_pictures() {
     assert_eq!(changed(&file.replace("door", "window")), ["pictures behind the stage"]);
     let style = "<ValueStyle>1</ValueStyle>";
     assert_eq!(changed(&file.replace(style, "")), ["settings of the monitor"]);
+}
+
+#[test]
+fn what_is_locked_for_agents_stays_locked() {
+    // Number 7 is taken by what is left of an old fixture.
+    let import = read(PLAN);
+    let lamp = Fixture { address: 50, ..import.show.fixtures[&FixtureId(0)].clone() };
+    let show = edit(&import.show, Command::PutFixture(FixtureId(7), lamp));
+    let folder = Scope::Folder("Hall".into());
+    let fixture = |id| Scope::Item(Part::Fixture(id));
+    let gone = fixture(FixtureId(99));
+    let locks = [folder.clone(), fixture(FixtureId(7)), gone].into();
+    let show = edit(&show, Command::SetLocks(locks));
+    let file = import.original.write(&show);
+    let companion = Companion::read(&import.original.companion(&show).write()).unwrap();
+    let back = read_project_with(&file, &Library::default(), &companion).unwrap().show;
+    let (id, _) = back.fixtures.iter().find(|(_, fixture)| fixture.address == 50).unwrap();
+    assert_ne!(*id, FixtureId(7));
+    assert_eq!(back.locks, [folder, fixture(*id)].into());
 }

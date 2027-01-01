@@ -284,7 +284,10 @@ fn listen_to(
     let mut input = BufReader::new(&**stream);
     let Some(first) = read_message(&mut input)? else { return Ok(()) };
     let info = match serde_json::from_str(&first) {
-        Ok(ToEngine::Hello { version: VERSION, name, rights }) => ClientInfo { name, rights },
+        Ok(ToEngine::Hello { version: VERSION, mut client }) => {
+            client.rights = rights::possible(client.rights, client.is_agent);
+            client
+        }
         // Another version may greet in another way.
         _ => match serde_json::from_str(&first) {
             Ok(AnyHello::Hello { version }) if version != VERSION => {
@@ -643,13 +646,26 @@ impl Clients {
     ) -> Result<Reply, String> {
         let id = asked.client;
         let client = self.0.get_mut(&id).ok_or("the client is gone")?;
-        rights::check(engine, &client.info.rights, &request)?;
+        rights::check(engine, id, &client.info, &request)?;
         let (library, online) = (server.library.clone(), server.online.clone());
         match request {
             Request::Apply(edit) => engine.propose(id, &client.info.name, edit)?,
             Request::Check(edit) => {
                 return engine.check(id, &edit).map(|it| Reply::Now(Answer::Checked(it)));
             }
+            Request::AgentEdit(edit) => {
+                return engine.edit_as_agent(id, &client.info.name, edit).map(Reply::Now);
+            }
+            Request::AcceptChange { change, parts, always } => {
+                engine.accept_change(change, &parts, always)?;
+            }
+            Request::RejectChange { change, parts } => engine.reject_change(change, &parts)?,
+            Request::UndoTask(task) => {
+                let kept = engine.undo_task(id, &client.info, task)?;
+                return Ok(Reply::Now(Answer::TaskUndone { kept }));
+            }
+            Request::SetAgentMode(mode) => engine.set_agent_mode(mode),
+            Request::SetReleased(released) => engine.set_released(released),
             Request::Undo => engine.undo(Some(id))?,
             Request::Redo => engine.redo(Some(id))?,
             Request::UndoEdit(edit) => engine.undo_edit(id, &client.info.name, edit)?,
@@ -811,6 +827,7 @@ impl Clients {
         rights: Rights,
     ) -> Result<(), String> {
         let client = self.0.get_mut(&of).ok_or("This client is gone.")?;
+        let rights = rights::possible(rights, client.info.is_agent);
         if !rights.contains(&Right::Operate) {
             engine.let_go_of_client(of);
             engine.detect_controls(of, false);
@@ -981,7 +998,7 @@ mod tests {
         let server = Server::listen(&socket, Library::default(), None).unwrap();
         let mut engine = Engine::new(Show::default(), |_| None);
         let (mut clients, outbox) = (Clients::default(), Arc::<Outbox>::default());
-        let info = ClientInfo { name: "Window".into(), rights: Right::ALL.into() };
+        let info = ClientInfo { name: "Window".into(), rights: Right::ALL.into(), is_agent: false };
         let joined = Incoming::Joined { client: 1, info, outbox: outbox.clone() };
         assert!(clients.take(&mut engine, &server, joined));
         // What happens when a message cannot be sent any more.

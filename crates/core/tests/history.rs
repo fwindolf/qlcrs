@@ -58,6 +58,7 @@ fn every_edit_can_be_undone_and_repeated() {
             before: Some(ChannelsGroupId(1)),
         }],
         vec![Command::RemoveChannelsGroup(ChannelsGroupId(1))],
+        vec![Command::SetLocks([Scope::Folder("Hall".into())].into())],
         vec![Command::PutCueStack(CueStackId(0), CueStack::default())],
         vec![Command::RemoveCueStack(CueStackId(0))],
         vec![Command::RemoveFixture(PAR), Command::RemoveFixture(PAR_2)],
@@ -99,7 +100,7 @@ fn an_edit_that_fails_halfway_changes_nothing() {
 fn a_new_edit_drops_what_was_undone() {
     let mut history = rig();
     history.apply("test", "Scene", vec![Command::PutFunction(SCENE, scene(&[]))]).unwrap();
-    history.undo();
+    history.undo().unwrap();
     history.apply("test", "Remove", vec![Command::RemoveFixture(PAR)]).unwrap();
     assert!(!history.can_redo());
 }
@@ -277,4 +278,86 @@ fn a_channels_group_keeps_its_channels() {
     let unknown = CommandError::UnknownChannelsGroup(ChannelsGroupId(5));
     assert_eq!(refuse(Command::PutFunction(SCENE, with_channels_groups(&[5]))), unknown);
     assert_eq!(refuse(Command::RemoveChannelsGroup(ChannelsGroupId(5))), unknown);
+}
+
+/// What an agent does for task 1.
+fn work(history: &mut History, command: Command) {
+    let task = Task { number: 1, name: "Scenes".into() };
+    history
+        .edit(
+            "Agent",
+            "Work",
+            vec![command],
+            false,
+            0,
+            Purpose { task: Some(task), ..Purpose::default() },
+        )
+        .unwrap();
+}
+
+#[test]
+fn undo_leaves_what_an_agent_did_since() {
+    let mut history = rig();
+    let others = FunctionId(2);
+    history.apply("test", "Scene", vec![Command::PutFunction(SCENE, scene(&[]))]).unwrap();
+    let before = history.show().clone();
+    work(&mut history, Command::PutFunction(others, scene(&[(PAR, 0, 1)])));
+    assert_eq!(history.undo().unwrap().label, "Scene");
+    assert_eq!(history.show().functions.keys().collect::<Vec<_>>(), [&others]);
+    // It can still be repeated while the agent goes on.
+    work(&mut history, Command::SetConsoleSize(ConsoleSize { width: 800, height: 600 }));
+    history.redo().unwrap();
+    assert_eq!(history.show().functions[&SCENE], before.functions[&SCENE]);
+
+    let chaser = function(FunctionKind::Collection(vec![SCENE]));
+    work(&mut history, Command::PutFunction(FunctionId(3), chaser));
+    let now = history.show().clone();
+    assert!(matches!(history.undo(), Err(UndoError::BuiltOn { .. } | UndoError::Refused(_))));
+    assert_eq!(history.show(), &now);
+}
+
+#[test]
+fn a_redo_that_an_agent_got_in_the_way_of_changes_nothing() {
+    let mut history = rig();
+    let new = |id| Command::PutFixture(FixtureId(id), fixture(100));
+    history.apply("test", "Fixture", vec![new(8)]).unwrap();
+    history.undo().unwrap();
+    work(&mut history, new(9));
+    let now = history.show().clone();
+    let taken = CommandError::AddressTaken { fixture: FixtureId(8), by: FixtureId(9) };
+    assert_eq!(history.redo(), Err(UndoError::Refused(taken)));
+    assert_eq!(history.show(), &now);
+}
+
+#[test]
+fn a_task_is_undone_except_for_what_others_need() {
+    let mut history = rig();
+    let [changed, used, free, last] = [1, 2, 3, 4].map(FunctionId);
+    for (id, value) in [(changed, 1), (used, 1), (free, 1), (free, 2), (last, 1)] {
+        work(&mut history, Command::PutFunction(id, scene(&[(PAR, 0, value)])));
+    }
+    work(&mut history, Command::PutFixture(PAR, fixture(200)));
+    let all = history.undo_task(1);
+    assert!(all.kept.is_empty());
+    let before = history.show().clone();
+    history.apply("test", "Undo", all.commands).unwrap();
+    assert_eq!(history.show(), rig().show());
+    history.undo().unwrap();
+    assert_eq!(history.show(), &before);
+
+    let collection = function(FunctionKind::Collection(vec![used]));
+    let edit = vec![
+        Command::PutFunction(changed, scene(&[(PAR, 0, 9)])),
+        Command::PutFunction(FunctionId(5), collection),
+        // It is gone already, so nothing of it stays.
+        Command::RemoveFunction(last),
+    ];
+    history.apply("test", "Edit", edit).unwrap();
+    let undo = history.undo_task(1);
+    assert_eq!(undo.kept, [Part::Function(changed), Part::Function(used)].into());
+    history.apply("test", "Undo", undo.commands).unwrap();
+    let left: Vec<_> = history.show().functions.keys().copied().collect();
+    assert_eq!(left, [changed, used, FunctionId(5)]);
+    assert_eq!(history.show().fixtures, rig().show().fixtures);
+    assert!(history.undo_task(1).commands.is_empty());
 }

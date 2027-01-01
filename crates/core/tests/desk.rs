@@ -961,7 +961,7 @@ fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
     let console = &rig.history.show().console;
     assert!(kept.iter().all(|id| console[id] == before.console[id]));
 
-    rig.history.undo();
+    rig.history.undo().unwrap();
     assert_eq!(rig.history.show(), &before);
 }
 
