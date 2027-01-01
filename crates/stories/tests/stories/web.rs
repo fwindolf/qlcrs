@@ -97,7 +97,8 @@ fn web_login() {
 fn web_api() {
     let page = Page::open("story-api", None);
     let mut browser = page.browser(None);
-    browser.ask("isProjectLoaded", "true");
+    // The page hears of the project apart from its browsers, which can be faster.
+    browser.ask_until("isProjectLoaded", "true");
     browser.ask("isProjectLoaded", "false");
     browser.ask("getFunctionType|3", "Scene");
     browser.ask("getWidgetType|8", "8|Slider");
