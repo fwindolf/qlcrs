@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
@@ -49,8 +50,23 @@ impl Networks {
     /// change.
     pub fn look_around(&mut self, roles: &BTreeMap<Role, Vec<DeviceOption>>, replies: &Replies) {
         self.looked = Some(Instant::now());
-        self.interfaces = interfaces();
-        self.told.tell(known_devices(&self.interfaces, roles), replies);
+        self.update(interfaces(), roles, replies);
+    }
+
+    fn update(
+        &mut self,
+        found: io::Result<Vec<Interface>>,
+        roles: &BTreeMap<Role, Vec<DeviceOption>>,
+        replies: &Replies,
+    ) {
+        match found {
+            Ok(interfaces) => {
+                self.interfaces = interfaces;
+                self.told.tell(known_devices(&self.interfaces, roles), replies);
+            }
+            // That says nothing about the networks, so the lines go on with those known before.
+            Err(error) => eprintln!("cannot look for networks: {error}"),
+        }
     }
 
     /// As [`Self::look_around`] found them, in the order in which QLC+ numbers them.
@@ -59,9 +75,8 @@ impl Networks {
     }
 }
 
-fn interfaces() -> Vec<Interface> {
-    let mut interfaces: Vec<_> = get_if_addrs()
-        .unwrap_or_default()
+fn interfaces() -> io::Result<Vec<Interface>> {
+    let mut interfaces: Vec<_> = get_if_addrs()?
         .into_iter()
         .filter_map(|interface| match interface.addr {
             IfAddr::V4(v4) => Some(Interface {
@@ -75,7 +90,7 @@ fn interfaces() -> Vec<Interface> {
         .collect();
     interfaces.sort_by_key(|interface| interface.address.to_string());
     interfaces.dedup();
-    interfaces
+    Ok(interfaces)
 }
 
 /// `None` if it is not there. It is never replaced by another one.
@@ -100,4 +115,32 @@ fn known_devices(
         known_device(interface.id(), Some(line), roles.clone())
     };
     (0..).zip(interfaces).map(device).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_device::Reply;
+
+    use super::*;
+
+    #[test]
+    fn networks_stay_when_the_system_cannot_tell_them() {
+        let interface = Interface {
+            address: Ipv4Addr::new(10, 0, 0, 2),
+            mask: Ipv4Addr::new(255, 0, 0, 0),
+            broadcast: Ipv4Addr::new(10, 255, 255, 255),
+            card: None,
+        };
+        let (replies, received) = Replies::channel();
+        let roles = BTreeMap::new();
+        let mut networks = Networks::default();
+        networks.update(Ok(vec![interface]), &roles, &replies);
+        networks.update(Err(io::ErrorKind::OutOfMemory.into()), &roles, &replies);
+        assert_eq!(networks.interfaces(), [interface]);
+        networks.update(Ok(Vec::new()), &roles, &replies);
+        assert_eq!(networks.interfaces(), []);
+        drop(replies);
+        let lists = [known_devices(&[interface], &roles), Vec::new()].map(Reply::Devices);
+        assert_eq!(received.iter().collect::<Vec<_>>(), lists);
+    }
 }
