@@ -2,6 +2,7 @@
 //! does in QLC+.
 
 use std::cell::Cell;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -53,11 +54,16 @@ pub fn gobo(path: &str, size: Rems, resources: Option<&Path>, cx: &App) -> Div {
 }
 
 /// What the range gives, or its number if it shows nothing.
-fn look(at: usize, range: &Capability, resources: Option<&Path>, cx: &App) -> AnyElement {
-    const SIZE: Rems = rems(2.0);
+fn look(
+    at: usize,
+    range: &Capability,
+    resources: Option<&Path>,
+    size: Rems,
+    cx: &App,
+) -> AnyElement {
     match &range.shows {
         Some(Shows::Colour(first, second)) => h_flex()
-            .size(SIZE)
+            .size(size)
             .flex_shrink_0()
             .overflow_hidden()
             .rounded(sizes().radius_sm)
@@ -66,9 +72,9 @@ fn look(at: usize, range: &Capability, resources: Option<&Path>, cx: &App) -> An
             .child(div().flex_1().h_full().bg(rgb(*first)))
             .children(second.map(|second| div().flex_1().h_full().bg(rgb(second))))
             .into_any_element(),
-        Some(Shows::Picture(path)) => gobo(path, SIZE, resources, cx).into_any_element(),
+        Some(Shows::Picture(path)) => gobo(path, size, resources, cx).into_any_element(),
         Some(Shows::Value(..)) | None => number((at + 1).to_string())
-            .w(SIZE)
+            .w(size)
             .flex_shrink_0()
             .text_center()
             .text_color(colours(cx).ink_muted)
@@ -85,6 +91,8 @@ pub struct Ranges {
     /// Its place in the definition.
     pub channel: usize,
     pub now: Option<u8>,
+    /// Only ranges with one of these values are offered.
+    pub limits: RangeInclusive<u8>,
     /// The folder with the pictures of QLC+.
     pub resources: Option<PathBuf>,
 }
@@ -92,6 +100,20 @@ pub struct Ranges {
 impl Ranges {
     fn channel(&self) -> &ChannelDef {
         &self.definition.channels[self.channel]
+    }
+
+    /// With their places in the definition.
+    fn offered(&self) -> impl Iterator<Item = (usize, &Capability)> {
+        let (low, high) = (*self.limits.start(), *self.limits.end());
+        let all = self.channel().capabilities.iter().enumerate();
+        all.filter(move |(_, it)| it.min.min(it.max) <= high && it.min.max(it.max) >= low)
+    }
+
+    /// What the range of the value now gives.
+    pub fn sign(&self, size: Rems, cx: &App) -> Option<AnyElement> {
+        let now = self.now?;
+        let (at, range) = self.offered().find(|(_, range)| holds(range, now))?;
+        Some(look(at, range, self.resources.as_deref(), size, cx))
     }
 }
 
@@ -115,6 +137,20 @@ pub fn range_button(
         .tooltip(name)
         .child(mark);
     let pick: Pick = Rc::new(pick);
+    let content = move |room, window: &mut Window, cx: &mut App| {
+        list(&ranges, room, &pick, window, cx).into_any_element()
+    };
+    opens(id, trigger, window, cx, content)
+}
+
+/// Opens something beside the button, which gets to know how high it can be.
+pub fn opens(
+    id: SharedString,
+    trigger: Button,
+    window: &mut Window,
+    cx: &mut App,
+    content: impl Fn(Pixels, &mut Window, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
     let place = window.use_keyed_state(SharedString::from(format!("{id}-place")), cx, |_, _| {
         Rc::new(Cell::new(Bounds::<Pixels>::default()))
     });
@@ -132,7 +168,7 @@ pub fn range_button(
         .anchor(anchor)
         .p_2()
         .trigger(trigger)
-        .content(move |_, window, cx| list(&ranges, room, &pick, window, cx));
+        .content(move |_, window, cx| content(room, window, cx));
     div().w_full().on_prepaint(move |bounds, _, _| place.set(bounds)).child(list).into_any_element()
 }
 
@@ -152,14 +188,14 @@ fn list(
     let scroll = window.use_keyed_state("ranges-scroll", cx, |_, _| {
         let scroll = ScrollHandle::new();
         let is_now = |range| ranges.now.is_some_and(|now| holds(range, now));
-        if let Some(at) = channel.capabilities.iter().position(is_now) {
+        if let Some(at) = ranges.offered().position(|(_, range)| is_now(range)) {
             scroll.scroll_to_item(at);
         }
         scroll
     });
     let scroll = scroll.read(cx).clone();
     let shown = *pointed.read(cx);
-    let tiles = channel.capabilities.iter().enumerate().map(|(at, range)| {
+    let tiles = ranges.offered().map(|(at, range)| {
         let value = shown.filter(|(shown, _)| *shown == at).map(|(_, value)| value);
         tile(at, range, value, ranges, pick, &pointed, cx).into_any_element()
     });
@@ -227,7 +263,7 @@ fn tile(
         .when(is_now, |tile| tile.bg(colours.edit_soft))
         .when(!is_now, |tile| tile.hover(|style| style.bg(colours.hover)))
         .focus_visible(|style| style.shadow(focus_ring(cx)))
-        .child(look(at, range, ranges.resources.as_deref(), cx))
+        .child(look(at, range, ranges.resources.as_deref(), rems(2.0), cx))
         .child(
             v_flex().flex_1().min_w_0().child(div().text_sm().child(range.name.clone())).child(
                 h_flex()

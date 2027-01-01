@@ -1243,6 +1243,7 @@ impl SceneEditor {
             definition,
             channel: place,
             now,
+            limits: 0..=u8::MAX,
             resources: self.session.read(cx).launch.resources.clone(),
         };
         let this = cx.weak_entity();

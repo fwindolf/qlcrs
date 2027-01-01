@@ -19,8 +19,13 @@ const HUES: [f32; 12] =
     [0.0, 20.0, 40.0, 55.0, 90.0, 120.0, 160.0, 185.0, 210.0, 240.0, 275.0, 320.0];
 const SHADES: [f32; 5] = [0.85, 0.7, 0.5, 0.35, 0.2];
 
-struct ColourChoice {
+type Tried = Rc<dyn Fn(u32, &mut App)>;
+
+/// Everything that a colour is chosen with.
+pub struct ColourChoice {
     state: Entity<ColorPickerState>,
+    /// Gets every colour that is tried.
+    tried: Tried,
 }
 
 fn hex(colour: Hsla) -> u32 {
@@ -60,8 +65,33 @@ fn with_hue(mut colour: Hsla, is_hue: bool) -> Hsla {
 }
 
 impl ColourChoice {
+    /// Starts with a colour, if there is one.
+    pub fn new(
+        now: Option<u32>,
+        window: &mut Window,
+        cx: &mut App,
+        tried: impl Fn(u32, &mut App) + 'static,
+    ) -> Entity<Self> {
+        let state = picker(now.unwrap_or(0), window, cx);
+        cx.new(|cx| {
+            let mut last = now.or(Some(0));
+            cx.observe(&state, move |this: &mut Self, state, cx| {
+                let shown = state.read(cx).displayed_color().map(hex);
+                if shown != last
+                    && let Some(colour) = shown
+                {
+                    last = shown;
+                    (this.tried)(colour, cx);
+                }
+                cx.notify();
+            })
+            .detach();
+            Self { state, tried: Rc::new(tried) }
+        })
+    }
+
     fn swatch(&self, colour: Hsla, chosen: Option<u32>, cx: &App) -> impl IntoElement + use<> {
-        let state = self.state.clone();
+        let (state, tried) = (self.state.clone(), self.tried.clone());
         let code = hex(colour);
         let is_chosen = chosen == Some(code);
         div()
@@ -79,6 +109,8 @@ impl ColourChoice {
             .when(is_chosen, |swatch| swatch.border_2().border_color(colours(cx).ink))
             .on_click(move |_, window, cx| {
                 state.update(cx, |state, cx| state.select_color(colour, window, cx));
+                // Also the one that is chosen already, because a fader may have changed it since.
+                tried(code, cx);
             })
     }
 }
@@ -143,22 +175,12 @@ pub fn try_colours(
     cx: &mut App,
     show: impl Fn(Option<u32>, bool, &mut App) + 'static,
 ) {
-    let state = picker(now, window, cx);
     let show = Rc::new(show);
     let tried = show.clone();
-    let content = cx.new(|cx| {
-        let mut last = now;
-        cx.observe(&state, move |_, state, cx| {
-            let shown = state.read(cx).displayed_color().map(hex);
-            if let Some(colour) = shown.filter(|colour| *colour != last) {
-                last = colour;
-                tried(Some(colour), false, cx);
-            }
-            cx.notify();
-        })
-        .detach();
-        ColourChoice { state: state.clone() }
+    let content = ColourChoice::new(Some(now), window, cx, move |colour, cx| {
+        tried(Some(colour), false, cx);
     });
+    let state = content.read(cx).state.clone();
     let left = show.clone();
     let take = move |_: &mut Window, cx: &mut App| {
         let chosen = state.read(cx).displayed_color().map(hex);
@@ -179,11 +201,8 @@ pub fn pick_colour(
     cx: &mut App,
     then: impl Fn(u32, &mut App) + 'static,
 ) {
-    let state = picker(now, window, cx);
-    let content = cx.new(|cx| {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        ColourChoice { state: state.clone() }
-    });
+    let content = ColourChoice::new(Some(now), window, cx, |_, _| {});
+    let state = content.read(cx).state.clone();
     ask(title, content, "OK", px(420.0), window, cx, move |_, cx| {
         let chosen = state.read(cx).displayed_color();
         chosen.inspect(|colour| then(hex(*colour), cx)).is_some()

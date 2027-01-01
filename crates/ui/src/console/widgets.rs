@@ -13,8 +13,8 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{
-    self as core, Area, Border, ButtonAction, ButtonState, ClickAndGo, ConsoleSize, DeskAction,
-    FunctionId, Pages, Show, SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
+    self as core, Area, Border, ButtonAction, ButtonState, ConsoleSize, DeskAction, FunctionId,
+    Pages, Show, SliderDrives, Style, Widget, WidgetId, WidgetKind, WidgetState,
 };
 
 use super::Console;
@@ -575,10 +575,8 @@ impl Console {
         let small = |name| div().id(key(name)).test_support().flex_shrink_0().size(unit(24.0));
         let extra = match &slider.drives {
             SliderDrives::Level(level) => {
-                let picked = (level.colour != ClickAndGo::Nothing).then_some(colour).flatten();
-                let swatch = picked.map(|colour| {
-                    small("picked").rounded(sizes().radius_sm).bg(rgb(colour)).into_any_element()
-                });
+                let works = self.operating && own.enabled;
+                let go = self.click_and_go(id, level, value, colour, works, cx);
                 let reset = level.follows.is_some().then(|| {
                     Button::new(key("let-go"))
                         .outline()
@@ -591,7 +589,7 @@ impl Console {
                         }))
                         .into_any_element()
                 });
-                [swatch, reset]
+                [go, reset]
             }
             SliderDrives::Function { flash: Some(_), .. } => {
                 let button = small("flash")

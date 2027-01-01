@@ -60,7 +60,7 @@ pub use definition::{
     ALIAS, CapabilityPreset, CapabilityRow, ChannelPreset, DefProblem, FIXTURE_KINDS, Needs,
     capability_presets, channel_presets,
 };
-pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState};
+pub use desk::{ButtonState, DeskAction, DeskLight, DeskState, WidgetState, level_shade};
 pub use dial::{DialAction, Tapping};
 pub use dump::Dump;
 pub use efx::{Axis, Drives, Efx, EfxFixture, EfxPreview, Shape, Spread, gradient};

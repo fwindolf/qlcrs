@@ -2,19 +2,14 @@
 
 use std::sync::Arc;
 
-use qlcrs_core::{Capability, ClickAndGo, FixtureDef, Slider};
+use qlcrs_core::{Capability, ClickAndGo, Colour, FixtureDef, Slider};
 
 use super::super::{at, level, plays};
 use super::properties::{attach, by_pad, control, open, settle, take, with_controller};
 use super::*;
 
 pub fn tests() -> Vec<Test> {
-    tests![
-        slider_level_channels,
-        slider_level_range,
-        slider_catch_up,
-        slider_click_and_go but "nothing can be picked at the slider in the window yet",
-    ]
+    tests![slider_level_channels, slider_level_range, slider_catch_up, slider_click_and_go,]
 }
 
 const TABS: &str = "slider-tabs";
@@ -104,6 +99,72 @@ fn slider_click_and_go() {
             SliderDrives::Level(level) => level.colour == ClickAndGo::Rgb,
             _ => false,
         });
+    });
+    let with = |colour, channels: &[u16]| {
+        let mut slider = Slider { percent: false, ..level(None) };
+        if let SliderDrives::Level(level) = &mut slider.drives {
+            (level.low, level.high, level.colour) = (0, 200, colour);
+            level.channels = channels.iter().map(|&channel| (FRONT, channel)).collect();
+        }
+        slider
+    };
+    let widgets = vec![
+        (A, at(10, with(ClickAndGo::Rgb, &[0, 1, 2]))),
+        (B, at(80, with(ClickAndGo::Preset, &[3]))),
+    ];
+    on_console("story-pick-at-slider", plain(), widgets, |screen, cx| {
+        watch(screen, cx);
+        let mut def = screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            FixtureDef::clone(&show.definitions[&show.fixtures[&FRONT].def])
+        });
+        let mixed = [Colour::Red, Colour::Green, Colour::Blue];
+        for (channel, colour) in def.channels.iter_mut().zip(mixed) {
+            channel.colour = Some(colour);
+        }
+        let range = |min, max, name: &str| Capability {
+            min,
+            max,
+            name: name.into(),
+            ..Capability::default()
+        };
+        def.channels[3].capabilities =
+            vec![range(0, 99, "Open"), range(100, 110, "Stars"), range(220, 255, "Spin")];
+        apply(screen, vec![Command::PutDefinition(Arc::new(def))], cx);
+        let has = |expected: [u8; 3]| {
+            move |session: &Session| {
+                [0, 1, 2].map(|channel| front(session, channel)) == expected.map(Some)
+            }
+        };
+        let go = |id: WidgetId| part("click-and-go-of", id);
+        screen.click(go(A), cx);
+        // The colour itself, and then lighter and darker with the slider.
+        screen.click(("colour", 0xff_0000_usize), cx);
+        screen.wait(cx, has([255, 0, 0]));
+        screen.press(&["escape"], cx);
+        drag(screen, A, 500.0, cx);
+        screen.wait(cx, has([0, 0, 0]));
+        // The same colour once more.
+        screen.click(go(A), cx);
+        screen.click(("colour", 0xff_0000_usize), cx);
+        screen.wait(cx, has([255, 0, 0]));
+        screen.press(&["escape"], cx);
+        drag(screen, A, -500.0, cx);
+        screen.wait(cx, has([255, 255, 255]));
+        // Of the ranges, those that the slider does not reach are not there.
+        screen.click(go(B), cx);
+        assert!(!is_there(screen, ("range", 2_usize), cx));
+        screen.click(("range", 1_usize), cx);
+        screen.wait(cx, |session| front(session, 3) == Some(105));
+        assert_eq!(screen.session.read_with(cx, |session, _| slider_at(session, B)), 105);
+    });
+    // A single colour has a bar from dark to bright.
+    let widgets = vec![(A, at(10, with(ClickAndGo::Single, &[0])))];
+    on_console("story-shade-at-slider", plain(), widgets, |screen, cx| {
+        watch(screen, cx);
+        screen.click(part("click-and-go-of", A), cx);
+        screen.click("shades", cx);
+        screen.wait(cx, |session| front(session, 0).is_some_and(|it| (126..=129).contains(&it)));
     });
 }
 

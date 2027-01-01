@@ -39,7 +39,7 @@ pub fn tests() -> Vec<Test> {
         slider_submaster,
         slider_grand_master,
         slider_catch_up,
-        slider_click_and_go but "only colours are tested",
+        slider_click_and_go,
         slider_monitor,
         slider_override,
         dial_functions,

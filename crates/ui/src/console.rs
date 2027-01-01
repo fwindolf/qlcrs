@@ -10,6 +10,8 @@ mod dial_form;
 mod editing;
 pub mod edits;
 mod frame;
+mod go;
+
 mod looks;
 mod master;
 mod matrix;

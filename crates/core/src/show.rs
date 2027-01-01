@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::runner::StepList;
 use crate::{
-    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Console, ConsoleSize, CueStack, CueStackId,
-    Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Matrix, Merge, Modifier,
-    Monitor, Palette, PaletteId, Place, Script, StagePlan, Timeline, Universe, WidgetId,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize, CueStack,
+    CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Level, Matrix,
+    Merge, Modifier, Monitor, Palette, PaletteId, Place, Script, StagePlan, Timeline, Universe,
+    WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -524,6 +525,14 @@ impl Show {
         value: impl Fn(u16) -> u8,
     ) -> Option<Vec<&ChannelDef>> {
         self.definitions.get(&fixture.def)?.channels_now(&fixture.mode, value)
+    }
+
+    /// What a slider with "Click & Go" for one colour dims, by the first of its channels that has a colour.
+    pub fn level_colour(&self, level: &Level) -> Option<Colour> {
+        level.channels.iter().find_map(|(fixture, channel)| {
+            let channels = self.channels(self.fixtures.get(fixture)?)?;
+            channels.get(usize::from(*channel))?.colour
+        })
     }
 
     pub fn channel_count(&self, fixture: &Fixture) -> usize {

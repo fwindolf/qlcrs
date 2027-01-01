@@ -822,25 +822,19 @@ impl Writer<'_> {
             ClickAndGo::Rgb => "RGB",
             ClickAndGo::Cmy => "CMY",
             ClickAndGo::Preset => "Preset",
-            ClickAndGo::Single => {
-                let colour = level.channels.iter().find_map(|(fixture, channel)| {
-                    let channels = self.show.channels(self.show.fixtures.get(fixture)?)?;
-                    channels.get(usize::from(*channel))?.colour
-                });
-                match colour {
-                    Some(Colour::Red) => "Red",
-                    Some(Colour::Green) => "Green",
-                    Some(Colour::Blue) => "Blue",
-                    Some(Colour::Cyan) => "Cyan",
-                    Some(Colour::Magenta) => "Magenta",
-                    Some(Colour::Yellow) => "Yellow",
-                    Some(Colour::Amber) => "Amber",
-                    Some(Colour::Uv) => "UV",
-                    Some(Colour::Lime) => "Lime",
-                    Some(Colour::Indigo) => "Indigo",
-                    Some(Colour::White) | None => "White",
-                }
-            }
+            ClickAndGo::Single => match self.show.level_colour(level) {
+                Some(Colour::Red) => "Red",
+                Some(Colour::Green) => "Green",
+                Some(Colour::Blue) => "Blue",
+                Some(Colour::Cyan) => "Cyan",
+                Some(Colour::Magenta) => "Magenta",
+                Some(Colour::Yellow) => "Yellow",
+                Some(Colour::Amber) => "Amber",
+                Some(Colour::Uv) => "UV",
+                Some(Colour::Lime) => "Lime",
+                Some(Colour::Indigo) => "Indigo",
+                Some(Colour::White) | None => "White",
+            },
         }
     }
 

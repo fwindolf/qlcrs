@@ -2541,11 +2541,8 @@ fn scale(value: u8, low: u8, high: u8) -> u8 {
 
 /// What a level slider gives the channels that mix its colour. Copied from QLC+.
 fn mix(level: &Level, value: u8, colour: Option<u32>) -> Vec<(Colour, u8)> {
-    let span = u32::from(level.high - level.low).max(1);
-    // 100 is the colour itself.
-    let lightness = u32::from(value - level.low) * 200 / span;
     let [_, red, green, blue] = colour.unwrap_or(0).to_be_bytes();
-    let [red, green, blue] = lighter([red, green, blue], lightness);
+    let [red, green, blue] = lighter([red, green, blue], lightness(level, value));
     match level.colour {
         ClickAndGo::Rgb => {
             vec![(Colour::Red, red), (Colour::Green, green), (Colour::Blue, blue)]
@@ -2562,6 +2559,19 @@ fn mix(level: &Level, value: u8, colour: Option<u32>) -> Vec<(Colour, u8)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// What a level slider makes of its colour, 0xRRGGBB. Black at the bottom, white at the top.
+pub fn level_shade(level: &Level, value: u8, colour: u32) -> u32 {
+    let [_, parts @ ..] = colour.to_be_bytes();
+    let [red, green, blue] = lighter(parts, lightness(level, value));
+    u32::from_be_bytes([0, red, green, blue])
+}
+
+/// Of the colour of a level slider, in percent. 100 is the colour itself.
+fn lightness(level: &Level, value: u8) -> u32 {
+    let span = u32::from(level.high.saturating_sub(level.low)).max(1);
+    u32::from(value.saturating_sub(level.low)) * 200 / span
 }
 
 /// Like `QColor::lighter`: past its brightest, the colour goes on towards white.
