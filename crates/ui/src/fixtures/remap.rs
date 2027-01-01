@@ -3,7 +3,7 @@
 
 mod rows;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,10 +17,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
-use qlcrs_core::{Command, FixtureId, Remap, Show, add_rig};
+use qlcrs_core::{Command, FixtureId, Remap, RemapChange, Show, add_rig};
 use qlcrs_language::{heard, text, tr, translate};
 
-use self::rows::{Line, Row, Side, items, lines, warning};
+use self::rows::{Line, Row, Side, items, lines, mark, warning};
 use super::details::address_range;
 use super::lists::sentence;
 use super::new_fixture::{Filled, Remembered, ask_for_fixture_in};
@@ -40,7 +40,9 @@ const WIDTH: f32 = 72.0;
 const HEIGHT: f32 = 44.0;
 const HEAD_AND_FOOT: f32 = 12.0;
 const BETWEEN: f32 = 5.0;
-const ADDRESS: f32 = 6.0;
+const ADDRESS: f32 = 4.5;
+/// The least that is left of a name.
+const NAME: f32 = 3.0;
 
 struct List {
     side: Side,
@@ -115,6 +117,9 @@ struct RemapForm {
     opened: u64,
     show: Arc<Show>,
     remap: Remap,
+    /// What is different in the fixtures of the show and in the new ones. Empty before the first new one,
+    /// when all would be lost.
+    changes: (BTreeMap<FixtureId, RemapChange>, BTreeMap<FixtureId, RemapChange>),
     source: List,
     target: List,
     /// New fixtures take the names of those that they are connected with.
@@ -166,6 +171,7 @@ impl RemapForm {
                 this.show = show.clone();
                 this.remap.pairs.retain(|(old, _)| this.show.fixtures.contains_key(&old.0));
                 this.source.fill(&this.show, cx);
+                this.compare();
             }
             cx.notify();
         })
@@ -179,10 +185,11 @@ impl RemapForm {
         Self {
             opened,
             remap: Remap::of(&show),
+            changes: Default::default(),
             show,
             source,
             target: List::new(Side::Target, cx),
-            takes_names: false,
+            takes_names: true,
             name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
             remembered: Remembered::default(),
             is_busy: false,
@@ -204,8 +211,16 @@ impl RemapForm {
         }
     }
 
-    /// After the new fixtures have changed.
+    fn compare(&mut self) {
+        self.changes = match self.remap.rig.fixtures.is_empty() {
+            true => Default::default(),
+            false => self.remap.changes(&self.show),
+        };
+    }
+
+    /// After the new fixtures or the connections have changed.
     fn refill(&mut self, cx: &mut Context<Self>) {
+        self.compare();
         self.target.fill(&self.remap.rig, cx);
         cx.notify();
     }
@@ -251,7 +266,7 @@ impl RemapForm {
             Some(Choice::Channels(old, new)) => self.remap.disconnect_channels(old, new),
             None => {}
         }
-        cx.notify();
+        self.refill(cx);
     }
 
     fn clone_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -508,18 +523,52 @@ impl RemapForm {
         false
     }
 
+    fn change(&self, side: Side, row: Row) -> Option<RemapChange> {
+        match (side, row) {
+            (_, Row::Universe(_)) => None,
+            (Side::Source, Row::Fixture(id)) => self.changes.0.get(&id).copied(),
+            (Side::Target, Row::Fixture(id)) => self.changes.1.get(&id).copied(),
+            // Only a lost channel has a mark of its own.
+            (Side::Source, Row::Channel(channel)) => {
+                let is_partly = self.changes.0.get(&channel.0) == Some(&RemapChange::Partly);
+                let is_lost = is_partly && !self.remap.pairs.iter().any(|(old, _)| *old == channel);
+                is_lost.then_some(RemapChange::Alone)
+            }
+            (Side::Target, Row::Channel(_)) => None,
+        }
+    }
+
     fn row(&self, side: Side, entry: &TreeEntry, cx: &App) -> impl IntoElement + use<> {
         let look = colours(cx);
         let (list, show) = self.list(side);
         let (tree, item) = (list.tree.clone(), entry.item());
         let name = item.label.clone();
-        let text = div().flex_1().min_w_0().truncate().child(name.clone());
+        let row = Row::of(&item.id);
+        let change = row.and_then(|row| self.change(side, row));
+        let is_copy = change == Some(RemapChange::Nothing);
+        let word = change.map(|change| mark(side, change));
+        let is_lost = side == Side::Source
+            && matches!(change, Some(RemapChange::Partly | RemapChange::Alone));
+        let sign = || Icon::new(IconName::TriangleAlert).small().flex_shrink_0();
+        let mark = word.clone().map(|word| {
+            h_flex()
+                .min_w_0()
+                .gap_1()
+                .text_sm()
+                .when(is_lost, |mark| mark.text_color(look.danger_ink).child(sign()))
+                .child(div().min_w_0().truncate().child(word))
+        });
+        let text = div().flex_auto().min_w(rems(NAME)).truncate().child(name.clone());
+        let hint = match word {
+            Some(word) => format!("{name}\n{word}").into(),
+            None => name,
+        };
         let line = h_flex()
             .id(item.id.clone())
             .w_full()
             .gap_2()
-            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
-        let line = match Row::of(&item.id) {
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
+        let line = match row {
             Some(Row::Fixture(id)) => {
                 let address = show.fixtures.get(&id).map(|it| address_range(show, it));
                 let id = item.id.clone();
@@ -529,8 +578,10 @@ impl RemapForm {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
+                    .when(is_copy, |row| row.text_color(look.ink_muted))
                     .child(QlcIcon::Fixture.image())
                     .child(text)
+                    .children(mark)
                     .children(address.map(|address| {
                         number(address).w(rems(ADDRESS)).text_sm().text_color(look.ink_muted)
                     }))
@@ -545,7 +596,10 @@ impl RemapForm {
             }
             Some(Row::Channel((id, at))) => {
                 let channel = show.channel(id, at);
-                line.pl_12().children(channel.map(|it| channel_mark(it, cx))).child(text)
+                line.pl_12()
+                    .children(channel.map(|it| channel_mark(it, cx)))
+                    .child(text)
+                    .children(mark)
             }
             _ => line.child(folder_sign(entry, cx)).child(QlcIcon::InputOutput.image()).child(text),
         };
@@ -598,11 +652,12 @@ impl RemapForm {
         let look = colours(cx);
         let places = (self.source.places(cx), self.target.places(cx));
         let selected = (self.source.selected(cx), self.target.selected(cx));
-        let lines = lines((&self.show, &self.remap), (&places.0, &places.1), selected);
+        let lines =
+            lines((&self.show, &self.remap, &self.changes.1), (&places.0, &places.1), selected);
         let scroll = |list: &List| list.tree.read(cx).scroll_handle().clone();
         let scrolls = (scroll(&self.source), scroll(&self.target));
         let row = sizes(cx).row_sm.to_pixels(window.rem_size());
-        let (ink, strong) = (look.ink_muted, look.edit_ink);
+        let (copied, changed, selected) = (look.ink_muted, look.ink, look.edit_ink);
         let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             let top = |scroll: &UniformListScrollHandle| {
                 bounds.top() + scroll.0.borrow().base_handle.offset().y
@@ -611,7 +666,11 @@ impl RemapForm {
             let (left, right) = (bounds.left(), bounds.right());
             let bend = bounds.size.width / 2.0;
             for line in lines {
-                let Line { is_selected, .. } = line;
+                let (ink, width) = match line {
+                    Line { is_selected: true, .. } => (selected, 2.0),
+                    Line { is_change: true, .. } => (changed, 2.0),
+                    _ => (copied, 1.0),
+                };
                 let y = |top: Pixels, at: usize| top + row * (at as f32 + 0.5);
                 let (start, end) = (point(left, y(from, line.from)), point(right, y(to, line.to)));
                 let is_above = start.y < bounds.top() && end.y < bounds.top();
@@ -619,12 +678,12 @@ impl RemapForm {
                 if is_above || is_below {
                     continue;
                 }
-                let mut path = PathBuilder::stroke(px(if is_selected { 2.0 } else { 1.0 }));
+                let mut path = PathBuilder::stroke(px(width));
                 path.move_to(start);
                 path.cubic_bezier_to(end, point(left + bend, start.y), point(right - bend, end.y));
                 // A path without an area is not worth an error.
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, if is_selected { strong } else { ink });
+                    window.paint_path(path, ink);
                 }
             }
         };
@@ -710,12 +769,12 @@ impl Render for RemapForm {
         let rem = window.rem_size();
         let room = window.viewport_size().height - rems(HEAD_AND_FOOT).to_pixels(rem);
         let look = colours(cx);
-        let lost = warning(&self.show, &self.remap).map(|text| {
+        let lost = warning(&self.show, &self.changes.0).map(|text| {
             let sign = Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink);
             h_flex().id("lost").test_support().gap_2().child(sign).child(text)
         });
         let names = Checkbox::new("take-names")
-            .label(tr!("Remap fixture names"))
+            .label(tr!("Take the old name when connecting"))
             .checked(self.takes_names)
             .on_change(cx.listener(|this, &on: &bool, _, cx| {
                 this.takes_names = on;

@@ -219,7 +219,7 @@ fn it_says_what_changes() {
     };
     assert_eq!(of(&remap), (RemapChange::Alone, RemapChange::Alone, RemapChange::Alone));
     remap.connect_fixtures(&show, PAR, MOVER);
-    assert_eq!(of(&remap), (RemapChange::Type, RemapChange::Alone, RemapChange::Type));
+    assert_eq!(of(&remap), (RemapChange::Partly, RemapChange::Alone, RemapChange::Type));
 
     let new = remap.clone_fixture(&show, PAR_2).unwrap();
     let change = |remap: &Remap| {
@@ -232,11 +232,15 @@ fn it_says_what_changes() {
     assert_eq!(change(&remap), RemapChange::Name);
     remap.rig.fixtures.get_mut(&new).unwrap().address = 400;
     assert_eq!(change(&remap), RemapChange::Address);
-    remap.disconnect_channels((PAR_2, 0), (new, 0));
+    remap.rig.fixtures.get_mut(&new).unwrap().no_fade.insert(0);
+    assert_eq!(change(&remap), RemapChange::Properties);
+    remap.connect_channels(&show, (PAR_2, 0), (new, 1));
     assert_eq!(change(&remap), RemapChange::Channels);
     // With several new ones, the old one shows the largest change.
     remap.connect_fixtures(&show, PAR_2, MOVER);
     assert_eq!(remap.changes(&show).0[&PAR_2], RemapChange::Type);
+    remap.disconnect_channels((PAR_2, 2), (new, 2));
+    assert_eq!(remap.changes(&show).0[&PAR_2], RemapChange::Partly);
     assert_eq!(remap.changes(&show).1[&new], RemapChange::Channels);
 }
 

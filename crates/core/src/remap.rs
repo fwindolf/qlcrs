@@ -28,10 +28,14 @@ pub enum Change {
     Nothing,
     Name,
     Address,
-    /// Some channels are connected with nothing, or with another one.
+    /// It fades, merges or dims its channels in another way.
+    Properties,
+    /// The channels are connected in another order, or not all of them.
     Channels,
-    /// Another type or mode.
+    Mode,
     Type,
+    /// Some channels of the old fixture are connected with nothing.
+    Partly,
     /// It is connected with nothing.
     Alone,
 }
@@ -104,6 +108,13 @@ impl Remap {
             olds.insert(old, change);
             news.insert(new, change);
         }
+        let connected: BTreeSet<_> = self.pairs.iter().map(|(old, _)| *old).collect();
+        for (id, change) in olds.iter_mut().filter(|(_, change)| **change != Change::Alone) {
+            let count = connected.range((*id, 0)..=(*id, u16::MAX)).count();
+            if count < show.channel_count(&show.fixtures[id]) {
+                *change = Change::Partly;
+            }
+        }
         (olds, news)
     }
 
@@ -116,10 +127,20 @@ impl Remap {
     ) -> Option<Change> {
         let (from, to) = (show.fixtures.get(&old)?, self.rig.fixtures.get(&new)?);
         let count = show.channel_count(from).max(self.rig.channel_count(to)) as u16;
-        Some(if (&from.def, &from.mode) != (&to.def, &to.mode) {
+        let curves = |show: &Show, fixture: &Fixture| -> Vec<_> {
+            let curve = |(at, name): (&u16, &String)| (*at, show.modifiers.get(name).cloned());
+            fixture.modifiers.iter().map(curve).collect()
+        };
+        let is_alike = (&from.merge, &from.no_fade) == (&to.merge, &to.no_fade)
+            && curves(show, from) == curves(&self.rig, to);
+        Some(if from.def != to.def {
             Change::Type
+        } else if from.mode != to.mode {
+            Change::Mode
         } else if !channels.iter().copied().eq((0..count).map(|at| (at, at))) {
             Change::Channels
+        } else if !is_alike {
+            Change::Properties
         } else if (from.universe, from.address) != (to.universe, to.address) {
             Change::Address
         } else if from.name != to.name {

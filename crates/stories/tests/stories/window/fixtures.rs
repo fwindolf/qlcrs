@@ -123,7 +123,6 @@ fn remap_fixtures() {
         type_into(screen, "dimmer-channels", "2", cx);
         type_into(screen, "fixture-name", "New", cx);
         accept_inner(screen, "dimmer-channels", cx);
-        screen.click("take-names", cx);
         screen.click("connect", cx);
 
         let show = remapped(screen, folder, cx);
@@ -241,6 +240,8 @@ fn remap_automatically() {
         type_into(screen, "fixture-name", "New", cx);
         type_into(screen, "address", "400", cx);
         accept_inner(screen, "dimmer-channels", cx);
+        // It would take the name of the old one.
+        screen.click("take-names", cx);
         click(screen, "source-fixture 1", cx);
         screen.click("connect", cx);
         screen.click("clone-others", cx);

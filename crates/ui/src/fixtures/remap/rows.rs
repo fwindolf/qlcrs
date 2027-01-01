@@ -1,11 +1,11 @@
 //! The rows of both lists, and where the lines between them go.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
-use qlcrs_core::{ChannelRef, FixtureId, Remap, Show};
-use qlcrs_language::count;
+use qlcrs_core::{ChannelRef, FixtureId, Remap, RemapChange, Show};
+use qlcrs_language::{count, tr};
 
 use crate::fixtures::rows::in_order;
 use crate::shared::parts::universe_name;
@@ -101,24 +101,29 @@ pub fn items(show: &Show, side: Side, open: &BTreeSet<SharedString>) -> Vec<Tree
     universes.into_iter().map(item).collect()
 }
 
-/// What the show loses with these connections, once there are new fixtures.
-pub fn warning(show: &Show, remap: &Remap) -> Option<String> {
-    if remap.rig.fixtures.is_empty() {
-        return None;
+/// What a fixture of one list is in the other one, in a word or two.
+pub fn mark(side: Side, change: RemapChange) -> SharedString {
+    match (change, side) {
+        (RemapChange::Nothing, _) => tr!("Copied"),
+        (RemapChange::Name, _) => tr!("New name"),
+        (RemapChange::Address, _) => tr!("New address"),
+        (RemapChange::Properties, _) => tr!("New properties"),
+        (RemapChange::Channels, _) => tr!("Other channels"),
+        (RemapChange::Mode, _) => tr!("New mode"),
+        (RemapChange::Type, _) => tr!("New type"),
+        (RemapChange::Partly, _) => tr!("Some values lost"),
+        (RemapChange::Alone, Side::Source) => tr!("Values lost"),
+        (RemapChange::Alone, Side::Target) => tr!("Not connected"),
     }
-    let channels: BTreeSet<_> = remap.pairs.iter().map(|(old, _)| *old).collect();
-    let (mut none, mut some) = (0, 0);
-    let mut name = None;
-    for (&id, fixture) in &show.fixtures {
-        match channels.range((id, 0)..=(id, u16::MAX)).count() {
-            0 => {
-                none += 1;
-                name = Some(&fixture.name);
-            }
-            connected if connected < show.channel_count(fixture) => some += 1,
-            _ => {}
-        }
-    }
+    .into()
+}
+
+/// What the show loses. `changes` are those of its fixtures.
+pub fn warning(show: &Show, changes: &BTreeMap<FixtureId, RemapChange>) -> Option<String> {
+    let with = |wanted| changes.iter().filter(move |(_, change)| **change == wanted);
+    let some = with(RemapChange::Partly).count();
+    let none = with(RemapChange::Alone).count();
+    let name = with(RemapChange::Alone).next().map(|(id, _)| &show.fixtures[id].name);
     let who = match name.filter(|name| none == 1 && !name.is_empty()) {
         Some(name) => name.clone(),
         None => count!(none, "{count} source fixture", "{count} source fixtures"),
@@ -146,14 +151,16 @@ pub struct Line {
     /// The rows that it connects, counted from the top of each list.
     pub from: usize,
     pub to: usize,
+    /// The new fixture is more than a copy.
+    pub is_change: bool,
     /// What it stands for is selected.
     pub is_selected: bool,
 }
 
-/// One line for each pair of rows with a connection. What is in a closed row meets there. The selected ones come
-/// last, so that they are drawn above the others.
+/// One line for each pair of rows with a connection. What is in a closed row meets there. Changes come after copies
+/// and the selected ones last, so that they are drawn above the others. `changes` are those of the new fixtures.
 pub fn lines(
-    (show, remap): (&Show, &Remap),
+    (show, remap, changes): (&Show, &Remap, &BTreeMap<FixtureId, RemapChange>),
     (sources, targets): (&HashMap<Row, usize>, &HashMap<Row, usize>),
     selected: (Option<Row>, Option<Row>),
 ) -> Vec<Line> {
@@ -163,16 +170,18 @@ pub fn lines(
         rows_of.iter().find_map(|row| rows.get(row).copied())
     };
     let has = |row: Option<Row>, channel| row.is_some_and(|row| row.has(channel));
-    let mut lines: HashMap<(usize, usize), bool> = HashMap::new();
+    let mut lines: HashMap<(usize, usize), (bool, bool)> = HashMap::new();
     for &(old, new) in &remap.pairs {
         let (from, to) = (place(show, sources, old), place(&remap.rig, targets, new));
         if let (Some(from), Some(to)) = (from, to) {
-            *lines.entry((from, to)).or_default() |= has(selected.0, old) || has(selected.1, new);
+            let (is_selected, is_change) = lines.entry((from, to)).or_default();
+            *is_selected |= has(selected.0, old) || has(selected.1, new);
+            *is_change |= changes.get(&new.0).is_some_and(|it| *it != RemapChange::Nothing);
         }
     }
-    let mut lines: Vec<_> =
-        lines.into_iter().map(|((from, to), is_selected)| Line { from, to, is_selected }).collect();
-    lines.sort_by_key(|line| (line.is_selected, line.from, line.to));
+    let line = |((from, to), (is_selected, is_change))| Line { from, to, is_change, is_selected };
+    let mut lines: Vec<_> = lines.into_iter().map(line).collect();
+    lines.sort_by_key(|line| (line.is_selected, line.is_change, line.from, line.to));
     lines
 }
 
@@ -180,7 +189,7 @@ pub fn lines(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-    use qlcrs_core::{DefKey, Fixture, FixtureId, Remap, Show};
+    use qlcrs_core::{DefKey, Fixture, FixtureId, Remap, RemapChange, Show};
 
     use super::{Line, Row, Side, lines};
 
@@ -218,9 +227,11 @@ mod tests {
         let rows = [(universe, 0), (fixture, 1), (Row::Channel((old, 0)), 2)];
         let open = HashMap::from([rows[0], rows[1], rows[2], (Row::Channel((old, 1)), 3)]);
         let targets = HashMap::from([(universe, 0), (Row::Fixture(new), 1)]);
-        let line = |from, is_selected| Line { from, to: 1, is_selected };
+        let line = |from, is_selected| Line { from, to: 1, is_change: false, is_selected };
+        let copied = BTreeMap::from([(new, RemapChange::Nothing)]);
 
-        let draw = |sources, source| lines((&show, &remap), (sources, &targets), (source, None));
+        let draw =
+            |sources, source| lines((&show, &remap, &copied), (sources, &targets), (source, None));
         assert_eq!(draw(&closed, None), [line(1, false)]);
         assert_eq!(draw(&open, None), [line(2, false), line(3, false)]);
         let first = Some(Row::Channel((old, 0)));
@@ -228,5 +239,17 @@ mod tests {
         assert_eq!(draw(&closed, Some(fixture)), [line(1, true)]);
         // The universe is closed, too.
         assert_eq!(draw(&HashMap::from([rows[0]]), None), [line(0, false)]);
+
+        // A change is drawn above a copy, whatever their order.
+        let (copy, other) = (FixtureId(2), FixtureId(3));
+        let mut remap = remap;
+        remap.rig.fixtures.insert(copy, remap.rig.fixtures[&new].clone());
+        remap.pairs.push(((old, 0), (copy, 0)));
+        let changes = BTreeMap::from([(new, RemapChange::Type), (copy, RemapChange::Nothing)]);
+        let targets = HashMap::from([(Row::Fixture(new), 1), (Row::Fixture(copy), 2)]);
+        let none = (None, Some(Row::Fixture(other)));
+        let drawn = lines((&show, &remap, &changes), (&closed, &targets), none);
+        let order: Vec<_> = drawn.iter().map(|line| (line.to, line.is_change)).collect();
+        assert_eq!(order, [(2, false), (1, true)]);
     }
 }
