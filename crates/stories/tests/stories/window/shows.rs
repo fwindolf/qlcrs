@@ -171,6 +171,11 @@ fn point_at(screen: &Screen, track: usize, ms: u32, cx: &mut TestAppContext) {
     drag(screen, (track, ms), (track, ms), cx);
 }
 
+/// The engine only looks at files whose whole path it knows, which has a drive on Windows.
+fn whole(file: &str) -> PathBuf {
+    std::env::temp_dir().join(file)
+}
+
 fn says(screen: &Screen, id: &'static str, cx: &mut TestAppContext) -> String {
     cx.run_until_parked();
     cx.update_window(screen.window, |_, window, cx| {
@@ -329,20 +334,20 @@ fn show_add_new_sequence() {
         screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
         screen.wait(cx, |session| !session.now().live.operating);
         for (button, file, start, duration) in [
-            ("new-audio", "/sounds/short-rain.ogg", 36_000, 3000),
-            ("new-video", "/films/short-sky.mp4", 48_000, 6000),
+            ("new-audio", "short-rain.ogg", 36_000, 3000),
+            ("new-video", "short-sky.mp4", 48_000, 6000),
         ] {
             point_at(screen, 1, start, cx);
             let count = screen.session.read_with(cx, |session, _| starts(session, 1).len());
             screen.click(button, cx);
-            cx.simulate_path_prompt_response(move |_| Some(vec![file.into()]));
+            cx.simulate_path_prompt_response(move |_| Some(vec![whole(file)]));
             screen.wait(cx, |session| starts(session, 1).len() == count + 1);
             assert!(is_there(screen, "open-media", cx), "its editor is open");
             screen.session.read_with(cx, |session, _| {
                 let (id, at) = starts(session, 1)[count];
                 let function = &session.now().show.functions[&id];
                 assert_eq!((at, function.speed.duration), (start, duration));
-                assert!(file.ends_with(&function.name));
+                assert_eq!(function.name, file);
             });
         }
     });
@@ -547,7 +552,7 @@ fn show_waveform() {
     on_timeline("story-show-wave", |screen, cx| {
         point_at(screen, 1, 30_000, cx);
         screen.click("new-audio", cx);
-        cx.simulate_path_prompt_response(|_| Some(vec!["/sounds/short-rain.ogg".into()]));
+        cx.simulate_path_prompt_response(|_| Some(vec![whole("short-rain.ogg")]));
         screen.wait(cx, |session| starts(session, 1).len() == 2);
         let wave = SharedString::from("wave-1-1");
         assert!(!is_there(screen, wave.clone(), cx), "only if somebody wants it, as in QLC+");
