@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use gpui_kit::{
-    App, AppContext, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, Window, point, px, rems,
+    App, AppContext, Bounds, Hsla, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, Window, point, px,
+    rems, white,
 };
 use qlcrs_core::{
     ChannelDef, ChannelGroup, Command, DefKey, Drives, Efx, EfxFixture, Fixture, FixtureDef,
@@ -15,7 +16,7 @@ use qlcrs_core::{
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::Screen;
 
-use crate::editors::{EDITED, choose, dial, key, open_editor, wait_for};
+use crate::editors::{EDITED, choose, dial, key, open_editor, painted, wait_for};
 use crate::window::{LOOP, apply, in_window, is_there, row};
 use crate::{Test, tests};
 
@@ -34,7 +35,7 @@ pub fn tests() -> Vec<Test> {
         effect_fixture_order,
         effect_run_order,
         effect_speed,
-        effect_preview but "a test cannot see the picture",
+        effect_preview,
         effect_colour_background but "a test cannot see the picture",
         effect_test,
     ]
@@ -321,6 +322,25 @@ fn show_movement(screen: &Screen, cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// Where the preview shows the heads, in the steps of their channels.
+fn dots(screen: &Screen, cx: &mut TestAppContext) -> Vec<(f32, f32)> {
+    let quads = painted(screen, "shape", cx);
+    cx.update_window(screen.window, |_, window, _| {
+        let (start, end) = (on_screen((0.0, 0.0), window), on_screen((256.0, 256.0), window));
+        let dot = rems(1.25).to_pixels(window.rem_size());
+        let is_dot = |(area, colour): &(Bounds<Pixels>, Hsla)| {
+            *colour == white() && (area.size.width - dot).abs() < px(0.5)
+        };
+        let steps = |way: Pixels| way / (end.x - start.x) * 256.0;
+        let place = |(area, _): (Bounds<Pixels>, Hsla)| {
+            let way = area.center() - start;
+            (steps(way.x), steps(way.y))
+        };
+        quads.into_iter().filter(is_dot).map(place).collect()
+    })
+    .unwrap()
+}
+
 /// To the end of the options.
 fn scroll_down(screen: &Screen, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
@@ -565,6 +585,24 @@ fn is_wide(function: &Function, width: u8) -> bool {
 
 fn effect_preview() {
     in_effect("story-effect-preview", |screen, cx| {
+        show_movement(screen, cx);
+        cx.executor().advance_clock(Duration::from_millis(20));
+        let start = dots(screen, cx);
+        assert_eq!(start.len(), 2, "one for each head");
+        // A turn of this effect takes one second. Halfway, they are on the other side of its middle.
+        for (ms, is_back) in [(500, false), (500, true)] {
+            for _ in 0..ms / 20 {
+                cx.executor().advance_clock(Duration::from_millis(20));
+                cx.run_until_parked();
+            }
+            for (now, start) in dots(screen, cx).into_iter().zip(&start) {
+                let way = (now.0 - start.0).hypot(now.1 - start.1);
+                // In the steps of a channel. The circle is 254 wide.
+                assert!(if is_back { way < 20.0 } else { way > 200.0 }, "{way} after {ms} ms");
+            }
+        }
+    });
+    in_effect("story-effect-no-preview", |screen, cx| {
         assert!(!is_there(screen, "efx-preview", cx));
         show_movement(screen, cx);
         assert!(is_there(screen, "efx-preview", cx));

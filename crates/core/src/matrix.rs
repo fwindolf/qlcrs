@@ -868,6 +868,12 @@ impl Part {
     }
 }
 
+/// Cyan, magenta and yellow for a colour as 0xRRGGBB, as QLC+ 4 gives them to fixtures.
+pub fn inks(rgb: u32) -> [u8; 3] {
+    let [_, parts @ ..] = rgb.to_be_bytes();
+    parts.map(|part| ink(part, parts))
+}
+
 /// Like Qt, which takes the black out of the other three inks.
 fn ink(own: u8, rgb: [u8; 3]) -> u8 {
     let brightest = f64::from(rgb.into_iter().max().unwrap_or(0)) / 255.0;

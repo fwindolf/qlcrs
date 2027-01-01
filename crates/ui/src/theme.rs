@@ -57,6 +57,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     danger_ink = "danger-ink",
     danger_soft = "danger-soft",
     ok_ink = "ok-ink",
+    gobo = "gobo",
     console_off = "console-off",
     console_on = "console-on",
     console_elsewhere = "console-elsewhere",

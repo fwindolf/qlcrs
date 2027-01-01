@@ -19,6 +19,7 @@ use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::parts::number;
+use crate::shared::range_picker::{gobo, swatch};
 use crate::theme::{colours, sizes};
 
 /// How wide the values of a range are.
@@ -63,11 +64,6 @@ fn has_clash(channel: &ChannelDef, at: usize) -> bool {
     let others = channel.capabilities.iter().enumerate().filter(|(other, _)| *other != at);
     it.min > it.max
         || others.into_iter().any(|(_, other)| other.min <= it.max && it.min <= other.max)
-}
-
-fn swatch(colour: u32, cx: &App) -> Div {
-    let square = div().size_4().flex_shrink_0().rounded(sizes().radius_sm);
-    square.border_1().border_color(colours(cx).edge).bg(rgb(colour))
 }
 
 impl CapabilityList {
@@ -346,12 +342,15 @@ impl CapabilityList {
             _ => Vec::new(),
         };
         let picture = match &it.shows {
-            Some(Shows::Picture(path)) => Some(self.picture(path, cx)),
+            Some(Shows::Picture(path)) => {
+                let resources = self.session.read(cx).launch.resources.as_deref();
+                Some(gobo(path, sizes().row_sm - rems(0.25), resources, cx))
+            }
             _ => None,
         };
         let line = line
             .children(picture)
-            .children(marks.into_iter().flatten().map(|colour| swatch(colour, cx)));
+            .children(marks.into_iter().flatten().map(|colour| swatch(colour, rems(1.0), cx)));
         if on || !can_change {
             return line.into_any_element();
         }
@@ -360,17 +359,6 @@ impl CapabilityList {
             start(&this.name, window, cx);
         });
         line.on_click(pick).into_any_element()
-    }
-
-    /// QLC+ leaves its own folder out of the path. Its name is not the same on every system.
-    fn picture(&self, path: &str, cx: &App) -> Div {
-        let resources = self.session.read(cx).launch.resources.clone().unwrap_or_default();
-        let other = resources.join("gobos").join(path);
-        let size = sizes().row_sm - rems(0.25);
-        let picture = img(resources.join("Gobos").join(path)).size_full();
-        let picture =
-            picture.with_fallback(move || img(other.clone()).size_full().into_any_element());
-        div().size(size).flex_shrink_0().child(picture)
     }
 
     /// What the preset of the selected capability needs besides the values.
@@ -390,7 +378,7 @@ impl CapabilityList {
                       which,
                       cx: &mut Context<Self>| {
             let button = Button::new(id).label(name).outline();
-            let button = button.children(now.map(|now| swatch(now, cx)));
+            let button = button.children(now.map(|now| swatch(now, rems(1.0), cx)));
             // The second one is beside the first one.
             let button = button.disabled(matches!(which, Which::Second) && first.is_none());
             button.on_click(cx.listener(move |this, _, window, cx| {

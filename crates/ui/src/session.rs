@@ -79,6 +79,8 @@ pub struct Session {
     preview: Option<(EntityId, Staged)>,
     /// How editors light the heads that they point somewhere.
     pub head_light: HeadLight,
+    /// Whether the editors of scenes show the fades, so that one scene after the other can get them.
+    pub shows_fades: bool,
     /// Counts the projects that were opened.
     pub opened: u64,
     /// The project that can be written again, because it was written here.
@@ -162,6 +164,7 @@ impl Session {
             questions: BTreeMap::new(),
             preview: None,
             head_light: HeadLight::default(),
+            shows_fades: false,
             opened: 0,
             own: None,
             open_next: project,

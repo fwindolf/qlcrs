@@ -33,7 +33,7 @@ pub fn tests() -> Vec<Test> {
         edit_physical,
         add_type_channel,
         channel_presets,
-        edit_capabilities but "the scene editor does not offer them yet",
+        edit_capabilities,
         capabilities_overlap,
         capability_wizard,
         copy_type_channel,
@@ -41,7 +41,7 @@ pub fn tests() -> Vec<Test> {
         clone_mode,
         edit_heads,
         channel_acts_on,
-        alias_channel but "the scene editor does not show the other channel yet",
+        alias_channel,
         mode_physical,
     ]
 }

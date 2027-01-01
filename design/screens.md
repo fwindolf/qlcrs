@@ -13,16 +13,16 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Area | Screens | Drawn | Partly drawn | Not drawn | In the app |
 | --- | --- | --- | --- | --- | --- |
-| [Main window](#main-window) | 10 | 1 | 3 | 6 | 9 |
+| [Main window](#main-window) | 10 | 2 | 3 | 5 | 9 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
-| [Functions](#functions) | 19 | 8 | 10 | 1 | 14 |
+| [Functions](#functions) | 19 | 10 | 8 | 1 | 17 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 6 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 30 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 54 | 39 | 32 | 107 |
+| **All** | 125 | 57 | 37 | 31 | 110 |
 
 ## Main window
 
@@ -68,7 +68,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | partly |
 | Scene editor, tab of a fixture, and tab All fixtures | editor | sceneeditor<br>fixtureconsole<br>consolechannel | `scene-one-tab-per-fixture`, `scene-all-channels-view`, `scene-tick-channel`, `scene-untick-channel`, `scene-fader`, `scene-type-value`, `scene-copy-selected-channels` | Functions: scene editor, partly: without `scene-copy-selected-channels` | partly |
 | Scene editor, tab Channels Groups | editor | groupsconsole | `scene-channel-group-fader` | no | yes |
-| Menu of a channel: ranges, colours and gobos | menu | consolechannel<br>clickandgowidget | `scene-pick-capability` | Functions: scene editor | no |
+| Menu of a channel: ranges, colours and gobos | menu | consolechannel<br>clickandgowidget | `scene-pick-capability` | Functions: scene editor | yes |
 | Position tool | dialog | positiontool | `scene-position-tool` | Functions: scene editor | no |
 | Speed dials for fades and duration | window | speeddialwidget<br>speeddial | `scene-fade-times`, `chaser-speed-dial`, `effect-speed`, `matrix-speed` | Functions: chaser | partly |
 | Chaser editor | editor | chasereditor | `chaser-add-steps`, `chaser-remove-steps`, `chaser-move-steps`, `chaser-cut-copy-paste`, `chaser-shuffle`, `chaser-step-note`, `chaser-common-times`, `chaser-times-per-step`, `chaser-times-of-functions`, `chaser-type-times`, `chaser-hold-duration`, `chaser-several-steps-times`, `chaser-endless-step`, `chaser-speed-dial`, `chaser-run-order`, `chaser-direction`, `chaser-test-from-step`, `chaser-test-step-through`, `test-function` | Functions: chaser, partly: without `chaser-type-times`, `chaser-several-steps-times`, `chaser-endless-step` | partly |

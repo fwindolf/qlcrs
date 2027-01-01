@@ -58,6 +58,8 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `stage-view-place` | fixtures on the plan can be dragged and changed during a show | in Operate they can only be selected | nobody moves one by accident |
 | `chaser-test-from-step` | the step on stage is also selected | it is marked, and the selected one stays | edits must not land on another step because the test goes on |
 | `matrix-to-sequence` | ping pong writes the first picture a second time at the end, and a single shot loops | every picture once, and a single shot ends | the sequence plays what the matrix played |
+| `scene-pick-capability` | channels other than colours, gobos and effects list every single value, and a colour that is mixed has a bar to click on | all have the same list with a picture or number, and only if they have several ranges | the fader beside it sets any value |
+| `scene-colour-tool` | the tab of one fixture, or of a group of channels, gets the colour | the selected fixtures get it, or all | the strips are beside each other, and a selection is how everything else there works |
 | `console-move` | a drag moves the widget under the mouse, also when several are selected | all that are selected move together | what is selected belongs together, as for every other command |
 | `effect-mode-per-head`, `effect-reverse-head` | the menu and the tick change their own row, also when several are selected | all that are selected change together | what is selected belongs together, as for every other command |
 | `effect-pattern`, `effect-size-place`, `effect-lissajous` | another shape or size keeps the duration, so the heads go faster or slower | the duration changes with the way, unless "Same speed for every shape" is off | the heads keep their speed, and QLC+ plays the saved duration the same |
@@ -101,11 +103,12 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 
 `cargo test -p qlcrs-stories` runs the stories against QLCrs and ends with a table of how many work, by area. A story
 
-- **works** when a test does it through the real window, with clicks and keys,
+- **works** when a test does it through the real window, with clicks and keys, or when it is about QLC+ 4.14.3 reading our
+  files and CI lets QLC+ itself show it (`qlcrs-compare --saved` and `--edited`),
 - works **partly** when that test names something the story promises and QLCrs does not do,
 - is **engine only** when just the engine can do it, so a client could, but nobody at the window,
-- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as USB adapters, joysticks, and
-  saved projects in QLC+ 4.14.3 (`qlcrs-compare --saved`).
+- is **missing** when no test shows it. A few of these work and are tested elsewhere, such as USB adapters and
+  joysticks.
 
 Only a test that fails makes the run fail. All that does not work yet is listed as ignored, and
 `cargo test -p qlcrs-stories -- --ignored --list` prints it. A name or a part of it runs single stories.

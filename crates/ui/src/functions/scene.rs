@@ -4,6 +4,7 @@ mod channels;
 mod groups;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,11 +25,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    ChannelsGroupId, Command, FixtureId, Function, FunctionId, FunctionKind, Scene, Sequence, Show,
-    Staged, Values,
+    ChannelDef, ChannelsGroupId, Command, FixtureId, Function, FunctionId, FunctionKind, Scene,
+    Sequence, Show, Staged, Values,
 };
 
 use self::channels::{Aspect, Channel, Copied, Ticked};
+use crate::functions::speeds::{Speeds, SpeedsChanged};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::session::{HeadLight, Session};
@@ -40,6 +42,7 @@ use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{
     address_of, count, divider, empty, focus_ring, number, switch, tool, toolbar,
 };
+use crate::shared::range_picker::{Ranges, has_choice, range_button};
 use crate::theme::{colours, sizes};
 
 actions!(scene_editor, [NextValue, PreviousValue, CancelValue]);
@@ -131,6 +134,9 @@ pub struct SceneEditor {
     operating: bool,
     /// What lights the heads that the scene points somewhere, or would.
     lit: BTreeMap<FixtureId, Lit>,
+    /// The values of a colour that somebody tries out. Only the stage has them.
+    tried: Vec<(Channel, u8)>,
+    speeds: Entity<Speeds>,
     /// The fader whose value is typed at the moment, and the text that was put there first.
     typing: Option<(Fader, String)>,
     input: Entity<InputState>,
@@ -203,6 +209,10 @@ impl SceneEditor {
     ) -> Self {
         cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
         cx.subscribe(&session, |this, _, used, cx| this.take_control(used, cx)).detach();
+        let speeds = cx.new(|cx| Speeds::for_fades(window, cx));
+        cx.subscribe(&speeds, |this, _, _: &SpeedsChanged, cx| this.take_speeds(cx)).detach();
+        cx.observe_in(&session, window, |this, _, window, cx| this.show_speeds(window, cx))
+            .detach();
         cx.on_release({
             let me = cx.entity_id();
             move |this, cx| {
@@ -255,6 +265,8 @@ impl SceneEditor {
             is_shown,
             operating,
             lit: BTreeMap::new(),
+            tried: Vec::new(),
+            speeds,
             typing: None,
             input,
             _escape: escape,
@@ -265,6 +277,7 @@ impl SceneEditor {
             low: ScrollHandle::new(),
         };
         this.put_on_stage(cx);
+        this.show_speeds(window, cx);
         this
     }
 
@@ -302,6 +315,7 @@ impl SceneEditor {
             for (id, channels) in &moved {
                 values.entry(*id).or_default().extend(channels);
             }
+            tools::put(values, &self.tried);
             let fixtures = self.fixtures(cx);
             let wanted = self.session.read(cx).head_light;
             self.lit = light(self.show(cx), fixtures, values, wanted.has_colours);
@@ -420,6 +434,7 @@ impl SceneEditor {
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.end_control(cx);
         self.take_typed(false, cx);
+        self.take_speeds(cx);
         self.name.update(cx, |name, cx| name.finish(cx));
     }
 
@@ -434,6 +449,7 @@ impl SceneEditor {
             self.end_control(cx);
             self.take_typed(false, cx);
             self.drag = None;
+            self.tried.clear();
             self.edited = Edited::Step { sequence, step: new };
         }
         self.put_on_stage(cx);
@@ -674,6 +690,11 @@ impl SceneEditor {
         };
         if let Some(drag) = self.drag.as_ref().filter(is_held) {
             return Some(drag.value.round() as u8);
+        }
+        if let Fader::Channel(channel) = fader
+            && let Some((_, value)) = self.tried.iter().find(|(tried, _)| *tried == channel)
+        {
+            return Some(*value);
         }
         let moves = |id: ChannelsGroupId| match fader {
             Fader::Channel(channel) => self.moved_by(Fader::Group(id), cx).contains(&channel),
@@ -943,17 +964,24 @@ impl SceneEditor {
             ))
             .children(self.light_tools(cx))
             .child(divider(cx))
-            .child(match self.edited {
-                Edited::Scene(_) => self.name.clone().into_any_element(),
-                Edited::Step { step, .. } => div()
-                    .text_sm()
-                    .text_color(colours(cx).ink_muted)
-                    .child(match step {
-                        Some(step) => format!("Values of step {}", step + 1),
-                        None => "Values of new steps".into(),
-                    })
-                    .into_any_element(),
-            })
+            .child(self.colour_tool(cx))
+            .children(self.speeds_tool(cx))
+    }
+
+    /// What is edited, beside the tabs, because the toolbar is full in a narrow window.
+    fn title(&self, cx: &App) -> AnyElement {
+        match self.edited {
+            Edited::Scene(_) => self.name.clone().into_any_element(),
+            Edited::Step { step, .. } => div()
+                .flex_1()
+                .text_sm()
+                .text_color(colours(cx).ink_muted)
+                .child(match step {
+                    Some(step) => format!("Values of step {}", step + 1),
+                    None => "Values of new steps".into(),
+                })
+                .into_any_element(),
+        }
     }
 
     /// Ticks one kind of channel for several fixtures at once.
@@ -1072,9 +1100,9 @@ impl SceneEditor {
         let rem = window.rem_size();
         let width = |id: &FixtureId| size(rems(strip_width(&show, *id)).to_pixels(rem), px(0.0));
         let widths = Rc::new(fixtures.iter().map(width).collect::<Vec<_>>());
-        let list = h_virtual_list(cx.entity(), "strips", widths, move |this, range, _, cx| {
+        let list = h_virtual_list(cx.entity(), "strips", widths, move |this, range, window, cx| {
             let strips = fixtures[range].iter();
-            strips.filter_map(|&id| this.strip(id, cx)).collect::<Vec<_>>()
+            strips.filter_map(|&id| this.strip(id, window, cx)).collect::<Vec<_>>()
         });
         let list = list.track_scroll(&self.scroll).size_full();
         self.across(list.into_any_element(), &self.scroll).into_any_element()
@@ -1121,17 +1149,25 @@ impl SceneEditor {
             )
     }
 
-    fn strip(&self, id: FixtureId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn strip(
+        &self,
+        id: FixtureId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let show = self.show(cx).clone();
         let fixture = show.fixtures.get(&id)?;
         let on = self.selected.contains(&id);
         let colours = colours(cx);
-        let channels = show.channels(fixture).unwrap_or_default();
+        // While a channel is in some ranges, others do something else.
+        let value = |channel| self.value_of(Fader::Channel((id, channel)), cx);
+        let channels = show.channels_now(fixture, value).unwrap_or_default();
         let columns: Vec<_> = (0..)
             .zip(channels)
             .map(|(channel, def)| {
                 let fader = Fader::Channel((id, channel));
-                self.column(fader, &def.name, channel_mark(def, cx), cx).into_any_element()
+                let mark = self.mark((id, channel), def, window, cx);
+                self.column(fader, &def.name, mark, cx).into_any_element()
             })
             .collect();
         let name = SharedString::from(fixture.name.clone());
@@ -1177,6 +1213,44 @@ impl SceneEditor {
                     .children(columns),
             );
         Some(h_flex().size_full().items_stretch().pr(rems(STRIP_GAP)).pb_2().child(strip))
+    }
+
+    /// What the channel does, which also opens its ranges if it has several.
+    fn mark(
+        &self,
+        channel: Channel,
+        def: &ChannelDef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mark = channel_mark(def, cx);
+        if !has_choice(&def.capabilities) {
+            return mark;
+        }
+        let show = self.show(cx);
+        let found = show.fixtures.get(&channel.0).and_then(|it| show.definitions.get(&it.def));
+        let Some(definition) = found.cloned() else { return mark };
+        let Some(place) = definition.channels.iter().position(|other| other == def) else {
+            return mark;
+        };
+        let fader = Fader::Channel(channel);
+        // What the scene leaves alone has no range.
+        let is_set =
+            self.values(cx).is_some_and(|all| channels::ticked(all, &[channel]) == Ticked::All);
+        let now =
+            (is_set || self.held_value(fader, cx).is_some()).then(|| self.value_of(fader, cx));
+        let ranges = Ranges {
+            definition,
+            channel: place,
+            now,
+            resources: self.session.read(cx).launch.resources.clone(),
+        };
+        let this = cx.weak_entity();
+        let pick = move |value, cx: &mut App| {
+            // The editor may be closed by now.
+            _ = this.update(cx, |this, cx| this.set(fader, value, cx));
+        };
+        range_button(fader.key("ranges"), mark, ranges, window, cx, pick)
     }
 
     /// The colour that tells on stage which head this is.
@@ -1292,6 +1366,7 @@ impl SceneEditor {
                     })),
             ),
         };
+        let full = title.clone();
         v_flex()
             .id(key("channel"))
             .w(rems(width))
@@ -1308,12 +1383,26 @@ impl SceneEditor {
                     .gap_2()
                     .items_center()
                     .when(!on && !is_typed, |channel| channel.opacity(0.45))
-                    .child(mark)
-                    .child(field)
-                    .child(track),
+                    // As high with a button as without.
+                    .child(h_flex().w_full().h_7().flex_shrink_0().justify_center().child(mark))
+                    .child(
+                        v_flex()
+                            .id(key("level"))
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .gap_2()
+                            .items_center()
+                            .child(field)
+                            .child(track)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(full.clone()).build(window, cx)
+                            }),
+                    ),
             )
             .child(
                 v_flex()
+                    .id(key("label"))
                     .w_full()
                     .flex_shrink_0()
                     .items_center()
@@ -1328,9 +1417,9 @@ impl SceneEditor {
                             .line_clamp(2)
                             .text_ellipsis()
                             .child(name),
-                    ),
+                    )
+                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
             )
-            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
     }
 
     /// Follows the pointer everywhere in the window while a fader is held. Always there, because
@@ -1364,6 +1453,8 @@ impl SceneEditor {
 impl Render for SceneEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.fixtures(cx).iter().filter(|id| self.selected.contains(id)).count();
+        let shows_fades =
+            self.session.read(cx).shows_fades && matches!(self.edited, Edited::Scene(_));
         let groups = self.group_ids(cx);
         // As in QLC+, there is no tab for them without any.
         let views: &[_] = match groups.is_empty() {
@@ -1383,6 +1474,7 @@ impl Render for SceneEditor {
         v_flex()
             .size_full()
             .child(self.tools(cx))
+            .when(shows_fades, |all| all.child(self.speeds.clone()))
             .child(
                 h_flex()
                     .px_2()
@@ -1398,7 +1490,7 @@ impl Render for SceneEditor {
                                 cx.notify();
                             })),
                     )
-                    .child(div().flex_1())
+                    .child(self.title(cx))
                     .children((selected > 0).then(|| {
                         div()
                             .text_sm()

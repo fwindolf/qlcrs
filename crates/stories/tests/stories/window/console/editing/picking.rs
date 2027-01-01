@@ -2,13 +2,14 @@
 
 use super::properties::{open, take};
 use super::*;
+use qlcrs_ui::settings;
 
 pub fn tests() -> Vec<Test> {
     tests![
         pick_function,
         pick_several_functions,
         pick_filter_types,
-        pick_remembers_types but "after a restart only tested with the settings",
+        pick_remembers_types,
         pick_remembers,
         pick_running_only,
         pick_no_function,
@@ -93,13 +94,31 @@ fn pick_filter_types() {
 
 fn pick_remembers_types() {
     picking("story-pick-types-again", |screen, cx| {
+        let file = std::env::temp_dir().join(format!("qlcrs-types-{}.json", std::process::id()));
+        cx.update(|cx| settings::load(Some(file.clone()), cx));
         screen.click("types-Scene", cx);
         screen.click(row(LOOP), cx);
         take(screen, cx);
         screen.click("attach", cx);
         assert!(!is_listed(screen, PALETTES, cx));
+        screen.press(&["escape"], cx);
+
+        // The next start reads what this one has kept.
+        let kept = cx.update(settings::finish);
+        cx.executor().allow_parking();
+        cx.foreground_executor().block_test(kept);
+        cx.update(|cx| settings::load(None, cx));
+        screen.click("attach", cx);
+        assert!(is_listed(screen, PALETTES, cx));
+        screen.press(&["escape"], cx);
+        cx.update(|cx| settings::load(Some(file.clone()), cx));
+        screen.click("attach", cx);
+        assert!(!is_listed(screen, PALETTES, cx));
         screen.click("types-Scene", cx);
         assert!(is_listed(screen, PALETTES, cx));
+        let kept = cx.update(settings::finish);
+        cx.foreground_executor().block_test(kept);
+        std::fs::remove_file(file).unwrap();
     });
 }
 

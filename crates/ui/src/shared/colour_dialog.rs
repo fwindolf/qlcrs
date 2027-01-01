@@ -1,14 +1,16 @@
 //! The window that chooses a colour.
 
+use std::rc::Rc;
+
 use gpui_kit::component::input::Input;
-use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use gpui_kit::base::ColorPickerState;
 
-use crate::shared::dialog::ask;
+use crate::shared::dialog::{ask, ask_and_keep};
 use crate::shared::parts::focus_ring;
 use crate::theme::{colours, sizes};
 
@@ -25,6 +27,36 @@ fn hex(colour: Hsla) -> u32 {
     let Rgba { r, g, b, .. } = colour.to_rgb();
     let part = |value: f32| (value * 255.0).round() as u32;
     (part(r) << 16) | (part(g) << 8) | part(b)
+}
+
+/// Starts with a colour. Black, white and grey have no hue, so moving its slider gives them one.
+fn picker(now: u32, window: &mut Window, cx: &mut App) -> Entity<ColorPickerState> {
+    cx.new(|cx| {
+        let state = ColorPickerState::new(window, cx).default_value(rgb(now));
+        let (hue, saturation) =
+            (state.sliders().hue().clone(), state.sliders().saturation().clone());
+        for (slider, is_hue) in [(hue, true), (saturation, false)] {
+            cx.subscribe_in(&slider, window, move |state, _, _: &SliderEvent, window, cx| {
+                let Some(before) = state.displayed_color() else { return };
+                let colour = with_hue(before, is_hue);
+                if colour != before {
+                    state.update_color(colour, window, cx);
+                }
+            })
+            .detach();
+        }
+        state
+    })
+}
+
+fn with_hue(mut colour: Hsla, is_hue: bool) -> Hsla {
+    if colour.l < 0.01 || colour.l > 0.99 {
+        colour.l = 0.5;
+    }
+    if is_hue && colour.s < 0.01 {
+        colour.s = 1.0;
+    }
+    colour
 }
 
 impl ColourChoice {
@@ -102,6 +134,43 @@ impl Render for ColourChoice {
     }
 }
 
+/// The same while the light follows. `show` gets every colour that is tried, then the one that is
+/// taken with `true`, or nothing if the user closes the window without it.
+pub fn try_colours(
+    title: impl Into<SharedString>,
+    now: u32,
+    window: &mut Window,
+    cx: &mut App,
+    show: impl Fn(Option<u32>, bool, &mut App) + 'static,
+) {
+    let state = picker(now, window, cx);
+    let show = Rc::new(show);
+    let tried = show.clone();
+    let content = cx.new(|cx| {
+        let mut last = now;
+        cx.observe(&state, move |_, state, cx| {
+            let shown = state.read(cx).displayed_color().map(hex);
+            if let Some(colour) = shown.filter(|colour| *colour != last) {
+                last = colour;
+                tried(Some(colour), false, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        ColourChoice { state: state.clone() }
+    });
+    let left = show.clone();
+    let take = move |_: &mut Window, cx: &mut App| {
+        let chosen = state.read(cx).displayed_color().map(hex);
+        chosen.inspect(|colour| show(Some(*colour), true, cx)).is_some()
+    };
+    let leave = move |_: &mut Window, cx: &mut App| {
+        left(None, false, cx);
+        true
+    };
+    ask_and_keep(title, content, ("OK", |_: &App| true), px(420.0), window, cx, (take, leave));
+}
+
 /// Asks for a colour, as red, green and blue.
 pub fn pick_colour(
     title: impl Into<SharedString>,
@@ -110,7 +179,7 @@ pub fn pick_colour(
     cx: &mut App,
     then: impl Fn(u32, &mut App) + 'static,
 ) {
-    let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(rgb(now)));
+    let state = picker(now, window, cx);
     let content = cx.new(|cx| {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         ColourChoice { state: state.clone() }
@@ -119,4 +188,18 @@ pub fn pick_colour(
         let chosen = state.read(cx).displayed_color();
         chosen.inspect(|colour| then(hex(*colour), cx)).is_some()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hsla, with_hue};
+
+    #[test]
+    fn a_hue_brings_black_and_grey_to_life() {
+        assert_eq!(with_hue(hsla(0.3, 0.0, 0.0, 1.0), true), hsla(0.3, 1.0, 0.5, 1.0));
+        assert_eq!(with_hue(hsla(0.3, 0.0, 0.4, 1.0), true), hsla(0.3, 1.0, 0.4, 1.0));
+        assert_eq!(with_hue(hsla(0.3, 0.6, 1.0, 1.0), false), hsla(0.3, 0.6, 0.5, 1.0));
+        let colour = hsla(0.3, 0.2, 0.4, 1.0);
+        assert_eq!(with_hue(colour, true), colour);
+    }
 }

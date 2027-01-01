@@ -80,12 +80,11 @@ impl Time {
 }
 
 pub struct Speeds {
-    fields: [Field; 3],
+    fields: Vec<Field>,
     /// What the user set and nobody has fetched yet. An event with it could arrive after the
     /// selection has changed.
     set: Vec<SpeedSet>,
     tempo: Tempo,
-    tapping: Tapping,
     opened: Instant,
     _typed: Vec<Subscription>,
 }
@@ -96,6 +95,9 @@ struct Field {
     time: Time,
     /// What stands in the field unless somebody types.
     shown: String,
+    /// For when it is no longer infinite.
+    finite: u32,
+    tapping: Tapping,
 }
 
 impl Field {
@@ -110,12 +112,24 @@ impl EventEmitter<SpeedsChanged> for Speeds {}
 
 impl Speeds {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let fields = SpeedPart::ALL.map(|part| Field {
+        Self::with(&SpeedPart::ALL, window, cx)
+    }
+
+    /// For functions that have no end, such as scenes.
+    pub fn for_fades(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with(&[SpeedPart::FadeIn, SpeedPart::FadeOut], window, cx)
+    }
+
+    fn with(parts: &[SpeedPart], window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let fields = parts.iter().map(|&part| Field {
             part,
             input: cx.new(|cx| InputState::new(window, cx)),
             time: Time::Off,
             shown: String::new(),
+            finite: 0,
+            tapping: Tapping::default(),
         });
+        let fields: Vec<_> = fields.collect();
         let typed = fields.iter().enumerate().map(|(index, field)| {
             cx.subscribe_in(&field.input, window, move |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -124,8 +138,7 @@ impl Speeds {
             })
         });
         let _typed = typed.collect();
-        let (tempo, tapping) = Default::default();
-        Self { fields, set: Vec::new(), tempo, tapping, opened: Instant::now(), _typed }
+        Self { fields, set: Vec::new(), tempo: Tempo::default(), opened: Instant::now(), _typed }
     }
 
     /// Shows the times of a function or of steps.
@@ -139,6 +152,11 @@ impl Speeds {
         self.tempo = tempo;
         for field in &mut self.fields {
             field.time = times(field.part);
+            if let Time::Is(time) = field.time
+                && time != FOREVER
+            {
+                field.finite = time;
+            }
             let (text, hint) = match field.time {
                 Time::Is(time) => (write(time, tempo), ""),
                 Time::Mixed => (String::new(), "Mixed"),
@@ -196,7 +214,7 @@ impl Speeds {
 
     fn tap(&mut self, index: usize, cx: &mut Context<Self>) {
         let now = self.opened.elapsed().as_millis() as i64;
-        if let Some(time) = self.tapping.tap(now) {
+        if let Some(time) = self.fields[index].tapping.tap(now) {
             self.set(index, time, cx);
         }
     }
@@ -206,7 +224,8 @@ impl Speeds {
         let name = field.part.name();
         let is_off = field.time == Time::Off;
         let is_endless = field.time == Time::Is(FOREVER);
-        let can_tap = field.part == SpeedPart::Hold && self.tempo == Tempo::Time;
+        let has_hold = self.fields.iter().any(|field| field.part == SpeedPart::Hold);
+        let can_tap = self.tempo == Tempo::Time && (field.part == SpeedPart::Hold || !has_hold);
         h_flex()
             .gap_2()
             .child(div().text_sm().text_color(colours(cx).ink_muted).child(name))
@@ -224,13 +243,15 @@ impl Speeds {
                     .checked(is_endless)
                     .disabled(is_off)
                     .on_click(cx.listener(move |this, endless, _, cx| {
-                        this.set(index, if *endless { FOREVER } else { 0 }, cx);
+                        let finite = this.fields[index].finite;
+                        this.set(index, if *endless { FOREVER } else { finite }, cx);
                     })),
             )
             .when(can_tap, |line| {
                 line.child(
-                    Button::new("tap")
+                    Button::new(("tap", index))
                         .label("Tap")
+                        .accessibility_label(format!("{name}, tap"))
                         .disabled(is_off || is_endless)
                         .on_click(cx.listener(move |this, _, _, cx| this.tap(index, cx))),
                 )

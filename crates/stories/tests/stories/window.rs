@@ -9,6 +9,7 @@ mod monitor;
 mod project;
 mod shows;
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::panic::RefUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -23,10 +24,10 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, DefKey,
-    Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, Function, FunctionId, FunctionKind,
-    GenericMode, GroupHead, GroupId, GroupInput, LiveAction, Merge, Modifier, NewFixtures,
-    PatternRef, Scene, Show,
+    Alias, Audio, Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour,
+    Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode, Function,
+    FunctionId, FunctionKind, GenericMode, GroupHead, GroupId, GroupInput, LiveAction, Merge,
+    Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows, Timeline, Video, VideoView,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -36,9 +37,10 @@ use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
     let mut all = tests![
-        open_project but "some kinds of content are skipped",
+        open_project,
         open_reports_problems,
         save_project_as,
+        unknown_content_survives,
         unsaved_mark,
         new_project,
         ask_before_losing_changes,
@@ -54,7 +56,7 @@ pub fn tests() -> Vec<Test> {
         grand_master_hidden,
         grand_master_inverted,
         switch_areas,
-        functions_by_type but "shows, scripts, audio and video are missing",
+        functions_by_type,
         search_functions,
         new_function but "not audio and video",
         edit_function_from_list but "shows, audio and video can only be renamed",
@@ -70,7 +72,7 @@ pub fn tests() -> Vec<Test> {
         scene_untick_channel,
         scene_channel_for_same_type,
         scene_tick_all,
-        scene_keeps_empty_fixtures but "not checked in a saved file",
+        scene_keeps_empty_fixtures,
         scene_fader,
         scene_type_value,
         scene_all_channels_view,
@@ -83,6 +85,9 @@ pub fn tests() -> Vec<Test> {
         scene_live,
         scene_blind,
         scene_light_heads,
+        scene_pick_capability,
+        scene_colour_tool,
+        scene_fade_times,
         clone_sequence,
         delete_sequence_with_scene,
         test_function,
@@ -513,15 +518,36 @@ fn open_file(screen: &Screen, path: &Path, cx: &mut TestAppContext) {
     });
 }
 
+/// Saves what was changed as a new project in a folder of its own, and gives its path and content.
+fn save_new(name: &str, screen: &Screen, cx: &mut TestAppContext) -> (PathBuf, String) {
+    let folder = std::env::temp_dir().join(format!("qlcrs-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Show.qxw");
+    screen.wait(cx, |session| session.has_unsaved());
+    save_as(screen, &path, cx);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    (path, saved)
+}
+
+/// What the test project has and QLCrs does not know is still there after an edit, as it was.
+fn unknown_content_survives() {
+    in_window("story-unknown", |screen, cx| {
+        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        let (path, saved) = save_new("unknown", screen, cx);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert!(!saved.contains("Sweep"), "the edit is saved");
+        for kept in
+            [r#"Type="Hologram" Name="Rainbow""#, r#"<FixtureVal ID="77">0,255"#, "<Hologram "]
+        {
+            assert!(saved.contains(kept), "{kept} is gone");
+        }
+    });
+}
+
 fn save_project_as() {
     in_window("story-save-as", |screen, cx| {
-        let folder = std::env::temp_dir().join(format!("qlcrs-save-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("Show.qxw");
         apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
-        screen.wait(cx, |session| session.has_unsaved());
-        save_as(screen, &path, cx);
-        let saved = std::fs::read_to_string(&path).unwrap();
+        let (path, saved) = save_new("save", screen, cx);
         assert!(saved.contains("Palettes") && !saved.contains("Sweep"));
 
         // Now it is a file of its own, which is replaced without a question.
@@ -530,7 +556,7 @@ fn save_project_as() {
         screen.press(&["main-s"], cx);
         screen.wait(cx, |session| !session.has_unsaved());
         assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
-        std::fs::remove_dir_all(folder).unwrap();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     });
 }
 
@@ -676,17 +702,45 @@ fn functions_by_type() {
     in_window("story-types", |screen, cx| {
         add_collection(screen, cx);
         add_blank(screen, cx);
+        let (timeline, script, audio, video) =
+            (FunctionId(62), FunctionId(63), FunctionId(64), FunctionId(65));
+        let sound =
+            Audio { file: "a.ogg".into(), device: String::new(), volume: 100, loops: false };
+        let picture = Video { source: "a.mp4".into(), loops: false, view: VideoView::default() };
+        let others = [
+            (timeline, FunctionKind::Timeline(Timeline::default())),
+            (script, FunctionKind::Script(Script::default())),
+            (audio, FunctionKind::Audio(sound)),
+            (video, FunctionKind::Video(picture)),
+        ];
+        // With the name of the collection, so that a search leaves few enough rows to see all of them.
+        let both = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&COLLECTION].clone());
+        let put = |(id, kind)| Command::PutFunction(id, Function { kind, ..both.clone() });
+        apply(screen, others.map(put).into(), cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&video));
         cx.run_until_parked();
-        let tops = cx
-            .update_window(screen.window, |_, window, cx| {
-                window.render_frame(cx);
-                [BLANK, PALETTES, LOOP, FunctionId(9), EFFECT, COLLECTION]
-                    .map(|id| window.find(row(id)).bounds().top())
-            })
-            .unwrap();
-        assert!(tops.is_sorted(), "{tops:?}");
+        // In the order of QLC+.
+        assert!(is_in_order(screen, [BLANK, PALETTES, LOOP, SEQUENCE, EFFECT, COLLECTION], cx));
         assert!(!is_there(screen, row(WARM), cx), "what belongs to a sequence is hidden");
+        screen.click("search", cx);
+        cx.update_window(screen.window, |_, window, cx| window.input("both", cx)).unwrap();
+        assert!(is_in_order(screen, [COLLECTION, timeline, script, audio, video], cx));
     });
+}
+
+/// Whether the rows of these functions are below each other.
+fn is_in_order<const N: usize>(
+    screen: &Screen,
+    ids: [FunctionId; N],
+    cx: &mut TestAppContext,
+) -> bool {
+    let tops = cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        ids.map(|id| window.find(row(id)).bounds().top())
+    });
+    tops.unwrap().is_sorted()
 }
 
 fn new_function() {
@@ -837,7 +891,7 @@ fn scene_add_fixtures() {
             GroupHead { x: 1, y: 0, fixture: FRONT, head: 0 },
         ];
         apply(screen, vec![Command::PutGroup(id, group.clone())], cx);
-        screen.wait(cx, |session| session.now().show.groups[&id].heads.len() == 2);
+        screen.wait(cx, |session| session.now().show.groups[&id] == *group);
         let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
         let (group, in_group) = show.groups.first_key_value().unwrap();
         let in_group: BTreeSet<_> = in_group.heads.iter().map(|head| head.fixture).collect();
@@ -926,6 +980,18 @@ fn scene_keeps_empty_fixtures() {
         click_with(screen, channel("tick", (FRONT, 1)), Modifiers::none(), cx);
         screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
         assert!(is_there(screen, ("strip", FRONT.0 as usize), cx));
+        // Also after the project was closed.
+        let (path, _) = save_new("empty-fixture", screen, cx);
+        screen.session.update(cx, |session, cx| session.start_new(cx));
+        screen.wait(cx, |session| session.now().show.functions.is_empty());
+        let saved = path.clone();
+        screen.session.update(cx, |session, cx| session.open(saved, cx));
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&PALETTES));
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            assert!(scene.values[&FRONT].is_empty(), "{:?}", scene.values);
+        });
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     });
 }
 
@@ -1137,6 +1203,198 @@ fn scene_blind() {
     });
 }
 
+/// Patches heads with these channels from address 300 on, ten apart, as all that the scene "Palettes"
+/// sets, and gives the scene.
+fn light_only<const N: usize>(
+    screen: &Screen,
+    channels: Vec<ChannelDef>,
+    values: [(FixtureId, BTreeMap<u16, u8>); N],
+    cx: &mut TestAppContext,
+) -> Function {
+    let mode = FixtureMode { channels: (0..channels.len()).collect(), ..Default::default() };
+    let def = FixtureDef { channels, modes: vec![mode], ..Default::default() };
+    let fixture = |address| Fixture {
+        name: "Head".into(),
+        def: DefKey::of(&def),
+        mode: String::new(),
+        universe: 0,
+        address,
+        merge: Default::default(),
+        no_fade: Default::default(),
+        modifiers: Default::default(),
+    };
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let mut function = show.functions[&PALETTES].clone();
+    let FunctionKind::Scene(scene) = &mut function.kind else { panic!() };
+    let mut commands = vec![Command::PutDefinition(def.clone().into())];
+    let addresses = (300..).step_by(10);
+    let heads = addresses.zip(&values);
+    commands.extend(heads.map(|(address, (id, _))| Command::PutFixture(*id, fixture(address))));
+    *scene = Scene { values: values.into(), ..Scene::default() };
+    commands.push(Command::PutFunction(PALETTES, function.clone()));
+    apply(screen, commands, cx);
+    screen.wait(cx, |session| session.now().show.functions[&PALETTES] == function);
+    function
+}
+
+const HEAD: FixtureId = FixtureId(70);
+
+fn scene_pick_capability() {
+    in_editor("story-ranges-picked", |screen, cx| {
+        let range = |min, max, name: &str, shows| Capability {
+            min,
+            max,
+            name: name.into(),
+            shows,
+            ..Capability::default()
+        };
+        let red = range(10, 19, "Red", Some(Shows::Colour(0xff_00_00, None)));
+        let alias = Alias { mode: String::new(), channel: "Speed".into(), becomes: "Angle".into() };
+        let turn = Capability { aliases: vec![alias], ..range(20, 255, "Turn", None) };
+        let channel = |name: &str, group, capabilities| ChannelDef {
+            name: name.into(),
+            group,
+            capabilities,
+            ..ChannelDef::default()
+        };
+        let star = Some(Shows::Picture("Others/star.svg".into()));
+        let gobos = vec![range(0, 99, "Open", None), range(100, 199, "Star", star)];
+        let channels = vec![
+            channel("Wheel", ChannelGroup::Colour, vec![range(0, 9, "White", None), red, turn]),
+            channel("Gobo", ChannelGroup::Gobo, gobos.clone()),
+            channel("Speed", ChannelGroup::Speed, vec![range(0, 255, "Slow to fast", None)]),
+            channel("Angle", ChannelGroup::Speed, gobos),
+        ];
+        light_only(screen, channels, [(HEAD, BTreeMap::new())], cx);
+        watch(screen, cx);
+        let is = |at: u16, wanted: u8| {
+            move |session: &Session| value(session, (HEAD, at)) == Some(wanted)
+        };
+        assert!(!is_there(screen, channel_part("ranges", 2), cx), "one range is no choice");
+        screen.click(channel_part("ranges", 0), cx);
+        until_there(screen, tile(2), cx);
+        // It stays open, so that they can be compared on stage.
+        for (place, wanted) in [(1, 15), (0, 5), (1, 15)] {
+            screen.click(tile(place), cx);
+            screen.wait(cx, is(0, wanted));
+        }
+        screen.wait(cx, |session| session.mirror.frames[0][300] == 15);
+        assert!(is_there(screen, tile(1), cx));
+        // As in QLC+, the right end of a range is its last value.
+        let end = cx
+            .update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                let place = window.find(tile(1)).bounds();
+                point(place.right() - px(1.0), place.center().y)
+            })
+            .unwrap();
+        console::down(screen, end, cx);
+        console::up(screen, end, cx);
+        screen.wait(cx, is(0, 19));
+        // While it turns, the speed is an angle.
+        screen.click(tile(2), cx);
+        screen.wait(cx, is(0, 138));
+        until_there(screen, channel_part("ranges", 2), cx);
+        screen.press(&["escape"], cx);
+        assert!(!is_there(screen, tile(1), cx));
+        // A double click opens and closes it, and sets nothing.
+        let button = console::center(screen, channel_part("ranges", 1), cx);
+        for _ in 0..2 {
+            console::down(screen, button, cx);
+            console::up(screen, button, cx);
+            cx.run_until_parked();
+        }
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| assert_eq!(value(session, (HEAD, 1)), None));
+        assert!(!is_there(screen, tile(1), cx));
+        screen.click(channel_part("ranges", 1), cx);
+        until_there(screen, tile(1), cx);
+        screen.click(tile(1), cx);
+        screen.wait(cx, is(1, 150));
+    });
+}
+
+fn tile(place: usize) -> ElementId {
+    ("range", place).into()
+}
+
+fn channel_part(what: &str, at: u16) -> SharedString {
+    channel(what, (HEAD, at)).into()
+}
+
+fn scene_colour_tool() {
+    in_editor("story-colour-tool", |screen, cx| {
+        let light = |colour| ChannelDef {
+            group: ChannelGroup::Intensity,
+            colour: Some(colour),
+            ..ChannelDef::default()
+        };
+        let colours = [Colour::Red, Colour::Green, Colour::Blue, Colour::White, Colour::Red];
+        let before = BTreeMap::from([(0, 9), (3, 7)]);
+        let second = FixtureId(71);
+        let values = [(HEAD, before.clone()), (second, before.clone())];
+        light_only(screen, colours.map(light).into(), values, cx);
+        watch(screen, cx);
+        let stage = |wanted: [u8; 5]| {
+            move |session: &Session| {
+                let frame = session.mirror.frames.first();
+                frame.is_some_and(|frame| frame[300..305] == wanted)
+            }
+        };
+        let set = |session: &Session, id| {
+            let show = &session.now().show;
+            show.functions[&PALETTES].scene().unwrap().values[&id].clone()
+        };
+        let choose = |colour: &str, end: &str, cx: &mut TestAppContext| {
+            screen.click("colour-tool", cx);
+            until_there(screen, "colour-code", cx);
+            type_into(screen, "colour-code", colour, cx);
+            screen.wait(cx, stage([255, 128, 0, 7, 255]));
+            screen.session.read_with(cx, |session, _| assert_eq!(set(session, HEAD), before));
+            screen.press(&[end], cx);
+        };
+        screen.wait(cx, stage([9, 0, 0, 7, 0]));
+        choose("#ff8000", "escape", cx);
+        screen.wait(cx, stage([9, 0, 0, 7, 0]));
+        // Only what is selected, and white stays.
+        screen.click(("strip", HEAD.0 as usize), cx);
+        choose("#ff8000", "enter", cx);
+        let orange = BTreeMap::from([(0, 255), (1, 128), (2, 0), (3, 7), (4, 255)]);
+        screen.wait(cx, |session| set(session, HEAD) == orange);
+        screen.session.read_with(cx, |session, _| assert_eq!(set(session, second), before));
+        screen.click("undo", cx);
+        screen.wait(cx, |session| set(session, HEAD) == before);
+    });
+}
+
+fn scene_fade_times() {
+    in_editor("story-fades", |screen, cx| {
+        let speed = |session: &Session| session.now().show.functions[&PALETTES].speed;
+        screen.click("speeds", cx);
+        let duration = screen.session.read_with(cx, |session, _| speed(session).duration);
+        // One right after the other, before the engine has answered.
+        for (field, time) in [(0_usize, "1s500ms"), (1, "2s"), (1, "5s"), (1, "2s")] {
+            screen.click(("speed", field), cx);
+            screen.press(&["main-a"], cx);
+            screen.write(time, cx);
+            screen.press(&["enter"], cx);
+        }
+        screen
+            .wait(cx, |session| (speed(session).fade_in, speed(session).fade_out) == (1500, 2000));
+        assert!(!is_there(screen, ("speed", 2_usize), cx), "a scene has no end");
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!((speed(session).fade_out, speed(session).duration), (2000, duration));
+        });
+        screen.click(("tap", 1_usize), cx);
+        thread::sleep(Duration::from_millis(300));
+        screen.click(("tap", 1_usize), cx);
+        screen.wait(cx, |session| {
+            (300..FOREVER).contains(&speed(session).fade_out) && speed(session).fade_out != 2000
+        });
+    });
+}
+
 fn scene_light_heads() {
     in_editor("story-light", |screen, cx| {
         let channel = |group, colour| ChannelDef { group, colour, ..ChannelDef::default() };
@@ -1156,30 +1414,8 @@ fn scene_light_heads() {
             .into_iter()
             .chain(colours)
             .collect();
-        let mode = FixtureMode { channels: (0..channels.len()).collect(), ..Default::default() };
-        let def = FixtureDef { channels, modes: vec![mode], ..Default::default() };
         let heads = [FixtureId(70), FixtureId(71)];
-        let fixture = |address| Fixture {
-            name: "Head".into(),
-            def: DefKey::of(&def),
-            mode: String::new(),
-            universe: 0,
-            address,
-            merge: Default::default(),
-            no_fade: Default::default(),
-            modifiers: Default::default(),
-        };
-        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
-        let mut points = show.functions[&PALETTES].clone();
-        let FunctionKind::Scene(scene) = &mut points.kind else { panic!() };
-        scene.values = heads.map(|head| (head, [(0, 7)].into())).into();
-        let commands = vec![
-            Command::PutDefinition(def.clone().into()),
-            Command::PutFixture(heads[0], fixture(300)),
-            Command::PutFixture(heads[1], fixture(310)),
-            Command::PutFunction(PALETTES, points.clone()),
-        ];
-        apply(screen, commands, cx);
+        let points = light_only(screen, channels, heads.map(|head| (head, [(0, 7)].into())), cx);
         watch(screen, cx);
         let shows = |first: [u8; 6], second: [u8; 6]| {
             move |session: &Session| {

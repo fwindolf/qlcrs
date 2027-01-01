@@ -19,6 +19,12 @@ tree, as in QLC+ 4.
   The fader shows the value its channels have, and "Mixed" if they differ. QLC+ shows where the fader was last.
 - The fader of a controller moves its group in design mode, and the stage follows. Whatever it moves until it rests is
   one step for undo. The pointer wins over the controller.
+- A channel with several ranges has its icon in a button, which lists them two beside each other: a swatch, gobo or
+  number, the name and the values. The one of the moment is selected. The list stays open, so that one after the other
+  can be tried on stage. Further to the right in a range is a higher value, and it shows under the pointer.
+- The colour tool sets red, green and blue, or cyan, magenta and yellow, of the selected fixtures, or of all. The stage
+  shows every colour that is tried, and the scene gets the one that is taken, as one step for undo.
+- "Speed dial" shows the fade in and fade out of the scene above the tabs.
 - Copy, paste and copy to all take ticks and values.
 - "Light on" opens dimmer and shutter of every fixture whose pan or tilt the scene sets, as long as the scene is on
   stage. "A colour for each" gives them different colours, and a dot beside the name shows which. What the scene sets

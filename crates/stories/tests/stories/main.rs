@@ -36,6 +36,12 @@ macro_rules! tests {
 }
 use tests;
 
+/// Stories that only the real QLC+ can show, so CI does it with `qlcrs-compare`, and the commands for it.
+const COMPARED: [(&str, &[&str]); 2] = [
+    ("saved-file-opens-in-qlc4", &["--qlc4 $saved ", "--qlc4 --console $saved "]),
+    ("go-back-to-qlc4", &["for saved in --saved --edited;", "--qlc4 $saved "]),
+];
+
 /// How much of a story works. Only the window counts, because nobody uses the engine alone.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum State {
@@ -46,6 +52,9 @@ enum State {
 }
 
 fn state(id: &str, engine: &[Test], window: &[Test]) -> State {
+    if COMPARED.iter().any(|(story, _)| *story == id) {
+        return State::Works;
+    }
     match window.iter().find(|test| test.id == id) {
         Some(Test { gap: Some(gap), .. }) => State::Partly(gap),
         Some(_) => State::Works,
@@ -64,6 +73,19 @@ fn check(stories: &[Story], tests: &[Test]) -> Result<(), String> {
         Some(test) => Err(format!("{} is not a story or has two tests", test.id)),
         None => Ok(()),
     }
+}
+
+/// What CI shows has to be in the list, and still be what CI does.
+fn check_compared(stories: &[Story], workflow: &str) -> Result<(), String> {
+    for (id, commands) in COMPARED {
+        if !stories.iter().any(|story| story.id == id) {
+            return Err(format!("{id} is not a story"));
+        }
+        if let Some(gone) = commands.iter().find(|command| !workflow.contains(**command)) {
+            return Err(format!("{id} is not shown, because CI no longer runs \"{gone}\""));
+        }
+    }
+    Ok(())
 }
 
 fn print_summary(states: &[(&Story, State)]) {
@@ -88,6 +110,7 @@ fn print_summary(states: &[(&Story, State)]) {
     for (area, [works, partly, engine, missing]) in rows {
         println!("{area:<12} {works:>7} {partly:>7} {engine:>12} {missing:>8}");
     }
+    println!("\nShown in CI, by QLC+ itself: {}", COMPARED.map(|(id, _)| id).join(", "));
     println!("\nWhat the stories with a test still lack:");
     for (story, state) in states {
         if let State::Partly(gap) | State::EngineOnly(Some(gap)) = state {
@@ -124,6 +147,7 @@ fn main() -> ExitCode {
     let checked = read_all().and_then(|stories| {
         check(&stories, &engine)?;
         check(&stories, &window)?;
+        check_compared(&stories, include_str!("../../../../.github/workflows/ci.yml"))?;
         Ok(stories)
     });
     let stories = match checked {

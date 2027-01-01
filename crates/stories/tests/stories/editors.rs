@@ -1,9 +1,13 @@
 //! Stories in the editors of collections, chasers, sequences and matrices.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, ElementId, Modifiers, SharedString, TestAppContext, point, px};
+use gpui_kit::{
+    AppContext, Bounds, ElementId, Hsla, Modifiers, Pixels, ScaledPixels, SharedString,
+    TestAppContext, point, px,
+};
 use qlcrs_core::{
     Blend, Chaser, ChaserStep, Command, FOREVER, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives, MatrixPicture, MatrixText, PatternRef,
@@ -24,6 +28,7 @@ pub fn tests() -> Vec<Test> {
         collection_order,
         collection_not_itself,
         collection_test,
+        collection_stop,
         chaser_add_steps,
         chaser_remove_steps,
         chaser_move_steps,
@@ -61,6 +66,8 @@ pub fn tests() -> Vec<Test> {
         matrix_speed,
         matrix_to_sequence,
         matrix_test,
+        matrix_preview,
+        sequence_play,
     ]
 }
 
@@ -102,6 +109,16 @@ pub fn choose(screen: &Screen, field: &str, down: usize, cx: &mut TestAppContext
     screen.click(key(field), cx);
     screen.press(&vec!["down"; down], cx);
     screen.press(&["enter"], cx);
+}
+
+fn collection_stop() {
+    in_collection("story-collection-stop", |screen, cx| {
+        let members = [PALETTES, LOOP, EFFECT];
+        screen.click("test", cx);
+        screen.wait(cx, |session| members.iter().all(|&id| session.is_active(id)));
+        screen.click("test", cx);
+        screen.wait(cx, |session| session.now().live.active.is_empty());
+    });
 }
 
 fn in_collection(name: &str, story: fn(&Screen, &mut TestAppContext)) {
@@ -405,9 +422,9 @@ fn chaser_speed_dial() {
         screen.click("speeds", cx);
         dial(screen, 1, "4s", cx);
         wait_for_speeds(screen, |speeds| speeds[1].fade_out == 4000, cx);
-        screen.click("tap", cx);
+        screen.click(("tap", 2_usize), cx);
         std::thread::sleep(std::time::Duration::from_millis(400));
-        screen.click("tap", cx);
+        screen.click(("tap", 2_usize), cx);
         // A slow computer takes longer between the taps.
         let is = |speeds: &[Speed]| speeds[1].duration >= 400 && speeds[1].duration != 1000;
         wait_for_speeds(screen, is, cx);
@@ -513,6 +530,38 @@ fn wait_for_values(screen: &Screen, wanted: &[&[(u16, u8)]], cx: &mut TestAppCon
         _ => false,
     };
     wait_for(screen, is, cx);
+}
+
+fn sequence_play() {
+    in_sequence("story-sequence-play", |screen, cx| {
+        let speed = Speed { duration: 200, ..Speed::default() };
+        let mut function = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&EDITED].clone());
+        let FunctionKind::Sequence(sequence) = &mut function.kind else { unreachable!() };
+        for (step, value) in sequence.steps.iter_mut().zip([100, 200]) {
+            step.values = [(DIMMERS, [(0, value)].into())].into();
+        }
+        sequence.timing.duration = SpeedSource::Common;
+        function.speed = speed;
+        apply(screen, vec![Command::PutFunction(EDITED, function)], cx);
+        wait_for(screen, |function| function.speed == speed, cx);
+        let (universe, address) = screen.session.update(cx, |session, cx| {
+            session.watch(true, cx);
+            let fixture = &session.now().show.fixtures[&DIMMERS];
+            (usize::from(fixture.universe), usize::from(fixture.address))
+        });
+        screen.click("test", cx);
+        // Around again after the last one.
+        for value in [100, 200, 100] {
+            screen.wait(cx, |session| {
+                let sent = session.latest_frames().get(universe);
+                sent.is_some_and(|sent| sent[address] == value)
+            });
+        }
+        screen.click("stop-test", cx);
+        screen.wait(cx, |session| !session.is_active(EDITED));
+    });
 }
 
 fn sequence_create() {
@@ -627,6 +676,78 @@ fn wait_for_matrix(screen: &Screen, wanted: impl Fn(&Matrix) -> bool, cx: &mut T
         _ => false,
     };
     wait_for(screen, is, cx);
+}
+
+/// What is painted in an element in one colour.
+pub fn painted(
+    screen: &Screen,
+    id: &'static str,
+    cx: &mut TestAppContext,
+) -> Vec<(Bounds<Pixels>, Hsla)> {
+    cx.run_until_parked();
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let (area, scale) = (window.find(id).bounds(), window.scale_factor());
+        let quads = window.painted_quads().into_iter().filter_map(|quad| {
+            let pixels = |length: ScaledPixels| px(length.as_f32() / scale);
+            let bounds = quad.bounds.map(pixels);
+            let is_inside = area.contains(&bounds.center()) && bounds != area;
+            if is_inside { Some((bounds, quad.background.as_solid()?)) } else { None }
+        });
+        // Rounded corners around it cut each one into parts.
+        let mut quads: Vec<_> = quads.collect();
+        quads.dedup();
+        quads
+    })
+    .unwrap()
+}
+
+/// The column of the matrix that the preview shows lit. It is the only one.
+fn lit(screen: &Screen, cx: &mut TestAppContext) -> usize {
+    let mut lamps = painted(screen, "matrix-preview", cx);
+    // Without the ground that they are on.
+    let widest = lamps.iter().map(|(area, _)| area.size.width).fold(px(0.0), Pixels::max);
+    lamps.retain(|(area, _)| area.size.width < widest && area.size.width == area.size.height);
+    lamps.sort_by(|(a, _), (b, _)| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
+    assert_eq!(lamps.len(), 3, "a lamp for each head");
+    let lit: Vec<_> = lamps
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, colour))| colour.l > 0.1)
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(lit.len(), 1, "{lamps:?}");
+    lit[0]
+}
+
+fn matrix_preview() {
+    in_matrix("story-matrix-preview", |screen, cx| {
+        // Without the second colour, which is black, every step has a lamp.
+        let mut function = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&EDITED].clone());
+        let FunctionKind::Matrix(matrix) = &mut function.kind else { unreachable!() };
+        matrix.colours.truncate(1);
+        apply(screen, vec![Command::PutFunction(EDITED, function)], cx);
+        wait_for_matrix(screen, |matrix| matrix.colours.len() == 1, cx);
+        // The stage stays as it is.
+        let is_idle = |session: &Session| session.now().live.active.is_empty();
+        assert!(screen.session.read_with(cx, |session, _| is_idle(session)));
+        // How long each step is shown, from one change to the next.
+        let tick = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            lit(screen, cx)
+        };
+        cx.run_until_parked();
+        let mut shown = tick(cx);
+        assert!((0..200).any(|_| tick(cx) != shown), "it moves");
+        for _ in 0..4 {
+            shown = (shown + 1) % 3;
+            let ticks = (1..200).find(|_| tick(cx) != shown).expect("it goes on");
+            assert_eq!(ticks * 20, 1000, "a step of this matrix takes a second");
+        }
+        assert!(screen.session.read_with(cx, |session, _| is_idle(session)));
+    });
 }
 
 fn matrix_group() {

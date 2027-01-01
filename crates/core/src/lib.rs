@@ -75,7 +75,7 @@ pub use history::{History, Revision, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
-    PatternSource, PictureMotion, Pixels, TextMotion, matrix_steps,
+    PatternSource, PictureMotion, Pixels, TextMotion, inks, matrix_steps,
 };
 pub use matrix_widget::{
     MATRIX_COLOURS, MatrixAction, MatrixControl, MatrixPart, MatrixSetting, MatrixState,

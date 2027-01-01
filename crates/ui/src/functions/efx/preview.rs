@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::*;
 use image::{Frame, Rgba as Dot, RgbaImage};
@@ -188,11 +188,12 @@ impl Preview {
 
     fn run(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            let start = Instant::now();
+            let executor = cx.background_executor().clone();
+            let start = executor.now();
             let mut played_ms = 0;
             loop {
-                cx.background_executor().timer(TICK).await;
-                let now_ms = start.elapsed().as_millis();
+                executor.timer(TICK).await;
+                let now_ms = executor.now().duration_since(start).as_millis();
                 let tick_ms = (now_ms - played_ms) as u32;
                 played_ms = now_ms;
                 if this.update(cx, |this, cx| this.advance(tick_ms, cx)).is_err() {

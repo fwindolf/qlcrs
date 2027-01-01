@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qlcrs_core::{ChannelDef, ChannelGroup, Fixture, FixtureId, Show, Values};
+use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Values, inks};
+
+use crate::shared::head_light::part;
 
 /// A channel of a fixture, as its position there.
 pub type Channel = (FixtureId, u16);
@@ -133,6 +135,59 @@ pub fn all_of(show: &Show, among: impl IntoIterator<Item = FixtureId>) -> Vec<Ch
     among.into_iter().flat_map(channels).collect()
 }
 
+/// The values that give this colour on fixtures that mix it, as 0xRRGGBB. As in QLC+, white, amber and
+/// the like stay as they are.
+pub fn mixed(
+    show: &Show,
+    among: impl IntoIterator<Item = FixtureId>,
+    colour: u32,
+) -> Vec<(Channel, u8)> {
+    let [cyan, magenta, yellow] = inks(colour);
+    let value = move |mixes| match mixes {
+        Colour::Cyan => cyan,
+        Colour::Magenta => magenta,
+        Colour::Yellow => yellow,
+        _ => part(mixes, colour),
+    };
+    let values = |id: FixtureId| {
+        let parts = show.fixtures.get(&id).and_then(|fixture| parts(&show.channels(fixture)?));
+        let parts = parts.unwrap_or_default().into_iter();
+        parts.map(move |(channel, mixes)| ((id, channel), value(mixes))).collect::<Vec<_>>()
+    };
+    among.into_iter().flat_map(values).collect()
+}
+
+/// The colour that the first head of a fixture mixes with these values.
+pub fn colour_of(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> Option<u32> {
+    let parts = parts(&show.channels(show.fixtures.get(&id)?)?)?;
+    let first = |wanted| parts.iter().find(|(_, part)| *part == wanted);
+    let level = |add, take| match (first(add), first(take)) {
+        (Some((channel, _)), _) => Some(value((id, *channel))),
+        (_, Some((channel, _))) => Some(u8::MAX - value((id, *channel))),
+        (None, None) => None,
+    };
+    let red = level(Colour::Red, Colour::Cyan)?;
+    let green = level(Colour::Green, Colour::Magenta)?;
+    let blue = level(Colour::Blue, Colour::Yellow)?;
+    Some(u32::from_be_bytes([0, red, green, blue]))
+}
+
+/// The channels that mix all colours together, cyan, magenta and yellow before red, green and blue.
+fn parts(channels: &[&ChannelDef]) -> Option<Vec<(u16, Colour)>> {
+    let of = |wanted: [Colour; 3]| {
+        let found: Vec<_> = (0..)
+            .zip(channels)
+            .filter(|(_, channel)| channel.group == ChannelGroup::Intensity)
+            .filter_map(|(at, channel)| Some((at, channel.colour?)))
+            .filter(|(_, colour)| wanted.contains(colour))
+            .collect();
+        let has = |colour| found.iter().any(|(_, other)| *other == colour);
+        wanted.into_iter().all(has).then_some(found)
+    };
+    of([Colour::Cyan, Colour::Magenta, Colour::Yellow])
+        .or_else(|| of([Colour::Red, Colour::Green, Colour::Blue]))
+}
+
 /// Sets channels or, with `None`, leaves them to other functions. A fixture stays in the scene
 /// without any channel, as in QLC+.
 pub fn set(values: &mut Values, channels: &[Channel], value: Option<u8>) {
@@ -203,7 +258,7 @@ pub fn ticked(values: &Values, channels: &[Channel]) -> Ticked {
 
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{Colour, Command, DefKey, FixtureDef, FixtureMode};
+    use qlcrs_core::{Command, DefKey, FixtureDef, FixtureMode};
 
     use super::*;
 
@@ -276,6 +331,29 @@ mod tests {
         let source = copied(&show, &values, from);
         copy(&show, &mut values, from, &source, to);
         assert_eq!(values[&to], [(0, 200), (1, 7)].into(), "the gobo has no counterpart");
+    }
+
+    #[test]
+    fn a_colour_goes_to_every_head_that_mixes_it() {
+        let light = |colour| (ChannelGroup::Intensity, Some(colour));
+        let [red, green, blue] = [Colour::Red, Colour::Green, Colour::Blue].map(light);
+        let [cyan, magenta, yellow] = [Colour::Cyan, Colour::Magenta, Colour::Yellow].map(light);
+        let show = show(&[
+            &[red, green, blue, light(Colour::White), red, green, blue],
+            &[DIMMER, cyan, magenta, yellow],
+            &[red, green],
+        ]);
+        let mixed = mixed(&show, show.fixtures.keys().copied(), 0xff8001);
+        let values: Vec<_> = mixed.iter().map(|((id, at), value)| (id.0, *at, *value)).collect();
+        let bar = [(0, 0, 255), (0, 1, 128), (0, 2, 1), (0, 4, 255), (0, 5, 128), (0, 6, 1)];
+        assert_eq!(values, [&bar[..], &[(1, 1, 0), (1, 2, 127), (1, 3, 254)]].concat());
+        let value = |channel| mixed.iter().find(|(at, _)| *at == channel).unwrap().1;
+        for (id, colour) in [(0, Some(0xff8001)), (1, Some(0xff8001)), (2, None)] {
+            assert_eq!(colour_of(&show, FixtureId(id), value), colour);
+        }
+        // Like QLC+, which leaves the black of a dark colour to the dimmer.
+        let dark = super::mixed(&show, [FixtureId(1)], 0x800000);
+        assert_eq!(dark.iter().map(|(_, value)| *value).collect::<Vec<_>>(), [0, 255, 255]);
     }
 
     #[test]

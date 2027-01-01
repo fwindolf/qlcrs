@@ -23,6 +23,7 @@ pub mod name_field;
 pub mod number_field;
 pub mod order;
 pub mod parts;
+pub mod range_picker;
 pub mod scaled;
 pub mod tree;
 pub mod trigger;

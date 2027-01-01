@@ -393,6 +393,29 @@ impl FixtureDef {
         self.mode(name)?.channels.iter().map(|&index| self.channels.get(index)).collect()
     }
 
+    /// The channels of a mode while they have these values: a range can put another channel in the
+    /// place of one.
+    pub fn channels_now(&self, name: &str, value: impl Fn(u16) -> u8) -> Option<Vec<&ChannelDef>> {
+        let own = self.mode_channels(name)?;
+        let mut now = own.clone();
+        for (at, channel) in (0..).zip(&own) {
+            if channel.capabilities.iter().all(|range| range.aliases.is_empty()) {
+                continue;
+            }
+            let value = value(at);
+            let range = channel.capabilities.iter().find(|it| (it.min..=it.max).contains(&value));
+            let aliases = range.iter().flat_map(|range| &range.aliases);
+            for alias in aliases.filter(|alias| alias.mode == name) {
+                let place = own.iter().position(|channel| channel.name == alias.channel);
+                let becomes = self.channels.iter().find(|channel| channel.name == alias.becomes);
+                if let (Some(place), Some(becomes)) = (place, becomes) {
+                    now[place] = becomes;
+                }
+            }
+        }
+        Some(now)
+    }
+
     /// `None` if the mode has no such head.
     pub fn head(&self, mode: &str, head: u16) -> Option<Head> {
         let channels = self.mode_channels(mode)?;

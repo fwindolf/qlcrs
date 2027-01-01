@@ -517,6 +517,15 @@ impl Show {
         self.definitions.get(&fixture.def)?.mode_channels(&fixture.mode)
     }
 
+    /// The same while the channels have these values, because some ranges make others do something else.
+    pub fn channels_now(
+        &self,
+        fixture: &Fixture,
+        value: impl Fn(u16) -> u8,
+    ) -> Option<Vec<&ChannelDef>> {
+        self.definitions.get(&fixture.def)?.channels_now(&fixture.mode, value)
+    }
+
     pub fn channel_count(&self, fixture: &Fixture) -> usize {
         self.definitions
             .get(&fixture.def)
