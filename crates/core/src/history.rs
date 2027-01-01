@@ -18,6 +18,7 @@ pub struct Revision {
     pub at_s: u64,
     redo: Vec<Command>,
     undo: Vec<Command>,
+    changed_layouts: BTreeSet<FixtureId>,
 }
 
 impl Revision {
@@ -34,6 +35,11 @@ impl Revision {
     /// Everything that it changes, also what goes with something else.
     pub fn parts(&self) -> BTreeSet<Part> {
         parts(self.redo.iter().chain(&self.undo))
+    }
+
+    /// The fixtures that have other channels since then, so that values for the old ones are wrong.
+    pub fn changed_layouts(&self) -> &BTreeSet<FixtureId> {
+        &self.changed_layouts
     }
 }
 
@@ -124,7 +130,9 @@ impl History {
         if commands.is_empty() {
             return Ok(());
         }
+        let layouts = Layouts::of(&self.show, parts(&commands));
         let undo = run(&mut self.show, &commands)?;
+        let changed_layouts = layouts.changed(&self.show);
         self.undone.clear();
         self.count += 1;
         self.done.push(Revision {
@@ -135,6 +143,7 @@ impl History {
             at_s,
             redo: commands,
             undo,
+            changed_layouts,
         });
         Ok(())
     }
@@ -174,7 +183,11 @@ impl History {
             return Err(error);
         }
         // Later values are for the channels that the fixtures have now.
-        for id in self.changed_layouts(&own, &undo) {
+        let layouts = Layouts::of(&self.show, own);
+        let redo = run(&mut self.show, &undo).expect("it was checked before");
+        let changed = layouts.changed(&self.show);
+        run(&mut self.show, &redo).expect("undo restores a state that was valid");
+        for id in changed {
             let mut later = self.done[index + 1..].iter();
             let uses =
                 |later: &&Revision| later.redo.iter().any(|command| command.uses_fixture(id));
@@ -184,33 +197,6 @@ impl History {
             }
         }
         Ok(undo)
-    }
-
-    /// The fixtures among these parts that have other channels after the commands.
-    fn changed_layouts(&mut self, parts: &BTreeSet<Part>, commands: &[Command]) -> Vec<FixtureId> {
-        let is_affected = |(id, fixture): &(&FixtureId, &Fixture)| {
-            parts.contains(&Part::Fixture(**id))
-                || parts.contains(&Part::Definition(fixture.def.clone()))
-        };
-        let layouts = |show: &Show| -> BTreeMap<FixtureId, Vec<ChannelDef>> {
-            let layout = |(id, fixture): (&FixtureId, &Fixture)| {
-                let channels = show.channels(fixture).unwrap_or_default();
-                (*id, channels.into_iter().cloned().collect())
-            };
-            show.fixtures.iter().filter(is_affected).map(layout).collect()
-        };
-        let before = layouts(&self.show);
-        if before.is_empty() {
-            return Vec::new();
-        }
-        let undo = run(&mut self.show, commands).expect("it was checked before");
-        let after = layouts(&self.show);
-        run(&mut self.show, &undo).expect("undo restores a state that was valid");
-        before
-            .into_iter()
-            .filter(|(id, old)| after.get(id) != Some(old))
-            .map(|(id, _)| id)
-            .collect()
     }
 
     /// The edits that can be repeated, the next one last.
@@ -232,6 +218,36 @@ impl History {
         run(&mut self.show, &revision.redo).expect("redo restores a state that was valid");
         self.done.push(revision);
         self.done.last()
+    }
+}
+
+/// The channels of the fixtures that an edit can give others.
+struct Layouts {
+    parts: BTreeSet<Part>,
+    channels: BTreeMap<FixtureId, Vec<ChannelDef>>,
+}
+
+impl Layouts {
+    fn of(show: &Show, parts: BTreeSet<Part>) -> Self {
+        let can_change = |(id, fixture): &(&FixtureId, &Fixture)| {
+            parts.contains(&Part::Fixture(**id))
+                || parts.contains(&Part::Definition(fixture.def.clone()))
+        };
+        let layout = |(id, fixture): (&FixtureId, &Fixture)| {
+            let channels = show.channels(fixture).unwrap_or_default();
+            (*id, channels.into_iter().cloned().collect())
+        };
+        let channels = show.fixtures.iter().filter(can_change).map(layout).collect();
+        Self { parts, channels }
+    }
+
+    fn changed(self, show: &Show) -> BTreeSet<FixtureId> {
+        if self.channels.is_empty() {
+            return BTreeSet::new();
+        }
+        let after = Self::of(show, self.parts).channels;
+        let changed = self.channels.into_iter().filter(|(id, old)| after.get(id) != Some(old));
+        changed.map(|(id, _)| id).collect()
     }
 }
 

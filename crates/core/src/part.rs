@@ -105,7 +105,7 @@ impl Command {
 
 impl Command {
     /// Whether it sets channels of a fixture.
-    pub(crate) fn uses_fixture(&self, id: FixtureId) -> bool {
+    pub fn uses_fixture(&self, id: FixtureId) -> bool {
         match self {
             Self::PutFunction(_, function) => function.uses(id),
             Self::PutChannelsGroup(_, group) | Self::InsertChannelsGroup { group, .. } => {

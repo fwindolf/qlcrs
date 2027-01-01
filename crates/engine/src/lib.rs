@@ -315,10 +315,10 @@ impl Engine {
         }
     }
 
-    fn check_proposal(&self, by: u64, edit: &Proposal) -> Result<(), String> {
+    fn check_proposal(&mut self, by: u64, edit: &Proposal) -> Result<(), String> {
         self.check_number(edit.number)?;
         self.ids.check(by, &edit.commands)?;
-        self.changes.check(by, edit, self.show())?;
+        self.changes.check(by, edit, &mut self.history)?;
         self.check_running(&edit.commands)
     }
 
@@ -362,20 +362,14 @@ impl Engine {
             blind,
             at_s,
         };
-        let parts = revision.parts();
+        self.changes.add(self.number + 1, by, revision);
+        self.ids.used(by, commands);
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
         let commands = commands.to_vec();
-        self.remember(by, parts, &commands);
         self.changed(commands, blind);
         Ok(())
-    }
-
-    /// So that others do not overwrite it unseen.
-    fn remember(&mut self, by: Option<u64>, parts: BTreeSet<Part>, commands: &[Command]) {
-        self.changes.add(self.number + 1, by, parts);
-        self.ids.used(by, commands);
     }
 
     pub(crate) fn next_undo(&self) -> Option<&Revision> {
@@ -392,8 +386,8 @@ impl Engine {
         self.check_running(last.undo_commands())?;
         let revision = self.history.undo().expect("there is one");
         let (commands, blind) = (revision.undo_commands().to_vec(), revision.blind);
-        let parts = revision.parts();
-        self.remember(by, parts, &commands);
+        self.changes.add(self.number + 1, by, revision);
+        self.ids.used(by, &commands);
         self.changed_back(Edit::Undo, commands, blind);
         Ok(())
     }
@@ -404,8 +398,8 @@ impl Engine {
         self.check_running(next.redo_commands())?;
         let revision = self.history.redo().expect("there is one");
         let (commands, blind) = (revision.redo_commands().to_vec(), revision.blind);
-        let parts = revision.parts();
-        self.remember(by, parts, &commands);
+        self.changes.add(self.number + 1, by, revision);
+        self.ids.used(by, &commands);
         self.changed_back(Edit::Redo, commands, blind);
         Ok(())
     }

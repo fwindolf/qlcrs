@@ -516,6 +516,42 @@ fn a_frame_is_not_removed_with_what_somebody_just_put_in() {
 }
 
 #[test]
+fn an_edit_does_not_touch_what_others_changed_around_it() {
+    let (socket, _) = start("around");
+    let mut anna = Peer::join(&socket, "Anna");
+    let mut bot = Peer::join(&socket, "Bot");
+    let show = |peer: &Peer| peer.mirror.now.show.clone();
+    anna.open_show();
+    let (scene, fixture) = (SCENE, *show(&anna).fixtures.keys().next().unwrap());
+    let level = |value| Command::SetSceneChannel { scene, fixture, channel: 0, value: Some(value) };
+    let mut other_channels =
+        (*show(&anna).definitions[&show(&anna).fixtures[&fixture].def]).clone();
+    other_channels.channels.swap(0, 1);
+    let top = StagePlan { view: StageView::Top, ..show(&anna).stage };
+    let cases = [
+        (Command::RemoveFixture(fixture), level(200), "function 3"),
+        (level(255), Command::PutDefinition(other_channels.into()), "fixture 0"),
+        (
+            Command::PutPlaces(fixture, vec![Place::default()]),
+            Command::SetStagePlan(top),
+            "the stage",
+        ),
+    ];
+    for (stale, newer, part) in cases {
+        bot.ask(Request::Revisions).unwrap();
+        let stale = bot.proposal(vec![stale]);
+        anna.edit(vec![newer]).unwrap();
+        let error = Err(format!("Somebody else has changed {part} in the meantime."));
+        assert_eq!(bot.ask(Request::Check(stale.clone())), error);
+        assert_eq!(bot.ask(Request::Apply(stale.clone())), error);
+        // With the new show, it is on purpose.
+        bot.edit(stale.commands).unwrap();
+        bot.ask(Request::Undo).unwrap();
+        anna.ask(Request::Undo).unwrap();
+    }
+}
+
+#[test]
 fn a_moving_fader_does_not_outdate_the_edits_of_others() {
     let (socket, _) = start("fader");
     let mut anna = Peer::join(&socket, "Anna");

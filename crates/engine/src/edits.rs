@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use qlcrs_api::{IdKind, Proposal};
-use qlcrs_core::{Command, Part, Show};
+use qlcrs_core::{Command, FixtureId, History, Part, Revision, Show};
 
 const REMEMBERED: usize = 1000;
 /// More at once are a mistake, and the numbers have to last.
@@ -22,13 +22,16 @@ struct Change {
     /// The client, if it was one.
     by: Option<u64>,
     parts: BTreeSet<Part>,
+    changed_layouts: BTreeSet<FixtureId>,
 }
 
 impl Changes {
-    pub fn add(&mut self, number: u64, by: Option<u64>, parts: BTreeSet<Part>) {
+    /// `edit` was made, undone or repeated.
+    pub fn add(&mut self, number: u64, by: Option<u64>, edit: &Revision) {
+        let (parts, changed_layouts) = (edit.parts(), edit.changed_layouts().clone());
         // A fader that moves makes many edits.
         if let Some(last) = self.list.back_mut()
-            && (last.by, &last.parts) == (by, &parts)
+            && (last.by, &last.parts, &last.changed_layouts) == (by, &parts, &changed_layouts)
         {
             last.number = number;
             return;
@@ -36,26 +39,41 @@ impl Changes {
         if self.list.len() == REMEMBERED {
             self.forgotten = self.list.pop_front().map_or(0, |change| change.number);
         }
-        self.list.push_back(Change { number, by, parts });
+        self.list.push_back(Change { number, by, parts, changed_layouts });
     }
 
-    pub fn check(&self, by: u64, edit: &Proposal, show: &Show) -> Result<(), String> {
+    /// Refuses an edit that touches what others changed since, also by what goes with it.
+    pub fn check(&self, by: u64, edit: &Proposal, history: &mut History) -> Result<(), String> {
         if edit.number < self.forgotten {
             return Err("This edit was made for a show from long ago.".into());
         }
-        let mut wanted: BTreeSet<_> = edit.commands.iter().filter_map(Command::part).collect();
-        // What is in a frame goes with it, whoever put it there.
-        for command in &edit.commands {
-            if let Command::RemoveWidget(id) = command {
-                wanted.extend(show.widgets_inside(*id).into_iter().map(Part::Widget));
-            }
-        }
         let others = self.list.iter().filter(|change| change.number > edit.number);
-        let mut others = others.filter(|change| change.by != Some(by));
-        match others.find_map(|change| change.parts.intersection(&wanted).next()) {
-            Some(part) => Err(format!("Somebody else has changed {part} in the meantime.")),
-            None => Ok(()),
+        let others: Vec<_> = others.filter(|change| change.by != Some(by)).collect();
+        if others.is_empty() {
+            return Ok(());
         }
+        let refuse = |part: Part| Err(format!("Somebody else has changed {part} in the meantime."));
+        let find = |wanted: &BTreeSet<Part>| {
+            others.iter().find_map(|change| change.parts.intersection(wanted).next().cloned())
+        };
+        let mut wanted: BTreeSet<_> = edit.commands.iter().filter_map(Command::part).collect();
+        // The view of the stage decides what the positions mean.
+        if edit.commands.iter().any(|command| matches!(command, Command::PutPlaces(..))) {
+            wanted.insert(Part::Stage);
+        }
+        if let Some(part) = find(&wanted) {
+            return refuse(part);
+        }
+        let mut layouts = others.iter().flat_map(|change| &change.changed_layouts);
+        let is_used = |id: &&FixtureId| edit.commands.iter().any(|it| it.uses_fixture(**id));
+        if let Some(id) = layouts.find(is_used) {
+            return refuse(Part::Fixture(*id));
+        }
+        // One without a part takes everything as it is.
+        let commands = edit.commands.iter().filter(|command| command.part().is_some());
+        let commands: Vec<_> = commands.cloned().collect();
+        let wanted = history.check(&commands).map_err(|error| error.to_string())?;
+        find(&wanted).map_or(Ok(()), refuse)
     }
 }
 
