@@ -73,7 +73,9 @@ pub use matrix_widget::{
 pub use pad::{PadAction, PadState};
 pub use palette::{Fan, FanAxis, FanOrder, FanShape, Look, Palette, PaletteId};
 pub use part::Part;
-pub use patch::{DeviceOption, DeviceRef, KnownDevice, Node, OptionKind, Patch, Role, Universe};
+pub use patch::{
+    DeviceOption, DeviceRef, KnownDevice, Node, OptionKind, Passthrough, Patch, Role, Universe,
+};
 pub use playback::{
     LiveAction, LiveState, Plan, Playback, Position, RestoredPlayback, SavedPlayback,
 };

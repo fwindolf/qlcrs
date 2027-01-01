@@ -5,8 +5,8 @@ use std::sync::Arc;
 use qlcrs_core::{
     BeatSource, Beats, Bpm, ChannelsGroup, ChannelsGroupId, Cue, CueStack, CueStackId, DefKey,
     DeviceRef, DmxChannel, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FunctionId,
-    GenericMode, GroupHead, GroupId, GroupInput, Merge, Patch, Show, Speed, UNIVERSE_SIZE,
-    Universe,
+    GenericMode, GroupHead, GroupId, GroupInput, Merge, Passthrough, Patch, Show, Speed,
+    UNIVERSE_SIZE, Universe,
 };
 use roxmltree::Node;
 
@@ -299,9 +299,17 @@ impl Import {
                     name => skip(format!("Universe/{name}")),
                 }
             }
-            if node.attribute("Passthrough").is_some_and(|mode| !matches!(mode, "False" | "0")) {
-                skip("Universe/Passthrough".into());
-            }
+            // QLC+ 4 cannot read what QLC+ 5 writes there, and turns it off.
+            universe.passthrough = match node.attribute("Passthrough") {
+                Some("True" | "1" | "HTP") => Some(Passthrough::Highest),
+                Some("LTP") => Some(Passthrough::Latest),
+                Some("Overwrite") => Some(Passthrough::Input),
+                None | Some("False" | "0") => None,
+                Some(_) => {
+                    skip("Universe/Passthrough".into());
+                    None
+                }
+            };
             for patch in [&universe.input, &universe.feedback].into_iter().flatten() {
                 let Some(name) = patch.options.get("initmessage") else { continue };
                 if let Some(message) = library.midi_template(name) {

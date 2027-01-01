@@ -265,6 +265,33 @@ fn the_lights_come_back_after_a_crash_and_after_a_restart() {
 }
 
 #[test]
+fn an_input_that_moved_while_the_engine_was_away_is_told() {
+    let mut program = Program::start("moved");
+    let pads = program.folder.join("qlcrs-osc").with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::hard_link(env!("CARGO_BIN_EXE_pads"), pads).unwrap();
+    let shows = |light| {
+        move |_: &FromEngine, mirror: &Mirror| (mirror.frames.first()?[60] == light).then_some(())
+    };
+    let mut anna = program.join();
+    anna.open_show();
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    let options = [("moves".to_owned(), String::new())].into();
+    let input = Patch { adapter: "OSC".into(), device: DeviceRef::default(), options };
+    let passthrough = Some(Passthrough::Input);
+    let universe = Universe { input: Some(input), passthrough, ..Universe::default() };
+    anna.edit(vec![Command::PutUniverse(0, universe)]).unwrap();
+    anna.wait(shows(99));
+    anna.ask(Request::Act(LiveAction::GrandMaster(77))).unwrap();
+    program.wait_for_file("json", "\"grand_master\":77");
+
+    program.crash();
+    let mut anna = program.join();
+    anna.ask(Request::WatchFrames(true)).unwrap();
+    anna.ask(Request::OpenAgain(show_file())).unwrap();
+    anna.wait(shows(0));
+}
+
+#[test]
 fn unsaved_edits_come_back_for_every_client_after_a_crash() {
     let mut program = Program::start("unsaved");
     let mut anna = program.join();

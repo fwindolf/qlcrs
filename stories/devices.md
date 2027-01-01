@@ -14,7 +14,7 @@ In QLC+ 4: `inputoutputmanager.cpp`, `inputoutputpatcheditor.cpp`, `inputprofile
 | universe-several-outputs | 5 | connects several outputs | each gets the values |
 | universe-input | 4 5 | connects an input | its controls reach the console |
 | universe-feedback | 4 5 | connects feedback | the controller gets the state of the widgets |
-| universe-passthrough | 4 5 | turns on passthrough | what comes in goes out, merged with the show by HTP |
+| universe-passthrough | 4 5 | turns on passthrough | what comes in goes out, merged with the show by HTP, and in version 5 also by LTP or alone |
 | universe-disconnect | 4 5 | removes a connection | nothing goes there |
 | output-pause-blackout | 5 | pauses or blacks out one output | only that one stops |
 | input-activity | 4 5 | moves a control | the universe shows that something came in |

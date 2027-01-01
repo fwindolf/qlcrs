@@ -316,6 +316,8 @@ QLCrs differs from QLC+ on purpose here, and the reference program corrects QLC+
 | Turning a frame on forgets its submasters until they are moved. | They count at once. |
 | A flash button stays down if its frame is turned off while it is held, even after the mouse lets go. | The flash ends when the mouse lets go. |
 | A blackout leaves out the curves of channels where the latest value wins, so inverted ones jump. | The curves count. |
+| An input that comes in before passthrough is turned on doesn't count until it moves again, or counts with an old value. | The last value of the input counts at once, also after a restart. |
+| The last input stays on when passthrough is turned off or another device becomes the input. | It goes off. |
 | A chaser that a button starts begins at its first step even if it runs backwards, one tick early, without the level of the button. If it runs already, it starts again. | Every start is the same. |
 | A slider that followed its function ignores the value that it had before. | It takes every value. |
 | A slider that follows its channels holds them at its saved value when the show opens. | It follows. |
@@ -371,6 +373,9 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 
 Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, each widget has its own colours and
 pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.
+
+Without the console, the shows take turns with what the first universe does with its input: nothing, and each kind of
+passthrough that the version of QLC+ has.
 
 The comparison treats the pages of the console of QLC+ 5 as frames, because QLC+ 4 has no pages to open.
 Solo frames leave alone what something else has started, like in QLC+ 4. What they do in version 5 is not compared,

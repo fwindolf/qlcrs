@@ -227,10 +227,16 @@ impl Adapter {
 
     /// Also replaces the line if it is open already.
     pub fn open(&self, line: LineId, settings: LineSettings) {
+        self.open_known(line, settings, BTreeMap::new());
+    }
+
+    /// The same, but if the line is not open yet, `heard` is what an engine before this one got from
+    /// it. So the device tells what has changed since then, also if that is a 0.
+    pub fn open_known(&self, line: LineId, settings: LineSettings, heard: BTreeMap<u32, u8>) {
         let mut state = self.shared.lock();
         // What the console has is still from there.
         let old = state.lines.remove(&line).map(|old| (old.heard, old.learned));
-        let (heard, learned) = old.unwrap_or_default();
+        let (heard, learned) = old.unwrap_or_else(|| (heard, BTreeMap::new()));
         state.lines.insert(
             line,
             Line {

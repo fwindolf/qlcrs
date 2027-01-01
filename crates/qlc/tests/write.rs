@@ -1101,6 +1101,45 @@ fn solo_frames_of_qlc_5_keep_what_they_do_with_others() {
 }
 
 #[test]
+fn a_universe_keeps_how_it_passes_on_its_input() {
+    use Passthrough::{Highest, Input, Latest};
+    let universe = |mode: &str| {
+        let map = "<InputOutputMap><Universe Name=\"One\" ID=\"0\" Passthrough=\"MODE\"/>";
+        project(&(map.replace("MODE", mode) + "</InputOutputMap>"), "")
+    };
+    let read = |file: &str| open(file).show.universes[&0].passthrough;
+    for (text, mode) in [
+        ("True", Some(Highest)),
+        ("1", Some(Highest)),
+        ("HTP", Some(Highest)),
+        ("LTP", Some(Latest)),
+        ("Overwrite", Some(Input)),
+        ("False", None),
+    ] {
+        assert_eq!(read(&universe(text)), mode, "{text}");
+    }
+    let unknown = open(&universe("Other"));
+    assert_eq!(unknown.show.universes[&0].passthrough, None);
+    assert_eq!(unknown.skipped.len(), 1);
+    for (version, mode, text) in [
+        ("4.14.3", Some(Highest), Some("True")),
+        ("5.4.0", Some(Highest), Some("HTP")),
+        ("5.4.0", Some(Latest), Some("LTP")),
+        ("5.4.0", Some(Input), Some("Overwrite")),
+        ("4.14.3", Some(Latest), None),
+        ("5.4.0", None, None),
+    ] {
+        let mut import = open(&universe("False").replace("4.14.3", version));
+        import.show.universes.get_mut(&0).unwrap().passthrough = mode;
+        let file = import.original.write(&import.show);
+        let wanted = text.map(|text| format!("Passthrough=\"{text}\""));
+        assert_eq!(wanted.is_some_and(|wanted| file.contains(&wanted)), text.is_some(), "{file}");
+        let is_kept = mode.is_none() || text.is_some();
+        assert_eq!(differences(&import).is_empty(), is_kept, "{version} {mode:?}");
+    }
+}
+
+#[test]
 fn sliders_of_qlc_5_stay_what_they_are() {
     let element = |id, inside| {
         format!(

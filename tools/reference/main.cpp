@@ -1,5 +1,5 @@
 // Plays functions of a QLC+ project tick by tick, without threads or wall-clock time.
-// reference show.qxw resources/ TICKS [start:ID@TICK | from:ID:MS@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK | gm-modes:All|Intensity:Limit|Reduce@TICK]...
+// reference show.qxw resources/ TICKS [start:ID@TICK | from:ID:MS@TICK | stop:ID@TICK | level:ID:VALUE@TICK | gm:VALUE@TICK | gm-modes:All|Intensity:Limit|Reduce@TICK | blackout:0|1@TICK | pass-mode:UNIVERSE:MODE@0 | pass:CHANNEL:VALUE@TICK]...
 // Built with -DCONSOLE, it also has the virtual console of QLC+ 4, which takes
 // [press:ID@TICK | release:ID@TICK | slide:ID:VALUE@TICK | enable:ID:0or1@TICK | page:ID:NUMBER@TICK
 //  | cue:ID:play|stop|next|previous|play:INDEX|select:INDEX|fade:VALUE@TICK
@@ -311,6 +311,12 @@ static void operate(VirtualConsole& console, InputOutputMap* map, const QStringL
     if (c[0] == "input")
     {
         const quint32 universe = c[1].toUInt(), channel = c[2].toUInt();
+        // Then it is for the output alone.
+        if (Universe* u = map->universes().value(universe); u && u->passthrough())
+        {
+            u->slotInputValueChanged(universe, channel, c[3].toInt(), QString());
+            return;
+        }
         // Before the first change, a dial would send 0 instead of the time that it shows. QLCrs does not.
         for (VCSpeedDial* dial : console.findChildren<VCSpeedDial*>())
             if (dial->m_currentFactor > 0) dial->m_factoredValue = dial->m_dial->value() * dial->m_currentFactor;
@@ -503,6 +509,13 @@ extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept
     t->tv_sec = g_ns / 1000000000LL; t->tv_nsec = g_ns % 1000000000LL; return 0;
 }
 
+// What the universe does with its input: 1 is HTP, which is all that QLC+ 4 has, 2 is LTP, and 3 is overwrite.
+template <class U> void setPassthrough(U* u, int mode)
+{
+    if constexpr (requires { typename U::PassthroughMode; }) u->setPassthroughMode(typename U::PassthroughMode(mode));
+    else u->setPassthrough(mode);
+}
+
 // QLC+ 4.14 has no elapsed time argument.
 template <class U> void process(U* u, uint ms)
 {
@@ -651,6 +664,13 @@ int main(int argc, char** argv)
                 doc.inputOutputMap()->setGrandMasterValueMode(GrandMaster::stringToValueMode(c[2]));
                 continue;
             }
+            if (c[0] == "blackout") { doc.inputOutputMap()->setBlackout(c[1].toInt()); continue; }
+            if (c[0] == "pass-mode")
+            {
+                if (c[1].toInt() < universes.size()) setPassthrough(universes.at(c[1].toInt()), c[2].toInt());
+                continue;
+            }
+            if (c[0] == "pass") { universes.first()->slotInputValueChanged(0, c[1].toUInt(), uchar(c[2].toInt()), QString()); continue; }
             if (c[0] == "gm") { doc.inputOutputMap()->setGrandMasterValue(c[1].toInt()); continue; }
 #ifdef CONSOLE
             if (c[0] == "simpledesk") { useDesk(desk, c); continue; }
@@ -805,7 +825,12 @@ int main(int argc, char** argv)
             // QLCrs does not.
             if (doc.inputOutputMap()->blackout())
                 for (int i = 0; i < v.size(); i++)
-                    if (u->m_channelsMask->at(i) & Universe::HTP) v[i] = 0;
+                {
+                    // Without the input that the universe passes on, which a blackout keeps in.
+                    uchar own = u->preGMValue(i);
+                    if (own) own = u->applyGM(i, own);
+                    v[i] = (u->m_channelsMask->at(i) & Universe::HTP) ? 0 : u->applyModifiers(i, own);
+                }
             int n = v.size(); while (n > 0 && v[n - 1] == 0) n--;
             if (n) printf("%d %d %s\n", tick, u->id(), v.left(n).toHex(' ').constData());
         }

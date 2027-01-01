@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClientInfo, Rights};
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -297,6 +297,8 @@ pub struct Snapshot {
     /// Where files with a relative path are, such as pictures. It stays the same when the show is
     /// saved in another folder.
     pub folder: Option<PathBuf>,
+    /// Whether the project is for QLC+ 5, and is saved as such. New shows are for QLC+ 4.
+    pub is_qlc5: bool,
     pub show: Arc<Show>,
     /// Counts the changes of the show, including undo and redo.
     pub number: u64,

@@ -19,6 +19,19 @@ pub struct Universe {
     /// Where the lights of the controller are, usually the controller itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<Patch>,
+    /// What comes in goes out instead of to the console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passthrough: Option<Passthrough>,
+}
+
+/// Who wins where a universe passes on what it receives. QLC+ 4 only knows [`Self::Highest`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Passthrough {
+    Highest,
+    /// The input or the show, whichever has changed the channel last.
+    Latest,
+    /// The input, and the show is not seen at all.
+    Input,
 }
 
 /// A connection to a device.

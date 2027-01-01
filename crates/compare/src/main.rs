@@ -31,9 +31,10 @@ use std::{env, fs, thread};
 
 use qlcrs_core::{
     BeatSource, Button, ButtonAction, DeskAction, DeskLight, Elsewhere, Frame, Function,
-    FunctionId, FunctionKind, GrandMaster, LiveAction, Matrix, MatrixDrives, PatternRef, Plan,
-    Playback, RunOrder, Script, Show, SideFader, SimpleDeskAction, SkipWhenStopped, Speed, Tempo,
-    TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind, console_pages,
+    FunctionId, FunctionKind, GrandMaster, LiveAction, Matrix, MatrixDrives, Passthrough,
+    PatternRef, Plan, Playback, RunOrder, Script, Show, SideFader, SimpleDeskAction,
+    SkipWhenStopped, Speed, Tempo, TimelineItem, UNIVERSE_SIZE, Values, Widget, WidgetKind,
+    console_pages,
 };
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::{Library, Original, Skipped, read_project};
@@ -272,13 +273,25 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
         limits: index % 4 > 1,
         ..GrandMaster::default()
     };
-    let (count, events) = if setup.console {
+    let (count, mut events) = if setup.console {
         console::choose_steps(&import.show, &file, setup.qlc4)
     } else if setup.desk {
         simple_desk::choose_steps(&import.show, setup.qlc4)
     } else {
         choose_steps(&import.show, setup.qlc4)
     };
+    if !setup.console && !setup.desk {
+        // The projects also take turns with what the first universe does with its input.
+        let mode =
+            [None, Some(Passthrough::Highest), Some(Passthrough::Latest), Some(Passthrough::Input)]
+                [index / 4 % 4]
+                .filter(|mode| !setup.qlc4 || *mode == Passthrough::Highest);
+        if let Some(mode) = mode {
+            let first = import.show.universes.entry(0).or_default();
+            first.passthrough = Some(mode);
+            receive(&mut events);
+        }
+    }
     if count == 0 {
         return Ok(Outcome::Nothing);
     }
@@ -291,6 +304,18 @@ fn compare(setup: &Setup, index: usize, path: &Path) -> Result<Outcome, Error> {
         return play_both(setup, path, &import.show, count, &steps);
     }
     outcome
+}
+
+/// Lets values come in for the first channels while the show plays.
+fn receive(events: &mut Vec<Timed>) {
+    let end = events.iter().map(|(tick, _)| *tick).max().unwrap_or(0);
+    for (tick, on) in [(end / 2, true), (end / 2 + 50, false)] {
+        events.push((tick, Step::Live(LiveAction::Blackout(on))));
+    }
+    for (step, tick) in (5..end).step_by(7).enumerate() {
+        let (channel, value) = (step as u32 * 5 % 64, (step * 83 % 256) as u8);
+        events.push((tick, Step::Desk(DeskAction::Input { universe: 0, channel, value })));
+    }
 }
 
 /// Changes something about everything that has a light to show.
@@ -690,6 +715,15 @@ fn play_reference(
     let GrandMaster { all_channels, limits, .. } = show.grand_master;
     let channels = if all_channels { "All" } else { "Intensity" };
     command.arg(format!("gm-modes:{channels}:{}@0", if limits { "Limit" } else { "Reduce" }));
+    for (id, universe) in &show.universes {
+        let mode = match universe.passthrough {
+            None => continue,
+            Some(Passthrough::Highest) => 1,
+            Some(Passthrough::Latest) => 2,
+            Some(Passthrough::Input) => 3,
+        };
+        command.arg(format!("pass-mode:{id}:{mode}@0"));
+    }
     if setup.desk {
         // Leaves out the console, also if no step uses the desk.
         command.arg("simpledesk:none:0@0");
@@ -703,6 +737,10 @@ fn play_reference(
                 );
                 continue;
             }
+            Step::Desk(DeskAction::Input { channel, value, .. }) if !setup.console => {
+                command.arg(format!("pass:{channel}:{value}@{tick}"));
+                continue;
+            }
             Step::Desk(action) => {
                 command.arg(format!("{}@{tick}", console::argument(show, action)?));
                 continue;
@@ -714,6 +752,7 @@ fn play_reference(
             LiveAction::Stop(id) => format!("stop:{}@{tick}", id.0),
             LiveAction::Level(id, level) => format!("level:{}:{level}@{tick}", id.0),
             LiveAction::GrandMaster(value) => format!("gm:{value}@{tick}"),
+            LiveAction::Blackout(on) => format!("blackout:{}@{tick}", u8::from(*on)),
             other => return Err(format!("the reference cannot do {other:?}").into()),
         });
     }

@@ -8,7 +8,7 @@ use super::stage::*;
 use crate::{Test, tests};
 
 pub fn tests() -> Vec<Test> {
-    tests![profile_control_kind but "page controls do not turn the faders of the scene editor", profile_relative, profile_extra_press,]
+    tests![profile_control_kind but "page controls do not turn the faders of the scene editor", profile_relative, profile_extra_press, universe_passthrough,]
 }
 
 const FRAME: WidgetId = WidgetId(1);
@@ -53,6 +53,18 @@ fn slider_after(stage: &mut Stage, value: u8) -> u8 {
     match stage.state(SLIDER) {
         WidgetState::Slider { value, .. } => value,
         other => panic!("{other:?}"),
+    }
+}
+
+fn universe_passthrough() {
+    let mut stage = Stage::new();
+    let passthrough = Some(Passthrough::Highest);
+    let universe = Universe { passthrough, ..Universe::default() };
+    stage.edit(vec![Command::PutUniverse(0, universe)]);
+    stage.start(THIRTY);
+    for (value, light) in [(20, 30), (90, 90), (0, 30)] {
+        stage.operate(DeskAction::Input { universe: 0, channel: 0, value });
+        assert_eq!(stage.look(0), [light]);
     }
 }
 

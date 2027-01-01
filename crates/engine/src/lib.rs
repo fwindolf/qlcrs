@@ -274,6 +274,7 @@ impl Engine {
         Snapshot {
             project: self.project.clone(),
             folder: self.original.1.clone(),
+            is_qlc5: self.original.0.is_qlc5(),
             saved: self.saved,
             show: Arc::new(self.show().clone()),
             number: self.number,
@@ -324,13 +325,20 @@ impl Engine {
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
         self.simple_desk = playback.simple_desk().clone();
-        self.playback = playback;
+        let before = std::mem::replace(&mut self.playback, playback);
+        let lines = self.lines.clone();
         self.sounds.end_all(self.adapters.get(sounds::ADAPTER));
         self.devices.sound_problems.clear();
         self.devices.script_problems.clear();
         // What the scripts of the show before still start is not about this one.
         self.programs.forget_starting();
         self.show_changed(false);
+        // These lines stay open, and would tell nothing until something changes.
+        let inputs = lines.iter().filter(|(line, old)| {
+            let new = self.lines.get(line);
+            old.role == Role::Input && new.is_some_and(|new| new.patch.adapter == old.patch.adapter)
+        });
+        self.playback.take_inputs(&before, inputs.map(|(_, line)| line.universe));
         // The snapshot is newer than all of them.
         self.events.clear();
         self.playback.take_desk_changes();
@@ -742,7 +750,10 @@ impl Engine {
             device::Event::Input { line, channel, value } => {
                 let universe = (line.0 >> 16) as u16;
                 self.events.push(Event::Input { universe, channel, value });
-                self.operate_at(DeskAction::Input { universe, channel, value }, at);
+                // This can change with every frame, so it must not count as something to save.
+                if !self.playback.pass_on(universe, channel, value) {
+                    self.operate_at(DeskAction::Input { universe, channel, value }, at);
+                }
             }
         }
     }
@@ -868,18 +879,28 @@ impl Engine {
         }
 
         let wanted = wanted_lines(self.history.show());
-        for (&line, LineSettings { patch, .. }) in &self.lines {
+        for (&line, LineSettings { patch, role, universe, .. }) in &self.lines {
             let stays =
                 wanted.get(&line).is_some_and(|settings| settings.patch.adapter == patch.adapter);
-            if let Some(adapter) = self.adapters.get(&patch.adapter).filter(|_| !stays) {
+            if stays {
+                continue;
+            }
+            if let Some(adapter) = self.adapters.get(&patch.adapter) {
                 adapter.close(line);
+            }
+            if *role == Role::Input {
+                self.playback.forget_input(*universe);
             }
         }
         for (&line, settings) in &wanted {
             if self.lines.get(&line) != Some(settings) {
                 self.start_adapter(&settings.patch.adapter);
                 if let Some(adapter) = self.adapters.get(&settings.patch.adapter) {
-                    adapter.open(line, settings.clone());
+                    let heard = match settings.role {
+                        Role::Input => self.playback.received(settings.universe),
+                        _ => BTreeMap::new(),
+                    };
+                    adapter.open_known(line, settings.clone(), heard);
                     if settings.role == Role::Feedback {
                         // They belong to the controller that was there before.
                         self.playback.forget_lights(settings.universe);
@@ -973,9 +994,51 @@ impl Engine {
 mod tests {
     use std::sync::Arc;
 
-    use qlcrs_core::{DeviceRef, InputProfile, Patch, Universe};
+    use qlcrs_core::{DeviceRef, InputProfile, Passthrough, Patch, Universe};
 
     use super::*;
+
+    /// A desk that is passed on sends all the time, and each value would be written to the disk.
+    #[test]
+    fn an_input_that_passes_is_nothing_to_save() {
+        for passthrough in [None, Some(Passthrough::Highest)] {
+            let mut show = Show::default();
+            show.universes.insert(0, Universe { passthrough, ..Universe::default() });
+            let mut engine = Engine::new(show, |_| None);
+            engine.is_in_use = false;
+            engine.devices.adapters.insert("Desk".into(), AdapterState::Running);
+            let input = device::Event::Input { line: LineId(0), channel: 3, value: 90 };
+            engine.report_sender.send(("Desk".into(), Instant::now(), input)).unwrap();
+            engine.events();
+            assert_eq!(engine.is_in_use, passthrough.is_none());
+            engine.tick(Duration::from_millis(20));
+            assert_eq!(engine.frames()[0][3], if passthrough.is_some() { 90 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn what_an_input_sent_stays_as_long_as_its_line() {
+        let show = |adapter: &str| {
+            let device = DeviceRef::default();
+            let input = Some(Patch { adapter: adapter.into(), device, options: BTreeMap::new() });
+            let passthrough = Some(Passthrough::Highest);
+            let universe = Universe { input, passthrough, ..Universe::default() };
+            Show { universes: [(0, universe)].into(), ..Show::default() }
+        };
+        let tick = |engine: &mut Engine| {
+            engine.tick(Duration::from_millis(20));
+            engine.frames()[0][3]
+        };
+        let mut engine = Engine::new(show("Desk"), |_| None);
+        let input = device::Event::Input { line: LineId(0), channel: 3, value: 90 };
+        engine.report_sender.send(("Desk".into(), Instant::now(), input)).unwrap();
+        engine.events();
+        assert_eq!(tick(&mut engine), 90);
+        for (adapter, light) in [("Desk", 90), ("Other", 0)] {
+            engine.open(None, show(adapter), Original::default(), Unsaved::default());
+            assert_eq!(tick(&mut engine), light, "{adapter}");
+        }
+    }
 
     #[test]
     fn lights_go_off_the_way_the_profile_says() {

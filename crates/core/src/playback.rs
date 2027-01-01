@@ -14,9 +14,9 @@ use crate::{
     Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueStack, CueStackId, DayTime,
     DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind, GroupInput,
     Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge, PadRange,
-    PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show, SimpleDeskAction,
-    SimpleDeskState, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind,
-    gradient,
+    Passthrough, PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show,
+    SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed, UNIVERSE_SIZE, Values, Widget,
+    WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -44,6 +44,7 @@ pub struct Plan {
     layout: Arc<Layout>,
     pub(crate) cue_stacks: BTreeMap<CueStackId, CueStack>,
     pub(crate) channels_groups: BTreeMap<ChannelsGroupId, PlannedGroup>,
+    passthrough: BTreeMap<usize, Passthrough>,
 }
 
 /// The channels of a group, for Simple Desk.
@@ -425,6 +426,11 @@ impl Plan {
         let channels_groups = channels_groups.collect();
         Self {
             pads: PlannedPads::new(show, &fixtures),
+            passthrough: show
+                .universes
+                .iter()
+                .filter_map(|(&id, universe)| Some((usize::from(id), universe.passthrough?)))
+                .collect(),
             universes,
             slots,
             fixtures,
@@ -791,6 +797,7 @@ pub struct SavedPlayback<'a> {
     below: &'a [u8],
     desk: &'a Desk,
     simple_desk: &'a SimpleDesk,
+    received: &'a BTreeMap<usize, Received>,
 }
 
 /// What was read back, see [`Playback::restore`].
@@ -811,6 +818,8 @@ pub struct RestoredPlayback {
     /// Older versions do not have it.
     #[serde(default)]
     simple_desk: SimpleDesk,
+    #[serde(default)]
+    received: BTreeMap<usize, Received>,
 }
 
 /// The channels that something holds or is letting go of.
@@ -906,9 +915,63 @@ pub struct Playback {
     below: Vec<u8>,
     desk: Desk,
     simple_desk: SimpleDesk,
-    /// How many channels of each universe Simple Desk has used. This never gets less, because a
+    received: BTreeMap<usize, Received>,
+    /// How many channels of each universe Simple Desk or an input has used. This never gets less, because a
     /// device would keep the value of a channel that is no longer sent.
-    simple_desk_used: BTreeMap<usize, usize>,
+    used: BTreeMap<usize, usize>,
+}
+
+/// What the input of a universe has sent last. It is known for every universe, so that it is there as soon as
+/// one passes it on.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Received {
+    values: Vec<u8>,
+    /// The channels that the input has changed later than the show, for [`Passthrough::Latest`].
+    is_later: Vec<bool>,
+    /// What the show had there in the last tick.
+    #[serde(skip)]
+    shown: Vec<u8>,
+    /// The number of channels up to the last one that was ever sent.
+    used: usize,
+}
+
+impl Received {
+    fn new(shown: &[u8]) -> Self {
+        Self {
+            values: vec![0; UNIVERSE_SIZE],
+            is_later: vec![false; UNIVERSE_SIZE],
+            shown: shown.into(),
+            used: 0,
+        }
+    }
+
+    fn is_complete(&self) -> bool {
+        let Self { values, is_later, used, .. } = self;
+        values.len() == UNIVERSE_SIZE && is_later.len() == UNIVERSE_SIZE && *used <= UNIVERSE_SIZE
+    }
+
+    /// Passing on begins: the input has every channel where it sends something, like in QLC+.
+    fn begin(&mut self, shown: &[u8]) {
+        self.shown = shown.into();
+        self.is_later = self.values.iter().map(|value| *value != 0).collect();
+    }
+
+    /// Takes note of what the show has changed.
+    fn follow(&mut self, shown: &[u8]) {
+        for ((before, &now), is_later) in self.shown.iter_mut().zip(shown).zip(&mut self.is_later) {
+            if std::mem::replace(before, now) != now {
+                *is_later = false;
+            }
+        }
+    }
+
+    fn merged(&self, mode: Passthrough, channel: usize, value: u8) -> u8 {
+        match mode {
+            Passthrough::Highest => self.values[channel].max(value),
+            Passthrough::Latest if !self.is_later[channel] => value,
+            Passthrough::Latest | Passthrough::Input => self.values[channel],
+        }
+    }
 }
 
 /// What happened to functions in a tick.
@@ -995,7 +1058,8 @@ impl Default for Playback {
             below: Vec::new(),
             desk: Desk::default(),
             simple_desk: SimpleDesk::default(),
-            simple_desk_used: BTreeMap::new(),
+            received: BTreeMap::new(),
+            used: BTreeMap::new(),
         }
     }
 }
@@ -1030,6 +1094,7 @@ impl Playback {
             below: &self.below,
             desk: &self.desk,
             simple_desk: &self.simple_desk,
+            received: &self.received,
         }
     }
 
@@ -1049,6 +1114,7 @@ impl Playback {
             below,
             desk,
             simple_desk,
+            received,
         } = saved;
         if values.len() != plan.universes * UNIVERSE_SIZE || below.len() > values.len() {
             return false;
@@ -1069,6 +1135,11 @@ impl Playback {
         (self.grand_master, self.blackout) = (grand_master, blackout);
         self.operating = operating;
         (self.values, self.below) = (values, below);
+        self.received = received;
+        self.received.retain(|universe, it| it.is_complete() && *universe < plan.universes);
+        for (universe, received) in &mut self.received {
+            received.shown = self.values[universe * UNIVERSE_SIZE..][..UNIVERSE_SIZE].into();
+        }
         (self.speeds, self.now_ms) = (speeds, now_ms);
         self.live_matrices = live_matrices;
         self.plan = self.with_live_changes(plan);
@@ -1104,10 +1175,17 @@ impl Playback {
     /// blackout and the curves. A scene with these values gives the same picture.
     pub fn stage_values(&self) -> Values {
         let of = |fixture: &PlannedFixture| {
-            let values = self.values[fixture.first_slot..].iter().take(fixture.channels.len());
-            (0..).zip(values.copied()).collect()
+            let slots = fixture.first_slot..fixture.first_slot + fixture.channels.len();
+            (0..).zip(slots.map(|slot| self.with_input(slot))).collect()
         };
         self.plan.fixtures.iter().map(|(&id, fixture)| (id, of(fixture))).collect()
+    }
+
+    fn with_input(&self, slot: usize) -> u8 {
+        let (universe, value) = (slot / UNIVERSE_SIZE, self.values[slot]);
+        let mode = self.plan.passthrough.get(&universe);
+        mode.zip(self.received.get(&universe))
+            .map_or(value, |(mode, received)| received.merged(*mode, slot % UNIVERSE_SIZE, value))
     }
 
     /// Switches to an edited show. Running functions go on with their new values.
@@ -1126,6 +1204,13 @@ impl Playback {
         let universes = plan.universes.max(self.output.len());
         self.values.resize(universes * UNIVERSE_SIZE, 0);
         self.output.resize(universes, [0; UNIVERSE_SIZE]);
+        for (universe, mode) in &plan.passthrough {
+            if self.plan.passthrough.get(universe) != Some(mode)
+                && let Some(received) = self.received.get_mut(universe)
+            {
+                received.begin(&self.values[universe * UNIVERSE_SIZE..][..UNIVERSE_SIZE]);
+            }
+        }
         let slot = |plan: &Plan, index: usize| plan.slots.get(index).copied().flatten();
         for (index, value) in self.values.iter_mut().enumerate() {
             let new = slot(&plan, index);
@@ -1367,15 +1452,61 @@ impl Playback {
     /// Uses the console so many milliseconds after the last tick, or before it if negative. That
     /// makes taps more precise than ticks.
     pub fn operate_at(&mut self, action: DeskAction, offset_ms: i64) {
-        if let DeskAction::Input { universe, channel, value } = action
-            && !self.operating
-        {
-            self.simple_desk.input(&self.plan, universe, channel, value);
+        if let DeskAction::Input { universe, channel, value } = action {
+            if self.pass_on(universe, channel, value) {
+                return;
+            }
+            if !self.operating {
+                self.simple_desk.input(&self.plan, universe, channel, value);
+            }
         }
         self.offset_ms = offset_ms;
         let layout = self.plan.layout.clone();
         self.with_desk(|desk, playback| desk.act(&layout, playback, action));
         self.offset_ms = 0;
+    }
+
+    /// Takes an input for the output of its universe, if that passes it on. Otherwise it is for
+    /// [`Self::operate`].
+    pub fn pass_on(&mut self, universe: u16, channel: u32, value: u8) -> bool {
+        let universe = usize::from(universe);
+        let channel = channel as usize;
+        let values =
+            self.values.get(universe * UNIVERSE_SIZE..).filter(|_| channel < UNIVERSE_SIZE);
+        if let Some(shown) = values.and_then(|values| values.get(..UNIVERSE_SIZE)) {
+            let received = self.received.entry(universe).or_insert_with(|| Received::new(shown));
+            if std::mem::replace(&mut received.values[channel], value) != value {
+                received.is_later[channel] = true;
+            }
+            received.used = received.used.max(channel + 1);
+        }
+        self.plan.passthrough.contains_key(&universe)
+    }
+
+    /// What the input of a universe has sent last, without zeros.
+    pub fn received(&self, universe: u16) -> BTreeMap<u32, u8> {
+        let values = self.received.get(&usize::from(universe)).map(|received| &received.values);
+        (0..).zip(values.into_iter().flatten().copied()).filter(|(_, value)| *value != 0).collect()
+    }
+
+    /// The device that has sent something to this universe is not its input any more.
+    pub fn forget_input(&mut self, universe: u16) {
+        self.received.remove(&usize::from(universe));
+    }
+
+    /// Takes over what the inputs of these universes have sent to another playback, after
+    /// [`Self::set_plan`]. Their devices only tell what changes.
+    pub fn take_inputs(&mut self, from: &Self, universes: impl IntoIterator<Item = u16>) {
+        for universe in universes.into_iter().map(usize::from) {
+            let values = self.values.get(universe * UNIVERSE_SIZE..);
+            if let Some(shown) = values.and_then(|values| values.get(..UNIVERSE_SIZE))
+                && let Some(received) = from.received.get(&universe)
+            {
+                let mut received = received.clone();
+                received.begin(shown);
+                self.received.insert(universe, received);
+            }
+        }
     }
 
     /// Who needs to know how loud the sound input is right now. Without anybody, it can stay closed.
@@ -1472,8 +1603,8 @@ impl Playback {
 
     /// How many channels of the universe are in use, up to and including the last one.
     pub fn used_channels(&self, universe: u16) -> usize {
-        let by_desk = self.simple_desk_used.get(&usize::from(universe)).copied().unwrap_or(0);
-        self.plan.used_channels(universe).max(by_desk)
+        let used = self.used.get(&usize::from(universe)).copied().unwrap_or(0);
+        self.plan.used_channels(universe).max(used)
     }
 
     /// How many channels of a universe reach to the end of its last fixture, whatever Simple Desk does.
@@ -1587,7 +1718,7 @@ impl Playback {
     }
 
     fn use_channel(&mut self, channel: DmxChannel) {
-        let used = self.simple_desk_used.entry(channel.universe() as usize).or_default();
+        let used = self.used.entry(channel.universe() as usize).or_default();
         *used = (*used).max(channel.0 as usize % UNIVERSE_SIZE + 1);
     }
 
@@ -2216,6 +2347,19 @@ impl Playback {
         for (index, curve) in &self.plan.curves {
             let value = &mut self.output[index / UNIVERSE_SIZE][index % UNIVERSE_SIZE];
             *value = curve[*value as usize];
+        }
+        for (&universe, &mode) in &self.plan.passthrough {
+            let shown = &self.values[universe * UNIVERSE_SIZE..][..UNIVERSE_SIZE];
+            let received = self.received.entry(universe).or_insert_with(|| Received::new(shown));
+            received.follow(shown);
+            let used = self.used.entry(universe).or_default();
+            *used = (*used).max(received.used);
+            // In a blackout, nothing of the input goes out.
+            if !self.blackout {
+                for (channel, value) in self.output[universe].iter_mut().enumerate() {
+                    *value = received.merged(mode, channel, *value);
+                }
+            }
         }
         if self.blackout {
             // Dark is 0, whatever the curve of the channel says.

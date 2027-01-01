@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 
 use qlcrs_core::{
     BeatSource, Beats, ChannelsGroup, ChannelsGroupId, CueStack, CueStackId, DmxChannel, Fixture,
-    FixtureId, FunctionId, GroupId, Merge, PaletteId, Patch, Show, UNIVERSE_SIZE, Universe,
+    FixtureId, FunctionId, GroupId, Merge, PaletteId, Passthrough, Patch, Show, UNIVERSE_SIZE,
+    Universe,
 };
 
 use crate::xml::number;
@@ -82,6 +83,11 @@ impl Original {
         list.to_file()
     }
 
+    /// Whether the file is of version 5. This decides how it is saved.
+    pub fn is_qlc5(&self) -> bool {
+        is_qlc5(&self.file)
+    }
+
     /// Returns `show` as a `.qxw` file.
     ///
     /// New functions, fixtures, groups and palettes get other numbers if the file has something
@@ -120,7 +126,9 @@ impl Original {
         let id = |part| if let Part::Universe(id) = part { Some(id) } else { None };
         let order = &["BeatGenerator", "Universe"];
         let universes = (&self.show.universes, &show.universes);
-        update(&mut map, "Universe", order, universes, id, |_, id, item| write_universe(id, item));
+        update(&mut map, "Universe", order, universes, id, |_, id, item| {
+            write_universe(id, item, after.is_qlc5())
+        });
         if known.is_some() || !map.children.is_empty() {
             engine.children.insert(known.unwrap_or(0), map);
         }
@@ -447,6 +455,11 @@ impl Ids {
     }
 }
 
+fn is_qlc5(file: &Element) -> bool {
+    let version = file.child("Creator").and_then(|creator| creator.child("Version"));
+    version.is_some_and(|version| version.text.trim().starts_with("5."))
+}
+
 /// Writes the parts of one show the way QLC+ 4.14 does.
 struct Writer<'a> {
     show: &'a Show,
@@ -459,8 +472,7 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn is_qlc5(&self) -> bool {
-        let version = self.file.child("Creator").and_then(|creator| creator.child("Version"));
-        version.is_some_and(|version| version.text.trim().starts_with("5."))
+        is_qlc5(self.file)
     }
 
     /// Whether a fixture of the show has the number or an address of this one.
@@ -611,8 +623,20 @@ fn write_beats(beats: Beats) -> Element {
     element.with("BeatType", source).with("BPM", beats.bpm.rounded())
 }
 
-fn write_universe(id: u16, universe: &Universe) -> Element {
+fn write_universe(id: u16, universe: &Universe, is_qlc5: bool) -> Element {
     let mut element = Element::new("Universe").with("Name", &universe.name).with("ID", id);
+    let passthrough = match universe.passthrough {
+        None => None,
+        Some(Passthrough::Highest) if !is_qlc5 => Some("True"),
+        // Version 4 turns it off if it does not know the value.
+        Some(_) if !is_qlc5 => None,
+        Some(Passthrough::Highest) => Some("HTP"),
+        Some(Passthrough::Latest) => Some("LTP"),
+        Some(Passthrough::Input) => Some("Overwrite"),
+    };
+    if let Some(mode) = passthrough {
+        element.set("Passthrough", mode);
+    }
     if let Some(input) = &universe.input {
         let mut input = write_patch("Input", input);
         if let Some(profile) = &universe.profile {

@@ -24,6 +24,8 @@ writing of QLC+ files, playback, fixtures, input and feedback, the virtual conso
   Say how many projects and functions were compared, and compare that with the number before the change.
 - Only reading of something that the comparison does not cover, such as the console or inputs: check the values in a test
   against the source of QLC+, and say that this was not compared.
+- Something new is added to the output: check the places in `tools/reference/main.cpp` that correct values of QLC+, such as
+  the blackout, and that the comparison reaches them.
 - It cannot run here: say so. A change of playback then stays "Not decided" until CI has compared it, and the verdict names
   that condition.
 

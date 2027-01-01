@@ -20,7 +20,7 @@ impl Driver for Pads {
 
     fn handle(&mut self, request: Request, replies: &Replies) {
         match request {
-            Request::Open { line, role: Role::Input, patch, .. } => {
+            Request::Open { line, role: Role::Input, patch, heard, .. } => {
                 if patch.options.contains_key("broken") {
                     std::process::exit(3);
                 }
@@ -28,6 +28,11 @@ impl Driver for Pads {
                 if patch.options.contains_key("unplug") {
                     let Some(line) = self.input else { return };
                     replies.send(Reply::Uses { line, device: None });
+                    return;
+                }
+                // As if somebody pulled the fader down while the engine was away.
+                if heard.contains_key(&60) && patch.options.contains_key("moves") {
+                    replies.send(Reply::Input { line, channel: 60, value: 0 });
                     return;
                 }
                 self.input = Some(line);

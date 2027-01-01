@@ -216,3 +216,98 @@ fn the_grand_master_can_limit_and_act_on_all_channels() {
         assert_eq!([frame[DIMMER], frame[RED], frame[WHEEL]], expected);
     }
 }
+
+fn pass_on(history: &mut History, playback: &mut Playback, passthrough: Option<Passthrough>) {
+    let universe = Universe { passthrough, ..Universe::default() };
+    history.apply("test", "Input", vec![Command::PutUniverse(0, universe)]).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+}
+
+#[test]
+fn a_universe_mixes_its_input_into_its_output() {
+    for (mode, [before, input, show]) in [
+        (Passthrough::Highest, [200, 200, 200]),
+        (Passthrough::Latest, [200, 90, 200]),
+        (Passthrough::Input, [0, 90, 90]),
+    ] {
+        let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
+        pass_on(&mut history, &mut playback, Some(mode));
+        playback.act(Start(A));
+        assert_eq!(playback.tick(TICK)[0][DIMMER], before, "{mode:?}");
+        assert!(playback.pass_on(0, DIMMER as u32, 90));
+        assert_eq!(playback.tick(TICK)[0][DIMMER], input, "{mode:?}");
+        // The show changes the channel again.
+        playback.act(Level(A, 0.5));
+        playback.tick(TICK);
+        playback.act(Level(A, 1.0));
+        assert_eq!(playback.tick(TICK)[0][DIMMER], show, "{mode:?}");
+
+        pass_on(&mut history, &mut playback, None);
+        assert!(!playback.pass_on(0, DIMMER as u32, 90), "it is for the console now");
+        assert_eq!(playback.tick(TICK)[0][DIMMER], 200, "{mode:?}");
+    }
+}
+
+#[test]
+fn an_input_that_passes_goes_around_the_grand_master_but_not_a_blackout() {
+    let (mut history, mut playback) = playback(&[]);
+    pass_on(&mut history, &mut playback, Some(Passthrough::Highest));
+    playback.act(GrandMaster(0));
+    playback.pass_on(0, DIMMER as u32, 90);
+    // There is no fixture at this one, but it has to be sent.
+    playback.pass_on(0, 300, 70);
+    // More than a universe has.
+    assert!(playback.pass_on(0, 70_000, 70));
+    let frame = playback.tick(TICK)[0];
+    assert_eq!((frame[DIMMER], frame[300]), (90, 70));
+    assert_eq!(playback.used_channels(0), 301);
+    playback.pass_on(0, WHEEL as u32, 80);
+    playback.act(Blackout(true));
+    let frame = playback.tick(TICK)[0];
+    assert_eq!((frame[DIMMER], frame[WHEEL], frame[300]), (0, 7, 0));
+}
+
+#[test]
+fn an_input_is_there_as_soon_as_its_universe_passes_it_on() {
+    let (mut history, mut playback) = playback(&[(A, scene(&[(PAR, 0, 200)]))]);
+    playback.act(Start(A));
+    playback.operate(DeskAction::Input { universe: 0, channel: 0, value: 90 });
+    assert_eq!(playback.tick(TICK)[0][DIMMER], 200);
+    let modes = [Passthrough::Latest, Passthrough::Highest, Passthrough::Latest];
+    for (mode, light) in modes.into_iter().zip([90, 200, 90]) {
+        pass_on(&mut history, &mut playback, Some(mode));
+        assert_eq!(playback.tick(TICK)[0][DIMMER], light, "{mode:?}");
+        assert_eq!(playback.stage_values()[&PAR][&0], light, "{mode:?}");
+    }
+
+    // A project that is opened with the same device gets it, too.
+    let mut next = Playback::default();
+    next.set_plan(Arc::new(Plan::new(history.show())));
+    next.take_inputs(&playback, [0, 9]);
+    assert_eq!(next.tick(TICK)[0][DIMMER], 90);
+
+    let saved = serde_json::to_string(&playback.saved()).unwrap();
+    let mut restarted = Playback::default();
+    let plan = Arc::new(Plan::new(history.show()));
+    assert!(restarted.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
+    assert_eq!(restarted.tick(TICK)[0][DIMMER], 90);
+}
+
+#[test]
+fn an_input_that_passes_moves_nothing_at_the_console() {
+    let (mut history, mut playback) = playback(&[]);
+    let (desk, fader) = (WidgetId(1), WidgetId(2));
+    let control = Control { universe: 0, channel: 5, feedback: Feedback::default() };
+    let mut moved = slider(desk, &[(PAR, 0)]);
+    let WidgetKind::Slider(kind) = &mut moved.kind else { panic!("another kind") };
+    kind.trigger = Trigger { control: Some(control), key: None };
+    let commands = vec![Command::PutWidget(desk, frame(None)), Command::PutWidget(fader, moved)];
+    history.apply("test", "Console", commands).unwrap();
+    for (mode, light) in [(Some(Passthrough::Highest), 0), (None, 90)] {
+        pass_on(&mut history, &mut playback, mode);
+        playback.act(Operate(true));
+        playback.operate(DeskAction::Input { universe: 0, channel: 5, value: 0 });
+        playback.operate(DeskAction::Input { universe: 0, channel: 5, value: 90 });
+        assert_eq!(playback.tick(TICK)[0][DIMMER], light);
+    }
+}
