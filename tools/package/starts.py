@@ -129,6 +129,36 @@ def in_file(show):
     return found and found[1]
 
 
+def own_files(new, place, light):
+    """A show finds the fixtures and curves that somebody made for QLC+, and leaves them alone."""
+    own = Path.home() / "QLC+"
+    assert not own.exists(), f"{own} is somebody else's"
+    library = new / "resources"
+    light_source = next((library / "Fixtures").rglob("Stairville-LED-PAR56.qxf")).read_text(encoding="utf-8")
+    points = "".join(f'<Handler Original="{at}" Modified="{at // 2}"/>' for at in (0, 200, 255))
+    files = {
+        own / "Fixtures" / "Own-Light.qxf": light_source.replace("<Model>LED PAR56<", "<Model>Own Light<"),
+        own / "ModifiersTemplates" / "Half.qxmt": '<!DOCTYPE ChannelModifier>\n<ChannelModifier xmlns='
+        f'"http://www.qlcplus.org/ChannelModifier"><Name>Own half</Name>{points}</ChannelModifier>',
+    }
+    for file, text in files.items():
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in files}
+    show = place / "Eigene Dateien.qxw"
+    text = (HERE / "show.qxw").read_text(encoding="utf-8").replace("<Model>LED PAR56<", "<Model>Own Light<")
+    curve = '<Modifier Channel="0" Name="Own half"/></Fixture>\n  <FixtureGroup'
+    text = re.sub(r"</Fixture>\s*<FixtureGroup", lambda _: curve, text)
+    show.write_text(text, encoding="utf-8")
+    program, window = start(new, "--operate", show)
+    check("Own fixtures and curves are found", light.until(100), light.seen[-1:])
+    close(window, *END)
+    check("The show with own files ends", has_ended(program) and not all_end(new), running(new))
+    after = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in own.rglob("*") if file.is_file()}
+    check("Own files stay as they were", after == before, list(after))
+    shutil.rmtree(own)
+
+
 def main():
     new, older = packages[0], packages[1] if len(packages) > 1 else None
     place = Path(tempfile.mkdtemp()).resolve() / "Bühne & Licht"
@@ -157,6 +187,8 @@ def main():
         check("The new version goes on where the older one was", light.until(200), light.seen[-1:])
         close(window, *END)
         check("The show from before ends", has_ended(program) and not all_end(new), running(new))
+
+    own_files(new, place, light)
 
     program, window = start(new, show)
     type_first(42)
