@@ -115,7 +115,7 @@ pub enum TextSide {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyLight {
-    /// As in the colours of the profile. Values up to the next light show the same.
+    /// As in the colours of the profile. Values without a light show the first one, and 0 none.
     pub value: u8,
     pub name: String,
     pub colour: Paint,
@@ -315,6 +315,15 @@ const LONGEST_TEXT: usize = 40;
 /// A line break would be drawn nowhere.
 fn is_short(text: &str) -> bool {
     text.chars().count() <= LONGEST_TEXT && !text.contains(char::is_control)
+}
+
+impl KeyLight {
+    /// What a control with these lights shows for a value. The first one counts for all values that are not there,
+    /// except for 0.
+    pub fn shown(lights: &[Self], value: u8) -> Option<&Self> {
+        let exact = lights.iter().find(|light| light.value == value);
+        exact.or_else(|| lights.first().filter(|_| value > 0))
+    }
 }
 
 impl ControllerLayout {

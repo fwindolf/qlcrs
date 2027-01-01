@@ -11,7 +11,10 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, ProfileEntry, Request};
-use qlcrs_core::{Command, ControllerLayout, InputProfile, InputProtocol, Show};
+use qlcrs_core::{
+    ButtonState, Command, ControllerLayout, InputProfile, InputProtocol, Show, WidgetKind,
+    WidgetState,
+};
 use qlcrs_language::{text, tr, translate};
 
 use super::lines::universe;
@@ -66,6 +69,8 @@ pub struct Profiles {
     /// The profiles of the library that have a layout.
     layouts: BTreeSet<String>,
     picture: Option<Picture>,
+    /// The pads whose buttons are on.
+    lit: BTreeSet<u32>,
     /// What the controller of the universe has sent since it is shown.
     values: BTreeMap<u32, u8>,
     /// The control that was used last, until its mark goes.
@@ -94,6 +99,7 @@ impl Profiles {
             if is_new {
                 this.list(cx);
             }
+            this.light_up(cx);
         })
         .detach();
         // The tree itself cannot be reached with Tab.
@@ -119,6 +125,7 @@ impl Profiles {
             wanted: None,
             layouts: BTreeSet::new(),
             picture: None,
+            lit: BTreeSet::new(),
             values: BTreeMap::new(),
             used: None,
             session,
@@ -131,6 +138,7 @@ impl Profiles {
         if self.universe != universe {
             self.universe = universe;
             self.forget_values();
+            self.light_up(cx);
             self.list(cx);
         }
     }
@@ -139,9 +147,25 @@ impl Profiles {
     pub fn open(&mut self, is_open: bool, cx: &mut Context<Self>) {
         self.is_open = is_open;
         self.forget_values();
+        self.light_up(cx);
         self.is_connected = self.session.read(cx).status == Status::Connected;
         if is_open && self.is_connected {
             self.ask_for_names(cx);
+        }
+    }
+
+    fn light_up(&mut self, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).now();
+        let lit = now.show.console.iter().filter_map(|(id, widget)| {
+            let WidgetKind::Button(button) = &widget.kind else { return None };
+            let control = button.trigger.control.filter(|it| it.universe == self.universe)?;
+            let is_on = now.desk.get(id) == Some(&WidgetState::Button(ButtonState::On));
+            is_on.then_some(control.channel)
+        });
+        let lit = lit.collect();
+        if self.is_open && self.lit != lit {
+            self.lit = lit;
+            cx.notify();
         }
     }
 
@@ -181,6 +205,9 @@ impl Profiles {
         let layout = self.show.layouts.get(&name).cloned();
         let profile = self.show.profiles.get(&name).cloned();
         if let Some(parts) = layout.clone().zip(profile.clone()) {
+            if self.picture.as_ref().is_none_or(|picture| picture.name != name) {
+                self.keep_in_sight(cx);
+            }
             self.picture = Some(Picture { name, parts: Some(parts) });
             return cx.notify();
         }
@@ -209,11 +236,19 @@ impl Profiles {
                 let picture = this.picture.as_mut().filter(|picture| picture.name == name);
                 if let Some(picture) = picture {
                     picture.parts = Some((layout, profile));
+                    this.keep_in_sight(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// The picture takes its room from the list.
+    fn keep_in_sight(&mut self, cx: &mut Context<Self>) {
+        self.tree.update(cx, |tree, _| {
+            tree.scroll_to_item(tree.selected_index().unwrap_or_default(), ScrollStrategy::Nearest);
+        });
     }
 
     fn chosen(&self) -> Option<String> {
@@ -567,12 +602,15 @@ impl Render for Profiles {
             let used = self.used.as_ref().map(|(channel, _)| *channel);
             let look = |channel| ControlLook {
                 light: lights.get(&channel).copied().map(rgb),
-                value: self.values.get(&channel).copied().unwrap_or_default(),
+                glows: is_chosen && self.lit.contains(&channel),
+                value: self.values.get(&channel).copied(),
                 is_used: used == Some(channel),
             };
             // The list needs its room, too.
-            let high = (window.viewport_size().height * 0.35).min(window.rem_size() * 16.0);
-            let most = size(window.rem_size() * 28.0, high);
+            let rem = window.rem_size();
+            let high =
+                ((window.viewport_size().height - rem * 17.5) * 0.5).clamp(rem * 6.0, rem * 28.0);
+            let most = size(rem * 40.0, high);
             h_flex()
                 .flex_shrink_0()
                 .justify_center()

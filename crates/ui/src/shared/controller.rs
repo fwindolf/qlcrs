@@ -28,8 +28,8 @@ pub fn lights_of<'a>(show: &'a Show, control: Control, cx: &App) -> Option<&'a [
 /// How far a knob turns to each side from the middle.
 const TURN: f32 = 0.75 * PI;
 /// How high the letters of labels are, in millimetres, and how far below the control.
-const LABEL: f32 = 1.9;
-const BELOW: f32 = 1.9;
+const LABEL: f32 = 2.6;
+const BELOW: f32 = 2.4;
 /// How wide the strips at the sides of a case are, in millimetres.
 const SIDE: f32 = 3.0;
 /// Smaller texts cannot be read.
@@ -40,8 +40,10 @@ const SMALLEST_TEXT: Pixels = px(5.0);
 pub struct ControlLook {
     /// Of its light, drawn exactly like this.
     pub light: Option<Rgba>,
-    /// Where a fader or knob is.
-    pub value: u8,
+    /// The light is on now, and not only chosen.
+    pub glows: bool,
+    /// Where a fader or knob is, if it is known.
+    pub value: Option<u8>,
     /// Somebody uses it at the moment.
     pub is_used: bool,
 }
@@ -87,7 +89,14 @@ pub fn controller(
             let scale = bounds.size.width / drawn.size[0];
             let mut pen = Pen { from: bounds.origin, scale, colours, window, cx };
             pen.case(&drawn);
-            for (place, look) in drawn.placed().zip(&looks) {
+            let all = || drawn.placed().zip(&looks);
+            // The glow of one key does not change the colour of the next one.
+            for (place, look) in all() {
+                if let Some(ControlLook { light: Some(light), glows: true, .. }) = look {
+                    pen.glow(&place, *light);
+                }
+            }
+            for (place, look) in all() {
                 if let Some(look) = look {
                     pen.control(&place, *look);
                 }
@@ -124,6 +133,14 @@ fn shaded(colour: Rgba) -> Background {
     };
     let (top, bottom) = (toward(1.0, 0.08), toward(0.0, 0.16));
     linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0))
+}
+
+fn corner_of(place: &PlacedControl, shorter: Pixels) -> Pixels {
+    match place.shape {
+        ControlShape::Round | ControlShape::Knob => shorter / 2.0,
+        // Small ones would look like round ones otherwise.
+        ControlShape::Rectangle | ControlShape::Fader => (shorter * 0.15).min(px(4.0)),
+    }
 }
 
 impl Pen<'_> {
@@ -198,26 +215,16 @@ impl Pen<'_> {
         let entry = place.entry;
         let area = self.area(place.at, place.size);
         let shorter = area.size.width.min(area.size.height);
-        let corner = match place.shape {
-            ControlShape::Round | ControlShape::Knob => shorter / 2.0,
-            // Small ones would look like round ones otherwise.
-            ControlShape::Rectangle | ControlShape::Fader => (shorter * 0.15).min(px(4.0)),
-        };
+        let corner = corner_of(place, shorter);
         let own = entry.colour.map(paint);
         let ground = own.unwrap_or(self.colours.device_control);
         match place.shape {
             ControlShape::Rectangle | ControlShape::Round => match look.light {
-                Some(light) => {
-                    self.glow(area, corner, light);
-                    self.fill(area, corner, light);
-                }
+                Some(light) => self.fill(area, corner, light),
                 None => self.fill(area, corner, shaded(ground)),
             },
             ControlShape::Fader => self.fader(place, look.value),
             ControlShape::Knob => {
-                if let Some(light) = look.light {
-                    self.glow(area, corner, light);
-                }
                 self.knob(place, look.value, ground, corner);
             }
         }
@@ -236,7 +243,7 @@ impl Pen<'_> {
             })
         };
         let middle = [left + width / 2.0, top + height / 2.0];
-        if let Some(text) = label(&entry.on, middle, LABEL.max(height * 0.28)) {
+        if let Some(text) = label(&entry.on, middle, (height * 0.28).max(LABEL.min(height * 0.5))) {
             let back = look.light.unwrap_or(ground);
             let is_bright = 0.3 * back.r + 0.59 * back.g + 0.11 * back.b > 0.5;
             let colours = &self.colours;
@@ -255,18 +262,20 @@ impl Pen<'_> {
     }
 
     /// Around a light, because the light itself keeps its colour.
-    fn glow(&mut self, area: Bounds<Pixels>, corner: Pixels, light: Rgba) {
+    fn glow(&mut self, place: &PlacedControl, light: Rgba) {
+        let area = self.area(place.at, place.size);
+        let corner = corner_of(place, area.size.width.min(area.size.height));
         let glow = BoxShadow {
-            color: Hsla::from(light).opacity(0.5),
+            color: Hsla::from(light).opacity(0.9),
             offset: Point::default(),
-            blur_radius: self.scale * 4.0,
+            blur_radius: self.scale * 5.0,
             spread_radius: px(0.0),
             inset: false,
         };
         self.window.paint_drop_shadows(area, Corners::all(corner), &[glow]);
     }
 
-    fn fader(&mut self, place: &PlacedControl, value: u8) {
+    fn fader(&mut self, place: &PlacedControl, value: Option<u8>) {
         /// Of the handle, as a part of the way.
         const CAP: f32 = 0.16;
         let lies = place.size[0] > place.size[1];
@@ -294,8 +303,12 @@ impl Pen<'_> {
         }
         let slot = part(self, 0.0, long, wide * 0.42, wide * 0.16);
         self.fill(slot, px(2.0), well);
-        let way = f32::from(value) / 255.0 * (1.0 - CAP) * long;
+        let way = value.map_or(0.5, |value| f32::from(value) / 255.0) * (1.0 - CAP) * long;
         let cap = part(self, way, CAP * long, wide * 0.1, wide * 0.8);
+        if value.is_none() {
+            // Only where a handle would be, until it moves.
+            return self.frame(cap, px(2.0), px(1.0), edge);
+        }
         let colour = place.entry.colour.map_or(self.colours.device_control, paint);
         self.fill(cap, px(2.0), shaded(colour));
         self.frame(cap, px(2.0), px(1.0), edge);
@@ -309,11 +322,12 @@ impl Pen<'_> {
         self.fill(line, px(0.0), ink);
     }
 
-    fn knob(&mut self, place: &PlacedControl, value: u8, ground: Rgba, radius: Pixels) {
+    fn knob(&mut self, place: &PlacedControl, value: Option<u8>, ground: Rgba, radius: Pixels) {
         let area = self.area(place.at, place.size);
         let middle = area.center();
         self.fill(area, radius, shaded(ground));
         self.frame(area, radius, px(1.0), self.colours.device_edge);
+        let Some(value) = value else { return };
         // The middle of its way is at the top.
         let angle = (f32::from(value) / 255.0 * 2.0 - 1.0) * TURN;
         let at = |part: f32| {

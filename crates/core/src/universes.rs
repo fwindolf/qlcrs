@@ -54,12 +54,7 @@ impl Show {
         here.filter_map(|control| {
             let value = Some(profile.feedback(control).on.value).filter(|value| *value > 0)?;
             let colour = match self.key_lights(universe, control.channel) {
-                Some(lights) => {
-                    // Values in between show the same as the next lower one.
-                    let lower = lights.iter().filter(|light| light.value <= value);
-                    let light = lower.max_by_key(|light| light.value);
-                    light.or_else(|| lights.iter().min_by_key(|light| light.value))?.colour.0
-                }
+                Some(lights) => KeyLight::shown(lights, value)?.colour.0,
                 None => profile.colours.get(&value)?.1,
             };
             Some((control.channel, colour))

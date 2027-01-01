@@ -60,7 +60,7 @@ Console widgets can carry their own background, picture, font and text colour, a
 Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, macOS and Linux. It was drawn to keep 0 and O, and 1, l and I apart, which matters for addresses read in the dark.
 
 - `title` once per page, `heading` for panels and frames, `label` for names and buttons, `body` for sentences, `caption` for second lines.
-- Nothing is smaller than 12px.
+- Nothing is smaller than 12px, except what is printed on a drawn controller, where a tooltip has the same name.
 - Every number that changes or sits in a column uses `number` or `readout`, with tabular figures, so it does not jitter.
 - The system font is what GPUI Kit advises. This one replaces it on purpose, for the reason above.
 - Sentence case everywhere. No capitals for emphasis.
@@ -70,7 +70,7 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 - Space comes from the `space-*` steps only. In GPUI these are `gap_1` to `gap_8` and `p_1` to `p_8`. Tight inside a group, one step more between groups.
 - Controls are `control` high. Buttons use the arrow pointer, only links use the hand. What is touched during a show is `control-lg` or more. Nothing clickable is under `control-sm`.
 - `radius-md` for controls and cards, `radius-lg` for what contains them, `radius-sm` for swatches and caps. Full rounds are only for lamps, knobs, toggles and status dots.
-- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames. A drawn controller (`device-*`) is only in the modern look and looks like the real one, from the colours in its layout: a lit key keeps exactly the colour of its light and glows only around itself, and nothing outside of the drawing takes its colours.
+- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames. A drawn controller (`device-*`) is only in the modern look and looks like the real one, from the colours in its layout: a key has exactly the colour of its light and glows around itself only while it is lit, and nothing outside of the drawing takes its colours.
 - Do not nest a card in a card.
 - A function or button is a card because it is an object that can be pressed, dragged and dropped. Settings, text and sections are not cards.
 - Facts in one line are joined with commas, not with dots in the middle.

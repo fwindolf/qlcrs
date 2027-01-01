@@ -182,9 +182,9 @@ fn pads_have_the_colours_of_their_buttons() {
     }
     assert_eq!(show.pad_colours(1), [(1, 0xff0000), (2, 0x0000ff)].into());
     assert_eq!(show.pad_colours(0), [].into());
-    // Values up to the next one show the same, such as the usual 255.
+    // The first one counts for other values, such as the usual 255.
     show.console.insert(WidgetId(2), button(1, 255));
-    assert_eq!(show.pad_colours(1)[&1], 0x00ff00);
+    assert_eq!(show.pad_colours(1)[&1], 0xff0000);
 
     // Dim or blinking is not for a key with lights of its own.
     assert_eq!(show.pads_with_kinds(), [1, 3, 4].map(WidgetId));

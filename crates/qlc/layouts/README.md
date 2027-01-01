@@ -40,8 +40,8 @@ The `.qxi` has one list of colours and kinds of light for the whole device. If t
 - No `lights`: everything that the `.qxi` says.
 - `"lights": []`: no light, and for a fader also no motor.
 - `"lights": [{ "value": 3, "name": "On", "colour": "#ff2a2a" }]`: only these. `value` counts as in the `ColorTable` of
-  the `.qxi`, which is twice the velocity of a MIDI note or one more. Other values show the same as the next lower
-  one in the list. A whole palette is possible, too, for a device whose `.qxi` has no `ColorTable`.
+  the `.qxi`, which is twice the velocity of a MIDI note or one more. The first one counts for all values that
+  are not in the list, and 0 is off. A whole palette is possible, too, for a device whose `.qxi` has no `ColorTable`.
 
 A light of its own with another note than the key, as on some larger controllers, cannot be written here, because QLC+
 only sends to the channel of the control.
