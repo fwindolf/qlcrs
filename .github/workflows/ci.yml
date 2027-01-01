@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # For a version on a branch of its own, before Release publishes it.
+  workflow_dispatch:
 
 permissions:
   contents: read
