@@ -271,13 +271,14 @@ pub fn lines(show: &Show, devices: &Devices, id: u16) -> Vec<(String, Vec<Device
 }
 
 /// Ticks or unticks a device, unless it is like that already. A universe of QLC+ 4 has one output, so another one
-/// replaces the first.
+/// replaces it, except in a universe that has `several`, as in QLC+ 5.
 pub fn connect(
     show: &Show,
     id: u16,
     line: &DeviceLine,
     role: Role,
     on: bool,
+    several: bool,
 ) -> Option<Vec<Command>> {
     let at = ROLES.iter().position(|other| *other == role)?;
     let patch = || Patch {
@@ -288,7 +289,11 @@ pub fn connect(
     let wanted = match line.uses[at] {
         Use::Here(connection) if !on => {
             return Some(show.change_universe(id, |universe| match connection {
-                Connection::Input(_) => universe.input = None,
+                // The profile describes the device, and a file cannot keep it alone.
+                Connection::Input(_) => {
+                    universe.input = None;
+                    universe.profile = None;
+                }
                 Connection::Feedback(_) => universe.feedback = None,
                 Connection::Output(_, at) => {
                     if usize::from(at) < universe.outputs.len() {
@@ -303,10 +308,12 @@ pub fn connect(
     Some(show.change_universe(id, |universe| match role {
         Role::Input => universe.input = Some(wanted),
         Role::Feedback => universe.feedback = Some(wanted),
-        Role::Output => match universe.outputs.first_mut() {
-            Some(first) => *first = wanted,
-            None => universe.outputs.push(wanted),
-        },
+        Role::Output => {
+            if !several {
+                universe.outputs.clear();
+            }
+            universe.outputs.push(wanted);
+        }
     }))
 }
 
@@ -352,7 +359,7 @@ mod tests {
         let mut all = all.iter().flat_map(|(_, lines)| lines);
         let line =
             all.find(|line| line.adapter == name.0 && line.device.id.as_deref() == Some(name.1));
-        let commands = connect(show, id, line.unwrap(), role, on);
+        let commands = connect(show, id, line.unwrap(), role, on, false);
         commands.as_ref().is_some_and(|commands| show.apply(commands).is_ok())
     }
 

@@ -15,7 +15,7 @@ use gpui_kit::*;
 use qlcrs_api::{AdapterState, Request};
 use qlcrs_core::{Role, Show};
 
-use super::lines::{DeviceLine, ROLES, Use, connect, full_name, lines, patches, used_by};
+use super::lines::{DeviceLine, ROLES, Use, connect, full_name, lines, patches, universe, used_by};
 use super::role_name;
 use super::settings::ask_for_settings;
 use crate::session::Session;
@@ -40,6 +40,9 @@ pub struct Mapping {
     closed: BTreeSet<SharedString>,
     /// The row whose details are shown. It stays when others come and go.
     chosen: Option<SharedString>,
+    /// The universes that had several outputs here, and the show that they belong to. They can have
+    /// several again.
+    several: (u64, BTreeSet<u16>),
 }
 
 fn kind_row(kind: &str) -> SharedString {
@@ -97,6 +100,7 @@ impl Mapping {
             way_in,
             closed: BTreeSet::new(),
             chosen: None,
+            several: Default::default(),
             session,
         };
         this.list(cx);
@@ -147,7 +151,14 @@ impl Mapping {
         let all = lines(&show, &session.now().devices, self.universe);
         let mut all = all.iter().flat_map(|(_, lines)| lines);
         let line = all.find(|now| now.adapter == line.adapter && now.key == line.key);
-        let commands = line.and_then(|line| connect(&show, self.universe, line, role, on));
+        if self.several.0 != session.opened {
+            self.several = (session.opened, BTreeSet::new());
+        }
+        if universe(&show, self.universe).outputs.len() > 1 {
+            self.several.1.insert(self.universe);
+        }
+        let several = self.several.1.contains(&self.universe);
+        let commands = line.and_then(|line| connect(&show, self.universe, line, role, on, several));
         if let Some(commands) = commands {
             let verb = if on { "Connect" } else { "Disconnect" };
             let universe = universe_name(&show, self.universe);
@@ -249,13 +260,17 @@ impl Mapping {
                 cx.stop_propagation();
                 ask_for_settings(this.session.clone(), &configured, universe, window, cx);
             }));
-        let can_restart = !matches!(state, None | Some(AdapterState::Starting));
+        let can_restart =
+            !matches!(state, None | Some(AdapterState::Starting | AdapterState::Unsupported));
         let restarted = kind.to_owned();
         let restart = Button::new(SharedString::from(format!("restart-{kind}")))
             .ghost()
             .small()
             .icon(IconName::RotateCw)
-            .tooltip(format!("Restart all {kind} devices"))
+            .tooltip(match state {
+                Some(AdapterState::Unsupported) => "Not supported by QLCrs yet".into(),
+                _ => format!("Restart all {kind} devices"),
+            })
             .accessibility_label(format!("Restart all {kind} devices"))
             .disabled(!can_restart)
             .on_click(cx.listener(move |this, _, _, cx| {

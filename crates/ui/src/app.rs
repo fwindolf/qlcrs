@@ -138,6 +138,8 @@ pub struct App {
     /// What does not play although it should, and whose notice the user has closed.
     known_silent: Vec<Silent>,
     focus: FocusHandle,
+    /// What had the focus before a dialog took it.
+    left: Option<WeakFocusHandle>,
 }
 
 impl App {
@@ -163,6 +165,14 @@ impl App {
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // Without a focus no shortcut works. After a dialog, it goes back to where it was.
+        cx.on_focus_out(&focus, window, |this, left, _, _| this.left = Some(left.blurred)).detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            let before = this.left.take().and_then(|left| left.upgrade());
+            let before = before.filter(|before| this.focus.contains(before, window));
+            before.as_ref().unwrap_or(&this.focus).focus(window, cx);
+        })
+        .detach();
         Self {
             page: Page::Functions,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
@@ -174,6 +184,7 @@ impl App {
             open_list: None,
             known_silent: Vec::new(),
             focus,
+            left: None,
         }
     }
 

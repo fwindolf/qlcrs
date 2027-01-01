@@ -332,9 +332,9 @@ impl Form {
             };
             universes.insert(id, universe);
         }
-        let templates = templates
-            .into_iter()
-            .filter(|(name, message)| show.midi_templates.get(name) != Some(message));
+        // As with profiles, what the show has counts. Other connections may use it.
+        let templates =
+            templates.into_iter().filter(|(name, _)| !show.midi_templates.contains_key(name));
         let templates = templates.map(|(name, message)| Command::PutMidiTemplate(name, message));
         let universes = universes.into_iter();
         let universes = universes.map(|(id, it)| Command::PutUniverse(id, it));

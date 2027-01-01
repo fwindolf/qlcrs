@@ -32,9 +32,6 @@ const WIDTH: f32 = 56.0;
 const HEIGHT: f32 = 34.0;
 const HEAD_AND_FOOT: f32 = 13.0;
 
-/// QLC+ starts with so many universes.
-const UNIVERSES: u16 = 4;
-
 /// The dimmers of QLC+, which have as many channels as the user wants.
 const GENERIC: &str = "Generic";
 
@@ -130,16 +127,9 @@ fn by_maker(library: &[FixtureType], show: &Show) -> Vec<(String, Vec<String>)> 
     makers
 }
 
-/// The last one that has a name, a line or a fixture.
-pub(super) fn last_universe(show: &Show) -> Option<u16> {
-    let known = show.universes.keys().copied();
-    known.chain(show.fixtures.values().map(|fixture| fixture.universe)).max()
-}
-
 /// For a field that chooses one of them, up to `at` at least.
 pub(super) fn universe_names(show: &Show, at: u16) -> Vec<SharedString> {
-    let last = last_universe(show).max(Some(at));
-    let many = last.map_or(0, |last| last.saturating_add(1)).max(UNIVERSES);
+    let many = show.universe_range().end.max(at.saturating_add(1));
     (0..many).map(|universe| universe_name(show, universe).into()).collect()
 }
 
@@ -201,12 +191,12 @@ impl FixtureForm {
             }
         })
         .detach();
-        let used = last_universe(&show);
         // The first one with room, if the last one that was used is full.
         let at = match &before {
             Some(fixture) => fixture.universe,
             None => {
-                let last = Some(remembered.universe).filter(|&it| Some(it) <= used);
+                let last =
+                    Some(remembered.universe).filter(|it| show.universe_range().contains(it));
                 let last = last.filter(|&it| show.free_address_in(it, 1, None).is_some());
                 last.or_else(|| Some(show.free_address(1)?.0)).unwrap_or(0)
             }
@@ -679,4 +669,22 @@ pub fn ask_for_fixture(
         accept(&asked, cx)
     });
     form.read(cx).search.clone().update(cx, |search, cx| search.focus(window, cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::Show;
+
+    use super::universe_names;
+
+    #[test]
+    fn only_universes_of_the_list_are_offered() {
+        let mut show = Show::default();
+        for _ in 0..2 {
+            show.apply(&show.delete_last_universe().unwrap()).unwrap();
+        }
+        assert_eq!(universe_names(&show, 0).len(), 2);
+        // A fixture can still be in one that was deleted.
+        assert_eq!(universe_names(&show, 3).len(), 4);
+    }
 }

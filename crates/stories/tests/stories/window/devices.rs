@@ -20,6 +20,7 @@ pub fn tests() -> Vec<Test> {
         device_list,
         device_missing,
         device_same_model,
+        midi_options but "that the device gets them is only tested with the adapter",
         artnet_output but "that packets arrive is only tested with the adapter",
         profile_choose,
     ]
@@ -33,13 +34,15 @@ fn known() -> BTreeMap<String, Vec<KnownDevice>> {
     let pad = |port: &str| {
         let device = DeviceRef { id: Some(port.into()), name: Some("Pads".into()), line: None };
         let channel = DeviceOption::new("midichannel", OptionKind::Number { min: 0, max: 16 });
+        let template = DeviceOption::new("initmessage", OptionKind::MidiTemplate);
         let roles = [Role::Input, Role::Output, Role::Feedback];
-        let roles = roles.map(|role| (role, vec![channel.clone()])).into();
+        let roles = roles.map(|role| (role, vec![channel.clone(), template.clone()])).into();
         KnownDevice { device, name: "Pads".into(), roles }
     };
     let options = vec![
         DeviceOption::new("outputIP", OptionKind::Address),
         DeviceOption::new("outputUni", OptionKind::Number { min: 0, max: 32767 }),
+        DeviceOption::new("multicast", OptionKind::Switch),
     ];
     let card = KnownDevice {
         device: DeviceRef { id: Some("192.0.2.7".into()), ..DeviceRef::default() },
@@ -208,8 +211,17 @@ fn universe_disconnect() {
             (universe.input.is_some(), universe.outputs.len())
         };
         screen.wait(cx, |session| used(session) == (true, 1));
+        screen.session.update(cx, |session, cx| {
+            let commands =
+                session.ahead().change_universe(0, |it| it.profile = Some("Pads".into()));
+            session.edit("Choose".into(), commands, cx);
+        });
+        screen.wait(cx, |session| universe(session, 0).profile.is_some());
+        plug_in(screen, cx);
         tick(screen, "Input", "MIDI-usb-1", cx);
         screen.wait(cx, |session| used(session) == (false, 1));
+        // The profile was for that device.
+        assert_eq!(screen.session.read_with(cx, |it, _| universe(it, 0).profile), None);
         tick(screen, "Output", "MIDI-usb-1", cx);
         screen.wait(cx, |session| used(session) == (false, 0));
 
@@ -235,6 +247,10 @@ fn universe_disconnect() {
         screen.settle(cx);
         let left = screen.session.read_with(cx, |session, _| universe(session, 0).outputs);
         assert_eq!(left.iter().map(|it| id_of(Some(it))).collect::<Vec<_>>(), [Some("usb-2")]);
+        plug_in(screen, cx);
+        // Ticked again, it does not take the place of the other one.
+        tick(screen, "Output", "MIDI-usb-1", cx);
+        screen.wait(cx, |session| used(session) == (false, 2));
     });
 }
 
@@ -292,6 +308,57 @@ fn device_same_model() {
     });
 }
 
+/// The settings of the output of the first universe.
+fn settings(session: &Session) -> BTreeMap<String, String> {
+    universe(session, 0).outputs.first().map(|patch| patch.options.clone()).unwrap_or_default()
+}
+
+/// Connects a device and opens the settings of its kind.
+fn configure(screen: &Screen, device: &str, button: &'static str, cx: &mut TestAppContext) {
+    select(screen, 0, cx);
+    tick(screen, "Output", device, cx);
+    screen.click(button, cx);
+    screen.settle(cx);
+}
+
+fn midi_options() {
+    in_devices("story-midi-options", |screen, cx| {
+        configure(screen, "MIDI-usb-1", "configure-MIDI", cx);
+        screen.click("option midichannel 0", cx);
+        choose(screen, 3, cx);
+        screen.click("option initmessage 1", cx);
+        // It starts at "None".
+        choose(screen, 1, cx);
+        screen.settle(cx);
+        screen.click("take", cx);
+        let message =
+            |session: &Session| session.now().show.midi_templates.get("Session mode").cloned();
+        screen.wait(cx, |session| message(session) == Some(vec![0xf0, 1, 0xf7]));
+        let options = screen.session.read_with(cx, |session, _| settings(session));
+        // Channels count from 0 in the file.
+        assert_eq!((&*options["midichannel"], &*options["initmessage"]), ("2", "Session mode"));
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| settings(session).is_empty() && message(session).is_none());
+
+        // If the show has one with that name, other devices may use it, and it stays as it is.
+        let own = vec![0xf0, 9, 0xf7];
+        screen.session.update(cx, |session, cx| {
+            let put = Command::PutMidiTemplate("Session mode".into(), own.clone());
+            session.edit("Add".into(), vec![put], cx);
+        });
+        screen.wait(cx, |session| message(session).as_ref() == Some(&own));
+        plug_in(screen, cx);
+        screen.click("configure-MIDI", cx);
+        screen.settle(cx);
+        screen.click("option initmessage 1", cx);
+        choose(screen, 1, cx);
+        screen.settle(cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| settings(session).contains_key("initmessage"));
+        assert_eq!(screen.session.read_with(cx, |session, _| message(session)), Some(own));
+    });
+}
+
 fn artnet_output() {
     in_devices("story-artnet-output", |screen, cx| {
         screen.click("configure-ArtNet", cx);
@@ -309,6 +376,12 @@ fn artnet_output() {
         let options = screen.session.read_with(cx, |session, _| output(session));
         assert_eq!((&*options["outputUni"], &*options["transmitMode"]), ("5", "Partial"));
         assert!(sees(screen, "device-ArtNet-192.0.2.7", cx), "the list stays open");
+        for on in ["1", "0"] {
+            screen.click("configure-ArtNet", cx);
+            screen.click(("switch", 2_usize), cx);
+            screen.click("take", cx);
+            screen.wait(cx, |it| output(it).get("multicast").is_some_and(|value| value == on));
+        }
         // It starts at the universe that is selected.
         select(screen, OLD, cx);
         screen.click("configure-ArtNet", cx);

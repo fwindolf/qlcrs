@@ -1157,6 +1157,11 @@ fn add_fixture() {
         });
         screen.settle(cx);
         assert!(is_there(screen, "fixture-details", cx));
+        // The keys work on the new one, without a click in the list.
+        let amount = |session: &Session| session.now().show.fixtures.len();
+        let all = screen.session.read_with(cx, |session, _| amount(session));
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| amount(session) == all - 1);
     });
 }
 

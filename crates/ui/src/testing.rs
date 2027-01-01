@@ -84,6 +84,7 @@ fn library(socket: &str) -> Library {
             .into(),
         ..InputProfile::default()
     });
+    library.add_midi_template("Session mode".into(), vec![0xf0, 1, 0xf7]);
     library.keep_own_in(own_library(socket));
     for name in ["Rows", "Stripes"] {
         library.add_script(&FLASH.replace("Flash", name));

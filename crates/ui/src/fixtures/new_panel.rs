@@ -14,7 +14,7 @@ use gpui_kit::*;
 use qlcrs_core::{Corner, GroupId, NewPanel, PIXEL_ORDERS, Show, UNIVERSE_SIZE};
 
 use super::group::SIDES;
-use super::new_fixture::{last_universe, universe_names};
+use super::new_fixture::universe_names;
 use crate::session::Session;
 use crate::shared::dialog::ask_when;
 use crate::shared::number_field::NumberField;
@@ -52,6 +52,12 @@ struct PanelForm {
     first: Corner,
     snake: bool,
     vertical: bool,
+}
+
+/// The last one that has a name, a line or a fixture.
+fn last_universe(show: &Show) -> Option<u16> {
+    let known = show.universes.keys().copied();
+    known.chain(show.fixtures.values().map(|fixture| fixture.universe)).max()
 }
 
 /// Where a panel fits, in this universe or a later one: in the first gap that is large enough. One
