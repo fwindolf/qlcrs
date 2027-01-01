@@ -266,7 +266,7 @@ pub fn read_fixture_list(file: &str, library: &Library) -> Result<Import, Error>
 /// Manufacturer, model and mode.
 fn fixture_type<'a>(node: Node<'a, '_>) -> (&'a str, &'a str, &'a str) {
     let name = |name| child_name(node, name).unwrap_or_default();
-    (name("Manufacturer"), name("Model"), child_text(node, "Mode").unwrap_or_default())
+    (name("Manufacturer"), name("Model"), name("Mode"))
 }
 
 /// The definitions of the companion. QLC+ may have added a fixture since, with a mode that only the

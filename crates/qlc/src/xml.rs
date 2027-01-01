@@ -80,8 +80,8 @@ pub(crate) fn child_text<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> 
     child(node, name).map(text)
 }
 
-/// The name of a manufacturer or model. It is not trimmed, because some end with a space and QLC+ only finds
-/// a definition if the project has exactly the same name.
+/// The name of a manufacturer, model or mode. It is not trimmed, because some end with a space and QLC+ only finds
+/// a definition or a profile if the project has exactly the same name.
 pub(crate) fn child_name<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     child(node, name).map(|node| node.text().unwrap_or(""))
 }

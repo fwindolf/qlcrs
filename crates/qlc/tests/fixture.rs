@@ -216,3 +216,25 @@ fn what_the_user_adds_counts_as_in_qlc() {
     assert_eq!(file("../C:x"), below.join("_C_x.qxmt"));
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_mode_whose_name_ends_with_a_space_is_found() {
+    let mut library = Library::default();
+    library.add(read_fixture(&LAMP.replace("\"Small\"", "\"Small \"")).unwrap());
+    let file = r#"<Workspace><Engine><Fixture><Manufacturer>Test</Manufacturer>
+        <Model>Lamp &amp; more </Model><Mode>Small </Mode><ID>0</ID><Name>A</Name>
+        <Universe>0</Universe><Address>0</Address><Channels>1</Channels></Fixture></Engine></Workspace>"#;
+    let import = read_project(file, &library).unwrap();
+    assert_eq!(import.skipped, []);
+    assert_eq!(import.show.fixtures[&FixtureId(0)].mode, "Small ");
+}
+
+#[test]
+fn edges_of_ranges_outside_of_dmx_move_to_the_nearest_value() {
+    // `CLAMP(str.toInt(), 0, UCHAR_MAX)` in QLC+.
+    for (edge, value) in [("-5", 0), ("0", 0), ("255", 255), ("256", 255), ("300", 255), ("x", 0)] {
+        let file = LAMP.replace(r#"Min="50" Max="255""#, &format!(r#"Min="{edge}" Max="{edge}""#));
+        let range = read_fixture(&file).unwrap().channels.remove(2).capabilities.pop().unwrap();
+        assert_eq!((range.min, range.max), (value, value), "{edge}");
+    }
+}

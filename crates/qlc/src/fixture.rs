@@ -59,10 +59,15 @@ fn read_channel(node: Node) -> Option<ChannelDef> {
     Some(channel)
 }
 
+/// Like in QLC+, an edge of a range that is outside of DMX moves to the nearest value.
+fn edge(text: &str) -> u8 {
+    text.trim().parse().map_or(0, |value: i32| value.clamp(0, 255) as u8)
+}
+
 fn read_capability(node: Node) -> Capability {
     let mut capability = Capability {
-        min: node.attribute("Min").map_or(0, |value| number(value) as u8),
-        max: node.attribute("Max").map_or(0, |value| number(value) as u8),
+        min: node.attribute("Min").map_or(0, edge),
+        max: node.attribute("Max").map_or(0, edge),
         name: text(node).into(),
         preset: node.attribute("Preset").unwrap_or_default().into(),
         ..Capability::default()

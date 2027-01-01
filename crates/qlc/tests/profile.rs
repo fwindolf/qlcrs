@@ -48,3 +48,15 @@ fn a_profile_survives_writing() {
         assert_eq!(read_profile(&write_profile(&profile)).as_ref(), Ok(&profile));
     }
 }
+
+#[test]
+fn a_name_keeps_its_spaces() {
+    // QLC+ finds the profile of a project only by exactly the same name.
+    let profile = InputProfile {
+        manufacturer: " Maker".into(),
+        model: "Pads ".into(),
+        ..InputProfile::default()
+    };
+    let again = read_profile(&write_profile(&profile)).unwrap();
+    assert_eq!(again.name(), " Maker Pads ");
+}

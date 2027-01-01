@@ -2,13 +2,13 @@ use qlcrs_core::{ControlKind, InputProfile, InputProtocol, ProfileControl};
 use roxmltree::Node;
 
 use crate::Error;
-use crate::xml::{child_text, elements, number, parse, text};
+use crate::xml::{child_name, child_text, elements, number, parse, text};
 
 /// Reads a `.qxi` file.
 pub fn read_profile(file: &str) -> Result<InputProfile, Error> {
     let document = parse(file, "InputProfile")?;
     let root = document.root_element();
-    let field = |name| child_text(root, name).unwrap_or_default().to_owned();
+    let field = |name| child_name(root, name).unwrap_or_default().to_owned();
     let mut profile = InputProfile {
         manufacturer: field("Manufacturer"),
         model: field("Model"),
