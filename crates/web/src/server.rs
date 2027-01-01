@@ -234,24 +234,20 @@ impl Shared {
         }
         // First, so that a page notices every change after that.
         let changes = self.user_changes.load(Ordering::Relaxed);
-        let (level, user) = match &self.users {
-            None => (Some(Level::Everything), None),
-            Some(users) => {
-                let users = users.lock().unwrap_or_else(PoisonError::into_inner);
-                let header = request.header("authorization");
-                (users.level(header), users.user(header))
-            }
+        let header = request.header("authorization");
+        let level = match &self.users {
+            None => Some(Level::Everything),
+            Some(users) => users.lock().unwrap_or_else(PoisonError::into_inner).level(header),
         };
         let Some(level) = level else {
             let header = "WWW-Authenticate: Basic realm=\"QLCrs\", charset=\"UTF-8\"\r\n";
             return tell(&mut stream, "401 Unauthorized", header, "Log in to use this page.");
         };
+        let login = Login { header: header.map(Into::into), level, changes };
         // A page that we did not make can operate the show, but not open another one.
         let level = if from == From::Here { level } else { level.min(Level::Desk) };
         match (request.method, request.path.as_str()) {
-            (Method::Get, "/qlcplusWS") => {
-                self.talk(stream, &request, level, Login { user, changes })
-            }
+            (Method::Get, "/qlcplusWS") => self.talk(stream, &request, level, login),
             (Method::Post, "/loadProject" | "/loadFixture" | "/replaceFixture")
                 if level < Level::Everything =>
             {

@@ -56,10 +56,11 @@ pub struct Talk<'a> {
     pinged: Instant,
 }
 
-/// Who has the page open, to notice when that user may do something else.
+/// How the browser came in, to notice when it would not come in like that any more.
 pub struct Login {
-    /// With the level in the file.
-    pub user: Option<(String, i32)>,
+    /// What it sent as `Authorization`.
+    pub header: Option<String>,
+    pub level: Level,
     /// How many changes of the users are known.
     pub changes: usize,
 }
@@ -132,6 +133,10 @@ impl<'a> Talk<'a> {
             } else if self.heard.elapsed() > LONGEST_SILENCE {
                 return Err(io::ErrorKind::TimedOut.into());
             }
+            if !self.may_stay() {
+                // The page connects again, with what its user may do now.
+                return Ok(());
+            }
             match read {
                 Ok(Message::Text(text)) => {
                     if let Some(command) = Command::parse(&text) {
@@ -151,10 +156,6 @@ impl<'a> Talk<'a> {
                 }
             }
             self.go_on_setting_up()?;
-            if !self.may_stay() {
-                // The page connects again, with what its user may do now.
-                return Ok(());
-            }
             self.tell_show()?;
             self.ping()?;
             match self.browser.flush() {
@@ -171,10 +172,9 @@ impl<'a> Talk<'a> {
         }
         self.login.changes = changes;
         self.outdate_settings();
-        let (Some((name, level)), Some(users)) = (&self.login.user, &self.shared.users) else {
-            return true;
-        };
-        users.lock().unwrap_or_else(PoisonError::into_inner).level_of(name) == Some(*level)
+        let Some(users) = &self.shared.users else { return true };
+        let users = users.lock().unwrap_or_else(PoisonError::into_inner);
+        users.level(self.login.header.as_deref()) == Some(self.login.level)
     }
 
     fn ping(&mut self) -> io::Result<()> {

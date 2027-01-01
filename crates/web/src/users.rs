@@ -105,16 +105,6 @@ impl Users {
         self.level(None).is_none()
     }
 
-    pub fn level_of(&self, name: &str) -> Option<i32> {
-        self.users.get(name).map(|user| user.level)
-    }
-
-    /// Who logged in with this header, if [`Self::level`] lets them in.
-    pub fn user(&self, header: Option<&str>) -> Option<(String, i32)> {
-        let (name, _) = credentials(header)?;
-        self.are_asked().then(|| self.level_of(&name).map(|level| (name, level)))?
-    }
-
     /// With their levels.
     pub fn list(&self) -> impl Iterator<Item = (&str, i32)> {
         self.users.iter().map(|(name, user)| (name.as_str(), user.level))

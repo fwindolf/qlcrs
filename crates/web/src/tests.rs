@@ -162,6 +162,22 @@ fn an_administrator_manages_the_users() {
 }
 
 #[test]
+fn a_page_ends_when_its_browser_would_not_come_in_any_more() {
+    let page = Page::open("sessions", Some(users("sessions", &[("bob", 10)])));
+    // Nobody is asked as long as nobody may do everything.
+    let [mut first, mut second] = [(); 2].map(|()| page.browser(None));
+    first.send("QLC+AUTH|ADD_USER|ann|ann|100");
+    first.expect_end();
+    second.expect_end();
+
+    let mut ann = page.browser(Some(&login("ann")));
+    let mut bob = page.browser(Some(&login("bob")));
+    ann.send("QLC+AUTH|ADD_USER|bob|other|10");
+    bob.expect_end();
+    ann.ask("getFunctionType|3", "Scene");
+}
+
+#[test]
 fn a_page_of_the_internet_is_refused() {
     let page = Page::open("origin", None);
     for (header, value) in [("Origin", "https://example.org"), ("Host", "example.org:9999")] {
