@@ -1202,7 +1202,7 @@ impl Console {
         let form = cx.new(|cx| PadForm::new(session, id, widget, pad, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("XY pad properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |_, form, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |_, form, since, cx| {
             // A number that is still being typed counts, too.
             let ends = form.read(cx).ends.clone();
             for field in ends.iter().flatten() {
@@ -1215,7 +1215,7 @@ impl Console {
                 _ = this.update(cx, |this, cx| {
                     let form = form.read(cx);
                     let (caption, kind) = (form.caption.clone(), WidgetKind::XyPad(form.pad(cx)));
-                    this.take_properties(id, &caption, kind, cx);
+                    this.take_properties(id, &caption, kind, since, cx);
                 });
             });
             true

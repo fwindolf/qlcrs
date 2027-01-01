@@ -406,10 +406,10 @@ impl Console {
         let form = cx.new(|cx| SliderForm::new(session, widget, slider, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Slider properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
             let form = form.read(cx);
             let (caption, kind) = (form.caption.clone(), WidgetKind::Slider(form.slider(cx)));
-            this.take_properties(id, &caption, kind, cx);
+            this.take_properties(id, &caption, kind, since, cx);
             true
         });
     }

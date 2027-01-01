@@ -16,7 +16,7 @@ use qlcrs_core::{
     WidgetKind, WidgetState,
 };
 
-use qlcrs_api::Request;
+use qlcrs_api::{Client, Proposal, Request, Right};
 
 use super::edits::{self, New, Place};
 use crate::arguments;
@@ -445,6 +445,34 @@ fn an_open_window_does_not_change_the_show_in_operate_mode(cx: &mut TestAppConte
     screen.settle(cx);
     assert_eq!(caption(&screen, B, cx), before);
     screen.session.read_with(cx, |session, _| assert!(session.notice.is_some()));
+}
+
+#[gpui_kit::test]
+fn properties_do_not_take_back_what_somebody_else_changed(cx: &mut TestAppContext) {
+    let (screen, socket) = open("console-stale", cx);
+    let mut widget = widget((720, 20), 50, button(WARM, "J"));
+    let put = |widget: &Widget| vec![Command::PutWidget(A, widget.clone())];
+    let commands = put(&widget);
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    screen.click("Virtual Console", cx);
+    screen.click(on(A), cx);
+    screen.click("properties", cx);
+
+    widget.kind = button(PALETTES, "J");
+    let (mut other, now, _messages) = Client::connect(&socket, "Other", Right::ALL.into()).unwrap();
+    let (commands, number) = (put(&widget), now.number);
+    let edit = Proposal { label: "Other".into(), commands, blind: false, number };
+    other.ask(Request::Apply(edit)).unwrap();
+    screen.wait(cx, |session| session.now().show.console.get(&A) == Some(&widget));
+
+    screen.write("New name", cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        assert_eq!(session.now().show.console.get(&A), Some(&widget));
+        assert!(session.notice.is_some());
+    });
 }
 
 #[gpui_kit::test]

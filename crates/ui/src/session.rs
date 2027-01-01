@@ -337,22 +337,29 @@ impl Session {
 
     /// Changes the show in one step for undo.
     pub fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
-        self.apply(label, commands, false, cx);
+        self.edit_since(self.now().number, label, commands, cx);
+    }
+
+    /// The same for what was made from the show with the number `since`. The engine refuses it if somebody else
+    /// has changed the same things after that, and the user is told.
+    pub fn edit_since(
+        &mut self,
+        since: u64,
+        label: String,
+        commands: Vec<Command>,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply(Proposal { label, commands, blind: false, number: since }, cx);
     }
 
     /// The same, but scenes that run stay as they are until they start again.
     pub fn edit_blind(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
-        self.apply(label, commands, true, cx);
+        let number = self.now().number;
+        self.apply(Proposal { label, commands, blind: true, number }, cx);
     }
 
-    fn apply(
-        &mut self,
-        label: String,
-        commands: Vec<Command>,
-        blind: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let edit = Proposal { label, commands: commands.clone(), blind, number: self.now().number };
+    fn apply(&mut self, edit: Proposal, cx: &mut Context<Self>) {
+        let commands = edit.commands.clone();
         let asked = self.ask(Request::Apply(edit), cx);
         if let Some(asked) = asked {
             self.edits.insert(asked, commands);

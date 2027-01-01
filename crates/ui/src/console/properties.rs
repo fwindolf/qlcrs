@@ -9,7 +9,8 @@ use gpui_kit::*;
 use qlcrs_core::{FunctionId, Show, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{tr, translate};
 
-use super::Console;
+use super::editing::names;
+use super::{Console, edits};
 use crate::shared::dialog::ask_when;
 use crate::shared::form::LABEL;
 use crate::shared::function_tree::name_of;
@@ -19,7 +20,8 @@ const WIDTH: Pixels = px(880.0);
 
 impl Console {
     /// Opens the window with the focus in the field for the caption. `take` is what "OK" does, and
-    /// gives whether the window closes.
+    /// gives whether the window closes. It gets the number of the show that the window was filled from, and has
+    /// to hand it on with its edit: the form would take back what others changed since then.
     pub(super) fn open_properties<Form: Render>(
         &mut self,
         title: String,
@@ -27,7 +29,7 @@ impl Console {
         caption: &Entity<InputState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        take: impl Fn(&mut Self, &Entity<Form>, &mut Context<Self>) -> bool + 'static,
+        take: impl Fn(&mut Self, &Entity<Form>, u64, &mut Context<Self>) -> bool + 'static,
     ) {
         self.open_properties_when(title, (form, |_, _| true), caption, window, cx, take);
     }
@@ -40,15 +42,16 @@ impl Console {
         caption: &Entity<InputState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        take: impl Fn(&mut Self, &Entity<Form>, &mut Context<Self>) -> bool + 'static,
+        take: impl Fn(&mut Self, &Entity<Form>, u64, &mut Context<Self>) -> bool + 'static,
     ) {
         self.has_asked = true;
+        let since = self.session.read(cx).now().number;
         let this = cx.weak_entity();
         let (shown, filled) = (form.clone(), form.clone());
         let ready = move |cx: &App| ready(filled.read(cx), cx);
         ask_when(title, form, (tr!("OK"), ready), WIDTH, window, cx, move |_, cx| {
             // Without a console, there is nothing left to change.
-            this.update(cx, |this, cx| take(this, &shown, cx)).unwrap_or(true)
+            this.update(cx, |this, cx| take(this, &shown, since, cx)).unwrap_or(true)
         });
         caption.update(cx, |caption, cx| {
             caption.focus(window, cx);
@@ -62,6 +65,7 @@ impl Console {
         id: WidgetId,
         caption: &Entity<InputState>,
         kind: WidgetKind,
+        since: u64,
         cx: &mut Context<Self>,
     ) {
         let caption = caption.read(cx).value().to_string();
@@ -69,7 +73,24 @@ impl Console {
             widget.kind = kind.clone();
             widget.caption.clone_from(&caption);
         };
-        self.change_all(tr!("Properties"), &[id], set, cx);
+        self.change_properties(id, set, since, cx);
+    }
+
+    pub(super) fn change_properties(
+        &mut self,
+        id: WidgetId,
+        set: impl Fn(&mut Widget),
+        since: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let show = &self.session.read(cx).ahead();
+        let commands = edits::change(show, [id], |_, widget| set(widget));
+        self.edit_since(
+            since,
+            tr!("Properties: {names}", names = names(show, &[id])),
+            commands,
+            cx,
+        );
     }
 }
 

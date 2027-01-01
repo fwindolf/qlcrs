@@ -481,7 +481,7 @@ impl Console {
         let form = cx.new(|cx| AnimationForm::new(session, id, widget, matrix, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Animation properties: {names}", names = names(&all, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
             let form = form.read(cx);
             let caption = form.caption.read(cx).value().to_string();
             let matrix = form.matrix(cx);
@@ -501,7 +501,8 @@ impl Console {
             let mut commands: Vec<_> =
                 scripts.map(|(name, script)| Command::PutScript(name, script)).collect();
             commands.extend(edits::change(&all, [id], set));
-            this.edit(tr!("Properties: {names}", names = names(&all, &[id])), commands, cx);
+            let label = tr!("Properties: {names}", names = names(&all, &[id]));
+            this.edit_since(since, label, commands, cx);
             true
         });
     }

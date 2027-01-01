@@ -382,7 +382,7 @@ impl Console {
         let form = cx.new(|cx| FrameForm::new(session, id, widget, frame, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Frame properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
             let form = form.read(cx);
             let clones = form.clones(cx);
             if clones > MOST as usize {
@@ -393,7 +393,7 @@ impl Console {
             let show = &this.session.read(cx).ahead();
             let commands = change_frame(show, id, &caption, &frame, clones > 0);
             let label = tr!("Properties: {names}", names = names(show, &[id]));
-            this.edit(label, commands, cx);
+            this.edit_since(since, label, commands, cx);
             true
         });
     }

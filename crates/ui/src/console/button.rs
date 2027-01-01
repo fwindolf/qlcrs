@@ -353,7 +353,7 @@ impl Console {
         let form = cx.new(|cx| ButtonForm::new(session, id, widget, button, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Button properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
             let form = form.read(cx);
             let Some(action) = form.action(cx) else { return false };
             let caption = form.caption.read(cx).value().to_string();
@@ -365,7 +365,7 @@ impl Console {
                     widget.caption.clone_from(&caption);
                 }
             };
-            this.change_all(tr!("Properties"), &[id], set, cx);
+            this.change_properties(id, set, since, cx);
             true
         });
     }

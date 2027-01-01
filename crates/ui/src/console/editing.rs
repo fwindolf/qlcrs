@@ -324,12 +324,24 @@ impl Console {
     }
 
     pub(super) fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
+        let since = self.session.read(cx).now().number;
+        self.edit_since(since, label, commands, cx);
+    }
+
+    /// An edit that was made from the show with the number `since`.
+    pub(super) fn edit_since(
+        &mut self,
+        since: u64,
+        label: String,
+        commands: Vec<Command>,
+        cx: &mut Context<Self>,
+    ) {
         if commands.is_empty() {
             return;
         }
         let is_designing = self.is_designing();
         self.session.update(cx, |session, cx| match is_designing {
-            true => session.edit(label, commands, cx),
+            true => session.edit_since(since, label, commands, cx),
             // A window was still open when the mode changed.
             false => session.tell(
                 tr!("In operate mode, the virtual console only changes while live edit is on."),
