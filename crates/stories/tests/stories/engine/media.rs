@@ -97,8 +97,14 @@ fn audio_in_chaser() {
     const SHOW: FunctionId = FunctionId(11);
     let mut stage = with_sound();
     stage.put(audio(song()));
-    // The program can take longer to start than one round, and then it hears the sound in a later one.
-    let steps = chaser(&[TEN, IT], RunOrder::Loop, false);
+    // The sound has to last until the adapter answers, however slowly that starts.
+    let steps = [(TEN, TICK_MS), (IT, 100_000)].map(|(function, duration)| ChaserStep {
+        function,
+        speed: Speed { duration, ..Speed::default() },
+        note: String::new(),
+    });
+    let timing = Timing { order: RunOrder::Once, duration: SpeedSource::Step, ..Timing::default() };
+    let steps = function(FunctionKind::Chaser(Chaser { steps: steps.into(), timing }));
     stage.edit(vec![Command::PutFunction(SHOW, steps)]);
     stage.start(SHOW);
     stage.play(0, 1);

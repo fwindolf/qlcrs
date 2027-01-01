@@ -291,6 +291,8 @@ fn pad_by_controller() {
 fn pad_window() {
     operating("story-pad-window", both(), |screen, cx| {
         pull(screen, part("pad", A), (0.5, 0.5), (0.1, 0.1), cx);
+        // The next pull starts from what the engine answered.
+        screen.wait(cx, |session| is_near(state(session).position, 25.6, 25.6));
         // The position goes along with the range.
         pull(screen, part("pad-range-x", A), (0.0, 0.5), (0.5, 0.5), cx);
         screen.wait(cx, |session| {
