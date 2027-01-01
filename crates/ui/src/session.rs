@@ -168,6 +168,12 @@ impl Session {
         wait
     }
 
+    /// Whether a question has no answer yet.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_questions(&self) -> bool {
+        !self.questions.is_empty()
+    }
+
     pub fn act(&mut self, action: LiveAction, cx: &mut Context<Self>) {
         self.ask(Request::Act(action), cx);
     }

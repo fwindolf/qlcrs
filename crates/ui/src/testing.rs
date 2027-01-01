@@ -92,7 +92,8 @@ pub fn open(test: &str, cx: &mut TestAppContext) -> (Screen, String) {
     let socket = format!("qlcrs-ui-{test}-{}", std::process::id());
     start_engine(&socket);
     cx.update(crate::init);
-    // Dialogs slide in real time, so on a slow computer a click would miss what it is for.
+    // Dialogs slide in real time, so on a slow computer a click would miss what it is for. One that fades out
+    // would still be there, depending on how long the test waited before.
     cx.update(|cx| cx.set_reduce_motion(true));
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
     // There is no engine to start next to a test, so it keeps trying.
@@ -156,10 +157,14 @@ impl Screen {
         .unwrap();
     }
 
-    /// Waits until the engine has done everything that was asked before.
+    /// Waits until the engine has done and answered everything that was asked before.
     pub fn settle(&self, cx: &mut TestAppContext) {
         let on = self.session.read_with(cx, |session, _| session.now().live.blackout);
         self.session.update(cx, |session, cx| session.act(LiveAction::Blackout(!on), cx));
-        self.wait(cx, |session| session.now().live.blackout != on);
+        // It reads and writes files beside everything else.
+        self.wait(cx, |session| {
+            let waits = session.has_questions() || session.is_saving() || session.is_opening();
+            session.now().live.blackout != on && !waits
+        });
     }
 }

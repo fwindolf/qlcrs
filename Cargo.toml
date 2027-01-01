@@ -35,5 +35,8 @@ all = { level = "warn", priority = -1 }
 [profile.dev]
 debug = "line-tables-only"
 
+# The tests of the window spend most of their time in the libraries, and take a quarter as long with this. Building
+# all libraries then takes about 10 minutes, but only when they change.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
