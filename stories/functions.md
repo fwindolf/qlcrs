@@ -43,7 +43,7 @@ In QLC+ 5: `FunctionManager.qml`, `RightPanel.qml`, `UsageList.qml`, `stagewizar
 | pick-remembers | own | opens the picker again | it starts in the folder from last time |
 | pick-running-only | 4 | shows only what runs | the list has exactly the running functions |
 | pick-no-function | 4 | picks "no function" | the connection is removed |
-| new-function-while-picking | 4 | makes a new function in the picker | it is connected without leaving it |
+| new-function-while-picking | 4 | adds a function to a show and chooses "Create a new track" in the picker | the function is on a new track |
 | drag-function-to-target | 5 | drags a function onto a chaser, a collection, a show or the console | it is added there |
 
 ## Trying out

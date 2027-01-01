@@ -59,7 +59,9 @@ pub fn may_close(session: &Entity<Session>, window: &mut Window, cx: &mut App) -
     }
     let is_kiosk = now.is_kiosk();
     // A kiosk takes the show with it, because nobody could operate it any more.
-    let runs = !now.now().live.active.is_empty() && !is_kiosk;
+    // In operate mode, faders can light the stage without any function.
+    let live = &now.now().live;
+    let runs = (live.operating || !live.active.is_empty()) && !is_kiosk;
     if !runs && !now.has_unsaved() && !is_kiosk {
         session.update(cx, |session, cx| session.ask(Request::Shutdown, cx));
         return true;

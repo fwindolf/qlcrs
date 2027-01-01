@@ -153,7 +153,7 @@ pub fn center(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext
     .unwrap()
 }
 
-fn mouse(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
+pub fn mouse(screen: &Screen, event: impl InputEvent, cx: &mut TestAppContext) {
     cx.update_window(screen.window, |_, window, cx| {
         window.dispatch_event(event.to_platform_input(), cx);
         window.render_frame(cx);

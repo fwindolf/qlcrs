@@ -31,7 +31,7 @@ use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::fixtures::Fixtures;
 use crate::fixtures::address_tool::show_address_tool;
-use crate::functions::{Functions, NewFunction, OpenWizard};
+use crate::functions::{Functions, NewFolder, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
@@ -43,6 +43,7 @@ use crate::{main_key, monitor, theme};
 actions!(
     qlcrs,
     [
+        NewProject,
         OpenProject,
         OpenMonitor,
         SaveProject,
@@ -74,6 +75,7 @@ fn command(
 pub fn bindings() -> Vec<KeyBinding> {
     let everywhere = Some(CONTEXT);
     let mut all = vec![
+        KeyBinding::new(main_key!("n"), NewProject, None),
         KeyBinding::new(main_key!("o"), OpenProject, None),
         KeyBinding::new(main_key!("s"), SaveProject, everywhere),
         KeyBinding::new(main_key!("shift-s"), SaveProjectAs, everywhere),
@@ -149,6 +151,8 @@ pub struct App {
     open_list: Option<Listed>,
     /// What does not play although it should, and whose notice the user has closed.
     known_silent: Vec<Silent>,
+    /// The user has started a new project, and works on it although it is empty.
+    is_new: bool,
     focus: FocusHandle,
     /// What had the focus before a dialog took it.
     left: Option<WeakFocusHandle>,
@@ -203,6 +207,7 @@ impl App {
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
             monitor: None,
+            is_new: false,
             opens_monitor: false,
             open_list: None,
             known_silent: Vec::new(),
@@ -322,7 +327,12 @@ impl App {
     }
 
     /// Not while the show is operated, as in QLC+.
-    fn choose_project(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn replace_show(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         if self.session.read(cx).now().live.operating {
             return;
         }
@@ -331,14 +341,26 @@ impl App {
         cx.spawn(async move |this, cx| {
             if asked.await {
                 // The window may be closed by now.
-                _ = this.update(cx, |this, cx| {
-                    this.choose(false, "Open a QLC+ project", cx, |session, path, cx| {
-                        session.open(path, cx);
-                    });
-                });
+                _ = this.update(cx, then);
             }
         })
         .detach();
+    }
+
+    fn choose_project(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.replace_show(window, cx, |this, cx| {
+            this.choose(false, "Open a QLC+ project", cx, |session, path, cx| {
+                session.open(path, cx);
+            });
+        });
+    }
+
+    fn new_project(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.replace_show(window, cx, |this, cx| {
+            this.is_new = true;
+            this.session.update(cx, |session, cx| session.start_new(cx));
+            cx.notify();
+        });
     }
 
     fn save(&mut self, as_new: bool, cx: &mut Context<Self>) {
@@ -489,7 +511,8 @@ impl App {
         let connected = session.status == Status::Connected;
         let operating = now.live.operating;
         let project = now.project.as_deref().and_then(|path| path.file_stem());
-        let name = project.map_or("QLCrs".into(), |name| name.to_string_lossy().into_owned());
+        let nameless = if self.is_new { "New project" } else { "QLCrs" };
+        let name = project.map_or(nameless.into(), |name| name.to_string_lossy().into_owned());
         let context = &self.context(cx);
         let switch = match operating {
             true => "Switch to design mode",
@@ -507,6 +530,17 @@ impl App {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.title_bar)
+            .child(
+                command(
+                    "new",
+                    QlcIcon::New,
+                    "New",
+                    (&NewProject, context),
+                    connected && !operating,
+                )
+                .when(operating, |new| new.tooltip("New, in design mode only"))
+                .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
+            )
             .child(
                 command(
                     "open",
@@ -705,6 +739,7 @@ impl App {
             }
             Status::Connecting => empty("Starting", None, cx).into_any_element(),
             _ if !session.is_kiosk()
+                && !self.is_new
                 && session.now().project.is_none()
                 && session.now().show.functions.is_empty()
                 && session.now().show.fixtures.is_empty() =>
@@ -715,6 +750,11 @@ impl App {
                             this.choose_project(window, cx);
                         }),
                     ))
+                    .child(
+                        Button::new("new-first").label("New project").disabled(opening).on_click(
+                            cx.listener(|this, _, window, cx| this.new_project(window, cx)),
+                        ),
+                    )
                     .into_any_element()
             }
             _ => match self.page {
@@ -769,6 +809,13 @@ impl Render for App {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
+                if this.page == Page::Functions {
+                    this.functions.update(cx, |functions, cx| functions.new_folder(window, cx));
+                } else {
+                    cx.propagate();
+                }
+            }))
             // Wherever the focus is, as in QLC+.
             .on_action(cx.listener(|this, edit: &console::Edit, window, cx| {
                 if !this.console.update(cx, |console, cx| console.act(edit.0, window, cx)) {
@@ -782,7 +829,10 @@ impl Render for App {
                 }
             }))
             .when(!is_kiosk, |view| {
-                view.on_action(cx.listener(|this, _: &OpenProject, window, cx| {
+                view.on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                    this.new_project(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
                     this.choose_project(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))

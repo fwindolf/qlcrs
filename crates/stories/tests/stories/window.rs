@@ -4,8 +4,10 @@ mod console;
 mod desk;
 mod devices;
 mod fixtures;
+mod folders;
 mod monitor;
 
+use std::collections::BTreeSet;
 use std::panic::RefUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,9 +21,9 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureDef, FixtureId,
-    Function, FunctionId, FunctionKind, GenericMode, GroupId, GroupInput, LiveAction, Merge,
-    Modifier, NewFixtures, PatternRef, Scene, Show,
+    ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, Fixture, FixtureDef,
+    FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId,
+    GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene, Show,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -35,7 +37,9 @@ pub fn tests() -> Vec<Test> {
         open_reports_problems,
         save_project_as,
         unsaved_mark,
+        new_project,
         ask_before_losing_changes,
+        no_exit_in_operate,
         undo_redo but "not every kind of content can be edited in the window yet",
         operate_mode,
         design_mode_asks,
@@ -60,7 +64,7 @@ pub fn tests() -> Vec<Test> {
         select_several_functions,
         choose_startup_function,
         see_running_functions,
-        scene_add_fixtures but "not a group or a whole universe with one click",
+        scene_add_fixtures,
         scene_remove_fixtures,
         scene_tick_channel,
         scene_untick_channel,
@@ -129,6 +133,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(monitor::tests());
     all.extend(devices::tests());
     all.extend(fixtures::tests());
+    all.extend(folders::tests());
     all
 }
 
@@ -566,6 +571,54 @@ fn ask_before_losing_changes() {
     });
 }
 
+fn new_project() {
+    in_window("story-new-project", |screen, cx| {
+        act(screen, LiveAction::Start(LOOP), cx);
+        screen.wait(cx, |session| session.is_active(LOOP));
+        screen.press(&["main-n"], cx);
+        screen.wait(cx, |session| {
+            let now = session.now();
+            let show = &now.show;
+            let is_empty = show.fixtures.is_empty() && show.console.is_empty();
+            is_empty
+                && show.functions.is_empty()
+                && now.live.active.is_empty()
+                && now.project.is_none()
+        });
+        // What was wrong in the other one is not wrong here.
+        assert!(!is_there(screen, "details", cx));
+        assert!(is_there(screen, "new-scene", cx), "there is something to work on");
+        screen.press(&["main-1"], cx);
+        screen.wait(cx, |session| session.now().show.functions.len() == 1 && session.has_unsaved());
+        // It is asked for before the next one.
+        screen.click("new", cx);
+        cx.run_until_parked();
+        screen.click("Don't save", cx);
+        screen.wait(cx, |session| session.now().show.functions.is_empty());
+    });
+}
+
+fn no_exit_in_operate() {
+    in_window("story-exit", |screen, cx| {
+        screen.press(&["main-f12"], cx);
+        // Also without a function, because a fader may light the stage.
+        screen.wait(cx, |session| session.now().live.operating);
+        for id in ["new", "open"] {
+            screen.click(id, cx);
+            cx.run_until_parked();
+            assert!(!cx.did_prompt_for_paths());
+        }
+        assert!(!VisualTestContext::from_window(screen.window, cx).simulate_close());
+        cx.run_until_parked();
+        screen.click("Cancel", cx);
+        cx.run_until_parked();
+        screen.session.read_with(cx, |session, _| {
+            assert!(session.now().live.operating && session.status == Status::Connected);
+            assert!(!session.now().show.functions.is_empty());
+        });
+    });
+}
+
 fn operate_mode() {
     in_window("story-operate", |screen, cx| {
         screen.press(&["main-f12"], cx);
@@ -782,6 +835,41 @@ fn scene_add_fixtures() {
             scene.values.contains_key(&FRONT)
         });
         assert!(is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
+
+        // A fixture group and a universe stand for what is in them.
+        let mut groups =
+            screen.session.read_with(cx, |session, _| session.now().show.groups.clone());
+        let (&id, group) = groups.iter_mut().next().unwrap();
+        group.heads = vec![
+            GroupHead { x: 0, y: 0, fixture: DIMMERS, head: 0 },
+            GroupHead { x: 1, y: 0, fixture: FRONT, head: 0 },
+        ];
+        apply(screen, vec![Command::PutGroup(id, group.clone())], cx);
+        screen.wait(cx, |session| session.now().show.groups[&id].heads.len() == 2);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let (group, in_group) = show.groups.first_key_value().unwrap();
+        let in_group: BTreeSet<_> = in_group.heads.iter().map(|head| head.fixture).collect();
+        let in_universe = show.fixtures.iter().filter(|(_, fixture)| fixture.universe == 0);
+        let in_universe: BTreeSet<_> = in_universe.map(|(id, _)| *id).collect();
+        let has = |expected: BTreeSet<FixtureId>| {
+            move |session: &Session| {
+                let scene = session.now().show.functions[&BLANK].scene().unwrap();
+                scene.values.keys().eq(&expected)
+            }
+        };
+        for (item, expected) in
+            [(format!("all of group {}", group.0), in_group), ("universe 0".into(), in_universe)]
+        {
+            assert!(expected.len() > 1);
+            let kind = FunctionKind::Scene(Scene::default());
+            let empty = Function { kind, ..show.functions[&BLANK].clone() };
+            apply(screen, vec![Command::PutFunction(BLANK, empty)], cx);
+            screen.wait(cx, has(BTreeSet::new()));
+            screen.click("add-fixtures", cx);
+            screen.click(SharedString::from(item), cx);
+            screen.click("take", cx);
+            screen.wait(cx, has(expected));
+        }
     });
 }
 
@@ -1788,6 +1876,27 @@ fn fill_row_or_column() {
             cells(session, GROUP, DIMMERS) == [(0, 1, 2), (1, 1, 1), (2, 1, 0)]
         });
         assert!(screen.session.read_with(cx, |session, _| session.notice.is_some()));
+
+        // Another group gives exactly the heads that it has.
+        let head = |x, head| GroupHead { x, y: 0, fixture: DIMMERS, head };
+        let other = FixtureGroup {
+            name: "Two".into(),
+            width: 2,
+            height: 1,
+            heads: vec![head(0, 3), head(1, 1)],
+        };
+        let mut cleared =
+            screen.session.read_with(cx, |session, _| session.now().show.groups[&GROUP].clone());
+        cleared.heads.clear();
+        let commands =
+            vec![Command::PutGroup(GroupId(70), other), Command::PutGroup(GROUP, cleared)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| session.now().show.groups.contains_key(&GroupId(70)));
+        click(screen, "cell-2-1", cx);
+        screen.click("fill-left", cx);
+        click(screen, "all of group 70", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| cells(session, GROUP, DIMMERS) == [(1, 1, 1), (2, 1, 3)]);
     });
 }
 

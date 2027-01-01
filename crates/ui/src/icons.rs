@@ -19,6 +19,7 @@ macro_rules! icons {
 }
 
 icons! {
+    New = "filenew",
     Open = "fileopen",
     Save = "filesave",
     SaveAs = "filesaveas",

@@ -2,9 +2,11 @@
 //! scene below the tree and everything else beside it, as in QLC+.
 
 mod collection;
+mod dragging;
 mod editor;
 pub mod edits;
 mod efx;
+mod folders;
 mod form;
 mod matrix;
 mod patterns;
@@ -30,14 +32,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
 
+use self::dragging::Held;
 use self::editor::Editor;
 use self::edits::{FIRST_PATTERN, New};
+use self::folders::{
+    Folders, Moved, ask_for_folder, ask_for_name, folder_of, parent_of, path_of, renamed,
+};
 use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
 use crate::shared::function_rows::{FunctionRows, function_of};
-use crate::shared::function_tree::{functions_by_type, name_of};
+use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
 use crate::shared::parts::{count, divider, empty, switch, tool, toolbar};
 use crate::shared::tree::{item_of, search_field, tree_row};
 use crate::theme::colours;
@@ -47,7 +53,10 @@ use crate::theme::colours;
 #[action(namespace = functions, no_json)]
 pub struct NewFunction(pub New);
 
-actions!(functions, [CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection, OpenWizard]);
+actions!(
+    functions,
+    [CloneFunctions, DeleteFunctions, RenameFunction, ClearSelection, NewFolder, OpenWizard]
+);
 
 /// Where the shortcuts for the selected functions work.
 const LIST: &str = "FunctionList";
@@ -62,6 +71,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", ClearSelection, list),
     ];
     // As in QLC+.
+    keys.push(KeyBinding::new(main_key!("l"), NewFolder, page));
     keys.push(KeyBinding::new(main_key!("1"), NewFunction(New::Scene), page));
     keys.push(KeyBinding::new(main_key!("2"), NewFunction(New::Chaser), page));
     keys.push(KeyBinding::new(main_key!("3"), NewFunction(New::Sequence), page));
@@ -83,8 +93,10 @@ pub struct Functions {
     rows: FunctionRows,
     tree: Entity<TreeState>,
     /// The folders the user opened. A search opens the others only as long as it lasts.
-    open: BTreeSet<SharedString>,
+    folders: Folders,
     selected: BTreeSet<FunctionId>,
+    /// Where a drag stays, until it opens a folder or scrolls the list.
+    held: Option<(Held, Task<()>)>,
     /// Selected as soon as the engine has made them.
     awaited: BTreeSet<FunctionId>,
     editor: Option<(FunctionId, Editor)>,
@@ -118,8 +130,8 @@ impl Functions {
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
             if this.search.read(cx).value().trim().is_empty() {
                 match event {
-                    TreeEvent::Expanded(folder) => this.open.insert(folder.clone()),
-                    TreeEvent::Collapsed(folder) => this.open.remove(folder),
+                    TreeEvent::Expanded(folder) => this.folders.open.insert(folder.clone()),
+                    TreeEvent::Collapsed(folder) => this.folders.open.remove(folder),
                 };
             }
         })
@@ -134,8 +146,9 @@ impl Functions {
             search,
             rows: FunctionRows::default(),
             tree,
-            open: BTreeSet::new(),
+            folders: Folders::default(),
             selected: BTreeSet::new(),
+            held: None,
             awaited: BTreeSet::new(),
             editor: None,
             reveal: false,
@@ -154,7 +167,7 @@ impl Functions {
             self.opened = session.opened;
             self.selected.clear();
             self.awaited.clear();
-            self.open.clear();
+            self.folders = Folders::default();
             self.rows = FunctionRows::default();
             self.editor = None;
         }
@@ -162,6 +175,7 @@ impl Functions {
         let known =
             std::mem::replace(&mut self.rows, FunctionRows::new(session.now().show.clone()));
         let show = self.rows.show.clone();
+        self.folders.load(&show);
         self.selected.retain(|id| show.functions.contains_key(id));
         let fits = |(id, editor): &(FunctionId, Editor)| {
             show.functions.get(id).is_some_and(|function| editor.fits(function))
@@ -173,9 +187,10 @@ impl Functions {
         // A type starts open.
         let new =
             functions_by_type(&show, "").into_iter().map(|kind| SharedString::from(kind.path));
-        self.open.extend(new.filter(|path| !known.folders.contains_key(path)));
+        self.folders.open.extend(new.filter(|path| !known.folders.contains_key(path)));
         if self.awaited.iter().any(|id| show.functions.contains_key(id)) {
             self.selected = std::mem::take(&mut self.awaited);
+            self.folders.alone = None;
             self.open_editor(window, cx);
         }
         self.list(cx);
@@ -185,10 +200,13 @@ impl Functions {
     fn list(&mut self, cx: &mut Context<Self>) {
         let search = self.search.read(cx).value();
         let searching = !search.trim().is_empty();
-        let kinds = functions_by_type(&self.rows.show, &search);
-        let open = &self.open;
+        let mut kinds = functions_by_type(&self.rows.show, &search);
+        if !searching {
+            add_folders(&mut kinds, &self.folders.kept);
+        }
+        let open = &self.folders.open;
         let items = self.rows.list(&kinds, |path| searching || open.contains(path));
-        let selected = &self.selected;
+        let (selected, alone) = (&self.selected, &self.folders.alone);
         let folders = &self.rows.folders;
         let rows = self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
@@ -200,9 +218,13 @@ impl Functions {
                     None => {
                         // A closed folder that was selected with others stands for its content.
                         let all = folders.get(&entry.item().id).map_or(&[][..], |row| &row.all);
-                        selected.len() > 1
-                            && !entry.is_expanded()
-                            && all.iter().all(|id| selected.contains(id))
+                        let is_alone =
+                            selected.is_empty() && alone.as_ref() == Some(&entry.item().id);
+                        is_alone
+                            || selected.len() > 1
+                                && !entry.is_expanded()
+                                && !all.is_empty()
+                                && all.iter().all(|id| selected.contains(id))
                     }
                 })
                 .map(|(row, _)| row)
@@ -230,7 +252,11 @@ impl Functions {
                 _ => Vec::new(),
             }
         });
-        self.selected = functions.collect();
+        let selected = functions.collect();
+        let alone = rows.first().filter(|_| !several).and_then(|&row| tree.entry(row));
+        let alone = alone.map(|entry| entry.item().id.clone());
+        self.folders.alone = alone.filter(|item| function_of(item).is_none());
+        self.selected = selected;
         self.listed = None;
         self.open_editor(window, cx);
         cx.notify();
@@ -238,6 +264,7 @@ impl Functions {
 
     fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selected.clear();
+        self.folders.alone = None;
         self.open_editor(window, cx);
         self.list(cx);
     }
@@ -251,7 +278,180 @@ impl Functions {
 
     /// Not in the middle of a show, as in QLC+: what plays may use it.
     fn can_delete(&self, cx: &App) -> bool {
-        !self.session.read(cx).now().live.operating && !self.targets().is_empty()
+        let has_target = !self.targets().is_empty() || self.own_folder().is_some();
+        !self.session.read(cx).now().live.operating && has_target
+    }
+
+    /// The folder that is selected alone, if it is not a type.
+    fn own_folder(&self) -> Option<&SharedString> {
+        self.folders.alone.as_ref().filter(|path| parent_of(path).is_some())
+    }
+
+    /// Where something new goes: the folder that is selected or has the first selected function.
+    fn place(&self) -> Option<String> {
+        let beside = || self.rows.show.functions.get(self.selected.first()?).map(path_of);
+        self.folders.alone.as_ref().map(|path| path.to_string()).or_else(beside)
+    }
+
+    /// The names of all folders in a folder.
+    fn names_in(&self, parent: &str) -> BTreeSet<String> {
+        let paths = self.rows.folders.keys().filter(|path| parent_of(path) == Some(parent));
+        let name =
+            |path: &SharedString| path.rsplit(SEPARATOR).next().unwrap_or_default().to_owned();
+        paths.map(name).collect()
+    }
+
+    /// A search would hide what is new.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search.read(cx).value().is_empty() {
+            self.search.update(cx, |search, cx| search.set_value("", window, cx));
+            self.list(cx);
+        }
+    }
+
+    pub fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(parent) = self.place() else { return };
+        self.clear_search(window, cx);
+        let others = self.names_in(&parent);
+        let mut names = (1..).map(|number| format!("New folder {number}"));
+        let name = match others.contains("New folder") {
+            false => "New folder".to_owned(),
+            true => {
+                names.find(|name| !others.contains(name)).expect("there is always another number")
+            }
+        };
+        let (this, opened) = (cx.weak_entity(), self.opened);
+        ask_for_name(
+            ("New folder", "Create"),
+            &name,
+            others,
+            window,
+            cx,
+            move |name, window, cx| {
+                // The page may be gone by now.
+                _ = this.update(cx, |this, cx| {
+                    if this.opened != opened {
+                        return;
+                    }
+                    let path = format!("{parent}{SEPARATOR}{name}");
+                    this.folders.open.insert(parent.clone().into());
+                    this.folders.kept.insert(path.clone());
+                    this.select_folder(path.into(), window, cx);
+                });
+            },
+        );
+    }
+
+    fn select_folder(&mut self, path: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.open_editor(window, cx);
+        self.folders.alone = Some(path);
+        self.list(cx);
+    }
+
+    fn rename_folder(&mut self, path: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(parent) = parent_of(&path).map(str::to_owned) else { return };
+        // A folder that the search hides counts, too.
+        self.clear_search(window, cx);
+        let name = path[parent.len() + 1..].to_owned();
+        let mut others = self.names_in(&parent);
+        others.remove(&name);
+        let (this, opened) = (cx.weak_entity(), self.opened);
+        ask_for_name(("Rename folder", "Rename"), &name, others, window, cx, move |name, _, cx| {
+            // The page may be gone by now.
+            _ = this.update(cx, |this, cx| {
+                let to = format!("{parent}{SEPARATOR}{name}");
+                if this.opened == opened && *path != to {
+                    let show = this.session.read(cx).ahead();
+                    let commands = folders::rename(&show, &path, &to);
+                    this.folders.change(&show, vec![(path.to_string(), to)]);
+                    if commands.is_empty() {
+                        return this.list(cx);
+                    }
+                    this.edit("Rename folder".into(), commands, cx);
+                }
+            });
+        });
+    }
+
+    /// What goes along with a row: itself, or everything that is selected together with it.
+    fn moved_with(&self, item: &SharedString, cx: &App) -> Moved {
+        let tree = self.tree.read(cx);
+        let rows: Vec<_> =
+            tree.selected_indices().into_iter().filter_map(|row| tree.entry(row)).collect();
+        let is_folder = |item: &str| function_of(item).is_none() && parent_of(item).is_some();
+        if rows.len() < 2 || !rows.iter().any(|entry| entry.item().id == *item) {
+            return Moved {
+                folders: Some(item.to_string())
+                    .filter(|item| is_folder(item))
+                    .into_iter()
+                    .collect(),
+                functions: function_of(item).into_iter().collect(),
+            };
+        }
+        // An open folder shows what of it is selected. A closed one stands for its content, and so does the
+        // one that is dragged.
+        let closed = rows.iter().filter(|entry| !entry.is_expanded() || entry.item().id == *item);
+        let folders: Vec<_> = closed.map(|entry| entry.item().id.to_string()).collect();
+        let folders: Vec<_> = folders.into_iter().filter(|item| is_folder(item)).collect();
+        let is_inside = |id: &FunctionId| {
+            let path = self.rows.show.functions.get(id).map(path_of).unwrap_or_default();
+            folders.iter().any(|folder| renamed(&path, folder, folder).is_some())
+        };
+        let functions = self.targets().into_iter().filter(|id| !is_inside(id)).collect();
+        Moved { folders, functions }
+    }
+
+    fn move_to(&mut self, moved: &Moved, target: &str, cx: &mut Context<Self>) {
+        let show = self.session.read(cx).ahead();
+        if !moved.fits(&show, target) || self.session.read(cx).now().live.operating {
+            return;
+        }
+        // A folder stays when the last function leaves it.
+        let left = moved.functions.iter().filter_map(|id| show.functions.get(id)).map(path_of);
+        self.folders.kept.extend(left.filter(|path| parent_of(path).is_some()));
+        self.folders.change(&show, moved.paths(target));
+        self.folders.open.insert(target.to_owned().into());
+        let commands = moved.commands(&show, target);
+        if commands.is_empty() {
+            return self.list(cx);
+        }
+        self.edit("Move to folder".into(), commands, cx);
+    }
+
+    /// What a menu or key moves.
+    fn to_move(&self, cx: &App) -> Moved {
+        let tree = self.tree.read(cx);
+        let first = tree.selected_indices().first().and_then(|&row| tree.entry(row));
+        first.map(|entry| self.moved_with(&entry.item().id, cx)).unwrap_or_default()
+    }
+
+    /// All folders that take it.
+    fn places_for(&self, moved: &Moved) -> Vec<String> {
+        let mut all = functions_by_type(&self.rows.show, "");
+        add_folders(&mut all, &self.folders.kept);
+        let mut paths = Vec::new();
+        while let Some(folder) = all.pop() {
+            paths.push(folder.path);
+            all.extend(folder.folders);
+        }
+        paths.retain(|path| moved.fits(&self.rows.show, path));
+        paths.sort_by_key(|path| path.to_lowercase());
+        paths
+    }
+
+    fn ask_where_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let moved = self.to_move(cx);
+        let paths = self.places_for(&moved);
+        let (this, opened) = (cx.weak_entity(), self.opened);
+        ask_for_folder(paths, window, cx, move |target, cx| {
+            // The page may be gone by now.
+            _ = this.update(cx, |this, cx| {
+                if this.opened == opened {
+                    this.move_to(&moved, target, cx);
+                }
+            });
+        });
     }
 
     /// Ends what the editor shows on stage without a function.
@@ -310,18 +510,9 @@ impl Functions {
     }
 
     pub fn new_function(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
-        // A search would hide the new one.
-        if !self.search.read(cx).value().is_empty() {
-            self.search.update(cx, |search, cx| search.set_value("", window, cx));
-            self.list(cx);
-        }
-        // Beside what is selected. The first part of a path is the type.
-        let tree = self.tree.read(cx);
-        let beside = self.selected.first().and_then(|id| self.rows.show.functions.get(id));
-        let folder = match tree.selected_item().filter(|item| function_of(&item.id).is_none()) {
-            Some(folder) => folder.id.split_once('/').map_or("", |(_, folder)| folder).to_owned(),
-            None => beside.map_or(String::new(), |function| function.folder.clone()),
-        };
+        self.clear_search(window, cx);
+        // Beside what is selected.
+        let folder = self.place().map_or(String::new(), |path| folder_of(&path).to_owned());
         let lacks_pattern = !self.rows.show.scripts.contains_key(FIRST_PATTERN);
         if new == New::Matrix && lacks_pattern {
             self.new_matrix(folder, cx);
@@ -373,10 +564,22 @@ impl Functions {
     }
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let targets = self.targets();
         if !self.can_delete(cx) {
             return;
         }
+        let folder = self.own_folder().cloned();
+        let targets = match &folder {
+            // What a search hides is not deleted.
+            Some(path) => self
+                .rows
+                .folders
+                .get(path)
+                .map_or(&[][..], |row| &row.all)
+                .iter()
+                .copied()
+                .collect(),
+            None => self.targets(),
+        };
         if let Some((scene, user)) = edits::needed_by_sequence(&self.rows.show, &targets) {
             let name = |id| name_of(id, &self.rows.show.functions[&id]);
             let why = format!(
@@ -385,12 +588,23 @@ impl Functions {
                 name(user)
             );
             self.session.update(cx, |session, cx| session.tell(why, cx));
-        } else {
+            return;
+        }
+        let searching = !self.search.read(cx).value().trim().is_empty();
+        if let Some(path) = folder.filter(|_| !searching) {
+            self.folders.kept.retain(|kept| renamed(kept, &path, &path).is_none());
+            self.folders.alone = None;
+            self.list(cx);
+        }
+        if !targets.is_empty() {
             self.edit(self.label("Delete", &targets), edits::delete(&self.rows.show, &targets), cx);
         }
     }
 
     fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.own_folder().cloned() {
+            return self.rename_folder(path, window, cx);
+        }
         if let Some((_, editor)) = &self.editor {
             editor.name(cx).update(cx, |name, cx| name.focus(window, cx));
         }
@@ -418,6 +632,17 @@ impl Functions {
                     cx.listener(move |this, _, window, cx| this.new_function(new, window, cx)),
                 )
             }))
+            .child(divider(cx))
+            .child(
+                tool("new-folder", QlcIcon::Folder, "New folder", self.place().is_some())
+                    .map(|button| match self.place() {
+                        Some(_) => {
+                            button.tooltip_with_action("New folder", &NewFolder, Some(app::CONTEXT))
+                        }
+                        None => button.tooltip("New folder, after you select a type or folder"),
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx))),
+            )
             .child(divider(cx))
             .child(
                 switch(
@@ -479,16 +704,55 @@ impl Functions {
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let page = this.read(cx);
             let line = page.rows.row(entry, page.session.read(cx), cx);
+            let item = entry.item().id.clone();
+            let line = div().id(("function-row", row)).w_full().child(line);
+            let line = line.when(function_of(&item).is_none(), |line| {
+                let (this, path) = (this.clone(), item.clone());
+                line.on_click(move |event, window, cx| {
+                    if event.click_count() == 2 {
+                        this.update(cx, |this, cx| this.rename_folder(path.clone(), window, cx));
+                    }
+                })
+            });
+            let line = Self::draggable(&this, line, (item, entry.item().label.clone()), cx);
             tree_row(row).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
-            let Some(id) = function_of(&entry.item().id) else { return menu };
-            menu_of.update(cx, |this, cx| this.pick(id, window, cx));
+            let function = function_of(&entry.item().id);
+            menu_of.update(cx, |this, cx| match function {
+                Some(id) => this.pick(id, window, cx),
+                None => this.pick_folder(&entry.item().id, window, cx),
+            });
             let item = |name: &'static str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
                 let this = menu_of.clone();
                 PopupMenuItem::new(name).on_click(move |_, window, cx| {
                     this.update(cx, |this, cx| act(this, window, cx))
                 })
+            };
+            let can_delete = menu_of.read(cx).can_delete(cx);
+            let can_move = {
+                let page = menu_of.read(cx);
+                let operating = page.session.read(cx).now().live.operating;
+                !operating && !page.places_for(&page.to_move(cx)).is_empty()
+            };
+            let new_folder = item("New folder…", |this, window, cx| this.new_folder(window, cx));
+            let rename = item("Rename", |this, window, cx| this.rename_selected(window, cx));
+            let move_to =
+                item("Move to folder…", |this, window, cx| this.ask_where_to(window, cx));
+            let delete =
+                item("Delete", |this, _, cx| this.delete_selected(cx)).disabled(!can_delete);
+            let Some(id) = function else {
+                if parent_of(&entry.item().id).is_none() {
+                    return menu.item(new_folder);
+                }
+                let one = menu_of.read(cx).own_folder().is_some();
+                let rename = item("Rename…", |this, window, cx| this.rename_selected(window, cx));
+                return menu
+                    .item(rename.disabled(!one))
+                    .item(new_folder.disabled(!one))
+                    .item(move_to.disabled(!can_move))
+                    .separator()
+                    .item(delete);
             };
             let is_startup = menu_of.read(cx).rows.show.startup == Some(id);
             let startup = {
@@ -498,16 +762,14 @@ impl Functions {
                 )
             };
             let one = menu_of.read(cx).selected.len() == 1;
-            menu.item(
-                item("Rename", |this, window, cx| this.rename_selected(window, cx)).disabled(!one),
-            )
-            .item(item("Clone", |this, _, cx| this.clone_selected(cx)))
-            .item(startup.disabled(!one))
-            .separator()
-            .item(
-                item("Delete", |this, _, cx| this.delete_selected(cx))
-                    .disabled(!menu_of.read(cx).can_delete(cx)),
-            )
+            menu.item(rename.disabled(!one))
+                .item(item("Clone", |this, _, cx| this.clone_selected(cx)))
+                .item(startup.disabled(!one))
+                .separator()
+                .item(new_folder)
+                .item(move_to.disabled(!can_move))
+                .separator()
+                .item(delete)
         });
         let targets = self.targets().len();
         v_flex()
@@ -545,19 +807,32 @@ impl Functions {
                         this.rename_selected(window, cx);
                     }))
                     .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
-                        this.clear_selection(window, cx);
+                        if !this.cancel_drag(window, cx) {
+                            this.clear_selection(window, cx);
+                        }
                     }))
                     .flex_1()
                     .min_h_0()
                     .child(list)
+                    .map(|list| Self::scrolls_for_drag(list, cx))
                     .into_any_element(),
             })
+    }
+
+    /// The same for a folder.
+    fn pick_folder(&mut self, path: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.tree.read(cx);
+        let row = tree.index_of(path);
+        if row.is_none_or(|row| !tree.selected_indices().contains(&row)) {
+            self.select_folder(path.clone(), window, cx);
+        }
     }
 
     /// Commands of the context menu are for the whole selection if they are opened on a part of it.
     fn pick(&mut self, id: FunctionId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected.contains(&id) {
             self.selected = BTreeSet::from([id]);
+            self.folders.alone = None;
             self.open_editor(window, cx);
             self.list(cx);
         }

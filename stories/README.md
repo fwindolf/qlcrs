@@ -34,8 +34,9 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | --- | --- | --- | --- |
 | `grand-master` | a click beside the handle moves it | only the handle moves it | a slip must not change the light |
 | `grand-master-hidden` | it is never there | it is there while it is below 100% | nobody could end that during a show |
+| `no-exit-in-operate` | the program refuses to close | it asks: keep playing without the window, end the show, or cancel | the show goes on without the window, so nobody has to leave operate mode for that |
 | `slider-level`, `slider-playback`, `slider-submaster` | a click beside the handle moves it there | the slider follows the hand from where it is | a slip must not change the light |
-| `delete-functions`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete` | a question comes first | it is done at once | undo brings everything back |
+| `delete-functions`, `delete-folder`, `scene-remove-fixtures`, `effect-remove-heads`, `delete-fixtures`, `delete-fixture-group`, `remove-from-fixture-group`, `console-delete`, `universe-delete` | a question comes first | it is done at once | undo brings everything back |
 | `fill-row-or-column` | heads that do not fit get cells outside the grid | they are not added, and a notice says so | a matrix never reaches them there |
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |

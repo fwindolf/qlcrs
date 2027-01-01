@@ -1,4 +1,4 @@
-//! The windows that choose fixtures or single heads of them, by universe.
+//! The windows that choose fixtures or single heads of them, by universe or fixture group.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{FixtureId, Show};
+use qlcrs_core::{FixtureId, GroupHead, GroupId, Show};
 
 use crate::icons::QlcIcon;
 use crate::shared::dialog::ask_when;
@@ -21,6 +21,8 @@ pub struct FixturePicker {
     show: Arc<Show>,
     /// By universe and address.
     offered: BTreeMap<u16, Vec<Offer>>,
+    /// What can be taken with a fixture group at once.
+    groups: BTreeMap<SharedString, Vec<Head>>,
     /// Fixtures open like folders to show their heads.
     has_heads: bool,
     search: Entity<InputState>,
@@ -38,6 +40,11 @@ struct Offer {
 
 fn fixture_of(item: &str) -> Option<FixtureId> {
     id_of(item).map(FixtureId)
+}
+
+/// The page below may have the same group in a list with other names.
+fn item_of_group(id: GroupId) -> String {
+    format!("all of group {}", id.0)
 }
 
 fn head_item((id, head): Head) -> SharedString {
@@ -75,10 +82,23 @@ impl FixturePicker {
                 offered.entry(fixture.universe).or_default().push(Offer { id, heads });
             }
         }
+        let groups = show.groups.iter().map(|(id, group)| {
+            let head = |head: &GroupHead| (head.fixture, if has_heads { head.head } else { 0 });
+            let is_offered = |(id, head): &Head| {
+                let all = show.fixtures.get(id).and_then(|fixture| offered.get(&fixture.universe));
+                all.is_some_and(|all| all.iter().any(|it| it.id == *id && it.heads.contains(head)))
+            };
+            let mut seen = BTreeSet::new();
+            let heads = group.heads.iter().map(head).filter(is_offered);
+            let heads: Vec<_> = heads.filter(|head| seen.insert(*head)).collect();
+            (SharedString::from(item_of_group(*id)), heads)
+        });
+        let groups = groups.filter(|(_, heads)| !heads.is_empty()).collect();
         let tree = cx.new(|cx| TreeState::new(cx).multiple(true));
         let mut this = Self {
             show,
             offered,
+            groups,
             has_heads,
             search,
             tree,
@@ -119,24 +139,36 @@ impl FixturePicker {
             let fixtures: Vec<_> = offers.iter().filter(fits).map(item_of_fixture).collect();
             (universe, fixtures)
         });
-        let items: Vec<_> = universes
-            .filter(|(_, fixtures)| !fixtures.is_empty())
-            .map(|(universe, fixtures)| {
+        let items =
+            universes.filter(|(_, fixtures)| !fixtures.is_empty()).map(|(universe, fixtures)| {
                 TreeItem::new(format!("universe {universe}"), universe_name(&self.show, universe))
                     .expanded(true)
                     .children(fixtures)
+            });
+        let mut named: Vec<_> = (self.show.groups.iter())
+            .map(|(id, group)| (item_of_group(*id), &group.name))
+            .filter(|(item, name)| {
+                let name = name.to_lowercase();
+                self.groups.contains_key(&**item)
+                    && search.split_whitespace().all(|word| name.contains(word))
             })
             .collect();
+        named.sort_by_key(|(_, name)| name.to_lowercase());
+        let groups = named.into_iter().map(|(item, name)| TreeItem::new(item, name.clone()));
+        let groups: Vec<_> = groups.collect();
+        let groups = (!groups.is_empty())
+            .then(|| TreeItem::new("groups", "Fixture groups").expanded(true).children(groups));
+        let items: Vec<_> = items.chain(groups).collect();
         self.is_empty = items.is_empty();
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             let entries = (0..).map_while(|row| tree.entry(row)).enumerate();
             let rows = entries.filter(|(_, entry)| {
-                // A universe is not selected again, only what it stood for.
+                // A universe or group is not selected again, only what it stood for.
                 if fixture_of(&entry.item().id).is_none() && head_of(&entry.item().id).is_none() {
                     return false;
                 }
-                let heads = heads_in(entry.item());
+                let heads = self.heads_in(entry.item());
                 let all = heads.iter().all(|head| chosen.contains(head));
                 if all {
                     heads.iter().for_each(|head| _ = chosen.remove(head));
@@ -164,26 +196,34 @@ impl FixturePicker {
         let mut seen = self.hidden.clone();
         let hidden = self.hidden.iter().copied();
         hidden
-            .chain(shown.flat_map(|entry| heads_in(entry.item())).filter(|head| seen.insert(*head)))
+            .chain(
+                shown
+                    .flat_map(|entry| self.heads_in(entry.item()))
+                    .filter(|head| seen.insert(*head)),
+            )
             .collect()
     }
-}
 
-/// Without heads to choose from, a fixture is its first head.
-fn heads_in(item: &TreeItem) -> Vec<Head> {
-    if !item.children.is_empty() {
-        return item.children.iter().flat_map(heads_in).collect();
+    /// Without heads to choose from, a fixture is its first head.
+    fn heads_in(&self, item: &TreeItem) -> Vec<Head> {
+        if !item.children.is_empty() {
+            return item.children.iter().flat_map(|item| self.heads_in(item)).collect();
+        }
+        if let Some(group) = self.groups.get(&item.id) {
+            return group.clone();
+        }
+        let whole = fixture_of(&item.id).map(|id| (id, 0));
+        head_of(&item.id).or(whole).into_iter().collect()
     }
-    let whole = fixture_of(&item.id).map(|id| (id, 0));
-    head_of(&item.id).or(whole).into_iter().collect()
 }
 
 impl Render for FixturePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let show = self.show.clone();
+        let (show, groups) = (self.show.clone(), self.groups.clone());
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let colours = colours(cx);
             let fixture = fixture_of(&entry.item().id);
+            let group = groups.get(&entry.item().id).map(Vec::len);
             let address = fixture.and_then(|id| show.fixtures.get(&id)).map(address_of);
             let line = h_flex()
                 .id(entry.item().id.clone())
@@ -196,7 +236,13 @@ impl Render for FixturePicker {
                     false => div().size_4().flex_shrink_0().into_any_element(),
                 })
                 .children(fixture.map(|_| QlcIcon::Fixture.image()))
+                .children(group.map(|_| QlcIcon::Group.image()))
                 .child(div().flex_1().min_w_0().truncate().child(entry.item().label.clone()))
+                .children(
+                    group.map(|many| {
+                        number(many.to_string()).text_sm().text_color(colours.ink_muted)
+                    }),
+                )
                 .children(
                     address.map(|address| number(address).text_sm().text_color(colours.ink_muted)),
                 );

@@ -51,7 +51,7 @@ const KINDS: [&str; 10] = [
 ];
 
 /// Between a type, its folders and their subfolders.
-const SEPARATOR: char = '/';
+pub const SEPARATOR: char = '/';
 
 /// A type or folder with everything in it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -114,6 +114,17 @@ pub fn wanted_by_type(
         folder.functions.push(id);
     }
     kinds.into_values().collect()
+}
+
+/// Adds folders without functions, given by their paths. Their types have to be there.
+pub fn add_folders<'a>(kinds: &mut [Folder], paths: impl IntoIterator<Item = &'a String>) {
+    for path in paths {
+        let mut parts = path.split(SEPARATOR);
+        let kind = parts.next();
+        if let Some(kind) = kinds.iter_mut().find(|folder| Some(&*folder.name) == kind) {
+            parts.fold(kind, |folder, part| subfolder(folder, part));
+        }
+    }
 }
 
 fn subfolder<'a>(folder: &'a mut Folder, name: &str) -> &'a mut Folder {

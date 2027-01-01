@@ -343,6 +343,14 @@ impl Session {
         cx.notify();
     }
 
+    /// Starts an empty project.
+    pub fn start_new(&mut self, cx: &mut Context<Self>) {
+        // They are about the project that ends.
+        (self.losses, self.list_losses) = (None, None);
+        self.ask(Request::New, cx);
+        cx.notify();
+    }
+
     pub fn has_unsaved(&self) -> bool {
         self.now().number != self.now().saved || !self.edits.is_empty()
     }

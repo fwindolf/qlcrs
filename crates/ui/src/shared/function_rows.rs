@@ -92,6 +92,7 @@ impl FunctionRows {
             Some(TreeItem::new(item_of(id.0), name_of(id, self.show.functions.get(&id)?)))
         });
         TreeItem::new(path.clone(), folder.name.clone())
+            .folder(true)
             .expanded(is_open(&path))
             .children(folders)
             .children(functions)

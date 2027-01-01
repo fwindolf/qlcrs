@@ -15,14 +15,14 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | [Main window](#main-window) | 10 | 1 | 3 | 6 | 6 |
 | [Fixtures](#fixtures) | 14 | 8 | 2 | 4 | 13 |
-| [Functions](#functions) | 19 | 8 | 10 | 1 | 13 |
+| [Functions](#functions) | 19 | 8 | 10 | 1 | 14 |
 | [Shows](#shows) | 7 | 3 | 3 | 1 | 0 |
 | [Virtual Console](#virtual-console) | 40 | 23 | 11 | 6 | 28 |
 | [Simple Desk and monitor](#simple-desk-and-monitor) | 7 | 4 | 2 | 1 | 7 |
 | [Inputs/Outputs](#inputsoutputs) | 14 | 3 | 4 | 7 | 14 |
 | [Fixture definition editor](#fixture-definition-editor) | 11 | 4 | 4 | 3 | 11 |
 | [Web page](#web-page) | 3 | 0 | 0 | 3 | 3 |
-| **All** | 125 | 54 | 39 | 32 | 95 |
+| **All** | 125 | 54 | 39 | 32 | 96 |
 
 ## Main window
 
@@ -31,7 +31,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Window with six tabs | window | app | `switch-areas`, `detach-area`, `colours-of-interface`, `tooltips`, `language` | Window and toolbar, partly: without `detach-area`, `colours-of-interface`, `tooltips`, `language` | partly |
 | Toolbar and menus of files and controls | toolbar | app | `new-project`, `open-project`, `open-recent`, `save-project`, `save-project-as`, `unsaved-mark`, `operate-mode`, `stop-all`, `stop-all-fading`, `blackout`, `live-edit-function`, `live-edit-console`, `full-screen`, `open-help`, `about`, `start-kiosk`, `kiosk-close-button` | Window and toolbar, partly: without `open-recent`, `unsaved-mark`, `open-help`, `about` | partly |
 | File dialogs for open and save as | dialog | app | `open-project`, `save-project-as` | Window and toolbar | partly |
-| Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | partly |
+| Questions: save changes, leave operate mode, functions still run | message | app | `ask-before-losing-changes`, `design-mode-asks`, `no-exit-in-operate` | Window: questions, partly: without `no-exit-in-operate` | yes |
 | Errors after opening | window | app | `open-reports-problems` | no | yes |
 | Edit a function in operate mode | window | functionliveeditdialog | `live-edit-function`, `live-edit-scene-blind` | no | no |
 | Dump DMX values | dialog | dmxdumpfactory | `dump-to-new-scene`, `dump-to-existing-scene`, `dump-some-channels`, `dump-to-widget` | no | no |
@@ -62,7 +62,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
-| Function tree with toolbar and menu | tab | functionmanager<br>functionstreewidget | `functions-by-type`, `new-function`, `edit-function-from-list`, `rename-function`, `clone-functions`, `clone-sequence`, `delete-functions`, `delete-sequence-with-scene`, `select-several-functions`, `choose-startup-function`, `add-folder`, `rename-folder`, `move-to-folder`, `delete-folder`, `see-running-functions` | Functions: tree, partly: without `rename-function`, `clone-sequence`, `delete-sequence-with-scene`, `select-several-functions`, `rename-folder`, `delete-folder` | partly |
+| Function tree with toolbar and menu | tab | functionmanager<br>functionstreewidget | `functions-by-type`, `new-function`, `edit-function-from-list`, `rename-function`, `clone-functions`, `clone-sequence`, `delete-functions`, `delete-sequence-with-scene`, `select-several-functions`, `choose-startup-function`, `add-folder`, `rename-folder`, `move-to-folder`, `delete-folder`, `see-running-functions` | Functions: tree, partly: without `rename-function`, `clone-sequence`, `delete-sequence-with-scene`, `select-several-functions`, `rename-folder`, `delete-folder` | yes |
 | Select function | dialog | functionselection | `pick-function`, `pick-several-functions`, `pick-filter-types`, `pick-remembers-types`, `pick-running-only`, `pick-no-function`, `new-function-while-picking`, `pick-remembers` | Functions: select function, partly: without `new-function-while-picking` | no |
 | Function wizard: Introduction, Fixtures, Functions, Virtual Console | dialog | functionwizard | `wizard-functions`, `wizard-odd-even`, `wizard-widgets` | Functions: function wizard | yes |
 | Scene editor, tab General | editor | sceneeditor | `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-name`, `scene-blind`, `scene-live`, `scene-fade-times`, `scene-to-chaser`, `scene-colour-tool`, `scene-position-tool`, `scene-copy-paste`, `scene-copy-to-all`, `scene-tick-all` | Functions: scene editor, partly: without `scene-add-fixtures`, `scene-remove-fixtures`, `scene-keeps-empty-fixtures`, `scene-channel-groups`, `scene-live` | partly |
