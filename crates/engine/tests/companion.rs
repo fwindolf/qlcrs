@@ -6,14 +6,14 @@ use std::time::Duration;
 use std::{env, fs};
 
 use qlcrs_core::{
-    Bpm, Command, DefKey, DeviceRef, Fixture, FixtureDef, FixtureId, Function, FunctionId,
-    FunctionKind, InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show,
-    Timeline, Universe,
+    Bpm, Command, ControlGrid, ControlKind, ControlShape, ControllerCase, ControllerLayout, DefKey,
+    DeviceRef, Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, InputProfile,
+    InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Timeline, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
-    Companion, Import, Library, Original, read_fixture, read_modifier, read_profile, read_project,
-    write_profile,
+    Companion, Import, Library, Original, Skipped, read_fixture, read_modifier, read_profile,
+    read_project, write_profile,
 };
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
@@ -461,6 +461,8 @@ fn reads_all_versions() {
     let profiles = r#""profiles": ["<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model></InputProfile>"]"#;
     let notes = r#""notes": [{"function": 4, "name": "Song", "notes": {"1500": "Chorus"}}]"#;
     let locks = r#""locks": [{"Folder": "Hall"}, {"Frame": 3}, {"Item": {"Fixture": 0}}]"#;
+    let layouts = r##""layouts": [{"profile": "Other Pads", "size": [50, 50], "case": {"colour": "#102030"}, "controls": [
+        {"first": 7, "at": [25, 25], "shape": "round", "size": [20, 20], "lights": []}]}]"##;
     for file in [
         format!(r#"{{"version": 1, {fixtures}}}"#),
         format!(r#"{{"version": 2, {fixtures}, {places}}}"#),
@@ -473,6 +475,9 @@ fn reads_all_versions() {
         format!(
             r#"{{"version": 8, {fixtures}, {places}, {beats}, {curves}, {profiles}, {notes}, {locks}}}"#
         ),
+        format!(
+            r#"{{"version": 9, {fixtures}, {places}, {beats}, {curves}, {profiles}, {notes}, {locks}, {layouts}}}"#
+        ),
     ] {
         let companion = Companion::read(&file).unwrap();
         assert!(companion.definitions.contains_key(&DefKey("Acme/Spot".into())));
@@ -483,6 +488,10 @@ fn reads_all_versions() {
         );
         assert_eq!(companion.modifiers.len(), file.matches("Mine").count());
         assert_eq!(companion.profiles.len(), file.matches("Maker").count());
+        assert_eq!(
+            as_json(&companion.write())["layouts"].as_array().unwrap().len(),
+            file.matches("layouts").count()
+        );
         assert_eq!(as_json(&companion.write())["beats"].is_object(), file.contains("beats"));
         let notes = as_json(&companion.write())["notes"].as_array().unwrap().len();
         assert_eq!(notes, file.matches("Chorus").count());
@@ -535,6 +544,55 @@ fn an_own_curve_goes_along_with_the_show() {
 }
 
 #[test]
+fn a_layout_of_qlcrs_does_not_go_along_with_the_show() {
+    let folder = Folder::new("shipped");
+    let mut library = library("Dimmer", &["Small"]);
+    library.add_shipped_layouts();
+    let name = "Akai APC Mini mk2";
+    let layout = library.layout(name).unwrap().clone();
+    let control = |kind| ProfileControl { kind, ..ProfileControl::default() };
+    let controls = layout.placed().map(|place| match place.shape {
+        ControlShape::Fader => (place.channel, control(ControlKind::Slider)),
+        _ => (place.channel, control(ControlKind::Button)),
+    });
+    library.add_profile(InputProfile {
+        manufacturer: "Akai".into(),
+        model: "APC Mini mk2".into(),
+        controls: controls.collect(),
+        ..InputProfile::default()
+    });
+    let mut running = folder.engine("old.qxw", &library);
+    let profile = library.profile(name).unwrap().clone();
+    // QLC+ keeps the profile with the input.
+    let patch = Patch {
+        adapter: "OSC".into(),
+        device: DeviceRef { id: None, name: None, line: Some(0) },
+        options: BTreeMap::new(),
+    };
+    let universe =
+        Universe { input: Some(patch), profile: Some(name.into()), ..Universe::default() };
+    let commands = vec![
+        Command::PutProfile(profile),
+        Command::PutLayout(layout.clone()),
+        Command::PutUniverse(0, universe),
+    ];
+    running.engine.apply("Test", "Choose", commands).unwrap();
+    assert_eq!(running.save("new.qxw", &library).unwrap().changed, [""; 0]);
+    // So the show gets the next version of it.
+    for file in ["new.qxw", "new.qxw.qlcrs"] {
+        assert!(!folder.read(file).contains("every"), "{file}");
+    }
+    assert_eq!(folder.open("new.qxw", &library).show.layouts[name], layout);
+
+    // One that the user changed goes along, wherever it is from.
+    let mine = ControllerLayout { size: [260.0, 220.0], ..(*layout).clone() };
+    running.engine.apply("Test", "Draw", vec![Command::PutLayout(mine.clone().into())]).unwrap();
+    running.save("new.qxw", &library).unwrap();
+    assert!(folder.read("new.qxw").contains("every"));
+    assert_eq!(*folder.open("new.qxw", &library).show.layouts[name], mine);
+}
+
+#[test]
 fn an_own_profile_goes_along_with_the_show() {
     let folder = Folder::new("profile");
     let own = library("Dimmer", &["Small"]);
@@ -557,6 +615,33 @@ fn an_own_profile_goes_along_with_the_show() {
     let commands =
         vec![Command::PutProfile(profile.clone().into()), Command::PutUniverse(0, universe)];
     running.engine.apply("Test", "Choose", commands).unwrap();
+    let layout = |size| ControllerLayout {
+        profile: "Maker My Pads".into(),
+        size: [100.0, 50.0],
+        controls: vec![ControlGrid {
+            first: 3,
+            grid: [1, 1],
+            next: [1, 0],
+            at: [20.0, 20.0],
+            every: [0.0; 2],
+            shape: ControlShape::Round,
+            size,
+            colour: None,
+            line: None,
+            rim: None,
+            on: Vec::new(),
+            below: Vec::new(),
+            lights: None,
+        }],
+        case: ControllerCase::default(),
+        text: Vec::new(),
+        parts: Vec::new(),
+    };
+    let wrong = Command::PutLayout(layout([90.0; 2]).into());
+    let error = running.engine.apply("Test", "Draw", vec![wrong]).unwrap_err();
+    assert!(error.to_string().contains("Channel 3 is outside the controller"), "{error}");
+    let layout = layout([10.0; 2]);
+    running.engine.apply("Test", "Draw", vec![Command::PutLayout(layout.clone().into())]).unwrap();
     // QLC+ finds it there, so nobody has to copy it.
     assert_eq!(running.save("new.qxw", &own).unwrap().changed, [""; 0]);
     assert_eq!(read_profile(&folder.read("Maker-MyPads.qxi")), Ok(profile.clone()));
@@ -565,6 +650,21 @@ fn an_own_profile_goes_along_with_the_show() {
     let import = folder.open("new.qxw", &own);
     assert_eq!(import.skipped, []);
     assert_eq!(*import.show.profiles["Maker My Pads"], profile);
+    assert_eq!(*import.show.layouts["Maker My Pads"], layout);
+
+    // The layout of the project counts more than that of the library, which comes along with the profile otherwise.
+    let usual = ControllerLayout { size: [200.0, 50.0], ..layout.clone() };
+    let mut others = library("Dimmer", &["Small"]);
+    others.add_layout(usual.clone());
+    let shown = |library| folder.open("new.qxw", library).show.layouts["Maker My Pads"].clone();
+    assert_eq!(*shown(&others), layout);
+    let mut changed = profile.clone();
+    changed.controls.insert(99, ProfileControl::default());
+    let mut third = library("Dimmer", &["Small"]);
+    third.add_profile(changed);
+    let skipped = folder.open("new.qxw", &third).skipped;
+    let misfit = Skipped::Layout { profile: "Maker My Pads".into() };
+    assert!(skipped.contains(&misfit), "{skipped:?}");
 
     // Nobody has to copy what QLC+ has.
     let mut known = library("Dimmer", &["Small"]);

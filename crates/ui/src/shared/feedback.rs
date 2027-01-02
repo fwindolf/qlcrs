@@ -4,7 +4,7 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Feedback, InputProfile, InputProtocol, PadLights, Signal};
+use qlcrs_core::{Feedback, InputProfile, InputProtocol, KeyLight, PadLights, Paint, Signal};
 use qlcrs_language::{text, tr, translate};
 
 use crate::shared::choice::{Choice, Choices, choices, show};
@@ -136,8 +136,9 @@ struct FeedbackForm {
     values: Vec<Entity<NumberField>>,
     /// Nothing if the controller has only one kind of light, or if they are chosen elsewhere.
     lights: Option<Entity<LightFields>>,
-    /// The lights by value, with a name and a colour.
-    colours: Vec<(u8, SharedString, u32)>,
+    colours: Vec<KeyLight>,
+    /// The colours are all that this control can show.
+    is_own: bool,
     /// The state that gets the next colour.
     state: usize,
 }
@@ -167,7 +168,11 @@ impl Render for FeedbackForm {
         let has_colours = !self.colours.is_empty();
         let line = |(state, field): (usize, &Entity<NumberField>)| {
             let value = self.value(state, cx);
-            let colour = self.colours.iter().find(|(known, ..)| *known == value);
+            let light = match self.is_own {
+                true => KeyLight::shown(&self.colours, value),
+                false => self.colours.iter().find(|light| light.value == value),
+            };
+            let name = light.filter(|_| self.is_own).map(|light| light.name.clone());
             let chosen = Radio::new(("state", state))
                 .checked(self.state == state)
                 .aria_label(translate(self.states.names()[state]))
@@ -179,14 +184,18 @@ impl Render for FeedbackForm {
                 .gap_2()
                 .children(has_colours.then_some(chosen))
                 .child(field.clone())
-                .children(has_colours.then(|| square(colour.map(|(_, _, colour)| *colour))))
+                .children(has_colours.then(|| square(light.map(|light| light.colour.0))))
+                .children(name.map(|name| div().text_sm().child(name)))
         };
         let lines: Vec<_> = self.values.iter().enumerate().map(line).collect();
         let now = self.value(self.state, cx);
-        let known = self.colours.iter().map(|(value, name, colour)| {
-            let (value, name) = (*value, name.clone());
+        // A palette has too many, and its colours tell them apart.
+        let names_lights = self.is_own && self.colours.len() <= 8;
+        let known = self.colours.iter().map(|light| {
+            let (value, name) = (light.value, &light.name);
             let title = SharedString::from(format!("{value}: {name}"));
-            square(Some(*colour))
+            let text = names_lights.then(|| div().text_sm().child(name.clone()));
+            let light = square(Some(light.colour.0))
                 .id(("light-colour", usize::from(value)))
                 .test_support()
                 .tab_index(0)
@@ -197,12 +206,16 @@ impl Render for FeedbackForm {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                 })
                 .border_color(if now == value { colours(cx).ink } else { line_colour })
-                .on_click(cx.listener(move |this, _, window, cx| this.put(value, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.put(value, window, cx)));
+            h_flex().gap_2().child(light).children(text)
         });
         v_flex()
             .gap_3()
             .children(lines)
-            .children(has_colours.then(|| h_flex().flex_wrap().gap_1().children(known)))
+            .children(has_colours.then(|| {
+                let lights = h_flex().flex_wrap().children(known);
+                if names_lights { lights.gap_4() } else { lights.gap_1() }
+            }))
             .children(self.lights.clone().map(|lights| {
                 v_flex().gap_2().child(div().text_sm().child(tr!("MIDI channel"))).child(lights)
             }))
@@ -210,9 +223,10 @@ impl Render for FeedbackForm {
 }
 
 /// Asks for the values that the controller gets, and for the kinds of light. Buttons have these in
-/// their own window.
+/// their own window. With `lights`, the control can show nothing else.
 pub fn ask_for_feedback(
     profile: Option<&InputProfile>,
+    lights: Option<&[KeyLight]>,
     now: Feedback,
     states: States,
     window: &mut Window,
@@ -224,17 +238,27 @@ pub fn ask_for_feedback(
     let fields =
         names.map(|(name, value)| number(translate(name), value.into(), 0..=255, window, cx));
     let values: Vec<_> = fields.collect();
-    let kinds = kinds_of_light(profile);
-    let lights = (states != States::Button && !kinds.is_empty())
+    let kinds = if lights.is_some() { Vec::new() } else { kinds_of_light(profile) };
+    let fields_of_lights = (states != States::Button && !kinds.is_empty())
         .then(|| cx.new(|cx| LightFields::new(&kinds, now.lights(), states, window, cx)));
-    let colours = profile.into_iter().flat_map(|profile| &profile.colours);
-    let colours = colours.map(|(value, (name, colour))| (*value, name.clone().into(), *colour));
-    let colours = colours.collect();
+    let colours = match lights {
+        Some(lights) => lights.to_vec(),
+        None => {
+            let colours = profile.into_iter().flat_map(|profile| &profile.colours);
+            let light = |(value, (name, colour)): (&u8, &(String, u32))| KeyLight {
+                value: *value,
+                name: name.clone(),
+                colour: Paint(*colour),
+            };
+            colours.map(light).collect()
+        }
+    };
+    let is_own = lights.is_some();
     let form = cx.new(|cx| {
         for field in &values {
             cx.subscribe(field, |_, _, _: &Chosen, cx| cx.notify()).detach();
         }
-        FeedbackForm { states, values, lights, colours, state: 0 }
+        FeedbackForm { states, values, lights: fields_of_lights, colours, is_own, state: 0 }
     });
     let first = form.read(cx).values[0].clone();
     let shown = form.clone();

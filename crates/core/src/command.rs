@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::channels_group;
 use crate::console::{PadLights, check_console, check_widget};
 use crate::{
-    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, CueStack, CueStackId, DefKey, Fixture,
-    FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, GrandMaster, GroupId,
-    InputProfile, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, Scene, Scope,
-    Show, SpareConsole, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
+    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
+    GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor, Palette,
+    PaletteId, PatternRef, Place, Scene, Scope, Show, SpareConsole, StagePlan, StageView,
+    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -76,6 +77,8 @@ pub enum Command {
     ChangePadLights {
         from: PadLights,
         to: PadLights,
+        /// Leaves out keys with lights of their own.
+        by_layout: bool,
     },
     /// Changes widgets, pad lights or the size in the console that is not in use.
     InSpare(Box<Command>),
@@ -94,6 +97,12 @@ pub enum Command {
     PutProfile(Arc<InputProfile>),
     /// A universe that still refers to it works without the profile.
     RemoveProfile(String),
+    /// Says where the controls of a controller are, in place of another layout for the same profile. The show
+    /// must have the profile, and the layout a place for each of its controls. It goes when the profile goes, or
+    /// changes so that it does not fit any more.
+    PutLayout(Arc<ControllerLayout>),
+    /// By the name of its profile.
+    RemoveLayout(String),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -160,6 +169,11 @@ pub enum CommandError {
     TooManyFrames(WidgetId),
     UnknownMidiTemplate(String),
     UnknownProfile(String),
+    UnknownLayout(String),
+    WrongLayout {
+        profile: String,
+        problems: LayoutProblems,
+    },
     ModifierInUse(String),
     /// A side of the stage is 0 or too long.
     InvalidStage,
@@ -237,6 +251,12 @@ impl fmt::Display for CommandError {
                 write!(f, "MIDI template {name} is not in the show")
             }
             Self::UnknownProfile(name) => write!(f, "input profile {name} is not in the show"),
+            Self::UnknownLayout(name) => write!(f, "controller {name} has no layout in the show"),
+            Self::WrongLayout { profile, problems } => {
+                // Whoever shows it ends the sentence.
+                let problems = problems.to_string();
+                write!(f, "the layout of {profile} is wrong: {}", problems.trim_end_matches('.'))
+            }
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::InvalidStage => {
@@ -561,11 +581,12 @@ impl Command {
                 }
                 Ok(undo)
             }
-            Self::ChangePadLights { from, to } => {
+            Self::ChangePadLights { from, to, by_layout } => {
                 let mut undo = Vec::new();
-                for (id, widget) in &mut show.console {
+                for id in show.pads_with_kinds(*by_layout) {
+                    let Some(widget) = show.console.get_mut(&id) else { continue };
                     if widget.pad().is_some_and(|pad| pad.lights() == *from) {
-                        undo.push(Self::PutWidget(*id, widget.clone()));
+                        undo.push(Self::PutWidget(id, widget.clone()));
                         widget.pad_mut().expect("has one").set_lights(*to);
                     }
                 }
@@ -642,15 +663,39 @@ impl Command {
             }
             Self::PutProfile(profile) => {
                 let name = profile.name();
-                Ok(vec![match show.profiles.insert(name.clone(), profile.clone()) {
+                let mut undo = vec![match show.profiles.insert(name.clone(), profile.clone()) {
                     Some(old) => Self::PutProfile(old),
-                    None => Self::RemoveProfile(name),
-                }])
+                    None => Self::RemoveProfile(name.clone()),
+                }];
+                // A layout always fits its profile.
+                if show.layouts.get(&name).is_some_and(|layout| layout.check(profile).is_err()) {
+                    undo.extend(show.layouts.remove(&name).map(Self::PutLayout));
+                }
+                Ok(undo)
             }
             Self::RemoveProfile(name) => {
                 let old = show.profiles.remove(name);
                 let old = old.ok_or_else(|| CommandError::UnknownProfile(name.clone()))?;
-                Ok(vec![Self::PutProfile(old)])
+                let layout = show.layouts.remove(name).map(Self::PutLayout);
+                Ok([Self::PutProfile(old)].into_iter().chain(layout).collect())
+            }
+            Self::PutLayout(layout) => {
+                let name = &layout.profile;
+                let profile = show.profiles.get(name);
+                let profile = profile.ok_or_else(|| CommandError::UnknownProfile(name.clone()))?;
+                layout.check(profile).map_err(|problems| CommandError::WrongLayout {
+                    profile: name.clone(),
+                    problems,
+                })?;
+                Ok(vec![match show.layouts.insert(name.clone(), layout.clone()) {
+                    Some(old) => Self::PutLayout(old),
+                    None => Self::RemoveLayout(name.clone()),
+                }])
+            }
+            Self::RemoveLayout(name) => {
+                let old = show.layouts.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownLayout(name.clone()))?;
+                Ok(vec![Self::PutLayout(old)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

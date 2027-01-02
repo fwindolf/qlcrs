@@ -76,6 +76,7 @@ QLC+ has only one. The second lets a user rebuild the console while the show run
 | input-several | 5 | connects several controls to one widget | each of them works |
 | input-pages | 4 5 | uses the same control on different pages of a frame | only the page that is shown reacts |
 | feedback-custom | 4 5 | sets the values the controller gets for off, on and "started elsewhere" | it gets them in these states |
+| feedback-of-key | own | sets the feedback of a key that shows less than the others of its controller, in the modern look | only what it can show is offered |
 | feedback-defaults | own | sets the kind of light for off, on and "started elsewhere" once for the whole project | every button without a light of its own sends them in its own colour, also after a change, and in QLC+ 4 after saving |
 | feedback-defaults-next-show | own | uses the first pad in another show | it has the kinds of light that the user set last for all pads, if its controller has them |
 | feedback-colour-table | 4 5 | picks these values by colour from the table of the profile | the value of the colour is sent |

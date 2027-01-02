@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::duration;
 use crate::{
-    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize, CueStack,
-    CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId, InputProfile, Level, Matrix,
-    Merge, Modifier, Monitor, Palette, PaletteId, Place, Scope, Script, SpareConsole, StagePlan,
-    Timeline, Universe, Widget, WidgetId,
+    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize,
+    ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId,
+    InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette, PaletteId, Place, Scope,
+    Script, SpareConsole, StagePlan, Timeline, Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -606,6 +606,9 @@ pub struct Show {
     /// By the name that universes refer to.
     #[serde(default)]
     pub profiles: BTreeMap<String, Arc<InputProfile>>,
+    /// Where the controls of controllers are, by the names of their profiles. Each fits its profile.
+    #[serde(default)]
+    pub layouts: BTreeMap<String, Arc<ControllerLayout>>,
     #[serde(default)]
     pub console: Console,
     #[serde(default)]

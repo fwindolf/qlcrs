@@ -111,7 +111,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | External input and key, a part of all settings | panel | inputselectionwidget | `input-detect`, `input-choose`, `input-remove`, `input-key` | Virtual Console: button properties, partly: without `input-remove` | yes |
 | Key combination | dialog | assignhotkey | `input-key` | Virtual Console: button properties | yes |
 | Select an input channel | dialog | selectinputchannel | `input-choose` | Virtual Console: button properties | yes |
-| Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel` | Virtual Console: custom feedback | yes |
+| Custom feedback | dialog | customfeedbackdialog | `feedback-custom`, `feedback-colour-table`, `feedback-midi-channel`, `feedback-of-key` | Virtual Console: custom feedback, partly: without `feedback-of-key` | yes |
 | Select a widget | dialog | virtualconsole/vcwidgetselection | `trigger-target`, `dump-to-widget` | Virtual Console: audio triggers, partly: without `dump-to-widget` | yes |
 | Button in operation | widget | virtualconsole/vcbutton | `button-toggle`, `button-flash`, `button-blackout`, `button-stop-all`, `button-started-elsewhere`, `button-takes-over`, `button-no-function`, `button-icon` | no | yes |
 | Button properties | dialog | virtualconsole/vcbuttonproperties | `console-rename`, `console-properties`, `console-cancel-properties`, `button-toggle`, `button-flash`, `button-flash-options`, `button-blackout`, `button-stop-all`, `button-start-level`, `button-label-from-function`, `button-label-choice` | Virtual Console: button properties, partly: without `button-flash-options`, `button-label-from-function` | yes |
@@ -157,7 +157,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | --- | --- | --- | --- | --- | --- |
 | Universes, with add, delete and name | tab | inputoutputmanager | `universe-add`, `universe-delete`, `universe-rename`, `universe-passthrough`, `input-activity` | Inputs/Outputs | yes |
 | Tab Mapping: devices with input, output and feedback | tab | inputoutputpatcheditor | `universe-output`, `universe-input`, `universe-feedback`, `universe-disconnect`, `device-list`, `device-replug`, `device-missing`, `device-same-model`, `loopback` | Inputs/Outputs, partly: without `device-replug` | partly |
-| Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own` | Inputs/Outputs | yes |
+| Tab Profile | tab | inputoutputpatcheditor | `profile-choose`, `profile-delete`, `profile-own`, `controller-picture` | Inputs/Outputs, partly: without `controller-picture` | yes |
 | Tab Audio | tab | inputoutputpatcheditor | `audio-input`, `audio-output` | Inputs/Outputs | yes |
 | Input profile editor: General, Input Mapping, Colors, MIDI Channels | dialog | inputprofileeditor | `profile-edit`, `profile-detect`, `profile-control-kind`, `profile-relative`, `profile-extra-press`, `profile-feedback-defaults`, `profile-colours` | Inputs/Outputs: input profile editor, partly: without `profile-edit`, `profile-detect`, `profile-control-kind` | yes |
 | A channel of an input profile | dialog | inputchanneleditor | `profile-edit`, `profile-control-kind` | no | yes |

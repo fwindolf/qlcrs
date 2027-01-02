@@ -46,6 +46,7 @@ The app has two looks, and the button beside the one for light and dark switches
 - The console has thin borders around buttons that are off. One that is on is filled with `live-soft` if it has no colour of its own, and a large one has a small play icon. Frames and widgets other than buttons are cards without a line around them. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
+- Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
 A new screen takes its colours, sizes and icons from `theme.rs` and `icons.rs`, and then works in both. Look at it in both, in light and dark.
@@ -59,7 +60,7 @@ Console widgets can carry their own background, picture, font and text colour, a
 Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, macOS and Linux. It was drawn to keep 0 and O, and 1, l and I apart, which matters for addresses read in the dark.
 
 - `title` once per page, `heading` for panels and frames, `label` for names and buttons, `body` for sentences, `caption` for second lines.
-- Nothing is smaller than 12px.
+- Nothing is smaller than 12px, except what is printed on a drawn controller, where a tooltip has the same name.
 - Every number that changes or sits in a column uses `number` or `readout`, with tabular figures, so it does not jitter.
 - The system font is what GPUI Kit advises. This one replaces it on purpose, for the reason above.
 - Sentence case everywhere. No capitals for emphasis.
@@ -69,7 +70,7 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 - Space comes from the `space-*` steps only. In GPUI these are `gap_1` to `gap_8` and `p_1` to `p_8`. Tight inside a group, one step more between groups.
 - Controls are `control` high. Buttons use the arrow pointer, only links use the hand. What is touched during a show is `control-lg` or more. Nothing clickable is under `control-sm`.
 - `radius-md` for controls and cards, `radius-lg` for what contains them, `radius-sm` for swatches and caps. Full rounds are only for lamps, knobs, toggles and status dots.
-- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames.
+- Layers are told apart by fill (`ground`, `surface`, `raised`). Only what floats has `shadow-float`. No gradients, no glass, no glow, except the light of a lamp. What looks like a real thing in QLC+ 4 keeps its shading in the classic look: faders with their handles, and the headers of frames. A drawn controller (`device-*`) is only in the modern look and looks like the real one, from the colours in its layout: a key has exactly the colour of its light and glows around itself only while it is lit, and nothing outside of the drawing takes its colours.
 - Do not nest a card in a card.
 - A function or button is a card because it is an object that can be pressed, dragged and dropped. Settings, text and sections are not cards.
 - Facts in one line are joined with commas, not with dots in the middle.
@@ -229,7 +230,7 @@ A screen passes when every answer is yes.
 9. Are the user's colours, fonts and pictures drawn as chosen, and unchanged in the file?
 10. Are empty, loading, disabled, disconnected, long-name and hundreds-of-items cases drawn?
 11. Does every control work with the keyboard, show its focus, and have an accessible name?
-12. Is there one main action at most, no card in a card, no gradient but those of faders and frame headers, no coloured icon tile, no decoration?
+12. Is there one main action at most, no card in a card, no gradient but those of faders, frame headers and drawn controllers, no coloured icon tile, no decoration?
 13. Does everything that can be dragged show where it will go, work without the mouse and undo in one step?
 14. Do nested lists, search and selection behave as described, also with a filter on?
 15. Is there one page title, and does every sentence say something the screen does not already show?

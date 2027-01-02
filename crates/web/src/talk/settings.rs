@@ -133,7 +133,7 @@ impl Talk<'_> {
                     self.questions.push_back((id, Asked::Profile(*universe)));
                     self.setups.answer = Some(id);
                 }
-                name => self.use_profile(*universe, name.clone(), None)?,
+                name => self.use_profile(*universe, name.clone(), Vec::new())?,
             },
         }
         Ok(true)
@@ -149,7 +149,7 @@ impl Talk<'_> {
         &mut self,
         universe: u16,
         name: Option<String>,
-        put: Option<qlcrs_core::Command>,
+        put: Vec<qlcrs_core::Command>,
     ) -> io::Result<()> {
         let show = self.mirror.now.show.clone();
         let old = show.universes.get(&universe).filter(|old| old.input.is_some());

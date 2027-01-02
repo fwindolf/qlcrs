@@ -3,8 +3,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use qlcrs_api::{FixtureType, LibraryItem, LibraryKey, LibraryList, ProfileEntry, write_whole};
-use qlcrs_core::{DefKey, FixtureDef, InputProfile, Modifier};
-use qlcrs_qlc::{Library, is_made_up, read_fixture, write_fixture, write_modifier, write_profile};
+use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, InputProfile, Modifier};
+use qlcrs_qlc::{
+    Library, is_made_up, read_fixture, write_fixture, write_layout, write_modifier, write_profile,
+};
 
 /// The library, which clients can add to.
 pub struct Shelf(Mutex<(Arc<Library>, Arc<LibraryList>)>);
@@ -64,6 +66,23 @@ impl Shelf {
         write_whole(&file, write_profile(&profile).as_bytes())
             .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
         library.put_own_profile(profile, file);
+        shelf.1 = list(&shelf.0).into();
+        Ok(())
+    }
+
+    pub fn save_layout(&self, layout: Arc<ControllerLayout>) -> Result<(), String> {
+        let mut shelf = self.lock();
+        let library = Arc::make_mut(&mut shelf.0);
+        let Some(profile) = library.profile(&layout.profile) else {
+            let name = &layout.profile;
+            return Err(format!("\u{201c}{name}\u{201d} is not in the library of QLC+."));
+        };
+        layout.check(profile).map_err(|problems| problems.to_string())?;
+        let file = library.file_of_layout(profile);
+        let file = file.ok_or("There is no place for its file on this computer.")?;
+        write_whole(&file, write_layout(&layout).as_bytes())
+            .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+        library.put_own_layout(layout, file);
         shelf.1 = list(&shelf.0).into();
         Ok(())
     }
@@ -159,6 +178,7 @@ fn list(library: &Library) -> LibraryList {
         own_modifiers: library.own_modifiers().cloned().collect(),
         scripts: library.scripts().cloned().collect(),
         profiles: profiles.collect(),
+        layouts: library.layouts().cloned().collect(),
         midi_templates: library.midi_templates().cloned().collect(),
     }
 }
@@ -173,7 +193,11 @@ pub fn item(library: &Library, key: &LibraryKey) -> Result<LibraryItem, String> 
         }
         LibraryKey::Script(name) => (library.script(name).cloned().map(LibraryItem::Script), name),
         LibraryKey::Profile(name) => {
-            (library.profile(name).cloned().map(LibraryItem::Profile), name)
+            let item = library.profile(name).map(|profile| LibraryItem::Profile {
+                profile: profile.clone(),
+                layout: library.fitting_layout(profile).cloned(),
+            });
+            (item, name)
         }
         LibraryKey::MidiTemplate(name) => {
             (library.midi_template(name).cloned().map(LibraryItem::MidiTemplate), name)

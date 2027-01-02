@@ -324,7 +324,7 @@ fn touches(edited: &BTreeSet<Part>, part: &Part) -> bool {
 }
 
 fn is_device(part: &Part) -> bool {
-    matches!(part, Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_))
+    matches!(part, Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) | Part::Layout(_))
 }
 
 fn check_name(name: &str) -> Result<(), String> {

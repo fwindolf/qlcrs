@@ -13,7 +13,9 @@ use qlcrs_core::{
 };
 use qlcrs_qlc::{read_profile, write_profile};
 use qlcrs_ui::session::{ControlUsed, SoundLevel};
+use qlcrs_ui::settings::Skin;
 use qlcrs_ui::testing::own_library;
+use qlcrs_ui::theme::{change_skin, skin};
 
 use adapters::{artnet_input, artnet_nodes, device_replug, loopback, midi_clock, os2l, osc, sacn};
 
@@ -54,6 +56,7 @@ pub fn tests() -> Vec<Test> {
         profile_extra_press,
         profile_feedback_defaults,
         profile_colours,
+        controller_picture,
         profile_delete,
     ]
 }
@@ -850,6 +853,37 @@ fn profile_colours() {
         profile.colours == [(5, ("White".into(), 0xff_ffff))].into()
             && profile.variants == [(6, "Full".into())].into()
             && pad.variant == Some(6)
+    });
+}
+
+fn controller_picture() {
+    in_devices("story-controller-picture", |screen, cx| {
+        let pad = SharedString::from("controller 7");
+        open_tab(screen, 1, cx);
+        select(screen, 1, cx);
+        // The one in the show has no layout.
+        screen.settle(cx);
+        assert!(!is_there(screen, "controller", cx));
+        // To look at it, nobody has to choose it.
+        click(screen, "profile-row Maker Pads", cx);
+        screen.settle(cx);
+        assert_eq!(is_there(screen, "controller", cx), cx.update(|cx| skin(cx)) == Skin::Modern);
+        cx.update(|cx| change_skin(Skin::Modern, cx));
+        until_there(screen, pad.clone(), cx);
+        screen.session.read_with(cx, |session, _| assert!(session.now().show.layouts.is_empty()));
+        click(screen, "profile Maker Pads", cx);
+        // The show takes it along.
+        screen.wait(cx, |session| session.now().show.layouts.contains_key("Maker Pads"));
+        until_there(screen, pad.clone(), cx);
+        let used = ControlUsed { universe: 1, channel: 7, value: 255, name: None };
+        screen.session.update(cx, |_, cx| cx.emit(used));
+        until_there(screen, SharedString::from("controller used 7"), cx);
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        screen.settle(cx);
+        assert!(!is_there(screen, SharedString::from("controller used 7"), cx));
+        click(screen, "profile-row None", cx);
+        screen.settle(cx);
+        assert!(!is_there(screen, "controller", cx));
     });
 }
 

@@ -5,8 +5,11 @@ use std::time::Duration;
 
 use gpui_kit::ElementId;
 use qlcrs_core::{Control, Feedback, InputProfile, PadLights, ProfileControl, Signal, Universe};
+use qlcrs_qlc::read_layout;
 use qlcrs_ui::session::ControlUsed;
 use qlcrs_ui::settings;
+use qlcrs_ui::settings::Skin;
+use qlcrs_ui::theme::change_skin;
 
 use super::*;
 use crate::engine::connections::{Device, find};
@@ -23,6 +26,7 @@ pub fn tests() -> Vec<Test> {
         feedback_on_open,
         feedback_colour_table,
         feedback_midi_channel,
+        feedback_of_key,
         feedback_defaults,
         feedback_defaults_next_show,
         button_label_from_function,
@@ -342,6 +346,46 @@ fn feedback_colour_table() {
     });
 }
 
+fn feedback_of_key() {
+    designing("story-feedback-of-key", |screen, cx| {
+        connect(screen, cx);
+        let layout = r##"{"profile": "Test Pads", "size": [50, 50], "controls": [
+            {"first": 7, "at": [10, 10], "shape": "round", "size": [9, 9],
+             "lights": [{"value": 3, "name": "On", "colour": "#ff0000"}]},
+            {"first": 8, "at": [30, 10], "shape": "round", "size": [9, 9], "lights": []}]}"##;
+        let layout = Command::PutLayout(Arc::new(read_layout(layout).unwrap()));
+        apply(screen, vec![layout, Command::PutWidget(A, by_pad(7))], cx);
+        screen.wait(cx, |session| trigger(session, A).control.is_some());
+        // The classic look offers the same as QLC+.
+        cx.update(|cx| change_skin(Skin::Classic, cx));
+        open(screen, cx);
+        assert!(is_there(screen, "own-lights", cx));
+        screen.click("take", cx);
+        settle(screen, cx);
+        cx.update(|cx| change_skin(Skin::Modern, cx));
+        open(screen, cx);
+        // It cannot blink as the others can.
+        assert!(!is_there(screen, "own-lights", cx));
+        screen.click("input-feedback", cx);
+        cx.run_until_parked();
+        assert!(!is_there(screen, ("light-colour", 21_usize), cx));
+        screen.click(("state", 1_usize), cx);
+        screen.click(("light-colour", 3_usize), cx);
+        take(screen, cx);
+        screen.click("take", cx);
+        let on = |session: &Session| trigger(session, A).control.unwrap().feedback.on.value;
+        screen.wait(cx, |session| on(session) == 3);
+
+        settle(screen, cx);
+        apply(screen, vec![Command::PutWidget(A, by_pad(8))], cx);
+        screen.wait(cx, |session| connected(session) == Some((1, 8)));
+        open(screen, cx);
+        screen.click("input-feedback", cx);
+        cx.run_until_parked();
+        assert!(!is_there(screen, ("state", 1_usize), cx));
+    });
+}
+
 fn feedback_midi_channel() {
     with_pad("story-feedback-lights", |screen, cx| {
         let lights = |session: &Session| trigger(session, A).control.unwrap().feedback.lights();
@@ -455,7 +499,7 @@ fn feedback_defaults_next_show() {
             console.into_iter().filter_map(strip).collect()
         });
         apply(screen, without_pads, cx);
-        screen.wait(cx, |session| PadLights::usual(&session.now().show.console).is_none());
+        screen.wait(cx, |session| PadLights::usual(&session.now().show, false).is_none());
         screen.click(on(A), cx);
         screen.press(&["main-e"], cx);
         screen.click("input-detect", cx);

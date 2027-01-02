@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FunctionId, InputProfile,
-    InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part, Position,
-    RdmAnswer, RdmQuestion, Scope, Show, SimpleDeskAction, SimpleDeskState, SoundDevices,
+    Command, ControllerLayout, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FunctionId,
+    InputProfile, InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part,
+    Position, RdmAnswer, RdmQuestion, Scope, Show, SimpleDeskAction, SimpleDeskState, SoundDevices,
     SoundInfo, Staged, Values, VideoInfo, Waveform, WidgetId,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 56;
+pub const VERSION: u32 = 57;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -131,6 +131,9 @@ pub enum Request {
     SaveProfile(Arc<InputProfile>),
     /// Deletes an input profile that [`Self::SaveProfile`] kept. One of QLC+ with this name counts again.
     DeleteProfile(String),
+    /// Keeps the layout of a controller for all projects, in place of another one for this profile. The
+    /// library must have the profile, and the layout a place for each of its controls.
+    SaveLayout(Arc<ControllerLayout>),
     /// Keeps a fixture definition for all projects. Shows keep the one that they have.
     SaveDefinition {
         definition: Arc<FixtureDef>,
@@ -326,6 +329,8 @@ pub struct LibraryList {
     pub own_modifiers: BTreeSet<String>,
     pub scripts: Vec<String>,
     pub profiles: Vec<ProfileEntry>,
+    /// The names of the profiles whose controllers have a layout.
+    pub layouts: BTreeSet<String>,
     pub midi_templates: Vec<String>,
 }
 
@@ -366,9 +371,23 @@ pub enum LibraryItem {
     Modifier(Arc<Modifier>),
     /// The source.
     Script(Arc<str>),
-    Profile(Arc<InputProfile>),
+    /// A layout that does not fit the profile is left out.
+    Profile {
+        profile: Arc<InputProfile>,
+        layout: Option<Arc<ControllerLayout>>,
+    },
     /// The message that it sends.
     MidiTemplate(Vec<u8>),
+}
+
+impl LibraryItem {
+    /// Puts a profile into a show, with its layout.
+    pub fn put_profile(
+        profile: Arc<InputProfile>,
+        layout: Option<Arc<ControllerLayout>>,
+    ) -> Vec<Command> {
+        [Command::PutProfile(profile)].into_iter().chain(layout.map(Command::PutLayout)).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

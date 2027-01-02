@@ -50,6 +50,8 @@ pub enum Skipped {
     UnknownMidiTemplate { template: String },
     /// The input profile was not found, so its lights and the names of its controls are missing.
     UnknownProfile { profile: String },
+    /// The drawing of a controller, because its profile is another one on this computer.
+    Layout { profile: String },
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// A fixture, group, palette or function has the number that QLC+ uses for none.
@@ -103,6 +105,9 @@ impl fmt::Display for Skipped {
             }
             Self::UnknownMidiTemplate { template } => {
                 write!(f, "MIDI template {template} not found")
+            }
+            Self::Layout { profile } => {
+                write!(f, "the layout of {profile} does not fit its input profile any more")
             }
             Self::UnknownProfile { profile } => write!(f, "input profile {profile} not found"),
             Self::UnknownScript { name, script, .. } => {
@@ -260,6 +265,8 @@ pub fn read_project_with(
     import.skipped.extend(skipped);
     import.original.spare = spare;
     companion.complete_locks(&mut import.show);
+    let misfits = companion.complete_layouts(&mut import.show);
+    import.skipped.extend(misfits.into_iter().map(|profile| Skipped::Layout { profile }));
     Ok(import)
 }
 
@@ -382,6 +389,9 @@ impl Import {
                 let other = companion.profiles.iter().find(|other| other.name() == *name);
                 if let Some(profile) = library.profile(name).or(other) {
                     self.show.profiles.insert(name.clone(), profile.clone());
+                    if let Some(layout) = library.fitting_layout(profile) {
+                        self.show.layouts.insert(name.clone(), layout.clone());
+                    }
                 } else {
                     self.skipped.push(Skipped::UnknownProfile { profile: name.clone() });
                 }

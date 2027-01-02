@@ -209,14 +209,16 @@ impl<'a> Draft<'a> {
         if is_there {
             return Ok(());
         }
-        let command = match (&key, self.link.library_item(key.clone())?) {
+        let commands = match (&key, self.link.library_item(key.clone())?) {
             (LibraryKey::Script(name), LibraryItem::Script(source)) => {
-                Command::PutScript(name.clone(), source)
+                vec![Command::PutScript(name.clone(), source)]
             }
-            (_, LibraryItem::Profile(profile)) => Command::PutProfile(profile),
+            (_, LibraryItem::Profile { profile, layout }) => {
+                LibraryItem::put_profile(profile, layout)
+            }
             _ => return Err("QLCrs gave something else than what was asked for.".into()),
         };
-        self.run(vec![command])
+        self.run(commands)
     }
 }
 

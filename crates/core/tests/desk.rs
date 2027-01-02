@@ -944,12 +944,16 @@ fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
     ];
     let mut rig = Rig::new(widgets);
     rig.playback.take_lights();
-    assert_eq!(PadLights::usual(&rig.history.show().console), Some(dim));
+    assert_eq!(PadLights::usual(rig.history.show(), false), Some(dim));
     let before = rig.history.show().clone();
 
     let new = lights(2, 5, Some(10));
     rig.history
-        .apply("test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .apply(
+            "test",
+            "Lights",
+            vec![Command::ChangePadLights { from: dim, to: new, by_layout: false }],
+        )
         .unwrap();
     rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
     let shown = rig.playback.take_lights();
@@ -972,7 +976,7 @@ fn pad_lights_that_no_button_has_cannot_change() {
     let error = history.apply(
         "test",
         "Lights",
-        vec![Command::ChangePadLights { from: lights, to: lights }],
+        vec![Command::ChangePadLights { from: lights, to: lights, by_layout: false }],
     );
     assert_eq!(error, Err(CommandError::NoPads));
 }

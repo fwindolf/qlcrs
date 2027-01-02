@@ -24,6 +24,7 @@ mod group;
 mod history;
 mod java_script;
 mod join;
+mod layout;
 mod matrix;
 mod matrix_widget;
 mod meaning;
@@ -85,6 +86,10 @@ pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
 pub use history::{History, Left, Purpose, Revision, Task, TaskUndo, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use join::{Join, Question};
+pub use layout::{
+    ControlGrid, ControlShape, ControllerCase, ControllerLayout, DeadPart, KeyLight, LayoutProblem,
+    LayoutProblems, Paint, PlacedControl, PrintedText, TextSide, TextWeight,
+};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
     PatternSource, PictureMotion, Pixels, TextMotion, inks, matrix_steps,

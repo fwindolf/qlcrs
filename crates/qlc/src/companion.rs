@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, DefKey, Fixture, FixtureDef, FixtureId, Function, FunctionId,
-    FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show, SpareConsole, TempoMap,
-    Timeline,
+    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, Function,
+    FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show, SpareConsole,
+    TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::console::read_console;
+use crate::layout::SHIPPED;
 use crate::project::{Import, Skipped};
 use crate::write::{Element, OriginalConsole, PlaceId, saved_tempo};
 use crate::xml::{child, parse};
@@ -18,7 +19,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -37,6 +38,8 @@ pub struct Companion {
     pub modifiers: Vec<Arc<Modifier>>,
     /// The input profiles, because another computer may not have them.
     pub profiles: Vec<Arc<InputProfile>>,
+    /// Where the controls of their controllers are.
+    layouts: Vec<Arc<ControllerLayout>>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -139,6 +142,8 @@ struct File {
     #[serde(default)]
     profiles: Vec<String>,
     #[serde(default)]
+    layouts: Vec<Arc<ControllerLayout>>,
+    #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
     tempos: Vec<TempoRest>,
@@ -197,6 +202,9 @@ impl Companion {
         let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
         let profiles: BTreeSet<_> =
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
+        let layouts = profiles.iter().filter_map(|name| show.layouts.get(*name));
+        // What comes with QLCrs stays out, so that the show gets its next version, too.
+        let layouts = layouts.filter(|layout| !SHIPPED.contains(layout)).cloned().collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
         let locks = show.locks.iter().map(|lock| match lock {
@@ -205,7 +213,18 @@ impl Companion {
             lock => lock.clone(),
         });
         let locks = locks.collect();
-        Self { definitions, modifiers, profiles, places, tempos, notes, beats, spare, locks }
+        Self {
+            definitions,
+            modifiers,
+            profiles,
+            layouts,
+            places,
+            tempos,
+            notes,
+            beats,
+            spare,
+            locks,
+        }
     }
 
     /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan. Returns
@@ -272,6 +291,8 @@ impl Companion {
             definitions: _,
             modifiers: _,
             profiles: _,
+            // QLC+ has no use for them.
+            layouts: _,
             places,
             tempos,
             notes,
@@ -387,6 +408,22 @@ impl Companion {
         show.locks = self.locks.iter().filter(is_there).cloned().collect();
     }
 
+    /// Gives controllers their own layouts instead of those of the library. Returns the profiles of those that do not
+    /// fit any more.
+    pub(crate) fn complete_layouts(&self, show: &mut Show) -> Vec<String> {
+        let mut misfits = Vec::new();
+        for layout in &self.layouts {
+            let profile = show.profiles.get(&layout.profile);
+            match profile.map(|profile| layout.check(profile)) {
+                Some(Ok(())) => _ = show.layouts.insert(layout.profile.clone(), layout.clone()),
+                Some(Err(_)) => misfits.push(layout.profile.clone()),
+                // The project does not use it any more.
+                None => {}
+            }
+        }
+        misfits
+    }
+
     /// Where the companion of a project is.
     pub fn path(project: &Path) -> PathBuf {
         let mut path = OsString::from(project);
@@ -407,6 +444,7 @@ impl Companion {
         let file: File = serde_json::from_str(file).map_err(damaged)?;
         let mut companion = Self {
             modifiers: file.modifiers,
+            layouts: file.layouts,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
@@ -438,6 +476,7 @@ impl Companion {
             fixtures,
             modifiers: self.modifiers.clone(),
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
+            layouts: self.layouts.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
@@ -455,6 +494,7 @@ impl Companion {
         self.definitions.is_empty()
             && self.modifiers.is_empty()
             && self.profiles.is_empty()
+            && self.layouts.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()

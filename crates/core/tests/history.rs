@@ -17,6 +17,32 @@ fn with_channels_groups(ids: &[u32]) -> Function {
     function(FunctionKind::Scene(Scene { channels_groups, ..Scene::default() }))
 }
 
+fn pad_layout(width: f32) -> ControllerLayout {
+    let pad = ControlGrid {
+        first: 0,
+        grid: [1, 1],
+        next: [1, 0],
+        at: [10.0, 10.0],
+        every: [0.0; 2],
+        shape: ControlShape::Round,
+        size: [5.0, 5.0],
+        colour: None,
+        line: None,
+        rim: None,
+        on: Vec::new(),
+        below: Vec::new(),
+        lights: None,
+    };
+    ControllerLayout {
+        profile: "Maker Pads".into(),
+        size: [width, 20.0],
+        case: ControllerCase::default(),
+        text: Vec::new(),
+        parts: Vec::new(),
+        controls: vec![pad],
+    }
+}
+
 #[test]
 fn every_edit_can_be_undone_and_repeated() {
     let mut history = rig();
@@ -34,6 +60,15 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::RemoveMidiTemplate("Pads".into())],
         vec![Command::PutProfile(Arc::default())],
         vec![Command::PutProfile(Arc::new(InputProfile { note_off: true, ..Default::default() }))],
+        vec![Command::PutProfile(Arc::new(InputProfile {
+            manufacturer: "Maker".into(),
+            model: "Pads".into(),
+            controls: [(0, ProfileControl::default())].into(),
+            ..Default::default()
+        }))],
+        vec![Command::PutLayout(Arc::new(pad_layout(20.0)))],
+        vec![Command::PutLayout(Arc::new(pad_layout(30.0)))],
+        vec![Command::RemoveLayout("Maker Pads".into())],
         vec![Command::RemoveProfile(" ".into())],
         vec![Command::SetConsoleSize(ConsoleSize { width: 800, height: 600 })],
         vec![Command::SetStagePlan(StagePlan { size: [9, 9, 9], ..StagePlan::default() })],
@@ -80,6 +115,30 @@ fn every_edit_can_be_undone_and_repeated() {
         assert_eq!(history.show(), state);
     }
     assert!(!history.can_redo());
+}
+
+#[test]
+fn a_layout_goes_when_its_profile_does_not_fit_any_more() {
+    let profile = |channels: u32| {
+        let controls = (0..channels).map(|channel| (channel, ProfileControl::default())).collect();
+        let (manufacturer, model) = ("Maker".into(), "Pads".into());
+        let profile = InputProfile { manufacturer, model, controls, ..InputProfile::default() };
+        Command::PutProfile(Arc::new(profile))
+    };
+    let mut history = rig();
+    let layout = Command::PutLayout(Arc::new(pad_layout(20.0)));
+    history.apply("test", "Draw", vec![profile(1), layout]).unwrap();
+    let before = history.show().clone();
+    for edit in [Command::RemoveProfile("Maker Pads".into()), profile(2)] {
+        history.apply("test", "Edit", vec![edit]).unwrap();
+        let after = history.show().clone();
+        assert!(after.layouts.is_empty());
+        history.undo().unwrap();
+        assert_eq!(history.show(), &before);
+        history.redo().unwrap();
+        assert_eq!(history.show(), &after);
+        history.undo().unwrap();
+    }
 }
 
 #[test]

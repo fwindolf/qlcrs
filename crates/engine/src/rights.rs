@@ -124,7 +124,10 @@ pub fn check(
             allow(rights, Right::EditDevices)
         }
         // These count for all projects.
-        Request::SetSoundDevices(_) | Request::SaveProfile(_) | Request::DeleteProfile(_) => {
+        Request::SetSoundDevices(_)
+        | Request::SaveProfile(_)
+        | Request::SaveLayout(_)
+        | Request::DeleteProfile(_) => {
             by_user()?;
             allow(rights, Right::EditDevices)
         }
@@ -238,7 +241,9 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::InSpare(_)
         | Part::Spare
         | Part::Consoles => Right::EditConsole,
-        Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) => Right::EditDevices,
+        Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) | Part::Layout(_) => {
+            Right::EditDevices
+        }
         Part::Locks => Right::Administer,
     };
     allow(rights, right)

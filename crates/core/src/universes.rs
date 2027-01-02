@@ -1,8 +1,9 @@
 //! The list of universes, and the commands that change it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Command, Show, Universe};
+use crate::{Command, KeyLight, Show, Universe, WidgetId, WidgetKind};
 
 /// QLC+ has as many in a new project.
 const AT_FIRST: u16 = 4;
@@ -19,6 +20,47 @@ impl Show {
             Some(universe) if !universe.name.is_empty() => universe.name.clone(),
             _ => format!("Universe {}", u32::from(id) + 1),
         }
+    }
+
+    /// What a control can show, if that is less than the profile of its universe says.
+    pub fn key_lights(&self, universe: u16, channel: u32) -> Option<&[KeyLight]> {
+        let profile = self.universes.get(&universe)?.profile.as_ref()?;
+        self.layouts.get(profile)?.lights(channel)
+    }
+
+    /// The buttons whose pads can show the kinds of light of their controller, such as dim or blinking. QLC+ thinks
+    /// that all can, and only layouts know better.
+    pub fn pads_with_kinds(&self, by_layout: bool) -> Vec<WidgetId> {
+        let pads = self.console.iter().filter(|(_, widget)| match &widget.kind {
+            WidgetKind::Button(button) => button.trigger.control.is_some_and(|control| {
+                !by_layout || self.key_lights(control.universe, control.channel).is_none()
+            }),
+            _ => false,
+        });
+        pads.map(|(id, _)| *id).collect()
+    }
+
+    /// The colours that the controller of this universe shows while the functions of its buttons run, as 0xRRGGBB
+    /// and by channel.
+    pub fn pad_colours(&self, universe: u16) -> BTreeMap<u32, u32> {
+        let name = self.universes.get(&universe).and_then(|universe| universe.profile.as_ref());
+        let Some(profile) = name.and_then(|name| self.profiles.get(name)) else {
+            return BTreeMap::new();
+        };
+        let buttons = self.console.values().filter_map(|widget| match &widget.kind {
+            WidgetKind::Button(button) => button.trigger.control.as_ref(),
+            _ => None,
+        });
+        let here = buttons.filter(|control| control.universe == universe);
+        here.filter_map(|control| {
+            let value = Some(profile.feedback(control).on.value).filter(|value| *value > 0)?;
+            let colour = match self.key_lights(universe, control.channel) {
+                Some(lights) => KeyLight::shown(lights, value)?.colour.0,
+                None => profile.colours.get(&value)?.1,
+            };
+            Some((control.channel, colour))
+        })
+        .collect()
     }
 
     /// Changes a universe. The first change puts all others of the list in the show, too, so that

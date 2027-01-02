@@ -32,8 +32,12 @@ pub fn texts(list: &Value) -> Vec<&str> {
 
 /// The window of the user, and an agent, with an open show.
 pub fn start(test: &str) -> (User, Agent) {
+    start_with(test, Library::default())
+}
+
+pub fn start_with(test: &str, library: Library) -> (User, Agent) {
     let socket = socket(test);
-    let server = Server::listen(&socket, Library::default(), None).unwrap();
+    let server = Server::listen(&socket, library, None).unwrap();
     thread::spawn(move || serve(&mut Engine::new(Show::default(), |_| None), &server));
     let mut user = User::join(&socket);
     user.ask(Request::Open(show_file())).unwrap();

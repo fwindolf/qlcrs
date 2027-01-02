@@ -3,9 +3,10 @@ mod common;
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::{
-    ButtonAction, Command, Function, FunctionId, LiveAction, SpareConsole, Widget, WidgetId,
+    ButtonAction, Command, Function, FunctionId, LiveAction, Part, SpareConsole, Widget, WidgetId,
     WidgetKind,
 };
+use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
 
 /// Other kinds need those before them.
@@ -145,6 +146,26 @@ fn the_check_finds_what_is_dead() {
     assert!(!unused.contains(&"function:3 (Warm)"));
     assert!(!unused.iter().any(|it| it.ends_with("(Prepared)")), "{unused:?}");
     assert!(!check["fixtures_without_a_working_output"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_profile_brings_its_layout_along() {
+    let mut library = Library::default();
+    let profile = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model>
+        <Channel Number="0"><Name>Pad</Name><Type>Button</Type></Channel></InputProfile>"#;
+    library.add_profile(read_profile(profile).unwrap());
+    let layout = r#"{ "profile": "Maker Pads", "size": [50, 40], "controls": [
+        { "first": 0, "at": [10, 10], "shape": "round", "size": [8, 8] } ] }"#;
+    library.add_layout(read_layout(layout).unwrap());
+    let (mut user, mut agent) = start_with("layout", library);
+    let change = json!({ "change": "universe:1", "to": { "profile": "Maker Pads" } });
+    agent.call("edit", json!({ "new_task": "Pads", "operations": [change] }));
+    // Devices wait for the user.
+    let change = user.waiting();
+    assert!(change.parts.contains(&Part::Layout("Maker Pads".into())), "{:?}", change.parts);
+    let accept = Request::AcceptChange { change: change.id, parts: change.parts, always: false };
+    user.ask(accept).unwrap();
+    user.until(|now| now.show.layouts.contains_key("Maker Pads"));
 }
 
 #[test]

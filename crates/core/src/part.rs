@@ -40,6 +40,8 @@ pub enum Part {
     Universe(u16),
     MidiTemplate(String),
     Profile(String),
+    /// Of a controller, by the name of its profile.
+    Layout(String),
     /// What no agent may change.
     Locks,
 }
@@ -70,6 +72,7 @@ impl fmt::Display for Part {
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
+            Self::Layout(name) => write!(f, "the layout of {name}"),
             Self::Locks => write!(f, "what is locked"),
         }
     }
@@ -114,6 +117,8 @@ impl Command {
             }
             Self::PutProfile(profile) => Part::Profile(profile.name()),
             Self::RemoveProfile(name) => Part::Profile(name.clone()),
+            Self::PutLayout(layout) => Part::Layout(layout.profile.clone()),
+            Self::RemoveLayout(name) => Part::Layout(name.clone()),
             Self::SetLocks(_) => Part::Locks,
         })
     }
@@ -142,6 +147,7 @@ impl Show {
             Part::Universe(id) => self.universes.contains_key(id),
             Part::MidiTemplate(name) => self.midi_templates.contains_key(name),
             Part::Profile(name) => self.profiles.contains_key(name),
+            Part::Layout(name) => self.layouts.contains_key(name),
             Part::Stage
             | Part::Monitor
             | Part::Startup
@@ -172,9 +178,13 @@ impl Command {
         }
     }
 
-    /// What a universe takes by its name, and does without if it is not there.
+    /// What a universe takes by its name, and does without if it is not there. A layout needs its profile.
     pub(crate) fn names(&self) -> Vec<Part> {
-        let Self::PutUniverse(_, universe) = self else { return Vec::new() };
+        let universe = match self {
+            Self::PutUniverse(_, universe) => universe,
+            Self::PutLayout(layout) => return vec![Part::Profile(layout.profile.clone())],
+            _ => return Vec::new(),
+        };
         let patches = universe.outputs.iter().chain(&universe.input).chain(&universe.feedback);
         let templates = patches.filter_map(|patch| patch.options.get("initmessage"));
         let templates = templates.map(|name| Part::MidiTemplate(name.clone()));
