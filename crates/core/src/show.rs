@@ -8,7 +8,8 @@ use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize,
     ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, FixtureLook,
     GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette,
-    PaletteId, Place, Scope, Script, SpareConsole, StagePlan, Timeline, Universe, Widget, WidgetId,
+    PaletteId, Place, RoomScan, Scope, Script, SpareConsole, StagePlan, Timeline, Universe, Widget,
+    WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -623,6 +624,9 @@ pub struct Show {
     pub grand_master: GrandMaster,
     #[serde(default)]
     pub stage: StagePlan,
+    /// The room around the stage. Without one, nobody knows what it looks like.
+    #[serde(default)]
+    pub scan: Option<RoomScan>,
     #[serde(default)]
     pub monitor: Monitor,
     /// In the order of heads and copies. Fixtures without a place are not on the stage.

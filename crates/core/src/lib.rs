@@ -40,6 +40,7 @@ mod rdm;
 mod remap;
 mod rig;
 mod runner;
+mod scan;
 mod scope;
 mod script;
 mod settings;
@@ -119,6 +120,7 @@ pub use rig::{
     Addition, Corner, LeftOut, LeftOutReason, NewFixtures, NewPanel, Obstacle, add_rig,
     change_fixture,
 };
+pub use scan::RoomScan;
 pub use scope::Scope;
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
 pub use settings::{Press, Setting};

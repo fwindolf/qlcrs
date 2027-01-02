@@ -15,6 +15,8 @@ pub enum Part {
     Modifier(String),
     Fixture(FixtureId),
     Stage,
+    /// The scan of the room around the stage.
+    Scan,
     /// How values and the plan of the stage are shown.
     Monitor,
     /// Where a fixture is on the stage.
@@ -55,6 +57,7 @@ impl fmt::Display for Part {
             Self::Modifier(name) => write!(f, "response curve {name}"),
             Self::Fixture(id) => write!(f, "fixture {}", id.0),
             Self::Stage => write!(f, "the stage"),
+            Self::Scan => write!(f, "the scan of the room"),
             Self::Monitor => write!(f, "the settings of the monitor"),
             Self::Places(id) => write!(f, "the place of fixture {}", id.0),
             Self::Script(name) => write!(f, "script {name}"),
@@ -92,6 +95,7 @@ impl Command {
             Self::RemoveModifier(name) => Part::Modifier(name.clone()),
             Self::PutFixture(id, _) | Self::RemoveFixture(id) => Part::Fixture(*id),
             Self::SetStagePlan(_) => Part::Stage,
+            Self::SetScan(_) => Part::Scan,
             Self::SetMonitor(_) => Part::Monitor,
             Self::PutPlaces(id, _) => Part::Places(*id),
             Self::PutScript(name, _) | Self::RemoveScript(name) => Part::Script(name.clone()),
@@ -154,6 +158,7 @@ impl Show {
             Part::Profile(name) => self.profiles.contains_key(name),
             Part::Layout(name) => self.layouts.contains_key(name),
             Part::Look(key) => self.looks.contains_key(key),
+            Part::Scan => self.scan.is_some(),
             Part::Stage
             | Part::Monitor
             | Part::Startup

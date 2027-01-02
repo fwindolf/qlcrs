@@ -8,7 +8,8 @@ use std::{env, fs};
 use qlcrs_core::{
     Bpm, Command, ControlGrid, ControlKind, ControlShape, ControllerCase, ControllerLayout, DefKey,
     DeviceRef, Fixture, FixtureDef, FixtureId, FixtureLook, Function, FunctionId, FunctionKind,
-    InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Timeline, Universe,
+    InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, RoomScan, Show, Timeline,
+    Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
@@ -715,6 +716,29 @@ fn what_a_fixture_looks_like_goes_along_with_the_show() {
     let saved = running.save("new.qxw", &others).unwrap();
     let name = format!("the look of {}, which is another one in the library", key.0);
     assert_eq!(saved.changed, [name]);
+}
+
+#[test]
+fn the_scan_of_the_room_goes_along_and_is_found_from_another_folder() {
+    let folder = Folder::new("scan");
+    let own = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &own);
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let scan = RoomScan { file: "scans/room.ply".into(), scale: 1.5, turn, at: [1.0, 0.0, 2.0] };
+    running.engine.apply("Test", "Room", vec![Command::SetScan(Some(scan.clone()))]).unwrap();
+    let saved = running.save("new.qxw", &own).unwrap();
+    assert!(saved.unknown.contains(&"the scan of the room".to_owned()), "{:?}", saved.unknown);
+    assert_eq!(folder.open("new.qxw", &own).show.scan.as_ref(), Some(&scan));
+    let damaged = folder.read("new.qxw").replace("1.5", "0.0");
+    folder.write("damaged.qxw", &damaged);
+    let import = folder.open("damaged.qxw", &own);
+    assert_eq!((import.show.scan.clone(), import.skipped), (None, vec![Skipped::Scan]));
+
+    fs::create_dir(folder.0.join("other")).unwrap();
+    running.save("other/new.qxw", &own).unwrap();
+    let file = folder.0.join("scans/room.ply").display().to_string();
+    let opened = folder.open("other/new.qxw", &own).show.scan.clone();
+    assert_eq!(opened, Some(RoomScan { file, ..scan }));
 }
 
 #[test]

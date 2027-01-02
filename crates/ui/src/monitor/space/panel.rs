@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Place, StagePlan};
@@ -66,6 +66,17 @@ pub(super) fn thousandths(metres: f32, plan: &StagePlan) -> u32 {
 
 fn degrees(angle: f32) -> u32 {
     angle.rem_euclid(360.0).round() as u32 % 360
+}
+
+/// Says what is wrong in the column.
+pub(super) fn problem_line(
+    id: &'static str,
+    text: &'static str,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let sign = Icon::new(IconName::TriangleAlert).small().text_color(colours(cx).danger_ink);
+    let line = h_flex().id(id).test_support().items_start().gap_2().child(sign);
+    line.child(div().flex_1().min_w_0().child(text))
 }
 
 impl About {
@@ -247,10 +258,14 @@ impl Space {
         if self.measure.is_some() {
             return self.measuring(side, cx);
         }
+        if self.scanned.fitting.is_some() {
+            return self.fitting(side, cx);
+        }
         let Some(panel) = &self.panel else {
             let text = div().text_color(colours(cx).ink_muted);
             let hint = (!self.lamps.is_empty()).then(|| tr!("Select a fixture to place it"));
-            return side.children(hint.map(|hint| text.child(hint)));
+            let scan = self.about_scan(cx).pt_2();
+            return side.children(hint.map(|hint| text.child(hint))).child(scan);
         };
         let names = named_all(&self.show, &panel.ids);
         let title = div().id("space-title").font_semibold().truncate().child(names.clone());

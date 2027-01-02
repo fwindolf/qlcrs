@@ -22,6 +22,25 @@ fn look(width: f32) -> FixtureLook {
     serde_json::from_str(&case).unwrap()
 }
 
+fn scan(scale: f32) -> RoomScan {
+    RoomScan { file: "room.ply".into(), scale, turn: [0.0, 0.0, 0.0, 1.0], at: [1.0, 0.0, 2.0] }
+}
+
+#[test]
+fn a_scan_needs_a_file_a_size_and_a_direction() {
+    let mut history = rig();
+    for wrong in [
+        RoomScan { file: String::new(), ..scan(1.0) },
+        scan(0.0),
+        scan(f32::NAN),
+        RoomScan { turn: [0.0; 4], ..scan(1.0) },
+        RoomScan { at: [f32::INFINITY, 0.0, 0.0], ..scan(1.0) },
+    ] {
+        let result = history.apply("test", "Room", vec![Command::SetScan(Some(wrong))]);
+        assert!(result.is_err());
+    }
+}
+
 fn pad_layout(width: f32) -> ControllerLayout {
     let pad = ControlGrid {
         first: 0,
@@ -77,6 +96,9 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::PutLook(Arc::new(look(20.0)))],
         vec![Command::PutLook(Arc::new(look(30.0)))],
         vec![Command::RemoveLook(look(30.0).key())],
+        vec![Command::SetScan(Some(scan(1.5)))],
+        vec![Command::SetScan(Some(scan(2.0)))],
+        vec![Command::SetScan(None)],
         vec![Command::RemoveProfile(" ".into())],
         vec![Command::SetConsoleSize(ConsoleSize { width: 800, height: 600 })],
         vec![Command::SetStagePlan(StagePlan { size: [9, 9, 9], ..StagePlan::default() })],

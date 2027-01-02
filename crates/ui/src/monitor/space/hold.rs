@@ -85,7 +85,7 @@ impl Space {
         cx: &mut Context<Self>,
     ) {
         // The head that is measured stays the one that is shown.
-        if self.selected != ids && self.measure.is_none() {
+        if self.selected != ids && !self.is_busy() {
             self.finish_typing(cx);
             // Otherwise, others would go where these were dragged to.
             self.held = None;
@@ -135,7 +135,7 @@ impl Space {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.measure.is_some() {
+        if self.is_busy() {
             return self.start_orbit(event, window, cx);
         }
         window.focus(&self.focus, cx);
@@ -282,6 +282,11 @@ impl Space {
             Some(Held::Fixtures { moves: false, under, .. }) => {
                 self.select([under].into(), window, cx);
             }
+            Some(Held::Orbit { from, last }) if self.scanned.fitting.is_some() => {
+                if [last.x - from.x, last.y - from.y].iter().all(|way| way.abs() <= px(SLIP)) {
+                    self.show_point(last, cx);
+                }
+            }
             // A click beside the fixtures.
             Some(Held::Orbit { from, last }) if from == last => {
                 self.select(BTreeSet::new(), window, cx);
@@ -300,6 +305,7 @@ impl Space {
                 cx.notify();
             }
             None if self.measure.is_some() => self.step_back(window, cx),
+            None if self.scanned.fitting.is_some() => self.step_fit_back(cx),
             None => self.select(BTreeSet::new(), window, cx),
         }
     }

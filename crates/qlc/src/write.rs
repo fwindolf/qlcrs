@@ -255,7 +255,13 @@ impl Original {
         let ids = Ids::new(&self.file, &self.show, show);
         let function = |id| FunctionId(ids.function(id));
         let spare = self.spare(show, &ids);
-        Companion::new(show, |id| FixtureId(ids.fixture(id)), function, spare)
+        let mut companion = Companion::new(show, |id| FixtureId(ids.fixture(id)), function, spare);
+        if let Some((scan, folder)) = companion.scan.as_mut().zip(self.folder.as_deref())
+            && is_in_folder(&scan.file)
+        {
+            scan.file = full_path(&scan.file, folder);
+        }
+        companion
     }
 
     /// The console that is not in use, as a project of the same version.
@@ -473,14 +479,21 @@ fn write_cue_stack(CueStackId(id): CueStackId, stack: &CueStack) -> Element {
     element
 }
 
+/// Whether the file is named as it is seen from the folder of the project.
+fn is_in_folder(path: &str) -> bool {
+    let is_windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with('\\');
+    // A colon in front stands for something inside QLC+.
+    let is_elsewhere = is_windows || path.starts_with([':', '/']) || path.contains("://");
+    !path.is_empty() && path != "None" && !is_elsewhere
+}
+
+fn full_path(path: &str, folder: &Path) -> String {
+    format!("{}/{path}", folder.display())
+}
+
 fn relocate(element: &mut Element, folder: &Path) {
-    let is_file = |path: &str| {
-        let is_windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with('\\');
-        // A colon in front stands for something inside QLC+.
-        let is_elsewhere = is_windows || path.starts_with([':', '/']) || path.contains("://");
-        !path.is_empty() && path != "None" && !is_elsewhere
-    };
-    let full = |path: &str| format!("{}/{path}", folder.display());
+    let is_file = is_in_folder;
+    let full = |path: &str| full_path(path, folder);
     let names = ["BackgroundImage", "Background", "BackgroundItem", "Filename", "Source"];
     if names.contains(&element.name.as_str())
         && element.children.is_empty()

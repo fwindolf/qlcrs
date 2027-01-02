@@ -1,16 +1,19 @@
 //! What can go wrong with the stage in three dimensions. The story has what it is for.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, ElementId, TestAppContext, point, px};
+use gpui_kit::{AppContext as _, Bounds, ElementId, TestAppContext, point, px, size};
 use qlcrs_core::{
     ChannelDef, ChannelGroup, Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode,
     Function, FunctionId, FunctionKind, History, LiveAction, Look, Palette, PaletteId, Physical,
-    Place, Scene, Show, StagePlan, StageView,
+    Place, RoomScan, Scene, Show, StagePlan, StageView,
 };
-use qlcrs_stage::Vector;
+use qlcrs_stage::{Fit, Vector};
 
+use super::Space;
 use super::rig::rig;
 use crate::monitor::lamp::Lamp;
 use crate::monitor::stage::tests::{DIMMERS, FRONT, area, is_there, staged, stands, type_in};
@@ -166,6 +169,14 @@ fn a_drag_from_the_front_changes_the_height_and_not_the_depth(cx: &mut TestAppCo
     assert_eq!(stands(&monitor, DIMMERS, cx), [1000.0, 0.0, 0.0]);
 }
 
+/// The fourth of the views.
+fn look_from_above(monitor: &Screen, cx: &mut TestAppContext) {
+    cx.update_window(monitor.window, |_, window, cx| {
+        window.within("space-sides").click(3_usize, cx);
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn a_drag_from_above_keeps_the_height(cx: &mut TestAppContext) {
     let (_, monitor) = staged("space-above", cx);
@@ -173,11 +184,7 @@ fn a_drag_from_above_keeps_the_height(cx: &mut TestAppContext) {
     monitor.click(lamp(FRONT), cx);
     type_in(&monitor, "space-height", "2", cx);
     monitor.press(&["enter"], cx);
-    // The fourth of the views.
-    cx.update_window(monitor.window, |_, window, cx| {
-        window.within("space-sides").click(3_usize, cx);
-    })
-    .unwrap();
+    look_from_above(&monitor, cx);
     drag(&monitor, FRONT, [0.0, 80.0], cx);
     let [x, depth, height] = stands(&monitor, FRONT, cx);
     assert!(depth > 100.0, "{depth}");
@@ -381,4 +388,204 @@ fn a_scene_that_is_edited_waits_until_the_aiming_is_over(cx: &mut TestAppContext
     screen.session.read_with(cx, |session, _| assert!(!has(session, 78)));
     monitor.click("measure-cancel", cx);
     screen.wait(cx, |session| !is_lit(session) && has(session, 78));
+}
+
+/// A scanned room of 6 m by 3 m with a ceiling, upside down and half as large in its file.
+fn write_room(name: &str) -> PathBuf {
+    const NAMES: [&str; 14] = [
+        "x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
+        "rot_0", "rot_1", "rot_2", "rot_3",
+    ];
+    let size = 0.1_f32.ln();
+    let spots = (0..3200_u16).flat_map(|it| {
+        let (x, z) = (f32::from(it % 40) * 0.075, f32::from(it / 40 % 40) * 0.0375);
+        let y = if it < 1600 { 0.0 } else { -2.0 };
+        [x, y, z, 1.0, 1.0, 1.0, 9.0, size, size, size, 1.0, 0.0, 0.0, 0.0]
+    });
+    let properties = NAMES.map(|name| format!("property float {name}\n")).concat();
+    let header = "ply\nformat binary_little_endian 1.0\nelement vertex 3200\n";
+    let mut file = format!("{header}{properties}end_header\n").into_bytes();
+    spots.for_each(|value| file.extend(value.to_le_bytes()));
+    let path = std::env::temp_dir().join(format!("qlcrs-{name}-{}.ply", std::process::id()));
+    std::fs::write(&path, file).unwrap();
+    path
+}
+
+fn scan(monitor: &Screen, cx: &mut TestAppContext) -> Option<RoomScan> {
+    cx.run_until_parked();
+    monitor.session.read_with(cx, |session, _| session.ahead().scan.clone())
+}
+
+/// Clicks so far from the middle of the picture.
+fn click_picture(monitor: &Screen, way: [f32; 2], cx: &mut TestAppContext) {
+    let at = area(monitor, "space", cx).center() + point(px(way[0]), px(way[1]));
+    cx.update_window(monitor.window, |_, window, cx| window.drag(at, at, cx)).unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_scanned_room_is_opened_and_fitted_to_the_stage(cx: &mut TestAppContext) {
+    let (_, monitor) = staged("space-scan", cx);
+    open_space(&monitor, cx);
+    let path = write_room("room");
+    let chosen = path.clone();
+    monitor.click("scan-open", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    let guess = scan(&monitor, cx).expect("the scan is in the show");
+    // The fixtures would hide the floor.
+    assert!(is_there(&monitor, "fit-title", cx) && !is_there(&monitor, lamp(FRONT), cx));
+    look_from_above(&monitor, cx);
+    let edge = f32::from(area(&monitor, "space", cx).size.height) / 2.0 - 4.0;
+    click_picture(&monitor, [0.0, edge], cx);
+    assert!(is_there(&monitor, "fit-problem", cx), "beside the room");
+    for way in [[-60.0, 50.0], [-30.0, 50.0], [60.0, 50.0]] {
+        click_picture(&monitor, way, cx);
+    }
+    assert!(is_there(&monitor, "fit-problem", cx), "three in a row");
+    monitor.click("fit-take", cx);
+    assert!(is_there(&monitor, "fit-title", cx), "nothing is taken yet");
+    // Ctrl+Z is about the point, too, and not about the scan that was opened.
+    click_picture(&monitor, [0.0, -50.0], cx);
+    monitor.press(&["main-z"], cx);
+    assert!(scan(&monitor, cx).is_some() && !is_there(&monitor, "fit-problem", cx));
+    for way in [[0.0, -50.0], [-50.0, -40.0], [50.0, -40.0]] {
+        click_picture(&monitor, way, cx);
+    }
+    assert!(is_there(&monitor, lamp(FRONT), cx));
+    type_in(&monitor, "fit-apart", "4", cx);
+    type_in(&monitor, "fit-height", "1", cx);
+    monitor.click("fit-take", cx);
+    assert!(!is_there(&monitor, "fit-title", cx));
+    let fitted = scan(&monitor, cx).unwrap();
+    assert_eq!(fitted.file, guess.file);
+    let fit = Fit::new(&fitted).unwrap();
+    for [x, z] in [[0.0, 0.0], [3.0, 0.0], [0.0, 1.5]] {
+        let [floor, ceiling] = [0.0, -2.0].map(|y| fit.to_stage(Vector::new(x, y, z)).y);
+        assert!((floor - 1.0).abs() < 0.05 && ceiling > 1.5, "{floor} {ceiling}");
+    }
+    monitor.press(&["main-z"], cx);
+    monitor.settle(cx);
+    assert_eq!(scan(&monitor, cx), Some(guess));
+
+    // One that has its place is corrected without new points.
+    monitor.press(&["main-shift-z"], cx);
+    monitor.settle(cx);
+    monitor.click("scan-fit", cx);
+    type_in(&monitor, "fit-height", "1.5", cx);
+    monitor.click("fit-take", cx);
+    let higher = Fit::new(&scan(&monitor, cx).unwrap()).unwrap();
+    for point in [[0.0, 0.0, 0.0], [3.0, -2.0, 1.5]].map(Vector::from) {
+        let way = higher.to_stage(point) - fit.to_stage(point);
+        assert!((way - Vector::new(0.0, 0.5, 0.0)).length() < 0.02, "{way:?}");
+    }
+
+    // Another one starts as it was guessed, and not where the one before was.
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let far = RoomScan { file: fitted.file, scale: 100.0, turn, at: [500.0; 3] };
+    monitor.session.update(cx, |session, cx| {
+        session.edit("Scan".into(), vec![Command::SetScan(Some(far))], cx);
+    });
+    let other = write_room("other");
+    let chosen = other.clone();
+    monitor.click("scan-replace", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    let guess = scan(&monitor, cx).unwrap();
+    look_from_above(&monitor, cx);
+    for way in [[-60.0, 50.0], [60.0, 50.0], [0.0, -50.0], [-50.0, -40.0], [50.0, -40.0]] {
+        click_picture(&monitor, way, cx);
+    }
+    monitor.click("fit-take", cx);
+    assert!(scan(&monitor, cx).unwrap() != guess && !is_there(&monitor, "fit-title", cx));
+    std::fs::remove_file(other).unwrap();
+
+    monitor.click("scan-remove", cx);
+    assert_eq!(scan(&monitor, cx), None);
+    assert!(is_there(&monitor, "scan-open", cx));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// While the camera moves the room is only sketched, and the light must not wait for more.
+#[gpui_kit::test]
+fn the_room_is_drawn_in_full_when_the_camera_stands_still(cx: &mut TestAppContext) {
+    let (_, monitor) = staged("space-fine", cx);
+    let path = write_room("fine");
+    let session = monitor.session.clone();
+    let space = cx.update_window(monitor.window, |_, window, cx| {
+        let space = cx.new(|cx| Space::new(session, window, cx));
+        space.update(cx, |space, cx| {
+            space.show(true, cx);
+            space.measured(Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(150.0))), cx);
+        });
+        space
+    });
+    let space = space.unwrap();
+    let turn = [1.0, 0.0, 0.0, 0.0];
+    let file = path.display().to_string();
+    let scan = RoomScan { file, scale: 2.0, turn, at: [0.0; 3] };
+    monitor.session.update(cx, |session, cx| {
+        session.edit("Scan".into(), vec![Command::SetScan(Some(scan))], cx);
+    });
+    cx.run_until_parked();
+    let is_fine = |cx: &mut TestAppContext| {
+        space.read_with(cx, |space, _| space.scanned.picture.as_ref().map(|it| it.is_fine))
+    };
+    assert_eq!(is_fine(cx), Some(false));
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(is_fine(cx), Some(true));
+        space.update(cx, |space, cx| space.steer(|camera| camera.orbit(0.1, 0.0), cx));
+        cx.run_until_parked();
+        assert_eq!(is_fine(cx), Some(false));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_scan_that_is_missing_or_damaged_says_so(cx: &mut TestAppContext) {
+    let (_, monitor) = staged("space-no-scan", cx);
+    open_space(&monitor, cx);
+    let damaged = std::env::temp_dir().join(format!("qlcrs-damaged-{}.ply", std::process::id()));
+    std::fs::write(&damaged, "ply").unwrap();
+    let chosen = damaged.clone();
+    monitor.click("scan-open", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    assert_eq!(scan(&monitor, cx), None);
+    std::fs::remove_file(damaged).unwrap();
+    monitor.press(&["escape"], cx);
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let gone = RoomScan { file: "gone.ply".into(), scale: 1.0, turn, at: [0.0; 3] };
+    monitor.session.update(cx, |session, cx| {
+        session.edit("Scan".into(), vec![Command::SetScan(Some(gone))], cx);
+    });
+    assert!(is_there(&monitor, "space-no-scan", cx));
+    // Somebody finds it in another folder. It is still the same room.
+    let path = write_room("found");
+    let chosen = path.clone();
+    let before = scan(&monitor, cx).unwrap();
+    monitor.click("scan-replace", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    let found = scan(&monitor, cx).unwrap();
+    assert_eq!((found.scale, found.at), (before.scale, before.at));
+    assert!(found.file != before.file && !is_there(&monitor, "fit-title", cx));
+    assert!(!is_there(&monitor, "space-no-scan", cx) && is_there(&monitor, "scan-fit", cx));
+    monitor.press(&["main-z"], cx);
+    monitor.settle(cx);
+    std::fs::remove_file(path).unwrap();
+    assert!(!is_there(&monitor, "scan-fit", cx) && is_there(&monitor, lamp(FRONT), cx));
+}
+
+#[gpui_kit::test]
+fn a_show_that_starts_ends_the_fitting(cx: &mut TestAppContext) {
+    let (screen, monitor) = staged("space-fit-operate", cx);
+    open_space(&monitor, cx);
+    let path = write_room("operate");
+    let chosen = path.clone();
+    monitor.click("scan-open", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    assert!(is_there(&monitor, "fit-title", cx));
+    monitor.session.update(cx, |session, cx| session.act(LiveAction::Operate(true), cx));
+    screen.wait(cx, |session| session.now().live.operating);
+    assert!(!is_there(&monitor, "fit-title", cx) && is_there(&monitor, lamp(FRONT), cx));
+    std::fs::remove_file(path).unwrap();
 }

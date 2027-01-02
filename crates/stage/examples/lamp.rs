@@ -49,10 +49,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         lift: 0.05,
         distance: far * 3.2,
     };
-    let scene =
-        Scene { plan: StagePlan::default(), bodies, beams: Vec::new(), room: 1.0, haze: 0.0 };
+    let scene = Scene {
+        plan: StagePlan::default(),
+        bodies,
+        beams: Vec::new(),
+        room: 1.0,
+        haze: 0.0,
+        has_grid: false,
+    };
     let mut bytes = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
-    for pixel in draw(&scene, &camera, SIZE).chunks(4) {
+    for pixel in draw(&scene, None, &camera, SIZE).chunks(4) {
         bytes.extend([pixel[2], pixel[1], pixel[0]]);
     }
     std::fs::write(picture, bytes)?;

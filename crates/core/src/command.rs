@@ -10,8 +10,8 @@ use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
     DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureLook, Function, FunctionId,
     FunctionKind, GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor,
-    Palette, PaletteId, PatternRef, Place, Scene, Scope, Show, SpareConsole, StagePlan, StageView,
-    UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    Palette, PaletteId, PatternRef, Place, RoomScan, Scene, Scope, Show, SpareConsole, StagePlan,
+    StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -32,6 +32,8 @@ pub enum Command {
     RemoveFixture(FixtureId),
     /// Choosing the view of a flat plan also moves the places to where they are then.
     SetStagePlan(StagePlan),
+    /// `None` leaves the stage without a room.
+    SetScan(Option<RoomScan>),
     SetMonitor(Monitor),
     /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
     /// it is not on the stage.
@@ -185,6 +187,7 @@ pub enum CommandError {
     ModifierInUse(String),
     /// A side of the stage is 0 or too long.
     InvalidStage,
+    InvalidScan,
     /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
     /// missing, or a value is not possible.
     InvalidPlace(FixtureId),
@@ -271,6 +274,7 @@ impl fmt::Display for CommandError {
             }
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
+            Self::InvalidScan => write!(f, "the scan of the room has no file, size or direction"),
             Self::InvalidStage => {
                 write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
             }
@@ -402,6 +406,12 @@ impl Command {
                     }
                 }
                 Ok(undo)
+            }
+            Self::SetScan(scan) => {
+                if scan.as_ref().is_some_and(|scan| !scan.is_valid()) {
+                    return Err(CommandError::InvalidScan);
+                }
+                Ok(vec![Self::SetScan(std::mem::replace(&mut show.scan, scan.clone()))])
             }
             Self::SetStagePlan(plan) => {
                 if !plan.is_valid() {

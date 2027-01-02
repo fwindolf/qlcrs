@@ -4,6 +4,7 @@
 //! audience, as in QLC+ 5. The corner at the back on the left of the floor is 0.
 
 mod camera;
+mod fit;
 mod measure;
 mod model;
 mod picture;
@@ -13,10 +14,11 @@ mod solid;
 mod vector;
 
 pub use camera::{Camera, Ray, Side};
+pub use fit::{Fit, Shown, Stands};
 pub use measure::{Aim, ENOUGH, Found, measure};
 pub use model::{Model, Opening, Usual, sane};
 pub use picture::{Beam, Body, Scene, draw};
 pub use pose::{Pose, corner, is_height_unknown, put_corner, stage_size};
-pub use scan::{Fit, Scan, ScanPicture, crossing};
+pub use scan::{Scan, ScanPicture, crossing};
 pub use solid::{Part, Shape, Solid};
 pub use vector::Vector;

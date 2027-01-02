@@ -52,6 +52,8 @@ pub enum Skipped {
     UnknownProfile { profile: String },
     /// The drawing of a controller, because its profile is another one on this computer.
     Layout { profile: String },
+    /// The scan of the room has no file, size or direction.
+    Scan,
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// A fixture, group, palette or function has the number that QLC+ uses for none.
@@ -109,6 +111,7 @@ impl fmt::Display for Skipped {
             Self::Layout { profile } => {
                 write!(f, "the layout of {profile} does not fit its input profile any more")
             }
+            Self::Scan => write!(f, "the scan of the room is damaged and was left out"),
             Self::UnknownProfile { profile } => write!(f, "input profile {profile} not found"),
             Self::UnknownScript { name, script, .. } => {
                 write!(f, "{name}: left out, because script {script} was not found")
@@ -268,6 +271,9 @@ pub fn read_project_with(
     let misfits = companion.complete_layouts(&mut import.show);
     import.skipped.extend(misfits.into_iter().map(|profile| Skipped::Layout { profile }));
     companion.complete_looks(&mut import.show);
+    if !companion.complete_scan(&mut import.show) {
+        import.skipped.push(Skipped::Scan);
+    }
     Ok(import)
 }
 

@@ -1,9 +1,11 @@
 //! The stage in three dimensions, with the beams of the fixtures.
 
+mod fit;
 mod hold;
 mod measure;
 mod panel;
 mod rig;
+mod scan;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +31,7 @@ use super::stage::hold::{
     SelectBelow, SelectLeft, SelectRight,
 };
 use super::{View, change, dimmed_sign, view_switches};
+use crate::app::Undo;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::parts::{divider, switch, tool, toolbar};
@@ -37,6 +40,7 @@ use hold::Held;
 use measure::{Measure, Square};
 use panel::Panel;
 use rig::{Rig, rig};
+use scan::{Room, RoomPicture, Seen as SeenRoom};
 
 /// How long the light of a strobe is on and off. It is a sign and not the real speed, as on the plan.
 const STROBE: Duration = Duration::from_millis(500);
@@ -60,6 +64,9 @@ struct Wanted {
     scene: Scene,
     camera: Camera,
     size: [usize; 2],
+    /// The scanned room, and whether it is drawn in full.
+    room: Option<SeenRoom>,
+    is_fine: bool,
 }
 
 /// Where a fixture is in the picture, and how far it is from the camera.
@@ -86,6 +93,7 @@ pub struct Space {
     measure: Option<Measure>,
     /// The points on the floor for it. They stay for the next fixture.
     square: Option<Square>,
+    scanned: Room,
     /// Where the picture is in the window.
     room: Bounds<Pixels>,
     picture: Option<Arc<RenderImage>>,
@@ -134,6 +142,7 @@ impl Space {
             held: None,
             measure: None,
             square: None,
+            scanned: Room::default(),
             room: Bounds::default(),
             picture: None,
             wanted: None,
@@ -152,7 +161,9 @@ impl Space {
         self.held = None;
         if !is_shown {
             self.end_measuring(cx);
+            self.end_fitting(cx);
         }
+        self.follow_scan(cx);
         self.follow_light(cx);
     }
 
@@ -188,6 +199,7 @@ impl Space {
             self.held = None;
             self.panel = None;
             self.end_measuring(cx);
+            self.end_fitting(cx);
         }
         // Somebody else may have taken it away, or opened another project.
         let has_stage = self.session.read(cx).has_stage(cx.entity_id());
@@ -197,6 +209,7 @@ impl Space {
         if is_changed || self.panel.is_none() {
             self.show_panel(window, cx);
         }
+        self.follow_scan(cx);
         self.follow_light(cx);
         cx.notify();
     }
@@ -233,6 +246,12 @@ impl Space {
         self.redraw(cx);
     }
 
+    /// The fixtures in the picture. They would only hide the scan while somebody shows places in it.
+    fn drawn(&self) -> impl Iterator<Item = &FixtureId> {
+        let is_hidden = self.scanned.fitting.as_ref().is_some_and(|fitting| !fitting.is_complete());
+        self.lamps.keys().filter(move |_| !is_hidden)
+    }
+
     fn rig(&self, id: FixtureId) -> Option<Rig> {
         let (lamp, place) = (self.lamps.get(&id)?, place_of(&self.show, id)?);
         let (seen, beam) = self.seen.get(&id)?;
@@ -253,36 +272,50 @@ impl Space {
         };
         let [width, height] = self.sides();
         let scale = (MOST_PIXELS / (width * height)).sqrt().min(1.0);
+        let is_fitting = self.scanned.fitting.is_some();
+        let room_light = self.room_light.read(cx).value().end();
         let mut scene = Scene {
             plan: self.show.stage.clone(),
-            room: self.room_light.read(cx).value().end(),
+            // Whoever fits the room has to see all of it.
+            room: if is_fitting { 0.6 + 0.4 * room_light } else { room_light },
             haze: self.haze.read(cx).value().end(),
+            has_grid: is_fitting,
             ..Scene::default()
         };
-        for Rig { bodies, beams } in self.lamps.keys().filter_map(|id| self.rig(*id)) {
+        for Rig { bodies, beams } in self.drawn().filter_map(|id| self.rig(*id)) {
             scene.bodies.extend(bodies);
             scene.beams.extend(beams);
         }
         let size = [width, height].map(|side| (side * scale) as usize);
-        let wanted = Wanted { scene, camera, size };
+        let (scan, seen) = self.seen_room(camera, size).unzip();
+        let room = self.scanned.picture.clone().filter(|room| Some(room.seen) == seen);
+        let is_fine = room.as_ref().is_some_and(|room| room.is_fine);
+        let wanted = Wanted { scene, camera, size, room: seen, is_fine };
         if self.wanted.as_ref() == Some(&wanted) {
             return;
         }
         self.wanted = Some(wanted.clone());
+        let part = self.quick_part();
         let drawn = cx.background_spawn(async move {
-            let Wanted { scene, camera, size } = wanted;
+            let Wanted { scene, camera, size, .. } = wanted;
+            let room = room.or_else(|| {
+                let (scan, seen) = scan.zip(seen)?;
+                Some(Arc::new(RoomPicture::sketch(&scan, seen, part)))
+            });
             let [width, height] = size.map(|side| side as u32);
-            let picture = RgbaImage::from_raw(width, height, draw(&scene, &camera, size))?;
-            Some(Arc::new(RenderImage::new([Frame::new(picture)])))
+            let pixels = draw(&scene, room.as_ref().map(|room| &room.picture), &camera, size);
+            let picture = RgbaImage::from_raw(width, height, pixels);
+            (picture.map(|it| Arc::new(RenderImage::new([Frame::new(it)]))), room)
         });
         self.drawing = Some(cx.spawn(async move |this, cx| {
-            let picture = drawn.await;
+            let (picture, room) = drawn.await;
             _ = this.update(cx, |this, cx| {
                 if let Some(before) = std::mem::replace(&mut this.picture, picture) {
                     // Otherwise, the graphics card would keep each of them.
                     cx.drop_image(before, None);
                 }
                 this.drawing = None;
+                this.keep_room(room, cx);
                 this.redraw(cx);
                 cx.notify();
             });
@@ -323,9 +356,13 @@ impl Space {
         }
     }
 
-    /// While a head is measured, the picture only shows it.
+    /// While a head is measured or a scan is fitted, the picture is only for that.
+    fn is_busy(&self) -> bool {
+        self.measure.is_some() || self.scanned.fitting.is_some()
+    }
+
     fn can_edit(&self) -> bool {
-        !self.is_operating && self.measure.is_none()
+        !self.is_operating && !self.is_busy()
     }
 
     fn remove_selected(&mut self, cx: &mut Context<Self>) {
@@ -349,14 +386,14 @@ impl Space {
         Some((area?, far))
     }
 
-    /// The nearest fixture under the mouse, or what is as far away as the middle of the picture.
+    /// The nearest fixture under the mouse, or the scanned room there, or what is as far away as the middle of the picture.
     fn point_under(&self, mouse: Point<Pixels>) -> Vector {
         let at = mouse - self.room.origin;
         let areas = self.lamps.keys().filter_map(|id| Some((id, self.area(*id)?)));
         let under = areas.filter(|(_, (area, _))| area.contains(&at));
         let nearest = under.min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b));
         let fixture = nearest.and_then(|(id, _)| Some(self.rig(*id)?.bodies.first()?.middle()));
-        fixture.unwrap_or_else(|| {
+        fixture.or_else(|| self.place_in_scan(mouse)).unwrap_or_else(|| {
             let pixel = [at.x.into(), at.y.into()];
             self.camera.map_or(Vector::default(), |camera| camera.across(pixel, self.sides()))
         })
@@ -466,7 +503,7 @@ impl Space {
 
     fn tools(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         // Whoever aims needs the room for the points.
-        let is_folded = self.measure.is_some() && window.viewport_size().height < LOW;
+        let is_folded = self.is_busy() && window.viewport_size().height < LOW;
         let has_names = self.show.monitor.shows_names;
         let edits = !self.is_operating;
         let [add, remove] = match edits {
@@ -504,9 +541,11 @@ impl Space {
             ))
             .child(
                 group()
-                    .child(tool("space-add", QlcIcon::Add, add, edits).on_click(cx.listener(
-                        |this, _, window, cx| places::add(this.session.clone(), window, cx),
-                    )))
+                    .child(tool("space-add", QlcIcon::Add, add, self.can_edit()).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            places::add(this.session.clone(), window, cx)
+                        }),
+                    ))
                     .child(
                         tool(
                             "space-remove",
@@ -580,7 +619,7 @@ impl Render for Space {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let mut areas: Vec<Spot> =
-            self.lamps.keys().filter_map(|id| Some((*id, self.area(*id)?))).collect();
+            self.drawn().filter_map(|id| Some((*id, self.area(*id)?))).collect();
         // The nearest ones are above the others.
         areas.sort_by(|(_, (_, a)), (_, (_, b))| b.total_cmp(a));
         let names = self.name_spots(&areas).into_iter();
@@ -633,17 +672,27 @@ impl Render for Space {
             .children(frames)
             .children(names)
             .children(self.marks(cx))
+            .children(self.fit_marks(cx))
+            .children(self.missing_scan())
             .when(is_focused, |room| {
                 let ring = div().absolute().inset_0().border_2();
                 room.child(ring.border_color(on_dark(cx).edit_ink))
             })
-            .when(self.lamps.is_empty(), |room| {
+            .when(self.lamps.is_empty() && self.show.scan.is_none(), |room| {
                 let text = div().text_color(white()).child(tr!("No fixtures on the stage"));
                 room.child(
                     div().absolute().inset_0().flex().items_center().justify_center().child(text),
                 )
             });
-        v_flex().size_full().child(self.tools(window, cx)).child(
+        let back = cx.listener(|this, _: &Undo, window, cx| {
+            match (&this.measure, &this.scanned.fitting) {
+                // Nobody sees what the last edit before was.
+                (Some(_), _) => this.step_back(window, cx),
+                (None, Some(_)) => this.step_fit_back(cx),
+                (None, None) => cx.propagate(),
+            }
+        });
+        v_flex().size_full().on_action(back).child(self.tools(window, cx)).child(
             h_flex()
                 .items_stretch()
                 .flex_1()

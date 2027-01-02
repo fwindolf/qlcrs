@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::camera::{Camera, Ray, View};
 use crate::solid::{Hit, Shape, Solid};
-use crate::{Vector, stage_size};
+use crate::{ScanPicture, Vector, stage_size};
 use qlcrs_core::StagePlan;
 
 type Light = [f32; 3];
@@ -25,6 +25,12 @@ const LINE: f32 = 0.9;
 /// How bright the spot of a beam is, and the light in the haze. They only set the exposure.
 const SPOT: f32 = 0.55;
 const HAZE: f32 = 0.16;
+/// How bright what was scanned is in the full light of the room. It then looks about as in the scan.
+const SCANNED: f32 = 1.3;
+/// A scan is not exact. A fixture that is not farther behind it than this is still in front, in metres.
+const FUZZY: f32 = 0.5;
+const GRID: Light = [0.1, 0.28, 0.4];
+const UP: Vector = Vector::new(0.0, 1.0, 0.0);
 /// Where the light comes from that is seen in smooth surfaces.
 const SHINE: Vector = Vector::new(-0.36, 0.64, 0.68);
 
@@ -61,6 +67,8 @@ pub struct Scene {
     pub room: f32,
     /// How much of the beams is seen in the air, from 0 to 1.
     pub haze: f32,
+    /// Whether the grid of the floor is seen through a scanned room, to put that in its place.
+    pub has_grid: bool,
 }
 
 /// A beam as an endless cone.
@@ -252,16 +260,57 @@ fn on_line(at: f32, cell: f32, pixel: f32) -> f32 {
 }
 
 impl Scene {
+    /// The lines on the floor of the stage, from 0 to 1. `off` is how far the point is from the stage.
+    fn line(&self, ray: &Ray, point: Vector, off: f32, pixel: f32) -> f32 {
+        if off > 0.0 {
+            return 0.0;
+        }
+        let cell = if self.plan.is_in_feet { 0.3048 } else { 1.0 };
+        let width = pixel * (point - ray.from).length() / -ray.way.y.min(-0.15);
+        on_line(point.x, cell, width).max(on_line(point.z, cell, width))
+    }
+
+    /// How far a point of the floor is from the stage.
+    fn off(&self, point: Vector) -> f32 {
+        let size = stage_size(&self.plan);
+        let past = |at: f32, size: f32| (-at).max(at - size).max(0.0);
+        past(point.x, size.x).hypot(past(point.z, size.z))
+    }
+
+    /// What was scanned, in the light of the room and of the fixtures. Where the scan has nothing, it is dark.
+    fn scanned(
+        &self,
+        cones: &[Cone],
+        ray: &Ray,
+        seen: Option<(Light, f32)>,
+        pixel: f32,
+    ) -> Surface {
+        let (colour, far) = seen.unwrap_or(([0.0; 3], f32::INFINITY));
+        let mut light = [NIGHT + self.room * SCANNED; 3];
+        if far.is_finite() {
+            let point = ray.at(far);
+            for cone in cones {
+                // Which way the surface looks is not known.
+                add(&mut light, cone.light, cone.at(point) * SPOT);
+            }
+        }
+        for (light, colour) in light.iter_mut().zip(colour) {
+            *light *= colour;
+        }
+        let floor = ray.meets(Vector::default(), UP).filter(|_| self.has_grid && ray.way.y < 0.0);
+        if let Some(point) = floor.map(|far| ray.at(far)) {
+            add(&mut light, GRID, self.line(ray, point, self.off(point), pixel));
+        }
+        Surface { far, light }
+    }
+
     /// The floor and its light, or nothing above the horizon.
     fn floor(&self, cones: &[Cone], ray: &Ray, pixel: f32) -> Surface {
-        let up = Vector::new(0.0, 1.0, 0.0);
-        let Some(far) = ray.meets(Vector::default(), up).filter(|_| ray.way.y < 0.0) else {
+        let Some(far) = ray.meets(Vector::default(), UP).filter(|_| ray.way.y < 0.0) else {
             return Surface { far: f32::MAX, light: [0.0; 3] };
         };
         let point = ray.at(far);
-        let size = stage_size(&self.plan);
-        let past = |at: f32, size: f32| (-at).max(at - size).max(0.0);
-        let off = past(point.x, size.x).hypot(past(point.z, size.z));
+        let off = self.off(point);
         let mut light = [NIGHT + self.room * 0.16; 3];
         for cone in cones {
             let falls = -cone.way.y;
@@ -270,14 +319,11 @@ impl Scene {
             }
         }
         // The floor goes on around the stage, and fades away.
+        let size = stage_size(&self.plan);
         let mut shade = FLOOR * (1.0 - off / (size.x + size.z)).clamp(0.0, 1.0);
-        if off == 0.0 {
-            let cell = if self.plan.is_in_feet { 0.3048 } else { 1.0 };
-            let width = pixel * far / -ray.way.y.min(-0.15);
-            let line = on_line(point.x, cell, width).max(on_line(point.z, cell, width));
-            add(&mut light, [1.0; 3], line * 0.05);
-            shade += (LINE - FLOOR) * line * 0.35;
-        }
+        let line = self.line(ray, point, off, pixel);
+        add(&mut light, [1.0; 3], line * 0.05);
+        shade += (LINE - FLOOR) * line * 0.35;
         Surface { far, light: light.map(|part| part * shade) }
     }
 
@@ -315,9 +361,21 @@ pub(crate) fn in_bands<T: Send>(
     width: usize,
     fill: impl Fn(usize, &mut [T]) + Sync,
 ) {
+    with_threads(all_threads(), picture, width, fill);
+}
+
+/// One stays free for the program that sends the light.
+pub(crate) fn all_threads() -> usize {
     let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
-    // One stays free for the program that sends the light.
-    let threads = (threads - 1).clamp(1, 8);
+    (threads - 1).clamp(1, 8)
+}
+
+pub(crate) fn with_threads<T: Send>(
+    threads: usize,
+    picture: &mut [T],
+    width: usize,
+    fill: impl Fn(usize, &mut [T]) + Sync,
+) {
     // Short ones, because most light is often in one part of the picture.
     let rows = (picture.len() / width).div_ceil(threads * 4).max(1);
     let bands = std::sync::Mutex::new(picture.chunks_mut(rows * width).enumerate());
@@ -343,7 +401,14 @@ fn expose(light: Light) -> [u8; 3] {
 }
 
 /// Four bytes for each pixel: blue, green, red and 255, as GPUI wants them.
-pub fn draw(scene: &Scene, camera: &Camera, [width, height]: [usize; 2]) -> Vec<u8> {
+///
+/// `room` is what the same camera sees of a scanned room, in any size. Without one there is only a floor.
+pub fn draw(
+    scene: &Scene,
+    room: Option<&ScanPicture>,
+    camera: &Camera,
+    [width, height]: [usize; 2],
+) -> Vec<u8> {
     if width == 0 || height == 0 {
         return Vec::new();
     }
@@ -374,10 +439,17 @@ pub fn draw(scene: &Scene, camera: &Camera, [width, height]: [usize; 2]) -> Vec<
                 let ray = Ray { from: view.from, way };
                 let hits = near.iter().filter(|(_, [columns, _])| columns.contains(&column));
                 let hits = hits.filter_map(|(body, _)| Some((body, body.hit(&ray)?)));
-                *surface = match hits.min_by(|(_, a), (_, b)| a.far.total_cmp(&b.far)) {
+                let first = hits.min_by(|(_, a), (_, b)| a.far.total_cmp(&b.far));
+                let seen = room.and_then(|room| {
+                    let part = [(column as f32 + 0.5) / sides[0], (row as f32 + 0.5) / sides[1]];
+                    room.at(part, way.dot(view.forward))
+                });
+                let is_hidden = |far: f32| seen.is_some_and(|(_, before)| before + FUZZY < far);
+                *surface = match first.filter(|(_, hit)| !is_hidden(hit.far)) {
                     Some((body, hit)) => {
                         Surface { far: hit.far, light: scene.body(&cones, body, &ray, &hit) }
                     }
+                    None if room.is_some() => scene.scanned(&cones, &ray, seen, pixel),
                     None => scene.floor(&cones, &ray, pixel),
                 };
             }
@@ -438,8 +510,9 @@ fn between(at: usize, all: usize) -> (usize, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Side;
     use crate::solid::Part;
+    use crate::{Fit, Scan, Side};
+    use qlcrs_core::RoomScan;
 
     const SIZE: [usize; 2] = [200, 150];
     const STAGE: [f32; 2] = [200.0, 150.0];
@@ -458,7 +531,7 @@ mod tests {
     /// Red, green and blue at a point of the stage.
     fn at(scene: &Scene, camera: &Camera, point: [f32; 3]) -> [u8; 3] {
         let [x, y] = camera.project(point.into(), STAGE).unwrap().map(|it| it as usize);
-        let picture = draw(scene, camera, SIZE);
+        let picture = draw(scene, None, camera, SIZE);
         let pixel = (y * SIZE[0] + x) * 4;
         [picture[pixel + 2], picture[pixel + 1], picture[pixel]]
     }
@@ -482,6 +555,20 @@ mod tests {
         assert!(at(&clear, &camera, [5.0, 2.0, 3.0])[1] < 40, "without haze");
     }
 
+    /// A flat piece of 1 m that looks to the audience.
+    fn block(middle: Vector, colour: Light) -> Body {
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(Vector::from);
+        let part = Part {
+            shape: Shape::Box { half: Vector::new(0.5, 0.5, 0.1), corner: 0.0 },
+            at: Vector::default(),
+            colour,
+            ribs: 0.0,
+            head: None,
+        };
+        let solid = Solid::new(vec![part]).into();
+        Body { solid, at: middle, axes, lights: Arc::default() }
+    }
+
     #[test]
     fn a_body_hides_the_beam_behind_it() {
         let scene = shining([4.0, 4.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
@@ -489,17 +576,9 @@ mod tests {
         let seen = [4.0, 2.0, 1.0];
         let open = at(&scene, &camera, seen);
         let ray = camera.ray(camera.project(seen.into(), STAGE).unwrap(), STAGE);
-        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(Vector::from);
-        let middle = ray.at(ray.meets(Vector::new(0.0, 0.0, 4.0), axes[2]).unwrap());
-        let part = Part {
-            shape: Shape::Box { half: Vector::new(0.5, 0.5, 0.1), corner: 0.0 },
-            at: Vector::default(),
-            colour: [0.5; 3],
-            ribs: 0.0,
-            head: None,
-        };
-        let solid = Solid::new(vec![part]).into();
-        let wall = Body { solid, at: middle, axes, lights: Arc::default() };
+        let middle =
+            ray.at(ray.meets(Vector::new(0.0, 0.0, 4.0), Vector::new(0.0, 0.0, 1.0)).unwrap());
+        let wall = block(middle, [0.5; 3]);
         let [red, green, _] = at(&Scene { bodies: vec![wall], ..scene }, &camera, seen);
         assert!(open[0] > 100 && red.abs_diff(green) < 10, "{open:?} {red} {green}");
     }
@@ -512,13 +591,62 @@ mod tests {
         let eye = camera.ray([100.0, 75.0], STAGE).from;
         let way = eye - from;
         let scene = shining([from.x, from.y, from.z], [way.x, way.y, way.z], [0.0, 0.0, 1.0]);
-        let picture = draw(&scene, &camera, SIZE);
+        let picture = draw(&scene, None, &camera, SIZE);
         let middle = (75 * SIZE[0] + 100) * 4;
         assert!(picture[middle] > 60, "{}", picture[middle]);
     }
 
     #[test]
     fn an_empty_window_has_no_picture() {
-        assert!(draw(&Scene::default(), &camera(Side::Top), [0, 10]).is_empty());
+        assert!(draw(&Scene::default(), None, &camera(Side::Top), [0, 10]).is_empty());
+    }
+
+    #[test]
+    fn a_beam_falls_on_the_scanned_room() {
+        // A white wall across the stage.
+        let wall = (0..8000_u16)
+            .map(|it| Vector::new(f32::from(it % 100) * 0.08, f32::from(it / 100) * 0.05, 2.0));
+        let own = RoomScan {
+            file: "room.ply".into(),
+            scale: 1.0,
+            turn: [0.0, 0.0, 0.0, 1.0],
+            at: [0.0; 3],
+        };
+        let (scan, fit) = (Scan::of_points(wall), Fit::new(&own).unwrap());
+        let camera = camera(Side::Audience);
+        let at = |scene: &Scene, size: [usize; 2], point: [f32; 3]| {
+            let room = scan.draw(&fit, &camera, size);
+            let [x, y] = camera.project(point.into(), STAGE).unwrap().map(|it| it as usize);
+            let picture = draw(scene, Some(&room), &camera, SIZE);
+            let pixel = (y * SIZE[0] + x) * 4;
+            [picture[pixel + 2], picture[pixel + 1], picture[pixel]]
+        };
+        let scene = Scene {
+            haze: 0.0,
+            room: 0.0,
+            ..shining([4.0, 2.0, 5.0], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0])
+        };
+        // While the camera moves, the room is drawn smaller.
+        for size in [SIZE, [70, 52]] {
+            let [red, green, blue] = at(&scene, size, [4.0, 2.0, 2.0]);
+            assert!(blue > 100 && red < 40 && green < 40, "{size:?}: {red} {green} {blue}");
+            assert!(at(&scene, size, [1.0, 2.0, 2.0])[2] < 40, "beside it");
+        }
+        let lit = Scene { room: 1.0, beams: Vec::new(), ..scene };
+        // The lamp in front of it is seen, one close behind it as well, and the one farther away is not.
+        for (z, is_seen) in [(4.0, true), (1.7, true), (0.5, false)] {
+            let own = Vector::new(6.0, 2.0, 2.0);
+            let ray = camera.ray(camera.project(own, STAGE).unwrap(), STAGE);
+            let middle =
+                ray.at(ray.meets(Vector::new(0.0, 0.0, z), Vector::new(0.0, 0.0, 1.0)).unwrap());
+            let scene = Scene { bodies: vec![block(middle, [0.0, 0.0, 0.0])], ..lit.clone() };
+            let [red, ..] = at(&scene, SIZE, [6.0, 2.0, 2.0]);
+            assert_eq!(red < 180, is_seen, "{z}: {red}");
+        }
+        assert!(at(&lit, SIZE, [1.0, 2.0, 2.0])[0] > 200, "in the light of the room");
+        // In front of the stage, where the scan has nothing, there is no floor.
+        assert_eq!(at(&lit, SIZE, [1.5, 0.0, 5.5]), [0; 3]);
+        let grid = Scene { has_grid: true, ..lit };
+        assert!(at(&grid, SIZE, [1.0, 0.0, 5.0])[2] > 60, "the grid");
     }
 }

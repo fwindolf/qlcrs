@@ -12,7 +12,7 @@ use qlcrs_core::{FixtureId, Place, StagePlan, Staged, Values};
 use qlcrs_language::tr;
 use qlcrs_stage::{Aim, Found, Side, Vector, corner, measure, stage_size};
 
-use super::panel::{LABEL, thousandths, unit};
+use super::panel::{LABEL, problem_line, thousandths, unit};
 use super::{Space, rig};
 use crate::monitor::lamp::Lamp;
 use crate::monitor::places::{change_places, place_of};
@@ -318,6 +318,7 @@ impl Space {
             .on_click(cx.listener(|this, _, window, cx| this.stop_measuring(window, cx)));
         let back = Button::new("measure-back")
             .label(tr!("One point back"))
+            .tooltip(tr!("Escape takes back a point, too"))
             .disabled(measure.hits.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.take_back(window, cx)));
         // In every step at the same place: whoever presses twice must not lose the points.
@@ -388,17 +389,8 @@ impl Space {
             false => (take.primary(), back),
         };
         let problem = is_off.then(|| {
-            h_flex()
-                .id("measure-off")
-                .test_support()
-                .items_start()
-                .gap_2()
-                .child(
-                    Icon::new(IconName::TriangleAlert).small().text_color(colours(cx).danger_ink),
-                )
-                .child(div().flex_1().min_w_0().child(tr!(
-                    "Check the points, and how far this fixture type says that it turns."
-                )))
+            let text = tr!("Check the points, and how far this fixture type says that it turns.");
+            problem_line("measure-off", text, cx)
         });
         let content = content
             .child(div().id("measure-place").test_support().child(place))

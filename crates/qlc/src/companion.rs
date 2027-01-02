@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
-    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show,
+    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, RoomScan, Scope, Show,
     SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -42,6 +42,8 @@ pub struct Companion {
     layouts: Vec<Arc<ControllerLayout>>,
     /// What the fixtures look like in the 3D view.
     looks: Vec<Arc<FixtureLook>>,
+    /// See [`Show::scan`].
+    pub(crate) scan: Option<RoomScan>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -147,6 +149,8 @@ struct File {
     layouts: Vec<Arc<ControllerLayout>>,
     #[serde(default)]
     looks: Vec<Arc<FixtureLook>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<RoomScan>,
     #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
@@ -225,6 +229,7 @@ impl Companion {
             profiles,
             layouts,
             looks,
+            scan: show.scan.clone(),
             places,
             tempos,
             notes,
@@ -301,6 +306,7 @@ impl Companion {
             // QLC+ has no use for them.
             layouts: _,
             looks: _,
+            scan,
             places,
             tempos,
             notes,
@@ -319,6 +325,7 @@ impl Companion {
         let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
         places
             .into_iter()
+            .chain(scan.iter().map(|_| SCAN.to_owned()))
             .chain(tempos)
             .chain(notes)
             .chain(beats)
@@ -432,6 +439,12 @@ impl Companion {
         misfits
     }
 
+    /// Puts the scan of the room around the stage again, and says whether that worked.
+    pub(crate) fn complete_scan(&self, show: &mut Show) -> bool {
+        show.scan = self.scan.clone().filter(RoomScan::is_valid);
+        show.scan.is_some() == self.scan.is_some()
+    }
+
     /// Gives fixtures the looks that the library does not have. That of the library counts more, because it
     /// describes the fixture and not the show. Damaged ones are left out.
     pub(crate) fn complete_looks(&self, show: &mut Show) {
@@ -462,6 +475,7 @@ impl Companion {
             modifiers: file.modifiers,
             layouts: file.layouts,
             looks: file.looks,
+            scan: file.scan,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
@@ -495,6 +509,7 @@ impl Companion {
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
             layouts: self.layouts.clone(),
             looks: self.looks.clone(),
+            scan: self.scan.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
@@ -514,6 +529,7 @@ impl Companion {
             && self.profiles.is_empty()
             && self.layouts.is_empty()
             && self.looks.is_empty()
+            && self.scan.is_none()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()
@@ -527,6 +543,8 @@ impl Companion {
 const TEMPO: &str = "exact tempo of the show";
 
 const SPARE: &str = "the second console";
+
+const SCAN: &str = "the scan of the room";
 
 const LOCKS: &str = "what is locked";
 
