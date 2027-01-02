@@ -13,7 +13,7 @@ use qlcrs_language::{count, tr};
 
 use super::Console;
 use super::cue::CueViews;
-use super::edits::{self, Copied, GRID, New, Place};
+use super::edits::{self, Copied, GRID, Line, New, Place};
 use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
 use crate::settings::settings;
@@ -497,6 +497,16 @@ impl Console {
         let by = (x * GRID, y * GRID);
         let areas = edits::moved(&show, &self.editing.selected, last, by, GRID);
         self.place(tr!("Move"), &areas, cx);
+        self.editing.areas = areas;
+    }
+
+    pub(super) fn line_up(&mut self, line: Line, cx: &mut Context<Self>) {
+        let areas = edits::arranged(&self.session.read(cx).ahead(), &self.editing.selected, line);
+        let what = match line {
+            Line::Across | Line::Down => tr!("Distribute"),
+            _ => tr!("Align"),
+        };
+        self.place(what, &areas, cx);
         self.editing.areas = areas;
     }
 

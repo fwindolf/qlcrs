@@ -99,7 +99,7 @@ A test checks that every story of QLC+ 4 is on a screen or in the last list, so 
 | Screen | Kind | Source | Stories | Drawn | App |
 | --- | --- | --- | --- | --- | --- |
 | Console with its toolbar | tab | virtualconsole/virtualconsole<br>virtualconsole/vcwidget | `console-add-widget`, `console-add-by-key`, `console-select-several`, `console-move`, `console-resize`, `console-copy-paste`, `console-cut-paste`, `console-delete`, `console-stacking`, `console-rename`, `console-background`, `console-picture`, `console-text-colour`, `console-font`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | Virtual Console: design, partly: without `console-add-by-key`, `console-resize`, `console-border`, `console-reset-looks`, `input-pages`, `feedback-on-open` | partly |
-| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-properties` | Virtual Console: menu of a widget | yes |
+| Menu of a widget | menu | virtualconsole/vcwidget<br>virtualconsole/virtualconsole | `console-context-menu`, `console-stacking`, `console-align`, `console-properties` | Virtual Console: menu of a widget | yes |
 | Dialogs for colour, font, picture and name | dialog | virtualconsole/virtualconsole | `console-background`, `console-text-colour`, `console-font`, `console-picture`, `console-rename` | Virtual Console: design | yes |
 | Grand master beside the console | panel | grandmasterslider<br>virtualconsole/vcdockarea | `grand-master`, `grand-master-hidden` | Window and toolbar | yes |
 | Zoom beside the console | panel | QLC+ 5 | `console-zoom` | Virtual Console: design | yes |

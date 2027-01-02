@@ -8,7 +8,7 @@ use qlcrs_core::{Border, Button, Likeness, Style, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
-use super::edits::New;
+use super::edits::{Line, New, arrangeable};
 use crate::agents::{are_known, switch_lock};
 use crate::functions::inspector::has_inspector;
 use crate::icons::QlcIcon;
@@ -35,6 +35,8 @@ pub enum Do {
     Settings,
     ToFront,
     ToBack,
+    /// Aligns or distributes what is selected.
+    Arrange(Line),
     Background,
     Picture,
     NoBackground,
@@ -207,6 +209,10 @@ impl Console {
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
+                Do::Arrange(line) => {
+                    let show = &session.now().show;
+                    arrangeable(show, &self.editing.selected).len() >= line.least()
+                }
                 Do::SelectLike(_) => offers_batches(cx) && any,
                 Do::SwapLamps => offers_batches(cx) && self.can_swap_lamps(cx),
                 Do::SwapPlaces => offers_batches(cx) && self.can_swap_places(cx),
@@ -297,6 +303,7 @@ impl Console {
             Do::Settings => self.ask_for_settings(window, cx),
             Do::ToFront => self.stack_selected(true, cx),
             Do::ToBack => self.stack_selected(false, cx),
+            Do::Arrange(line) => self.line_up(line, cx),
             Do::Background => self.choose_background(window, cx),
             Do::Picture => self.choose_picture(window, cx),
             Do::TextColour => self.choose_text_colour(window, cx),
@@ -421,6 +428,20 @@ impl Console {
         const FONT: &[(&str, Do)] = &[(text!("Font"), Do::Font), (text!("Default"), Do::NoFont)];
         const ORDER: &[(&str, Do)] =
             &[(text!("Bring to front"), Do::ToFront), (text!("Send to back"), Do::ToBack)];
+        const ALIGN: &[(&str, Do)] = &[
+            (text!("Left"), Do::Arrange(Line::Left)),
+            (text!("Centered horizontally"), Do::Arrange(Line::Centre)),
+            (text!("Right"), Do::Arrange(Line::Right)),
+        ];
+        const ALIGN_UPRIGHT: &[(&str, Do)] = &[
+            (text!("Top"), Do::Arrange(Line::Top)),
+            (text!("Centered vertically"), Do::Arrange(Line::Middle)),
+            (text!("Bottom"), Do::Arrange(Line::Bottom)),
+        ];
+        const DISTRIBUTE: &[(&str, Do)] = &[
+            (text!("Horizontally"), Do::Arrange(Line::Across)),
+            (text!("Vertically"), Do::Arrange(Line::Down)),
+        ];
         const BORDER: &[(&str, Do)] = &[
             (text!("Sunken"), Do::Border(Border::Sunken)),
             (text!("Raised"), Do::Border(Border::Raised)),
@@ -431,6 +452,8 @@ impl Console {
         const UNLOCK: &[(&str, Do)] = &[(text!("Unlock for agents"), Do::Unlock)];
         // The menus beside it are gone when what was chosen there begins.
         let menu = menu.action_context(this.read(cx).focus.clone());
+        // Otherwise a long menu only takes half of the window, and nothing shows that there is more.
+        let menu = menu.max_h(window.viewport_size().height);
         let menu = with(EDIT, cx)(menu, window, cx).separator();
         let menu = with(OWN, cx)(menu, window, cx);
         let session = this.read(cx).session.read(cx);
@@ -445,17 +468,25 @@ impl Console {
         };
         let menu = menu.separator();
         let below = [
-            (tr!("Background"), BACKGROUND),
-            (tr!("Foreground"), FOREGROUND),
-            (tr!("Font"), FONT),
-            (tr!("Border"), BORDER),
-            (tr!("Stacking order"), ORDER),
+            (tr!("Background"), BACKGROUND, None),
+            (tr!("Foreground"), FOREGROUND, None),
+            (tr!("Font"), FONT, None),
+            (tr!("Border"), BORDER, None),
+            (tr!("Stacking order"), ORDER, None),
+            (tr!("Align"), ALIGN, Some(ALIGN_UPRIGHT)),
+            (tr!("Distribute"), DISTRIBUTE, None),
         ];
         let has_icon = this.read(cx).can(Do::Icon, cx);
-        let below = below.into_iter().chain(has_icon.then_some((tr!("Icon"), ICON)));
-        let menu = below.fold(menu, |menu, (name, items)| {
-            let items = with(items, cx);
-            menu.submenu(name, window, cx, items)
+        let below = below.into_iter().chain(has_icon.then_some((tr!("Icon"), ICON, None)));
+        let menu = below.fold(menu, |menu, (name, items, more)| {
+            let (items, more) = (with(items, cx), more.map(|more| with(more, cx)));
+            menu.submenu(name, window, cx, move |menu, window, cx| {
+                let menu = items(menu, window, cx);
+                match &more {
+                    Some(more) => more(menu.separator(), window, cx),
+                    None => menu,
+                }
+            })
         });
         let menu = menu.separator();
         let menu =

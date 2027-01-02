@@ -24,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         console_cut_paste,
         console_delete,
         console_stacking,
+        console_align,
         console_rename,
         console_background,
         console_picture,
@@ -382,6 +383,37 @@ fn console_stacking() {
     });
 }
 
+fn console_align() {
+    designing("story-console-align", |screen, cx| {
+        // On the left, where the menus open to the right.
+        let frame =
+            Widget { parent: None, ..widget(place(10, 10, 400, 300), WidgetKind::Frame(plain())) };
+        let commands = vec![
+            Command::PutWidget(FRAME, frame),
+            Command::PutWidget(B, Widget { area: place(70, 90, 50, 50), ..toggle(70, WARM) }),
+            Command::PutWidget(LABEL, label(200, 120)),
+        ];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| area(session, LABEL).1 == 120);
+        screen.click(on(A), cx);
+        shift_click(screen, B, cx);
+        shift_click(screen, LABEL, cx);
+        let places = |session: &Session| {
+            [A, B, LABEL].map(|id| {
+                let (x, y, ..) = area(session, id);
+                (x, y)
+            })
+        };
+        use_menu(screen, A, DISTRIBUTE, 0, cx);
+        screen.wait(cx, |session| places(session) == [(10, 50), (105, 90), (200, 120)]);
+        use_menu(screen, A, ALIGN, 0, cx);
+        screen.wait(cx, |session| places(session) == [(10, 50), (10, 90), (10, 120)]);
+        // Each was one step.
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| places(session) == [(10, 50), (105, 90), (200, 120)]);
+    });
+}
+
 fn console_rename() {
     designing("story-console-rename", |screen, cx| {
         screen.click(on(A), cx);
@@ -560,7 +592,9 @@ fn use_menu(screen: &Screen, id: WidgetId, entry: usize, below: usize, cx: &mut 
 
 /// Where the menu has them, as it counts for the arrow keys.
 const BORDER: usize = 9;
-const ICON: usize = 11;
+const ALIGN: usize = 11;
+const DISTRIBUTE: usize = 12;
+const ICON: usize = 13;
 
 fn console_border() {
     designing("story-console-border", |screen, cx| {

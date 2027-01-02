@@ -310,7 +310,7 @@ pub fn resized(show: &Show, id: WidgetId, (dx, dy): (i32, i32), grid: i32) -> Op
     let Widget { parent, area, .. } = *show.console.get(&id)?;
     let (right, bottom) = room(show, parent).unwrap_or((i32::MAX, i32::MAX));
     let new = |length: u32, by: i32, start: i32, edge: i32| {
-        if snap(by, grid) == 0 {
+        if by.abs() < grid {
             return length;
         }
         let most = edge.saturating_sub(start).max(length as i32);
@@ -319,6 +319,82 @@ pub fn resized(show: &Show, id: WidgetId, (dx, dy): (i32, i32), grid: i32) -> Op
     let (width, height) =
         (new(area.width, dx, area.x, right), new(area.height, dy, area.y, bottom));
     Some(Area { width, height, ..area })
+}
+
+/// Where the widgets of a selection come to stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Left,
+    /// Below each other, with their centres on a vertical line.
+    Centre,
+    Right,
+    Top,
+    /// Beside each other, with their centres on a horizontal line.
+    Middle,
+    Bottom,
+    /// With equal gaps from left to right.
+    Across,
+    /// With equal gaps from top to bottom.
+    Down,
+}
+
+impl Line {
+    /// Fewer widgets have nothing to be arranged by.
+    pub fn least(self) -> usize {
+        match self {
+            Self::Across | Self::Down => 3,
+            _ => 2,
+        }
+    }
+
+    fn is_horizontal(self) -> bool {
+        matches!(self, Self::Left | Self::Centre | Self::Right | Self::Across)
+    }
+}
+
+/// The widgets that can be arranged, which are all in one frame. None if they are in several.
+pub fn arrangeable(show: &Show, ids: &[WidgetId]) -> Vec<WidgetId> {
+    let ids = outermost(show, ids);
+    let parent = |id: &WidgetId| show.console[id].parent;
+    match ids.iter().all(|id| parent(id) == parent(&ids[0])) {
+        true => ids,
+        false => Vec::new(),
+    }
+}
+
+/// Arranges widgets within the space that they take together, so they do not leave their frame.
+/// Collapsed frames count with their full size, as in [`moved`], or they would not fit when opened.
+pub fn arranged(show: &Show, ids: &[WidgetId], line: Line) -> BTreeMap<WidgetId, Area> {
+    let area = |id: WidgetId| (id, show.console[&id].area);
+    let mut areas: Vec<_> = arrangeable(show, ids).into_iter().map(area).collect();
+    let across = line.is_horizontal();
+    let span = |area: &Area| match across {
+        true => (i64::from(area.x), i64::from(area.width)),
+        false => (i64::from(area.y), i64::from(area.height)),
+    };
+    areas.sort_by_key(|(_, area)| span(area));
+    let spans: Vec<_> = areas.iter().map(|(_, area)| span(area)).collect();
+    let Some(start) = spans.iter().map(|(at, _)| *at).min() else {
+        return BTreeMap::new();
+    };
+    let end = spans.iter().map(|(at, length)| at + length).max().unwrap_or(start);
+    let gaps = end - start - spans.iter().map(|(_, length)| length).sum::<i64>();
+    let count = (spans.len() as i64 - 1).max(1);
+    let mut before = 0;
+    for (index, ((_, area), (_, length))) in areas.iter_mut().zip(spans).enumerate() {
+        let at = match line {
+            Line::Left | Line::Top => start,
+            Line::Right | Line::Bottom => end - length,
+            Line::Centre | Line::Middle => start + (end - start - length) / 2,
+            // Widgets that overlap have gaps below zero, which could push one over the edge.
+            Line::Across | Line::Down => {
+                (start + before + gaps * index as i64 / count).clamp(start, end - length)
+            }
+        };
+        before += length;
+        *(if across { &mut area.x } else { &mut area.y }) = at as i32;
+    }
+    areas.into_iter().collect()
 }
 
 /// Changes several widgets in the same way. Those that stay as they are do not count.
@@ -691,10 +767,81 @@ mod tests {
         assert_eq!(size(larger, (50, 50)), (larger.width, larger.height));
         assert_eq!(size(larger, (-20, 0)), (larger.width - 20, larger.height));
         let beside_grid = Area { width: width - 13, ..inside };
-        assert_eq!(size(beside_grid, (1, -10)), (width - 13, 40));
+        assert_eq!(size(beside_grid, (-4, -10)), (width - 13, 40));
         // Without a frame around it, nothing stops it here either.
         let free = resized(&show, FRAME, (5000, 0), GRID).unwrap();
         assert!(free.width >= width + 5000 - GRID as u32);
+    }
+
+    /// Arranges labels with these areas, and gives where they are then.
+    fn arranged_labels(areas: &[Area], line: Line) -> Vec<(i32, i32)> {
+        let mut show = Show::default();
+        let ids: Vec<_> = areas.iter().map(|_| put(&mut show, New::Label, None, (0, 0))).collect();
+        for (id, area) in ids.iter().zip(areas) {
+            show.console.get_mut(id).unwrap().area = *area;
+        }
+        let arranged = arranged(&show, &ids, line);
+        let sizes = ids.iter().map(|id| (arranged[id].width, arranged[id].height));
+        assert!(sizes.eq(areas.iter().map(|area| (area.width, area.height))));
+        ids.iter().map(|id| (arranged[id].x, arranged[id].y)).collect()
+    }
+
+    #[test]
+    fn widgets_are_arranged_within_the_space_they_take() {
+        let area = |x, y, width, height| Area { x, y, width, height };
+        let areas = [area(10, 50, 50, 50), area(200, 60, 30, 20), area(70, 0, 40, 40)];
+        let places = |line| arranged_labels(&areas, line);
+        assert_eq!(places(Line::Left), [(10, 50), (10, 60), (10, 0)]);
+        assert_eq!(places(Line::Centre), [(95, 50), (105, 60), (100, 0)]);
+        assert_eq!(places(Line::Right), [(180, 50), (200, 60), (190, 0)]);
+        assert_eq!(places(Line::Top), [(10, 0), (200, 0), (70, 0)]);
+        assert_eq!(places(Line::Middle), [(10, 25), (200, 40), (70, 30)]);
+        assert_eq!(places(Line::Bottom), [(10, 50), (200, 80), (70, 60)]);
+        // Gaps of 50 each.
+        assert_eq!(places(Line::Across), [(10, 50), (200, 60), (110, 0)]);
+        // They overlap by 5 each.
+        assert_eq!(places(Line::Down), [(10, 35), (200, 80), (70, 0)]);
+    }
+
+    #[test]
+    fn widgets_that_lie_on_each_other_stay_in_their_space() {
+        let widths = [1, 1, 100, 100];
+        let areas = widths.map(|width| Area { x: 0, y: 0, width, height: 10 });
+        let places = arranged_labels(&areas, Line::Across);
+        for ((x, _), width) in places.into_iter().zip(widths) {
+            assert!(x >= 0 && x + width as i32 <= 100, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_collapsed_frame_is_arranged_with_its_full_size() {
+        let (mut show, first, _) = show();
+        let inner = put(&mut show, New::Frame, Some(FRAME), (0, 40));
+        let area = Area { x: 100, y: 50, width: 60, height: 100 };
+        let frame = show.console.get_mut(&inner).unwrap();
+        frame.area = area;
+        let WidgetKind::Frame(kind) = &mut frame.kind else { panic!() };
+        kind.collapsed = true;
+        let button = show.console[&first].area;
+        let places = |line| {
+            let areas = arranged(&show, &[first, inner], line);
+            [areas[&first], areas[&inner]]
+        };
+        let right = Area { x: 160 - button.width as i32, ..button };
+        assert_eq!(places(Line::Right), [right, area]);
+        let bottom = Area { y: 150 - button.height as i32, ..button };
+        assert_eq!(places(Line::Bottom), [bottom, area]);
+    }
+
+    #[test]
+    fn only_widgets_in_one_frame_can_be_arranged() {
+        let (mut show, first, second) = show();
+        assert_eq!(arrangeable(&show, &[first, second]), [first, second]);
+        // The frame takes its widgets with it.
+        assert_eq!(arrangeable(&show, &[first, FRAME]), [FRAME]);
+        let beside = put(&mut show, New::Button, None, (400, 0));
+        assert_eq!(arrangeable(&show, &[first, beside]), []);
+        assert_eq!(arrangeable(&show, &[]), []);
     }
 
     #[test]
