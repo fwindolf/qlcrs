@@ -217,7 +217,7 @@ impl MediaEditor {
         let mode = segments(
             "playback-mode",
             tr!("Playback mode"),
-            named([text!("Single shot"), text!("Loop")]),
+            named([text!("Single Shot"), text!("Loop")]),
             Some(usize::from(loops)),
             cx,
             |this, index, cx| this.set_loops(index == 1, cx),

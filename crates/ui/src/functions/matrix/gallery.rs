@@ -99,7 +99,7 @@ impl MatrixEditor {
                     None => div().flex_1().px_1().into_any_element(),
                 });
                 let tiles: Vec<_> = tiles.collect();
-                h_flex().w_full().h(sizes(cx).tile + rems(0.25)).gap_1().children(tiles)
+                h_flex().w_full().h(sizes(cx).tile + rems(1.25)).gap_1().children(tiles)
             };
             rows.map(|at| row(at, cx)).collect::<Vec<_>>()
         })
@@ -137,6 +137,8 @@ impl MatrixEditor {
         let picture = canvas(|_, _, _| (), paint).w_full().h(rems(2.25));
         let pattern = choice.value.clone();
         tile(("pattern-of", at), choice.title.clone(), is_chosen, picture, cx)
+            // The longest names differ only at their ends.
+            .h(sizes(cx).tile + rems(1.0))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.use_pattern(pattern.clone(), window, cx);
             }))

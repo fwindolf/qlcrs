@@ -7,7 +7,7 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, TestAppContext, VisualTestContext, point, px, size};
-use qlcrs_api::AgentMode;
+use qlcrs_api::{AgentMode, Request};
 use qlcrs_core::{
     Command, CueStack, CueStackId, DmxChannel, FunctionId, LiveAction, Scope, SimpleDeskAction,
 };
@@ -496,4 +496,27 @@ fn every_area_can_be_reached_in_a_small_window(cx: &mut TestAppContext) {
     // It begins at the open one.
     screen.press(&["down", "enter"], cx);
     assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Shows);
+}
+
+/// The engine has not answered the first time when the user removes the next.
+#[gpui_kit::test]
+fn two_things_are_removed_from_the_list_of_agents_at_once(cx: &mut TestAppContext) {
+    let (screen, _) = open("preferences-released", cx);
+    screen.show_modern(cx);
+    let all = ["Hall", "Stage", "Wall"].map(|name| Scope::Folder(name.into()));
+    let released = Request::SetReleased(all.clone().into());
+    screen.session.update(cx, |session, cx| session.ask(released, cx));
+    screen.wait(cx, |session| session.now().agents.released.len() == 3);
+    screen.click("Virtual Console", cx);
+    screen.click("settings", cx);
+    screen.click("settings-agents", cx);
+    screen.click(("released", 0_usize), cx);
+    screen.click(("released", 0_usize), cx);
+    screen.wait(cx, |session| session.now().agents.released == [all[2].clone()].into());
+    // What is allowed again is in the list again.
+    let again = Request::SetReleased(all.clone().into());
+    screen.session.update(cx, |session, cx| session.ask(again, cx));
+    screen.wait(cx, |session| session.now().agents.released.len() == 3);
+    screen.click(("released", 2_usize), cx);
+    screen.wait(cx, |session| session.now().agents.released.len() == 2);
 }

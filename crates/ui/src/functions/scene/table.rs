@@ -312,9 +312,19 @@ impl SceneEditor {
                 let bar = bar.bg(look.fader_back).child(full);
                 cell.child(bar).child(number(value(first).to_string()))
             }
-            [Aspect::Colour] if let Some(colour) = channels::colour_of(show, id, value) => cell
-                .px_1()
-                .child(div().flex_1().h(rems(0.875)).rounded(sizes(cx).radius_sm).bg(rgb(colour))),
+            [Aspect::Colour] if let Some(colour) = channels::colour_of(show, id, value) => {
+                // White and the like are lamps of their own. Mixed into the colour, it would be a wrong one.
+                let more = channels::more_light(show, &set, value);
+                let radius = sizes(cx).radius_sm;
+                let end = more.len();
+                let parts = [colour].into_iter().chain(more).enumerate().map(|(at, colour)| {
+                    let part = div().h_full().bg(rgb(colour));
+                    let part = if at == 0 { part.flex_1() } else { part.w(rems(0.625)) };
+                    part.when(at == 0, |part| part.rounded_l(radius))
+                        .when(at == end, |part| part.rounded_r(radius))
+                });
+                cell.px_1().child(h_flex().flex_1().h(rems(0.875)).children(parts))
+            }
             _ => {
                 let Some(def) = show.channel(id, first.1) else { return cell };
                 let ranges = self.ranges(first, def, cx);

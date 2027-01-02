@@ -210,6 +210,11 @@ impl SceneEditor {
             // There is no room for a word.
             false => SharedString::from("–"),
         };
+        let all = together.iter().map(|it| self.value_of(Fader::Channel(*it), cx));
+        let values = match all.clone().min().zip(all.max()) {
+            Some((low, high)) if !is_held => low..=high,
+            _ => value..=value,
+        };
         let mark = match def.colour {
             // The kit's own button around it would hide the colour.
             Some(_) => channel_mark(def, cx),
@@ -224,7 +229,7 @@ impl SceneEditor {
         let place = Rc::new(Cell::new(Bounds::default()));
         let under = place.clone();
         let track =
-            flat_fader(fader.key("fader"), title.clone(), value, &self.flat_travel, place, cx)
+            flat_fader(fader.key("fader"), title.clone(), values, &self.flat_travel, place, cx)
                 .test_support()
                 .on_mouse_down(
                     MouseButton::Left,

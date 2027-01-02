@@ -108,13 +108,21 @@ pub fn tile(
         .accessibility_label(name.clone())
         .tooltip(name.clone())
         .h(sizes(cx).tile)
+        .items_start()
         .flex_1()
         .min_w_0()
         .px_1()
         .when(is_chosen, |tile| tile.bg(look.edit_soft))
         .child(
             v_flex().w_full().gap_1().child(picture).child(
-                div().w_full().truncate().text_center().text_xs().text_color(ink).child(name),
+                div()
+                    .w_full()
+                    .whitespace_normal()
+                    .line_clamp(2)
+                    .text_center()
+                    .text_xs()
+                    .text_color(ink)
+                    .child(name),
             ),
         )
 }

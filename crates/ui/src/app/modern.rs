@@ -122,14 +122,38 @@ impl App {
         let app = cx.entity();
         let pages: Vec<_> = Page::ALL.into_iter().filter(|page| !self.is_detached(*page)).collect();
         let now = self.page;
+        let colours = colours(cx);
+        let live = self.session.read(cx).now();
+        let (waiting, held) = (problems(live), live.simple_desk.values.len());
+        let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
+        let warning = || Icon::new(IconName::TriangleAlert).xsmall().text_color(colours.danger_ink);
+        let waits = tr!("Needs attention: {waiting}", waiting);
+        let warned = (waiting > 0).then(|| {
+            let sign = div().id("needs-attention").test_support().child(warning());
+            sign.tooltip(move |window, cx| Tooltip::new(waits.clone()).build(window, cx))
+        });
+        let count = (held > 0).then(|| number(held.to_string()).text_color(colours.edit_ink));
         Button::new("areas-menu")
             .ghost()
             .label(translate(now.look().0))
+            .children(warned)
+            .children(plays.then(|| play_sign(colours)))
+            .children(count)
             .child(Icon::new(IconName::ChevronDown).small())
             .dropdown_menu(move |menu, _, _| {
                 pages.iter().fold(menu, |menu, &page| {
                     let app = app.clone();
-                    let item = PopupMenuItem::new(translate(page.look().0)).checked(page == now);
+                    let name = translate(page.look().0);
+                    let name = match page {
+                        Page::Desk if held > 0 => tr!("{name}, {held} held", name, held),
+                        _ => name.into(),
+                    };
+                    let item = PopupMenuItem::new(name).checked(page == now);
+                    let item = match page {
+                        Page::Devices if waiting > 0 => item.icon(warning()),
+                        Page::Desk if plays => item.icon(play_sign(colours)),
+                        _ => item,
+                    };
                     menu.item(item.on_click(move |_, window, cx| {
                         app.update(cx, |app, cx| app.show_page(page, window, cx));
                     }))

@@ -45,6 +45,9 @@ pub struct AgentForm {
     mode: Option<AgentMode>,
     /// What the user has taken off the lists, until it is sent.
     removed: BTreeSet<(List, Scope)>,
+    /// What agents need not ask for any more, until the engine says so, too.
+    taken: BTreeSet<Scope>,
+    _follow: Subscription,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,8 +57,14 @@ enum List {
 }
 
 impl AgentForm {
-    pub fn new(session: Entity<Session>) -> Self {
-        Self { session, mode: None, removed: BTreeSet::new() }
+    pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+        let follow = cx.observe(&session, |this, session, cx| {
+            let released = &session.read(cx).now().agents.released;
+            this.taken.retain(|scope| released.contains(scope));
+            cx.notify();
+        });
+        let (removed, taken) = (BTreeSet::new(), BTreeSet::new());
+        Self { session, mode: None, removed, taken, _follow: follow }
     }
 
     /// Without what the user has taken off.
@@ -68,6 +77,7 @@ impl AgentForm {
         };
         all.iter()
             .filter(|scope| !self.removed.contains(&(list, (*scope).clone())))
+            .filter(|scope| list != List::Released || !self.taken.contains(scope))
             .cloned()
             .collect()
     }
@@ -122,7 +132,11 @@ impl AgentForm {
         let released =
             is_changed(List::Released).then(|| Request::SetReleased(self.all(List::Released, cx)));
         let locks = is_changed(List::Locks).then(|| self.all(List::Locks, cx));
-        self.removed.clear();
+        for (list, scope) in std::mem::take(&mut self.removed) {
+            if list == List::Released {
+                self.taken.insert(scope);
+            }
+        }
         self.session.update(cx, |session, cx| {
             for request in mode.into_iter().chain(released) {
                 session.ask(request, cx);
@@ -165,7 +179,7 @@ impl Render for AgentForm {
 }
 
 pub fn ask_about_agents(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
-    let form = cx.new(|_| AgentForm::new(session.clone()));
+    let form = cx.new(|cx| AgentForm::new(session.clone(), cx));
     let asked = form.clone();
     ask(tr!("Agents"), form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
         asked.update(cx, |form, cx| form.take(cx));

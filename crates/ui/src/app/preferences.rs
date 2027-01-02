@@ -73,7 +73,7 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) -> Self {
         let (of_console, kept) = Self::ask(&console, window, cx);
-        let agents = cx.new(|_| AgentForm::new(session.clone()));
+        let agents = cx.new(|cx| AgentForm::new(session.clone(), cx));
         cx.observe(&agents, |_, agents, cx| agents.update(cx, |agents, cx| agents.take(cx)))
             .detach();
         let language = cx.new(LanguageForm::new);
