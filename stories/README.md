@@ -41,6 +41,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `channel-options-for-type` | "same type" changes the channel with the same number, also on a fixture in another mode | it changes the same channel, wherever the mode has it | the number can belong to another channel there |
 | `edit-modifier` | a saved curve goes into the folder of QLC+ | it goes into the folder of QLCrs, and as a `.qxmt` file beside every show that uses it | QLCrs never writes into the folders of QLC+, and the show still opens there once the file is copied |
 | `monitor-channels` | the values stay during a blackout | they are 0, and the monitor says "Blackout is on" | it shows what goes out |
+| `stage-view-3d` | QLC+ 4 has none | only the modern look offers it | the classic look stays as QLC+ 4 |
 | `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
 | `remap-fixtures`, `remap-channel` | the window closes without a word, and a file of the same name is replaced | it asks before it closes, and wants another name | the connections are a lot of work, and nobody can undo a replaced file |
 | `remap-automatically` | each old fixture that stays is cloned by itself | one button clones all that are not connected yet | many clicks, and a forgotten fixture loses its values |
@@ -54,6 +55,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `show-add-track` | the list of functions to add has an entry for a new track | a button above the tracks adds it | it is where the tracks are, without a list to open |
 | `show-no-overlap` | two items cannot touch | one can start where the other ends | the lights go on without a gap |
 | `save-project` | the file is replaced | the same, but the version that QLC+ saved stays beside it as "… before QLCrs.qxw" | the way back to QLC+ is always there |
+| `save-project-as` | the file has all that QLC+ knows | behind it stands what only QLCrs knows, such as exact tempos and the texts above a timeline, and a notice lists what QLC+ forgets when it saves the file | a copy of the file has everything |
 | `show-snap` | an item goes to the line before it | it goes to the nearest line | it lands where the mouse let it go |
 | `show-copy-paste-item` | a sequence cannot be pasted on the track of another scene | it goes to the track of its scene, or to a new one | nobody has to know which track belongs to which scene |
 | `show-move-item`, `show-delete-item`, `show-delete-track` | shows can also be changed in operate mode | only in design mode; tracks can be muted in both | a slip must not take light off the stage |

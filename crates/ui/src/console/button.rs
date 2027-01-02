@@ -17,7 +17,7 @@ use super::editing::names;
 use super::properties::{function_line, in_window, name_line};
 use crate::session::Session;
 use crate::settings::{change, settings};
-use crate::shared::controller::lights_of;
+use crate::shared::controller::{lights_of, shows_layouts};
 use crate::shared::duration;
 use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light};
 use crate::shared::form::{Form, group, number};
@@ -28,11 +28,45 @@ use crate::theme::colours;
 
 /// What a press does, without what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OnPress {
+pub(super) enum OnPress {
     Toggle,
     Flash,
     Blackout,
     StopAll,
+}
+
+impl OnPress {
+    pub const ALL: [(Self, &str, &str); 4] = [
+        (Self::Toggle, "toggle", text!("Toggle")),
+        (Self::Flash, "flash", text!("Flash")),
+        (Self::Blackout, "blackout-press", text!("Blackout")),
+        (Self::StopAll, "stop-all-press", text!("Stop all")),
+    ];
+
+    pub fn of(action: &ButtonAction) -> Self {
+        match action {
+            ButtonAction::Toggle { .. } => Self::Toggle,
+            ButtonAction::Flash { .. } => Self::Flash,
+            ButtonAction::Blackout => Self::Blackout,
+            ButtonAction::StopAll { .. } => Self::StopAll,
+        }
+    }
+
+    /// The same button with another press. Its function goes with it, if it still needs one.
+    pub fn instead_of(self, action: &ButtonAction) -> ButtonAction {
+        let (function, level) = match *action {
+            ButtonAction::Toggle { function, level } => (function, level),
+            ButtonAction::Flash { function, level, .. } => (function, level),
+            _ => (None, None),
+        };
+        match self {
+            _ if self == Self::of(action) => *action,
+            Self::Toggle => ButtonAction::Toggle { function, level },
+            Self::Flash => ButtonAction::Flash { function, level, force: false, on_top: false },
+            Self::Blackout => ButtonAction::Blackout,
+            Self::StopAll => ButtonAction::StopAll { fade_out: 0 },
+        }
+    }
 }
 
 struct ButtonForm {
@@ -82,7 +116,7 @@ impl ButtonForm {
             this.follow_control(window, cx);
         })
         .detach();
-        let usual = PadLights::usual(&show).unwrap_or_default();
+        let usual = PadLights::usual(&show, shows_layouts(cx)).unwrap_or_default();
         let own = button.trigger.control.map(|control| control.feedback.lights());
         let (press, function, level) = match button.action {
             ButtonAction::Toggle { function, level } => (OnPress::Toggle, function, level),
@@ -358,9 +392,9 @@ impl Console {
         let form = cx.new(|cx| ButtonForm::new(session, id, widget, button, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("Button properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |this, form, since, cx| {
+        self.open_properties(title, form, &caption, window, cx, move |this, form, cx| {
             let form = form.read(cx);
-            let Some(action) = form.action(cx) else { return false };
+            let action = form.action(cx)?;
             let caption = form.caption.read(cx).value().to_string();
             let trigger = form.trigger.read(cx).trigger().clone();
             let set = |widget: &mut Widget| {
@@ -370,8 +404,7 @@ impl Console {
                     widget.caption.clone_from(&caption);
                 }
             };
-            this.change_properties(id, set, since, cx);
-            true
+            Some(this.change_properties(id, set, cx))
         });
     }
 }

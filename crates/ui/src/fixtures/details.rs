@@ -91,7 +91,7 @@ pub fn lamp([r, g, b]: Light, colours: &Colours) -> Div {
     div().size_4().flex_shrink_0().rounded_full().border_1().border_color(colours.edge).bg(colour)
 }
 
-fn fact(name: &'static str, value: String, cx: &App) -> Div {
+pub(super) fn fact(name: &'static str, value: String, cx: &App) -> Div {
     h_flex()
         .flex_1()
         .flex_basis(relative(0.4))
@@ -102,11 +102,11 @@ fn fact(name: &'static str, value: String, cx: &App) -> Div {
         .child(number(value).flex_1().min_w_0())
 }
 
-fn facts() -> Div {
+pub(super) fn facts() -> Div {
     h_flex().flex_shrink_0().flex_wrap().items_start().gap_x_4().gap_y_1()
 }
 
-fn heading(name: String) -> Div {
+pub(super) fn heading(name: String) -> Div {
     div().flex_shrink_0().pb_2().text_lg().font_semibold().truncate().child(name)
 }
 

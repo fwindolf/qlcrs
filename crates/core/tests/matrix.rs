@@ -792,6 +792,23 @@ fn a_late_picture_is_shown_and_a_late_problem_is_told() {
 }
 
 #[test]
+fn a_matrix_that_starts_again_does_not_show_its_last_picture() {
+    let history = stage(matrix(columns()));
+    let patterns = Recorder::default();
+    let mut playback = Playback::default().with_patterns(Box::new(patterns.clone()));
+    playback.set_plan(Plan::new(history.show()).into());
+    playback.act(Start(MATRIX));
+    play(&mut playback, 1);
+    *patterns.late.lock().unwrap() = Some(vec![vec![0xff_0000, 0]]);
+    assert_ne!(play(&mut playback, 2)[1], [0; 9]);
+    playback.act(Stop(MATRIX));
+    play(&mut playback, 2);
+    playback.act(Start(MATRIX));
+    // Its first picture is not there yet.
+    assert_eq!(play(&mut playback, 3), [[0; 9]; 3]);
+}
+
+#[test]
 fn tells_when_a_pattern_breaks_while_it_draws() {
     let history = stage(matrix(columns()));
     let patterns = Recorder::default();
@@ -1007,4 +1024,20 @@ fn a_script_that_wants_endless_colours_gets_enough() {
     assert!(MatrixPreview::new(history.show(), function, &mut source).is_some());
     let count = got.load(Ordering::Relaxed);
     assert!((5..=1000).contains(&count), "{count}");
+}
+
+/// A fader that moved without the show, as while somebody looks for a control, comes back before it counts.
+#[test]
+fn a_fader_that_was_away_does_not_jump() {
+    // The one for the level, and the one for a colour.
+    for channel in [0, 2] {
+        let (_, mut playback) = console(matrix(plain(RED)));
+        input(&mut playback, channel, 200);
+        let before = playback.desk().clone();
+        playback.keep_out(0, channel, 90);
+        input(&mut playback, channel, 95);
+        assert_eq!(*playback.desk(), before);
+        input(&mut playback, channel, 210);
+        assert_ne!(*playback.desk(), before);
+    }
 }

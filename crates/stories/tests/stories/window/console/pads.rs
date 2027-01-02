@@ -6,7 +6,8 @@ use qlcrs_core::{
 };
 
 use super::editing::properties::{connect, open, settle, take, use_control};
-use super::editing::{designing, fill, get};
+use super::editing::{designing, fill, get, operate};
+use super::second::add_copy;
 use super::*;
 use crate::editors::key as row_of;
 use crate::effects::{LEFT, RIGHT, moved, movers};
@@ -22,6 +23,7 @@ pub fn tests() -> Vec<Test> {
         pad_scene_preset,
         pad_group_preset,
         pad_inverted,
+        second_console_stage,
     ]
 }
 
@@ -202,7 +204,7 @@ fn pad_fixtures() {
             assert!(right.y.reverse && (right.y.high - 0.5).abs() < 0.02, "{right:?}");
         });
         // The window lets go of the heads when it closes.
-        settle(cx);
+        settle(screen, cx);
         screen.wait(cx, |session| !session.is_previewing());
         screen.wait(cx, move |session| dimmers(session) == Some([0, 0]));
         open(screen, cx);
@@ -232,6 +234,40 @@ fn pad_fixtures() {
         screen.click("take", cx);
         screen.wait(cx, |session| (now(session).heads[0].x.high - 0.25).abs() < 0.01);
         screen.session.read_with(cx, |session, _| assert_eq!(now(session).heads[1].x, high));
+    });
+}
+
+/// The second console can be built during a show, and nobody on stage may notice.
+fn second_console_stage() {
+    designing("story-second-stage", |screen, cx| {
+        connect(screen, cx);
+        put(screen, both(), cx);
+        screen.session.update(cx, |session, cx| session.watch_for_monitor(true, cx));
+        add_copy(screen, cx);
+        until_there(screen, "use-console", cx);
+        until_there(screen, on(A), cx);
+        let try_out = |value: &str, cx: &mut TestAppContext| {
+            open(screen, cx);
+            turn_to(screen, TABS, FIXTURES, cx);
+            screen.click(("unit", 2_usize), cx);
+            fill(screen, "pan-to", value, cx);
+            screen.press(&["tab"], cx);
+        };
+        try_out("128", cx);
+        screen.wait(cx, |session| aims(session).is_some_and(|it| it[0][0] == 128));
+        screen.click("take", cx);
+        settle(screen, cx);
+        operate(screen, cx);
+        screen.settle(cx);
+        let before = screen.session.read_with(cx, |session, _| aims(session).unwrap());
+        try_out("64", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| {
+            let spare = session.now().show.spare.as_ref().unwrap();
+            matches!(&spare.widgets[&A].kind, WidgetKind::XyPad(pad) if pad.heads[0].x.high < 0.3)
+        });
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| assert_eq!(aims(session), Some(before)));
     });
 }
 
@@ -281,7 +317,7 @@ fn pad_by_controller() {
             (channel(&pad.pan), channel(&pad.height), channel(&pad.tilt))
                 == (Some(7), Some(8), None)
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         let input = DeskAction::Input { universe: 1, channel: 7, value: 40 };
@@ -342,7 +378,7 @@ fn pad_position_preset() {
             assert_eq!(front.name, "Front");
             assert_eq!(other.name, format!("X:{} - Y:{}", at.x as u32, at.y as u32));
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 1, cx);
@@ -391,7 +427,7 @@ fn pad_effect_preset() {
         screen.wait(cx, |session| {
             now(session).presets == [preset("Way", PresetAction::Effect(Some(WAY)))]
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 0, cx);
@@ -434,7 +470,7 @@ fn pad_group_preset() {
         screen.wait(cx, |session| {
             now(session).presets == [preset("Right only", PresetAction::Heads(vec![(RIGHT, 0)]))]
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 0, cx);
@@ -451,7 +487,7 @@ fn pad_inverted() {
         screen.click("tilt-inverted", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).inverted);
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         // Close to the top is far up.

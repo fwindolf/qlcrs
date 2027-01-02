@@ -362,10 +362,10 @@ impl Desk {
             .items_stretch()
             .gap_3()
             .child(self.draw_playbacks(cx))
-            .child(self.draw_stack(cx))
+            .child(self.draw_stack(false, cx))
     }
 
-    fn draw_playbacks(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn draw_playbacks(&self, cx: &mut Context<Self>) -> Div {
         let columns = self.playbacks(cx).map(|id| {
             let has_cues = self.has_cues(id, cx);
             let place = id.0 + 1;
@@ -454,7 +454,7 @@ impl Desk {
             )
     }
 
-    fn draw_stack(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn draw_stack(&self, is_beside: bool, cx: &mut Context<Self>) -> Div {
         let count = self.cues(cx).len();
         let any = count > 0;
         let some = !self.selected.is_empty();
@@ -549,7 +549,10 @@ impl Desk {
                 .p_2()
                 .text_sm()
                 .text_color(colours(cx).ink_muted)
-                .child(tr!("No cues. Set the faders above, then record a cue."))
+                .child(match is_beside {
+                    true => tr!("No cues. Set the faders, then record a cue."),
+                    false => tr!("No cues. Set the faders above, then record a cue."),
+                })
                 .into_any_element(),
         };
         v_flex()
@@ -562,6 +565,7 @@ impl Desk {
             .child(
                 v_flex()
                     .id("desk-cue-list")
+                    .test_support()
                     .track_focus(&self.list)
                     .tab_index(0)
                     .role(Role::ListBox)

@@ -87,6 +87,16 @@ fn choosing_a_view_moves_places_like_qlc() {
 }
 
 #[test]
+fn a_known_height_stays_when_the_plan_is_from_above() {
+    let mut history = rig();
+    let hangs = Place { position: [100.0, 200.0, 4200.0], ..Place::default() };
+    place(&mut history, PAR, &[hangs]).unwrap();
+    let plan = StagePlan { view: StageView::Top, ..StagePlan::default() };
+    history.apply("test", "Edit", vec![Command::SetStagePlan(plan)]).unwrap();
+    assert_eq!(history.show().places[&PAR][0].position, [100.0, 4200.0, 200.0]);
+}
+
+#[test]
 fn a_picture_leaves_with_its_function() {
     let mut history = rig();
     let set = |backdrop| Command::SetMonitor(Monitor { backdrop, ..Monitor::default() });

@@ -15,7 +15,7 @@ use crate::session::{Session, Status};
 use crate::shared::fader::{Sets, fader_of, moved, percent, stepped, value_button};
 use crate::shared::feedback::States;
 use crate::shared::form::group;
-use crate::shared::trigger::TriggerField;
+use crate::shared::trigger::{TriggerChanged, TriggerField};
 use crate::theme::{colours, sizes};
 
 /// How far above and below the handle it can still be grabbed.
@@ -164,6 +164,7 @@ impl MasterFields {
             field.hide_feedback();
             field
         });
+        cx.subscribe(&control, |_, _, _: &TriggerChanged, cx| cx.notify()).detach();
         Self { now, control }
     }
 

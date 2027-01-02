@@ -1,7 +1,7 @@
 //! The parts of the settings that are about sizes: of the console, and of new widgets. The console
 //! belongs to the show, and everything else to this computer, as in QLC+.
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -9,10 +9,10 @@ use qlcrs_core::{ConsoleSize, duration};
 use qlcrs_language::{text, tr, translate};
 
 use super::edits::{LEAST, New};
-use crate::settings::{change, settings};
+use crate::settings::{Skin, change, settings};
 use crate::shared::form::{LABEL, group, number};
-use crate::shared::number_field::NumberField;
-use crate::theme::colours;
+use crate::shared::number_field::{Chosen, NumberField};
+use crate::theme::{colours, skin};
 
 /// No screen has room for larger ones.
 const MOST: u32 = 9999;
@@ -88,7 +88,6 @@ pub(super) fn size_of_new(kind: New, cx: &App) -> (u32, u32) {
 }
 
 pub(super) struct SizeFields {
-    before: ConsoleSize,
     console: [Entity<NumberField>; 2],
 }
 
@@ -98,14 +97,15 @@ impl SizeFields {
             number(name, value, LEAST_CONSOLE.min(value)..=MOST.max(value), window, cx)
         };
         let console = [field(text!("Width"), before.width), field(text!("Height"), before.height)];
-        Self { before, console }
+        for field in &console {
+            cx.subscribe(field, |_, _, _: &Chosen, cx| cx.notify()).detach();
+        }
+        Self { console }
     }
 
-    /// The new size, if there is one.
-    pub fn changed(&self, cx: &App) -> Option<ConsoleSize> {
+    pub fn now(&self, cx: &App) -> ConsoleSize {
         let [width, height] = self.console.each_ref().map(|field| field.read(cx).value(cx));
-        let new = ConsoleSize { width, height };
-        (new != self.before).then_some(new)
+        ConsoleSize { width, height }
     }
 }
 
@@ -120,6 +120,7 @@ pub(super) struct WidgetFields {
     sizes: Vec<(New, &'static str, [Entity<NumberField>; 2])>,
     time: Entity<InputState>,
     has_led: bool,
+    fills_buttons: bool,
 }
 
 impl WidgetFields {
@@ -141,9 +142,23 @@ impl WidgetFields {
             };
             (kind, name, [field(wide, width), field(high, height)])
         });
+        for field in sizes.iter().flat_map(|(_, _, fields)| fields) {
+            cx.subscribe(field, |_, _, _: &Chosen, cx| cx.notify()).detach();
+        }
         let time = duration::write(settings(cx).new_dial_time);
         let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
-        Self { sizes: sizes.into(), time, has_led: settings(cx).buttons_have_led }
+        cx.subscribe(&time, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            sizes: sizes.into(),
+            time,
+            has_led: settings(cx).buttons_have_led,
+            fills_buttons: settings(cx).fills_buttons,
+        }
     }
 
     /// Keeps what was chosen for this computer.
@@ -157,10 +172,11 @@ impl WidgetFields {
             })
             .collect();
         let time = duration::read(&self.time.read(cx).value());
-        let has_led = self.has_led;
+        let (has_led, fills_buttons) = (self.has_led, self.fills_buttons);
         change(cx, |settings| {
             settings.widget_sizes.extend(sizes);
             settings.buttons_have_led = has_led;
+            settings.fills_buttons = fills_buttons;
             settings.new_dial_time = time.unwrap_or(settings.new_dial_time);
         });
     }
@@ -191,9 +207,23 @@ impl Render for WidgetFields {
                 this.has_led = *index == 1;
                 cx.notify();
             }));
+        let colour = RadioGroup::horizontal("button-colour")
+            .children(
+                [text!("Edge"), text!("Whole button")]
+                    .map(|name| Radio::new(name).label(translate(name))),
+            )
+            .selected_index(Some(usize::from(self.fills_buttons)))
+            .on_change(cx.listener(|this, index: &usize, _, cx| {
+                this.fills_buttons = *index == 1;
+                cx.notify();
+            }));
+        // In the classic look they are always filled, as in QLC+.
+        let colour =
+            (skin(cx) == Skin::Modern).then(|| group(tr!("Colour of buttons")).child(colour));
         v_flex()
             .gap_2()
             .child(group(tr!("New widgets")).children(sizes).child(time))
             .child(group(tr!("Button status style")).child(status))
+            .children(colour)
     }
 }

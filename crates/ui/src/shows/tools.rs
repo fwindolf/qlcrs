@@ -10,11 +10,11 @@ use qlcrs_api::{Answer, Request};
 use qlcrs_core::{FunctionKind, Timeline};
 use qlcrs_language::{text, tr, translate};
 
-use super::edits::{Spot, new_show};
+use super::Shows;
+use super::edits::{Board, Spot, new_show, take_edit};
 use super::lengths::measure;
 use super::scale::clock;
 use super::times::{Fields, Times, ask_for_times};
-use super::{Shows, Sides};
 use crate::functions::edits::leading_to;
 use crate::icons::QlcIcon;
 use crate::main_key;
@@ -25,7 +25,26 @@ use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
 use crate::shared::parts::{divider, line_switch, number, switch, tool, toolbar};
+use crate::shared::sent_dialog::Taken;
+use crate::shared::wave::Sides;
 use crate::theme::colours;
+
+/// The buttons and fields around the timeline.
+pub(super) struct Tools {
+    pub new: Button,
+    pub show: AnyElement,
+    pub add: [Button; 4],
+    pub copy: Button,
+    pub paste: Button,
+    pub delete: Button,
+    pub colour: Button,
+    pub lock: Button,
+    pub times: Button,
+    pub snap: [Button; 2],
+    pub time: AnyElement,
+    pub play: [Button; 2],
+    pub grid: AnyElement,
+}
 
 /// Changes the show on the page.
 #[derive(Clone, PartialEq, Action)]
@@ -358,16 +377,18 @@ impl Shows {
         ask_name(
             (tr!("New show"), tr!("Name"), tr!("Add")),
             name,
+            self.session.clone(),
             window,
             cx,
             move |name, _, cx| {
-                _ = this.update(cx, |this, cx| {
+                let taken = this.update(cx, |this, cx| {
                     let (edit, id) = new_show(&this.session.read(cx).ahead(), name);
                     this.awaited = Some(id);
-                    this.session
-                        .update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
+                    Taken::Change((edit.label, edit.commands))
                 });
+                taken.unwrap_or(Taken::Nothing)
             },
+            |_, _| {},
         );
     }
 
@@ -375,25 +396,34 @@ impl Shows {
         let Some(timeline) = self.board.as_ref().and_then(|board| board.timeline()) else { return };
         let Some(known) = timeline.tracks.get(track) else { return };
         let name = known.name.clone();
+        let on = self.board.as_ref().map(|board| board.id);
         let (this, before) = (cx.weak_entity(), name.clone());
+        let renamed = this.clone();
         ask_name(
             (tr!("Rename track"), tr!("Name"), tr!("Rename")),
             name,
+            self.session.clone(),
             window,
             cx,
-            move |name, window, cx| {
-                _ = this.update(cx, |this, cx| {
-                    let Some(board) = &this.board else { return };
-                    // Somebody else may have moved it meanwhile.
-                    let is_same = board
-                        .timeline()
-                        .and_then(|it| it.tracks.get(track))
-                        .is_some_and(|track| track.name == before);
-                    if is_same && name != before {
-                        let edit = Ok(board.rename_track(track, name));
-                        this.take(edit, window, cx);
-                    }
-                });
+            move |name, _, cx| {
+                let Some(this) = this.upgrade().filter(|_| name != before) else {
+                    return Taken::Nothing;
+                };
+                // Somebody else may have moved it meanwhile.
+                let board = this.read(cx).board.as_ref().filter(|board| Some(board.id) == on);
+                let is_same = |board: &&Board| {
+                    let track = board.timeline().and_then(|it| it.tracks.get(track));
+                    track.is_some_and(|track| track.name == before)
+                };
+                match board.filter(is_same) {
+                    Some(board) => take_edit(board.rename_track(track, name)),
+                    None => Taken::Refused(
+                        tr!("Somebody else has changed this track in the meantime.").into(),
+                    ),
+                }
+            },
+            move |window, cx| {
+                _ = renamed.update(cx, |this, cx| this.after_edit(None, Some(track), window, cx));
             },
         );
     }
@@ -537,12 +567,18 @@ impl Shows {
 
     /// The page with its keys.
     pub(super) fn hear(&self, cx: &mut Context<Self>) -> Div {
-        div().size_full().key_context(PAGE).on_action(
-            cx.listener(|this, Change(what): &Change, window, cx| this.act_on(*what, window, cx)),
-        )
+        div().size_full().key_context(PAGE).on_action(cx.listener(
+            |this, Change(what): &Change, window, cx| {
+                // In the modern look the same key searches while nothing is selected.
+                if *what == Do::Lock && !this.can(Do::Lock) {
+                    return cx.propagate();
+                }
+                this.act_on(*what, window, cx);
+            },
+        ))
     }
 
-    pub(super) fn draw_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn tools(&self, cx: &mut Context<Self>) -> Tools {
         let button = |id, icon, name: &'static str, what: Do| {
             let place = match what {
                 Do::Play | Do::Copy | Do::Paste | Do::Delete => TIMELINE,
@@ -564,94 +600,103 @@ impl Shows {
         let play =
             if plays { (tr!("Pause"), QlcIcon::Pause) } else { (tr!("Play"), QlcIcon::Play) };
         let has_show = self.board.is_some();
-        let time = clock(self.cursor, runs);
+        let text = clock(self.cursor, runs);
         let (to_items, snaps_to_items) = (tr!("Snap to items"), settings(cx).snaps_to_items);
+        let add = [
+            button("add-function", QlcIcon::Add, tr!("Add function"), Do::AddFunction),
+            button("new-sequence", QlcIcon::Sequence, tr!("New sequence"), Do::NewSequence),
+            button("new-audio", QlcIcon::Audio, tr!("New audio"), Do::NewAudio),
+            button("new-video", QlcIcon::Video, tr!("New video"), Do::NewVideo),
+        ];
+        let show = div().id("show").test_support().w(rems(8.5)).child(
+            Select::new(&self.shows)
+                .small()
+                .placeholder("")
+                .accessibility_label(tr!("Show"))
+                .disabled(!has_show),
+        );
+        let snap = switch("snap", QlcIcon::Grid, tr!("Snap to grid"), has_show, self.snaps, cx)
+            .tooltip_with_action(tr!("Snap to grid"), &Change(Do::Snap), Some(PAGE))
+            .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::Snap, window, cx)));
+        let snap_items =
+            line_switch("snap-items", IconName::Magnet, to_items, has_show, snaps_to_items, cx)
+                .tooltip_with_action(to_items, &Change(Do::SnapToItems), Some(PAGE))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.act_on(Do::SnapToItems, window, cx);
+                }));
+        let time = div()
+            .relative()
+            .child(
+                number(text.clone())
+                    .id("show-time")
+                    .test_support()
+                    .role(Role::Timer)
+                    .aria_label(text)
+                    .w(rems(7.0))
+                    .text_center()
+                    .text_lg(),
+            )
+            // Below the time, so that nothing moves when the show pauses.
+            .children(is_paused.then(|| {
+                div()
+                    .id("show-paused")
+                    .test_support()
+                    .absolute()
+                    .top(rems(1.4))
+                    .w_full()
+                    .text_center()
+                    .text_xs()
+                    .line_height(rems(0.8))
+                    .text_color(colours(cx).live_ink)
+                    .child(tr!("Paused"))
+            }));
+        let grid = div().id("show-grid").test_support().w(rems(7.0)).child(
+            Select::new(&self.grid)
+                .small()
+                .placeholder("")
+                .accessibility_label(tr!("Time division"))
+                .disabled(!has_show || self.is_operating),
+        );
+        Tools {
+            new: button("new-show", QlcIcon::Show, tr!("New show"), Do::NewShow),
+            show: show.into_any_element(),
+            add,
+            copy: button("copy-item", QlcIcon::Copy, tr!("Copy"), Do::Copy),
+            paste: button("paste-item", QlcIcon::Paste, tr!("Paste"), Do::Paste),
+            delete: button("delete-item", QlcIcon::Delete, tr!("Delete"), Do::Delete),
+            colour: button("item-colour", QlcIcon::Colour, tr!("Item colour…"), Do::Colour),
+            lock: button("lock-item", lock.1, lock.0, Do::Lock),
+            times: button("item-times", QlcIcon::Speed, tr!("Item times…"), Do::Times),
+            snap: [snap, snap_items],
+            time: time.into_any_element(),
+            play: [
+                button("stop-show", QlcIcon::Stop, tr!("Stop"), Do::Stop),
+                button("play-show", play.1, play.0, Do::Play),
+            ],
+            grid: grid.into_any_element(),
+        }
+    }
+
+    pub(super) fn draw_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all = self.tools(cx);
         // Two rows in a narrow window.
         toolbar(cx)
             .h_auto()
             .min_h(crate::theme::sizes(cx).row)
             .flex_wrap()
-            .child(button("new-show", QlcIcon::Show, tr!("New show"), Do::NewShow))
-            .child(
-                div().id("show").test_support().w(rems(8.5)).child(
-                    Select::new(&self.shows)
-                        .small()
-                        .placeholder("")
-                        .accessibility_label(tr!("Show"))
-                        .disabled(!has_show),
-                ),
-            )
+            .child(all.new)
+            .child(all.show)
             .child(divider(cx))
-            .child(button("add-function", QlcIcon::Add, tr!("Add function"), Do::AddFunction))
-            .child(button("new-sequence", QlcIcon::Sequence, tr!("New sequence"), Do::NewSequence))
-            .child(button("new-audio", QlcIcon::Audio, tr!("New audio"), Do::NewAudio))
-            .child(button("new-video", QlcIcon::Video, tr!("New video"), Do::NewVideo))
+            .children(all.add)
             .child(divider(cx))
-            .child(button("copy-item", QlcIcon::Copy, tr!("Copy"), Do::Copy))
-            .child(button("paste-item", QlcIcon::Paste, tr!("Paste"), Do::Paste))
-            .child(button("delete-item", QlcIcon::Delete, tr!("Delete"), Do::Delete))
+            .children([all.copy, all.paste, all.delete])
             .child(divider(cx))
-            .child(button("item-colour", QlcIcon::Colour, tr!("Item colour…"), Do::Colour))
-            .child(button("lock-item", lock.1, lock.0, Do::Lock))
-            .child(button("item-times", QlcIcon::Speed, tr!("Item times…"), Do::Times))
-            .child(
-                switch("snap", QlcIcon::Grid, tr!("Snap to grid"), has_show, self.snaps, cx)
-                    .tooltip_with_action(tr!("Snap to grid"), &Change(Do::Snap), Some(PAGE))
-                    .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::Snap, window, cx))),
-            )
-            .child(
-                line_switch("snap-items", IconName::Magnet, to_items, has_show, snaps_to_items, cx)
-                    .tooltip_with_action(to_items, &Change(Do::SnapToItems), Some(PAGE))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.act_on(Do::SnapToItems, window, cx);
-                    })),
-            )
+            .children([all.colour, all.lock, all.times])
+            .children(all.snap)
             .child(divider(cx))
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        number(time.clone())
-                            .id("show-time")
-                            .test_support()
-                            .role(Role::Timer)
-                            .aria_label(time)
-                            .w(rems(7.0))
-                            .text_center()
-                            .text_lg(),
-                    )
-                    // Below the time, so that nothing moves when the show pauses.
-                    .children(is_paused.then(|| {
-                        div()
-                            .id("show-paused")
-                            .test_support()
-                            .absolute()
-                            .top(rems(1.4))
-                            .w_full()
-                            .text_center()
-                            .text_xs()
-                            .line_height(rems(0.8))
-                            .text_color(colours(cx).live_ink)
-                            .child(tr!("Paused"))
-                    })),
-            )
-            .child(button("stop-show", QlcIcon::Stop, tr!("Stop"), Do::Stop))
-            .child(button("play-show", play.1, play.0, Do::Play))
-            .child(
-                h_flex()
-                    .ml_1()
-                    .gap_2()
-                    .child(
-                        div().id("show-grid").test_support().w(rems(7.0)).child(
-                            Select::new(&self.grid)
-                                .small()
-                                .placeholder("")
-                                .accessibility_label(tr!("Time division"))
-                                .disabled(!has_show || self.is_operating),
-                        ),
-                    )
-                    .child(self.bpm.clone()),
-            )
+            .child(all.time)
+            .children(all.play)
+            .child(h_flex().ml_1().gap_2().child(all.grid).child(self.bpm.clone()))
     }
 
     /// For the item or the track that was clicked, which is selected by now.

@@ -1,0 +1,80 @@
+name: Release
+# Gives somebody without a GitHub account a link to a test version. Started by hand, for a commit whose CI is green:
+# on main, or on another branch where somebody started CI by hand. A package for another system is one more job in
+# package.yml, whose artifact is named `QLCrs-<system>`. An artifact forgets which files are programs, so for Linux and
+# macOS it has to hold a tar file.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit whose CI is green
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  commit:
+    # Another branch could build in another way.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+    steps:
+      - id: find
+        env:
+          WANTED: ${{ inputs.commit }}
+        run: |
+          commit=$(gh api "repos/$GH_REPO/commits/$WANTED" --jq .sha)
+          # Not the run of a pull request: it tests the commit together with main.
+          green=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$commit&status=success" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
+          [ "$green" -gt 0 ] || { echo "::error::CI is not green for $commit"; exit 1; }
+          tag=package-${commit:0:7}
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          ! grep -qx "$tag" <<< "$releases" || { echo "::error::$tag is there already"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: commit
+    uses: ./.github/workflows/package.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+
+  publish:
+    needs: [commit, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      COMMIT: ${{ needs.commit.outputs.commit }}
+    steps:
+      - run: |
+          short=${COMMIT:0:7}
+          gh run download "$GITHUB_RUN_ID" --pattern 'QLCrs-*' --dir packages
+          mkdir files
+          for package in packages/*; do
+            (cd "$package" && zip -qr9 "$GITHUB_WORKSPACE/files/$(basename "$package")-$short.zip" .)
+          done
+          cd files
+          for file in *.zip; do sha256sum "$file" > "$file.sha256"; done
+          cat > ../notes.md <<END
+          Built from $GITHUB_SERVER_URL/$GH_REPO/commit/$COMMIT. The source code that GitHub adds below is that of main.
+
+          For trying QLCrs out, not for a real event yet. Unpack the whole ZIP file and read README.txt
+          (LIESMICH.txt in German).
+
+          \`\`\`
+          $(cat ./*.sha256)
+          \`\`\`
+          END
+          # The tag is on the newest commit of main: a workflow may not be allowed to tag one with other workflows.
+          gh release create "package-$short" ./* --prerelease --title "Test version $short" --notes-file ../notes.md

@@ -14,10 +14,15 @@ use qlcrs_qlc::{
 pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
     let file = read(path)?;
     // The show also opens without it.
-    let (mut companion, text, problem) = match read_companion(path) {
+    let (beside, text, problem) = match read_companion(path) {
         Ok(Some((companion, text))) => (companion, Some(text), None),
         Ok(None) => (Companion::default(), None, None),
         Err(problem) => (Companion::default(), None, Some(problem)),
+    };
+    let (mut companion, problem) = match Companion::in_project(&file) {
+        Ok(Some(inside)) => (inside, problem),
+        Ok(None) => (beside, problem),
+        Err(error) => (beside, Some(error)),
     };
     // The first one with a name counts, so what belongs to the project comes before its neighbours.
     let beside = profiles_beside(path);
@@ -26,7 +31,7 @@ pub fn open_project(path: &Path, library: &Library) -> Result<Import, String> {
         read_project_with(&file, library, &companion).map_err(|error| cannot_open(path, &error))?;
     offer(&mut import.show, beside, library);
     import.original.companion_text = text.map(Into::into);
-    import.skipped.extend(problem.map(|error| Skipped::Companion { error }));
+    import.skipped.splice(..0, problem.map(|error| Skipped::Companion { error }));
     Ok(import)
 }
 

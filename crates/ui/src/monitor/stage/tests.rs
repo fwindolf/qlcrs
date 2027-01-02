@@ -10,20 +10,20 @@ use qlcrs_core::{Backdrop, Command, FixtureId, FunctionId, LiveAction, Place};
 use crate::session::Session;
 use crate::testing::{Screen, open};
 
-const FRONT: FixtureId = FixtureId(0);
-const DIMMERS: FixtureId = FixtureId(1);
+pub const FRONT: FixtureId = FixtureId(0);
+pub const DIMMERS: FixtureId = FixtureId(1);
 const LOOP: FunctionId = FunctionId(6);
 
 fn fixture(id: FixtureId) -> ElementId {
     ("stage-fixture", id.0 as usize).into()
 }
 
-fn standing_at(x: f32, y: f32) -> Vec<Place> {
+pub fn standing_at(x: f32, y: f32) -> Vec<Place> {
     vec![Place { position: [x, y, 0.0], ..Place::default() }]
 }
 
 /// The main window, and the plan with both fixtures on it.
-fn staged(test: &str, cx: &mut TestAppContext) -> (Screen, Screen) {
+pub fn staged(test: &str, cx: &mut TestAppContext) -> (Screen, Screen) {
     let (screen, _) = open(test, cx);
     screen.session.update(cx, |session, cx| {
         let show = session.ahead();
@@ -51,7 +51,7 @@ fn with_monitor(screen: &Screen, cx: &mut TestAppContext) -> Screen {
     Screen { window, app: screen.app.clone(), session: screen.session.clone() }
 }
 
-fn area(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Bounds<Pixels> {
+pub fn area(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> Bounds<Pixels> {
     cx.run_until_parked();
     let id = id.into();
     cx.update_window(monitor.window, |_, window, cx| {
@@ -61,7 +61,7 @@ fn area(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> 
     .unwrap()
 }
 
-fn is_there(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
+pub fn is_there(monitor: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) -> bool {
     cx.run_until_parked();
     let id = id.into();
     cx.update_window(monitor.window, |_, window, cx| {
@@ -80,12 +80,12 @@ fn drag(monitor: &Screen, id: FixtureId, way: [f32; 2], cx: &mut TestAppContext)
     cx.run_until_parked();
 }
 
-fn stands(monitor: &Screen, id: FixtureId, cx: &mut TestAppContext) -> [f32; 3] {
+pub fn stands(monitor: &Screen, id: FixtureId, cx: &mut TestAppContext) -> [f32; 3] {
     cx.run_until_parked();
     monitor.session.read_with(cx, |session, _| session.ahead().places[&id][0].position)
 }
 
-fn type_in(monitor: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
+pub fn type_in(monitor: &Screen, field: &'static str, text: &str, cx: &mut TestAppContext) {
     monitor.click(field, cx);
     monitor.press(&["main-a"], cx);
     monitor.write(text, cx);
@@ -116,7 +116,7 @@ fn a_typed_number_survives_a_click_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(stands(&monitor, DIMMERS, cx)[0], 2000.0);
     assert_eq!(stands(&monitor, FRONT, cx)[0], 0.0);
     type_in(&monitor, "place-vertical", "3", cx);
-    monitor.click("monitor-view", cx);
+    monitor.click("monitor-dmx", cx);
     assert_eq!(stands(&monitor, FRONT, cx)[1], 3000.0);
 }
 

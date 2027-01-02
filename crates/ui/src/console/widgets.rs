@@ -55,6 +55,10 @@ const SMALL_KEY: f32 = 24.0;
 const LOW: u32 = 130;
 const SECOND: u32 = 40;
 const ICON: f32 = 26.0;
+/// The part of a button that its colour takes, and its limits in pixels.
+const EDGE: f32 = 0.18;
+const LEAST_EDGE: f32 = 5.0;
+const MOST_EDGE: f32 = 12.0;
 
 /// The size on the screen, which is not the one in the project while a frame is collapsed.
 pub fn size_of(widget: &Widget) -> (u32, u32) {
@@ -106,6 +110,15 @@ impl Around {
         }
     }
 
+    /// What a widget is drawn on. In the modern look, what is no button is a card on the console.
+    pub(super) fn below(&self, widget: &Widget, cx: &App) -> Self {
+        let is_flat =
+            is_page(widget) || matches!(widget.kind, WidgetKind::Button(_) | WidgetKind::Label);
+        let is_card = skin(cx) == Skin::Modern && !self.is_coloured && !is_flat;
+        let background = if is_card { colours(cx).surface } else { self.background };
+        Self { background, ..self.clone() }
+    }
+
     /// The colours of the track of a slider, of what is filled of it, and of its edge.
     pub fn track(&self, cx: &App) -> [Rgba; 3] {
         let colours = colours(cx);
@@ -125,14 +138,14 @@ fn legible(chosen: Option<Rgba>, background: Rgba) -> Option<Rgba> {
     chosen.filter(|chosen| contrast(*chosen, background) >= READABLE)
 }
 
-fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
+pub(super) fn with_font<E: Styled + FluentBuilder>(element: E, font: Option<&str>) -> E {
     // Close lines, because the names have to fit where they fit in QLC+.
     let element = element.line_height(relative(LINE_HEIGHT));
     let Some(font) = font.and_then(QtFont::read) else { return element.text_xs() };
     in_font(element, &font, unit(font.size))
 }
 
-fn place(area: Area, (width, height): (u32, u32)) -> Div {
+pub(super) fn place(area: Area, (width, height): (u32, u32)) -> Div {
     div()
         .absolute()
         .left(unit(area.x as f32))
@@ -210,6 +223,7 @@ impl Console {
         around: &Around,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let around = &around.below(widget, cx);
         match &widget.kind {
             WidgetKind::Frame(frame) => self.draw_frame(id, widget, frame, around, cx),
             WidgetKind::Button(button) => self.draw_button(id, widget, button, around, cx),
@@ -252,6 +266,7 @@ impl Console {
             // What it covers must not get the click.
             .block_mouse_except_scroll()
             .overflow_hidden()
+            .when(skin(cx) == Skin::Modern, |element| element.rounded(sizes(cx).radius_frame))
             .bg(own.background)
             .text_color(foreground.unwrap_or_else(|| readable_on(own.background)))
             .when(!own.enabled, |element| element.opacity(OFF))
@@ -344,13 +359,17 @@ impl Console {
         // The user chose the colour for the frame, and the label has another background.
         let chosen = widget.style.foreground.map(rgb);
         let chosen = behind.into_iter().fold(chosen, legible);
-        let foreground = chosen.unwrap_or(colours.on_header);
+        let is_quiet = skin(cx) == Skin::Modern && frame.solo.is_none();
+        let foreground = match is_quiet {
+            true => legible(widget.style.foreground.map(rgb), own.background)
+                .unwrap_or_else(|| readable_on(own.background)),
+            false => chosen.unwrap_or(colours.on_header),
+        };
         let [top, bottom] = behind;
         let shade =
             linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0));
         let name = SharedString::from(widget.caption.clone());
         let runs_inside = frame.collapsed && self.runs_inside(id, &|_| true, cx);
-        let is_paged = frame.pages.is_some() && !frame.collapsed;
         let label = h_flex()
             .id(key("frame-name"))
             .flex_1()
@@ -360,7 +379,7 @@ impl Console {
             .px(unit(3.0))
             .gap_1()
             .rounded(sizes(cx).radius_sm)
-            .bg(shade)
+            .when(!is_quiet, |label| label.bg(shade))
             .text_color(foreground)
             .font_weight(FontWeight::BOLD)
             .when(runs_inside, |label| label.child(play_sign(colours)))
@@ -372,6 +391,7 @@ impl Console {
         };
         let collapse = key_button(key("collapse"), colours.console_key, cx)
             .size(HEADER_BUTTON)
+            .when(is_quiet, quiet)
             .child(collapse.0.image().size(HEADER_SIGN))
             .tooltip(collapse.1)
             .on_click(cx.listener(move |this, _, _, cx| this.collapse(id, cx)));
@@ -379,6 +399,7 @@ impl Console {
             let behind = if enabled { colours.console_key_on } else { colours.console_key };
             key_button(key("enable"), behind, cx)
                 .size(HEADER_BUTTON)
+                .when(is_quiet, quiet)
                 .child(QlcIcon::Check.of_tool(enabled, cx).size(HEADER_SIGN))
                 .accessibility_label(if enabled { tr!("On") } else { tr!("Off") })
                 .toggled(enabled)
@@ -387,7 +408,6 @@ impl Console {
                     this.operate(DeskAction::Enable(id, !enabled), cx);
                 }))
         });
-        let pages = frame.pages.as_ref().filter(|_| is_paged);
         h_flex()
             .absolute()
             .top_0()
@@ -401,7 +421,9 @@ impl Console {
             .child(collapse)
             .child(label)
             .children(enable)
-            .children(pages.map(|pages| self.pages(id, pages, page, cx)))
+            .children(
+                frame.pages.as_ref().map(|pages| self.pages(id, pages, page, frame.collapsed, cx)),
+            )
     }
 
     fn pages(
@@ -409,6 +431,7 @@ impl Console {
         id: WidgetId,
         pages: &Pages,
         page: u16,
+        collapsed: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let key = |part: &'static str| (part, id.0 as usize);
@@ -423,7 +446,9 @@ impl Console {
             ))
         };
         let name = pages.pages.get(usize::from(page)).map_or(String::new(), |it| it.name.clone());
-        let runs_elsewhere = self.runs_inside(id, &|other| other != page, cx);
+        // The open page shows itself what runs on it, unless the frame is collapsed.
+        let runs = self.runs_inside(id, &|other| (other == page) == collapsed, cx);
+        let tooltip = if collapsed { name.clone().into() } else { SharedString::from(tr!("Page")) };
         let names: Vec<_> = (0..)
             .zip(&pages.pages)
             .map(|(number, page)| (page.name.clone(), self.runs_inside(id, &|it| it == number, cx)))
@@ -432,16 +457,19 @@ impl Console {
         let list = Button::new(key("pages"))
             .outline()
             .h(HEADER_BUTTON)
-            .w(unit(84.0))
+            // The name of a collapsed frame needs all that is left.
+            .map(|list| if collapsed { list.max_w(unit(84.0)) } else { list.w(unit(84.0)) })
             .px_1()
             .child(
                 h_flex()
                     .gap_1()
                     .min_w_0()
-                    .children(runs_elsewhere.then(|| play_sign(colours(cx))))
+                    .children(runs.then(|| {
+                        div().id(key("page-runs")).test_support().child(play_sign(colours(cx)))
+                    }))
                     .child(div().min_w_0().truncate().child(name)),
             )
-            .tooltip(tr!("Page"))
+            .tooltip(tooltip)
             .dropdown_menu(move |menu, _, _| {
                 (0..).zip(&names).fold(menu, |menu, (number, (name, runs))| {
                     let this = this.clone();
@@ -455,17 +483,12 @@ impl Console {
                     }))
                 })
             });
-        h_flex()
-            .gap(unit(2.0))
-            .flex_shrink_0()
-            .child(step(
-                "page-back",
-                IconName::ChevronLeft,
-                tr!("Previous page"),
-                pages.before(page),
-            ))
-            .child(list)
-            .child(step("page-on", IconName::ChevronRight, tr!("Next page"), pages.after(page)))
+        let back = ("page-back", IconName::ChevronLeft, tr!("Previous page"), pages.before(page));
+        let on = ("page-on", IconName::ChevronRight, tr!("Next page"), pages.after(page));
+        // As in QLC+, a collapsed frame only has room for the list.
+        let [back, on] = [back, on]
+            .map(|(part, icon, name, to)| (!collapsed).then(|| step(part, icon, name, to)));
+        h_flex().gap(unit(2.0)).flex_shrink_0().children(back).child(list).children(on)
     }
 
     /// Whether something runs that has a widget in the frame, on a page that `counts`.
@@ -495,9 +518,12 @@ impl Console {
             Some(WidgetState::Button(state)) => *state,
             _ => ButtonState::Off,
         };
-        // A button does not take over the colour of its frame.
-        let own = Around { background: colours(cx).raised, ..around.clone() };
-        let own = own.inside(&widget.style, true);
+        let (drawn, mut own, edge) = button_look(widget, around, cx);
+        let widget = drawn.as_ref();
+        let is_bare = widget.style.background.is_none() && widget.style.picture.is_none();
+        if skin(cx) == Skin::Modern && is_bare && state == ButtonState::On {
+            own.background = colours(cx).live_soft;
+        }
         let ink = readable_on(own.background);
         let picture = match (&button.action, &button.icon) {
             (ButtonAction::Blackout, _) => Some(QlcIcon::Blackout.image_in(ink).into_any_element()),
@@ -510,14 +536,13 @@ impl Console {
             _ => None,
         };
         let has_led = settings(cx).buttons_have_led;
-        let glow =
-            colour_of(button, state, colours(cx)).filter(|_| !has_led && skin(cx) == Skin::Modern);
         // The caption stays below the light. A picture has room beside it.
         let above = match has_led && picture.is_none() {
             true => LED_PLACE + led_side(widget),
             false => 0.0,
         };
-        let beside = BORDER * 2.0 + above + if picture.is_some() { ICON } else { 0.0 };
+        let below = edge.map_or(0.0, |(_, height)| height);
+        let beside = BORDER * 2.0 + above + below + if picture.is_some() { ICON } else { 0.0 };
         let is_flash = matches!(button.action, ButtonAction::Flash { .. });
         let name = widget.function().and_then(|id| self.name_of(id, cx));
         // The button may be too small for its own name.
@@ -531,7 +556,9 @@ impl Console {
             .aria_label(widget.caption.clone())
             .aria_toggled((state != ButtonState::Off).into())
             .rounded(sizes(cx).radius_pad)
-            .when_some(glow, |element, colour| element.shadow(vec![glow_in(colour)]))
+            .when_some(edge, |element, (colour, height)| {
+                element.bg(colour).child(face_above(height, &own, cx)).pb(unit(height))
+            })
             .flex()
             .flex_col()
             .items_center()
@@ -747,6 +774,7 @@ impl Console {
             Skin::Classic => (fader::back(cx), fader::fill(sets, cx)),
             Skin::Modern => {
                 let [track, usual, edge] = own.track(cx);
+                let usual = if own.is_coloured { usual } else { colours(cx).live_ink };
                 let colour = match sets {
                     Sets::Submaster if !own.is_coloured => colours(cx).submaster_fill,
                     _ => usual,
@@ -897,11 +925,43 @@ pub(super) fn line_height(own: &Around) -> u32 {
 }
 
 /// The caption with as many lines as fit into the widget next to something else.
-fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
+pub(super) fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     let size = own.font.as_deref().and_then(QtFont::read).map_or(SMALL_TEXT, |font| font.size);
     let room = widget.area.height as f32 - other;
     let lines = (room / (size * LINE_HEIGHT)).floor().max(1.0);
     caption(widget).line_clamp(lines as usize).text_ellipsis()
+}
+
+/// A button as it is drawn, what it is drawn on, and its colour if that is only an edge at the bottom, with the height
+/// of it in pixels. Without one, the colour fills the button.
+pub(super) fn button_look<'a>(
+    widget: &'a Widget,
+    around: &Around,
+    cx: &App,
+) -> (Cow<'a, Widget>, Around, Option<(Rgba, f32)>) {
+    // It does not take over the colour of its frame.
+    let plain = Around { background: colours(cx).raised, ..around.clone() };
+    let fills = skin(cx) == Skin::Classic || settings(cx).fills_buttons;
+    let colour = widget.style.background.filter(|_| !fills && widget.style.picture.is_none());
+    let Some(colour) = colour else {
+        return (Cow::Borrowed(widget), plain.inside(&widget.style, true), None);
+    };
+    let mut drawn = widget.clone();
+    drawn.style.background = None;
+    // It was chosen to be read on the colour.
+    let ink = legible(drawn.style.foreground.map(rgb), plain.background);
+    drawn.style.foreground = drawn.style.foreground.filter(|_| ink.is_some());
+    let own = plain.inside(&drawn.style, true);
+    let height = (widget.area.height as f32 * EDGE).clamp(LEAST_EDGE, MOST_EDGE);
+    (Cow::Owned(drawn), own, Some((rgb(colour), height)))
+}
+
+/// What is above the coloured edge of a button.
+pub(super) fn face_above(edge: f32, own: &Around, cx: &App) -> Div {
+    let face = div().absolute().top_0().left_0().w_full().bottom(unit(edge));
+    // Without the line, a white edge cannot be told from a light button.
+    let face = face.rounded(sizes(cx).radius_pad).bg(own.background);
+    face.border_b_1().border_color(colours(cx).line)
 }
 
 /// The border that the user chose. As in QLC+, it is a little darker than the background, so that nobody sees
@@ -931,6 +991,11 @@ fn key_button(key: impl Into<ElementId>, behind: Rgba, cx: &App) -> Button {
         .active(colours(cx).edge.into());
     let button = Button::new(key).custom(look).px_0();
     button.bg(behind).border_1().border_color(colours(cx).edge)
+}
+
+/// Without a box of its own.
+fn quiet(button: Button) -> Button {
+    button.bg(transparent_black()).border_color(transparent_black())
 }
 
 /// A button that is narrower has hardly room beside its caption.
@@ -978,17 +1043,6 @@ fn border_of(button: &core::Button, state: ButtonState, has_room: bool, cx: &App
         place.bg(colours.console_outline).child(sign)
     });
     line.children(sign)
-}
-
-/// Around a button that is on. Its background covers the inside.
-fn glow_in(colour: Rgba) -> BoxShadow {
-    BoxShadow {
-        color: Hsla::from(colour).opacity(0.5),
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(6.0),
-        spread_radius: px(1.0),
-        inset: false,
-    }
 }
 
 /// Nothing if the button is off.

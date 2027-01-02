@@ -73,7 +73,7 @@ impl Folder {
         engine
     }
 
-    /// What is kept of edits, once there is something new.
+    /// What is kept of edits, once it is not the same any more.
     fn wait_for_edits(&self, before: &[u8]) -> Vec<u8> {
         let limit = Instant::now() + Duration::from_secs(20);
         while Instant::now() < limit {
@@ -320,6 +320,85 @@ fn sliders_without_numbers_keep_their_places_after_a_restart() {
     assert_eq!(engine.frames()[0][..3], [0, 200, 0]);
 }
 
+/// Saves a console with one of each after it was used, and returns what it opens with.
+fn console_as_left(test: &str, creator: &str) -> [WidgetState; 8] {
+    let folder = Folder::new(test);
+    let level = |more: &str| {
+        format!(
+            "{more}Level</SliderMode><Level LowLimit=\"10\" HighLimit=\"220\" Value=\"20\"><Channel Fixture=\"0\">0</Channel></Level></Slider>"
+        )
+    };
+    let widgets = [
+        level("<Slider Caption=\"Level\">PLACE<SliderMode>"),
+        level("<Slider Caption=\"Follows\">PLACE<SliderMode Monitor=\"true\">"),
+        "<Slider Caption=\"Submaster\">PLACE<SliderMode>Submaster</SliderMode><Level Value=\"255\"/></Slider>".into(),
+        "<XYPad Caption=\"Pad\">PLACE<Pan Position=\"0\"/><Tilt Position=\"0\"/></XYPad>".into(),
+        "<Frame Caption=\"Pages\">PLACE<Multipage PagesNum=\"3\" CurrentPage=\"0\"/></Frame>".into(),
+        "<Frame Caption=\"Off\">PLACE<Disabled>False</Disabled></Frame>".into(),
+        "<SpeedDial Caption=\"Dial\">PLACE<Time>500</Time></SpeedDial>".into(),
+        "<Clock Caption=\"Clock\" Type=\"Clock\" Enable=\"True\">PLACE</Clock>".into(),
+    ];
+    let widgets = widgets.concat().replace("PLACE", "<WindowState Width=\"9\" Height=\"9\"/>");
+    let file = SHOW.replacen("</Frame>", &format!("{widgets}</Frame>"), 1);
+    let file = file.replacen("<Engine>", &format!("{creator}<Engine>"), 1);
+    fs::write(folder.0.join("old/show.qxw"), file).unwrap();
+    let mut engine = folder.engine();
+    let ids = |engine: &Engine| {
+        let console = engine.show().console.clone();
+        ["Level", "Follows", "Submaster", "Pad", "Pages", "Off", "Dial", "Clock"]
+            .map(|caption| *console.iter().find(|(_, widget)| widget.caption == caption).unwrap().0)
+    };
+    let [level, follows, submaster, pad, pages, off, dial, clock] = ids(&engine);
+    for action in [
+        DeskAction::Move(level, 150),
+        DeskAction::Move(follows, 150),
+        DeskAction::Move(submaster, 90),
+        DeskAction::Pad(pad, PadAction::Move(PadPoint { x: 100.75, y: 30.25 })),
+        DeskAction::Pad(pad, PadAction::Narrow(PadRange { x: (10, 60), y: (20, 70) })),
+        DeskAction::Turn(pages, 2),
+        DeskAction::Enable(off, false),
+        DeskAction::Dial(dial, DialAction::Time(1200)),
+        DeskAction::Clock(clock, ClockAction::Toggle),
+    ] {
+        engine.operate(None, action);
+    }
+    let before = engine.show().clone();
+    let saved = folder.save(&mut engine, "new.qxw").unwrap();
+    assert_eq!(saved.changed, Vec::<String>::new(), "{test}");
+    assert!(is_saved(&engine));
+    assert!(*engine.show() == before, "saving is no edit");
+    folder.open(&mut engine, "new.qxw");
+    let desk = engine.snapshot().desk;
+    ids(&engine).map(|id| desk[&id].clone())
+}
+
+#[test]
+fn the_console_opens_as_it_was_left() {
+    let qlc5 = "<Creator><Name>Q Light Controller Plus</Name><Version>5.4.0</Version></Creator>";
+    // Of pads and dials, QLCrs does not know all that QLC+ 5 writes.
+    let whole = PadRange::default();
+    let narrow = PadRange { x: (10, 60), y: (20, 70) };
+    for (test, creator, place, range, time) in [
+        ("left-4", "", PadPoint { x: 100.0, y: 30.0 }, narrow, 1200),
+        ("left-5", qlc5, PadPoint::default(), whole, 500),
+    ] {
+        let [level, follows, submaster, pad, pages, off, dial, clock] =
+            console_as_left(test, creator);
+        let value = |state| match state {
+            WidgetState::Slider { value, .. } => value,
+            other => panic!("{other:?}"),
+        };
+        // QLC+ 5 would hold the channels of the second one.
+        assert_eq!([level, follows, submaster].map(value), [150, 20, 90], "{test}");
+        let WidgetState::XyPad(pad) = pad else { panic!("{pad:?}") };
+        assert_eq!((pad.position, pad.range), (place, range), "{test}");
+        assert!(matches!(pages, WidgetState::Frame { page: 2, enabled: true, .. }), "{test}");
+        assert!(matches!(off, WidgetState::Frame { enabled: false, .. }), "{test}");
+        assert!(matches!(dial, WidgetState::SpeedDial { time: it, .. } if it == time), "{test}");
+        assert!(matches!(clock, WidgetState::Clock(clock) if !clock.enabled), "{test}");
+    }
+}
+
 fn name(engine: &Engine) -> &str {
     &engine.show().functions[&CHASER].name
 }
@@ -360,6 +439,35 @@ fn edits_and_the_running_show_come_back_after_a_crash() {
         engine.undo(None).unwrap();
     }
     assert_eq!(name(&engine), "Both");
+}
+
+/// The lights stand still while the engine opens a show.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_hangs_does_not_hold_up_a_show_with_edits() {
+    let folder = Folder::new("hanging-disk");
+    let mut engine = folder.next_engine();
+    folder.open(&mut engine, "old/show.qxw");
+    rename(&mut engine, "Edited");
+    engine.end();
+
+    let path = folder.0.join("old/show.qxw");
+    let import = read_project(SHOW, &Library::default()).unwrap();
+    let mut engine = folder.next_engine();
+    let unsaved = Unsaved::read(&folder.state(), Some(&path));
+    // Whoever opens a pipe to write waits until somebody reads it.
+    let edits = folder.edits().unwrap();
+    fs::remove_file(&edits).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&edits).status().unwrap().success());
+    let reader = thread::spawn(move || {
+        thread::sleep(Duration::from_secs(3));
+        fs::File::open(edits)
+    });
+    let start = Instant::now();
+    engine.open(Some(path), import.show, import.original, unsaved);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    assert_eq!(name(&engine), "Edited");
+    reader.join().unwrap().unwrap();
 }
 
 #[test]
@@ -481,10 +589,14 @@ fn edits_that_end_the_engine_do_so_twice_at_most() {
     folder.open(&mut engine, "old/show.qxw");
     rename(&mut engine, "Fatal");
     engine.end();
+    let mut kept = folder.wait_for_edits(b"");
     for _ in 0..2 {
         assert!(folder.open(&mut folder.next_engine(), "old/show.qxw").has_unsaved);
+        // A busy disk gets the attempt a little later.
+        kept = folder.wait_for_edits(&kept);
     }
     let opened = folder.open(&mut folder.next_engine(), "old/show.qxw");
+    folder.wait_for_edits(&kept);
     assert!(!opened.has_unsaved);
     let problem = opened.problem.unwrap();
     let path = problem.split("They are in ").nth(1).unwrap().trim_end_matches('.');

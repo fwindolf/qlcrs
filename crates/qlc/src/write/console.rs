@@ -16,6 +16,11 @@ use crate::console::is_known_matrix_control;
 use crate::console::{DIAL_FACTORS, DIAL_PARTS, REPEATS, VOLUME_BAR};
 use crate::project::NONE;
 
+/// Also those that QLCrs does not know.
+pub(super) fn is_widget(element: &Element) -> bool {
+    element.part.is_some() || element.child("WindowState").is_some()
+}
+
 /// What a frame of the original file contains, in its order.
 enum Inside {
     Known(WidgetId),
@@ -37,7 +42,7 @@ impl Originals {
     fn take(&mut self, parent: &mut Element, frame: Option<WidgetId>) {
         let mut own = Vec::new();
         for mut child in std::mem::take(&mut parent.children) {
-            let is_widget = child.part.is_some() || child.child("WindowState").is_some();
+            let is_widget = is_widget(&child);
             if is_widget {
                 self.places.entry(frame).or_insert(own.len());
             }

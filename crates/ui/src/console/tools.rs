@@ -1,17 +1,21 @@
 //! The commands that build the console: as buttons, shortcuts and a menu, all as in QLC+ 4.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::*;
-use qlcrs_core::{Border, Button, Style, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Border, Button, Likeness, Style, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
 use super::edits::New;
+use crate::agents::{are_known, switch_lock};
+use crate::functions::inspector::has_inspector;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Status;
 use crate::shared::parts::{divider, tool, toolbar};
-use crate::theme::sizes;
+use crate::theme::{offers_batches, sizes};
 
 /// Where the shortcuts work: in the whole window, while it shows the console in design mode.
 pub const CONTEXT: &str = "ConsoleEditor";
@@ -43,7 +47,16 @@ pub enum Do {
     NoIcon,
     /// By steps of the grid.
     Move(i32, i32),
+    /// Keeps agents from changing the selected frames, or no longer.
+    Lock,
+    Unlock,
+    /// Lets the lamps of the selected widget change places with others on the whole console.
+    SwapLamps,
+    /// Lets the two halves of what is selected change places.
+    SwapPlaces,
     SelectAll,
+    /// What is like the widget that was selected last.
+    SelectLike(Likeness),
     Cancel,
 }
 
@@ -56,6 +69,11 @@ pub struct Edit(pub Do);
 #[derive(Clone, Debug, Default, PartialEq, Action)]
 #[action(namespace = console, no_json)]
 pub struct AskWizard;
+
+/// Shows the settings of the console on a page of their own, if the window has one.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = console, no_json)]
+pub struct AskSettings;
 
 pub fn bindings() -> Vec<KeyBinding> {
     let keys = [
@@ -99,18 +117,99 @@ pub fn bindings() -> Vec<KeyBinding> {
     keys.map(|(key, what)| KeyBinding::new(key, Edit(what), Some(CONTEXT))).into()
 }
 
+/// Its id, picture and name, and what it does.
+pub(super) type Tool = (&'static str, QlcIcon, &'static str, Do);
+
+/// What can be added. The second name is for a menu that says "Widget" already.
+pub(super) const ADD_TOOLS: [(&str, QlcIcon, &str, &str, Do); 14] = [
+    ("new-button", QlcIcon::Button, text!("New button"), text!("Button"), Do::Add(New::Button)),
+    (
+        "new-buttons",
+        QlcIcon::ButtonMatrix,
+        text!("New button matrix"),
+        text!("Button matrix"),
+        Do::AddButtons,
+    ),
+    ("new-slider", QlcIcon::Slider, text!("New slider"), text!("Slider"), Do::Add(New::Slider)),
+    (
+        "new-sliders",
+        QlcIcon::Desk,
+        text!("New slider matrix"),
+        text!("Slider matrix"),
+        Do::AddSliders,
+    ),
+    ("new-knob", QlcIcon::Knob, text!("New knob"), text!("Knob"), Do::Add(New::Knob)),
+    ("new-dial", QlcIcon::Speed, text!("New speed dial"), text!("Speed dial"), Do::Add(New::Dial)),
+    ("new-pad", QlcIcon::XyPad, text!("New XY pad"), text!("XY pad"), Do::Add(New::Pad)),
+    ("new-cues", QlcIcon::CueList, text!("New cue list"), text!("Cue list"), Do::Add(New::Cues)),
+    (
+        "new-animation",
+        QlcIcon::Animation,
+        text!("New animation"),
+        text!("Animation"),
+        Do::Add(New::Animation),
+    ),
+    ("new-frame", QlcIcon::Frame, text!("New frame"), text!("Frame"), Do::Add(New::Frame)),
+    (
+        "new-solo",
+        QlcIcon::SoloFrame,
+        text!("New solo frame"),
+        text!("Solo frame"),
+        Do::Add(New::SoloFrame),
+    ),
+    ("new-label", QlcIcon::Label, text!("New label"), text!("Label"), Do::Add(New::Label)),
+    (
+        "new-triggers",
+        QlcIcon::AudioTriggers,
+        text!("New audio triggers"),
+        text!("Audio triggers"),
+        Do::Add(New::Triggers),
+    ),
+    ("new-clock", QlcIcon::Clock, text!("New clock"), text!("Clock"), Do::Add(New::Clock)),
+];
+pub(super) const CLIPBOARD: [Tool; 3] = [
+    ("cut", QlcIcon::Cut, text!("Cut"), Do::Cut),
+    ("copy", QlcIcon::Copy, text!("Copy"), Do::Copy),
+    ("paste", QlcIcon::Paste, text!("Paste"), Do::Paste),
+];
+pub(super) const DELETE: Tool = ("delete", QlcIcon::Delete, text!("Delete"), Do::Delete);
+const OWN_TOOLS: [Tool; 2] = [
+    ("properties", QlcIcon::Edit, text!("Widget properties"), Do::Properties),
+    ("rename", QlcIcon::Rename, text!("Rename widget"), Do::Rename),
+];
+pub(super) const STACKING: [Tool; 2] = [
+    ("to-front", QlcIcon::Up, text!("Bring to front"), Do::ToFront),
+    ("to-back", QlcIcon::Down, text!("Send to back"), Do::ToBack),
+];
+pub(super) const LOOKS: [Tool; 4] = [
+    ("background", QlcIcon::Colour, text!("Background colour"), Do::Background),
+    ("picture", QlcIcon::Picture, text!("Background image"), Do::Picture),
+    ("text-colour", QlcIcon::TextColour, text!("Font colour"), Do::TextColour),
+    ("font", QlcIcon::Font, text!("Font"), Do::Font),
+];
+pub(super) const OTHERS: [Tool; 2] = [
+    ("wizard", QlcIcon::Wizard, text!("Fixture widget wizard"), Do::Wizard),
+    ("settings", QlcIcon::Maintenance, text!("Virtual Console settings"), Do::Settings),
+];
+
 impl Console {
-    fn can(&self, what: Do, cx: &App) -> bool {
+    pub(super) fn can(&self, what: Do, cx: &App) -> bool {
         let session = self.session.read(cx);
         let any = !self.editing.selected.is_empty();
         self.is_designing()
             && session.status == Status::Connected
             && match what {
-                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Wizard | Do::Settings => true,
+                Do::Add(_) | Do::AddButtons | Do::AddSliders | Do::Settings => true,
+                // It adds functions, too.
+                Do::Wizard => !session.operates(),
                 Do::SelectAll | Do::Cancel => true,
+                Do::Lock | Do::Unlock => !self.selected_frames(cx).is_empty(),
                 Do::Paste => !self.editing.copied.is_empty(),
                 Do::Background | Do::Picture | Do::Font => !self.looked_at().is_empty(),
                 Do::Properties => self.has_properties(cx),
+                Do::SelectLike(_) => offers_batches(cx) && any,
+                Do::SwapLamps => offers_batches(cx) && self.can_swap_lamps(cx),
+                Do::SwapPlaces => offers_batches(cx) && self.can_swap_places(cx),
                 Do::NoBackground => {
                     self.has_look(cx, |style| style.background.is_some() || style.picture.is_some())
                 }
@@ -182,6 +281,9 @@ impl Console {
             Do::Copy => self.copy(false, cx),
             Do::Paste => self.paste(cx),
             Do::Delete => self.delete_selected(cx),
+            Do::Lock | Do::Unlock => switch_lock(&self.session, &self.selected_frames(cx), cx),
+            Do::SwapLamps => self.swap_lamps(window, cx),
+            Do::SwapPlaces => self.swap_places(window, cx),
             Do::Rename => self.rename(window, cx),
             Do::Properties => {
                 if let Some(&id) = self.editing.selected.last() {
@@ -189,6 +291,9 @@ impl Console {
                 }
             }
             Do::Wizard => window.dispatch_action(Box::new(AskWizard), cx),
+            Do::Settings if has_inspector(window, cx) => {
+                window.dispatch_action(Box::new(AskSettings), cx);
+            }
             Do::Settings => self.ask_for_settings(window, cx),
             Do::ToFront => self.stack_selected(true, cx),
             Do::ToBack => self.stack_selected(false, cx),
@@ -218,64 +323,46 @@ impl Console {
             Do::NoIcon => self.set_icon(&self.editing.selected.clone(), None, cx),
             Do::Move(x, y) => self.nudge((x, y), cx),
             Do::SelectAll => self.select_all(cx),
+            Do::SelectLike(likeness) => self.select_like(likeness, cx),
             Do::Cancel => return self.cancel(cx),
         }
         cx.notify();
         true
     }
 
+    /// A button for a command, with its shortcut in the tooltip.
+    pub(super) fn edit_tool(
+        &self,
+        id: &'static str,
+        icon: QlcIcon,
+        name: &'static str,
+        what: Do,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::component::button::Button {
+        tool(id, icon, translate(name), self.can(what, cx))
+            .px_1()
+            .tooltip_with_action(translate(name), &Edit(what), Some(CONTEXT))
+            .on_click(cx.listener(move |this, _, window, cx| _ = this.act(what, window, cx)))
+    }
+
+    pub(super) fn edit_tools(&self, tools: &[Tool], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let tool = |&(id, icon, name, what): &Tool| self.edit_tool(id, icon, name, what, cx);
+        tools.iter().map(tool).map(IntoElement::into_any_element).collect()
+    }
+
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let button = |id: &'static str, icon, name: &'static str, what: Do| {
-            tool(id, icon, name, self.can(what, cx))
-                .px_1()
-                .tooltip_with_action(name, &Edit(what), Some(CONTEXT))
-                .on_click(cx.listener(move |this, _, window, cx| _ = this.act(what, window, cx)))
-                .into_any_element()
-        };
-        let line = || divider(cx).into_any_element();
-        let add = |kind| Do::Add(kind);
+        let add = ADD_TOOLS.map(|(id, icon, name, _, what)| (id, icon, name, what));
+        let groups: [&[Tool]; 7] =
+            [&add, &CLIPBOARD, &[DELETE], &OWN_TOOLS, &STACKING, &LOOKS, &OTHERS];
+        let mut all = Vec::new();
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                all.push(divider(cx).into_any_element());
+            }
+            all.extend(self.edit_tools(group, cx));
+        }
         // In a small window, it needs a second line.
-        toolbar(cx).h_auto().min_h(sizes(cx).row).flex_wrap().gap_0().children([
-            button("new-button", QlcIcon::Button, tr!("New button"), add(New::Button)),
-            button("new-buttons", QlcIcon::ButtonMatrix, tr!("New button matrix"), Do::AddButtons),
-            button("new-slider", QlcIcon::Slider, tr!("New slider"), add(New::Slider)),
-            button("new-sliders", QlcIcon::Desk, tr!("New slider matrix"), Do::AddSliders),
-            button("new-knob", QlcIcon::Knob, tr!("New knob"), add(New::Knob)),
-            button("new-dial", QlcIcon::Speed, tr!("New speed dial"), add(New::Dial)),
-            button("new-pad", QlcIcon::XyPad, tr!("New XY pad"), add(New::Pad)),
-            button("new-cues", QlcIcon::CueList, tr!("New cue list"), add(New::Cues)),
-            button("new-animation", QlcIcon::Animation, tr!("New animation"), add(New::Animation)),
-            button("new-frame", QlcIcon::Frame, tr!("New frame"), add(New::Frame)),
-            button("new-solo", QlcIcon::SoloFrame, tr!("New solo frame"), add(New::SoloFrame)),
-            button("new-label", QlcIcon::Label, tr!("New label"), add(New::Label)),
-            button(
-                "new-triggers",
-                QlcIcon::AudioTriggers,
-                tr!("New audio triggers"),
-                add(New::Triggers),
-            ),
-            button("new-clock", QlcIcon::Clock, tr!("New clock"), add(New::Clock)),
-            line(),
-            button("cut", QlcIcon::Cut, tr!("Cut"), Do::Cut),
-            button("copy", QlcIcon::Copy, tr!("Copy"), Do::Copy),
-            button("paste", QlcIcon::Paste, tr!("Paste"), Do::Paste),
-            line(),
-            button("delete", QlcIcon::Delete, tr!("Delete"), Do::Delete),
-            line(),
-            button("properties", QlcIcon::Edit, tr!("Widget properties"), Do::Properties),
-            button("rename", QlcIcon::Rename, tr!("Rename widget"), Do::Rename),
-            line(),
-            button("to-front", QlcIcon::Up, tr!("Bring to front"), Do::ToFront),
-            button("to-back", QlcIcon::Down, tr!("Send to back"), Do::ToBack),
-            line(),
-            button("background", QlcIcon::Colour, tr!("Background colour"), Do::Background),
-            button("picture", QlcIcon::Picture, tr!("Background image"), Do::Picture),
-            button("text-colour", QlcIcon::TextColour, tr!("Font colour"), Do::TextColour),
-            button("font", QlcIcon::Font, tr!("Font"), Do::Font),
-            line(),
-            button("wizard", QlcIcon::Wizard, tr!("Fixture widget wizard"), Do::Wizard),
-            button("settings", QlcIcon::Maintenance, tr!("Virtual Console settings"), Do::Settings),
-        ])
+        toolbar(cx).h_auto().min_h(sizes(cx).row).flex_wrap().gap_0().children(all)
     }
 
     /// Without entries it does not open.
@@ -320,6 +407,10 @@ impl Console {
         ];
         const OWN: &[(&str, Do)] =
             &[(text!("Widget properties"), Do::Properties), (text!("Rename widget"), Do::Rename)];
+        const SWAP: [&[(&str, Do)]; 2] = [
+            &[(text!("Swap places…"), Do::SwapPlaces)],
+            &[(text!("Swap fixtures…"), Do::SwapLamps)],
+        ];
         const BACKGROUND: &[(&str, Do)] = &[
             (text!("Background colour"), Do::Background),
             (text!("Background image"), Do::Picture),
@@ -336,10 +427,23 @@ impl Console {
             (text!("None"), Do::Border(Border::None)),
         ];
         const ICON: &[(&str, Do)] = &[(text!("Choose…"), Do::Icon), (text!("None"), Do::NoIcon)];
+        const LOCK: &[(&str, Do)] = &[(text!("Lock for agents"), Do::Lock)];
+        const UNLOCK: &[(&str, Do)] = &[(text!("Unlock for agents"), Do::Unlock)];
         // The menus beside it are gone when what was chosen there begins.
         let menu = menu.action_context(this.read(cx).focus.clone());
         let menu = with(EDIT, cx)(menu, window, cx).separator();
-        let menu = with(OWN, cx)(menu, window, cx).separator();
+        let menu = with(OWN, cx)(menu, window, cx);
+        let session = this.read(cx).session.read(cx);
+        let frames = match are_known(session) {
+            true => this.read(cx).selected_frames(cx),
+            false => BTreeSet::new(),
+        };
+        let menu = match frames.is_subset(&this.read(cx).session.read(cx).now().show.locks) {
+            _ if frames.is_empty() => menu,
+            true => with(UNLOCK, cx)(menu, window, cx),
+            false => with(LOCK, cx)(menu, window, cx),
+        };
+        let menu = menu.separator();
         let below = [
             (tr!("Background"), BACKGROUND),
             (tr!("Foreground"), FOREGROUND),
@@ -353,6 +457,31 @@ impl Console {
             let items = with(items, cx);
             menu.submenu(name, window, cx, items)
         });
+        let menu = menu.separator();
+        let menu =
+            SWAP.into_iter().fold(menu, |menu, entry| match this.read(cx).can(entry[0].1, cx) {
+                true => with(entry, cx)(menu, window, cx),
+                false => menu,
+            });
+        let alike = match offers_batches(cx) {
+            true => this.read(cx).alike(cx),
+            false => Vec::new(),
+        };
+        let menu = if alike.is_empty() {
+            menu
+        } else {
+            menu.submenu(tr!("Select"), window, cx, move |menu, _, _| {
+                alike.iter().fold(menu, |menu, (likeness, ids)| {
+                    let count = ids.len();
+                    let name = match likeness {
+                        Likeness::Lamps => tr!("Same fixtures ({count})", count),
+                        Likeness::LampType => tr!("Same type of fixture ({count})", count),
+                        Likeness::Colour => tr!("Same colour ({count})", count),
+                    };
+                    menu.menu(name, Box::new(Edit(Do::SelectLike(*likeness))))
+                })
+            })
+        };
         let add = with(ADD, cx);
         menu.separator().submenu(tr!("Add"), window, cx, add)
     }

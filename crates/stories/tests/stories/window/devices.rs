@@ -593,7 +593,10 @@ fn edit_pads(screen: &Screen, cx: &mut TestAppContext) {
     select(screen, 1, cx);
     until_there(screen, SharedString::from("profile Maker Pads"), cx);
     click(screen, "profile Maker Pads", cx);
-    screen.wait(cx, |session| universe(session, 1).profile.is_some());
+    screen.wait(cx, |session| {
+        let is_known = session.now().show.profiles.contains_key("Maker Pads");
+        universe(session, 1).profile.is_some() && is_known
+    });
     screen.click("edit-profile", cx);
     until_there(screen, ("profile-channel", 7_usize), cx);
 }

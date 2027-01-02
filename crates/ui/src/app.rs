@@ -1,10 +1,14 @@
-//! The window, arranged as QLC+ 4: what affects the whole show on top, the areas as tabs at the
-//! bottom.
+//! The window. In the classic look it is arranged as QLC+ 4: what affects the whole show on top, the areas as tabs
+//! at the bottom. See [`modern`] for the other one.
 
+mod agents;
 mod detached;
+mod finder;
 mod help;
 pub mod languages;
+mod modern;
 mod notices;
+mod preferences;
 mod saving;
 #[cfg(test)]
 mod tests;
@@ -29,14 +33,17 @@ use qlcrs_api::Request;
 use qlcrs_core::{FunctionKind, LiveAction};
 use qlcrs_language::{means, text, tr, translate};
 
+use self::agents::AgentBar;
 use self::detached::Place;
 use self::help::show_about;
 use self::languages::menu_name;
 use self::notices::{Listed, Silent};
+use self::preferences::{Chapter, Preferences};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
+use crate::agents::{are_known, ask_about_agents};
 use crate::arguments::Options;
-use crate::console::{self, Console};
+use crate::console::{self, Consoles};
 use crate::desk::Desk;
 use crate::devices::{Devices, problems};
 use crate::dump::ask_about_dump;
@@ -68,6 +75,7 @@ actions!(
         Redo,
         SwitchMode,
         StopAll,
+        Find,
         SwitchFullScreen,
         OpenManual,
         Quit
@@ -99,6 +107,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("z"), Undo, everywhere),
         KeyBinding::new(main_key!("shift-z"), Redo, everywhere),
         KeyBinding::new(main_key!("d"), DumpValues, everywhere),
+        KeyBinding::new(main_key!("k"), Find, everywhere),
         KeyBinding::new(main_key!("f12"), SwitchMode, everywhere),
         KeyBinding::new(main_key!("f11"), SwitchFullScreen, everywhere),
         KeyBinding::new("shift-f1", OpenManual, everywhere),
@@ -106,6 +115,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("shift-escape"), StopAll, None),
         KeyBinding::new(main_key!("q"), Quit, None),
     ];
+    all.extend(finder::bindings());
     // There, it minimises the window.
     if !cfg!(target_os = "macos") {
         all.push(KeyBinding::new("ctrl-m", OpenMonitor, everywhere));
@@ -180,12 +190,20 @@ pub struct App {
     fixtures: Entity<Fixtures>,
     functions: Entity<Functions>,
     shows: Entity<Shows>,
-    console: Entity<Console>,
+    console: Entity<Consoles>,
     desk: Entity<Desk>,
     devices: Entity<Devices>,
     /// The one that was opened last. The user may have closed it.
     monitor: Option<AnyWindowHandle>,
     opens_monitor: bool,
+    /// The window with the changes of agents, as the monitor.
+    changes: Option<AnyWindowHandle>,
+    opens_changes: bool,
+    /// In place of the page, in the modern look.
+    settings: Option<Entity<Preferences>>,
+    /// The room for the areas in the bar of the modern look, as it was drawn last.
+    areas_width: Option<Pixels>,
+    agent_bar: AgentBar,
     /// The areas in a window of their own, which is missing while it opens.
     detached: Vec<(Page, Option<Place>)>,
     /// The main window, if this is such a window.
@@ -193,6 +211,8 @@ pub struct App {
     own: Place,
     /// The notice whose list is open.
     open_list: Option<Listed>,
+    /// The menu of the project, which only the modern look has.
+    is_menu_open: bool,
     /// What does not play although it should, and whose notice the user has closed.
     known_silent: Vec<Silent>,
     /// The user has started a new project, and works on it although it is empty.
@@ -221,6 +241,7 @@ impl App {
                 // Alone, it would keep the program running.
                 _ = app.update(cx, |this, cx| {
                     this.close_monitor(cx);
+                    this.close_changes(cx);
                     this.close_detached(cx);
                 });
             }
@@ -244,6 +265,7 @@ impl App {
     ) -> Self {
         cx.observe(&session, |this, _, cx| {
             this.follow_silent(cx);
+            this.follow_agents(cx);
             cx.notify();
         })
         .detach();
@@ -258,29 +280,41 @@ impl App {
             }
             let before = this.left.take().and_then(|left| left.upgrade());
             let before = before.filter(|before| this.focus.contains(before, window));
-            before.as_ref().unwrap_or(&this.focus).focus(window, cx);
+            match before {
+                Some(before) => before.focus(window, cx),
+                // It was in a menu, which is gone.
+                None => this.focus_page(window, cx),
+            }
         })
         .detach();
-        Self {
+        let mut app = Self {
             page,
             fixtures: cx.new(|cx| Fixtures::new(session.clone(), window, cx)),
             functions: cx.new(|cx| Functions::new(session.clone(), window, cx)),
             shows: cx.new(|cx| Shows::new(session.clone(), window, cx)),
-            console: cx.new(|cx| Console::new(session.clone(), window, cx)),
+            console: cx.new(|cx| Consoles::new(session.clone(), window, cx)),
             desk: cx.new(|cx| Desk::new(session.clone(), window, cx)),
             devices: cx.new(|cx| Devices::new(session.clone(), window, cx)),
             session,
             monitor: None,
             is_new: false,
             opens_monitor: false,
+            changes: None,
+            opens_changes: false,
+            settings: None,
+            areas_width: None,
+            agent_bar: AgentBar::default(),
             detached: Vec::new(),
             main: None,
             own: Place { window: window.window_handle(), app: cx.weak_entity() },
             open_list: None,
+            is_menu_open: false,
             known_silent: Vec::new(),
             focus,
             left: None,
-        }
+        };
+        app.follow_agents(cx);
+        app
     }
 
     /// Shows the functions of all types, which are closed at first.
@@ -291,7 +325,7 @@ impl App {
 
     /// Where the console of a kiosk has a button to close the program.
     pub fn place_close_button(&self, place: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
-        self.console.update(cx, |console, _| console.close_button = place);
+        self.console.update(cx, |console, cx| console.place_close_button(place, cx));
     }
 
     #[cfg(test)]
@@ -306,6 +340,10 @@ impl App {
         self.shows.update(cx, |shows, cx| shows.finish_typing(cx));
         self.desk.update(cx, |desk, cx| desk.finish_typing(cx));
         self.devices.update(cx, |devices, cx| devices.finish_typing(cx));
+        self.console.update(cx, |console, cx| console.finish_typing(cx));
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.finish_typing(cx));
+        }
     }
 
     /// Undo and redo, after what is still on its way, because that is the last edit.
@@ -318,10 +356,13 @@ impl App {
             // What it could not bring is not missing any more.
             self.session.update(cx, |session, cx| session.tell_list_losses(None, cx));
         }
-        self.ask(request, cx);
+        if !self.console.update(cx, |console, cx| console.asks_to_go_back(&request, cx)) {
+            self.ask(request, cx);
+        }
     }
 
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(cx);
         if self.show_detached(page, cx) {
             return;
         }
@@ -337,7 +378,15 @@ impl App {
         if page != Page::Desk {
             self.desk.update(cx, |desk, cx| desk.let_go(cx));
         }
-        match page {
+        self.focus_page(window, cx);
+        self.devices.update(cx, |devices, cx| devices.open(page == Page::Devices, cx));
+        let shows_light = matches!(page, Page::Fixtures | Page::Desk);
+        self.session.update(cx, |session, cx| session.watch(shows_light, cx));
+        cx.notify();
+    }
+
+    fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.page {
             Page::Functions => {
                 self.functions.update(cx, |functions, cx| functions.focus(window, cx));
             }
@@ -347,10 +396,6 @@ impl App {
             Page::Devices => self.devices.update(cx, |devices, cx| devices.focus(window, cx)),
             _ => self.focus.focus(window, cx),
         }
-        self.devices.update(cx, |devices, cx| devices.open(page == Page::Devices, cx));
-        let shows_light = matches!(page, Page::Fixtures | Page::Desk);
-        self.session.update(cx, |session, cx| session.watch(shows_light, cx));
-        cx.notify();
     }
 
     /// There is only one, which comes to the front.
@@ -505,6 +550,7 @@ impl App {
 
     /// Ending to operate stops the show, so it is never done by a slip.
     fn switch_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
         let live = &self.session.read(cx).now().live;
         if !live.operating || live.active.is_empty() {
             let operating = live.operating;
@@ -561,140 +607,129 @@ impl App {
 
     /// Where the keys that are pressed now belong to.
     fn context(&self, cx: &gpui_kit::App) -> String {
-        match self.console.read(cx).is_designing() && self.page == Page::Console {
+        match self.console.read(cx).is_designing(cx) && self.page == Page::Console {
             true => format!("{CONTEXT} {}", console::CONTEXT),
             false => CONTEXT.into(),
         }
     }
 
-    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// With its name, or only with its icon where there is no room, but the page that is open keeps its name.
+    fn tab(&self, page: Page, roomy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let colours = colours(cx);
         let live = self.session.read(cx).now();
         let waiting = problems(live);
         let held = live.simple_desk.values.len();
-        let roomy = window.viewport_size().width >= ROOMY;
         let is_classic = theme::skin(cx) == Skin::Classic;
         let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
-        let tab = |page: Page| {
-            let on = self.page == page;
-            let (name, icon) = page.look();
-            let label = translate(name);
-            let tab = h_flex()
-                .id(name)
-                .map(|tab| {
-                    if label.chars().count() > SHORT { tab.min_w_0() } else { tab.flex_shrink_0() }
-                })
-                .role(Role::Tab)
-                .aria_label(match page {
-                    Page::Devices if waiting > 0 => {
-                        tr!("{label}, needs attention: {waiting}", label, waiting)
-                    }
-                    Page::Desk if held > 0 => tr!("{label}, channels held: {held}", label, held),
-                    _ => label.into(),
-                })
-                .aria_selected(on)
-                .test_support()
-                .map(|tab| if roomy { tab.px_3() } else { tab.px_2() })
-                .gap_2()
-                .text_sm()
-                .map(|tab| match is_classic {
-                    // Attached to the page above, as in QLC+.
-                    true => tab
-                        .h_full()
-                        .border_r_1()
-                        .border_color(colours.line)
-                        .text_color(if on { colours.ink } else { colours.ink_muted })
-                        .when(on, |tab| tab.bg(colours.raised)),
-                    false => tab
-                        .h(sizes(cx).control)
-                        .rounded(theme.radius)
-                        .text_color(if on { colours.edit_ink } else { colours.ink_muted })
-                        .when(on, |tab| tab.bg(colours.edit_soft)),
-                })
-                .child(div().flex_shrink_0().child(icon.image()))
-                .child(div().truncate().child(label))
-                .when(on, |tab| tab.flex_shrink_0())
-                .when(!roomy, |tab| {
-                    tab.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-                })
-                .when(page == Page::Devices && waiting > 0, |tab| {
-                    let sign = Icon::new(IconName::TriangleAlert).xsmall().flex_shrink_0();
-                    tab.child(sign.text_color(colours.danger_ink))
-                })
-                // It wins over what plays, on every other page too.
-                .when(page == Page::Desk && plays, |tab| tab.child(play_sign(colours)))
-                .when(page == Page::Desk && held > 0, |tab| {
-                    let text = if roomy { tr!("{held} held", held) } else { held.to_string() };
-                    let sign = div()
-                        .id("held")
-                        .flex_shrink_0()
-                        .text_color(colours.edit_ink)
-                        .child(number(text));
-                    tab.child(sign.tooltip(move |window, cx| {
-                        Tooltip::new(tr!("{held} held", held)).build(window, cx)
-                    }))
-                });
-            tab.tab_index(0)
-                .when(!on, |tab| tab.hover(|style| style.bg(theme.muted)))
-                .focus_visible(|style| style.shadow(focus_ring(cx)))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    match event.click_count() {
-                        2 => this.detach(page, None, window, cx),
-                        _ => this.show_page(page, window, cx),
-                    }
+        let on = self.page == page && self.settings.is_none();
+        let (name, icon) = page.look();
+        let label = translate(name);
+        let (has_icon, has_name) = (is_classic || !(roomy || on), is_classic || roomy || on);
+        h_flex()
+            .id(name)
+            .map(|tab| match is_classic && label.chars().count() > SHORT {
+                true => tab.min_w_0(),
+                false => tab.flex_shrink_0(),
+            })
+            .role(Role::Tab)
+            .aria_label(match page {
+                Page::Devices if waiting > 0 => {
+                    tr!("{label}, needs attention: {waiting}", label, waiting)
+                }
+                Page::Desk if held > 0 => tr!("{label}, channels held: {held}", label, held),
+                _ => label.into(),
+            })
+            .aria_selected(on)
+            .test_support()
+            .map(|tab| if roomy { tab.px_3() } else { tab.px_2() })
+            .gap_2()
+            .text_sm()
+            .h_full()
+            .map(|tab| match is_classic {
+                // Attached to the page above, as in QLC+.
+                true => tab
+                    .border_r_1()
+                    .border_color(colours.line)
+                    .when(on, |tab| tab.bg(colours.raised)),
+                false => tab.relative().when(on, |tab| {
+                    let line = div().absolute().bottom_0().left_0().right_0().h(px(2.0));
+                    tab.font_medium().child(line.bg(theme.primary))
+                }),
+            })
+            .text_color(if on { colours.ink } else { colours.ink_muted })
+            .when(has_icon, |tab| tab.child(div().flex_shrink_0().child(icon.image())))
+            .when(has_name, |tab| tab.child(div().truncate().child(label)))
+            .when(on, |tab| tab.flex_shrink_0())
+            .when(!roomy, |tab| {
+                tab.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            })
+            .when(page == Page::Devices && waiting > 0, |tab| {
+                let sign = Icon::new(IconName::TriangleAlert).xsmall().flex_shrink_0();
+                tab.child(sign.text_color(colours.danger_ink))
+            })
+            // It wins over what plays, on every other page too.
+            .when(page == Page::Desk && plays, |tab| tab.child(play_sign(colours)))
+            .when(page == Page::Desk && held > 0, |tab| {
+                let text = if roomy { tr!("{held} held", held) } else { held.to_string() };
+                let sign = div()
+                    .id("held")
+                    .flex_shrink_0()
+                    .text_color(colours.edit_ink)
+                    .child(number(text));
+                tab.child(sign.tooltip(move |window, cx| {
+                    Tooltip::new(tr!("{held} held", held)).build(window, cx)
                 }))
-        };
+            })
+            .tab_index(0)
+            .when(!on, |tab| tab.hover(|style| style.bg(theme.muted)))
+            .focus_visible(|style| style.shadow(focus_ring(cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                match event.click_count() {
+                    2 => this.detach(page, None, window, cx),
+                    _ => this.show_page(page, window, cx),
+                }
+            }))
+    }
+
+    /// The pages in this window.
+    fn tabs(&self, roomy: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pages = Page::ALL.into_iter().filter(|page| !self.is_detached(*page));
+        pages.map(|page| self.tab(page, roomy, cx).into_any_element()).collect()
+    }
+
+    /// Below the page in the classic look, as in QLC+.
+    fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let roomy = window.viewport_size().width >= ROOMY;
+        let tabs = self.tabs(roomy, cx);
+        let theme = cx.theme();
         // Long names give way, never what stands behind them.
         h_flex()
             .h(sizes(cx).tab_bar)
             .flex_shrink_0()
-            .map(|bar| if is_classic { bar.pr_2() } else { bar.px_2() })
+            .pr_2()
             .gap_1()
             .border_t_1()
             .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .when(!is_classic, |tabs| tabs.gap_1())
-                    .children(pages.map(tab)),
-            )
-            .child(
-                Button::new("theme")
-                    .ghost()
-                    .icon(if theme.is_dark() { IconName::Sun } else { IconName::Moon })
-                    .tooltip(if theme.is_dark() {
-                        tr!("Light colours")
-                    } else {
-                        tr!("Dark colours")
-                    })
-                    .on_click(|_, _, cx| theme::toggle(cx)),
-            )
+            .child(h_flex().flex_1().min_w_0().h_full().children(tabs))
+            .child(theme_switch(cx))
             .child(look_menu(cx))
     }
 
     /// What a small window has in a menu. See [`Self::folded`].
-    fn tools(&self, cx: &mut Context<Self>) -> [AnyElement; 4] {
+    fn tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let context = &self.context(cx);
         let monitor =
             command("monitor", QlcIcon::Monitor, translate(MONITOR), (&OpenMonitor, context), true)
-                .on_click(cx.listener(|this, _, _, cx| this.open_monitor(cx)));
+                .on_click(Self::pressed(|this, _, cx| this.open_monitor(cx), cx));
         let address = tool("address-tool", QlcIcon::DipSwitches, translate(ADDRESS_TOOL), true)
-            .on_click(|_, window, cx| show_address_tool(window, cx));
+            .on_click(Self::pressed(|_, window, cx| show_address_tool(window, cx), cx));
         let whole = (&SwitchFullScreen as &dyn Action, context.as_str());
         let whole =
             command("full-screen", QlcIcon::FullScreen, translate(FULL_SCREEN), whole, true)
-                .on_click(|_, window, _| window.toggle_fullscreen());
-        [
-            monitor.into_any_element(),
-            address.into_any_element(),
-            divider(cx).into_any_element(),
-            whole.into_any_element(),
-        ]
+                .on_click(Self::pressed(|_, window, _| window.toggle_fullscreen(), cx));
+        [monitor, address, whole]
     }
 
     fn dump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -742,20 +777,25 @@ impl App {
     }
 
     fn live_edit(&self, cx: &mut Context<Self>) -> [Button; 2] {
-        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
-        let console = translate(LIVE_EDIT_CONSOLE);
+        let is_in_use = !self.console.read(cx).shows_spare();
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live(cx));
+        let console = match is_in_use {
+            true => translate(LIVE_EDIT_CONSOLE),
+            false => tr!("Only for the console in use. This one can always be edited."),
+        };
         [
             tool("live-edit-function", QlcIcon::LiveEdit, translate(LIVE_EDIT), can)
-                .on_click(cx.listener(|this, _, window, cx| this.live_edit_function(window, cx))),
-            switch("live-edit", QlcIcon::LiveEditConsole, console, can, edits, cx)
-                .on_click(cx.listener(|this, _, window, cx| this.switch_live_edit(window, cx))),
+                .on_click(Self::pressed(Self::live_edit_function, cx)),
+            switch("live-edit", QlcIcon::LiveEditConsole, console, can && is_in_use, edits, cx)
+                .on_click(Self::pressed(Self::switch_live_edit, cx)),
         ]
     }
 
     /// The tools that have no room in a small window, where blackout must never move.
     fn folded(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let connected = self.session.read(cx).status == Status::Connected;
-        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live());
+        let (can, edits) = (self.can_edit_live(cx), self.console.read(cx).edits_live(cx));
+        let can_edit_console = can && !self.console.read(cx).shows_spare();
         let app = cx.entity();
         Button::new("more").ghost().icon(IconName::Ellipsis).tooltip(tr!("More")).dropdown_menu(
             move |menu, _, _| {
@@ -779,7 +819,7 @@ impl App {
                 .item(
                     item(translate(LIVE_EDIT_CONSOLE), Self::switch_live_edit)
                         .checked(edits)
-                        .disabled(!can),
+                        .disabled(!can_edit_console),
                 )
             },
         )
@@ -787,42 +827,19 @@ impl App {
 
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roomy = window.viewport_size().width >= ROOMY;
-        let tools = roomy.then(|| self.tools(cx));
-        let live_edit = roomy.then(|| self.live_edit(cx));
-        let dump = roomy.then(|| {
-            let connected = self.session.read(cx).status == Status::Connected;
-            let action = (&DumpValues as &dyn Action, self.context(cx));
-            command("dump", QlcIcon::Dump, translate(DUMP), (action.0, &action.1), connected)
-                .on_click(cx.listener(|this, _, window, cx| this.dump(window, cx)))
+        let tools = roomy.then(|| self.tools(cx)).map(|[monitor, address, screen]| {
+            h_flex().gap_1().children([monitor, address]).child(divider(cx)).child(screen)
         });
+        let live_edit = roomy.then(|| self.live_edit(cx));
+        let dump = roomy.then(|| self.dump_tool(cx));
         let more = (!roomy).then(|| self.folded(cx));
+        let save_as = roomy.then(|| self.save_as_tool(cx));
         let help = help_menu(cx);
-        let now = self.session.read(cx);
-        let can_open = now.status == Status::Connected && !now.now().live.operating;
-        let recent = self.recent(can_open, cx);
+        let recent = self.recent(cx);
+        let [new, open] = self.open_tools(cx);
+        let save = self.save_tool(cx);
+        let [undo, redo] = self.history_tools(cx);
         let theme = cx.theme();
-        let session = self.session.read(cx);
-        let now = session.now();
-        let connected = session.status == Status::Connected;
-        let operating = now.live.operating;
-        let project = now.project.as_deref().and_then(|path| path.file_stem());
-        let nameless = if self.is_new { tr!("New project") } else { "QLCrs" };
-        let name = project.map_or(nameless.into(), |name| name.to_string_lossy().into_owned());
-        let context = &self.context(cx);
-        let mode = match operating {
-            true => tr!("Switch to design mode"),
-            false => tr!("Switch to operate mode"),
-        };
-        let undo = now
-            .history
-            .undo
-            .as_ref()
-            .map_or(tr!("Nothing to undo").into(), |what| tr!("Undo: {what}", what));
-        let redo = now
-            .history
-            .redo
-            .as_ref()
-            .map_or(tr!("Nothing to redo").into(), |what| tr!("Redo: {what}", what));
         h_flex()
             .h(sizes(cx).bar)
             .flex_shrink_0()
@@ -831,61 +848,14 @@ impl App {
             .border_b_1()
             .border_color(theme.title_bar_border)
             .bg(theme.title_bar)
-            .child(
-                command(
-                    "new",
-                    QlcIcon::New,
-                    tr!("New"),
-                    (&NewProject, context),
-                    connected && !operating,
-                )
-                .when(operating, |new| new.tooltip(tr!("New, in design mode only")))
-                .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
-            )
-            .child(
-                command(
-                    "open",
-                    QlcIcon::Open,
-                    tr!("Open"),
-                    (&OpenProject, context),
-                    connected && !operating,
-                )
-                .when(operating, |open| open.tooltip(tr!("Open, in design mode only")))
-                .loading(session.is_opening())
-                .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),
-            )
+            .children([new, open])
             .child(recent)
-            .child(
-                command("save", QlcIcon::Save, tr!("Save"), (&SaveProject, context), connected)
-                    .loading(session.is_saving())
-                    .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-            )
-            .when(roomy, |bar| {
-                let save_as = (&SaveProjectAs as &dyn Action, context.as_str());
-                bar.child(
-                    command("save-as", QlcIcon::SaveAs, translate(SAVE_AS), save_as, connected)
-                        .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
-                )
-            })
+            .child(save)
+            .children(save_as)
             .child(divider(cx))
-            .child(
-                Button::new("undo")
-                    .ghost()
-                    .icon(IconName::Undo2)
-                    .tooltip_with_action(undo, &Undo, Some(context))
-                    .disabled(!connected || now.history.undo.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Undo, cx))),
-            )
-            .child(
-                Button::new("redo")
-                    .ghost()
-                    .icon(IconName::Redo2)
-                    .tooltip_with_action(redo, &Redo, Some(context))
-                    .disabled(!connected || now.history.redo.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Redo, cx))),
-            )
+            .children([undo, redo])
             .child(divider(cx))
-            .children(tools.into_iter().flatten())
+            .children(tools)
             .children(more)
             .child(help)
             .child(
@@ -896,40 +866,149 @@ impl App {
                     .px_2()
                     .gap_2()
                     .justify_center()
-                    .child(div().min_w_0().truncate().font_semibold().child(name))
-                    .when(session.has_unsaved(), |line| {
-                        let text = div().id("unsaved").test_support().flex_shrink_0().text_sm();
-                        line.child(text.text_color(theme.muted_foreground).child(tr!("Not saved")))
-                    }),
+                    .child(div().min_w_0().truncate().font_semibold().child(self.name(cx)))
+                    .children(self.unsaved(cx)),
             )
             .children(dump)
             .children(live_edit.into_iter().flatten())
             .children(self.master(window, cx))
             .children(self.emergency(window, cx))
             .child(divider(cx))
-            .child(
-                Button::new("mode")
-                    .ghost()
-                    .h(sizes(cx).control_lg)
-                    // As wide as the longer word.
-                    .w(rems(7.5))
-                    .tooltip_with_action(mode, &SwitchMode, Some(context))
-                    .accessibility_label(mode)
-                    .child(match operating {
-                        true => QlcIcon::Design.of_tool(connected, cx),
-                        false => QlcIcon::Operate.of_tool(connected, cx),
-                    })
-                    .child(if operating { tr!("Design") } else { tr!("Operate") })
-                    .disabled(!connected)
-                    .on_click(cx.listener(|this, _, window, cx| this.switch_mode(window, cx))),
-            )
+            .child(self.mode_switch(cx))
+    }
+
+    /// Of the show that is open.
+    fn name(&self, cx: &gpui_kit::App) -> String {
+        let project = self.session.read(cx).now().project.as_deref();
+        let nameless = if self.is_new { tr!("New project") } else { "QLCrs" };
+        let project = project.and_then(|path| path.file_stem());
+        project.map_or(nameless.into(), |name| name.to_string_lossy().into_owned())
+    }
+
+    fn unsaved(&self, cx: &gpui_kit::App) -> Option<impl IntoElement + use<>> {
+        let text = div().id("unsaved").test_support().flex_shrink_0().text_sm();
+        let text = text.text_color(cx.theme().muted_foreground).child(tr!("Not saved"));
+        self.session.read(cx).has_unsaved().then_some(text)
+    }
+
+    /// A click on a tool, which the modern look also has in the menu of the project.
+    fn pressed(
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static {
+        cx.listener(move |this, _, window, cx| {
+            this.close_menu(cx);
+            act(this, window, cx);
+        })
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.is_menu_open = false;
+        cx.notify();
+    }
+
+    fn is_connected(&self, cx: &gpui_kit::App) -> bool {
+        self.session.read(cx).status == Status::Connected
+    }
+
+    /// New and open.
+    fn open_tools(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        let session = self.session.read(cx);
+        let operating = session.now().live.operating;
+        let can = session.status == Status::Connected && !operating;
+        let is_opening = session.is_opening();
+        let context = &self.context(cx);
+        [
+            command("new", QlcIcon::New, tr!("New"), (&NewProject, context), can)
+                .when(operating, |new| new.tooltip(tr!("New, in design mode only")))
+                .on_click(Self::pressed(|this, window, cx| this.new_project(window, cx), cx)),
+            command("open", QlcIcon::Open, tr!("Open"), (&OpenProject, context), can)
+                .when(operating, |open| open.tooltip(tr!("Open, in design mode only")))
+                .loading(is_opening)
+                .on_click(Self::pressed(|this, window, cx| this.choose_project(window, cx), cx)),
+        ]
+    }
+
+    fn save_tool(&self, cx: &mut Context<Self>) -> Button {
+        let action = (&SaveProject as &dyn Action, self.context(cx));
+        let action = (action.0, action.1.as_str());
+        command("save", QlcIcon::Save, tr!("Save"), action, self.is_connected(cx))
+            .loading(self.session.read(cx).is_saving())
+            .on_click(cx.listener(|this, _, _, cx| this.save(false, cx)))
+    }
+
+    fn save_as_tool(&self, cx: &mut Context<Self>) -> Button {
+        let context = &self.context(cx);
+        let name = translate(SAVE_AS);
+        let action = (&SaveProjectAs as &dyn Action, context.as_str());
+        command("save-as", QlcIcon::SaveAs, name, action, self.is_connected(cx))
+            .on_click(Self::pressed(|this, _, cx| this.save(true, cx), cx))
+    }
+
+    fn dump_tool(&self, cx: &mut Context<Self>) -> Button {
+        let context = &self.context(cx);
+        let action = (&DumpValues as &dyn Action, context.as_str());
+        command("dump", QlcIcon::Dump, translate(DUMP), action, self.is_connected(cx))
+            .on_click(Self::pressed(Self::dump, cx))
+    }
+
+    /// Undo and redo.
+    fn history_tools(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        let connected = self.is_connected(cx);
+        let history = &self.session.read(cx).now().history;
+        let context = &self.context(cx);
+        let undo = (history.undo.as_ref())
+            .map_or(tr!("Nothing to undo").into(), |what| tr!("Undo: {what}", what));
+        let redo = (history.redo.as_ref())
+            .map_or(tr!("Nothing to redo").into(), |what| tr!("Redo: {what}", what));
+        [
+            Button::new("undo")
+                .ghost()
+                .icon(IconName::Undo2)
+                .tooltip_with_action(undo, &Undo, Some(context))
+                .disabled(!connected || history.undo.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Undo, cx))),
+            Button::new("redo")
+                .ghost()
+                .icon(IconName::Redo2)
+                .tooltip_with_action(redo, &Redo, Some(context))
+                .disabled(!connected || history.redo.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.go_back(Request::Redo, cx))),
+        ]
+    }
+
+    fn mode_switch(&self, cx: &mut Context<Self>) -> Button {
+        let connected = self.is_connected(cx);
+        let operating = self.session.read(cx).now().live.operating;
+        let is_modern = theme::skin(cx) == Skin::Modern;
+        let mode = match operating {
+            true => tr!("Switch to design mode"),
+            false => tr!("Switch to operate mode"),
+        };
+        Button::new("mode")
+            .ghost()
+            .h(sizes(cx).control_lg)
+            // As wide as the longer word.
+            .w(rems(7.5))
+            .tooltip_with_action(mode, &SwitchMode, Some(&self.context(cx)))
+            .accessibility_label(mode)
+            .child(match (operating, is_modern) {
+                (true, _) => QlcIcon::Design.of_tool(connected, cx).into_any_element(),
+                (false, false) => QlcIcon::Operate.of_tool(connected, cx).into_any_element(),
+                // On the colour of the main button.
+                (false, true) => Icon::new(IconName::Play).into_any_element(),
+            })
+            .child(if operating { tr!("Design") } else { tr!("Operate") })
+            .disabled(!connected)
+            .on_click(cx.listener(|this, _, window, cx| this.switch_mode(window, cx)))
     }
 
     /// The projects that were open last.
-    fn recent(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn recent(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let all = settings(cx).recent.clone();
         let app = cx.entity();
         let operating = self.session.read(cx).now().live.operating;
+        let enabled = self.is_connected(cx) && !operating;
         Button::new("open-recent")
             .ghost()
             .compact()
@@ -946,7 +1025,10 @@ impl App {
                     let shown = path.clone();
                     let item = PopupMenuItem::element(move |_, cx| recent_project(&shown, cx));
                     menu.item(item.on_click(move |_, window, cx| {
-                        app.update(cx, |app, cx| app.open_recent(path.clone(), window, cx));
+                        app.update(cx, |app, cx| {
+                            app.close_menu(cx);
+                            app.open_recent(path.clone(), window, cx);
+                        });
                     }))
                 })
             })
@@ -1101,6 +1183,7 @@ impl Render for App {
         let theme = cx.theme();
         let is_kiosk = self.session.read(cx).is_kiosk();
         let is_whole = !is_kiosk && self.main.is_none();
+        let is_modern = theme::skin(cx) == Skin::Modern;
         let context = KeyContext::parse(&self.context(cx)).unwrap_or_default();
         v_flex()
             .track_focus(&self.focus)
@@ -1134,13 +1217,25 @@ impl Render for App {
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.turn_tab(false, cx)))
             .on_action(cx.listener(|this, _: &OpenWizard, window, cx| {
                 if this.page == Page::Functions {
-                    this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+                    this.functions
+                        .update(cx, |functions, cx| functions.open_wizard(false, window, cx));
                 } else {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &console::AskSettings, window, cx| {
+                match this.main.is_none() {
+                    true => this.show_settings(Chapter::Console, window, cx),
+                    false => {
+                        let console = this.console.read(cx).shown().clone();
+                        console.update(cx, |console, cx| console.ask_for_settings(window, cx));
+                    }
+                }
+            }))
             .on_action(cx.listener(|this, _: &console::AskWizard, window, cx| {
-                this.functions.update(cx, |functions, cx| functions.open_wizard(window, cx));
+                let in_spare = this.console.read(cx).shows_spare();
+                this.functions
+                    .update(cx, |functions, cx| functions.open_wizard(in_spare, window, cx));
             }))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| {
                 if this.page == Page::Functions {
@@ -1172,6 +1267,10 @@ impl Render for App {
                     this.choose_project(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenMonitor, _, cx| this.open_monitor(cx)))
+                .on_action(cx.listener(|this, _: &Find, window, cx| match this.finds_by_key(cx) {
+                    true => this.find(window, cx),
+                    false => cx.propagate(),
+                }))
                 .on_action(cx.listener(|this, _: &DumpValues, window, cx| this.dump(window, cx)))
                 .on_action(
                     cx.listener(|this, _: &SwitchMode, window, cx| this.switch_mode(window, cx)),
@@ -1186,48 +1285,92 @@ impl Render for App {
                     this.after_edits(cx, |main, _, cx| main.save(true, cx));
                 }))
                 .on_action(|_: &SwitchFullScreen, window, _| window.toggle_fullscreen())
-                .on_action(cx.listener(|this, _: &OpenManual, _, cx| this.open_manual(cx)))
+                .on_action(cx.listener(|this, _: &OpenManual, _, cx| {
+                    this.close_menu(cx);
+                    this.open_manual(cx);
+                }))
                 .on_action(cx.listener(|this, _: &Undo, _, cx| this.go_back(Request::Undo, cx)))
                 .on_action(cx.listener(|this, _: &Redo, _, cx| this.go_back(Request::Redo, cx)))
             })
             .size_full()
             .bg(if is_whole { colours(cx).ground } else { colours(cx).page })
             .text_color(theme.foreground)
-            .when(is_whole, |view| view.child(self.bar(window, cx)))
+            .when(is_whole, |view| match is_modern {
+                true => view.child(self.modern_bar(window, cx)),
+                false => view.child(self.bar(window, cx)),
+            })
+            .when(is_whole && self.agent_bar == AgentBar::Top, |view| view.child(self.agents(cx)))
             .child(match is_whole {
-                true => framed(self.content(cx), cx),
+                true => framed(
+                    match self.settings.as_ref().filter(|_| is_modern) {
+                        Some(settings) => settings.clone().into_any_element(),
+                        None => self.content(cx),
+                    },
+                    cx,
+                ),
                 false => v_flex().flex_1().min_h_0().child(self.content(cx)),
             })
             .child(self.notices(window, cx))
-            .when(is_whole, |view| view.child(self.tabs(window, cx)))
+            .when(is_whole && self.agent_bar == AgentBar::Bottom, |view| {
+                view.child(self.agents(cx))
+            })
+            .when(is_whole && !is_modern, |view| view.child(self.tab_bar(window, cx)))
     }
 }
 
 fn help_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
     let app = cx.entity();
     tool("help", QlcIcon::Help, tr!("Help"), true).flex_shrink_0().dropdown_menu(
-        move |menu, _, _| {
-            let app = app.clone();
+        move |menu, _, cx| {
+            let session = app.read(cx).session.clone();
+            let (app, other, third) = (app.clone(), app.clone(), app.clone());
             let language = PopupMenuItem::new(menu_name()).on_click(move |_, window, cx| {
-                app.update(cx, |app, cx| app.ask_for_language(window, cx));
+                app.update(cx, |app, cx| {
+                    app.close_menu(cx);
+                    app.ask_for_language(window, cx);
+                });
             });
-            let about = PopupMenuItem::new(tr!("About QLCrs"))
-                .on_click(|_, window, cx| show_about(window, cx));
-            menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual)).item(about).item(language)
+            let about = PopupMenuItem::new(tr!("About QLCrs")).on_click(move |_, window, cx| {
+                other.update(cx, |app, cx| app.close_menu(cx));
+                show_about(window, cx);
+            });
+            let agents = are_known(session.read(cx)).then(|| {
+                PopupMenuItem::new(tr!("Agents…")).on_click(move |_, window, cx| {
+                    third.update(cx, |app, cx| app.close_menu(cx));
+                    ask_about_agents(&session, window, cx);
+                })
+            });
+            let menu =
+                menu.menu(tr!("Manual of QLC+"), Box::new(OpenManual)).item(about).item(language);
+            agents.into_iter().fold(menu, |menu, item| menu.item(item))
         },
     )
 }
 
+fn theme_switch(cx: &gpui_kit::App) -> Button {
+    let is_dark = cx.theme().is_dark();
+    Button::new("theme")
+        .ghost()
+        .icon(if is_dark { IconName::Sun } else { IconName::Moon })
+        .tooltip(if is_dark { tr!("Light colours") } else { tr!("Dark colours") })
+        .on_click(|_, _, cx| theme::toggle(cx))
+}
+
 /// The looks of the window.
-fn look_menu(cx: &gpui_kit::App) -> impl IntoElement + use<> {
+fn look_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
+    let app = cx.entity();
     let now = theme::skin(cx);
     Button::new("look").ghost().icon(IconName::Palette).tooltip(tr!("Look")).dropdown_menu(
         move |menu, _, _| {
             [(tr!("Classic"), Skin::Classic), (tr!("Modern"), Skin::Modern)].into_iter().fold(
                 menu,
                 |menu, (name, skin)| {
+                    let app = app.clone();
                     let item = PopupMenuItem::new(name).checked(now == skin);
-                    menu.item(item.on_click(move |_, _, cx| theme::change_skin(skin, cx)))
+                    menu.item(item.on_click(move |_, _, cx| {
+                        app.update(cx, |app, cx| app.close_menu(cx));
+                        theme::change_skin(skin, cx);
+                    }))
                 },
             )
         },

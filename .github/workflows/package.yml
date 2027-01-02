@@ -1,8 +1,13 @@
 name: Package
-# A folder for Windows that somebody can try without installing anything. It is not a release: it stays with the run for
-# some days. Start it by hand, for any commit.
+# A folder for Windows that somebody can try without installing anything. It stays with the run for
+# some days. Start it by hand, for any branch. Release starts it for a commit, and publishes what it built.
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
   push:
     branches: [main]
     paths: [tools/package/**, .github/workflows/package.yml, crates/ui/src/launch.rs]
@@ -20,6 +25,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty for the commit that started this.
+          ref: ${{ inputs.commit }}
       - uses: actions/checkout@v7
         with:
           repository: mcallegari/qlcplus

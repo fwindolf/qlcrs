@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{GenericNamespaced, Name, Stream};
 
-use crate::{FromEngine, Request, Rights, Snapshot, ToEngine, VERSION};
+use crate::{ClientInfo, FromEngine, Request, Rights, Snapshot, ToEngine, VERSION};
 
 pub const DEFAULT_SOCKET: &str = "qlcrs";
 
@@ -57,6 +57,14 @@ impl Client {
         name: &str,
         rights: Rights,
     ) -> io::Result<(Self, Snapshot, Receiver<FromEngine>)> {
+        Self::connect_as(socket, ClientInfo { name: name.into(), rights, is_agent: false })
+    }
+
+    /// The same for any kind of client.
+    pub fn connect_as(
+        socket: &str,
+        client: ClientInfo,
+    ) -> io::Result<(Self, Snapshot, Receiver<FromEngine>)> {
         let stream = Arc::new(Stream::connect(socket_name(socket)?)?);
         let (requests, queue) = mpsc::sync_channel(LONGEST_QUEUE);
         let output = stream.clone();
@@ -64,14 +72,14 @@ impl Client {
             // The side that reads notices when the engine is gone.
             let _ = write_all(&queue, &output);
         });
-        let mut client = Self { requests: Some(requests), writer, last_id: 0, id: 0 };
-        client.send(&ToEngine::Hello { version: VERSION, name: name.into(), rights })?;
+        let mut own = Self { requests: Some(requests), writer, last_id: 0, id: 0 };
+        own.send(&ToEngine::Hello { version: VERSION, client })?;
 
         let mut input = BufReader::new(ArcStream(stream));
         let first = read_message(&mut input)?.ok_or(io::ErrorKind::UnexpectedEof)?;
         let snapshot = match serde_json::from_str(&first)? {
             FromEngine::Welcome { client: id, snapshot } => {
-                client.id = id;
+                own.id = id;
                 *snapshot
             }
             FromEngine::Refused(reason) => return Err(io::Error::other(reason)),
@@ -101,7 +109,7 @@ impl Client {
                 }
             }
         });
-        Ok((client, snapshot, messages))
+        Ok((own, snapshot, messages))
     }
 
     /// Which of the [`Clients`](crate::Event::Clients) this one is.

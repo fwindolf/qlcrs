@@ -6,8 +6,9 @@ use gpui_kit::*;
 use qlcrs_core::FixtureId;
 use qlcrs_language::tr;
 
-use super::{CONTEXT, Stage, place_of};
+use super::{CONTEXT, Stage};
 use crate::main_key;
+use crate::monitor::places::{change_places, place_of};
 use crate::monitor::plan;
 use crate::theme::on_dark;
 
@@ -222,7 +223,7 @@ impl Stage {
 
     fn move_selected(&mut self, way: [f32; 2], cx: &mut Context<Self>) {
         let moved = self.selected.iter().copied().filter(|id| self.can_move(*id)).collect();
-        self.change_places(tr!("Move"), &moved, cx, &mut |stage, _, place| {
+        change_places(&self.session, tr!("Move"), &moved, cx, &mut |stage, _, place| {
             let spot = plan::spot(stage, place);
             plan::put(stage, place, [0, 1].map(|axis| spot[axis] + way[axis]));
         });

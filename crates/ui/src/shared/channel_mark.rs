@@ -39,7 +39,7 @@ pub fn channel_mark(channel: &ChannelDef, cx: &App) -> AnyElement {
 }
 
 /// The colours of QLC+.
-fn rgb_of(colour: Colour) -> u32 {
+pub fn rgb_of(colour: Colour) -> u32 {
     match colour {
         Colour::Red => 0xff0000,
         Colour::Green => 0x00ff00,

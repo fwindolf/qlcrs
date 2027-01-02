@@ -2,7 +2,10 @@
 
 mod channels;
 mod groups;
+mod inspector;
+mod pads;
 mod position;
+mod table;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -32,23 +35,26 @@ use qlcrs_core::{
 use qlcrs_language::{count, text, tr, translate};
 
 use self::channels::{Aspect, Channel, Ticked};
+use self::pads::Pads;
 use crate::app;
 use crate::functions::speeds::{Speeds, SpeedsChanged};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::session::{CopiedChannels, HeadLight, Session};
+use crate::settings::Skin;
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
 use crate::shared::function_tree::name_of;
 use crate::shared::head_light::{Dark, Lit, light};
+use crate::shared::keys::is_escape;
 use crate::shared::marking::Marked;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{address_of, divider, empty, number, switch, tool, toolbar};
 use crate::shared::range_picker::{Ranges, has_choice, range_button};
 use crate::shared::steady::DRAGS_AFTER;
-use crate::theme::{colours, sizes};
+use crate::theme::{colours, sizes, skin};
 
 actions!(scene_editor, [NextValue, PreviousValue, CancelValue, NextTab, PreviousTab]);
 
@@ -137,6 +143,11 @@ pub struct SceneEditor {
     resting: Option<Task<()>>,
     /// How far a handle can go, which is the same on all faders.
     travel: Travel,
+    /// The same for those of the inspector, which lie flat.
+    flat_travel: Travel,
+    pads: Pads,
+    /// The kinds of channels that the inspector shows although the scene leaves them alone.
+    unfolded: BTreeSet<Aspect>,
     /// Edits are on stage at once. Turned off by "Blind" and for shows, as in QLC+.
     is_live: bool,
     /// The scene runs in a show. Once it ends, its light must not stay because somebody edits it.
@@ -162,6 +173,7 @@ pub struct SceneEditor {
     /// The fixtures in the first tab.
     list: FocusHandle,
     list_scroll: ScrollHandle,
+    table_scroll: UniformListScrollHandle,
     /// Up and down, for windows that are too low for the faders.
     low: ScrollHandle,
 }
@@ -187,6 +199,8 @@ struct Drag {
     reach: Reach,
     /// What is selected if the pointer stays where it is, as with Ctrl in QLC+.
     picks: Option<Channel>,
+    /// Lies flat, so that more is to the right.
+    is_flat: bool,
     from: Pixels,
     start: f32,
     value: f32,
@@ -232,6 +246,11 @@ fn strip_width(show: &Show, id: FixtureId) -> f32 {
     columns.max(3) as f32 * COLUMN + 2.0 * STRIP_PADDING + STRIP_GAP
 }
 
+/// The modern look has a table in place of the list of fixtures.
+fn has_table(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
+}
+
 impl SceneEditor {
     pub fn new(
         session: Entity<Session>,
@@ -273,7 +292,7 @@ impl SceneEditor {
         let this = cx.weak_entity();
         let escape = cx.intercept_keystrokes({
             move |event, _, cx| {
-                if event.keystroke.key != "escape" {
+                if !is_escape(&event.keystroke) {
                     return;
                 }
                 let cancelled = this.update(cx, |this, cx| {
@@ -287,11 +306,15 @@ impl SceneEditor {
                 }
             }
         });
+        let session_shows_faders = session.read(cx).scene_tools.shows_faders;
         let mut this = Self {
             session,
             edited,
             name,
-            view: View::Fixtures,
+            view: match has_table(cx) && !session_shows_faders {
+                true => View::General,
+                false => View::Fixtures,
+            },
             selected: BTreeSet::new(),
             awaited: BTreeSet::new(),
             anchor: None,
@@ -301,6 +324,9 @@ impl SceneEditor {
             controlled: Vec::new(),
             resting: None,
             travel: Rc::new(Cell::new(px(100.0))),
+            flat_travel: Rc::new(Cell::new(px(100.0))),
+            pads: Pads::default(),
+            unfolded: BTreeSet::new(),
             is_live: !operating || runs,
             runs_in_show: operating && runs,
             is_shown,
@@ -318,6 +344,7 @@ impl SceneEditor {
             tabs_scroll: VirtualListScrollHandle::new(),
             list: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
+            table_scroll: UniformListScrollHandle::new(),
             low: ScrollHandle::new(),
         };
         this.put_on_stage(cx);
@@ -413,7 +440,7 @@ impl SceneEditor {
         }
     }
 
-    /// The button, and what comes with it while it is on.
+    /// What comes with the button while it is on, and the button.
     fn light_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let wanted = self.session.read(cx).head_light;
         let problem = self.no_light(cx);
@@ -424,19 +451,17 @@ impl SceneEditor {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.change_light(|light| light.is_on = !light.is_on, cx);
             }));
-        let mut tools = vec![button.into_any_element()];
         if !wanted.is_on {
-            return tools;
+            return vec![button.into_any_element()];
         }
         let colours = Checkbox::new("light-colours")
             .label(tr!("A colour for each"))
-            .ml_2()
             .checked(wanted.has_colours)
             .disabled(problem.is_some())
             .on_change(cx.listener(|this, on: &bool, _, cx| {
                 this.change_light(|light| light.has_colours = *on, cx);
             }));
-        tools.push(colours.into_any_element());
+        let mut tools = vec![colours.into_any_element()];
         let dark = self.lit.values().filter_map(|lit| lit.dark).collect::<Vec<_>>();
         if problem.is_none() && !dark.is_empty() {
             let why = if dark.contains(&Dark::Set) {
@@ -461,6 +486,8 @@ impl SceneEditor {
                     .into_any_element(),
             );
         }
+        // It is at the right edge, so a second click at the same place switches the light off again.
+        tools.push(div().ml_2().child(button).into_any_element());
         tools
     }
 
@@ -697,7 +724,8 @@ impl SceneEditor {
 
     /// The channels that change together with this one.
     fn together(&self, channel: Channel, cx: &App) -> Vec<Channel> {
-        match self.chosen(cx).contains(&channel.0) {
+        let chosen = self.chosen(cx);
+        match chosen.contains(&channel.0) || chosen.is_empty() && self.is_table(cx) {
             true => channels::on_each(self.show(cx), channel, self.scope(cx)),
             false => vec![channel],
         }
@@ -812,7 +840,16 @@ impl SceneEditor {
             (Fader::Channel(channel), Reach::SameType) => Some(channel),
             _ => None,
         };
-        self.drag = Some(Drag { fader, channels, reach, picks, from: at, start: value, value });
+        self.drag = Some(Drag {
+            fader,
+            channels,
+            reach,
+            picks,
+            is_flat: false,
+            from: at,
+            start: value,
+            value,
+        });
         cx.notify();
     }
 
@@ -826,7 +863,8 @@ impl SceneEditor {
             drag.from += if at > drag.from { DRAGS_AFTER } else { -DRAGS_AFTER };
             drag.picks = None;
         }
-        let value = moved(drag.value, drag.from - at, &self.travel, fine);
+        let travel = if drag.is_flat { &self.flat_travel } else { &self.travel };
+        let value = moved(drag.value, drag.from - at, travel, fine);
         (drag.value, drag.from) = (value, at);
         self.put_on_stage(cx);
         cx.notify();
@@ -846,7 +884,7 @@ impl SceneEditor {
 
     /// Whether a fader was held.
     fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let was_held = self.drag.take().is_some();
+        let was_held = self.drag.take().is_some() | self.leave_pad();
         if was_held {
             self.put_on_stage(cx);
             cx.notify();
@@ -889,6 +927,9 @@ impl SceneEditor {
     fn type_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((fader, _)) = self.typing else { return };
         let all: Vec<_> = match fader {
+            Fader::Channel(_) if self.is_table(cx) => {
+                self.inspected(cx).into_iter().map(Fader::Channel).collect()
+            }
             Fader::Channel(_) => channels::all_of(self.show(cx), self.fixtures(cx))
                 .into_iter()
                 .map(Fader::Channel)
@@ -902,7 +943,9 @@ impl SceneEditor {
             false => all.get(index.checked_sub(1)?),
         });
         if let Some(&next) = next {
-            self.reveal(next, window.rem_size(), cx);
+            if !self.is_table(cx) {
+                self.reveal(next, window.rem_size(), cx);
+            }
             self.begin_typing(next, window, cx);
         } else {
             window.focus(&self.typed_focus, cx);
@@ -935,7 +978,7 @@ impl SceneEditor {
     fn select(&mut self, id: FixtureId, modifiers: Modifiers, cx: &mut Context<Self>) {
         // Nobody may see them any more, and copying would still take them.
         self.picked.clear();
-        let fixtures = self.fixtures(cx);
+        let fixtures = self.listed(cx);
         self.marked().click(id, modifiers, &fixtures, cx);
         cx.notify();
     }
@@ -955,12 +998,13 @@ impl SceneEditor {
 
     /// The keys in the list of fixtures.
     fn press_in_list(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let fixtures = self.fixtures(cx);
+        let fixtures = self.listed(cx);
         let Some(shown) = self.marked().press(key, &fixtures, cx) else { return false };
         self.picked.clear();
         let place = |shown| fixtures.iter().position(|id| *id == shown);
         if let Some(row) = shown.and_then(place) {
             self.list_scroll.scroll_to_item(row);
+            self.show_in_table(fixtures[row], cx);
         }
         cx.notify();
         true
@@ -1037,10 +1081,12 @@ impl SceneEditor {
         });
     }
 
-    fn tools(&self, title: Option<AnyElement>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tools(&self, title: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
         let scope = self.scope(cx);
         // The list of channel groups has buttons like these beside it, as in QLC+.
-        let none = scope.is_empty() || self.view == View::General && self.selected.is_empty();
+        let is_table = self.is_table(cx);
+        let is_list = self.view == View::General && !is_table;
+        let none = scope.is_empty() || is_list && self.selected.is_empty();
         let (copy, copy_to_all) = match self.picked.is_empty() {
             true => (
                 tr!("Copy the values of the selected fixture"),
@@ -1067,15 +1113,17 @@ impl SceneEditor {
                 tool("untick-all", QlcIcon::Uncheck, tr!("Disable all channels"), !none)
                     .on_click(cx.listener(tick_all(false))),
             )
-            .child(divider(cx))
-            .child(
-                tool("previous-tab", QlcIcon::Left, tr!("Previous tab"), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.turn_tab(false, cx))),
-            )
-            .child(
-                tool("next-tab", QlcIcon::Right, tr!("Next tab"), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.turn_tab(true, cx))),
-            )
+            .when(!is_table, |bar| {
+                bar.child(divider(cx))
+                    .child(
+                        tool("previous-tab", QlcIcon::Left, tr!("Previous tab"), true)
+                            .on_click(cx.listener(|this, _, _, cx| this.turn_tab(false, cx))),
+                    )
+                    .child(
+                        tool("next-tab", QlcIcon::Right, tr!("Next tab"), true)
+                            .on_click(cx.listener(|this, _, _, cx| this.turn_tab(true, cx))),
+                    )
+            })
             .child(divider(cx))
             .child(
                 tool("copy", QlcIcon::Copy, copy, can_copy)
@@ -1095,11 +1143,12 @@ impl SceneEditor {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_to_all(cx))),
             )
             .child(divider(cx))
-            .child(self.colour_tool(cx))
-            .child(self.position_tool(cx))
-            .child(divider(cx))
+            // The inspector beside the table has these.
+            .when(!is_table, |bar| {
+                bar.child(self.colour_tool(cx)).child(self.position_tool(cx)).child(divider(cx))
+            })
             .children(self.speeds_tool(cx))
-            .child(self.tabs_tool(cx))
+            .when(!is_table, |bar| bar.child(self.tabs_tool(cx)))
             .child(divider(cx))
             .child(switch("blind", QlcIcon::Blind, tr!("Blind"), true, !self.is_live, cx).on_click(
                 cx.listener(|this, _, _, cx| {
@@ -1166,6 +1215,20 @@ impl SceneEditor {
             })
     }
 
+    fn fixture_tools(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        [
+            tool("add-fixtures", QlcIcon::Add, tr!("Add fixtures"), true)
+                .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
+            tool(
+                "remove-fixtures",
+                QlcIcon::Remove,
+                tr!("Remove the selected fixtures"),
+                !self.selected.is_empty(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.remove_fixtures(cx))),
+        ]
+    }
+
     fn general(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let show = self.show(cx).clone();
         let colours = colours(cx);
@@ -1223,19 +1286,7 @@ impl SceneEditor {
                 .gap_1()
                 .border_l_1()
                 .border_color(colours.line)
-                .child(
-                    tool("add-fixtures", QlcIcon::Add, tr!("Add fixtures"), true)
-                        .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
-                )
-                .child(
-                    tool(
-                        "remove-fixtures",
-                        QlcIcon::Remove,
-                        tr!("Remove the selected fixtures"),
-                        !self.selected.is_empty(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.remove_fixtures(cx))),
-                ),
+                .children(self.fixture_tools(cx)),
         );
         h_flex().size_full().items_stretch().child(fixtures).children(self.group_list(cx))
     }
@@ -1387,28 +1438,8 @@ impl SceneEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mark = channel_mark(def, cx);
-        if !has_choice(&def.capabilities) {
-            return mark;
-        }
-        let show = self.show(cx);
-        let found = show.fixtures.get(&channel.0).and_then(|it| show.definitions.get(&it.def));
-        let Some(definition) = found.cloned() else { return mark };
-        let Some(place) = definition.channels.iter().position(|other| other == def) else {
-            return mark;
-        };
+        let Some(ranges) = self.ranges(channel, def, cx) else { return mark };
         let fader = Fader::Channel(channel);
-        // What the scene leaves alone has no range.
-        let is_set =
-            self.values(cx).is_some_and(|all| channels::ticked(all, &[channel]) == Ticked::All);
-        let now =
-            (is_set || self.held_value(fader, cx).is_some()).then(|| self.value_of(fader, cx));
-        let ranges = Ranges {
-            definition,
-            channel: place,
-            now,
-            limits: 0..=u8::MAX,
-            resources: self.session.read(cx).launch.resources.clone(),
-        };
         let this = cx.weak_entity();
         let pick = move |value, modifiers: Modifiers, cx: &mut App| {
             let reach = Reach::of(modifiers.secondary(cx));
@@ -1416,6 +1447,29 @@ impl SceneEditor {
             _ = this.update(cx, |this, cx| this.set(fader, value, reach, cx));
         };
         range_button(fader.key("ranges"), mark, ranges, window, cx, pick)
+    }
+
+    /// The ranges of a channel, if it has several.
+    fn ranges(&self, channel: Channel, def: &ChannelDef, cx: &App) -> Option<Ranges> {
+        if !has_choice(&def.capabilities) {
+            return None;
+        }
+        let show = self.show(cx);
+        let definition = show.definitions.get(&show.fixtures.get(&channel.0)?.def)?.clone();
+        let place = definition.channels.iter().position(|other| other == def)?;
+        let fader = Fader::Channel(channel);
+        // What the scene leaves alone has no range.
+        let is_set =
+            self.values(cx).is_some_and(|all| channels::ticked(all, &[channel]) == Ticked::All);
+        let now =
+            (is_set || self.held_value(fader, cx).is_some()).then(|| self.value_of(fader, cx));
+        Some(Ranges {
+            definition,
+            channel: place,
+            now,
+            limits: 0..=u8::MAX,
+            resources: self.session.read(cx).launch.resources.clone(),
+        })
     }
 
     /// The colour that tells on stage which head this is.
@@ -1431,6 +1485,48 @@ impl SceneEditor {
                 .border_color(colours(cx).edge)
                 .bg(rgb(colour)),
         )
+    }
+
+    fn is_typed(&self, fader: Fader) -> bool {
+        self.typing.as_ref().is_some_and(|(typed, _)| *typed == fader)
+    }
+
+    /// The value of a fader, as a field while it is typed.
+    fn value_field(
+        &self,
+        fader: Fader,
+        title: &SharedString,
+        shown: SharedString,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.is_typed(fader) {
+            true => div()
+                .key_context(VALUE)
+                .on_action(cx.listener(|this, _: &NextValue, window, cx| {
+                    this.type_beside(true, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &PreviousValue, window, cx| {
+                    this.type_beside(false, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &CancelValue, window, cx| {
+                    this.typing = None;
+                    window.focus(&this.typed_focus, cx);
+                    cx.notify();
+                }))
+                .w_full()
+                .child(
+                    Input::new(&self.input).small().px_0().text_center().aria_label(title.clone()),
+                )
+                .into_any_element(),
+            false => value_button(fader.key("value"), title, shown, on, cx)
+                .when(self.typed == Some(fader), |value| value.track_focus(&self.typed_focus))
+                .test_support()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.begin_typing(fader, window, cx);
+                }))
+                .into_any_element(),
+        }
     }
 
     fn column(
@@ -1471,34 +1567,8 @@ impl SceneEditor {
             Some(place) => format!("{place}: {name}").into(),
             None => name.clone(),
         };
-        let is_typed = self.typing.as_ref().is_some_and(|(typed, _)| *typed == fader);
-        let field = match is_typed {
-            true => div()
-                .key_context(VALUE)
-                .on_action(cx.listener(|this, _: &NextValue, window, cx| {
-                    this.type_beside(true, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &PreviousValue, window, cx| {
-                    this.type_beside(false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &CancelValue, window, cx| {
-                    this.typing = None;
-                    window.focus(&this.typed_focus, cx);
-                    cx.notify();
-                }))
-                .w_full()
-                .child(
-                    Input::new(&self.input).small().px_0().text_center().aria_label(title.clone()),
-                )
-                .into_any_element(),
-            false => value_button(key("value"), &title, shown, on, cx)
-                .when(self.typed == Some(fader), |value| value.track_focus(&self.typed_focus))
-                .test_support()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_typing(fader, window, cx);
-                }))
-                .into_any_element(),
-        };
+        let is_typed = self.is_typed(fader);
+        let field = self.value_field(fader, &title, shown, on, cx);
         let track = draw_fader(key("fader"), title.clone(), value, &self.travel, false, cx)
             .test_support()
             .on_mouse_down(
@@ -1643,9 +1713,15 @@ impl SceneEditor {
                     this,
                     window,
                     |this, event, _, cx| {
-                        this.drag_to(event.position.y, event.modifiers.shift, cx);
+                        let is_flat = this.drag.as_ref().is_some_and(|drag| drag.is_flat);
+                        let at = if is_flat { -event.position.x } else { event.position.y };
+                        this.drag_to(at, event.modifiers.shift, cx);
+                        this.move_on_pad(event.position, cx);
                     },
-                    |this, _, cx| this.end_drag(cx),
+                    |this, _, cx| {
+                        this.end_drag(cx);
+                        this.end_pad(cx);
+                    },
                 );
             },
         )
@@ -1661,17 +1737,29 @@ impl Render for SceneEditor {
         let groups = self.group_ids(cx);
         let content = match self.view {
             View::Groups if !groups.is_empty() => self.group_faders(&groups, cx).into_any_element(),
+            View::General if has_table(cx) => self.table(window, cx).into_any_element(),
             View::General | View::Groups => self.general(cx).into_any_element(),
             View::Fixtures => self.strips(window, cx),
         };
         let title = Some(self.title(cx));
-        let (in_tools, in_tabs) = match window.viewport_size().width >= ROOMY {
-            true => (title, None),
-            false => (None, title),
+        let (above, in_tools, in_tabs) = match skin(cx) {
+            Skin::Modern => (title, None, None),
+            Skin::Classic if window.viewport_size().width >= ROOMY => (None, title, None),
+            Skin::Classic => (None, None, title),
         };
         v_flex()
             .size_full()
-            .child(self.tools(in_tools, cx))
+            .map(|all| match above {
+                Some(title) => all.child(
+                    h_flex()
+                        .flex_wrap()
+                        .border_b_1()
+                        .border_color(colours(cx).line)
+                        .child(div().flex_1().min_w(rems(14.0)).pl_3().py_1().child(title))
+                        .child(self.tools(None, cx).border_b_0()),
+                ),
+                None => all.child(self.tools(in_tools, cx)),
+            })
             .when(shows_fades, |all| all.child(self.speeds.clone()))
             .child(self.tab_line(in_tabs, cx))
             .children(self.fixture_tabs(window, cx))

@@ -1,0 +1,802 @@
+{
+  "common": {
+    "references": "Everywhere you can name an item by its name if only one has it, or by the reference that answers give, such as function:12. The text in brackets behind a reference can stay. new:<name> is an item that the same edit adds.",
+    "numbers": "Universes, addresses, channels, heads, pages, rows and columns count from 1.",
+    "levels": "0 to 255, or a text such as \"50%\".",
+    "times": "A text such as \"1s500ms\", a number of milliseconds, or \"infinite\".",
+    "colours": "\"#ff8800\". Empty for none.",
+    "lists": "A list in `change` replaces the whole list. The values of a scene are no list: only those that you name change."
+  },
+  "fixture_type": {
+    "fields": {
+      "manufacturer": "Text. It cannot change later.",
+      "model": "Text. It cannot change later.",
+      "type": "As QLC+ names it, such as \"Color Changer\", \"Moving Head\" or \"Dimmer\".",
+      "channels": "List of {name, group, colour, fine, default, ranges}. `group` is Intensity, Colour, Gobo, Speed, Pan, Tilt, Shutter, Prism, Beam, Effect, Maintenance or Nothing. `colour` is for channels of the group Intensity, such as Red, Green, Blue, White, Amber or UV. `fine` is true for the second byte of a value. `ranges` is a list of {from, to, name}.",
+      "modes": "List of {name, channels, heads}. `channels` has the names of the channels in their order. `heads` has for each head the numbers of its channels in the mode.",
+      "physical": "Data of the device. Look at it with `get`. Fields that you leave out become unknown."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "fixture_type",
+          "manufacturer": "Acme",
+          "model": "PAR 4",
+          "type": "Color Changer",
+          "channels": [
+            {
+              "name": "Dimmer",
+              "group": "Intensity"
+            },
+            {
+              "name": "Red",
+              "group": "Intensity",
+              "colour": "Red"
+            },
+            {
+              "name": "Green",
+              "group": "Intensity",
+              "colour": "Green"
+            },
+            {
+              "name": "Blue",
+              "group": "Intensity",
+              "colour": "Blue"
+            },
+            {
+              "name": "Strobe",
+              "group": "Shutter",
+              "ranges": [
+                {
+                  "from": 0,
+                  "to": 9,
+                  "name": "Open"
+                },
+                {
+                  "from": 10,
+                  "to": 255,
+                  "name": "Slow to fast"
+                }
+              ]
+            }
+          ],
+          "modes": [
+            {
+              "name": "5 channels",
+              "channels": [
+                "Dimmer",
+                "Red",
+                "Green",
+                "Blue",
+                "Strobe"
+              ],
+              "heads": [
+                [
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "fixture": {
+    "fields": {
+      "name": "Text.",
+      "type": "\"Manufacturer/Model\", from the show or the library.",
+      "mode": "One of the type.",
+      "universe": "From 1. Without it, a new fixture goes to the first free place.",
+      "address": "From 1. Without it, a new fixture goes to the first free place of the universe.",
+      "place": "Where it stands, in the 2D and 3D view: {from_left, from_back, height, turned, tilted}. The first three are metres from the corner of the stage at the back on the left, on the floor, to the same corner of the fixture. `turned` and `tilted` are degrees; with 0 it hangs with its light downwards. A height that is not there is unknown. Empty text: not on the stage."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "fixture",
+          "name": "PAR 1",
+          "type": "Acme/PAR 4",
+          "mode": "5 channels",
+          "place": {
+            "from_left": 1.5,
+            "from_back": 2,
+            "height": 3.5,
+            "tilted": 30
+          }
+        }
+      },
+      {
+        "add": {
+          "kind": "fixture",
+          "name": "PAR 2",
+          "type": "Acme/PAR 4",
+          "mode": "5 channels",
+          "universe": 1,
+          "address": 201
+        }
+      }
+    ]
+  },
+  "group": {
+    "fields": {
+      "name": "Text.",
+      "width": "Columns.",
+      "height": "Rows.",
+      "heads": "List of {fixture, head, column, row}. Without a place, all heads of the fixture go to the next free places."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "group",
+          "name": "Front row",
+          "width": 2,
+          "height": 1,
+          "heads": [
+            {
+              "fixture": "PAR 1"
+            },
+            {
+              "fixture": "PAR 2"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "palette": {
+    "fields": {
+      "name": "Text.",
+      "look": "One of {\"dimmer\": level}, {\"colour\": colour}, {\"position\": {\"pan\": degrees, \"tilt\": degrees}}, {\"shutter\": {\"preset\": text, \"percent\": number}}, {\"zoom\": degrees} and {\"target\": [x, y, z]} in metres."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "palette",
+          "name": "Amber",
+          "look": {
+            "colour": "#ff8800"
+          }
+        }
+      }
+    ]
+  },
+  "universe": {
+    "fields": {
+      "name": "Text.",
+      "outputs": "List of {adapter, device: {id, name, line}, options}. Look at those of another universe with `get`.",
+      "input": "Like an output.",
+      "feedback": "Like an output.",
+      "profile": "Name of an input profile. Empty for none.",
+      "passthrough": "Highest, Latest or Input, if values of the input go out as well."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "universe",
+          "name": "Back"
+        }
+      },
+      {
+        "change": "universe:1",
+        "to": {
+          "name": "Stage"
+        }
+      }
+    ],
+    "note": "A new universe comes after the last one, and only the last one can be deleted. Universes always wait for the user."
+  },
+  "controller": {
+    "fields": {
+      "profile": "Name of the input profile. A universe has to use it already. It cannot change later.",
+      "size": "[width, height] in millimetres, seen from above. All lengths are millimetres from the top left corner, always width before height.",
+      "controls": "List of {first, grid, next, at, every, shape, size, colour, line, rim, on, below, lights}. Each is one control, or a grid of equal ones. `first` is the channel at the top left of the grid, but counted from 0: one less than the `channel` that `get` on the universe lists. `grid` is [columns, rows]. `next` is how much the channel grows one column to the right and one row below, usually [1, 0]. `at` is the middle of the first one, `every` the distance to the next [right, below]. `shape` is rectangle, round, fader or knob. `size` is that of each. `colour`, `line` (mark on a handle) and `rim` are colours. `on` and `below` are lists of printed labels, row by row. `lights` is a list of {value, name, colour} if it can show less than the profile says, and [] if it has no light.",
+      "case": "{colour, sides, corner}: `sides` is the colour of strips at the left and right, `corner` how round it is in millimetres.",
+      "text": "What is printed on the case: list of {text, at, height, align, weight}. `align` is left, middle or right.",
+      "parts": "What does nothing, such as a display: list of {at, size, colour, round}. `at` is its middle."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "controller",
+          "profile": "Maker Pads",
+          "size": [
+            120,
+            60
+          ],
+          "controls": [
+            {
+              "first": 0,
+              "grid": [
+                4,
+                1
+              ],
+              "at": [
+                20,
+                30
+              ],
+              "every": [
+                20,
+                20
+              ],
+              "shape": "rectangle",
+              "size": [
+                16,
+                14
+              ]
+            },
+            {
+              "first": 4,
+              "at": [
+                105,
+                30
+              ],
+              "shape": "fader",
+              "size": [
+                10,
+                45
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "note": "A drawing for the windows. Every channel of the profile needs a place, and the answer names each mistake. Use measures from a manual or photo, and tell the user which ones you guessed. Controllers always wait for the user."
+  },
+  "scene": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "values": "By fixture and channel, such as {\"PAR 1\": {\"Red\": 255, \"Dimmer\": \"50%\"}}. A channel can also be its number. null takes a channel or a fixture out.",
+      "palettes": "List of palettes.",
+      "palette_fixtures": "List of fixtures that the palettes are for.",
+      "palette_groups": "List of groups that the palettes are for."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "scene",
+          "name": "Warm light",
+          "fade_in": "2s",
+          "values": {
+            "PAR 1": {
+              "Dimmer": "100%",
+              "Red": 255,
+              "Green": 140
+            },
+            "PAR 2": {
+              "Dimmer": "50%",
+              "Red": 255
+            }
+          }
+        }
+      },
+      {
+        "change": "new:Warm light",
+        "to": {
+          "values": {
+            "PAR 2": null
+          }
+        }
+      },
+      {
+        "add": {
+          "kind": "scene",
+          "name": "Amber light",
+          "palettes": [
+            "Amber"
+          ],
+          "palette_groups": [
+            "Front row"
+          ]
+        }
+      }
+    ]
+  },
+  "collection": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "functions": "List of functions that run together."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "collection",
+          "name": "Both",
+          "functions": [
+            "Warm light",
+            "Amber light"
+          ]
+        }
+      }
+    ]
+  },
+  "chaser": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "steps": "List of {function, fade_in, fade_out, duration, note}. The duration has the fade in in it.",
+      "order": "Loop, Once, PingPong or Random.",
+      "backward": "true or false.",
+      "fade_in_from": "Where the time comes from: Step (each step has its own), Common (that of this function) or Function (that of the function in the step). Times in the steps set it to Step.",
+      "fade_out_from": "Like fade_in_from.",
+      "duration_from": "Like fade_in_from."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "chaser",
+          "name": "Changes",
+          "order": "Loop",
+          "steps": [
+            {
+              "function": "Warm light",
+              "fade_in": "1s",
+              "duration": "4s"
+            },
+            {
+              "function": "Amber light",
+              "duration": "4s"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sequence": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "scene": "The scene with the channels that the steps set. Needed.",
+      "steps": "List of {values, fade_in, fade_out, duration, note}, with `values` like those of a scene. The duration has the fade in in it.",
+      "order": "Loop, Once, PingPong or Random.",
+      "backward": "true or false.",
+      "fade_in_from": "Where the time comes from: Step (each step has its own), Common (that of this function) or Function (that of the function in the step). Times in the steps set it to Step.",
+      "fade_out_from": "Like fade_in_from.",
+      "duration_from": "Like fade_in_from."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "sequence",
+          "name": "Blink",
+          "scene": "Warm light",
+          "steps": [
+            {
+              "values": {
+                "PAR 1": {
+                  "Dimmer": 255
+                }
+              },
+              "duration": 500
+            },
+            {
+              "values": {
+                "PAR 1": {
+                  "Dimmer": 0
+                }
+              },
+              "duration": 500
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "efx": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "shape": "Circle, Eight, Line, OneWayLine, Diamond, Square, SquareChoppy, SquareJump, Leaf or Lissajous.",
+      "width": "0 to 127.",
+      "height": "0 to 127.",
+      "rotation": "In degrees.",
+      "x": "{offset, frequency, phase}. The offset from 0 to 255 is the middle. The others are for Lissajous.",
+      "y": "Like x.",
+      "start_offset": "In degrees.",
+      "order": "Loop, Once or PingPong.",
+      "backward": "true or false.",
+      "spread": "Parallel, Serial or Asymmetric.",
+      "relative": "true or false: moves around the position that others set.",
+      "fixtures": "List of {fixture, head, drives, backward, start_offset}. `drives` is Position, Dimmer or Colour."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "efx",
+          "name": "Wave",
+          "shape": "Circle",
+          "duration": "5s",
+          "spread": "Serial",
+          "fixtures": [
+            {
+              "fixture": "PAR 1",
+              "drives": "Dimmer"
+            },
+            {
+              "fixture": "PAR 2",
+              "drives": "Dimmer"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "rgb_matrix": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "group": "The group that it lights.",
+      "pattern": "\"Plain Color\", \"Text\", \"Image\", \"Audio Spectrum\", or a pattern of the library.",
+      "properties": "Settings of the pattern, by their names.",
+      "text": "For the pattern Text.",
+      "picture": "File for the pattern Image.",
+      "colours": "List of colours.",
+      "drives": "Colour, Dimmer, White, Amber, Uv or Shutter.",
+      "order": "Loop, Once, PingPong or Random.",
+      "backward": "true or false."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "rgb_matrix",
+          "name": "Orange",
+          "group": "Front row",
+          "pattern": "Plain Color",
+          "colours": [
+            "#ff8800"
+          ],
+          "duration": "1s"
+        }
+      }
+    ]
+  },
+  "audio": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "file": "Path on the computer with QLCrs.",
+      "device": "Empty for the usual one.",
+      "volume": "In percent.",
+      "loops": "true or false."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "audio",
+          "name": "Intro",
+          "file": "/music/intro.mp3",
+          "volume": 80
+        }
+      }
+    ]
+  },
+  "video": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "source": "Path or address.",
+      "loops": "true or false.",
+      "screen": "From 1.",
+      "full_screen": "true or false."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "video",
+          "name": "Clouds",
+          "source": "/videos/clouds.mp4",
+          "loops": true,
+          "screen": 1,
+          "full_screen": true
+        }
+      }
+    ]
+  },
+  "script": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract.",
+      "text": "One command in each line: startfunction:12, stopfunction:12, waitfunctionstart:12, waitfunctionstop:12, wait:1m2s500ms, wait:random(1s,3s), setfixture:3 ch:0 val:255, label:name, jump:name, blackout:on, blackout:off, and stoponexit:false, after which functions go on when the script ends. Channels count from 0. The numbers are those of references such as function:12. Names in braces work as well: startfunction:{Intro}. They are saved as numbers. Comments begin with // after a space. `get` tells in `info` what the numbers stand for, and which lines do not work. Scripts in JavaScript stay in JavaScript, and their mistakes only show when they run. Starting programs is not possible."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "script",
+          "name": "Welcome",
+          "text": "blackout:off\nlabel:again\nwait:5s\njump:again"
+        }
+      }
+    ]
+  },
+  "show": {
+    "fields": {
+      "name": "Text.",
+      "folder": "Such as \"Songs/Intro\". Without it, a new function goes to a folder for your task.",
+      "fade_in": "A time.",
+      "fade_out": "A time.",
+      "duration": "A time.",
+      "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
+      "blend": "Normal, Mask, Add or Subtract."
+    },
+    "note": "The timeline of a show can only be edited in QLCrs."
+  },
+  "frame": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour.",
+      "header": "true or false.",
+      "enabled": "true or false.",
+      "pages": "Names of its pages. An empty list for no pages."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "frame",
+          "caption": "Lights",
+          "x": 10,
+          "y": 10,
+          "width": 400,
+          "height": 300,
+          "pages": [
+            "Front",
+            "Back"
+          ]
+        }
+      }
+    ]
+  },
+  "solo_frame": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour.",
+      "header": "true or false.",
+      "enabled": "true or false.",
+      "pages": "Names of its pages. An empty list for no pages."
+    },
+    "note": "Only one function in it runs at once.",
+    "example": [
+      {
+        "add": {
+          "kind": "solo_frame",
+          "caption": "Colours",
+          "frame": "Lights",
+          "page": 1,
+          "x": 10,
+          "y": 50,
+          "width": 300,
+          "height": 100
+        }
+      }
+    ]
+  },
+  "button": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour.",
+      "action": "toggle, flash, blackout or stop_all.",
+      "function": "For toggle and flash. Empty for none.",
+      "level": "In percent, for toggle and flash.",
+      "fade_out": "In milliseconds, for stop_all.",
+      "key": "Key on the keyboard, such as \"A\" or \"Ctrl+1\". Empty for none.",
+      "input": "Control of a controller: {\"universe\": 1, \"channel\": 20}, both from 1.",
+      "lights": "What the pad of the `input` shows: {\"off\": {\"value\": 3}, \"on\": {\"value\": 5, \"variant\": 7}, \"elsewhere\": …}. `elsewhere` is while something else runs the function. `get` on the universe tells the colours by value, and the variants."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "button",
+          "caption": "Warm",
+          "frame": "Colours",
+          "x": 10,
+          "y": 40,
+          "function": "Warm light",
+          "key": "W"
+        }
+      },
+      {
+        "add": {
+          "kind": "button",
+          "caption": "Stop",
+          "frame": "Lights",
+          "page": 2,
+          "x": 10,
+          "y": 50,
+          "action": "stop_all",
+          "fade_out": 1000,
+          "input": {
+            "universe": 1,
+            "channel": 20
+          }
+        }
+      }
+    ]
+  },
+  "slider": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour.",
+      "mode": "playback (for a function), level (for channels), submaster or grand_master.",
+      "function": "For playback. Empty for none.",
+      "channels": "For level: list of {fixture, channel}.",
+      "low": "For level: the level at the bottom.",
+      "high": "For level: the level at the top.",
+      "value": "For level and submaster: a level.",
+      "knob": "true or false.",
+      "inverted": "true or false.",
+      "percent": "true if it shows percent.",
+      "key": "Key on the keyboard, such as \"A\" or \"Ctrl+1\". Empty for none.",
+      "input": "Control of a controller: {\"universe\": 1, \"channel\": 20}, both from 1."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "slider",
+          "caption": "Amber",
+          "x": 450,
+          "y": 10,
+          "mode": "playback",
+          "function": "Amber light"
+        }
+      },
+      {
+        "add": {
+          "kind": "slider",
+          "caption": "Red",
+          "x": 520,
+          "y": 10,
+          "mode": "level",
+          "channels": [
+            {
+              "fixture": "PAR 1",
+              "channel": "Red"
+            },
+            {
+              "fixture": "PAR 2",
+              "channel": "Red"
+            }
+          ],
+          "high": "80%"
+        }
+      }
+    ]
+  },
+  "cue_list": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour.",
+      "function": "A chaser or a sequence. Empty for none."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "cue_list",
+          "caption": "Evening",
+          "x": 10,
+          "y": 330,
+          "function": "Changes"
+        }
+      }
+    ]
+  },
+  "label": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "label",
+          "caption": "Front lights",
+          "x": 450,
+          "y": 220
+        }
+      }
+    ]
+  },
+  "other_widgets": {
+    "fields": {
+      "caption": "Text.",
+      "frame": "The frame around it. Without it, a new widget goes to the first page of the console.",
+      "page": "Page of that frame, from 1.",
+      "x": "In pixels from the left of the frame. Needed.",
+      "y": "In pixels from the top of the frame. Needed.",
+      "width": "In pixels.",
+      "height": "In pixels.",
+      "background": "A colour.",
+      "foreground": "A colour."
+    },
+    "note": "Of speed_dial, xy_pad, clock, audio_triggers and animation you can change only these. Only the user can add them."
+  }
+}

@@ -13,6 +13,7 @@ use crate::functions::edits::{New, new};
 use crate::functions::steps::rules::{Part, Steps};
 use crate::shared::function_tree::name_of;
 use crate::shared::order::{Towards, shift};
+use crate::shared::sent_dialog::Taken;
 
 /// The place of an item. Items have no number of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +30,11 @@ pub struct Edit {
     /// What is selected afterwards.
     pub item: Option<Spot>,
     pub track: Option<usize>,
+}
+
+/// For a window that sends the edit itself.
+pub fn take_edit(edit: Option<Edit>) -> Taken {
+    edit.map_or(Taken::Nothing, |edit| Taken::Change((edit.label, edit.commands)))
 }
 
 pub type Result<T> = std::result::Result<T, &'static str>;

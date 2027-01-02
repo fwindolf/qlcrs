@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, InputProfile, Modifier};
+use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, FixtureLook, InputProfile, Modifier};
 
 use crate::layout::SHIPPED;
-use crate::{Error, read_fixture, read_layout, read_midi_template, read_modifier, read_profile};
+use crate::{
+    Error, read_fixture, read_layout, read_look, read_midi_template, read_modifier, read_profile,
+};
 
 /// What the folder of the user has below it. Only Linux tells the letters apart.
 const OWN_FOLDERS: [&str; 5] = if cfg!(any(windows, target_os = "macos")) {
@@ -28,6 +30,9 @@ const OWN_PROFILES: &str =
 
 /// Behind the name of the `.qxi` file that the layout is for.
 const LAYOUT: &str = ".layout.json";
+
+/// Behind the name of the `.qxf` file that the look is for.
+const LOOK: &str = ".look.json";
 
 /// Below the folder of QLCrs, for definitions from the repository of QLC+.
 const LOADED: &str = "loaded";
@@ -124,6 +129,7 @@ pub struct Library {
     layouts: BTreeMap<String, Arc<ControllerLayout>>,
     /// The files of those that the user has here.
     own_layouts: BTreeMap<String, PathBuf>,
+    looks: BTreeMap<DefKey, Arc<FixtureLook>>,
 }
 
 /// The files of what the user can change, by its name.
@@ -138,9 +144,7 @@ struct OwnFiles {
 impl Library {
     /// Adds the layouts of controllers that come with QLCrs.
     pub fn add_shipped_layouts(&mut self) {
-        for file in SHIPPED {
-            self.add_layout(read_layout(file).expect("a test reads them all"));
-        }
+        SHIPPED.iter().for_each(|layout| self.add_layout(layout.clone()));
     }
 
     /// Reads every `.qxf`, `.qxmt`, `.qxm`, `.qxi` and `.js` file below a folder. Also returns the
@@ -252,6 +256,7 @@ impl Library {
         self.midi_templates.extend(own.midi_templates);
         self.profiles.extend(own.profiles);
         self.layouts.extend(own.layouts);
+        self.looks.extend(own.looks);
     }
 
     /// Whether this is a curve of the user, or a new one.
@@ -324,6 +329,9 @@ impl Library {
         let text = || Ok::<_, io::Error>(String::from_utf8_lossy(&fs::read(path)?).into_owned());
         if path.to_string_lossy().ends_with(LAYOUT) {
             return Ok(read_layout(&text()?).map(|layout| self.add_layout(layout)));
+        }
+        if path.to_string_lossy().ends_with(LOOK) {
+            return Ok(read_look(&text()?).map(|look| self.add_look(look)));
         }
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
             Some("qxf") => read_fixture(&text()?).map(|def| {
@@ -435,10 +443,9 @@ impl Library {
         self.layouts.get(profile)
     }
 
-    /// Whether the layout came with QLCrs, so that it is on every computer.
-    pub fn ships_layout(&self, layout: &ControllerLayout) -> bool {
-        let is_own = self.own_layouts.contains_key(&layout.profile);
-        !is_own && self.layout(&layout.profile).is_some_and(|known| **known == *layout)
+    /// The layout for this profile, unless it does not fit.
+    pub fn fitting_layout(&self, profile: &InputProfile) -> Option<&Arc<ControllerLayout>> {
+        self.layout(&profile.name()).filter(|layout| layout.check(profile).is_ok())
     }
 
     /// Sorted by the names of their profiles.
@@ -464,6 +471,20 @@ impl Library {
     pub fn put_own_layout(&mut self, layout: Arc<ControllerLayout>, file: PathBuf) {
         self.own_layouts.insert(layout.profile.clone(), file);
         self.layouts.insert(layout.profile.clone(), layout);
+    }
+
+    pub fn add_look(&mut self, look: FixtureLook) {
+        self.looks.entry(look.key()).or_insert_with(|| Arc::new(look));
+    }
+
+    /// What a fixture type looks like, if anybody described it.
+    pub fn look(&self, key: &DefKey) -> Option<&Arc<FixtureLook>> {
+        self.looks.get(key)
+    }
+
+    /// Sorted by the fixture types.
+    pub fn looks(&self) -> impl Iterator<Item = &DefKey> {
+        self.looks.keys()
     }
 
     pub fn profile(&self, name: &str) -> Option<&Arc<InputProfile>> {

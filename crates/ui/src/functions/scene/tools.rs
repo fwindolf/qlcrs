@@ -28,7 +28,7 @@ impl SceneEditor {
     }
 
     /// The fixtures that the colour is for and that can mix it.
-    fn mixing(&self, cx: &App) -> Vec<FixtureId> {
+    pub(super) fn mixing(&self, cx: &App) -> Vec<FixtureId> {
         let show = self.show(cx);
         let mut fixtures = self.scope(cx);
         fixtures.retain(|id| !channels::mixed(show, [*id], 0).is_empty());

@@ -28,11 +28,12 @@ impl Show {
         self.layouts.get(profile)?.lights(channel)
     }
 
-    /// The buttons whose pads can show the kinds of light of their controller, such as dim or blinking.
-    pub fn pads_with_kinds(&self) -> Vec<WidgetId> {
+    /// The buttons whose pads can show the kinds of light of their controller, such as dim or blinking. QLC+ thinks
+    /// that all can, and only layouts know better.
+    pub fn pads_with_kinds(&self, by_layout: bool) -> Vec<WidgetId> {
         let pads = self.console.iter().filter(|(_, widget)| match &widget.kind {
             WidgetKind::Button(button) => button.trigger.control.is_some_and(|control| {
-                self.key_lights(control.universe, control.channel).is_none()
+                !by_layout || self.key_lights(control.universe, control.channel).is_none()
             }),
             _ => false,
         });

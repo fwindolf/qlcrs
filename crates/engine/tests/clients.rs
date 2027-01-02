@@ -1,12 +1,13 @@
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Receiver;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
+use common::*;
 use qlcrs_api::*;
 use qlcrs_core::*;
 use qlcrs_engine::{Engine, Server, serve};
@@ -14,113 +15,6 @@ use qlcrs_qlc::Library;
 
 const STACK: CueStackId = CueStackId(0);
 const SCENE: FunctionId = FunctionId(3);
-const FOLLOWER: WidgetId = WidgetId(7);
-
-/// A name that no other test has.
-fn socket(test: &str) -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("qlcrs-test-{test}-{}-{number}", std::process::id())
-}
-
-/// An engine on its own socket. Its only device is the controller in `adapter/pads.rs`, also for OSC.
-fn start(test: &str) -> (String, JoinHandle<()>) {
-    let socket = socket(test);
-    let server = Server::listen(&socket, Library::default(), None).unwrap();
-    let find =
-        |name: &str| ["Pads", "OSC"].contains(&name).then(|| env!("CARGO_BIN_EXE_pads").into());
-    let engine = thread::spawn(move || serve(&mut Engine::new(Show::default(), find), &server));
-    (socket, engine)
-}
-
-/// A client with a mirror of the engine.
-struct Peer {
-    client: Client,
-    messages: Receiver<FromEngine>,
-    mirror: Mirror,
-}
-
-impl Peer {
-    /// What it knows, without the clock in the show, which goes on meanwhile.
-    fn now(&self) -> Snapshot {
-        let mut now = self.mirror.now.clone();
-        now.desk.retain(|_, state| !matches!(state, WidgetState::Clock(_)));
-        now
-    }
-
-    fn join(socket: &str, name: &str) -> Self {
-        Self::join_with(socket, name, Right::ALL.into())
-    }
-
-    fn join_with(socket: &str, name: &str, rights: Rights) -> Self {
-        let (client, snapshot, messages) = Client::connect(socket, name, rights).unwrap();
-        Self { client, messages, mirror: Mirror::new(snapshot) }
-    }
-
-    /// Takes messages until one of them is wanted.
-    fn wait<T>(&mut self, mut wanted: impl FnMut(&FromEngine, &Mirror) -> Option<T>) -> T {
-        let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let message = self.messages.recv_timeout(left).expect("the message comes in time");
-            if let FromEngine::Event(event) = &message {
-                self.mirror.take(event.clone()).unwrap();
-            }
-            if let Some(result) = wanted(&message, &self.mirror) {
-                return result;
-            }
-        }
-    }
-
-    fn until(&mut self, is_so: impl Fn(&Snapshot) -> bool) {
-        if !is_so(&self.mirror.now) {
-            self.wait(|_, mirror| is_so(&mirror.now).then_some(()));
-        }
-    }
-
-    /// Until the slider that follows its channel shows the first tick after the show opened.
-    /// Before that, what clients know changes by itself.
-    fn settle(&mut self) {
-        let follows = |mirror: &Mirror| {
-            matches!(mirror.now.desk.get(&FOLLOWER), Some(WidgetState::Slider { value: 10, .. }))
-        };
-        if !follows(&self.mirror) {
-            self.wait(|_, mirror| follows(mirror).then_some(()));
-        }
-    }
-
-    /// An edit for the show that this client knows.
-    fn proposal(&self, commands: Vec<Command>) -> Proposal {
-        Proposal { label: "Edit".into(), commands, blind: false, number: self.mirror.now.number }
-    }
-
-    fn edit(&mut self, commands: Vec<Command>) -> Result<Answer, String> {
-        self.ask(Request::Apply(self.proposal(commands)))
-    }
-
-    fn remove(&mut self, id: u32) -> Result<Answer, String> {
-        self.edit(vec![Command::RemoveFunction(FunctionId(id))])
-    }
-
-    fn ask(&mut self, request: Request) -> Result<Answer, String> {
-        let asked = self.client.ask(request).unwrap();
-        self.wait(|message, _| match message {
-            FromEngine::Answer { id, result } if *id == asked => Some(result.clone()),
-            _ => None,
-        })
-    }
-
-    fn open_show(&mut self) -> Vec<String> {
-        match self.ask(Request::Open(show_file())) {
-            Ok(Answer::Opened { skipped }) => skipped,
-            other => panic!("{other:?}"),
-        }
-    }
-}
-
-fn show_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw")
-}
 
 /// The real program, with a folder of its own for its state.
 struct Program {
@@ -429,6 +323,51 @@ fn unsaved_edits_come_back_for_every_client_after_a_crash() {
 }
 
 #[test]
+fn what_agents_did_comes_back_after_a_crash() {
+    let mut program = Program::start("agent-crash");
+    let mut anna = program.join();
+    anna.open_show();
+    anna.ask(Request::SetAgentMode(AgentMode::AskAlways)).unwrap();
+    anna.ask(Request::SetAgentMode(AgentMode::HandsOff)).unwrap();
+    let functions =
+        |peer: &Peer| peer.mirror.now.show.functions.keys().copied().collect::<Vec<_>>();
+    let [first, .., last] = functions(&anna)[..] else { panic!("too few functions") };
+    let function = anna.mirror.now.show.functions[&first].clone();
+    let new = [900, 901, 902].map(FunctionId);
+    anna.edit(vec![Command::RemoveFunction(last)]).unwrap();
+    anna.edit(vec![Command::PutFunction(new[0], function.clone())]).unwrap();
+    let info = ClientInfo { name: "Agent".into(), rights: Right::ALL.into(), is_agent: true };
+    let mut agent = Peer::join_as(&program.socket, info);
+    for (name, id) in [("Kept", new[1]), ("Undone", new[2])] {
+        let edit = agent.proposal(vec![Command::PutFunction(id, function.clone())]);
+        let edit = AgentEdit { task: TaskRef::New(name.into()), edit, dry_run: false };
+        agent.ask(Request::AgentEdit(edit)).unwrap();
+    }
+    anna.until(|now| now.agents.tasks.len() == 2);
+    let tasks: Vec<u64> = anna.mirror.now.agents.tasks.keys().copied().collect();
+    anna.ask(Request::UndoTask(tasks[1])).unwrap();
+    // The undo of the task, and then the edit before the agent came.
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::UndoTask(tasks[1])).unwrap();
+    let before = anna.mirror.now.clone();
+    assert!(!before.show.functions.contains_key(&new[0]));
+    anna.ask(Request::Act(LiveAction::GrandMaster(77))).unwrap();
+    program.wait_for_file("json", "\"grand_master\":77");
+    program.crash();
+
+    let mut anna = program.join();
+    anna.ask(Request::OpenAgain(show_file())).unwrap();
+    let now = &anna.mirror.now;
+    assert_eq!((&now.show, &now.agents), (&before.show, &before.agents));
+    assert!(now.agents.tasks[&tasks[1]].is_undone);
+    assert_eq!(now.history, before.history);
+    anna.ask(Request::Undo).unwrap();
+    anna.ask(Request::Undo).unwrap();
+    assert!(anna.mirror.now.show.functions.contains_key(&last));
+}
+
+#[test]
 fn all_clients_see_the_same_show() {
     let (socket, _) = start("same");
     let mut anna = Peer::join(&socket, "Anna");
@@ -657,6 +596,23 @@ fn new_ids_are_only_given_once() {
     assert_eq!(error, format!("Somebody else has used the number {} already.", id.0));
     put(&mut bot, "On purpose").unwrap();
 
+    // Both consoles share their numbers.
+    let spare =
+        SpareConsole { widgets: anna.mirror.now.show.console.clone(), ..Default::default() };
+    let first = WidgetId(new(&mut bot, IdKind::Widget, 2));
+    let some = anna.mirror.now.show.console.values().next().unwrap().clone();
+    let label = Widget { parent: None, kind: WidgetKind::Label, ..some };
+    let in_spare = Command::put_widget(true, first, label.clone());
+    anna.edit(vec![Command::SetSpare(Some(Box::new(spare.clone()))), in_spare.clone()]).unwrap();
+    bot.until(|now| now.show.spare.as_ref().is_some_and(|it| it.widgets.contains_key(&first)));
+    bot.edit(vec![in_spare]).unwrap_err();
+    let second = WidgetId(first.0 + 1);
+    let widgets = [(second, label.clone())].into();
+    anna.edit(vec![Command::SetSpare(Some(Box::new(SpareConsole { widgets, ..spare })))]).unwrap();
+    bot.until(|now| now.show.spare.as_ref().is_some_and(|it| it.widgets.contains_key(&second)));
+    let put = Command::PutWidget(second, label);
+    assert!(bot.edit(vec![put]).unwrap_err().contains("already"));
+
     // Something comes back under a number that was free.
     let id = FunctionId(last + 20);
     let scene = anna.mirror.now.show.functions[&SCENE].clone();
@@ -742,6 +698,7 @@ fn a_client_does_only_what_it_may() {
         (Right::Operate, Request::Act(LiveAction::GrandMaster(9))),
         (Right::Operate, Request::Operate(DeskAction::Press(WidgetId(1)))),
         (Right::Operate, input.clone()),
+        (Right::Operate, Request::DetectControls(true)),
         (Right::SetChannels, input),
         (Right::SetChannels, Request::Preview(Some(Staged::default()))),
         (Right::StartPrograms, edit(vec![Command::PutFunction(new, program)])),
@@ -872,7 +829,10 @@ fn rights_can_be_given_and_taken() {
     let id = guest.client.id();
     let set = |peer: &mut Peer, rights: Rights| {
         peer.ask(Request::SetRights { client: id, rights: rights.clone() }).unwrap();
-        assert_eq!(peer.mirror.clients[&id], ClientInfo { name: "Guest".into(), rights });
+        assert_eq!(
+            peer.mirror.clients[&id],
+            ClientInfo { name: "Guest".into(), rights, is_agent: false }
+        );
     };
     assert!(guest.ask(Request::Act(LiveAction::Start(SCENE))).is_err());
     set(&mut anna, [Right::Operate, Right::SetChannels].into());
@@ -1104,6 +1064,54 @@ fn a_controller_operates_the_console() {
     let commands = vec![Command::PutWidget(id, label)];
     anna.edit(commands).unwrap();
     assert_eq!(Peer::join(&socket, "Later").now().desk, anna.now().desk);
+}
+
+#[test]
+fn controls_work_again_without_the_client_that_waits_for_one() {
+    let (socket, _) = start("detection");
+    let mut anna = Peer::join(&socket, "Anna");
+    anna.open_show();
+    let id = WidgetId(6);
+    let mut stop = anna.mirror.now.show.console[&id].clone();
+    let WidgetKind::Button(button) = &mut stop.kind else { panic!("{stop:?}") };
+    button.action = ButtonAction::Toggle { function: Some(SCENE), level: None };
+    button.trigger.control =
+        Some(Control { universe: 0, channel: 5, feedback: Feedback::default() });
+    let options = std::collections::BTreeMap::new();
+    let pads = Patch { adapter: "Pads".into(), device: DeviceRef::default(), options };
+    let universe = Universe { input: Some(pads), ..Universe::default() };
+    anna.edit(vec![Command::PutWidget(id, stop), Command::PutUniverse(0, universe)]).unwrap();
+    let is_on = |now: &Snapshot| now.live.active.contains(&SCENE);
+    anna.until(is_on);
+    // The adapter presses the pad whenever it starts, and then moves a fader.
+    let press = |anna: &mut Peer| {
+        anna.client.ask(Request::RestartAdapter("Pads".into())).unwrap();
+        anna.wait(|message, _| {
+            matches!(message, FromEngine::Event(Event::Input { channel: 60, .. })).then_some(())
+        });
+    };
+    for leaves in [true, false] {
+        let before = is_on(&anna.mirror.now);
+        let mut guest = Peer::join(&socket, "Guest");
+        guest.ask(Request::DetectControls(true)).unwrap();
+        press(&mut anna);
+        let client = guest.client.id();
+        match leaves {
+            true => drop(guest),
+            false => {
+                anna.ask(Request::SetRights { client, rights: Rights::new() }).unwrap();
+            }
+        }
+        let may_wait = |mirror: &Mirror| {
+            mirror.clients.get(&client).is_some_and(|guest| !guest.rights.is_empty())
+        };
+        if may_wait(&anna.mirror) {
+            anna.wait(|_, mirror| (!may_wait(mirror)).then_some(()));
+        }
+        // Had the first press counted, this one would take it back.
+        press(&mut anna);
+        anna.until(|now| is_on(now) != before);
+    }
 }
 
 #[test]
@@ -1584,7 +1592,12 @@ mod raw {
     }
 
     pub fn connect(socket: &str) -> (Raw, String) {
-        greet(socket, &format!(r#"{{"Hello":{{"version":{VERSION},"name":"Stuck","rights":[]}}}}"#))
+        greet(
+            socket,
+            &format!(
+                r#"{{"Hello":{{"version":{VERSION},"client":{{"name":"Stuck","rights":[],"is_agent":false}}}}}}"#
+            ),
+        )
     }
 
     impl Raw {
@@ -1635,7 +1648,7 @@ fn saves_the_show_into_a_new_file() {
     anna.edit(edit).unwrap();
     assert!(!is_saved(&anna.mirror));
     let path = folder.0.join("show.qxw");
-    let saved = Ok(Answer::Saved { changed: Vec::new() });
+    let saved = Ok(Answer::Saved { changed: Vec::new(), unknown: Vec::new() });
     assert_eq!(anna.ask(Request::Save(path.clone())), saved);
     ben.wait(|_, mirror| (mirror.now.project.as_ref() == Some(&path)).then_some(()));
     for peer in [&anna, &ben] {
@@ -1722,7 +1735,10 @@ fn a_client_can_look_into_the_library() {
         (LibraryKey::Definition(list.fixtures[0].key()), LibraryItem::Definition(def.into())),
         (LibraryKey::Modifier(list.modifiers[0].clone()), LibraryItem::Modifier(curve.into())),
         (LibraryKey::Script(list.scripts[0].clone()), LibraryItem::Script(script.into())),
-        (LibraryKey::Profile(list.profiles[0].name.clone()), LibraryItem::Profile(profile.into())),
+        (
+            LibraryKey::Profile(list.profiles[0].name.clone()),
+            LibraryItem::Profile { profile: profile.into(), layout: None },
+        ),
         (
             LibraryKey::MidiTemplate(list.midi_templates[0].clone()),
             LibraryItem::MidiTemplate(vec![0xf0, 0xf7]),
@@ -1759,7 +1775,9 @@ fn an_own_profile_hides_that_of_qlc_until_it_is_deleted() {
     let control = |anna: &mut Peer| {
         let key = LibraryKey::Profile("Maker Pads".into());
         match anna.ask(Request::LibraryItem(key)) {
-            Ok(Answer::LibraryItem(LibraryItem::Profile(it))) => it.controls[&7].name.clone(),
+            Ok(Answer::LibraryItem(LibraryItem::Profile { profile: it, .. })) => {
+                it.controls[&7].name.clone()
+            }
             other => panic!("{other:?}"),
         }
     };
@@ -1839,8 +1857,9 @@ fn a_layout_is_only_kept_if_it_fits_the_profile() {
     assert_eq!(anna.ask(Request::SaveLayout(fitting.clone())), Ok(Answer::Done));
     let Ok(Answer::Library(list)) = anna.ask(Request::Library) else { panic!("no list") };
     assert!(list.layouts.iter().eq(["Maker Pads"]));
-    let kept = anna.ask(Request::LibraryItem(LibraryKey::Layout("Maker Pads".into())));
-    assert_eq!(kept, Ok(Answer::LibraryItem(LibraryItem::Layout(fitting))));
+    let kept = anna.ask(Request::LibraryItem(LibraryKey::Profile("Maker Pads".into())));
+    let Ok(Answer::LibraryItem(LibraryItem::Profile { layout, .. })) = kept else { panic!() };
+    assert_eq!(layout, Some(fitting));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -1851,13 +1870,13 @@ fn fixture_lists_are_written_and_read() {
     anna.open_show();
     let path = std::env::temp_dir().join(format!("{socket}.qxfl"));
     let write = Request::WriteFixtureList { path: path.clone(), replace: false };
-    assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![] }));
+    assert_eq!(anna.ask(write.clone()), Ok(Answer::Saved { changed: vec![], unknown: vec![] }));
     let list = std::fs::read_to_string(&path).unwrap();
     assert!(anna.ask(write).unwrap_err().contains("exists already"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
     std::fs::write(&path, "old").unwrap();
     let again = Request::WriteFixtureList { path: path.clone(), replace: true };
-    assert_eq!(anna.ask(again), Ok(Answer::Saved { changed: vec![] }));
+    assert_eq!(anna.ask(again), Ok(Answer::Saved { changed: vec![], unknown: vec![] }));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
 
     let before = anna.mirror.now.show.clone();
@@ -1892,7 +1911,7 @@ fn fixture_lists_are_written_and_read() {
     std::fs::remove_file(&path).unwrap();
     let changed = ["curve Bent", "fixture type Own/Lamp"].map(String::from).into();
     let write = Request::WriteFixtureList { path: path.clone(), replace: false };
-    assert_eq!(anna.ask(write), Ok(Answer::Saved { changed }));
+    assert_eq!(anna.ask(write), Ok(Answer::Saved { changed, unknown: vec![] }));
 
     std::fs::write(&path, "no list").unwrap();
     assert!(anna.ask(Request::ReadFixtureList(path.clone())).is_err());

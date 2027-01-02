@@ -6,22 +6,27 @@ use std::time::Duration;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point,
-    px, size,
+    AppContext, ElementId, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
-    Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
-    FixtureId, Frame, FunctionId, GrandMaster, Level, LiveAction, Page, Pages, Show, Slider,
-    SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
+    Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, Control, DeskAction, DialPart,
+    DialPreset, Feedback, Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind,
+    GrandMaster, InputProfile, Level, Likeness, LiveAction, Page, Pages, Scene, Show, Signal,
+    Slider, SliderDrives, SpeedDial, Style, Trigger, Universe, Widget, WidgetId, WidgetKind,
+    WidgetState,
 };
 
-use qlcrs_api::{Client, Proposal, Request, Right};
+use qlcrs_api::{Client, Event, FromEngine, Proposal, Request, Right};
 
 use super::edits::{self, New, Place};
+use super::tools::{Do, Edit};
 use crate::arguments;
 use crate::session::Session;
+use crate::settings::Skin;
 use crate::testing::{Screen, key, open, open_as, project, send};
+use crate::theme::change_skin;
 
 /// A slider of the test project, for the scene below.
 const FADER: WidgetId = WidgetId(8);
@@ -238,6 +243,22 @@ fn only_one_page_of_the_console_is_there(cx: &mut TestAppContext) {
     });
     screen.wait(cx, |session| is_open(A, session));
     assert_eq!(there(cx), [true, false]);
+
+    // The engine tells about the first of two clicks when the second one has been made.
+    screen.settle(cx);
+    let told = |open| {
+        let page = |id| (id, WidgetState::Frame { enabled: true, page: 0, open: id == open });
+        FromEngine::Event(Event::Desk([A, B].map(page).into()))
+    };
+    cx.update_window(screen.window, |_, window, cx| {
+        for tab in [2_usize, 1] {
+            window.render_frame(cx);
+            window.within("console-pages").click(tab, cx);
+        }
+    })
+    .unwrap();
+    screen.session.update(cx, |session, cx| session.take(vec![told(B)], cx)).unwrap();
+    assert_eq!(there(cx), [true, false]);
 }
 
 #[gpui_kit::test]
@@ -444,7 +465,13 @@ fn an_open_window_does_not_change_the_show_in_operate_mode(cx: &mut TestAppConte
     screen.press(&["enter"], cx);
     screen.settle(cx);
     assert_eq!(caption(&screen, B, cx), before);
-    screen.session.read_with(cx, |session, _| assert!(session.notice.is_some()));
+    screen.center("refused", cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.press(&["enter"], cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), "Late");
+    assert!(!has_window(&screen, cx));
 }
 
 #[gpui_kit::test]
@@ -471,8 +498,47 @@ fn properties_do_not_take_back_what_somebody_else_changed(cx: &mut TestAppContex
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| {
         assert_eq!(session.now().show.console.get(&A), Some(&widget));
-        assert!(session.notice.is_some());
     });
+
+    // What was entered is still there, and counts once the user knows about the others.
+    assert!(has_window(&screen, cx));
+    // Everything has room in the smallest window.
+    VisualTestContext::from_window(screen.window, cx).simulate_resize(size(px(860.0), px(520.0)));
+    let (reason, ok) = (screen.center("refused", cx), screen.center("take", cx));
+    assert!(reason.y < ok.y && ok.y < px(500.0), "{reason:?} {ok:?}");
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert!(!has_window(&screen, cx));
+    screen.session.read_with(cx, |session, _| {
+        let changed = &session.now().show.console[&A];
+        assert_eq!((changed.caption.as_str(), &changed.kind), ("New name", &button(WARM, "J")));
+    });
+}
+
+#[gpui_kit::test]
+fn properties_wait_until_the_operate_mode_ends(cx: &mut TestAppContext) {
+    let screen = two_buttons("console-properties-late", cx);
+    let before = caption(&screen, B, cx);
+    screen.click("properties", cx);
+    screen.write("Late", cx);
+    let operate = |on, cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(on), cx));
+        screen.wait(cx, |session| session.now().live.operating == on);
+    };
+    operate(true, cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), before);
+    assert!(has_window(&screen, cx));
+    operate(false, cx);
+    screen.click("take", cx);
+    screen.settle(cx);
+    assert_eq!(caption(&screen, B, cx), "Late");
+    assert!(!has_window(&screen, cx));
+}
+
+fn has_window(screen: &Screen, cx: &mut TestAppContext) -> bool {
+    cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap()
 }
 
 #[gpui_kit::test]
@@ -487,9 +553,7 @@ fn nothing_of_the_last_project_reaches_the_next(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.opened != opened);
     cx.simulate_path_prompt_response(|_| Some(vec!["/pictures/stage.png".into()]));
     screen.settle(cx);
-    let is_open =
-        cx.update_window(screen.window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
-    assert!(!is_open);
+    assert!(!has_window(&screen, cx));
     let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
@@ -805,4 +869,387 @@ fn everything_in_a_speed_dial_is_inside_of_it(cx: &mut TestAppContext) {
         }
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_modern_look_changes_the_selected_widgets_beside_them(cx: &mut TestAppContext) {
+    let screen = on_console(
+        "beside",
+        vec![(A, widget((0, 500), 1, flash("a"))), (B, widget((150, 500), 2, button(WARM, "b")))],
+        cx,
+    );
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.show_modern(cx);
+    let of = |session: &Session, id| session.now().show.console[&id].clone();
+
+    screen.click(on(A), cx);
+    screen.click("caption", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("Warm", cx);
+    // What was typed belongs to the widget that was selected then.
+    screen.click(on(B), cx);
+    screen.wait(cx, |session| of(session, A).caption == "Warm");
+    screen.session.read_with(cx, |session, _| assert_eq!(of(session, B).caption, "Layer 2"));
+
+    screen.click(("colour", 4_usize), cx);
+    screen.wait(cx, |session| of(session, B).style.background == Some(0xff_0000));
+    screen.click("flash", cx);
+    // The function stays.
+    screen.wait(cx, |session| match of(session, B).kind {
+        WidgetKind::Button(button) => {
+            matches!(button.action, ButtonAction::Flash { function: Some(WARM), .. })
+        }
+        _ => false,
+    });
+    screen.session.read_with(cx, |session, _| assert_eq!(of(session, A).style.background, None));
+
+    screen.click("detach", cx);
+    screen.wait(cx, |session| of(session, B).function().is_none());
+
+    let count = screen.session.read_with(cx, |session, _| session.now().show.console.len());
+    screen.click("add-widget", cx);
+    screen.click("new-label", cx);
+    screen.wait(cx, |session| session.now().show.console.len() == count + 1);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_beside_the_console_comes_before_a_command(cx: &mut TestAppContext) {
+    let screen = on_console("beside-typing", vec![(A, widget((0, 500), 1, button(WARM, "a")))], cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.show_modern(cx);
+    let caption = |session: &Session| session.now().show.console[&A].caption.clone();
+    let before = screen.session.read_with(cx, |session, _| caption(session));
+    let write = |text: &str, cx: &mut TestAppContext| {
+        screen.click("caption", cx);
+        screen.press(&["main-a"], cx);
+        screen.write(text, cx);
+    };
+
+    screen.click(on(A), cx);
+    write("Typed", cx);
+    screen.click("undo", cx);
+    let undoes = |session: &Session| session.now().history.redo.is_some();
+    screen.wait(cx, |session| undoes(session) && caption(session) == before);
+
+    write("Show", cx);
+    screen.click("mode", cx);
+    screen.wait(cx, |session| session.now().live.operating && caption(session) == "Show");
+}
+
+#[gpui_kit::test]
+fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
+    let (one, other) = (FixtureId(900), FixtureId(901));
+    let screen = design("swap", vec![], cx);
+    let (lamp, scene) = screen.session.read_with(cx, |session, _| {
+        let show = &session.now().show;
+        (show.fixtures[&FixtureId(0)].clone(), show.functions[&WARM].clone())
+    });
+    let mut commands = Vec::new();
+    for (at, id, name) in [(0, one, "Outer"), (1, other, "Inner")] {
+        let fixture = Fixture { name: name.into(), universe: 20 + at, address: 0, ..lamp.clone() };
+        commands.push(Command::PutFixture(id, fixture));
+        for row in 0..2 {
+            let number = 900 + 10 * u32::from(at) + row;
+            let values = [(id, [(0, 255)].into())].into();
+            let kind = FunctionKind::Scene(Scene { values, ..Scene::default() });
+            commands.push(Command::PutFunction(
+                FunctionId(number),
+                Function { name: format!("{name} {row}"), kind, ..scene.clone() },
+            ));
+            let place = (20 + 200 * i32::from(at), 20 + 120 * row as i32);
+            let button = button(FunctionId(number), "F9");
+            let widget = Widget { caption: format!("{name} {row}"), ..widget(place, 0, button) };
+            commands.push(Command::PutWidget(WidgetId(number), widget));
+        }
+    }
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    let captions = |cx: &mut TestAppContext| {
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            let console = &session.now().show.console;
+            [900, 901, 910, 911].map(|id| console[&WidgetId(id)].caption.clone())
+        })
+    };
+    let before = captions(cx);
+    screen.click(on(WidgetId(900)), cx);
+    let act = |action: Do, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.dispatch_action(Box::new(Edit(action)), cx);
+        })
+        .unwrap();
+        screen.settle(cx);
+    };
+    // Classic is like QLC+ 4, which has none of this.
+    cx.update(|cx| change_skin(Skin::Classic, cx));
+    act(Do::SwapLamps, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("console-before").is_none());
+    })
+    .unwrap();
+    for (skin, selected) in [(Skin::Classic, 1), (Skin::Modern, 2)] {
+        cx.update(|cx| change_skin(skin, cx));
+        act(Do::SelectLike(Likeness::Lamps), cx);
+        act(Do::Delete, cx);
+        let left = screen.session.read_with(cx, |session, _| {
+            (900..912).filter(|id| session.now().show.console.contains_key(&WidgetId(*id))).count()
+        });
+        assert_eq!(left, 4 - selected, "{skin:?}");
+        screen.press(&["main-z"], cx);
+        assert_eq!(captions(cx), before);
+        screen.click(on(WidgetId(900)), cx);
+    }
+    act(Do::SwapLamps, cx);
+    // Both pictures are there, and nothing has changed yet.
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("console-before").is_some());
+        assert!(window.try_find("console-after").is_some());
+    })
+    .unwrap();
+    assert_eq!(captions(cx), before);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Inner 0", "Inner 1", "Outer 0", "Outer 1"]);
+    screen.press(&["main-z"], cx);
+    assert_eq!(captions(cx), before);
+
+    // The same four buttons as two rows, the top one and the bottom one.
+    for id in [901, 910, 911] {
+        let position = cx
+            .update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(on(WidgetId(id))).bounds().center()
+            })
+            .unwrap();
+        let (modifiers, button) = (Modifiers::shift(), MouseButton::Left);
+        let click_count = 1;
+        let down =
+            MouseDownEvent { position, modifiers, button, click_count, ..Default::default() };
+        send(&screen, down, cx);
+        let up = MouseUpEvent { position, modifiers, button, click_count };
+        send(&screen, up, cx);
+    }
+    act(Do::SwapPlaces, cx);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Outer 1", "Outer 0", "Inner 1", "Inner 0"]);
+    screen.press(&["main-z"], cx);
+    assert_eq!(captions(cx), before);
+
+    // In two frames, each for one lamp. The frames themselves have none.
+    let frames = [WidgetId(950), WidgetId(951)];
+    let put_in = |frame: WidgetId, id: u32, place, cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| {
+            let id = WidgetId(id);
+            let old = session.now().show.console[&id].clone();
+            let area = Area { x: place, y: 60 + 120 * (id.0 as i32 % 10), ..old.area };
+            let command = Command::PutWidget(id, Widget { parent: Some(frame), area, ..old });
+            session.edit("Move".into(), vec![command], cx);
+        });
+        screen.settle(cx);
+    };
+    let commands = (0..).zip(frames).map(|(at, id)| {
+        let kind = WidgetKind::Frame(super::edits::frame(false));
+        let mut frame = Widget { caption: "Lamp".into(), ..widget((20 + 400 * at, 20), 0, kind) };
+        (frame.area.width, frame.area.height) = (300, 300);
+        Command::PutWidget(id, frame)
+    });
+    let commands = commands.collect();
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    for (frame, id) in [(frames[0], 900), (frames[0], 901), (frames[1], 910), (frames[1], 911)] {
+        put_in(frame, id, 20, cx);
+    }
+    screen.click(on(frames[0]), cx);
+    act(Do::SwapLamps, cx);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Inner 0", "Inner 1", "Outer 0", "Outer 1"]);
+
+    // Nobody can tell which of two lamps in a frame is meant.
+    put_in(frames[0], 911, 180, cx);
+    act(Do::SwapLamps, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert!(window.try_find("console-before").is_none());
+    })
+    .unwrap();
+}
+
+/// Buttons for two functions, on pads that the controller lights differently.
+#[gpui_kit::test]
+fn one_value_is_given_to_all_selected_buttons(cx: &mut TestAppContext) {
+    let pad = |x, function, channel, on: u8, variant| {
+        let mut widget = widget((x, 40), channel, button(function, "F9"));
+        if let WidgetKind::Button(button) = &mut widget.kind {
+            let on = Signal { value: on, variant: Some(variant) };
+            let feedback = Feedback { on, ..Feedback::default() };
+            button.trigger.control = Some(Control { universe: 1, channel, feedback });
+        }
+        widget
+    };
+    let widgets = vec![(A, pad(20, WARM, 7, 5, 0)), (B, pad(140, PALETTES, 8, 21, 6))];
+    let screen = design("many", widgets, cx);
+    let profile = InputProfile {
+        manufacturer: "Test".into(),
+        model: "Pads".into(),
+        colours: [(5, ("Red".into(), 0xff_0000)), (21, ("Green".into(), 0x00_ff00))].into(),
+        ..InputProfile::default()
+    };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let commands = vec![Command::PutProfile(profile.into()), Command::PutUniverse(1, universe)];
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    screen.show_modern(cx);
+    let fades = |session: &Session| {
+        [WARM, PALETTES].map(|id| session.now().show.functions[&id].speed.fade_in)
+    };
+    let lit = |session: &Session| {
+        [A, B].map(|id| match &session.now().show.console[&id].kind {
+            WidgetKind::Button(button) => button.trigger.control.unwrap().feedback.on,
+            _ => unreachable!(),
+        })
+    };
+    let before = screen.session.read_with(cx, |session, _| (fades(session), lit(session)));
+
+    screen.click(on(A), cx);
+    screen.press(&["main-a"], cx);
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("1s250ms", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| fades(session) == [1250; 2]);
+
+    screen.click("pad-on", cx);
+    screen.click(("light-colour", 21_usize), cx);
+    // Each keeps how it shines.
+    screen.wait(cx, |session| {
+        lit(session).map(|it| (it.value, it.variant)) == [(21, Some(0)), (21, Some(6))]
+    });
+    // One step each.
+    for _ in 0..2 {
+        screen.click("undo", cx);
+        screen.settle(cx);
+    }
+    screen.wait(cx, |session| (fades(session), lit(session)) == before);
+
+    // A text that is no time changes nothing.
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("soon", cx);
+    screen.click(on(A), cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fades(session), before.0));
+}
+
+/// Two buttons for two functions in a window that has room for the properties beside the console.
+fn beside(test: &str, cx: &mut TestAppContext) -> Screen {
+    let widgets = vec![
+        (A, widget((20, 40), 7, button(WARM, "F9"))),
+        (B, widget((140, 40), 8, button(PALETTES, "F8"))),
+    ];
+    let screen = design(test, widgets, cx);
+    screen.show_modern(cx);
+    screen
+}
+
+fn type_fade(screen: &Screen, text: &str, cx: &mut TestAppContext) {
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+}
+
+fn fade_times(session: &Session) -> [u32; 2] {
+    [WARM, PALETTES].map(|id| session.now().show.functions[&id].speed.fade_in)
+}
+
+#[gpui_kit::test]
+fn a_typed_time_is_for_the_buttons_it_was_typed_for(cx: &mut TestAppContext) {
+    let screen = beside("typed-for", cx);
+    let [_, other] = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.click(on(B), cx);
+    screen.wait(cx, |session| fade_times(session) == [1250, other]);
+    screen.settle(cx);
+    // The click gave the keys back to the console.
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&B));
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), [1250, other]));
+}
+
+#[gpui_kit::test]
+fn escape_puts_a_typed_time_back(cx: &mut TestAppContext) {
+    let screen = beside("typed-escape", cx);
+    let before = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["escape"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), before));
+    // The button is still selected, and the keys are for the console again.
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&A));
+}
+
+#[gpui_kit::test]
+fn enter_gives_the_keys_back_to_the_console(cx: &mut TestAppContext) {
+    let screen = beside("typed-enter", cx);
+    let [_, other] = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| fade_times(session) == [1250, other]);
+    screen.settle(cx);
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&A));
+}
+
+#[gpui_kit::test]
+fn a_typed_time_does_not_reach_the_next_project(cx: &mut TestAppContext) {
+    let (screen, _) = open("typed-next", cx);
+    screen.show_modern(cx);
+    screen.click("Virtual Console", cx);
+    // It is in the next project, too.
+    let warm = screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        *console.iter().find(|(_, widget)| widget.function() == Some(WARM)).unwrap().0
+    });
+    let before = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(warm), cx);
+    type_fade(&screen, "1s250ms", cx);
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.session.update(cx, |session, cx| session.open(project(), cx));
+    screen.wait(cx, |session| session.opened != opened);
+    screen.settle(cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), before));
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_while_a_time_is_typed(cx: &mut TestAppContext) {
+    let screen = beside("typed-stop", cx);
+    screen.click(on(A), cx);
+    let start = LiveAction::Start(WARM);
+    screen.session.update(cx, |session, cx| session.act(start, cx));
+    screen.wait(cx, |session| !session.now().live.active.is_empty());
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["main-shift-escape"], cx);
+    screen.wait(cx, |session| session.now().live.active.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_while_something_is_typed_in_a_show(cx: &mut TestAppContext) {
+    let parts = [DialPart::Seconds, DialPart::Milliseconds].into();
+    let dial = WidgetKind::SpeedDial(SpeedDial { parts, ..SpeedDial::default() });
+    let screen = on_console("dial-stop", vec![(A, widget((720, 20), 50, dial))], cx);
+    for field in [("dial-time", A.0 as usize).into(), ElementId::from("grand-master-value")] {
+        screen.session.update(cx, |session, cx| session.act(LiveAction::Start(WARM), cx));
+        screen.wait(cx, |session| session.is_active(WARM));
+        screen.click(field, cx);
+        screen.press(&["main-shift-escape"], cx);
+        screen.wait(cx, |session| session.now().live.active.is_empty());
+    }
 }

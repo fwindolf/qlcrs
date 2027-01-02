@@ -2,11 +2,13 @@
 
 use std::ops::RangeInclusive;
 
-use gpui_kit::component::{StyledExt as _, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_language::translate;
+use qlcrs_language::{heard, translate};
 
 use super::number_field::NumberField;
+use crate::theme::colours;
 
 /// How wide the labels are.
 pub const LABEL: Rems = rems(10.0);
@@ -46,4 +48,17 @@ impl Render for Form {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         (self.draw)(window, cx)
     }
+}
+
+/// Why something does not work as it should.
+pub fn problem(text: impl Into<SharedString>, cx: &App) -> Div {
+    let look = colours(cx);
+    h_flex()
+        .px_3()
+        .py_2()
+        .gap_3()
+        .text_sm()
+        .bg(look.danger_soft)
+        .child(Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink))
+        .child(div().flex_1().min_w_0().child(heard(&text.into())))
 }

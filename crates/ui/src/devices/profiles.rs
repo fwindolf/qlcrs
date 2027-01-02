@@ -155,6 +155,9 @@ impl Profiles {
     }
 
     fn light_up(&mut self, cx: &mut Context<Self>) {
+        if !self.is_open {
+            return;
+        }
         let now = self.session.read(cx).now();
         let lit = now.show.console.iter().filter_map(|(id, widget)| {
             let WidgetKind::Button(button) = &widget.kind else { return None };
@@ -163,7 +166,7 @@ impl Profiles {
             is_on.then_some(control.channel)
         });
         let lit = lit.collect();
-        if self.is_open && self.lit != lit {
+        if self.lit != lit {
             self.lit = lit;
             cx.notify();
         }
@@ -216,20 +219,14 @@ impl Profiles {
         }
         self.picture = Some(Picture { name: name.clone(), parts: None });
         cx.notify();
-        let (layout_answer, profile_answer) = self.session.update(cx, |session, cx| {
-            let mut ask = |key| session.question(Request::LibraryItem(key), cx);
-            (ask(LibraryKey::Layout(name.clone())), ask(LibraryKey::Profile(name.clone())))
+        let answer = self.session.update(cx, |session, cx| {
+            session.question(Request::LibraryItem(LibraryKey::Profile(name.clone())), cx)
         });
         cx.spawn(async move |this, cx| {
-            let layout = match (layout, layout_answer.await) {
-                (Some(layout), _) => layout,
-                (None, Ok(Answer::LibraryItem(LibraryItem::Layout(layout)))) => layout,
-                _ => return,
-            };
-            let profile = match (profile, profile_answer.await) {
-                (Some(profile), _) => profile,
-                (None, Ok(Answer::LibraryItem(LibraryItem::Profile(profile)))) => profile,
-                _ => return,
+            let Ok(Answer::LibraryItem(LibraryItem::Profile { profile, layout: Some(layout) })) =
+                answer.await
+            else {
+                return;
             };
             // The window may be closed by now, or show another one.
             _ = this.update(cx, |this, cx| {
@@ -337,7 +334,7 @@ impl Profiles {
         let answer = self.session.update(cx, |session, cx| session.question(request, cx));
         let opened = self.session.read(cx).opened;
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Answer::LibraryItem(LibraryItem::Profile(profile))) = answer.await else {
+            let Ok(Answer::LibraryItem(LibraryItem::Profile { profile, .. })) = answer.await else {
                 return;
             };
             _ = this.update_in(cx, |this, window, cx| {
@@ -463,23 +460,16 @@ impl Profiles {
         if show.profiles.contains_key(&name) {
             return self.put(id, Some(name), Vec::new(), cx);
         }
-        let key = self.layouts.contains(&name).then(|| LibraryKey::Layout(name.clone()));
-        let (answer, layout) = self.session.update(cx, |session, cx| {
-            let mut ask = |key| session.question(Request::LibraryItem(key), cx);
-            (ask(LibraryKey::Profile(name.clone())), key.map(ask))
+        let answer = self.session.update(cx, |session, cx| {
+            session.question(Request::LibraryItem(LibraryKey::Profile(name.clone())), cx)
         });
         let opened = self.session.read(cx).opened;
         cx.spawn(async move |this, cx| {
-            let Ok(Answer::LibraryItem(LibraryItem::Profile(profile))) = answer.await else {
+            let Ok(Answer::LibraryItem(LibraryItem::Profile { profile, layout })) = answer.await
+            else {
                 return;
             };
-            let mut commands = vec![Command::PutProfile(profile.clone())];
-            if let Some(layout) = layout
-                && let Ok(Answer::LibraryItem(LibraryItem::Layout(layout))) = layout.await
-                && layout.check(&profile).is_ok()
-            {
-                commands.push(Command::PutLayout(layout));
-            }
+            let commands = LibraryItem::put_profile(profile, layout);
             _ = this.update(cx, |this, cx| {
                 // Another one or another project may be open by now.
                 if this.wanted.as_ref() == Some(&(id, name.clone()))

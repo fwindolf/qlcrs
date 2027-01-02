@@ -33,6 +33,8 @@ const BYTES_PER_SECOND: u64 = 50_000;
 /// How often to write when nobody changes anything. A restart takes longer the longer this is,
 /// because it has to catch up.
 const PERIOD: Duration = Duration::from_secs(30);
+/// How long a show that is opened waits for the disk, which is less than a tick.
+const LONGEST_WAIT: Duration = Duration::from_millis(10);
 /// How long to wait after a failed write, for example because a virus scanner holds the file.
 const RETRY: Duration = Duration::from_secs(1);
 /// After a longer break, a show starts dark. Nobody expects the lights of yesterday.
@@ -243,7 +245,7 @@ impl Batch {
             let Err(error) = step.run() else { return false };
             result = Err(error);
             // Adding to a file fails for good when it is gone.
-            let is_edit = matches!(step, Step::Append { .. });
+            let is_edit = matches!(step, Step::Append { .. } | Step::Try { .. });
             is_lost.fetch_or(is_edit, Ordering::Relaxed);
             !is_edit
         });
@@ -261,7 +263,7 @@ impl Batch {
     }
 }
 
-/// What is not on the disk yet. The show never waits for the disk.
+/// What is not on the disk yet. The show never waits long for the disk.
 #[derive(Default)]
 struct Outbox {
     state: Mutex<Waiting>,
@@ -273,6 +275,8 @@ struct Outbox {
 #[derive(Default)]
 struct Waiting {
     batch: Batch,
+    /// Something else is on its way to the disk.
+    is_writing: bool,
     ended: bool,
 }
 
@@ -288,6 +292,13 @@ impl Outbox {
         self.changed.notify_all();
     }
 
+    /// Waits until everything is on the disk, but never for a disk that hangs.
+    fn wait(&self) {
+        let is_busy = |waiting: &mut Waiting| !waiting.batch.is_empty() || waiting.is_writing;
+        let waiting = self.changed.wait_timeout_while(self.lock(), LONGEST_WAIT, is_busy);
+        drop(waiting.expect("no thread panics while it holds the lock"));
+    }
+
     fn write_all(&self, path: &Path) {
         let mut reported = false;
         loop {
@@ -299,8 +310,12 @@ impl Outbox {
                 return;
             }
             let mut batch = std::mem::take(&mut waiting.batch);
+            waiting.is_writing = true;
             drop(waiting);
-            let Err(error) = batch.write(path, &self.is_lost) else {
+            let result = batch.write(path, &self.is_lost);
+            self.lock().is_writing = false;
+            self.changed.notify_all();
+            let Err(error) = result else {
                 reported = false;
                 continue;
             };
@@ -363,19 +378,13 @@ impl Keeper {
     ) -> Recovered {
         let before = self.memory.journal.take().and_then(|it| it.close(project.is_some()));
         let project = project.unwrap_or(new_show());
-        let steps = before.into_iter().collect();
-        self.outbox.put(Batch { steps, content: Some(Vec::new()) }, false);
 
         let is_same = |found: &Found| same_spelling(project) == same_spelling(&found.project);
         let found = self.found.take().filter(is_same);
-        if found.is_some() {
-            // If restoring it ends the engine, the next one starts without.
-            let _ = fs::remove_file(&self.path);
-        }
 
         let mut journal =
             Fingerprint::new(&show).map(|file| Journal::new(&self.path, project, file));
-        let recovered = match &mut journal {
+        let mut recovered = match &mut journal {
             Some(journal) => {
                 let is_first = self.own.insert(same_spelling(project));
                 let unsaved = if is_first { unsaved } else { Unsaved::default() };
@@ -385,6 +394,15 @@ impl Keeper {
             }
             None => Recovered::unedited(show),
         };
+        let step = recovered.step.take();
+        let is_risky = found.is_some() || step.is_some();
+        let steps = before.into_iter().chain(step).collect();
+        self.outbox.put(Batch { steps, content: Some(Vec::new()) }, false);
+        if is_risky {
+            // If the show ends the engine, the next one starts without what was running, and knows how
+            // often the edits were tried.
+            self.outbox.wait();
+        }
         if let Some(found) = found {
             found.restore(recovered.kept.as_ref(), recovered.history.show(), playback);
         }

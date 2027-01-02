@@ -6,6 +6,7 @@ mod cues;
 mod dials;
 pub mod editing;
 pub mod pads;
+mod second;
 mod triggers;
 
 use gpui_kit::{
@@ -55,6 +56,7 @@ pub fn tests() -> Vec<Test> {
     all.extend(clocks::tests());
     all.extend(dials::tests());
     all.extend(pads::tests());
+    all.extend(second::tests());
     all.extend(triggers::tests());
     all.extend(editing::tests());
     all
@@ -83,14 +85,14 @@ fn show_from_console() {
         let commands = vec![Command::PutFunction(EVENING, evening), Command::PutWidget(A, empty)];
         apply(screen, commands, cx);
         screen.wait(cx, |session| session.now().show.functions.contains_key(&EVENING));
-        editing::properties::settle(cx);
+        editing::properties::settle(screen, cx);
         editing::properties::open(screen, cx);
         screen.click("attach", cx);
         screen.click(row(EVENING), cx);
         editing::properties::take(screen, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| editing::get(session, A).function() == Some(EVENING));
-        editing::properties::settle(cx);
+        editing::properties::settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click(on(A), cx);
@@ -579,6 +581,20 @@ fn frame_page_names() {
         cx.run_until_parked();
         screen.press(&["end", "enter"], cx);
         screen.wait(cx, is_on_page(1));
+        let runs = |cx: &mut TestAppContext| is_there(screen, part("page-runs", FRAME), cx);
+        screen.click(on(B), cx);
+        screen.wait(cx, running(PALETTES));
+        assert!(!runs(cx), "the button shows it");
+        // The list stays in a collapsed frame, without the buttons beside it.
+        screen.click(part("collapse", FRAME), cx);
+        screen.wait(cx, |session| session.now().show.console[&FRAME].frame().unwrap().collapsed);
+        assert!(!is_there(screen, part("page-on", FRAME), cx));
+        assert!(runs(cx), "nothing else shows it");
+        screen.click(part("pages", FRAME), cx);
+        cx.run_until_parked();
+        screen.press(&["home", "enter"], cx);
+        screen.wait(cx, is_on_page(0));
+        assert!(!runs(cx), "it runs on the other page");
     });
 }
 

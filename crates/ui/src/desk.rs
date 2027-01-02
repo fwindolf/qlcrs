@@ -29,6 +29,7 @@ use qlcrs_core::{
 use qlcrs_language::{count, text, tr, translate};
 
 use self::cues::Column;
+use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
@@ -51,6 +52,8 @@ const UNTIL_ANSWER: Duration = Duration::from_millis(300);
 const OFF: f32 = 0.45;
 /// From this width on, the playbacks and their cues are beside each other.
 const SIDE_BY_SIDE: Rems = rems(74.0);
+/// Of the cues in the modern look.
+const STACK_WIDTH: Rems = rems(29.0);
 const TABS: [&str; 2] = [text!("Cue Stack"), text!("Channel groups")];
 
 pub fn bindings() -> Vec<KeyBinding> {
@@ -203,6 +206,7 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        redraw_with_room(window, cx);
         let (universes, chosen) =
             choices(Vec::new(), window, cx, |this: &mut Self, it, window, cx| {
                 this.finish_typing(cx);
@@ -724,7 +728,21 @@ impl Render for Desk {
             false => self.page_of_channels(cx).into_any_element(),
         };
         let is_narrow = window.viewport_size().width < SIDE_BY_SIDE.to_pixels(window.rem_size());
+        // The modern look has the cues beside all faders.
+        let is_modern = has_inspector(window, cx);
+        let stack = is_modern.then(|| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .w(STACK_WIDTH)
+                .p_2()
+                .border_l_1()
+                .border_color(colours(cx).line)
+                .bg(colours(cx).surface)
+                .child(self.draw_stack(true, cx).min_w_0())
+        });
         let below = match self.tab {
+            0 if is_modern => self.draw_playbacks(cx).flex_1().into_any_element(),
             0 => self.cue_stacks(is_narrow, cx).into_any_element(),
             _ => self.groups(cx).into_any_element(),
         };
@@ -737,17 +755,7 @@ impl Render for Desk {
                 this.tab = *tab;
                 cx.notify();
             }));
-        v_flex()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                let is_it = |(_, key): &(_, String)| *key == event.keystroke.key;
-                if this.flash_key.as_ref().is_some_and(is_it) {
-                    this.end_flash_key(cx);
-                }
-            }))
-            .child(self.tools(cx))
-            .child(
+        let faders =
                 // Up and down in windows that are too low for both halves.
                 v_flex()
                     .id("desk")
@@ -756,7 +764,15 @@ impl Render for Desk {
                     .overflow_y_scroll()
                     // It may not be true any more.
                     .when(!is_connected, |desk| desk.opacity(OFF))
-                    .child(div().flex_shrink_0().h(rems(17.0)).child(channels))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .map(|it| match is_modern {
+                                true => it.flex_1().min_h(rems(17.0)),
+                                false => it.h(rems(17.0)),
+                            })
+                            .child(channels),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -768,7 +784,22 @@ impl Render for Desk {
                             .border_color(colours(cx).line)
                             .child(h_flex().child(tabs))
                             .child(below),
-                    ),
+                    );
+        v_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                let is_it = |(_, key): &(_, String)| *key == event.keystroke.key;
+                if this.flash_key.as_ref().is_some_and(is_it) {
+                    this.end_flash_key(cx);
+                }
+            }))
+            .child(
+                h_flex()
+                    .size_full()
+                    .items_stretch()
+                    .child(v_flex().flex_1().min_w_0().child(self.tools(cx)).child(faders))
+                    .children(stack),
             )
             .child(Self::follow_pointer(cx))
     }

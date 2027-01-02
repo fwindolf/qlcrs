@@ -1,14 +1,14 @@
 //! What the options of functions have in common.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Devices;
 use qlcrs_core::{FunctionId, RunOrder};
-use qlcrs_language::{heard, text, tr, translate};
+use qlcrs_language::{text, tr, translate};
 
+use super::inspector::segments;
 use crate::shared::parts::form_line;
 use crate::theme::colours;
 
@@ -26,24 +26,45 @@ pub fn group(title: &'static str) -> Div {
     v_flex().gap_2().child(div().text_sm().font_semibold().child(title))
 }
 
-/// Why a function does not play as it should.
-pub fn problem(text: impl Into<SharedString>, cx: &App) -> Div {
-    let look = colours(cx);
-    h_flex()
-        .px_3()
-        .py_2()
-        .gap_3()
-        .text_sm()
-        .bg(look.danger_soft)
-        .child(Icon::new(IconName::TriangleAlert).small().text_color(look.danger_ink))
-        .child(div().flex_1().min_w_0().child(heard(&text.into())))
-}
-
 /// Why a sound, a script or a program that it starts does not play.
 pub fn problems_of(devices: &Devices, id: FunctionId) -> Vec<String> {
     let programs = devices.script_problems.get(&id).into_iter().flat_map(|all| all.values());
     let sound = devices.sound_problems.get(&id).into_iter();
     sound.chain(devices.script_mistakes.get(&id)).chain(programs).cloned().collect()
+}
+
+const DIRECTIONS: [&str; 2] = [text!("Forward"), text!("Backward")];
+
+/// The place in [`ORDERS`]. QLC+ knows no random order here and loops.
+fn place_of(order: RunOrder) -> Option<usize> {
+    let order = if order == RunOrder::Random { RunOrder::Loop } else { order };
+    ORDERS.iter().position(|entry| entry.0 == order)
+}
+
+/// The same as [`run_order`] for the inspector.
+pub fn order_segments<V: 'static>(
+    now: Option<(RunOrder, bool)>,
+    cx: &Context<V>,
+    set_order: fn(&mut V, RunOrder, &mut Context<V>),
+    set_backward: fn(&mut V, bool, &mut Context<V>),
+) -> Div {
+    let named = |name: &'static str| (SharedString::from(name), name);
+    let order = now.and_then(|(order, _)| place_of(order));
+    let backward = now.map(|(_, backward)| usize::from(backward));
+    let orders = ORDERS.map(|(_, name)| named(name));
+    v_flex()
+        .gap_3()
+        .child(segments("run-order", tr!("Run Order"), orders, order, cx, move |this, at, cx| {
+            set_order(this, ORDERS[at].0, cx);
+        }))
+        .child(segments(
+            "direction",
+            tr!("Direction"),
+            DIRECTIONS.map(named),
+            backward,
+            cx,
+            move |this, at, cx| set_backward(this, at == 1, cx),
+        ))
 }
 
 /// The run order and the direction, side by side. `now` is `None` for a function that is gone.
@@ -53,12 +74,7 @@ pub fn run_order<V: 'static>(
     set_order: fn(&mut V, RunOrder, &mut Context<V>),
     set_backward: fn(&mut V, bool, &mut Context<V>),
 ) -> Div {
-    // QLC+ knows no random order here and loops.
-    let is = |order| match now?.0 {
-        RunOrder::Random => Some(order == RunOrder::Loop),
-        now => Some(order == now),
-    };
-    let order = ORDERS.iter().position(|&(order, _)| is(order) == Some(true));
+    let order = now.and_then(|(order, _)| place_of(order));
     h_flex()
         .flex_shrink_0()
         .items_stretch()
@@ -76,10 +92,7 @@ pub fn run_order<V: 'static>(
         .child(
             group(tr!("Direction")).flex_1().child(
                 RadioGroup::vertical("direction")
-                    .children(
-                        [text!("Forward"), text!("Backward")]
-                            .map(|name| Radio::new(name).label(translate(name))),
-                    )
+                    .children(DIRECTIONS.map(|name| Radio::new(name).label(translate(name))))
                     .selected_index(now.map(|(_, backward)| usize::from(backward)))
                     .on_change(cx.listener(move |this, index: &usize, _, cx| {
                         set_backward(this, *index == 1, cx);

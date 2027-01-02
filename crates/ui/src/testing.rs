@@ -10,7 +10,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext, ElementId, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
-    Keystroke, Pixels, Point, TestAppContext, px, size,
+    Keystroke, Pixels, Point, TestAppContext, VisualTestContext, px, size,
 };
 use qlcrs_api::{Devices, Event, FromEngine};
 use qlcrs_core::{
@@ -20,7 +20,7 @@ use qlcrs_core::{
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_language::{ENGLISH, speak};
 use qlcrs_online::Repository;
-use qlcrs_qlc::{Library, read_layout};
+use qlcrs_qlc::{Library, read_layout, read_look};
 
 use crate::app::App;
 use crate::arguments::{self, Options};
@@ -151,6 +151,8 @@ fn library(socket: &str) -> Library {
     let layout = r#"{"profile": "Maker Pads", "size": [50, 50], "controls": [
         {"first": 7, "at": [25, 25], "shape": "round", "size": [20, 20]}]}"#;
     library.add_layout(read_layout(layout).unwrap());
+    let look = r#"{"maker": "Maker", "model": "Spot", "case": [{"box": [200, 200, 100]}]}"#;
+    library.add_look(read_look(look).unwrap());
     library.add_midi_template("Session mode".into(), vec![0xf0, 1, 0xf7]);
     library.keep_own_in(own_library(socket));
     for name in ["Rows", "Stripes"] {
@@ -209,7 +211,7 @@ pub fn open_as(
     cx.update(crate::init);
     // The thread may have spoken another one in the test before.
     speak(options.language.unwrap_or(ENGLISH));
-    // Names and steps are the same in both looks, so the stories can run with either.
+    // Functions, names and ids are the same in both looks, so the stories can run with either.
     if std::env::var_os("QLCRS_LOOK").is_some_and(|look| look == "modern") {
         cx.update(|cx| change_skin(Skin::Modern, cx));
     }
@@ -227,6 +229,8 @@ pub fn open_as(
         let mut session = Session::new(launch, options.project.clone(), cx);
         session.set_operate(options.operate);
         session.notice = options.notice.clone();
+        // What the stories do with faders is the same in both looks. The table has tests of its own.
+        session.scene_tools.shows_faders = true;
         session
     });
     let mut app = None;
@@ -242,7 +246,8 @@ pub fn open_as(
         Root::new(view, window, cx)
     });
     let screen = Screen { window: window.into(), app: app.unwrap(), session };
-    screen.wait(cx, |session| !session.now().show.functions.is_empty());
+    // What was lost is only told afterwards, and nothing else can be opened before.
+    screen.wait(cx, |session| !session.now().show.functions.is_empty() && !session.is_opening());
     // Almost every test uses one of them.
     screen.app.update(cx, |app, cx| app.open_types(cx));
     (screen, socket)
@@ -295,9 +300,34 @@ impl Screen {
         }
     }
 
+    /// Waits until the engine has answered the window in front of the page. That closes, or says what is wrong.
+    pub fn wait_until_taken(&self, cx: &mut TestAppContext) {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            let is_sending = cx.update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("sending").is_some()
+            });
+            if !is_sending.unwrap() {
+                return;
+            }
+            assert!(Instant::now() < until, "the engine does not answer");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let id = id.into();
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
+            // The modern look has in menus what the classic one shows all the time.
+            for menu in ["new-item", "project"] {
+                if window.try_find(id.clone()).is_none() && window.try_find(menu).is_some() {
+                    window.click(menu, cx);
+                    window.render_frame(cx);
+                }
+            }
             window.click(id, cx);
         })
         .unwrap();
@@ -328,6 +358,27 @@ impl Screen {
         let told = FromEngine::Event(Event::Devices(Box::new(devices)));
         self.session.update(cx, |session, cx| session.take(vec![told], cx)).unwrap();
         cx.run_until_parked();
+    }
+
+    /// The modern look, with room for all it has beside each other.
+    pub fn show_modern(&self, cx: &mut TestAppContext) {
+        cx.update(|cx| change_skin(Skin::Modern, cx));
+        let wide = size(px(1440.0), px(900.0));
+        VisualTestContext::from_window(self.window, cx).simulate_resize(wide);
+    }
+
+    /// Some editors of the modern look always show them.
+    pub fn show_speeds(&self, cx: &mut TestAppContext) {
+        let is_there = |id: ElementId, cx: &mut TestAppContext| {
+            cx.update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).is_some()
+            })
+            .unwrap()
+        };
+        if !is_there(("speed", 0_usize).into(), cx) {
+            self.click("speeds", cx);
+        }
     }
 
     /// Waits until the engine has done and answered everything that was asked before.

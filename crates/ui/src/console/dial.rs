@@ -17,6 +17,7 @@ use qlcrs_language::tr;
 use super::widgets::{Around, OFF, caption, line_height, rim};
 use super::{Console, FINE, Held, is_same_turn};
 use crate::shared::duration;
+use crate::shared::keys::is_escape;
 use crate::shared::parts::number;
 use crate::shared::scaled::unit;
 use crate::theme::{colours, sizes};
@@ -334,7 +335,7 @@ impl Console {
         // The field does not pass it on, and only inside dialogs it means something.
         let this = cx.weak_entity();
         let escape = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key == "escape" {
+            if is_escape(&event.keystroke) {
                 _ = this.update(cx, |this, cx| this.stop_typing(true, window, cx));
                 cx.stop_propagation();
             }

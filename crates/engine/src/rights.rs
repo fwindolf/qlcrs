@@ -1,4 +1,6 @@
-use qlcrs_api::{Request, Right, Rights};
+use std::collections::BTreeSet;
+
+use qlcrs_api::{ChangeRef, ClientInfo, Request, Right, Rights};
 use qlcrs_core::{
     Command, DeskAction, Function, FunctionKind, Part, Program, Revision, Show, SimpleDeskAction,
 };
@@ -13,19 +15,70 @@ const EDIT: [Right; 5] = [
     Right::EditDevices,
 ];
 
-/// Refuses a request that needs more than these rights.
-pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), String> {
-    let show = engine.show();
+/// Those of the rights that such a client can have.
+pub fn possible(mut rights: Rights, is_agent: bool) -> Rights {
+    rights.retain(|right| !is_agent || Right::FOR_AGENTS.contains(right));
+    rights
+}
+
+/// Refuses a request that needs more than the rights of this client.
+pub fn check(
+    engine: &Engine,
+    id: u64,
+    client: &ClientInfo,
+    request: &Request,
+) -> Result<(), String> {
+    let (show, rights) = (engine.show(), &client.rights);
+    let by_user = || match client.is_agent {
+        true => Err("This is for the user, not for an agent.".to_owned()),
+        false => Ok(()),
+    };
     match request {
+        Request::AgentEdit(edit) => {
+            if !client.is_agent {
+                return Err("Only an agent edits for a task.".into());
+            }
+            let mut commands = edit.edit.commands.iter();
+            commands.try_for_each(|command| allow_command(rights, show, command))
+        }
+        // These fail with the reason if there is no such change.
+        Request::AcceptChange { change, parts, always } => {
+            by_user()?;
+            if *always {
+                allow(rights, Right::Administer)?;
+            }
+            allow_deciding(engine, rights, *change, parts)
+        }
+        Request::RejectChange { change, parts } => {
+            let waiting = engine.agents().state.waiting.iter().find(|it| it.id == *change);
+            if client.is_agent && waiting.is_some_and(|it| !engine.agents().is_owner(id, it.task)) {
+                return Err("This change is not from this agent.".into());
+            }
+            allow_deciding(engine, rights, *change, parts)
+        }
+        Request::UndoTask(task) => {
+            if client.is_agent && !engine.agents().is_owner(id, *task) {
+                return Err(format!("This client has no task {task}."));
+            }
+            engine.edits_of(*task).try_for_each(|edit| allow_undo(rights, show, edit))
+        }
+        Request::SetAgentMode(_) | Request::SetReleased(_) => allow(rights, Right::Administer),
         Request::Apply(edit) => {
+            by_user()?;
             edit.commands.iter().try_for_each(|command| allow_command(rights, show, command))
         }
-        Request::Undo => engine.next_undo().map_or(Ok(()), |edit| allow_undo(rights, show, edit)),
-        Request::Redo => engine.next_redo().map_or(Ok(()), |edit| {
-            edit.redo_commands().iter().try_for_each(|command| allow_command(rights, show, command))
-        }),
+        Request::Undo => {
+            by_user()?;
+            engine.next_undo().map_or(Ok(()), |edit| allow_undo(rights, show, edit))
+        }
+        Request::Redo => {
+            by_user()?;
+            let commands = engine.next_redo().map_or(&[][..], |edit| edit.redo_commands());
+            commands.iter().try_for_each(|command| allow_command(rights, show, command))
+        }
         // It fails with the reason if there is no such edit.
         Request::UndoEdit(edit) => {
+            by_user()?;
             engine.revision(*edit).map_or(Ok(()), |edit| allow_undo(rights, show, edit))
         }
         // Whoever edits needs them, too.
@@ -40,7 +93,9 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             allow(rights, Right::Operate)?;
             allow(rights, Right::SetChannels)
         }
-        Request::Act(_) | Request::Operate(_) => allow(rights, Right::Operate),
+        Request::Act(_) | Request::Operate(_) | Request::DetectControls(true) => {
+            allow(rights, Right::Operate)
+        }
         Request::SimpleDesk(action) => match action {
             SimpleDeskAction::Set(_)
             | SimpleDeskAction::Replace(_)
@@ -54,7 +109,7 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
             | SimpleDeskAction::Flash(..) => allow(rights, Right::Operate),
         },
         // Whoever may no longer show something may still end it.
-        Request::Preview(None) => Ok(()),
+        Request::Preview(None) | Request::DetectControls(false) => Ok(()),
         Request::Preview(Some(_)) => allow(rights, Right::SetChannels),
         // It is about any file on this computer.
         Request::SoundInfo(_) | Request::VideoInfo(_) | Request::Waveform(_) => {
@@ -65,19 +120,25 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         }
         Request::WatchBands(_) => allow(rights, Right::EditFunctions),
         // It starts the program for every kind of device.
-        Request::WatchDevices(true) | Request::WatchSound(true) | Request::SetSoundDevices(_) => {
+        Request::WatchDevices(true) | Request::WatchSound(true) => {
             allow(rights, Right::EditDevices)
         }
-        Request::SaveProfile(_) | Request::SaveLayout(_) | Request::DeleteProfile(_) => {
+        // These count for all projects.
+        Request::SetSoundDevices(_)
+        | Request::SaveProfile(_)
+        | Request::SaveLayout(_)
+        | Request::DeleteProfile(_) => {
+            by_user()?;
             allow(rights, Right::EditDevices)
         }
-        Request::SaveModifier(_)
-        | Request::SaveDefinition { .. }
-        | Request::ReadDefinition(_)
+        Request::SaveModifier(_) | Request::SaveDefinition { .. } | Request::LoadOnlineTypes(_) => {
+            by_user()?;
+            allow(rights, Right::EditFixtures)
+        }
+        Request::ReadDefinition(_)
         | Request::OfferType(_)
         | Request::OnlineTypes
         | Request::ReadOnlineType(_)
-        | Request::LoadOnlineTypes(_)
         | Request::ReadFixtureList(_) => allow(rights, Right::EditFixtures),
         Request::New
         | Request::Open(_)
@@ -97,6 +158,20 @@ pub fn check(engine: &Engine, rights: &Rights, request: &Request) -> Result<(), 
         | Request::LibraryItem(_)
         | Request::WatchFrames(_) => Ok(()),
     }
+}
+
+/// Who decides about a part has to be able to make the edit.
+fn allow_deciding(
+    engine: &Engine,
+    rights: &Rights,
+    change: ChangeRef,
+    parts: &BTreeSet<Part>,
+) -> Result<(), String> {
+    let waiting = engine.agents().state.waiting.iter().find(|waiting| waiting.id == change);
+    let commands = waiting.into_iter().flat_map(|waiting| &waiting.commands);
+    let is_chosen = |command: &&Command| command.part().is_some_and(|part| parts.contains(&part));
+    let mut commands = commands.filter(is_chosen);
+    commands.try_for_each(|command| allow_command(rights, engine.show(), command))
 }
 
 /// Opening a project that was read.
@@ -152,24 +227,32 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         }
         Part::Script(_) | Part::Palette(_) | Part::Startup | Part::Beats => Right::EditFunctions,
         Part::Definition(_)
+        | Part::Look(_)
         | Part::Modifier(_)
         | Part::Fixture(_)
         | Part::Stage
+        | Part::Scan
         | Part::Monitor
         | Part::Places(_)
         | Part::Group(_)
         | Part::ChannelsGroup(_) => Right::EditFixtures,
         Part::CueStack(_) => Right::SetChannels,
-        Part::Widget(_) | Part::ConsoleSize | Part::GrandMaster => Right::EditConsole,
+        Part::Widget(_)
+        | Part::ConsoleSize
+        | Part::GrandMaster
+        | Part::InSpare(_)
+        | Part::Spare
+        | Part::Consoles => Right::EditConsole,
         Part::Universe(_) | Part::MidiTemplate(_) | Part::Profile(_) | Part::Layout(_) => {
             Right::EditDevices
         }
+        Part::Locks => Right::Administer,
     };
     allow(rights, right)
 }
 
 /// The programs that a function can start, or the whole text of a script that can hide them.
-fn programs(function: Option<&Function>) -> (Vec<&Program>, Option<&str>) {
+pub fn programs(function: Option<&Function>) -> (Vec<&Program>, Option<&str>) {
     match function.map(|function| &function.kind) {
         Some(FunctionKind::Script(script)) => {
             (script.programs().collect(), script.hides_programs().then(|| script.text()))

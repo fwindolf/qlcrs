@@ -4,19 +4,31 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FunctionId,
-    FunctionKind, InputProfile, Modifier, Place, Show, TempoMap, Timeline,
+    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
+    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, RoomScan, Scope, Show,
+    SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::write::{PlaceId, saved_tempo};
-use crate::{Library, read_fixture, read_profile, write_fixture, write_profile};
+use crate::console::read_console;
+use crate::layout::SHIPPED;
+use crate::project::{Import, Skipped};
+use crate::write::{Element, OriginalConsole, PlaceId, saved_tempo};
+use crate::xml::{child, parse};
+use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_profile};
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 7;
+const VERSION: u32 = 11;
 
-/// What belongs to a project, but has no place in a file of QLC+. It is in a file beside it.
+/// The name of the processing instruction that holds it in a project.
+const INSIDE: &str = "qlcrs";
+
+/// What belongs to a project, but has no place in a file of QLC+.
+///
+/// It stands in the project behind everything that QLC+ reads, so a copy of the project has it. QLC+
+/// forgets it when it saves, so it is also in a file beside the project. If the project has it, no
+/// other program has saved it since, so the file beside it does not count.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Companion {
     /// The fixture types as they were when the show was saved. The library may change later, and
@@ -28,6 +40,10 @@ pub struct Companion {
     pub profiles: Vec<Arc<InputProfile>>,
     /// Where the controls of their controllers are.
     layouts: Vec<Arc<ControllerLayout>>,
+    /// What the fixtures look like in the 3D view.
+    looks: Vec<Arc<FixtureLook>>,
+    /// See [`Show::scan`].
+    pub(crate) scan: Option<RoomScan>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -36,6 +52,21 @@ pub struct Companion {
     notes: Vec<NotesRest>,
     /// The beat of the show, if QLC+ would save another one.
     beats: Option<Beats>,
+    /// The console that is not in use, because QLC+ only has one.
+    spare: Option<SpareRest>,
+    /// See [`Show::locks`], with the numbers in the project file.
+    locks: BTreeSet<Scope>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpareRest {
+    /// A project with nothing but the console, so that it is written and read like the other one.
+    pub project: String,
+    pub is_first: bool,
+    /// What it uses, because the numbers can belong to others later.
+    /// Functions have their kind and name.
+    pub functions: BTreeMap<FunctionId, (String, String)>,
+    pub fixtures: BTreeMap<FixtureId, (DefKey, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +148,10 @@ struct File {
     #[serde(default)]
     layouts: Vec<Arc<ControllerLayout>>,
     #[serde(default)]
+    looks: Vec<Arc<FixtureLook>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<RoomScan>,
+    #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
     tempos: Vec<TempoRest>,
@@ -124,6 +159,10 @@ struct File {
     notes: Vec<NotesRest>,
     #[serde(default)]
     beats: Option<Beats>,
+    #[serde(default)]
+    spare: Option<SpareRest>,
+    #[serde(default)]
+    locks: BTreeSet<Scope>,
 }
 
 impl Companion {
@@ -132,6 +171,7 @@ impl Companion {
         show: &Show,
         fixture_in_file: impl Fn(FixtureId) -> FixtureId,
         function_in_file: impl Fn(FunctionId) -> FunctionId,
+        spare: Option<SpareRest>,
     ) -> Self {
         let used = show.fixtures.values().map(|fixture| &fixture.def);
         let definitions = used.filter_map(|key| Some((key, show.definitions.get(key)?)));
@@ -170,20 +210,47 @@ impl Companion {
         let modifiers = modifiers.into_iter().filter_map(|name| show.modifiers.get(name).cloned());
         let profiles: BTreeSet<_> =
             show.universes.values().filter_map(|universe| universe.profile.as_ref()).collect();
-        let layouts = profiles.iter().filter_map(|name| show.layouts.get(*name).cloned()).collect();
+        let layouts = profiles.iter().filter_map(|name| show.layouts.get(*name));
+        // What comes with QLCrs stays out, so that the show gets its next version, too.
+        let layouts = layouts.filter(|layout| !SHIPPED.contains(layout)).cloned().collect();
+        let types = show.fixtures.values().map(|fixture| &fixture.def).collect::<BTreeSet<_>>();
+        let looks = types.into_iter().filter_map(|key| show.looks.get(key).cloned()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
-        Self { definitions, modifiers, profiles, layouts, places, tempos, notes, beats }
+        let locks = show.locks.iter().map(|lock| match lock {
+            Scope::Item(Part::Fixture(id)) => Scope::Item(Part::Fixture(fixture_in_file(*id))),
+            Scope::Item(Part::Function(id)) => Scope::Item(Part::Function(function_in_file(*id))),
+            lock => lock.clone(),
+        });
+        let locks = locks.collect();
+        Self {
+            definitions,
+            modifiers,
+            profiles,
+            layouts,
+            looks,
+            scan: show.scan.clone(),
+            places,
+            tempos,
+            notes,
+            beats,
+            spare,
+            locks,
+        }
     }
 
-    /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan.
-    pub(crate) fn complete(&self, show: &mut Show, from_qlc4: &BTreeSet<PlaceId>) {
+    /// Gives places that QLC+ 4 saved the rest back. They may have been moved on the plan. Returns
+    /// what belongs to something else now.
+    pub(crate) fn complete(&self, show: &mut Show, from_qlc4: &BTreeSet<PlaceId>) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.places {
-            let is_known = show
-                .fixtures
-                .get(&rest.fixture)
-                .is_some_and(|fixture| fixture.def == rest.def || fixture.name == rest.name);
-            if !is_known || !from_qlc4.contains(&(rest.fixture, rest.head, rest.copy)) {
+            // Who deleted it does not miss it.
+            let Some(fixture) = show.fixtures.get(&rest.fixture) else { continue };
+            if !from_qlc4.contains(&(rest.fixture, rest.head, rest.copy)) {
+                continue;
+            }
+            if fixture.def != rest.def && fixture.name != rest.name {
+                lost.push(place_of(&rest.name));
                 continue;
             }
             let places = show.places.get_mut(&rest.fixture).into_iter().flatten();
@@ -193,42 +260,167 @@ impl Companion {
                 (at.zoom, at.is_locked) = (rest.zoom.filter(|zoom| *zoom > 0), rest.is_locked);
             }
         }
+        // The heads of a fixture come after each other.
+        lost.dedup();
+        lost
     }
 
-    /// Gives tempos back what QLC+ cannot save, unless somebody has changed them there.
-    pub(crate) fn complete_tempos(&self, show: &mut Show) {
+    /// Gives tempos back what QLC+ cannot save, unless somebody has changed them there. Returns the
+    /// ones that were changed.
+    pub(crate) fn complete_tempos(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.tempos {
-            let function = show.functions.get_mut(&rest.function);
-            let Some(function) = function.filter(|function| function.name == rest.name) else {
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get_mut(&rest.function) else { continue };
+            let FunctionKind::Timeline(timeline) = &mut function.kind else {
+                lost.push(tempo_of(&rest.name));
                 continue;
             };
-            let FunctionKind::Timeline(timeline) = &mut function.kind else { continue };
             let is_in_bars = timeline.is_in_bars;
             let tempo = rest.tempo.clone();
             let known = Timeline { is_in_bars, tempo, ..Timeline::default() };
-            if known.tempo.is_valid() && saved_tempo(&known) == saved_tempo(timeline) {
-                timeline.tempo = known.tempo;
+            let is_same = function.name == rest.name
+                && known.tempo.is_valid()
+                && saved_tempo(&known) == saved_tempo(timeline);
+            match is_same {
+                true => timeline.tempo = known.tempo,
+                false => lost.push(tempo_of(&rest.name)),
             }
         }
-        if let Some(beats) = self.beats.filter(|beats| saved_beats(*beats) == show.beats) {
-            show.beats = beats;
+        match self.beats {
+            Some(beats) if saved_beats(beats) == show.beats => show.beats = beats,
+            Some(_) => lost.push(TEMPO.into()),
+            None => {}
         }
+        lost
     }
 
-    /// Gives timelines their notes back.
-    pub(crate) fn complete_notes(&self, show: &mut Show) {
+    /// The names of what QLC+ forgets when it saves the project. It finds the types, curves and
+    /// profiles in files of its own, if the user gives them to it.
+    pub fn unknown_to_qlc(&self, is_qlc5: bool) -> Vec<String> {
+        // Names all fields, so that none is forgotten here.
+        let Self {
+            definitions: _,
+            modifiers: _,
+            profiles: _,
+            // QLC+ has no use for them.
+            layouts: _,
+            looks: _,
+            scan,
+            places,
+            tempos,
+            notes,
+            beats,
+            spare,
+            locks,
+        } = self;
+        // Only QLC+ 4 forgets places.
+        let places = places.iter().filter(|_| !is_qlc5);
+        let mut places: Vec<_> = places.map(|rest| place_of(&rest.name)).collect();
+        places.dedup();
+        let tempos = tempos.iter().map(|rest| tempo_of(&rest.name));
+        let notes = notes.iter().map(|rest| notes_of(&rest.name));
+        let beats = beats.map(|_| TEMPO.to_owned());
+        let spare = spare.iter().map(|_| SPARE.to_owned());
+        let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
+        places
+            .into_iter()
+            .chain(scan.iter().map(|_| SCAN.to_owned()))
+            .chain(tempos)
+            .chain(notes)
+            .chain(beats)
+            .chain(spare)
+            .chain(locks)
+            .collect()
+    }
+
+    /// What `project` has of its own, or `None` if there is nothing.
+    pub fn in_project(project: &str) -> Result<Option<Self>, String> {
+        let document = parse(project, "Workspace").map_err(|error| error.to_string())?;
+        let mut behind = document.root_element().next_siblings();
+        let inside = behind.find_map(|node| node.pi().filter(|pi| pi.target == INSIDE));
+        inside.map(|pi| Self::read(pi.value.unwrap_or_default())).transpose()
+    }
+
+    /// For the end of the project that it belongs to.
+    pub(crate) fn for_project(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        // Only a text can have it, where JSON has another way to write it.
+        let file = self.write().replace("?>", "?\\u003e");
+        format!("<?{INSIDE} {file}?>\n")
+    }
+
+    /// Gives timelines their notes back. Returns the ones whose timeline is something else now.
+    pub(crate) fn complete_notes(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
         for rest in &self.notes {
-            let function = show.functions.get_mut(&rest.function);
-            let function = function.filter(|function| function.name == rest.name);
-            if let Some(FunctionKind::Timeline(timeline)) = function.map(|it| &mut it.kind) {
-                timeline.notes.clone_from(&rest.notes);
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get_mut(&rest.function) else { continue };
+            match &mut function.kind {
+                FunctionKind::Timeline(timeline) if function.name == rest.name => {
+                    timeline.notes.clone_from(&rest.notes);
+                }
+                _ => lost.push(notes_of(&rest.name)),
             }
         }
+        lost
     }
 
-    /// What comes with QLCrs does not have to go along, so that the show gets its next version, too.
-    pub fn leave_shipped_layouts(&mut self, library: &Library) {
-        self.layouts.retain(|layout| !library.ships_layout(layout));
+    /// Puts the spare console back. What it uses may be gone or something else by now, and then its
+    /// widgets do nothing, which the result tells. Also returns the console for [`Original`](crate::Original).
+    pub(crate) fn complete_spare(
+        &self,
+        show: &mut Show,
+        library: &Library,
+    ) -> Result<(Vec<Skipped>, Option<OriginalConsole>), Error> {
+        let Some(rest) = &self.spare else { return Ok((Vec::new(), None)) };
+        let document = parse(&rest.project, "Workspace")?;
+        let mut import = Import { show: std::mem::take(show), ..Import::default() };
+        let is_other = |id: &FunctionId, function: &mut Function| {
+            let known = rest.functions.get(id);
+            known.is_some_and(|(kind, name)| kind != function.kind.name() && *name != function.name)
+        };
+        let functions: Vec<_> = import.show.functions.extract_if(.., is_other).collect();
+        let is_other = |id: &FixtureId, fixture: &mut Fixture| {
+            let known = rest.fixtures.get(id);
+            known.is_some_and(|(def, name)| *def != fixture.def && *name != fixture.name)
+        };
+        let fixtures: Vec<_> = import.show.fixtures.extract_if(.., is_other).collect();
+        let console = std::mem::take(&mut import.show.console);
+        let size = std::mem::take(&mut import.show.console_size);
+        let master = std::mem::take(&mut import.show.grand_master);
+        if let Some(node) = child(document.root_element(), "VirtualConsole") {
+            // What is unknown was told when the file was opened that had it.
+            read_console(&mut import, library, node, &mut |_| ());
+        }
+        let node = child(document.root_element(), "VirtualConsole")
+            // Otherwise the numbers in it belong to others now.
+            .filter(|_| functions.is_empty() && fixtures.is_empty());
+        let (element, known) = match node {
+            Some(node) => (Element::read(node, &import.parts), import.show.clone()),
+            None => (Element::new("VirtualConsole"), Show::default()),
+        };
+        let original = Some(OriginalConsole { element, show: known, is_first: rest.is_first });
+        *show = import.show;
+        show.grand_master = master;
+        let widgets = std::mem::replace(&mut show.console, console);
+        let size = std::mem::replace(&mut show.console_size, size);
+        show.spare = Some(SpareConsole { widgets, size, is_first: rest.is_first });
+        show.functions.extend(functions);
+        show.fixtures.extend(fixtures);
+        Ok((import.skipped, original))
+    }
+
+    /// Leaves out what is gone. Something else could get its number.
+    pub(crate) fn complete_locks(&self, show: &mut Show) {
+        let is_there = |lock: &&Scope| match lock {
+            Scope::Folder(_) => true,
+            Scope::Frame(id) => show.widgets_of_both().any(|(_, known, _)| known == *id),
+            Scope::Item(part) => show.has(part),
+        };
+        show.locks = self.locks.iter().filter(is_there).cloned().collect();
     }
 
     /// Gives controllers their own layouts instead of those of the library. Returns the profiles of those that do not
@@ -245,6 +437,20 @@ impl Companion {
             }
         }
         misfits
+    }
+
+    /// Puts the scan of the room around the stage again, and says whether that worked.
+    pub(crate) fn complete_scan(&self, show: &mut Show) -> bool {
+        show.scan = self.scan.clone().filter(RoomScan::is_valid);
+        show.scan.is_some() == self.scan.is_some()
+    }
+
+    /// Gives fixtures the looks that the library does not have. That of the library counts more, because it
+    /// describes the fixture and not the show. Damaged ones are left out.
+    pub(crate) fn complete_looks(&self, show: &mut Show) {
+        for look in self.looks.iter().filter(|look| look.check().is_ok()) {
+            show.looks.entry(look.key()).or_insert_with(|| look.clone());
+        }
     }
 
     /// Where the companion of a project is.
@@ -268,12 +474,20 @@ impl Companion {
         let mut companion = Self {
             modifiers: file.modifiers,
             layouts: file.layouts,
+            looks: file.looks,
+            scan: file.scan,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
             beats: file.beats,
+            spare: file.spare,
+            locks: file.locks,
             ..Self::default()
         };
+        if let Some(spare) = &companion.spare {
+            parse(&spare.project, "Workspace")
+                .map_err(|error| format!("it is damaged: {error}"))?;
+        }
         for fixture in &file.fixtures {
             let def = read_fixture(fixture).map_err(|error| format!("it is damaged: {error}"))?;
             companion.definitions.insert(DefKey::of(&def), Arc::new(def));
@@ -294,12 +508,19 @@ impl Companion {
             modifiers: self.modifiers.clone(),
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
             layouts: self.layouts.clone(),
+            looks: self.looks.clone(),
+            scan: self.scan.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
             beats: self.beats,
+            spare: self.spare.clone(),
+            locks: self.locks.clone(),
         };
-        serde_json::to_string_pretty(&file).expect("text and numbers can always be written")
+        let file = serde_json::to_string_pretty(&file);
+        let file = file.expect("text and numbers can always be written");
+        // No XML file can have these, so the names in the project are without them, too.
+        file.replace(['\u{fffe}', '\u{ffff}'], "")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -307,11 +528,36 @@ impl Companion {
             && self.modifiers.is_empty()
             && self.profiles.is_empty()
             && self.layouts.is_empty()
+            && self.looks.is_empty()
+            && self.scan.is_none()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()
             && self.beats.is_none()
+            && self.spare.is_none()
+            && self.locks.is_empty()
     }
+}
+
+/// The beat of the whole show.
+const TEMPO: &str = "exact tempo of the show";
+
+const SPARE: &str = "the second console";
+
+const SCAN: &str = "the scan of the room";
+
+const LOCKS: &str = "what is locked";
+
+fn tempo_of(function: &str) -> String {
+    format!("exact tempo of {function}")
+}
+
+fn notes_of(timeline: &str) -> String {
+    format!("notes of {timeline}")
+}
+
+fn place_of(fixture: &str) -> String {
+    format!("parts of the place of {fixture} on the stage")
 }
 
 fn damaged(error: serde_json::Error) -> String {

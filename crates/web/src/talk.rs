@@ -244,11 +244,11 @@ impl<'a> Talk<'a> {
                     }
                     (
                         Some((_, Asked::Profile(universe))),
-                        Ok(Answer::LibraryItem(LibraryItem::Profile(profile))),
+                        Ok(Answer::LibraryItem(LibraryItem::Profile { profile, layout })),
                     ) => {
                         let name = profile.name().to_owned();
-                        let put = qlcrs_core::Command::PutProfile(profile);
-                        self.use_profile(universe, Some(name), Some(put))
+                        let put = LibraryItem::put_profile(profile, layout);
+                        self.use_profile(universe, Some(name), put)
                     }
                     (_, Ok(_)) => Ok(()),
                     (_, Err(error)) => self.alert(&error),

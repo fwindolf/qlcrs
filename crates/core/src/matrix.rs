@@ -538,6 +538,8 @@ impl LoadedMatrix {
             }
             pattern.rewind();
         }
+        // The first picture can take longer, and the last one of the run before would flash until then.
+        self.pixels.clear();
         let (start, end) = colours(matrix);
         let (step, colour) =
             if matrix.backward { (self.steps - 1, end.unwrap_or(start)) } else { (0, start) };

@@ -9,7 +9,7 @@ use qlcrs_api::write_whole;
 use qlcrs_core::{FunctionId, PadLights};
 use serde::{Deserialize, Serialize};
 
-/// One of the looks of the window. Names, places and steps are the same in both.
+/// One of the looks of the window. Functions and names are the same in both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Skin {
     /// Like QLC+ 4, with its icons.
@@ -43,6 +43,8 @@ pub struct Settings {
     pub new_dial_time: u32,
     /// Whether buttons show what they do with a small light instead of their border.
     pub buttons_have_led: bool,
+    /// Whether buttons are filled with the colour that they were given, which is an edge in the modern look.
+    pub fills_buttons: bool,
     /// Whether the tracks of a show are low, so that more of them fit.
     pub has_low_tracks: bool,
     /// Whether what is dragged in a show goes to the edges of other items and to the cursor.

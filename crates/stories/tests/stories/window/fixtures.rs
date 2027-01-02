@@ -199,6 +199,37 @@ fn remap_channel() {
     });
 }
 
+fn the_wheel_moves_both_lists() {
+    in_remap("qlcrs-story-remap-wheel", |screen, _, cx| {
+        let smallest = size(px(860.0), px(520.0));
+        VisualTestContext::from_window(screen.window, cx).simulate_resize(smallest);
+        // Between the lists, the wheel moves both. Above one of them, only that one.
+        screen.click("clone-others", cx);
+        for fixture in ["source-fixture 1", "target-fixture 1"] {
+            click(screen, fixture, cx);
+            screen.press(&["right"], cx);
+        }
+        let rows = ["source-universe 0", "target-universe 0"].map(SharedString::from);
+        let tops = |cx: &mut TestAppContext| rows.clone().map(|row| screen.center(row, cx).y);
+        let scroll = |at, by: f32, cx: &mut TestAppContext| {
+            let delta = ScrollDelta::Pixels(point(px(0.0), px(by)));
+            send(screen, ScrollEvent { position: at, delta, ..Default::default() }, cx);
+        };
+        let (gap, left) = (
+            screen.center("connections", cx),
+            screen.center(SharedString::from("source-fixture 1"), cx),
+        );
+        let before = tops(cx);
+        scroll(gap, -10.0, cx);
+        assert_eq!(tops(cx), before.map(|top| top - px(10.0)));
+        scroll(left, -10.0, cx);
+        assert_eq!(tops(cx), [before[0] - px(20.0), before[1] - px(10.0)]);
+        // Neither goes beyond its first row.
+        scroll(gap, 5000.0, cx);
+        assert_eq!(tops(cx), before);
+    });
+}
+
 fn remap_automatically() {
     in_fixtures("story-remap-auto", |screen, cx| {
         let list = export("remap-auto", screen, cx);
@@ -222,6 +253,7 @@ fn remap_automatically() {
         assert_eq!(scene(&show), [(front.0.0, 1, 9)]);
         std::fs::remove_dir_all(folder).unwrap();
     });
+    the_wheel_moves_both_lists();
     in_remap("qlcrs-story-remap-others", |screen, folder, cx| {
         // All tools have room in the smallest window.
         let smallest = size(px(860.0), px(520.0));

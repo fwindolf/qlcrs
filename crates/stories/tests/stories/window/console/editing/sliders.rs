@@ -66,13 +66,14 @@ fn slider_catch_up() {
         screen.click("catch", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).catch);
-        settle(cx);
+        settle(screen, cx);
         operate(screen, cx);
         drag(screen, A, -50.0, cx);
         screen.settle(cx);
         let there = screen.session.read_with(cx, |session, _| slider_at(session, A));
         // The other control shows that the first one has arrived.
         apply(screen, vec![Command::PutWidget(B, by_pad(8))], cx);
+        screen.settle(cx);
         device.sends("7 10\n7 40\n8 127\n");
         screen.wait(cx, |session| state(session, B) == ButtonState::On);
         screen.session.read_with(cx, |session, _| assert_eq!(slider_at(session, A), there));
@@ -184,7 +185,7 @@ fn slider_level_channels() {
         screen.click("take", cx);
         screen.wait(cx, |session| controls(session) == [(FRONT, 2)]);
         // The whole fixture, and then all others.
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         turn_to(screen, TABS, 1, cx);
         screen.click(line("tick 0"), cx);
@@ -195,7 +196,7 @@ fn slider_level_channels() {
             !channels.is_empty() && channels.iter().all(|(id, _)| *id != FRONT)
         });
         // The red ones: only one fixture has any.
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         turn_to(screen, TABS, 1, cx);
         screen.click("tick-none", cx);
@@ -213,7 +214,7 @@ fn slider_level_channels() {
             let channels = controls(session);
             channels.contains(&(FRONT, 0)) && channels.iter().all(has_first)
         });
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         turn_to(screen, TABS, 1, cx);
         screen.click("tick-all", cx);
@@ -256,7 +257,7 @@ fn slider_level_range() {
         screen.click("take", cx);
         screen.wait(cx, |session| range(session) == (119, 120, 119));
         // The range of a capability.
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         turn_to(screen, TABS, 1, cx);
         for row in ["row 0", "row 0 0", "row 0 0 0"] {
@@ -281,7 +282,7 @@ pub fn attach_function() {
         let flash = Some(Trigger::default());
         let wanted = SliderDrives::Function { function: Some(PALETTES), flash };
         screen.wait(cx, |session| now(session).drives == wanted);
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         turn_to(screen, TABS, 3, cx);
         screen.click("switch-mode", cx);

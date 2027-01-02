@@ -187,10 +187,12 @@ fn pads_have_the_colours_of_their_buttons() {
     assert_eq!(show.pad_colours(1)[&1], 0xff0000);
 
     // Dim or blinking is not for a key with lights of its own.
-    assert_eq!(show.pads_with_kinds(), [1, 3, 4].map(WidgetId));
+    assert_eq!(show.pads_with_kinds(true), [1, 3, 4].map(WidgetId));
+    assert_eq!(show.pads_with_kinds(false).len(), 4);
     let to = PadLights { on: Some(4), ..PadLights::default() };
-    show.apply(&[Command::ChangePadLights { from: PadLights::default(), to }]).unwrap();
+    show.apply(&[Command::ChangePadLights { from: PadLights::default(), to, by_layout: true }])
+        .unwrap();
     let lights = |id| show.console[&WidgetId(id)].pad().unwrap().lights();
     assert_eq!([1, 2, 3, 4].map(lights), [to, PadLights::default(), to, to]);
-    assert_eq!(PadLights::usual(&show), Some(to));
+    assert_eq!(PadLights::usual(&show, true), Some(to));
 }

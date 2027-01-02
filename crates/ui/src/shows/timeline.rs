@@ -17,18 +17,21 @@ use qlcrs_language::tr;
 use super::edits::{Look, Spot};
 use super::scale::{Line, clock};
 use super::tools::{Change, Do, PAGE, TIMELINE};
-use super::{Shows, Sides, Wave};
+use super::{Shows, Wave};
 use crate::console::notches;
 use crate::icons::QlcIcon;
-use crate::settings::settings;
+use crate::settings::{Skin, settings};
 use crate::shared::duration;
 use crate::shared::follow::follow_mouse;
 use crate::shared::parts::{focus_ring, line_switch, tool};
 use crate::shared::scaled::unit;
-use crate::theme::{colours, readable_on, sizes};
+use crate::shared::wave::{Sides, draw_wave};
+use crate::theme::{colours, readable_on, sizes, skin};
 
 const HEADERS: Rems = rems(12.0);
 const TRACK: Rems = rems(4.0);
+/// The colour of an item in the modern look.
+const COLOUR_EDGE: Rems = rems(0.3);
 /// With everything in one line.
 pub(super) const LOW_TRACK: Rems = rems(1.75);
 /// Between an item and the lines of its track.
@@ -779,10 +782,17 @@ impl Shows {
         };
         let start = moved.unwrap_or(look.start);
         let colour = rgb(look.colour);
+        // In the modern look the colour is an edge, and the text and the lines inside stand on a neutral ground.
+        let is_modern = skin(cx) == Skin::Modern;
+        let fill = if is_modern { colours(cx).raised } else { colour };
         let (fill, ink) = match is_muted {
-            true => (colour.opacity(OFF), colours(cx).ink_muted),
-            false => (colour, readable_on(colour)),
+            true => (fill.opacity(OFF), colours(cx).ink_muted),
+            false => (fill, readable_on(fill)),
         };
+        let edge = is_modern.then(|| {
+            let edge = div().absolute().top_0().left_0().w_full().h(COLOUR_EDGE);
+            edge.bg(if is_muted { colour.opacity(OFF) } else { colour })
+        });
         let plays = seen.plays && !is_muted && (look.start..look.end).contains(&self.cursor);
         let is_taken =
             moved.zip(board).is_some_and(|(start, it)| it.move_item(spot, start).is_err());
@@ -838,8 +848,10 @@ impl Shows {
                 div().id(SharedString::from(id)).test_support().absolute().size_full()
             }))
             .child(self.draw_inside(look.clone(), sound, step, ink, cx).absolute().size_full())
+            .children(edge)
             .child(
                 h_flex()
+                    .when(is_modern, |it| it.mt(COLOUR_EDGE))
                     .ml(unit(self.scale.x(hidden)))
                     .px_1()
                     .gap_1()
@@ -980,42 +992,4 @@ fn write(
     let run = TextRun { color: colour.into(), ..window.text_style().to_run(text.len()) };
     let text = window.text_system().shape_line(text, height, &[run], None);
     _ = text.paint(at, height * 1.3, TextAlign::Left, None, window, cx);
-}
-
-/// One line for each pixel, from the middle up and down.
-fn draw_wave(
-    wave: &Waveform,
-    sides: Sides,
-    bounds: Bounds<Pixels>,
-    ms: impl Fn(f32) -> u32,
-    colour: Rgba,
-    window: &mut Window,
-) {
-    let visible = window.content_mask().bounds.intersect(&bounds);
-    let right = wave.right.as_ref().unwrap_or(&wave.left);
-    let all: &[&Vec<u8>] = match sides {
-        Sides::Left => &[&wave.left],
-        Sides::Right => &[right],
-        Sides::Both => &[&wave.left, right],
-    };
-    let height = bounds.size.height / all.len() as f32;
-    let first = f32::from(visible.left() - bounds.left()).floor() as u32;
-    let last = f32::from(visible.right() - bounds.left()).ceil().max(0.0) as u32;
-    let step = wave.step_ms.max(1);
-    for (row, levels) in all.iter().enumerate() {
-        let middle = bounds.top() + height * (row as f32 + 0.5);
-        for column in first..last {
-            let from = (ms(column as f32) / step) as usize;
-            let to = ((ms(column as f32 + 1.0) / step) as usize).max(from + 1).min(levels.len());
-            let Some(level) = levels.get(from..to).and_then(|levels| levels.iter().max()) else {
-                break;
-            };
-            let half = height * (f32::from(*level) / 510.0);
-            let from = point(bounds.left() + px(column as f32), middle - half);
-            window.paint_quad(fill(
-                Bounds::new(from, size(px(1.0), (half * 2.0).max(px(1.0)))),
-                colour,
-            ));
-        }
-    }
 }

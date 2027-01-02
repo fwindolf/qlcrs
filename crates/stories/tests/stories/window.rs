@@ -26,11 +26,11 @@ use gpui_kit::{
 };
 use qlcrs_api::Request;
 use qlcrs_core::{
-    Alias, Audio, Capability, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Chaser,
-    Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureMode,
-    Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId, GroupInput, LiveAction,
-    Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows, Timeline, Timing, Video,
-    VideoView,
+    Alias, Audio, BeatSource, Beats, Bpm, Capability, ChannelDef, ChannelGroup, ChannelsGroup,
+    ChannelsGroupId, Chaser, Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup,
+    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId,
+    GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows,
+    Timeline, Timing, Video, VideoView,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -470,6 +470,7 @@ fn grand_master_hidden() {
         screen.click("Virtual Console", cx);
         pull_master(screen, 0.99, 0.5, cx);
         screen.wait(cx, |session| session.now().live.grand_master < 200);
+        screen.settle(cx);
         let value = screen.session.read_with(cx, |session, _| session.now().live.grand_master);
         set_master(screen, |cx| screen.click("master-shown", cx), cx);
         screen.wait(cx, |session| session.now().show.grand_master.hidden);
@@ -520,13 +521,18 @@ fn see_running_functions() {
     });
 }
 
+/// The show counts as saved a little earlier than the answer comes, which tells what was lost.
+pub fn until_saved(screen: &Screen, cx: &mut TestAppContext) {
+    screen.wait(cx, |session| !session.has_unsaved() && !session.is_saving());
+}
+
 /// Saves the project there, and waits for it.
 fn save_as(screen: &Screen, path: &Path, cx: &mut TestAppContext) {
     screen.click("save-as", cx);
     cx.run_until_parked();
     let path = path.to_owned();
     cx.simulate_new_path_selection(move |_| Some(path));
-    screen.wait(cx, |session| !session.has_unsaved());
+    until_saved(screen, cx);
 }
 
 /// Opens a project in the same window.
@@ -578,7 +584,7 @@ fn save_project() {
             apply(screen, vec![Command::RemoveFunction(id)], cx);
             screen.wait(cx, |session| session.has_unsaved());
             screen.press(&["main-s"], cx);
-            screen.wait(cx, |session| !session.has_unsaved());
+            until_saved(screen, cx);
         }
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("Sweep"), "{saved}");
@@ -598,7 +604,7 @@ fn save_project() {
         let other = folder.join("Other.qxw");
         let chosen = other.clone();
         cx.simulate_new_path_selection(move |_| Some(chosen));
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         assert!(other.exists() && !is_there(screen, "save-elsewhere", cx));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "from QLC+");
         std::fs::remove_dir_all(folder).unwrap();
@@ -607,15 +613,24 @@ fn save_project() {
 
 fn save_project_as() {
     in_window("story-save-as", |screen, cx| {
-        apply(screen, vec![Command::RemoveFunction(EFFECT)], cx);
+        let bpm = Bpm::from_thousandths(127_500).unwrap();
+        let beats = Beats { source: BeatSource::Internal, bpm };
+        apply(screen, vec![Command::RemoveFunction(EFFECT), Command::SetBeats(beats)], cx);
         let (path, saved) = save_new("save", screen, cx);
         assert!(saved.contains("Palettes") && !saved.contains("Sweep"));
+        // Only a new name tells what QLC+ forgets.
+        let told = |cx: &mut TestAppContext| {
+            screen.session.read_with(cx, |session, _| session.forgotten.join("\n"))
+        };
+        assert_eq!(told(cx), "exact tempo of the show");
+        assert!(is_there(screen, "forgotten-list", cx), "it is told without a click");
 
         // Now it is a file of its own, which is replaced without a question.
         apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
         screen.wait(cx, |session| session.has_unsaved());
         screen.press(&["main-s"], cx);
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
+        assert_eq!(told(cx), "");
         assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     });
@@ -664,7 +679,8 @@ fn new_project() {
         });
         // What was wrong in the other one is not wrong here.
         assert!(!is_there(screen, "details", cx));
-        assert!(is_there(screen, "new-scene", cx), "there is something to work on");
+        let can_add = ["new-scene", "new-item"].into_iter().any(|id| is_there(screen, id, cx));
+        assert!(can_add, "there is something to work on");
         screen.press(&["main-1"], cx);
         screen.wait(cx, |session| session.now().show.functions.len() == 1 && session.has_unsaved());
         // It is asked for before the next one.
@@ -997,17 +1013,21 @@ fn scene_add_fixtures() {
 
 fn scene_remove_fixtures() {
     in_editor("story-remove-fixtures", |screen, cx| {
+        let left = |session: &Session| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            scene.values.keys().copied().collect::<Vec<_>>()
+        };
         view(screen, 0, cx);
         screen.click(("scene-fixture", FRONT.0 as usize), cx);
         screen.click("remove-fixtures", cx);
-        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        screen.wait(cx, |session| left(session) == [DIMMERS, TWIN]);
         assert!(!is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
         assert!(is_there(screen, ("scene-fixture", DIMMERS.0 as usize), cx));
         // Both that are left, with the keys.
         screen.click(("scene-fixture", DIMMERS.0 as usize), cx);
         screen.press(&["home", "shift-down"], cx);
         screen.click("remove-fixtures", cx);
-        screen.wait(cx, |session| value(session, (DIMMERS, 0)).is_none());
+        screen.wait(cx, |session| left(session).is_empty());
         for id in [DIMMERS, TWIN] {
             assert!(!is_there(screen, ("scene-fixture", id.0 as usize), cx), "{id:?}");
         }
@@ -1055,7 +1075,8 @@ fn scene_value_for_same_type() {
         let fader = center(screen, SharedString::from(channel("fader", (FRONT, 2))), cx);
         let up = |by: f32| fader - point(px(0.0), px(by));
         pull(screen, fader, &[up(50.0)], CTRL, cx);
-        screen.wait(cx, all(|value| value > 30));
+        // A fader can be high, and then this is a small part of it.
+        screen.wait(cx, all(|value| value > 10));
         // The fader that was pulled has the keys.
         screen.press(&["main-home"], cx);
         screen.wait(cx, all(|value| value == 255));

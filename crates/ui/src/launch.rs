@@ -80,8 +80,7 @@ impl Launch {
     pub fn connect(&self) -> Result<Connected, LaunchError> {
         match Connected::to(&self.socket, true) {
             Ok(connected) => return Ok(connected),
-            // It runs, but it does not accept this client.
-            Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
+            Err(error) if error.kind() == io::ErrorKind::Other => return Err(refused()),
             Err(_) if self.only_joins => {
                 return Err(LaunchError::Failed(tr!("The engine ended unexpectedly.").into()));
             }
@@ -100,7 +99,7 @@ impl Launch {
                     thread::spawn(move || engine.wait());
                     return Ok(connected);
                 }
-                Err(error) if error.kind() == io::ErrorKind::Other => return Err(error.into()),
+                Err(error) if error.kind() == io::ErrorKind::Other => return Err(refused()),
                 Err(_) => {}
             }
             if let Some(status) = engine.try_wait()? {
@@ -116,6 +115,17 @@ impl Launch {
             }
         }
     }
+}
+
+/// An engine runs that does not accept this program, because it is from another version.
+fn refused() -> LaunchError {
+    LaunchError::Failed(
+        tr!(
+            "Another version of QLCrs is still running in the background. Open that one and choose \
+             \"End the show\" when you close it, or restart the computer."
+        )
+        .into(),
+    )
 }
 
 /// The path of another program of QLCrs, which are all in one folder.

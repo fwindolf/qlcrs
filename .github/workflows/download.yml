@@ -1,0 +1,53 @@
+name: Download
+# Tries a published package as somebody would who only has the link: without an account, unpacked by Windows itself, and
+# also over an older package that still plays. Started by hand after Release.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: First seven characters of the commit it was built from
+        required: true
+      older:
+        description: Id in the address of a run of Package that built an older one (optional)
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          NAME: QLCrs-Windows-${{ inputs.package }}.zip
+          FROM: ${{ github.server_url }}/${{ github.repository }}/releases/download/package-${{ inputs.package }}
+        run: |
+          curl.exe -fsSLO "$env:FROM/$env:NAME"
+          curl.exe -fsSLO "$env:FROM/$env:NAME.sha256"
+          $sum = (Get-FileHash $env:NAME).Hash
+          if ($sum -ne (Get-Content "$env:NAME.sha256").Split(" ")[0]) { throw "The checksum is $sum" }
+          Expand-Archive $env:NAME "$env:RUNNER_TEMP/new"
+      - if: inputs.older
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLDER: ${{ inputs.older }}
+        run: gh run download $env:OLDER --name QLCrs-Windows --dir "$env:RUNNER_TEMP/older"
+      - run: pip install pillow
+      - run: |
+          $older = Get-Item "$env:RUNNER_TEMP/older/QLCrs" -ErrorAction Ignore
+          python -X utf8 tools/package/starts.py "$env:RUNNER_TEMP/new/QLCrs" pictures/starts $older
+      - if: always()
+        run: python -X utf8 tools/package/try.py "$env:RUNNER_TEMP/new/QLCrs" pictures
+      - if: always()
+        run: python -X utf8 tools/package/hand.py "$env:RUNNER_TEMP/new/QLCrs/qlcrs.exe" pictures/hand
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 14

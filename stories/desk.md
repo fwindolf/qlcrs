@@ -46,7 +46,7 @@ In QLC+ 5: `SimpleDesk.qml`, `DMXView.qml`, `2DView.qml`, `3DView/`, `PopupDMXDu
 | stage-view-background-function | 4 | puts another picture for single functions | it changes when they start |
 | stage-view-labels | 4 5 | shows or hides the names | they are there or not |
 | stage-view-direction | 5 | looks from above, the front or a side | the plan fits |
-| stage-view-3d | 5 | looks at the stage in 3D | beams are where the heads point |
+| stage-view-3d | 5 | looks at the stage in 3D, and places fixtures with their height | beams are where the heads point |
 
 ## Dump
 

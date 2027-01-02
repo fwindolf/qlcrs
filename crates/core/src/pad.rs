@@ -292,6 +292,35 @@ impl Pad {
         }
     }
 
+    /// Where a fader of the controller would be for what the pad does now, if it counts for anything. The fine
+    /// ones move nothing far.
+    pub fn fader_at(&self, pad: &XyPad, is_used: &dyn Fn(&Trigger) -> bool) -> Option<u8> {
+        let number =
+            [&pad.pan, &pad.tilt, &pad.width, &pad.height].into_iter().position(is_used)?;
+        if self.effect(pad).is_some() {
+            let PadRange { x, y } = self.range;
+            return Some([x.0, y.0, x.1, y.1][number].min(255) as u8);
+        }
+        let PadRange { x, y } = self.fader_range();
+        let part = |at: f64, (from, to): (u16, u16)| {
+            let part = (at - f64::from(from)) / f64::from(to - from);
+            (part.clamp(0.0, 1.0) * 65535.0) as u16
+        };
+        let whole = match number {
+            0 => part(self.position.x, x),
+            1 if pad.inverted => 65535 - part(self.position.y, y),
+            1 => part(self.position.y, y),
+            _ => return None,
+        };
+        Some(whole.to_be_bytes()[0])
+    }
+
+    /// What the faders cover.
+    fn fader_range(&self) -> PadRange {
+        let range = Some(self.range).filter(|range| !range.is_empty() && !self.is_whole);
+        range.unwrap_or_default()
+    }
+
     /// A fader of the controller was moved. Returns whether it was one of the pad.
     pub fn input(
         &mut self,
@@ -322,8 +351,7 @@ impl Pad {
             1 | 3 => self.fine[number / 2] = value,
             _ => return true,
         }
-        let range = Some(self.range).filter(|range| !range.is_empty() && !self.is_whole);
-        let PadRange { x, y } = range.unwrap_or_default();
+        let PadRange { x, y } = self.fader_range();
         let place = |axis: usize, (from, to): (u16, u16), is_inverted: bool| {
             let part = f64::from(u16::from_be_bytes([self.coarse[axis], self.fine[axis]]));
             let part = if is_inverted { 65535.0 - part } else { part };

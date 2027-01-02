@@ -5,7 +5,7 @@ use std::time::Instant;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, h_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{FOREVER, Speed, Tapping, Tempo};
@@ -86,6 +86,8 @@ pub struct Speeds {
     set: Vec<SpeedSet>,
     tempo: Tempo,
     opened: Instant,
+    /// One below the other, for a narrow place.
+    is_upright: bool,
     _typed: Vec<Subscription>,
 }
 
@@ -138,7 +140,21 @@ impl Speeds {
             })
         });
         let _typed = typed.collect();
-        Self { fields, set: Vec::new(), tempo: Tempo::default(), opened: Instant::now(), _typed }
+        Self {
+            fields,
+            set: Vec::new(),
+            tempo: Tempo::default(),
+            opened: Instant::now(),
+            is_upright: false,
+            _typed,
+        }
+    }
+
+    pub fn stand_upright(&mut self, is_upright: bool, cx: &mut Context<Self>) {
+        if self.is_upright != is_upright {
+            self.is_upright = is_upright;
+            cx.notify();
+        }
     }
 
     /// Shows the times of a function or of steps.
@@ -226,9 +242,25 @@ impl Speeds {
         let is_endless = field.time == Time::Is(FOREVER);
         let has_hold = self.fields.iter().any(|field| field.part == SpeedPart::Hold);
         let can_tap = self.tempo == Tempo::Time && (field.part == SpeedPart::Hold || !has_hold);
+        let tap = can_tap.then(|| {
+            Button::new(("tap", index))
+                .label(tr!("Tap"))
+                .accessibility_label(tr!("{name}, tap", name))
+                .disabled(is_off || is_endless)
+                .on_click(cx.listener(move |this, _, _, cx| this.tap(index, cx)))
+        });
+        let (before, after) = if self.is_upright { (tap, None) } else { (None, tap) };
         h_flex()
             .gap_2()
-            .child(div().text_sm().text_color(colours(cx).ink_muted).child(name))
+            .child(
+                div()
+                    .when(self.is_upright, |name| name.flex_1())
+                    .text_sm()
+                    .text_color(colours(cx).ink_muted)
+                    .child(name),
+            )
+            // So the fields stand below each other.
+            .children(before)
             .child(
                 div()
                     .id(("speed", index))
@@ -247,15 +279,7 @@ impl Speeds {
                         this.set(index, if *endless { FOREVER } else { finite }, cx);
                     })),
             )
-            .when(can_tap, |line| {
-                line.child(
-                    Button::new(("tap", index))
-                        .label(tr!("Tap"))
-                        .accessibility_label(tr!("{name}, tap", name))
-                        .disabled(is_off || is_endless)
-                        .on_click(cx.listener(move |this, _, _, cx| this.tap(index, cx))),
-                )
-            })
+            .children(after)
     }
 }
 
@@ -263,6 +287,9 @@ impl Render for Speeds {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fields: Vec<_> =
             (0..self.fields.len()).map(|index| self.field(index, cx).into_any_element()).collect();
+        if self.is_upright {
+            return v_flex().gap_2().children(fields);
+        }
         h_flex()
             .flex_shrink_0()
             .flex_wrap()

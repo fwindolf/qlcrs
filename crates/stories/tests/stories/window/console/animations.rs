@@ -80,7 +80,7 @@ fn add(screen: &Screen, widget: Widget, cx: &mut TestAppContext) {
     screen.wait(cx, |session| {
         matches!(session.now().desk.get(&A), Some(WidgetState::Matrix(state)) if state.colours[0] == Some(RED))
     });
-    settle(cx);
+    settle(screen, cx);
 }
 
 fn operating(
@@ -261,7 +261,7 @@ fn animation_parts() {
             assert_eq!(matrix.function, Some(LOOK));
             assert_eq!(matrix.fader.control.map(|control| control.channel), Some(7));
         });
-        settle(cx);
+        settle(screen, cx);
         assert!(!is_there(screen, part("animation-fader", A), cx));
         let picker = |index| SharedString::from(format!("animation-colour-{}-{index}", A.0));
         assert!(is_there(screen, picker(3), cx));

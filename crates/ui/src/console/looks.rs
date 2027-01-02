@@ -13,11 +13,11 @@ use super::editing::names;
 use super::widgets::Around;
 use super::{Console, edits};
 use crate::shared::colour_dialog::pick_colour;
-use crate::shared::dialog::ask;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::font::QtFont;
 use crate::shared::font_dialog::pick_font;
 use crate::shared::form::Form;
+use crate::shared::sent_dialog::{Question, Taken, ask_and_send};
 use crate::theme::colours;
 use crate::theme::readable_on;
 
@@ -89,19 +89,29 @@ impl Console {
                     .into_any_element()
             })
         });
-        let this = cx.weak_entity();
+        let (this, session) = (cx.weak_entity(), self.session.clone());
         let typed = input.clone();
-        ask(title, form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
+        let take = move |_, cx: &mut App| {
             let new = typed.read(cx).value().to_string();
             if new == name {
-                return true;
+                return Taken::Nothing;
             }
-            // The console may be closed by now.
-            _ = this.update(cx, |this, cx| {
-                this.change_all(tr!("Rename"), &ids, |widget| widget.caption.clone_from(&new), cx);
+            let set = |widget: &mut Widget| widget.caption.clone_from(&new);
+            let taken = this.update(cx, |this, cx| {
+                this.if_designing(this.change_of_all(tr!("Rename"), &ids, set, cx))
             });
-            true
-        });
+            // The console may be closed by now.
+            taken.unwrap_or(Taken::Nothing)
+        };
+        let question = Question {
+            title: title.into(),
+            form: form.into(),
+            action: tr!("OK").into(),
+            width: WIDTH,
+            since: None,
+        };
+        let steps = (|_: &App| true, |_: &mut App| {});
+        ask_and_send(question, session, window, cx, steps, take, |_, _| {});
         input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);

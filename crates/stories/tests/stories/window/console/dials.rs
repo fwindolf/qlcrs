@@ -127,13 +127,13 @@ fn dial_functions() {
             duration: Some(2000),
         };
         screen.wait(cx, |session| now(session).functions == [PALETTES, LOOP].map(wanted));
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         screen.click(("dial-function", 0_usize), cx);
         screen.click("remove-functions", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).functions == [wanted(LOOP)]);
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         screen.click(("dial-function", 0_usize), cx);
         screen.press(&["main-a"], cx);
@@ -214,7 +214,7 @@ fn dial_tap() {
         use_control(screen, 7, cx);
         screen.click("tap-set-key", cx);
         screen.press(&["t"], cx);
-        settle(cx);
+        settle(screen, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| {
             let tap = &now(session).tap;
@@ -306,7 +306,7 @@ fn dial_by_controller() {
         use_control(screen, 7, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).range == (500, 3050));
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         let input = DeskAction::Input { universe: 1, channel: 7, value: 30 };
@@ -324,7 +324,7 @@ fn dial_parts() {
         screen.click("take", cx);
         let gone = [DialPart::Dial, DialPart::Tap, DialPart::Factor];
         screen.wait(cx, |session| now(session).parts.len() == ALL.len() - gone.len());
-        settle(cx);
+        settle(screen, cx);
         for what in ["dial-round", "dial-tap", "dial-halve"] {
             assert!(!is_there(screen, part(what, A), cx), "{what}");
         }

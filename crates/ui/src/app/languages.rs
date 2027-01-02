@@ -22,13 +22,19 @@ fn set(language: Language) {
     set_locale(if language.code == "pt" { "pt-BR" } else { language.code });
 }
 
-struct LanguageForm {
+pub(super) struct LanguageForm {
     /// Nothing is the language of the computer.
     chosen: Option<Language>,
 }
 
 fn all() -> impl Iterator<Item = Option<Language>> {
     [None, Some(ENGLISH)].into_iter().chain(OTHERS.map(Some))
+}
+
+impl LanguageForm {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        Self { chosen: settings(cx).language.as_deref().and_then(Language::of_locale) }
+    }
 }
 
 impl Render for LanguageForm {
@@ -63,21 +69,29 @@ pub(super) fn menu_name() -> String {
 
 impl App {
     pub(super) fn ask_for_language(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = settings(cx).language.as_deref().and_then(Language::of_locale);
-        let form = cx.new(|_| LanguageForm { chosen });
+        let form = cx.new(LanguageForm::new);
         let (asked, app) = (form.clone(), cx.entity());
         ask(tr!("Language"), form, tr!("OK"), px(360.0), window, cx, move |window, cx| {
-            let chosen = asked.read(cx).chosen;
-            change(cx, |settings| {
-                settings.language = chosen.map(|language| language.code.into());
-            });
-            let language = chosen.unwrap_or_else(Language::of_system);
-            if language != spoken() {
-                set(language);
-                app.update(cx, |app, cx| app.draw_anew(window, cx));
-            }
+            app.update(cx, |app, cx| app.take_language(&asked, window, cx));
             true
         });
+    }
+
+    pub(super) fn take_language(
+        &mut self,
+        form: &Entity<LanguageForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = form.read(cx).chosen;
+        change(cx, |settings| {
+            settings.language = chosen.map(|language| language.code.into());
+        });
+        let language = chosen.unwrap_or_else(Language::of_system);
+        if language != spoken() {
+            set(language);
+            self.draw_anew(window, cx);
+        }
     }
 
     /// Lists and fields keep the texts that they were made with, so all of them are made again.
@@ -85,9 +99,12 @@ impl App {
         self.let_go(cx);
         let places = self.places(cx);
         let had_monitor = self.monitor.is_some_and(|it| it.update(cx, |_, _, _| ()).is_ok());
+        let had_changes = self.changes.is_some_and(|it| it.update(cx, |_, _, _| ()).is_ok());
         self.close_monitor(cx);
+        self.close_changes(cx);
         self.close_detached(cx);
         let (session, page, selected) = (self.session.clone(), self.page, self.selected(cx));
+        let chapter = self.settings.as_ref().map(|settings| settings.read(cx).chapter());
         let (is_new, known_silent) = (self.is_new, self.known_silent.clone());
         window.defer(cx, move |window, cx| {
             window.replace_root(cx, |window, cx| {
@@ -96,11 +113,17 @@ impl App {
                     (app.is_new, app.known_silent) = (is_new, known_silent);
                     app.show_page(page, window, cx);
                     app.bring(selected, window, cx);
+                    if let Some(chapter) = chapter {
+                        app.show_settings(chapter, window, cx);
+                    }
                     for (page, bounds) in places {
                         app.detach(page, bounds, window, cx);
                     }
                     if had_monitor {
                         app.open_monitor(cx);
+                    }
+                    if had_changes {
+                        app.open_changes(cx);
                     }
                     app
                 });

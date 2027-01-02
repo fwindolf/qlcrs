@@ -541,6 +541,96 @@ fn a_fader_can_have_to_catch_the_slider_first() {
     }
 }
 
+/// Somebody looked for a control, and what it was moved for is another console.
+#[test]
+fn a_fader_that_moved_without_the_show_has_to_come_back() {
+    for (catch, inverted) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut fader = slider_for(DESK, starts(LOOK), control(1));
+        let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+        (slider.catch, slider.inverted) = (catch, inverted);
+        let mut rig = Rig::new(vec![(DESK, frame(None)), (A, fader)]);
+        let input = |value: u8| if inverted { 255 - value } else { value };
+        rig.after(DeskAction::Move(A, 200));
+        rig.playback.keep_out(0, 1, input(200));
+        rig.playback.keep_out(0, 1, input(85));
+        for (value, expected) in [(86, 200), (150, 200), (198, 198), (90, 90)] {
+            rig.input(1, input(value));
+            assert_eq!(rig.slider(A), expected, "{catch} {inverted}");
+        }
+    }
+}
+
+/// As long as its page is closed, nobody knows where the fader goes.
+#[test]
+fn a_fader_of_a_closed_page_has_to_catch_the_slider() {
+    let mut fader = slider_for(DESK, starts(LOOK), control(1));
+    let WidgetKind::Slider(slider) = &mut fader.kind else { unreachable!() };
+    slider.catch = true;
+    let pages = |frame: &mut Frame| {
+        frame.pages = Some(Pages {
+            pages: ["1", "2"]
+                .map(|name| Page { name: name.into(), open: Trigger::default() })
+                .into(),
+            ..Pages::default()
+        });
+    };
+    let mut rig = Rig::new(vec![(DESK, changed(frame(None), pages)), (A, on_page(0, fader))]);
+    rig.after(DeskAction::Move(A, 200));
+    rig.after(DeskAction::Turn(DESK, 1));
+    rig.playback.keep_out(0, 1, 85);
+    rig.input(1, 250);
+    rig.after(DeskAction::Turn(DESK, 0));
+    rig.input(1, 249);
+    assert_eq!(rig.slider(A), 200);
+}
+
+#[test]
+fn a_stick_that_is_let_go_while_somebody_looks_for_a_control_stops() {
+    let mut rig = with_profile();
+    rig.input(STICK, 255);
+    rig.playback.keep_out(0, STICK, 127);
+    let stopped = rig.slider(B);
+    for _ in 0..10 {
+        rig.output();
+    }
+    assert_eq!(rig.slider(B), stopped);
+}
+
+#[test]
+fn an_encoder_knows_its_direction_after_somebody_looked_for_it() {
+    let mut rig = with_profile();
+    for _ in 0..3 {
+        rig.input(WHEEL_KNOB, 65);
+    }
+    rig.playback.keep_out(0, WHEEL_KNOB, 1);
+    assert_eq!(rig.slider(C), 30);
+    rig.input(WHEEL_KNOB, 1);
+    assert_eq!(rig.slider(C), 20);
+}
+
+/// A profile that came later says that its values are no places.
+#[test]
+fn an_encoder_does_not_have_to_come_back() {
+    let mut rig = with_profile();
+    let universe = rig.history.show().universes[&0].clone();
+    rig.edit(Command::PutUniverse(0, Universe::default()));
+    rig.after(DeskAction::Move(C, 200));
+    rig.playback.keep_out(0, WHEEL_KNOB, 64);
+    rig.edit(Command::PutUniverse(0, universe));
+    rig.input(WHEEL_KNOB, 65);
+    assert_eq!(rig.slider(C), 210);
+}
+
+#[test]
+fn a_button_works_again_at_once_after_its_pad_was_looked_for() {
+    let mut rig =
+        Rig::new(vec![(DESK, frame(None)), (A, button_for(DESK, toggle(LOOK), control(1)))]);
+    rig.playback.keep_out(0, 1, 127);
+    rig.playback.keep_out(0, 1, 0);
+    assert_eq!(rig.button(A), ButtonState::Off);
+    assert_eq!(rig.input(1, 127)[DIMMER], 200);
+}
+
 #[test]
 fn an_inverted_slider_lights_up_the_other_way_round() {
     let mut fader = slider(DESK, &[(PAR, 0)]);
@@ -600,6 +690,70 @@ fn an_edit_keeps_what_the_widgets_show() {
     assert_eq!(rig.output()[DIMMER_2], 77);
     assert_eq!((rig.button(A), rig.slider(B)), (ButtonState::On, 77));
     assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+}
+
+#[test]
+fn changing_over_keeps_functions_and_what_both_consoles_have() {
+    const ONLY_HERE: WidgetId = WidgetId(4);
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, button(DESK, Some(LOOK))),
+        (B, slider(DESK, &[(PAR_2, 0)])),
+        (ONLY_HERE, slider(DESK, &[(PAR_2, 1)])),
+    ]);
+    let mut spare =
+        SpareConsole { widgets: rig.history.show().console.clone(), ..Default::default() };
+    spare.widgets.remove(&ONLY_HERE);
+    rig.edit(Command::SetSpare(Some(Box::new(spare))));
+    rig.after(DeskAction::Press(A));
+    rig.after(DeskAction::Move(B, 77));
+    let before = rig.after(DeskAction::Move(ONLY_HERE, 88));
+    let new = Command::PutWidget(C, button(DESK, Some(LOOK)));
+    rig.edit(Command::InSpare(Box::new(new)));
+    assert_eq!(rig.output(), before, "the spare console does not touch the light");
+    assert!(!rig.playback.desk().contains_key(&C));
+
+    rig.edit(Command::SwapConsoles);
+    let output = rig.output();
+    assert_eq!((output[DIMMER], output[DIMMER_2], output[DIMMER_2 + 1]), (200, 77, 0));
+    assert_eq!((rig.button(A), rig.slider(B)), (ButtonState::On, 77));
+
+    rig.edit(Command::SwapConsoles);
+    assert_eq!(rig.output(), before, "going back brings back what was let go");
+    assert_eq!(rig.slider(ONLY_HERE), 88);
+    assert_eq!(rig.after(DeskAction::Press(A))[DIMMER], 0);
+}
+
+#[test]
+fn what_the_other_console_will_show_is_known_before() {
+    let look = button(DESK, Some(LOOK));
+    let mut rig = Rig::new(vec![
+        (DESK, frame(None)),
+        (A, look.clone()),
+        (B, slider(DESK, &[(PAR_2, 0)])),
+        (C, slider(DESK, &[(PAR_2, 1)])),
+    ]);
+    let mut spare =
+        SpareConsole { widgets: rig.history.show().console.clone(), ..Default::default() };
+    spare.widgets.remove(&C);
+    spare.widgets.insert(WidgetId(40), look);
+    rig.edit(Command::SetSpare(Some(Box::new(spare))));
+    rig.after(DeskAction::Press(A));
+    rig.after(DeskAction::Move(B, 77));
+    rig.after(DeskAction::Move(C, 88));
+    let mut left = DeskState::new();
+    for _ in 0..2 {
+        let now = rig.playback.desk().clone();
+        let show = rig.history.show();
+        let mut other = show.clone();
+        other.swap_consoles();
+        let mut opened = Playback::default();
+        opened.set_plan(Arc::new(Plan::new(&other)));
+        let expected = desk_after_change_over(show, opened.desk(), &now, &left, |id| id == LOOK);
+        left = now;
+        rig.edit(Command::SwapConsoles);
+        assert_eq!(*rig.playback.desk(), expected);
+    }
 }
 
 #[test]
@@ -790,12 +944,16 @@ fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
     ];
     let mut rig = Rig::new(widgets);
     rig.playback.take_lights();
-    assert_eq!(PadLights::usual(rig.history.show()), Some(dim));
+    assert_eq!(PadLights::usual(rig.history.show(), false), Some(dim));
     let before = rig.history.show().clone();
 
     let new = lights(2, 5, Some(10));
     rig.history
-        .apply("test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .apply(
+            "test",
+            "Lights",
+            vec![Command::ChangePadLights { from: dim, to: new, by_layout: false }],
+        )
         .unwrap();
     rig.playback.set_plan(Arc::new(Plan::new(rig.history.show())));
     let shown = rig.playback.take_lights();
@@ -807,7 +965,7 @@ fn the_usual_pad_lights_change_for_all_buttons_but_the_exceptions() {
     let console = &rig.history.show().console;
     assert!(kept.iter().all(|id| console[id] == before.console[id]));
 
-    rig.history.undo();
+    rig.history.undo().unwrap();
     assert_eq!(rig.history.show(), &before);
 }
 
@@ -818,7 +976,7 @@ fn pad_lights_that_no_button_has_cannot_change() {
     let error = history.apply(
         "test",
         "Lights",
-        vec![Command::ChangePadLights { from: lights, to: lights }],
+        vec![Command::ChangePadLights { from: lights, to: lights, by_layout: false }],
     );
     assert_eq!(error, Err(CommandError::NoPads));
 }

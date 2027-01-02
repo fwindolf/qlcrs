@@ -277,10 +277,14 @@ fn feedback_defaults() {
 
     let new = lights(Some(2), Some(5), Some(10));
     file.engine
-        .apply("Test", "Lights", vec![Command::ChangePadLights { from: dim, to: new }])
+        .apply(
+            "Test",
+            "Lights",
+            vec![Command::ChangePadLights { from: dim, to: new, by_layout: false }],
+        )
         .unwrap();
     let saved = read_project(&file.save("new.qxw").unwrap(), &Library::default()).unwrap().show;
-    assert_eq!(PadLights::usual(&saved), Some(new));
+    assert_eq!(PadLights::usual(&saved, false), Some(new));
     let lights = [1, 2, 3].map(|id| saved.console[&WidgetId(id)].pad().unwrap().lights());
     assert_eq!(lights, [new, new, own]);
 }

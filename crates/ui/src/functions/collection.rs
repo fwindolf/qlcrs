@@ -1,5 +1,7 @@
 //! The editor of a collection: which functions it starts.
 
+mod modern;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -9,17 +11,18 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{SelectionChange, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{FunctionId, FunctionKind, Show};
+use qlcrs_core::{Fixture, FixtureId, FunctionId, FunctionKind, Show};
 use qlcrs_language::{count, tr};
 
 use super::edits::{change_function, leading_to};
+use super::inspector::{has_inspector, watch_room};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_rows::hint_sign;
 use crate::shared::function_tree::{kind_of, name_of};
-use crate::shared::look::{Hint, Look, hint_of};
+use crate::shared::look::{Hint, Look, hint_of, hints_of};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
 use crate::shared::parts::{empty, test_switch, tool, toolbar};
@@ -28,6 +31,10 @@ use crate::theme::{colours, sizes};
 actions!(collection_editor, [RemoveMembers]);
 
 const LIST: &str = "MemberList";
+/// The width of a column for a model.
+const MODEL: Pixels = px(112.0);
+/// Of the column for the names.
+const NAME: Pixels = px(240.0);
 
 pub fn bindings() -> [KeyBinding; 1] {
     [KeyBinding::new("delete", RemoveMembers, Some(LIST))]
@@ -42,6 +49,8 @@ pub struct CollectionEditor {
     show: Arc<Show>,
     members: Vec<FunctionId>,
     list: Entity<TableState<Members>>,
+    has_inspector: bool,
+    _room: [Subscription; 2],
 }
 
 impl CollectionEditor {
@@ -69,7 +78,17 @@ impl CollectionEditor {
         let selection = list.read(cx).selection_events().clone();
         cx.subscribe(&selection, |_, _, _: &SelectionChange, cx| cx.notify()).detach();
         let (show, members) = Default::default();
-        let mut this = Self { session, function, name, tester, show, members, list };
+        let mut this = Self {
+            session,
+            function,
+            name,
+            tester,
+            show,
+            members,
+            list,
+            has_inspector: has_inspector(window, cx),
+            _room: watch_room(window, cx, Self::arrange),
+        };
         this.follow(cx);
         this
     }
@@ -83,13 +102,17 @@ impl CollectionEditor {
         };
         if !Arc::ptr_eq(show, &self.show) || members != self.members {
             (self.show, self.members) = (show.clone(), members.to_vec());
-            let rows = Members::of(&self.show, &self.members);
-            self.list.update(cx, |list, cx| {
-                *list.delegate_mut() = rows;
-                list.refresh(cx);
-            });
+            self.list_members(cx);
         }
         cx.notify();
+    }
+
+    fn list_members(&self, cx: &mut Context<Self>) {
+        let rows = Members::of(&self.show, &self.members, self.has_inspector);
+        self.list.update(cx, |list, cx| {
+            *list.delegate_mut() = rows;
+            list.refresh(cx);
+        });
     }
 
     fn selected(&self, cx: &App) -> BTreeSet<usize> {
@@ -155,13 +178,34 @@ impl CollectionEditor {
         }
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn test_tool(&self, cx: &mut Context<Self>) -> Button {
         let runs = self.tester.read(cx).is_running(cx);
         let can_test = !self.session.read(cx).now().live.operating;
+        test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
+            this.tester.update(cx, |tester, cx| match runs {
+                true => tester.stop(cx),
+                false => tester.start(cx),
+            });
+        }))
+    }
+
+    /// Remove, up and down.
+    fn member_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let selected = self.selected(cx);
         let any = !selected.is_empty();
         let up = any && !selected.contains(&0);
         let down = any && !selected.contains(&(self.members.len().saturating_sub(1)));
+        [
+            tool("remove-members", QlcIcon::Remove, tr!("Remove"), any)
+                .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+            tool("member-up", QlcIcon::Up, tr!("Move up"), up)
+                .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::Start, cx))),
+            tool("member-down", QlcIcon::Down, tr!("Move down"), down)
+                .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::End, cx))),
+        ]
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .flex_shrink_0()
             .p_1()
@@ -169,28 +213,12 @@ impl CollectionEditor {
             .border_l_1()
             .border_color(colours(cx).line)
             .bg(colours(cx).surface)
-            .child(test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.tester.update(cx, |tester, cx| match runs {
-                    true => tester.stop(cx),
-                    false => tester.start(cx),
-                });
-            })))
+            .child(self.test_tool(cx))
             .child(
                 tool("add-members", QlcIcon::Add, tr!("Add functions"), true)
                     .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
             )
-            .child(
-                tool("remove-members", QlcIcon::Remove, tr!("Remove"), any)
-                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
-            )
-            .child(
-                tool("member-up", QlcIcon::Up, tr!("Move up"), up)
-                    .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::Start, cx))),
-            )
-            .child(
-                tool("member-down", QlcIcon::Down, tr!("Move down"), down)
-                    .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::End, cx))),
-            )
+            .children(self.member_tools(cx))
     }
 }
 
@@ -213,21 +241,20 @@ impl Render for CollectionEditor {
                 .accessibility_label(tr!("Functions of the collection"))
                 .into_any_element(),
         };
-        v_flex().size_full().child(toolbar(cx).child(self.name.clone())).child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_stretch()
-                .child(
-                    div()
-                        .key_context(LIST)
-                        .on_action(cx.listener(|this, _: &RemoveMembers, _, cx| this.remove(cx)))
-                        .flex_1()
-                        .min_w_0()
-                        .child(list),
-                )
-                .child(self.tools(cx)),
-        )
+        let list = div()
+            .key_context(LIST)
+            .on_action(cx.listener(|this, _: &RemoveMembers, _, cx| this.remove(cx)))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(list);
+        if self.has_inspector {
+            return self.modern(list, cx);
+        }
+        v_flex()
+            .size_full()
+            .child(toolbar(cx).child(self.name.clone()))
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(list).child(self.tools(cx)))
     }
 }
 
@@ -236,13 +263,26 @@ struct Member {
     icon: Option<QlcIcon>,
     name: SharedString,
     hint: Hint,
+    /// What it does to the fixtures of each model, in the modern look.
+    parts: BTreeMap<SharedString, Part>,
+}
+
+/// The fixtures of one model that a function controls.
+#[derive(Clone, Default)]
+struct Part {
+    fixtures: BTreeSet<FixtureId>,
+    hint: Option<Hint>,
 }
 
 #[derive(Default)]
-struct Members(Vec<Member>);
+struct Members {
+    rows: Vec<Member>,
+    /// A column for each model of fixture that a member controls.
+    models: Vec<SharedString>,
+}
 
 impl Members {
-    fn of(show: &Show, members: &[FunctionId]) -> Self {
+    fn of(show: &Show, members: &[FunctionId], has_models: bool) -> Self {
         let looks: BTreeMap<_, _> =
             (show.fixtures.iter()).map(|(&id, fixture)| (id, Look::new(show, fixture))).collect();
         let member = |&id: &FunctionId| {
@@ -253,49 +293,87 @@ impl Members {
                 name: function
                     .map_or(tr!("Missing").into(), |function| name_of(id, function).into()),
                 hint: hint_of(show, &looks, id),
+                parts: if has_models { parts_of(show, &looks, id) } else { BTreeMap::new() },
             }
         };
-        Self(members.iter().map(member).collect())
+        let rows: Vec<_> = members.iter().map(member).collect();
+        let mut models: Vec<SharedString> = Vec::new();
+        for model in show.fixtures.values().map(|fixture| model_of(show, fixture)) {
+            if !models.contains(&model) && rows.iter().any(|row| row.parts.contains_key(&model)) {
+                models.push(model);
+            }
+        }
+        Self { rows, models }
     }
+}
+
+fn model_of(show: &Show, fixture: &Fixture) -> SharedString {
+    let model = show.definitions.get(&fixture.def).map(|def| def.model.clone());
+    model.unwrap_or_else(|| fixture.def.0.clone()).into()
+}
+
+fn parts_of(
+    show: &Show,
+    looks: &BTreeMap<FixtureId, Look>,
+    id: FunctionId,
+) -> BTreeMap<SharedString, Part> {
+    let mut parts: BTreeMap<SharedString, Part> = BTreeMap::new();
+    for (id, hint) in hints_of(show, looks, id) {
+        let Some(fixture) = show.fixtures.get(&id) else { continue };
+        let part = parts.entry(model_of(show, fixture)).or_default();
+        part.fixtures.insert(id);
+        part.hint = Some(match part.hint.take() {
+            None => hint,
+            Some(before) => before.and(hint),
+        });
+    }
+    parts
 }
 
 impl TableDelegate for Members {
     fn columns_count(&self, _: &App) -> usize {
-        1
+        1 + self.models.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
-    fn column(&self, _: usize, _: &App) -> Column {
-        Column::new("function", tr!("Function")).paddings(Edges {
+    fn column(&self, column: usize, _: &App) -> Column {
+        if let Some(model) = column.checked_sub(1).and_then(|index| self.models.get(index)) {
+            return Column::new(model.clone(), model.clone()).width(MODEL);
+        }
+        Column::new("function", tr!("Function")).width(NAME).min_width(NAME).paddings(Edges {
             left: px(8.0),
             right: px(8.0),
             ..Edges::default()
         })
     }
 
-    fn fill_column(&self, _: usize, _: &App) -> bool {
-        true
+    fn fill_column(&self, column: usize, _: &App) -> bool {
+        column == 0
     }
 
     fn row_key(&self, row: usize, _: &App) -> Option<SelectionKey> {
-        self.0.get(row).map(|member| u64::from(member.id.0).into())
+        self.rows.get(row).map(|member| u64::from(member.id.0).into())
     }
 
-    fn cell_label(&self, row: usize, _: usize, _: &App) -> Option<SharedString> {
-        self.0.get(row).map(|member| member.name.clone())
+    fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
+        self.rows.get(row).filter(|_| column == 0).map(|member| member.name.clone())
     }
 
     fn render_td(
         &mut self,
         row: usize,
-        _: usize,
+        column: usize,
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(member) = self.0.get(row) else { return Empty.into_any_element() };
+        let Some(member) = self.rows.get(row) else { return Empty.into_any_element() };
+        if let Some(model) = column.checked_sub(1) {
+            let part = self.models.get(model).and_then(|model| member.parts.get(model));
+            return part.map_or_else(|| Empty.into_any_element(), |part| part.sign(cx));
+        }
         let name = member.name.clone();
         h_flex()
             .id(("member", member.id.0 as usize))
@@ -305,7 +383,7 @@ impl TableDelegate for Members {
             .gap_2()
             .children(member.icon.map(QlcIcon::image))
             .child(div().min_w_0().truncate().child(member.name.clone()))
-            .children(hint_sign(&member.hint, cx))
+            .children(self.models.is_empty().then(|| hint_sign(&member.hint, cx)).flatten())
             .into_any_element()
     }
 
@@ -355,6 +433,30 @@ mod tests {
             let modifiers = Modifiers::secondary_key(cx);
             let options = ClickOptions::new().with_modifiers(modifiers);
             window.click_with_options(("member", member.0 as usize), options, cx);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_modern_look_tells_what_each_member_does(cx: &mut TestAppContext) {
+        let (screen, _) = open("collection-modern", cx);
+        screen.show_modern(cx);
+        screen.session.update(cx, |session, cx| {
+            let function = collection(&[SCENE, LOOP]);
+            session.edit("Add".into(), vec![Command::PutFunction(ALL, function)], cx);
+        });
+        wait_for(&screen, &[SCENE, LOOP], cx);
+        screen.click(("function", ALL.0 as usize), cx);
+
+        screen.click(("member", SCENE.0 as usize), cx);
+        screen.click("member-down", cx);
+        wait_for(&screen, &[LOOP, SCENE], cx);
+        screen.session.update(cx, |session, _| session.scene_tools.shows_faders = false);
+        screen.click("open-member", cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("open-member").is_none());
+            assert!(window.try_find("scene-fixtures").is_some());
         })
         .unwrap();
     }

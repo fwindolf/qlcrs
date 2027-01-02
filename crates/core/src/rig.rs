@@ -185,11 +185,11 @@ pub fn change_fixture(
             commands.push(Command::PutFunction(function_id, left));
         }
     }
-    for (&widget_id, widget) in &show.console {
+    for (in_spare, widget_id, widget) in show.widgets_of_both() {
         if !widget.channels().all(|channel| stays(&channel)) {
             let mut left = widget.clone();
             left.retain_channels(stays);
-            commands.push(Command::PutWidget(widget_id, left));
+            commands.push(Command::put_widget(in_spare, widget_id, left));
         }
     }
     for (group_id, group) in &show.channels_groups {

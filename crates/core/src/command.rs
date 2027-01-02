@@ -5,13 +5,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::channels_group;
-use crate::console::{PadLights, check_widget};
+use crate::console::{PadLights, check_console, check_widget};
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
-    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
-    GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor, Palette,
-    PaletteId, PatternRef, Place, Scene, Show, StagePlan, StageView, UNIVERSE_SIZE, Universe,
-    Values, Widget, WidgetId,
+    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureLook, Function, FunctionId,
+    FunctionKind, GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor,
+    Palette, PaletteId, PatternRef, Place, RoomScan, Scene, Scope, Show, SpareConsole, StagePlan,
+    StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -32,6 +32,8 @@ pub enum Command {
     RemoveFixture(FixtureId),
     /// Choosing the view of a flat plan also moves the places to where they are then.
     SetStagePlan(StagePlan),
+    /// `None` leaves the stage without a room.
+    SetScan(Option<RoomScan>),
     SetMonitor(Monitor),
     /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
     /// it is not on the stage.
@@ -66,6 +68,8 @@ pub enum Command {
     SetConsoleSize(ConsoleSize),
     SetGrandMaster(GrandMaster),
     SetBeats(Beats),
+    /// Chooses what no agent may change.
+    SetLocks(BTreeSet<Scope>),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
     /// Also removes everything in the widget.
@@ -75,7 +79,15 @@ pub enum Command {
     ChangePadLights {
         from: PadLights,
         to: PadLights,
+        /// Leaves out keys with lights of their own.
+        by_layout: bool,
     },
+    /// Changes widgets, pad lights or the size in the console that is not in use.
+    InSpare(Box<Command>),
+    /// Adds, replaces or removes the console that is not in use.
+    SetSpare(Option<Box<SpareConsole>>),
+    /// Puts the console into use that was not. Functions go on, and so does what both have.
+    SwapConsoles,
     /// Connects a universe to devices, or replaces its connections.
     PutUniverse(u16, Universe),
     /// Only removes the connections. The fixtures in the universe stay.
@@ -93,6 +105,9 @@ pub enum Command {
     PutLayout(Arc<ControllerLayout>),
     /// By the name of its profile.
     RemoveLayout(String),
+    /// Says what a fixture type looks like, in place of another look for it. It can stay without the type.
+    PutLook(Arc<FixtureLook>),
+    RemoveLook(DefKey),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -133,6 +148,9 @@ pub enum CommandError {
     PaletteInUse(PaletteId),
     UnknownUniverse(u16),
     UnknownWidget(WidgetId),
+    NoSpareConsole,
+    /// The spare console only has widgets and a size.
+    NotForSpare,
     /// No button has a pad with these lights.
     NoPads,
     /// The lower limit is above the upper one, or the value is not between them.
@@ -157,6 +175,11 @@ pub enum CommandError {
     UnknownMidiTemplate(String),
     UnknownProfile(String),
     UnknownLayout(String),
+    UnknownLook(DefKey),
+    WrongLook {
+        def: DefKey,
+        problem: String,
+    },
     WrongLayout {
         profile: String,
         problems: LayoutProblems,
@@ -164,6 +187,7 @@ pub enum CommandError {
     ModifierInUse(String),
     /// A side of the stage is 0 or too long.
     InvalidStage,
+    InvalidScan,
     /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
     /// missing, or a value is not possible.
     InvalidPlace(FixtureId),
@@ -212,6 +236,8 @@ impl fmt::Display for CommandError {
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
+            Self::NoSpareConsole => write!(f, "there is no second console"),
+            Self::NotForSpare => write!(f, "this does not belong to a console"),
             Self::NoPads => write!(f, "no button has a pad with these lights"),
             Self::NotATime(id) => write!(f, "clock {} has a time after midnight", id.0),
             Self::TooManyBands(id) => {
@@ -242,8 +268,13 @@ impl fmt::Display for CommandError {
                 let problems = problems.to_string();
                 write!(f, "the layout of {profile} is wrong: {}", problems.trim_end_matches('.'))
             }
+            Self::UnknownLook(DefKey(def)) => write!(f, "{def} has no look in the show"),
+            Self::WrongLook { def: DefKey(def), problem } => {
+                write!(f, "the look of {def} is wrong: {problem}")
+            }
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
+            Self::InvalidScan => write!(f, "the scan of the room has no file, size or direction"),
             Self::InvalidStage => {
                 write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
             }
@@ -265,6 +296,28 @@ impl fmt::Display for CommandError {
 impl std::error::Error for CommandError {}
 
 impl Command {
+    /// Puts a widget into the console in use or into the spare one.
+    pub fn put_widget(in_spare: bool, id: WidgetId, widget: Widget) -> Self {
+        let put = Self::PutWidget(id, widget);
+        if in_spare { Self::InSpare(Box::new(put)) } else { put }
+    }
+
+    /// The same command for the console that is not in use. It stays as it is if it is about something else.
+    pub fn for_spare(self) -> Self {
+        if self.is_for_console() { Self::InSpare(Box::new(self)) } else { self }
+    }
+
+    /// Whether it changes what each console has of its own.
+    fn is_for_console(&self) -> bool {
+        matches!(
+            self,
+            Self::PutWidget(..)
+                | Self::RemoveWidget(_)
+                | Self::ChangePadLights { .. }
+                | Self::SetConsoleSize(_)
+        )
+    }
+
     /// Applies the command and returns the commands that undo it, in the order to run them.
     ///
     /// The show is unchanged when this returns an error.
@@ -346,13 +399,19 @@ impl Command {
                         function.remove_fixture(*id);
                     }
                 }
-                for (widget_id, widget) in &mut show.console {
+                for (in_spare, widget_id, widget) in show.widgets_of_both_mut() {
                     if widget.uses_fixture(*id) {
-                        undo.push(Self::PutWidget(*widget_id, widget.clone()));
+                        undo.push(Self::put_widget(in_spare, widget_id, widget.clone()));
                         widget.remove_fixture(*id);
                     }
                 }
                 Ok(undo)
+            }
+            Self::SetScan(scan) => {
+                if scan.as_ref().is_some_and(|scan| !scan.is_valid()) {
+                    return Err(CommandError::InvalidScan);
+                }
+                Ok(vec![Self::SetScan(std::mem::replace(&mut show.scan, scan.clone()))])
             }
             Self::SetStagePlan(plan) => {
                 if !plan.is_valid() {
@@ -413,7 +472,10 @@ impl Command {
             Self::RemoveScript(name) => {
                 let mut matrices = matrices(show);
                 if matrices.any(|matrix| matrix.pattern == PatternRef::Script(name.clone()))
-                    || show.console.values().flat_map(Widget::scripts).any(|used| used == name)
+                    || show
+                        .widgets_of_both()
+                        .flat_map(|(.., it)| it.scripts())
+                        .any(|used| used == name)
                 {
                     return Err(CommandError::ScriptInUse(name.clone()));
                 }
@@ -506,9 +568,9 @@ impl Command {
                     undo.push(Self::SetMonitor(show.monitor.clone()));
                     show.monitor.remove_function(*id);
                 }
-                for (widget_id, widget) in &mut show.console {
+                for (in_spare, widget_id, widget) in show.widgets_of_both_mut() {
                     if widget.functions().any(|function| function == *id) {
-                        undo.push(Self::PutWidget(*widget_id, widget.clone()));
+                        undo.push(Self::put_widget(in_spare, widget_id, widget.clone()));
                         widget.remove_function(*id);
                     }
                 }
@@ -541,9 +603,9 @@ impl Command {
                 }
                 Ok(undo)
             }
-            Self::ChangePadLights { from, to } => {
+            Self::ChangePadLights { from, to, by_layout } => {
                 let mut undo = Vec::new();
-                for id in show.pads_with_kinds() {
+                for id in show.pads_with_kinds(*by_layout) {
                     let Some(widget) = show.console.get_mut(&id) else { continue };
                     if widget.pad().is_some_and(|pad| pad.lights() == *from) {
                         undo.push(Self::PutWidget(id, widget.clone()));
@@ -555,6 +617,33 @@ impl Command {
                 }
                 Ok(undo)
             }
+            Self::InSpare(command) => {
+                if !command.is_for_console() {
+                    return Err(CommandError::NotForSpare);
+                }
+                if !show.swap_consoles() {
+                    return Err(CommandError::NoSpareConsole);
+                }
+                let undo = command.apply(show);
+                show.swap_consoles();
+                Ok(undo?.into_iter().map(|command| Self::InSpare(Box::new(command))).collect())
+            }
+            Self::SetSpare(spare) => {
+                let old = std::mem::replace(&mut show.spare, spare.as_deref().cloned());
+                if show.swap_consoles() {
+                    let checked = check_console(show);
+                    show.swap_consoles();
+                    if let Err(error) = checked {
+                        show.spare = old;
+                        return Err(error);
+                    }
+                }
+                Ok(vec![Self::SetSpare(old.map(Box::new))])
+            }
+            Self::SwapConsoles => match show.swap_consoles() {
+                true => Ok(vec![Self::SwapConsoles]),
+                false => Err(CommandError::NoSpareConsole),
+            },
             Self::SetStartup(startup) => {
                 if let Some(id) = startup.filter(|id| !show.functions.contains_key(id)) {
                     return Err(CommandError::UnknownFunction(id));
@@ -569,6 +658,9 @@ impl Command {
             }
             Self::SetBeats(beats) => {
                 Ok(vec![Self::SetBeats(std::mem::replace(&mut show.beats, *beats))])
+            }
+            Self::SetLocks(locks) => {
+                Ok(vec![Self::SetLocks(std::mem::replace(&mut show.locks, locks.clone()))])
             }
             Self::PutUniverse(id, universe) => {
                 Ok(vec![match show.universes.insert(*id, universe.clone()) {
@@ -626,6 +718,19 @@ impl Command {
                 let old = show.layouts.remove(name);
                 let old = old.ok_or_else(|| CommandError::UnknownLayout(name.clone()))?;
                 Ok(vec![Self::PutLayout(old)])
+            }
+            Self::PutLook(look) => {
+                let key = look.key();
+                let wrong = |problem| CommandError::WrongLook { def: key.clone(), problem };
+                look.check().map_err(wrong)?;
+                Ok(vec![match show.looks.insert(key.clone(), look.clone()) {
+                    Some(old) => Self::PutLook(old),
+                    None => Self::RemoveLook(key),
+                }])
+            }
+            Self::RemoveLook(key) => {
+                let old = show.looks.remove(key);
+                Ok(vec![Self::PutLook(old.ok_or_else(|| CommandError::UnknownLook(key.clone()))?)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =
@@ -690,7 +795,7 @@ fn check_uses(show: &Show, id: FixtureId, channels: u16) -> Result<(), CommandEr
         check_values(id, channels, function)?;
     }
     let groups = show.channels_groups.iter().flat_map(|(_, group)| &group.channels).copied();
-    let mut used = show.console.values().flat_map(Widget::channels).chain(groups);
+    let mut used = show.widgets_of_both().flat_map(|(.., widget)| widget.channels()).chain(groups);
     match used.find(|(fixture, channel)| *fixture == id && *channel >= channels) {
         Some((fixture, channel)) => Err(CommandError::UnknownChannel { fixture, channel }),
         None => Ok(()),

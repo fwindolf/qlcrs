@@ -1,8 +1,10 @@
 //! The virtual console: shows it as it was built, and operates it with the mouse and the keyboard.
 //! What a widget does is decided by the engine. In design mode, the same view builds it.
 
+mod agents;
 mod animation;
 mod animation_form;
+mod both;
 mod button;
 mod clock;
 mod clock_form;
@@ -16,16 +18,20 @@ mod fade;
 mod frame;
 mod go;
 mod looks;
+mod many;
 mod master;
 mod matrix;
+mod modern;
 mod pad;
 mod pad_form;
 mod pad_picture;
 mod pads;
+mod picture;
 mod preset;
 mod properties;
 mod sizes;
 mod slider;
+mod swap;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -40,6 +46,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{h_flex, v_flex};
@@ -49,19 +56,27 @@ use qlcrs_api::Request;
 use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 use qlcrs_language::tr;
 
+pub use self::both::Consoles;
 use self::cue::{CueViews, Widening};
 use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
+pub use self::editing::{kind_name, names};
 use self::fade::{Fader, SHORTEST};
+use self::many::Many;
 use self::pad::{Nudged, Pulling};
-pub use self::tools::{AskWizard, CONTEXT, Edit, bindings};
+pub use self::pads::{Changed, Settings};
+pub use self::picture::compare_consoles;
+pub use self::tools::{AskSettings, AskWizard, CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use self::zoom::{Room, is_zoom};
+use crate::functions::inspector::{has_inspector, watch_room};
 use crate::session::{Session, Status};
 use crate::shared::fader::Travel;
 use crate::shared::follow::follow_mouse;
 use crate::shared::keys;
 use crate::shared::scaled::{scaled, unit};
+use crate::shared::typed_field::TypedField;
+use crate::theme::colours;
 
 /// With Shift, a slider moves this many times slower than the hand.
 const FINE: f32 = 8.0;
@@ -96,6 +111,8 @@ pub struct Console {
     pub close_button: Option<Bounds<Pixels>>,
     /// The page that the engine had open last. A controller can open another one.
     engine_page: Option<WidgetId>,
+    /// While the engine has not answered which page the user opened last.
+    opening_page: Option<Task<()>>,
     focus: FocusHandle,
     /// What is being typed into the console.
     typing: Option<Typing>,
@@ -123,7 +140,13 @@ pub struct Console {
     /// Whether a window asked something about this project.
     has_asked: bool,
     scroll: ScrollHandle,
-    _window: Subscription,
+    has_inspector: bool,
+    is_menu_open: bool,
+    /// The name of the selected widgets beside the console, and which widgets it is about.
+    caption: TypedField,
+    captioned: Vec<WidgetId>,
+    many: Many,
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -216,6 +239,25 @@ impl Console {
                 this.let_go(cx);
             }
         });
+        let caption = cx.new(|cx| InputState::new(window, cx));
+        let mut subscriptions = vec![
+            active,
+            cx.subscribe_in(&caption, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.keep_typed(cx);
+                }
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.leave_fields(window, cx);
+                }
+            }),
+            cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+                this.show_caption(window, cx);
+                this.follow_many(window, cx);
+            }),
+        ];
+        let (many, taken) = Many::new(window, cx);
+        subscriptions.extend(taken);
+        subscriptions.extend(watch_room(window, cx, Self::arrange));
         let mut this = Self {
             session,
             layers: Layers::default(),
@@ -228,6 +270,7 @@ impl Console {
             collapsed: BTreeMap::new(),
             close_button: None,
             engine_page: None,
+            opening_page: None,
             focus: cx.focus_handle(),
             typing: None,
             fitted: None,
@@ -246,7 +289,12 @@ impl Console {
             opened: 0,
             has_asked: false,
             scroll: ScrollHandle::new(),
-            _window: active,
+            has_inspector: has_inspector(window, cx),
+            is_menu_open: false,
+            caption: TypedField::new(caption),
+            captioned: Vec::new(),
+            many,
+            _subscriptions: subscriptions,
         };
         this.follow(window, cx);
         this
@@ -425,13 +473,44 @@ impl Console {
     fn open(&mut self, page: WidgetId, cx: &mut Context<Self>) {
         if self.page != Some(page) {
             self.show_page(page, cx);
-            self.operate(DeskAction::OpenPage(page), cx);
+            let request = Request::Operate(DeskAction::OpenPage(page));
+            let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+            self.opening_page = Some(cx.spawn(async move |this, cx| {
+                // The user was told if the engine refused it or is gone.
+                _ = answer.await;
+                _ = this.update(cx, |this, cx| {
+                    this.opening_page = None;
+                    this.follow_page(cx);
+                    cx.notify();
+                });
+            }));
         }
     }
 
-    /// Shows the page that a controller or another window has opened. An answer of the engine that is older
-    /// than the last click changes nothing.
+    /// Opens the page of the widget, also in frames around it, and selects it.
+    pub fn bring_to_sight(&mut self, id: WidgetId, cx: &mut Context<Self>) {
+        let show = self.session.read(cx).now().show.clone();
+        let Some(mut widget) = show.console.get(&id) else { return };
+        let mut outer = id;
+        while let Some((around, frame)) =
+            widget.parent.and_then(|id| Some((id, show.console.get(&id)?)))
+        {
+            if !widgets::is_page(frame) && self.open_page(Some(around), cx) != widget.page {
+                self.operate(DeskAction::Turn(around, widget.page), cx);
+            }
+            (outer, widget) = (around, frame);
+        }
+        self.open(outer, cx);
+        self.editing.selected = vec![id];
+        cx.notify();
+    }
+
+    /// Shows the page that a controller or another window has opened. What the engine tells before it knows the
+    /// last click changes nothing, or a button that is held on the new page would be let go.
     fn follow_page(&mut self, cx: &mut Context<Self>) {
+        if self.opening_page.is_some() {
+            return;
+        }
         let desk = &self.session.read(cx).now().desk;
         let is_open =
             |id: &&WidgetId| matches!(desk.get(id), Some(WidgetState::Frame { open: true, .. }));
@@ -465,7 +544,9 @@ impl Console {
         if let Some(page) = self.page_with_key(&names, cx) {
             self.open(page, cx);
             // Not on the tab that was clicked last, which would look open.
-            self.focus.focus(window, cx);
+            if self.is_on_screen {
+                self.focus.focus(window, cx);
+            }
             return;
         }
         let shift = window.modifiers().shift;
@@ -585,8 +666,12 @@ impl Render for Console {
             .when(!is_connected, |board| board.opacity(OFF))
             .children(self.draw_inside(None, 0, &around, cx))
             .children(self.draw_selection(cx))
+            .children(self.draw_agent_signs(cx))
             .children(self.draw_close_button(cx));
-        let tools = self.is_designing().then(|| self.tools(cx));
+        let is_modern = self.has_inspector && !self.session.read(cx).is_kiosk();
+        let tools = (self.is_designing() && !is_modern).then(|| self.tools(cx));
+        let beside = (self.is_designing() && is_modern).then(|| self.beside(cx));
+        let foot = is_modern.then(|| self.foot(cx));
         let scrolled = div()
             .id("console")
             .test_support()
@@ -619,19 +704,29 @@ impl Render for Console {
             .children(tools)
             .children(self.page_tabs(cx))
             .child(
-                h_flex().flex_1().min_h_0().items_stretch().child(self.side(window, cx)).child(
-                    div()
-                        .id("console-area")
-                        .flex_1()
-                        .min_w_0()
-                        .relative()
-                        .child(scrolled)
-                        // Before the scroll bars, so that they get their clicks first.
-                        .child(self.follow_pointer(cx))
-                        .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
-                        .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.side(window, cx))
+                    .child(
+                        div()
+                            .id("console-area")
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .bg(colours(cx).page)
+                            .child(scrolled)
+                            // Before the scroll bars, so that they get their clicks first.
+                            .child(self.follow_pointer(cx))
+                            .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
+                            .context_menu(move |menu, window, cx| {
+                                Self::menu(&this, menu, window, cx)
+                            }),
+                    )
+                    .children(beside),
             )
+            .children(foot)
     }
 }
 

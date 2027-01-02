@@ -23,6 +23,13 @@ of the folder you name:
 
 The workflow "Package" builds a folder for Windows that needs no installation, and tries it there. It stays with the
 run for some days.
+"Release" does the same for a commit whose CI is green, and publishes the result as a pre-release, which can be
+downloaded without an account:
+
+    gh workflow run release.yml -f commit=<commit>
+
+On another branch than main, somebody has to start CI first: `gh workflow run ci.yml --ref <branch>`.
+"Download" then tries what was published as its user would, also over an older package.
 
 It takes the options of QLC+ 4, such as `--operate`, `--kiosk` and `--fullscreen`; `--help` lists them. On Windows
 only a debug build can show that list.
@@ -48,6 +55,15 @@ kept until it is saved or replaced by another new one.
 
 It keeps playing without a client. Clients such as the user interface connect to it through
 `crates/api`.
+
+`qlcrs-mcp` lets an agent look at the open show and edit it, over the
+[Model Context Protocol](https://modelcontextprotocol.io). The program of the agent starts it and talks to it over
+standard input and output, while QLCrs is running on the same computer. Most of them take it like this:
+
+    { "mcpServers": { "qlcrs": { "command": "<full path>/target/debug/qlcrs-mcp" } } }
+
+What the agent adds is there at once, and what changes something of the user usually waits until they accept it. Each
+task of the agent can be undone as a whole.
 
 Every kind of device has its own adapter program, which the engine restarts when it fails.
 Scripts run in programs of their own, too, so that they cannot end the engine: one for each script of QLC+ 5, and a

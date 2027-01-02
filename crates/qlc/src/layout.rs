@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use qlcrs_core::{ControllerLayout, LayoutProblems};
 
 use crate::Error;
@@ -6,10 +8,13 @@ use crate::Error;
 const LONGEST: usize = 1 << 20;
 
 /// Those that come with QLCrs. Each is for a profile of QLC+.
-pub(crate) const SHIPPED: [&str; 2] = [
-    include_str!("../layouts/Akai-APCMini-mk2.layout.json"),
-    include_str!("../layouts/KORG-nanoKONTROL2.layout.json"),
-];
+pub(crate) static SHIPPED: LazyLock<[ControllerLayout; 2]> = LazyLock::new(|| {
+    [
+        include_str!("../layouts/Akai-APCMini-mk2.layout.json"),
+        include_str!("../layouts/KORG-nanoKONTROL2.layout.json"),
+    ]
+    .map(|file| read_layout(file).expect("a test reads them all"))
+});
 
 /// Reads a `.layout.json` file, see `layouts/README.md`. The error names everything that is wrong.
 pub fn read_layout(file: &str) -> Result<ControllerLayout, Error> {

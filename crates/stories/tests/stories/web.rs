@@ -187,8 +187,10 @@ fn start_web() {
         .args(["--socket", &socket, "--port", &free.port().to_string()])
         .spawn()
         .unwrap();
-    let mut browser = (0..100).find_map(|_| {
+    // The first start of a new program can take long, because the system checks it.
+    let mut browser = (0..600).find_map(|_| {
         thread::sleep(Duration::from_millis(100));
+        assert_eq!(program.try_wait().unwrap(), None, "it has ended");
         Browser::reach(free)
     });
     browser.as_mut().expect("a browser reaches it").ask("getFunctionsNumber", "0");

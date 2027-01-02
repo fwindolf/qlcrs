@@ -31,6 +31,22 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | console-page-open | 5 | opens another page with the mouse, a key or a pad | that page is shown, and keys and pads count only there |
 | console-page-pin | 5 | protects a page with a PIN | it opens only with the PIN |
 
+## A second console
+
+QLC+ has only one. The second lets a user rebuild the console while the show runs.
+
+| ID | Version | The user | What shows that it works |
+| --- | --- | --- | --- |
+| second-console-add | own | adds a second console, empty or as a copy, also during the show | it is shown and can be edited, and the first one stays in use |
+| second-console-edit | own | changes the console that is not in use, also during the show | the light stays, and keys and pads work with the other one |
+| second-console-change-over | own | uses the other console, in operate mode after a question, or goes back with undo | keys and pads work with it, functions go on, widgets that both have keep their state, and the others get theirs back |
+| second-console-delete | own | deletes the console that is not in use | only the other one is there, and undo brings it back |
+| second-console-copy | own | copies widgets from one console into the other | they are in both |
+| second-console-keys | own | presses a key of the show while the other console is edited | it does what the console in use has for it, also if the tools have the same key |
+| second-console-detect | own | presses a pad of the show for Auto Detect on the console that is not in use | it is connected there and does nothing in the show |
+| second-console-stage | own | tries the range of an XY pad on the console that is not in use | the heads move, but not while a show runs |
+| second-console-save | own | saves the show and opens it again | both are back, and QLC+ has the one in use |
+
 ## Looks
 
 | ID | Version | The user | What shows that it works |

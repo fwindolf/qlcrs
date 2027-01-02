@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures::channel::mpsc::{Receiver, channel};
@@ -10,10 +10,14 @@ use futures::channel::oneshot;
 use futures::executor::block_on;
 use futures::{SinkExt, StreamExt};
 use gpui_kit::*;
-use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot};
-use qlcrs_core::{Command, FixtureId, Function, FunctionId, LiveAction, Show, Staged};
+use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot, Verdict};
+use qlcrs_core::{
+    Command, DeskAction, DeskState, FixtureId, Function, FunctionId, LiveAction, LiveState, Plan,
+    Playback, Show, Staged, Widget, WidgetState, desk_after_change_over,
+};
 use qlcrs_language::{heard, tr};
 
+use crate::agents::{Ledger, names_of_parts};
 use crate::launch::{Connected, Launch, LaunchError, WebPage};
 
 const RETRY: Duration = Duration::from_secs(2);
@@ -57,6 +61,10 @@ impl Losses {
 pub struct Session {
     pub status: Status,
     pub mirror: Mirror,
+    /// What a session for the console that is not in use sees instead. See [`Self::for_spare`].
+    spare: Option<Box<SpareView>>,
+    /// What agents have changed and want to change.
+    pub agents: Ledger,
     /// What went out last before the engine was lost.
     last_frames: Vec<Vec<u8>>,
     /// Something to tell the user, until it is dismissed.
@@ -67,6 +75,9 @@ pub struct Session {
     told_recovery: Option<String>,
     /// What got lost while a project was opened or saved, until it is dismissed.
     pub losses: Option<Losses>,
+    /// What QLC+ forgets when it saves the project that was saved under a new name, until it is
+    /// dismissed.
+    pub forgotten: Vec<String>,
     /// The same for a list of fixtures.
     pub list_losses: Option<ListLosses>,
     pub launch: Launch,
@@ -75,14 +86,16 @@ pub struct Session {
     opening: Option<u64>,
     /// That project was open before the engine was lost.
     opens_again: bool,
-    /// The ID of the request to save, and who waits for it to succeed.
-    saving: Option<(u64, oneshot::Sender<()>)>,
+    /// The ID of the request to save, whether under a new name, and who waits for it to succeed.
+    saving: Option<(u64, bool, oneshot::Sender<()>)>,
     /// Edits that the engine has not answered yet.
     edits: BTreeMap<u64, Vec<Command>>,
     /// Who waits for the answer to a question.
     questions: BTreeMap<u64, Asker>,
     /// Who shows values on stage before they are saved, and which.
     preview: Option<(EntityId, Staged)>,
+    /// Only this view shows something on stage until it gives the stage back.
+    has_stage: Option<EntityId>,
     /// How editors light the heads that they point somewhere.
     pub head_light: HeadLight,
     /// Whether the editors of scenes show the fades, so that one scene after the other can get them.
@@ -101,6 +114,8 @@ pub struct Session {
     watches_sound: bool,
     /// Who draws the sound now, and in how many bands.
     bands: Option<(EntityId, u8)>,
+    /// Who waits for a control that must do nothing in the show.
+    detects: Option<EntityId>,
     operate: Operate,
     /// The ID of the request to start operate mode.
     starting: Option<u64>,
@@ -129,6 +144,8 @@ pub type CopiedChannels = Vec<((FixtureId, u16), Option<u8>)>;
 pub struct SceneTools {
     /// A tab for each fixture, and not all of them side by side.
     pub has_tabs: bool,
+    /// In the modern look, and not the table.
+    pub shows_faders: bool,
     /// The fixture whose tab was opened last.
     pub open: Option<FixtureId>,
     pub copied: Option<CopiedChannels>,
@@ -170,7 +187,7 @@ pub struct SoundBands(pub qlcrs_core::Levels);
 
 impl EventEmitter<SoundBands> for Session {}
 
-/// An editor made this function and wants to go on with it.
+/// An editor wants to go on with this function, which it may just have made.
 pub struct OpenFunction(pub FunctionId);
 
 impl EventEmitter<OpenFunction> for Session {}
@@ -181,19 +198,25 @@ impl Session {
     fn start_project(&mut self) {
         self.opened += 1;
         // The same numbers mean other fixtures and functions now.
-        self.scene_tools =
-            SceneTools { has_tabs: self.scene_tools.has_tabs, ..SceneTools::default() };
+        self.scene_tools = SceneTools {
+            has_tabs: self.scene_tools.has_tabs,
+            shows_faders: self.scene_tools.shows_faders,
+            ..SceneTools::default()
+        };
     }
 
     pub fn new(launch: Launch, project: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         Self {
             status: Status::Connecting,
             mirror: Mirror::default(),
+            spare: None,
+            agents: Ledger::default(),
             last_frames: Vec::new(),
             notice: None,
             not_saved: None,
             told_recovery: None,
             losses: None,
+            forgotten: Vec::new(),
             list_losses: None,
             launch,
             client: None,
@@ -203,6 +226,7 @@ impl Session {
             edits: BTreeMap::new(),
             questions: BTreeMap::new(),
             preview: None,
+            has_stage: None,
             head_light: HeadLight::default(),
             shows_fades: false,
             scene_tools: SceneTools::default(),
@@ -214,6 +238,7 @@ impl Session {
             has_pads: false,
             watches_devices: false,
             watches_sound: false,
+            detects: None,
             bands: None,
             operate: Operate::AsItIs,
             starting: None,
@@ -262,8 +287,23 @@ impl Session {
         }
     }
 
+    /// A session that sees the console that is not in use as if it were the only one, and changes that one.
+    /// Nothing in it operates the show.
+    pub fn for_spare(launch: Launch, cx: &mut Context<Self>) -> Self {
+        Self { spare: Some(Box::default()), ..Self::new(launch, None, cx) }
+    }
+
+    pub fn is_for_spare(&self) -> bool {
+        self.spare.is_some()
+    }
+
+    /// Whether the show is operated, also if this session sees another state.
+    pub fn operates(&self) -> bool {
+        self.mirror.now.live.operating
+    }
+
     pub fn now(&self) -> &Snapshot {
-        &self.mirror.now
+        self.spare.as_ref().map_or(&self.mirror.now, |spare| &spare.now)
     }
 
     pub fn is_opening(&self) -> bool {
@@ -277,12 +317,18 @@ impl Session {
     /// The show with the edits that the engine has not answered yet. An edit that replaces something
     /// as a whole starts from this, or it would take back the one before.
     pub fn ahead(&self) -> Arc<Show> {
-        let mut show = self.now().show.clone();
+        if self.edits.is_empty() {
+            return self.now().show.clone();
+        }
+        let mut show = (*self.mirror.now.show).clone();
         for commands in self.edits.values() {
             // The engine says why if it refuses it.
-            _ = Arc::make_mut(&mut show).apply(commands);
+            _ = show.apply(commands);
         }
-        show
+        if self.spare.is_some() {
+            show.swap_consoles();
+        }
+        show.into()
     }
 
     /// One function of [`Self::ahead`], as its editor shows and changes it.
@@ -303,6 +349,14 @@ impl Session {
 
     /// An edit or action. Its effect arrives as an event, like that of any other client.
     pub fn ask(&mut self, request: Request, cx: &mut Context<Self>) -> Option<u64> {
+        let request = match (&mut self.spare, request) {
+            (Some(spare), Request::Operate(action)) => {
+                spare.operate(&action);
+                cx.notify();
+                return None;
+            }
+            (_, request) => request,
+        };
         let asked = self.client.as_mut()?.ask(request);
         // A broken connection is noticed by the side that reads.
         asked.inspect_err(|error| self.tell(tr!("The engine is gone: {error}", error), cx)).ok()
@@ -346,19 +400,7 @@ impl Session {
 
     /// Changes the show in one step for undo.
     pub fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
-        self.edit_since(self.now().number, label, commands, cx);
-    }
-
-    /// The same for what was made from the show with the number `since`. The engine refuses it if somebody else
-    /// has changed the same things after that, and the user is told.
-    pub fn edit_since(
-        &mut self,
-        since: u64,
-        label: String,
-        commands: Vec<Command>,
-        cx: &mut Context<Self>,
-    ) {
-        self.apply(Proposal { label, commands, blind: false, number: since }, cx);
+        self.apply(Proposal { label, commands, blind: false, number: self.now().number }, cx);
     }
 
     /// The same, but scenes that run stay as they are until they start again.
@@ -368,6 +410,7 @@ impl Session {
     }
 
     fn apply(&mut self, edit: Proposal, cx: &mut Context<Self>) {
+        let edit = Proposal { commands: self.own(edit.commands), ..edit };
         let commands = edit.commands.clone();
         let asked = self.ask(Request::Apply(edit), cx);
         if let Some(asked) = asked {
@@ -384,8 +427,27 @@ impl Session {
         commands: Vec<Command>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Answer> {
-        let number = self.now().number;
+        let (number, commands) = (self.now().number, self.own(commands));
         self.question(Request::Apply(Proposal { label, commands, blind: false, number }), cx)
+    }
+
+    /// An edit of the show that `number` belongs to. The caller tells the user why it was refused.
+    pub fn edit_from_window(
+        &mut self,
+        (label, commands): (String, Vec<Command>),
+        number: u64,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let commands = self.own(commands);
+        let edit = Proposal { label, commands, blind: false, number };
+        self.question_from_window(Request::Apply(edit), cx)
+    }
+
+    fn own(&self, commands: Vec<Command>) -> Vec<Command> {
+        match self.spare {
+            Some(_) => commands.into_iter().map(Command::for_spare).collect(),
+            None => commands,
+        }
     }
 
     /// Whether an editor lights the stage.
@@ -400,6 +462,9 @@ impl Session {
     /// Shows values on stage without an edit, instead of what another editor showed. `None` ends
     /// it, but only for the editor that shows something.
     pub fn preview(&mut self, by: EntityId, staged: Option<&Staged>, cx: &mut Context<Self>) {
+        if self.has_stage.is_some_and(|owner| owner != by) {
+            return;
+        }
         let shown = self.preview.as_ref();
         let is_done = match staged {
             Some(staged) => shown.is_some_and(|(owner, shown)| *owner == by && shown == staged),
@@ -407,8 +472,27 @@ impl Session {
         };
         // Without an engine it would look as if it had been sent.
         if !is_done && self.client.is_some() {
+            let staged = staged.filter(|_| !(self.is_for_spare() && self.operates()));
             self.preview = staged.map(|staged| (by, staged.clone()));
             self.ask(Request::Preview(staged.cloned()), cx);
+        }
+    }
+
+    /// Keeps the editors in other windows off the stage, for a view that needs all of it for a while.
+    pub fn take_stage(&mut self, by: EntityId) {
+        self.has_stage = Some(by);
+    }
+
+    pub fn has_stage(&self, view: EntityId) -> bool {
+        self.has_stage == Some(view)
+    }
+
+    /// The editors show what they have again.
+    pub fn give_stage_back(&mut self, by: EntityId, cx: &mut Context<Self>) {
+        if self.has_stage == Some(by) {
+            self.preview(by, None, cx);
+            self.has_stage = None;
+            cx.notify();
         }
     }
 
@@ -421,6 +505,7 @@ impl Session {
     pub fn start_new(&mut self, cx: &mut Context<Self>) {
         // They are about the project that ends.
         (self.losses, self.list_losses) = (None, None);
+        self.forgotten.clear();
         self.ask(Request::New, cx);
         cx.notify();
     }
@@ -435,9 +520,15 @@ impl Session {
     }
 
     /// What it returns is told once the show is in the file, and dropped if that fails.
-    pub fn save(&mut self, project: PathBuf, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+    /// `as_new` also tells what QLC+ forgets when it saves the file.
+    pub fn save(
+        &mut self,
+        project: PathBuf,
+        as_new: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<()> {
         let (saved, wait) = oneshot::channel();
-        self.saving = self.ask(Request::Save(project), cx).map(|id| (id, saved));
+        self.saving = self.ask(Request::Save(project), cx).map(|id| (id, as_new, saved));
         cx.notify();
         wait
     }
@@ -518,6 +609,26 @@ impl Session {
         }
     }
 
+    /// Keeps controls from the show while somebody waits for one, if this is for the console that is not in use.
+    /// That is so once the answer is there.
+    pub fn detect(
+        &mut self,
+        who: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<Answer>> {
+        self.is_for_spare().then(|| {
+            self.detects = Some(who);
+            self.question(Request::DetectControls(true), cx)
+        })
+    }
+
+    /// Ends it, unless somebody else waits by now.
+    pub fn end_detection(&mut self, who: EntityId, cx: &mut Context<Self>) {
+        if self.detects.take_if(|waits| *waits == who).is_some() {
+            self.ask(Request::DetectControls(false), cx);
+        }
+    }
+
     pub fn use_resources(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         self.launch.resources = Some(folder);
         self.status = Status::Connecting;
@@ -532,6 +643,11 @@ impl Session {
 
     pub fn dismiss_losses(&mut self, cx: &mut Context<Self>) {
         self.losses = None;
+        cx.notify();
+    }
+
+    pub fn dismiss_forgotten(&mut self, cx: &mut Context<Self>) {
+        self.forgotten.clear();
         cx.notify();
     }
 
@@ -598,12 +714,15 @@ impl Session {
         self.status = Status::Connected;
         let before = self.now().project.clone();
         self.mirror = Mirror::new(snapshot);
+        self.follow_spare();
+        self.agents = Ledger::default();
+        self.agents.follow(&self.mirror.now);
         let current = &self.now().project;
         // The next engine may have something else by now.
         if *current != before && current.is_some() {
             self.start_project();
         }
-        self.preview = None;
+        (self.preview, self.has_stage) = (None, None);
         self.head_light.is_on = false;
         self.tell_recovery();
         self.client = Some(client);
@@ -615,6 +734,9 @@ impl Session {
         }
         if self.watches_sound {
             self.ask(Request::WatchSound(true), cx);
+        }
+        if self.detects.is_some() {
+            self.ask(Request::DetectControls(true), cx);
         }
         if let Some((_, bands)) = self.bands {
             self.ask(Request::WatchBands(bands), cx);
@@ -656,6 +778,10 @@ impl Session {
     /// Every window tells it, whoever opened the show. Any other notice stays until somebody read
     /// it.
     fn tell_recovery(&mut self) {
+        if self.spare.is_some() {
+            // The window has another session, which tells it.
+            return;
+        }
         let recovery = &self.now().recovery;
         let back = tr!("The engine ended before the show was saved. Your edits are back.");
         let now = recovery
@@ -678,9 +804,10 @@ impl Session {
         self.saving = None;
         self.edits.clear();
         self.questions.clear();
-        self.preview = None;
+        (self.preview, self.has_stage) = (None, None);
         self.reopen = self.now().project.clone();
         self.mirror.now.live.active.clear();
+        self.follow_spare();
         let frames = std::mem::take(&mut self.mirror.frames);
         if !frames.is_empty() {
             self.last_frames = frames;
@@ -695,6 +822,22 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         cx.notify();
+        let taken = self.take_all(messages, cx);
+        self.follow_spare();
+        taken
+    }
+
+    fn follow_spare(&mut self) {
+        if let Some(spare) = &mut self.spare {
+            spare.follow(&self.mirror.now);
+        }
+    }
+
+    fn take_all(
+        &mut self,
+        messages: Vec<FromEngine>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         for message in messages {
             match message {
                 FromEngine::Event(event) => {
@@ -709,8 +852,18 @@ impl Session {
                             cx.emit(SoundLevel(f32::from(level) / 255.0));
                         }
                         Event::SoundBands(levels) => cx.emit(SoundBands(levels.clone())),
+                        // The session of the console in use tells it.
+                        Event::Decided(decision)
+                            if decision.verdict == Verdict::Outdated && !self.is_for_spare() =>
+                        {
+                            let names = names_of_parts(&self.now().show, &decision.parts);
+                            self.notice = Some(tr!(
+                                "An agent wanted to change the same. That was dropped: {names}",
+                                names
+                            ));
+                        }
                         Event::Opened(_) => {
-                            self.preview = None;
+                            (self.preview, self.has_stage) = (None, None);
                             self.list_losses = None;
                             // After a lost engine it is the same project.
                             if !self.opens_again {
@@ -720,8 +873,14 @@ impl Session {
                         _ => {}
                     }
                     let operating = self.now().live.operating;
+                    let is_for_agents =
+                        matches!(event, Event::Opened(_) | Event::Changed(_) | Event::Agents(_));
+                    self.agents.take(&self.mirror.now, &event);
                     let taken = self.mirror.take(event);
                     taken.map_err(|_| tr!("This window missed a change of the show."))?;
+                    if is_for_agents {
+                        self.agents.follow(&self.mirror.now);
+                    }
                     if is_opened || operating != self.now().live.operating {
                         // A show must not begin with it.
                         self.head_light.is_on = false;
@@ -748,14 +907,18 @@ impl Session {
             self.opening = None;
         }
         let opens_again = opened && std::mem::take(&mut self.opens_again);
-        let saved = self.saving.take_if(|(saving, _)| *saving == id);
+        let saved = self.saving.take_if(|(saving, ..)| *saving == id);
         match result.map_err(|error| heard(&error)) {
-            Ok(Answer::Saved { changed }) if question.is_none() => {
-                self.losses = (!changed.is_empty()).then_some(Losses::Saved(all_heard(&changed)));
+            Ok(Answer::Saved { changed, unknown }) if question.is_none() => {
+                self.losses = (!changed.is_empty()).then(|| Losses::Saved(all_heard(&changed)));
+                self.forgotten = match saved {
+                    Some((_, true, _)) => all_heard(&unknown),
+                    _ => Vec::new(),
+                };
                 if self.tells_not_saved() {
                     self.notice = None;
                 }
-                if let Some((_, saved)) = saved {
+                if let Some((.., saved)) = saved {
                     // Nobody has to wait for it.
                     let _ = saved.send(());
                 }
@@ -788,6 +951,80 @@ impl Session {
 
 fn all_heard(texts: &[String]) -> Vec<String> {
     texts.iter().map(|text| heard(text)).collect()
+}
+
+/// See [`Session::for_spare`].
+#[derive(Default)]
+struct SpareView {
+    now: Snapshot,
+    /// The show that it is about. An edit makes a new one.
+    of: Weak<Show>,
+    /// What its widgets show in a show that was just opened.
+    fresh: DeskState,
+    /// How those were left that are only in this one.
+    left: DeskState,
+    /// Frames whose page was turned here, or that were switched.
+    frames: DeskState,
+}
+
+impl SpareView {
+    fn follow(&mut self, now: &Snapshot) {
+        let mut show = self.now.show.clone();
+        if self.of.as_ptr() != Arc::as_ptr(&now.show) {
+            self.of = Arc::downgrade(&now.show);
+            let mut swapped = (*now.show).clone();
+            if !swapped.swap_consoles() {
+                // Somebody has deleted it.
+                swapped.console.clear();
+            }
+            show = swapped.into();
+            self.left.retain(|id, _| show.console.contains_key(id));
+            let mut playback = Playback::default();
+            playback.set_plan(Plan::new(&show).into());
+            self.fresh = playback.desk().clone();
+        }
+        let plays = |id| now.live.active.contains(&id);
+        let mut desk = desk_after_change_over(&now.show, &self.fresh, &now.desk, &self.left, plays);
+        let here = now.desk.iter().filter(|(id, _)| now.show.console.contains_key(id));
+        self.left.extend(here.map(|(id, state)| (*id, state.clone())));
+        self.frames.retain(|id, state| {
+            let frame = show.console.get(id).and_then(Widget::frame);
+            let pages = frame.map(|frame| frame.pages.as_ref().map_or(1, |it| it.pages.len()));
+            matches!(state, WidgetState::Frame { page, .. } if Some(usize::from(*page)) < pages)
+        });
+        desk.extend(self.frames.clone());
+        self.now = Snapshot {
+            project: now.project.clone(),
+            folder: now.folder.clone(),
+            is_qlc5: now.is_qlc5,
+            show,
+            number: now.number,
+            saved: now.saved,
+            history: now.history.clone(),
+            live: LiveState { operating: false, ..now.live.clone() },
+            desk,
+            devices: now.devices.clone(),
+            ..Snapshot::default()
+        };
+    }
+
+    /// Only its frames turn their pages, so that what is on them can be edited.
+    fn operate(&mut self, action: &DeskAction) {
+        let (DeskAction::Turn(id, _) | DeskAction::Enable(id, _)) = *action else { return };
+        let Some(frame) = self.now.show.console.get(&id).and_then(Widget::frame) else { return };
+        let (mut enabled, mut page) = match self.now.desk.get(&id) {
+            Some(WidgetState::Frame { enabled, page, .. }) => (*enabled, *page),
+            _ => (true, frame.pages.as_ref().map_or(0, |pages| pages.first)),
+        };
+        match *action {
+            DeskAction::Turn(_, to) => page = to,
+            DeskAction::Enable(_, on) => enabled = on,
+            _ => {}
+        }
+        let state = WidgetState::Frame { enabled, page, open: false };
+        self.frames.insert(id, state.clone());
+        self.now.desk.insert(id, state);
+    }
 }
 
 /// Who waits for an answer.

@@ -3,6 +3,8 @@
 use gpui_kit::{AnyWindowHandle, Bounds, Pixels, px};
 use qlcrs_api::Request;
 use qlcrs_core::{Backdrop, DmxChannel, Monitor, Place, SimpleDeskAction};
+use qlcrs_ui::settings::Skin;
+use qlcrs_ui::theme::change_skin;
 
 use super::console::editing::fill;
 use super::*;
@@ -22,6 +24,7 @@ pub fn tests() -> Vec<Test> {
         stage_view_background,
         stage_view_background_function,
         stage_view_labels,
+        stage_view_3d,
     ]
 }
 
@@ -186,7 +189,7 @@ fn staged(name: &str, story: impl Fn(&Screen, &Screen, &mut TestAppContext) + Re
             places.keys().map(|id| Command::PutPlaces(*id, Vec::new())).collect();
         commands.push(Command::PutPlaces(FRONT, vec![Place::default()]));
         apply(screen, commands, cx);
-        monitor.click("monitor-view", cx);
+        monitor.click("monitor-plan", cx);
         kept(screen, |monitor| monitor.shows_stage, cx);
         story(screen, monitor, cx);
     });
@@ -217,7 +220,7 @@ fn stage_view() {
     staged("story-stage", |_, monitor, cx| {
         assert!(is_there(monitor, on_stage(FRONT), cx));
         assert!(!is_there(monitor, on_stage(DIMMERS), cx));
-        monitor.click("monitor-view", cx);
+        monitor.click("monitor-dmx", cx);
         assert!(is_there(monitor, ("monitor-fixture", FRONT.0 as usize), cx));
         assert!(!is_there(monitor, on_stage(FRONT), cx));
     });
@@ -354,5 +357,24 @@ fn stage_view_labels() {
         monitor.click("stage-names", cx);
         kept(screen, |monitor| !monitor.shows_names, cx);
         assert!(!is_there(monitor, name, cx));
+    });
+}
+
+fn stage_view_3d() {
+    staged("story-stage-3d", |screen, monitor, cx| {
+        let lamp = ("space-fixture", FRONT.0 as usize);
+        // The classic look stays as QLC+ 4.
+        cx.update(|cx| change_skin(Skin::Modern, cx));
+        monitor.settle(cx);
+        monitor.click("monitor-space", cx);
+        let hangs = area(monitor, lamp, cx);
+        monitor.click(lamp, cx);
+        fill(monitor, "space-height", "1.5", cx);
+        monitor.press(&["enter"], cx);
+        // The plan of QLC+ 4 ignores the third number, where the height is.
+        placed(screen, |it| it.position == [0.0, 0.0, 1500.0], cx);
+        assert!(area(monitor, lamp, cx).origin.y > hangs.origin.y);
+        monitor.click("monitor-plan", cx);
+        assert!(is_there(monitor, on_stage(FRONT), cx));
     });
 }

@@ -10,7 +10,7 @@ use std::process::{Child, ChildStdin, Command, Stdio, exit};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qlcrs_core::{FixtureId, ScriptAnswer, ScriptRequest};
 use serde::Serialize;
@@ -202,13 +202,27 @@ impl RunningProgram {
     }
 }
 
+/// What a place for patterns has answered, or why there are no more answers.
+#[derive(Debug)]
+pub(crate) struct Answer {
+    /// When it came. Somebody may look for it much later.
+    pub at: Instant,
+    pub json: Result<String, String>,
+}
+
+impl Answer {
+    pub fn now(json: Result<String, String>) -> Self {
+        Self { at: Instant::now(), json }
+    }
+}
+
 /// The program that draws patterns, until this is dropped.
 #[derive(Debug)]
 pub(crate) struct PatternProgram {
     child: Child,
     input: ChildStdin,
     /// The last one says why there are no more.
-    pub answers: Receiver<Result<String, String>>,
+    pub answers: Receiver<Answer>,
 }
 
 impl PatternProgram {
@@ -223,14 +237,14 @@ impl PatternProgram {
         let (sender, answers) = channel();
         thread::Builder::new().name("pattern program".into()).spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
-                _ = sender.send(Ok(line));
+                _ = sender.send(Answer::now(Ok(line)));
             }
             let mut reason = Vec::new();
             _ = errors.read_to_end(&mut reason);
-            _ = sender.send(Err(reason_of(&reason)));
+            _ = sender.send(Answer::now(Err(reason_of(&reason))));
         })?;
         let program = Self { child, input, answers };
-        match program.answers.recv_timeout(LONGEST_START) {
+        match program.answers.recv_timeout(LONGEST_START).map(|answer| answer.json) {
             Ok(Ok(_)) => Ok(program),
             Ok(Err(reason)) => Err(io::Error::other(reason)),
             Err(_) => Err(io::ErrorKind::TimedOut.into()),

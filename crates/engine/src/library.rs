@@ -179,6 +179,7 @@ fn list(library: &Library) -> LibraryList {
         scripts: library.scripts().cloned().collect(),
         profiles: profiles.collect(),
         layouts: library.layouts().cloned().collect(),
+        looks: library.looks().cloned().collect(),
         midi_templates: library.midi_templates().cloned().collect(),
     }
 }
@@ -193,9 +194,13 @@ pub fn item(library: &Library, key: &LibraryKey) -> Result<LibraryItem, String> 
         }
         LibraryKey::Script(name) => (library.script(name).cloned().map(LibraryItem::Script), name),
         LibraryKey::Profile(name) => {
-            (library.profile(name).cloned().map(LibraryItem::Profile), name)
+            let item = library.profile(name).map(|profile| LibraryItem::Profile {
+                profile: profile.clone(),
+                layout: library.fitting_layout(profile).cloned(),
+            });
+            (item, name)
         }
-        LibraryKey::Layout(name) => (library.layout(name).cloned().map(LibraryItem::Layout), name),
+        LibraryKey::Look(key) => (library.look(key).cloned().map(LibraryItem::Look), &key.0),
         LibraryKey::MidiTemplate(name) => {
             (library.midi_template(name).cloned().map(LibraryItem::MidiTemplate), name)
         }

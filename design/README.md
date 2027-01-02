@@ -40,12 +40,13 @@ There is no warning colour. Yellow and orange would look live. Something the use
 
 ## Two looks
 
-The app has two looks, and the button beside the one for light and dark switches them. Classic is the default and stays close to QLC+ 4. Modern has other colours, shapes and icons. Places, names, order and steps are the same in both, so that nobody has to learn anything twice and the same stories test both. What differs in modern is in [modern](modern/README.md). Only these things go beyond values:
+The app has two looks, and the button beside the one for light and dark switches them. Classic is the default and stays close to QLC+ 4. Classic changes only for a reason, because its users know QLC+ 4.14.3. Modern has other colours, shapes and icons, and may put things in other places, see [Layout](#layout). Every function is in both, except those that change many things at once, which only Modern offers. They have the same names, and the same stories test both, in a window of 1200 px. What modern shows beside an editor in a wider one has tests of its own, see `Screen::show_modern`. What differs in modern is in [modern](modern/README.md). These things go beyond values:
 
-- The page between the bars is a card with round corners. The tabs below it are pills, and in the classic look attached to the page as in QLC+.
-- The console has thin borders around buttons that are off. One that is on also glows, and a large one has a small play icon. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
+- The page is a card with round corners. The tab that is open has a line in `edit` below it, and in the classic look it is attached to the page as in QLC+.
+- The console has thin borders around buttons that are off. One that is on is filled with `live-soft` if it has no colour of its own, and a large one has a small play icon. Frames and widgets other than buttons are cards without a line around them. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
+- The monitor window has a 3D view. Classic stays as QLC+ 4, which has none.
 - Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
@@ -53,7 +54,7 @@ A new screen takes its colours, sizes and icons from `theme.rs` and `icons.rs`, 
 
 ## Colours the user chose
 
-Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. A grey border means off, in the modern look a thin one, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. The frame that a user gave a widget ("Sunken" or "Raised") is a little darker than the background of the widget, as in QLC+, so nobody sees it on black. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
+Console widgets can carry their own background, picture, font and text colour, and imported QLC+ projects are full of them. They are drawn as in QLC+ 4: the chosen colour at full strength, whatever the state. In the modern look the colour is an edge at the bottom of a button, as wide as the button and never mixed with anything, and the text stands on a neutral key. A setting of the console fills the whole button instead. A button with a picture keeps it in both looks. A grey border means off, in the modern look a thin one, green running, orange started elsewhere, and red a flash that overrides. A dark line inside the border keeps it visible on any colour. The frame that a user gave a widget ("Sunken" or "Raised") is a little darker than the background of the widget, as in QLC+, so nobody sees it on black. These colours are the `console-` tokens, and nothing outside the console uses them. With "LED" chosen in the console settings, a lamp in the corner shows the same, dark while the button is off, and the border is the thin `edge` of every button.
 
 ## Type
 
@@ -77,18 +78,40 @@ Atkinson Hyperlegible Next ships with the app, so it looks the same on Windows, 
 
 ## Layout
 
-The arrangement is that of QLC+ 4.
+The arrangement of the classic look is that of QLC+ 4. What [Modern](#layout-of-the-modern-look) places elsewhere is below.
 
 - **Tabs along the bottom**: Fixtures, Functions, Shows, Virtual Console, Simple Desk, Inputs/Outputs. Icon and word.
 - **Toolbar on top**: file, undo and redo, Monitor, Address tool, full screen and Help on the left, the name of the project in the middle. Dump DMX, both Live edits, Stop all with its fade times, Blackout and Design/Operate on the right. It never scrolls, moves or hides. Blackout is the square symbol of QLC+: it fills with `danger` while it is on, and a notice says so in words.
 - **Second toolbar**: the buttons of QLC+ 4 for this tab, in the same order, with the same icons and names.
 - **Functions**: a tree by type, then folder, all closed at first and in the order of their names. A colour or position sign stands after the name. The scene editor opens below it, the other editors on the right.
-- **Virtual Console**: the grand master as a vertical fader on the left, called "GM" as in QLC+, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window.
+- **Virtual Console**: the grand master as a vertical fader on the left, called "GM" as in QLC+, with the zoom below it. Ctrl+Shift and the wheel zoom, because Ctrl and the wheel moves a slider in small steps. Double-click or the context menu opens the properties of a widget in a window. With a second console, a bar above the tools names both and says which one is in use. Only the other one can be used instead or deleted there.
 - **Fixtures**: universes first, then groups, in the tree on the left, details or the grid of the group on the right.
 - **Notices** along the bottom edge, above the tabs. The page above gets shorter, so no live control moves.
 - Everything works at 860 by 520, the smallest window. Toolbars then fold what does not fit into a menu at their end. In the top bar that is the "…" after undo and redo, so that Blackout and Design/Operate stay where they are.
 
 The previews in `components/` that show a sidebar, a selection bar, or Play, Edit and Map come from an earlier version. Take their colours and states, not their arrangement.
+
+## Layout of the modern look
+
+The list on the left, the work in the middle. A screen that is not mentioned here looks as in Classic.
+
+- **One bar on top**, and none at the bottom. From the left: the name of the show, which opens the menu of the project, with a dot in `edit` while something is not saved; Save, Undo and Redo; the areas as tabs, only words; Stop all with its fade times, Blackout and Operate. Operate is the main button. In a window narrower than 1240px only the open area shows its name, the others their icon.
+- **The menu of the project** has what belongs to the whole window and is needed less often: New, Open, the recent projects, Save as, Monitor, Address tool, full screen, Dump DMX, both Live edits, light and dark, the look and Help.
+- **Functions**: the tree is always on the left. Below it, "New" opens a menu of all that can be made, and beside it is what can be done with the selection. Every editor is on the right, also the scene editor.
+- **A scene** is a table: a row for each fixture under its type, and a column for each kind of channel. A cell is empty if the fixture has no such channel, and has only an outline if the scene leaves it alone. Beside the table, `inspector` wide, is everything that the selected fixtures can do, or all fixtures if none is selected: a switch for each kind, a field to pick the colour or position, and a flat fader for each channel. Colours are shown as they are. "Faders" has the strips of Classic, and the editor remembers which of the two was open. In a narrow window the inspector is below the table.
+- **A chaser or sequence** has all its steps in one strip above the list, as wide as they last. In the list, the column "Times" draws how each step fades in, holds and fades out. The inspector has the times of the selected steps, and the order, the direction and where the times come from as segments. In a narrow window and below a show, it is arranged as in Classic.
+- **An effect** has its shapes as tiles, then the preview, then the fixtures. **A matrix** has the preview, and below it all patterns as tiles. A tile shows what it is for in grey, never in the colours of the function. Everything else is in the inspector, and in a narrow window it is arranged as in Classic.
+- **A collection** has a column for each model of fixture, with the colours that a function gives it, or a sign for its position or anything else. The inspector counts the fixtures of the selected functions.
+- **A script** has all commands in the inspector, where Classic has a menu. **A sound** is drawn from its start to its end with its fades, and with a line in `ok-ink` where it plays. **A video** has the screens to choose from in their shape.
+- **The console** has no toolbar. Below it, "Widget" opens a menu of all that can be added, and the zoom is on the right. The inspector has the selected widgets: the caption, for buttons the function and what a press does, colours to click on, and the tools for the clipboard and the order. Buttons also have the fade times of their functions and the lights of their pads there. What it sets goes to all of them. "Select" selects what is for the same fixtures, the same type of fixture or the same colour as the last one instead. "All properties" opens the dialog of Classic. In a narrow window it is arranged as in Classic.
+- **Fixtures** has the addresses of one universe in the middle, 32 in a line. A fixture is a block there, as long as its channels, and a click selects it like one in the list. Two shades tell neighbours of different types apart. The inspector has what is known about the selection, what can be done with it, and the channels with their values. A group opens as its grid in the middle.
+- **Inputs/Outputs** has the universes on the left with "Universe" below them, and the name and passthrough of the selected one above the devices.
+- **Shows** has an item in `raised` with its colour as an edge on top, which nothing tints. Below the timeline is what plays it and how it snaps, above it what can be added. The inspector has the times, the colour and the lock of the selected item.
+- **Simple Desk** has the cues beside all faders, from top to bottom. The playbacks are below the channels.
+- In a narrow window these four are arranged as in Classic.
+- **Settings** are a page, not a dialog, and what is chosen there counts at once. The list on the left has those of the show above those of the computer. A narrow window has the dialogs of Classic.
+- **Search** (Ctrl K) is always in the bar. It finds functions, widgets and fixtures: Enter opens what was found, Ctrl Enter starts or stops it, and Tab goes to the next kind. In Shows, Ctrl K locks the selected item, as in QLC+, and during a show all keys belong to the console, so that only the button searches.
+- **Operate** colours the bar on top with `operate-bar`. What plays is green everywhere, where Classic has orange.
 
 ## Nested things
 

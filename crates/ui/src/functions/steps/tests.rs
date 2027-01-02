@@ -220,7 +220,7 @@ fn escape_takes_back_what_is_typed_and_tab_goes_on(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_time_in_the_speed_dial_is_for_the_steps_it_was_typed_for(cx: &mut TestAppContext) {
     let screen = open_chaser("dial", &[SCENE, SCENE, SCENE], cx);
-    screen.click("speeds", cx);
+    screen.show_speeds(cx);
     screen.click(("speed", 2_usize), cx);
     screen.press(&["main-a"], cx);
     screen.write("4s", cx);
@@ -237,7 +237,7 @@ fn a_time_in_the_speed_dial_is_for_the_steps_it_was_typed_for(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_time_is_taken_before_the_next_button_does_anything(cx: &mut TestAppContext) {
     let screen = open_chaser("typing", &[SCENE, SCENE, SCENE], cx);
-    screen.click("speeds", cx);
+    screen.show_speeds(cx);
     let type_hold = |time: &str, cx: &mut TestAppContext| {
         screen.click(("speed", 2_usize), cx);
         screen.press(&["main-a"], cx);
@@ -309,4 +309,36 @@ fn a_test_ends_when_the_show_begins(cx: &mut TestAppContext) {
     screen.wait(cx, |session| session.is_active(CHASER));
     screen.click("mode", cx);
     screen.wait(cx, |session| session.now().live.operating && !session.is_active(CHASER));
+}
+
+#[gpui_kit::test]
+fn the_modern_look_has_the_steps_in_time_and_everything_beside_them(cx: &mut TestAppContext) {
+    let screen = open_chaser("strip", &[SCENE, LOOP, SCENE], cx);
+    screen.show_modern(cx);
+    // Its middle belongs to the second step, because all are as long.
+    screen.click("step-strip", cx);
+    screen.press(&["delete"], cx);
+    wait_for_steps(&screen, &[SCENE, SCENE], cx);
+
+    screen.click("run-order-Random", cx);
+    // The chosen one stays when it is clicked again.
+    screen.click("run-order-Random", cx);
+    screen.click("fade-in-speed-Per Step", cx);
+    screen.wait(cx, |session| {
+        chaser(session).is_some_and(|(chaser, _)| {
+            (chaser.timing.order, chaser.timing.fade_in) == (RunOrder::Random, SpeedSource::Step)
+        })
+    });
+    screen.click(("step", 1_usize), cx);
+    screen.click(("speed", 2_usize), cx);
+    screen.press(&["main-a"], cx);
+    screen.write("4s", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| holds(session) == [1000, 4000]);
+    double_click(&screen, "Notes-1", cx);
+    screen.write("curtain", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| {
+        chaser(session).is_some_and(|(chaser, _)| chaser.steps[1].note == "curtain")
+    });
 }

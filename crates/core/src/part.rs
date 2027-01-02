@@ -4,7 +4,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId,
+    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId, Show,
     WidgetId,
 };
 
@@ -15,6 +15,8 @@ pub enum Part {
     Modifier(String),
     Fixture(FixtureId),
     Stage,
+    /// The scan of the room around the stage.
+    Scan,
     /// How values and the plan of the stage are shown.
     Monitor,
     /// Where a fixture is on the stage.
@@ -29,6 +31,12 @@ pub enum Part {
     Beats,
     Widget(WidgetId),
     ConsoleSize,
+    /// Something in the console that is not in use.
+    InSpare(Box<Part>),
+    /// The whole console that is not in use.
+    Spare,
+    /// Which of the two consoles is in use.
+    Consoles,
     GrandMaster,
     /// The devices of a universe.
     Universe(u16),
@@ -36,6 +44,10 @@ pub enum Part {
     Profile(String),
     /// Of a controller, by the name of its profile.
     Layout(String),
+    /// Of a fixture type.
+    Look(DefKey),
+    /// What no agent may change.
+    Locks,
 }
 
 impl fmt::Display for Part {
@@ -45,6 +57,7 @@ impl fmt::Display for Part {
             Self::Modifier(name) => write!(f, "response curve {name}"),
             Self::Fixture(id) => write!(f, "fixture {}", id.0),
             Self::Stage => write!(f, "the stage"),
+            Self::Scan => write!(f, "the scan of the room"),
             Self::Monitor => write!(f, "the settings of the monitor"),
             Self::Places(id) => write!(f, "the place of fixture {}", id.0),
             Self::Script(name) => write!(f, "script {name}"),
@@ -57,11 +70,16 @@ impl fmt::Display for Part {
             Self::Beats => write!(f, "the tempo"),
             Self::Widget(id) => write!(f, "widget {}", id.0),
             Self::ConsoleSize => write!(f, "the size of the console"),
+            Self::InSpare(part) => write!(f, "{part} in the second console"),
+            Self::Spare => write!(f, "the second console"),
+            Self::Consoles => write!(f, "which console is in use"),
             Self::GrandMaster => write!(f, "the grand master"),
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
+            Self::Look(DefKey(def)) => write!(f, "the look of {def}"),
             Self::Layout(name) => write!(f, "the layout of {name}"),
+            Self::Locks => write!(f, "what is locked"),
         }
     }
 }
@@ -77,6 +95,7 @@ impl Command {
             Self::RemoveModifier(name) => Part::Modifier(name.clone()),
             Self::PutFixture(id, _) | Self::RemoveFixture(id) => Part::Fixture(*id),
             Self::SetStagePlan(_) => Part::Stage,
+            Self::SetScan(_) => Part::Scan,
             Self::SetMonitor(_) => Part::Monitor,
             Self::PutPlaces(id, _) => Part::Places(*id),
             Self::PutScript(name, _) | Self::RemoveScript(name) => Part::Script(name.clone()),
@@ -93,6 +112,9 @@ impl Command {
             Self::SetBeats(_) => Part::Beats,
             Self::PutWidget(id, _) | Self::RemoveWidget(id) => Part::Widget(*id),
             Self::SetConsoleSize(_) => Part::ConsoleSize,
+            Self::InSpare(command) => Part::InSpare(Box::new(command.part()?)),
+            Self::SetSpare(_) => Part::Spare,
+            Self::SwapConsoles => Part::Consoles,
             Self::SetGrandMaster(_) => Part::GrandMaster,
             // It takes the buttons as they are.
             Self::ChangePadLights { .. } => return None,
@@ -103,8 +125,49 @@ impl Command {
             Self::PutProfile(profile) => Part::Profile(profile.name()),
             Self::RemoveProfile(name) => Part::Profile(name.clone()),
             Self::PutLayout(layout) => Part::Layout(layout.profile.clone()),
+            Self::PutLook(look) => Part::Look(look.key()),
+            Self::RemoveLook(key) => Part::Look(key.clone()),
             Self::RemoveLayout(name) => Part::Layout(name.clone()),
+            Self::SetLocks(_) => Part::Locks,
         })
+    }
+}
+
+impl Show {
+    /// Whether there is such a part. What every show has is always there.
+    pub fn has(&self, part: &Part) -> bool {
+        match part {
+            Part::Definition(key) => self.definitions.contains_key(key),
+            Part::Modifier(name) => self.modifiers.contains_key(name),
+            Part::Fixture(id) => self.fixtures.contains_key(id),
+            Part::Places(id) => self.places.contains_key(id),
+            Part::Script(name) => self.scripts.contains_key(name),
+            Part::Group(id) => self.groups.contains_key(id),
+            Part::ChannelsGroup(id) => self.channels_groups.iter().any(|(known, _)| known == id),
+            Part::CueStack(id) => self.cue_stacks.contains_key(id),
+            Part::Palette(id) => self.palettes.contains_key(id),
+            Part::Function(id) => self.functions.contains_key(id),
+            Part::Widget(id) => self.console.contains_key(id),
+            Part::InSpare(part) => self.spare.as_ref().is_some_and(|spare| match &**part {
+                Part::Widget(id) => spare.widgets.contains_key(id),
+                _ => true,
+            }),
+            Part::Spare => self.spare.is_some(),
+            Part::Universe(id) => self.universes.contains_key(id),
+            Part::MidiTemplate(name) => self.midi_templates.contains_key(name),
+            Part::Profile(name) => self.profiles.contains_key(name),
+            Part::Layout(name) => self.layouts.contains_key(name),
+            Part::Look(key) => self.looks.contains_key(key),
+            Part::Scan => self.scan.is_some(),
+            Part::Stage
+            | Part::Monitor
+            | Part::Startup
+            | Part::Beats
+            | Part::ConsoleSize
+            | Part::Consoles
+            | Part::GrandMaster
+            | Part::Locks => true,
+        }
     }
 }
 
@@ -117,6 +180,10 @@ impl Command {
                 group.uses(id)
             }
             Self::PutWidget(_, widget) => widget.uses_fixture(id),
+            Self::InSpare(command) => command.uses_fixture(id),
+            Self::SetSpare(Some(spare)) => {
+                spare.widgets.values().any(|widget| widget.uses_fixture(id))
+            }
             Self::SetSceneChannel { fixture, .. } => *fixture == id,
             _ => false,
         }
@@ -133,6 +200,35 @@ impl Command {
         let templates = patches.filter_map(|patch| patch.options.get("initmessage"));
         let templates = templates.map(|name| Part::MidiTemplate(name.clone()));
         templates.chain(universe.profile.clone().map(Part::Profile)).collect()
+    }
+}
+
+impl Part {
+    /// Whether two edits of these would overwrite each other.
+    fn overlaps(&self, other: &Self) -> bool {
+        let covers = |whole: &Self, part: &Self| match whole {
+            Self::Spare => matches!(part, Self::InSpare(_)),
+            // The commands for a widget mean another one after that.
+            Self::Consoles => {
+                matches!(part, Self::Widget(_) | Self::ConsoleSize | Self::InSpare(_) | Self::Spare)
+            }
+            _ => false,
+        };
+        self == other || covers(self, other) || covers(other, self)
+    }
+
+    /// The same thing after the consoles have changed places.
+    pub fn in_other_console(self) -> Self {
+        match self {
+            Self::InSpare(part) => *part,
+            Self::Widget(_) | Self::ConsoleSize => Self::InSpare(Box::new(self)),
+            other => other,
+        }
+    }
+
+    /// The first of `parts` that one of `others` changes, too.
+    pub fn in_both<'a>(parts: &'a BTreeSet<Self>, others: &BTreeSet<Self>) -> Option<&'a Self> {
+        parts.iter().find(|part| others.iter().any(|other| part.overlaps(other)))
     }
 }
 

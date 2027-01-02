@@ -9,8 +9,9 @@ use gpui_kit::*;
 use qlcrs_core::{FixtureId, StagePlan};
 use qlcrs_language::{count, tr};
 
-use super::{Stage, named_all, place_of};
+use super::Stage;
 use crate::icons::QlcIcon;
+use crate::monitor::places::{change_places, named_all, place_of};
 use crate::monitor::plan;
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
@@ -89,7 +90,7 @@ impl Stage {
                 let ids = self.selected.clone();
                 chosen.push(cx.subscribe(&field, move |this, _, event: &Chosen, cx| {
                     let way = event.0 as f32 / 1000.0;
-                    this.change_places(tr!("Move"), &ids, cx, &mut |stage, _, place| {
+                    change_places(&this.session, tr!("Move"), &ids, cx, &mut |stage, _, place| {
                         let mut spot = plan::spot(stage, place);
                         spot[axis] = way * plan::unit(stage);
                         plan::put(stage, place, spot);
@@ -109,14 +110,14 @@ impl Stage {
         let ids = self.selected.clone();
         chosen.push(cx.subscribe(&field, move |this, _, event: &Chosen, cx| {
             let degrees = event.0 as f32;
-            this.change_places(tr!("Turn"), &ids, cx, &mut |stage, _, place| {
+            change_places(&this.session, tr!("Turn"), &ids, cx, &mut |stage, _, place| {
                 place.rotation[plan::turns(stage)] = degrees;
             });
         }));
         let ids = self.selected.clone();
         chosen.push(cx.subscribe(&field, move |this, _, event: &Stepped, cx| {
             let degrees = event.0 as f32;
-            this.change_places(tr!("Turn"), &ids, cx, &mut |stage, _, place| {
+            change_places(&this.session, tr!("Turn"), &ids, cx, &mut |stage, _, place| {
                 let turn = &mut place.rotation[plan::turns(stage)];
                 *turn = (*turn + degrees).rem_euclid(360.0);
             });
@@ -209,6 +210,8 @@ impl Stage {
     }
 
     fn set_gel(&mut self, ids: &BTreeSet<FixtureId>, gel: Option<u32>, cx: &mut Context<Self>) {
-        self.change_places(tr!("Change the gel of"), ids, cx, &mut |_, _, place| place.gel = gel);
+        change_places(&self.session, tr!("Change the gel of"), ids, cx, &mut |_, _, place| {
+            place.gel = gel
+        });
     }
 }

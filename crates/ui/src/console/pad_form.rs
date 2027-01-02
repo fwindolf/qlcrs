@@ -425,7 +425,7 @@ impl PadForm {
 
     /// Whether the heads are held at the position. Somebody else may have started the show.
     fn is_live(&self, cx: &App) -> bool {
-        self.moves_heads && self.has_tried && !self.session.read(cx).now().live.operating
+        self.moves_heads && self.has_tried && !self.session.read(cx).operates()
     }
 
     /// Sends the heads on stage to the position, or lets go of them.
@@ -1229,23 +1229,17 @@ impl Console {
         let form = cx.new(|cx| PadForm::new(session, id, widget, pad, window, cx));
         let caption = form.read(cx).caption.clone();
         let title = tr!("XY pad properties: {names}", names = names(&show, &[id]));
-        self.open_properties(title, form, &caption, window, cx, move |_, form, since, cx| {
-            // A number that is still being typed counts, too.
-            let ends = form.read(cx).ends.clone();
-            for field in ends.iter().flatten() {
+        // A number that is still being typed counts, too.
+        let finish = |form: &PadForm, cx: &mut App| {
+            for field in form.ends.clone().iter().flatten() {
                 field.update(cx, |field, cx| field.finish(cx));
             }
-            let (this, form) = (cx.weak_entity(), form.clone());
-            // Once the form has heard of it.
-            cx.defer(move |cx| {
-                // The console may be closed by now.
-                _ = this.update(cx, |this, cx| {
-                    let form = form.read(cx);
-                    let (caption, kind) = (form.caption.clone(), WidgetKind::XyPad(form.pad(cx)));
-                    this.take_properties(id, &caption, kind, since, cx);
-                });
-            });
-            true
+        };
+        let form = (form, |_: &PadForm, _: &App| true, finish);
+        self.open_properties_when(title, form, &caption, window, cx, move |this, form, cx| {
+            let form = form.read(cx);
+            let (caption, kind) = (form.caption.clone(), WidgetKind::XyPad(form.pad(cx)));
+            Some(this.set_properties(id, &caption, kind, cx))
         });
     }
 }

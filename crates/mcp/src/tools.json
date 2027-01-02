@@ -1,0 +1,421 @@
+[
+  {
+    "name": "show_overview",
+    "title": "Show overview",
+    "description": "What the show has, what runs now, which devices are connected, and what you may change without the user. Begin here.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find",
+    "title": "Find items",
+    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, functions, widgets, universes and drawn controllers. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "A part of the name."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Only this kind, such as function, scene, widget, button or fixture. In the library: fixture_type, pattern or input_profile."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Only functions in this folder and those inside it."
+        },
+        "uses": {
+          "type": "string",
+          "description": "Only what uses this item, by name, or by a reference such as function:12."
+        },
+        "like": {
+          "type": "string",
+          "description": "Only widgets that are like this one. `same` tells in what: lamps, lamp_type or colour."
+        },
+        "library": {
+          "type": "boolean",
+          "description": "Look in the library instead of the show."
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Leave out so many, to see more than the first 100."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get",
+    "title": "Get items",
+    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, of a universe the controls of its controller and the colours that they can show, and of a script what its numbers stand for and which lines do not work.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 50 items, each by name, or by a reference such as function:12.",
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "check_show",
+    "title": "Check the show",
+    "description": "Finds mistakes: widgets without a function, functions that nothing uses or that do nothing, lines of scripts that do not work, effects and groups with heads that do not exist, and fixtures without a working output.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_output",
+    "title": "Read the output",
+    "description": "The values from 0 to 255 that go out to the fixtures right now.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "fixtures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these, each by name, or by a reference such as function:12. Without them, all that are not dark."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "describe",
+    "title": "Describe a kind",
+    "description": "The fields of a kind of item for `edit`, with an example. Without a kind, it lists the kinds and what is the same for all.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Such as scene, button or fixture_type."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit",
+    "title": "Edit the show",
+    "description": "Adds, changes and deletes items. All operations happen together or none. What you add, and what changes only your own items, is usually done at once. What changes items of the user usually waits until they accept it. The answer tells which. Put everything for one wish of the user into one task, and into as few edits as possible, so that they can accept or undo it as a whole.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "new_task": {
+          "type": "string",
+          "description": "Starts a task. In the language of the user, in one line of at most 60 characters, what they want, such as \"Warmer scenes\". The user sees it.",
+          "maxLength": 60
+        },
+        "task": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Goes on with a task of yours, by its number."
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "description": "One after the other. Later ones can use new items by their names, or as new:<name> if something else has the same name.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "add": {
+                "type": "object",
+                "description": "The fields of a new item with its `kind`. See `describe`."
+              },
+              "change": {
+                "type": ["string", "array"],
+                "items": { "type": "string" },
+                "minItems": 1,
+                "description": "The item to change, by name, or by a reference such as function:12. A list, such as the matches from `find`, gives all of them the same."
+              },
+              "to": {
+                "type": "object",
+                "description": "With `change`: only the fields that change."
+              },
+              "delete": {
+                "type": "string",
+                "description": "The item to delete, by name, or by a reference such as function:12."
+              },
+              "swap_lamps": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Exchanges what two sets of lamps have on the whole console: functions, names, looks and pad lights. The places, controls and keys stay. Name a fixture or a group for each set, or a function or widget that is for exactly these lamps. `notes` lists the widgets without a partner."
+              },
+              "swap_places": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Exchanges what two blocks of widgets have, such as two rows of buttons or two frames: functions, names, looks and pad lights. The places, controls and keys stay. Partners are at the same place, seen from the top left of their block. A frame comes with what is in it. `notes` lists the widgets without a partner."
+              },
+              "join": {
+                "type": "object",
+                "description": "Lets a new lamp do what its neighbours do, in scenes, sequences, effects, groups and widgets. What all of them do alike comes at once. Where they differ, `notes` has numbered questions: ask the user, and send the same step again with `follow`. A `dry_run` only asks.",
+                "properties": {
+                  "lamp": { "type": "string", "description": "The fixture that is new." },
+                  "like": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The neighbours, of the same type and mode. Without them, all lamps of that type and mode."
+                  },
+                  "follow": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" },
+                    "description": "The lamp to follow for each question, such as {\"1\": \"Head 3\"}."
+                  }
+                },
+                "required": ["lamp"],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only check it, and change nothing."
+        }
+      },
+      "required": [
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "build_effects",
+    "title": "Build effects",
+    "description": "Builds a set of functions for lamps from what their types can do: brightness, colours, a colour change, waves, strobes, gobos, prisms, zoom, patterns, positions and movements. It never uses fog, fans or lasers. `notes` tells what it left out, and why. It follows the same rules as `edit`. Look at what it would build with `dry_run` first, if the user has not said for which lamps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "new_task": {
+          "type": "string",
+          "description": "Starts a task. In the language of the user, in one line of at most 60 characters, what they want, such as \"Warmer scenes\". The user sees it.",
+          "maxLength": 60
+        },
+        "task": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Goes on with a task of yours, by its number."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only check it, and change nothing."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Where the functions go. Building again with the same folder changes them instead of adding more. Without it, the folder of the task."
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "description": "Names with the lamps of each group, from left to right. Without it, one group for each type of lamp in the show."
+        },
+        "colours": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "colour": {
+                "type": "string",
+                "description": "Such as #ff8800."
+              }
+            },
+            "required": [
+              "name",
+              "colour"
+            ],
+            "additionalProperties": false
+          },
+          "description": "In the order of the colour change. Without it, eight usual ones."
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "description": "Names with points that moving lamps aim at, in metres: from the left, from the floor, from the back. Only for lamps with a place on the stage."
+        },
+        "round": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "How long one round of a movement or wave takes, such as \"6s\", or in milliseconds. Usually 6s."
+        },
+        "swing": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180,
+          "description": "How far a movement goes to each side, in degrees. Usually 25."
+        },
+        "programs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Scenes from programs that the lamps have themselves, such as the effects of a controller for LED strips: a name, and for each channel the name of a range or a value from 0 to 255."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string",
+                "description": "A pattern script of the show or the library."
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "colours": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names from `colours`."
+              },
+              "step": {
+                "type": [
+                  "string",
+                  "integer"
+                ],
+                "description": "How long each picture stays. Usually 100ms."
+              }
+            },
+            "required": [
+              "name",
+              "script"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Patterns over the heads of each group. Without it, seven usual ones. An empty list is for none."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "changes",
+    "title": "Your changes",
+    "description": "Lists your tasks and what waits for the user. It can also wait for a decision, withdraw a change that waits, or undo a whole task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wait": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wait up to so many seconds, at most 600, for a decision of the user."
+        },
+        "withdraw": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of a change of yours that waits."
+        },
+        "undo": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of a task of yours."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  }
+]

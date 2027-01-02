@@ -33,7 +33,7 @@ fn value_at(range: &Capability, part: f32) -> u8 {
     (min + (max - min) * part.clamp(0.0, 1.0)).round() as u8
 }
 
-fn holds(range: &Capability, value: u8) -> bool {
+pub fn holds(range: &Capability, value: u8) -> bool {
     // A definition can have the two the wrong way round.
     (range.min.min(range.max)..=range.min.max(range.max)).contains(&value)
 }
@@ -109,6 +109,14 @@ impl Ranges {
         let (low, high) = (*self.limits.start(), *self.limits.end());
         let all = self.channel().capabilities.iter().enumerate();
         all.filter(move |(_, it)| it.min.min(it.max) <= high && it.min.max(it.max) >= low)
+    }
+
+    /// The colour or picture of the range of the value now, if it has one.
+    pub fn picture(&self, size: Rems, cx: &App) -> Option<AnyElement> {
+        let now = self.now?;
+        let (at, range) = self.offered().find(|(_, range)| holds(range, now))?;
+        let has_picture = matches!(range.shows, Some(Shows::Colour(..) | Shows::Picture(_)));
+        has_picture.then(|| look(at, range, self.resources.as_deref(), size, cx))
     }
 
     /// What the range of the value now gives.

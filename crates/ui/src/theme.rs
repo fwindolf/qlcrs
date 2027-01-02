@@ -52,6 +52,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     live = "live",
     live_ink = "live-ink",
     live_soft = "live-soft",
+    operate_bar = "operate-bar",
     edit_ink = "edit-ink",
     edit_soft = "edit-soft",
     danger = "danger",
@@ -101,6 +102,8 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     console_key_on = "console-key-on",
     console_key_held = "console-key-held",
     on_console_key = "on-console-key",
+    pair_one = "pair-one",
+    pair_other = "pair-other",
 });
 
 // The sizes grow with the text when the interface is enlarged.
@@ -115,6 +118,8 @@ tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
     tab_bar = "tab-bar",
     sign = "sign",
     sign_lg = "sign-lg",
+    inspector = "inspector",
+    tile = "tile",
     page_gap = "page-gap",
     page_pad = "page-pad",
     row_inset = "row-inset",
@@ -188,6 +193,11 @@ fn values(skin: Skin) -> &'static Values {
         Skin::Classic => &CLASSIC,
         Skin::Modern => &MODERN,
     }
+}
+
+/// Whether the menus have what changes many things at once. Classic stays like QLC+ 4 without it.
+pub fn offers_batches(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
 }
 
 pub fn skin(cx: &App) -> Skin {
@@ -428,6 +438,8 @@ mod tests {
             ("console-on", &["console-outline"], 3.0),
             ("console-elsewhere", &["console-outline"], 3.0),
             ("console-override", &["console-outline", "ground"], 3.0),
+            ("pair-one", &["console-outline"], 3.0),
+            ("pair-other", &["console-outline"], 3.0),
         ];
         let themes = [Skin::Classic, Skin::Modern].map(|skin| {
             let tokens = &values(skin).tokens;

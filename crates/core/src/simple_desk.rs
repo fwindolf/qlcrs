@@ -134,7 +134,7 @@ impl SimpleDesk {
                 }
             }
             SimpleDeskAction::ResetUniverse(universe) => {
-                self.state.values.retain(|channel, _| channel.universe() != universe.into());
+                self.state.values.retain(|channel, _| channel.universe() != u32::from(universe));
                 self.resets
                     .retain(|reset| !matches!(reset, Reset::Universe(other) if *other == universe));
                 self.resets.push(Reset::Universe(universe));

@@ -2,6 +2,7 @@
 
 mod grips;
 mod heads;
+mod modern;
 mod pace;
 mod preview;
 
@@ -32,6 +33,7 @@ use self::pace::{Pace, set_pace, write_steps};
 use self::preview::{Place, Preview, Pulled};
 use super::edits::change_function;
 use super::form::{group, label, run_order};
+use super::inspector::watch_room;
 use super::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -203,6 +205,8 @@ pub struct EfxEditor {
     tester: Entity<Tester>,
     speeds: Entity<Speeds>,
     look: Look,
+    /// The modern look has the heads, the shape and the options in sight together.
+    has_inspector: bool,
     preview: Entity<Preview>,
     /// The page is the one in front.
     is_shown: bool,
@@ -302,6 +306,7 @@ impl EfxEditor {
                 _ => {}
             }),
         ];
+        fields.extend(watch_room(window, cx, |this, window, cx| this.arrange(window, cx)));
         fields.extend(parameters.iter().map(|field| {
             cx.subscribe_in(field, window, |this, field, event, window, cx| match event {
                 // What is typed replaces the number, as in QLC+.
@@ -326,6 +331,7 @@ impl EfxEditor {
             tester,
             speeds,
             look,
+            has_inspector: false,
             preview,
             is_shown,
             show: Arc::default(),
@@ -349,6 +355,7 @@ impl EfxEditor {
             }
         })
         .detach();
+        this.arrange(window, cx);
         this.follow(window, cx);
         this
     }
@@ -441,7 +448,8 @@ impl EfxEditor {
 
     /// The preview only moves while somebody sees it. It shows what is being typed at once.
     fn play(&self, cx: &mut Context<Self>) {
-        let is_seen = self.is_shown && self.look.view == View::Movement;
+        let has_shape = self.has_inspector || self.look.view == View::Movement;
+        let is_seen = self.is_shown && has_shape;
         let Some((function, _)) = self.typed(cx).filter(|_| is_seen) else {
             self.end_aim(cx);
             return self.preview.update(cx, |preview, _| preview.stop());
@@ -847,7 +855,7 @@ impl EfxEditor {
             )
     }
 
-    fn general(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn head_list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let selected = self.selected(cx);
         let entries = self.efx().map_or(0, |efx| efx.fixtures.len());
         let any = !selected.is_empty();
@@ -893,8 +901,6 @@ impl EfxEditor {
                 tool("head-down", QlcIcon::Down, tr!("Move down"), down)
                     .on_click(cx.listener(|this, _, _, cx| this.shift(Towards::End, cx))),
             );
-        let spread = self.efx().map(|efx| efx.spread);
-        let spread = SPREADS.iter().position(|(entry, _)| Some(*entry) == spread);
         let list = div()
             .key_context(LIST)
             .on_action(cx.listener(|this, _: &RemoveHeads, _, cx| this.remove(cx)))
@@ -910,7 +916,21 @@ impl EfxEditor {
             .flex_1()
             .min_w_0()
             .child(list);
-        v_flex().child(h_flex().flex_1().min_h_0().items_stretch().child(list).child(side)).child(
+        h_flex().items_stretch().child(list).child(side)
+    }
+
+    fn spread(&self) -> Option<usize> {
+        let spread = self.efx()?.spread;
+        SPREADS.iter().position(|(entry, _)| *entry == spread)
+    }
+
+    fn change_spread(&mut self, index: usize, cx: &mut Context<Self>) {
+        let spread = SPREADS[index].0;
+        self.change(tr!("Change the fixture order"), cx, |efx| efx.spread = spread);
+    }
+
+    fn general(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        v_flex().child(self.head_list(window, cx).flex_1().min_h_0()).child(
             group(tr!("Fixture order"))
                 .flex_shrink_0()
                 .p_3()
@@ -919,18 +939,16 @@ impl EfxEditor {
                 .child(
                     RadioGroup::horizontal("fixture-order")
                         .children(SPREADS.map(|(_, name)| Radio::new(name).label(translate(name))))
-                        .selected_index(spread)
+                        .selected_index(self.spread())
                         .on_change(cx.listener(|this, index: &usize, _, cx| {
-                            let spread = SPREADS[*index].0;
-                            this.change(tr!("Change the fixture order"), cx, |efx| {
-                                efx.spread = spread;
-                            });
+                            this.change_spread(*index, cx);
                         })),
                 ),
         )
     }
 
-    fn options(&self, cx: &mut Context<Self>) -> Div {
+    /// X and Y stand side by side.
+    fn pairs(&self, cx: &App) -> Vec<Div> {
         let is_lissajous = self.efx().is_some_and(|efx| efx.shape == Shape::Lissajous);
         let parameter = |(parameter, field): (&Parameter, &Entity<InputState>)| {
             let field = NumberInput::new(field)
@@ -948,13 +966,41 @@ impl EfxEditor {
             .filter(|(parameter, _)| is_lissajous || !parameter.only_lissajous)
             .map(parameter)
             .collect();
-        // X and Y stand side by side.
         let mut parameters = parameters.into_iter();
         let pairs = std::iter::from_fn(|| {
             Some(h_flex().gap_3().child(parameters.next()?).children(parameters.next()))
         });
-        let pairs: Vec<_> = pairs.collect();
+        pairs.collect()
+    }
+
+    /// Whether it moves around the position of the heads, and what the preview shows behind it.
+    fn checks(&self, cx: &mut Context<Self>) -> [Checkbox; 2] {
         let has_colours = self.preview.read(cx).has_colours;
+        [
+            Checkbox::new("relative")
+                .label(tr!("Relative"))
+                .checked(self.efx().is_some_and(|efx| efx.relative))
+                .on_click(cx.listener(|this, relative: &bool, _, cx| {
+                    let relative = *relative;
+                    this.change(tr!("Change relative"), cx, |efx| {
+                        efx.relative = relative;
+                    });
+                })),
+            Checkbox::new("color-background")
+                .label(tr!("Color Background"))
+                .checked(has_colours)
+                .on_click(cx.listener(|this, has_colours: &bool, _, cx| {
+                    let has_colours = *has_colours;
+                    this.preview.update(cx, |preview, cx| {
+                        preview.has_colours = has_colours;
+                        cx.notify();
+                    });
+                    cx.notify();
+                })),
+        ]
+    }
+
+    fn options(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .flex_shrink_0()
             .gap_4()
@@ -968,44 +1014,33 @@ impl EfxEditor {
             )
             .child(self.speed(cx))
             .child(
-                group(tr!("Parameters")).children(pairs).child(
-                    h_flex()
-                        .gap_4()
-                        .child(
-                            Checkbox::new("relative")
-                                .label(tr!("Relative"))
-                                .checked(self.efx().is_some_and(|efx| efx.relative))
-                                .on_click(cx.listener(|this, relative: &bool, _, cx| {
-                                    let relative = *relative;
-                                    this.change(tr!("Change relative"), cx, |efx| {
-                                        efx.relative = relative;
-                                    });
-                                })),
-                        )
-                        .child(
-                            Checkbox::new("color-background")
-                                .label(tr!("Color Background"))
-                                .checked(has_colours)
-                                .on_click(cx.listener(|this, has_colours: &bool, _, cx| {
-                                    let has_colours = *has_colours;
-                                    this.preview.update(cx, |preview, cx| {
-                                        preview.has_colours = has_colours;
-                                        cx.notify();
-                                    });
-                                    cx.notify();
-                                })),
-                        ),
-                ),
+                group(tr!("Parameters"))
+                    .children(self.pairs(cx))
+                    .child(h_flex().gap_4().children(self.checks(cx))),
             )
     }
 
-    fn speed(&self, cx: &mut Context<Self>) -> Div {
+    fn steps_field(&self) -> NumberInput {
+        NumberInput::new(&self.steps.input)
+            .accessibility_label(tr!("DMX steps per s"))
+            .disabled(self.pace.is_none())
+    }
+
+    fn keep_pace(&self, cx: &mut Context<Self>) -> Checkbox {
         let keeps = !cx.default_global::<Looks>().lets_pace_change;
         let counts_time = self.function.as_ref().is_some_and(|it| it.tempo == Tempo::Time);
+        Checkbox::new("keep-pace")
+            .label(tr!("Same speed for every shape"))
+            .checked(keeps && counts_time)
+            .disabled(!counts_time)
+            .on_click(cx.listener(|_, keeps: &bool, _, cx| {
+                cx.default_global::<Looks>().lets_pace_change = !*keeps;
+                cx.notify();
+            }))
+    }
+
+    fn speed(&self, cx: &mut Context<Self>) -> Div {
         let hold = Input::new(&self.hold.input).aria_label(tr!("Hold"));
-        let steps = NumberInput::new(&self.steps.input)
-            .accessibility_label(tr!("DMX steps per s"))
-            .disabled(self.pace.is_none());
         let field = |name: &'static str, field: AnyElement| {
             let field = div().id(name).test_support().child(field);
             v_flex().flex_1().min_w_0().gap_1().child(label(name, cx)).child(field)
@@ -1015,18 +1050,9 @@ impl EfxEditor {
                 h_flex()
                     .gap_3()
                     .child(field(tr!("Hold"), hold.into_any_element()))
-                    .child(field(tr!("DMX steps per s"), steps.into_any_element())),
+                    .child(field(tr!("DMX steps per s"), self.steps_field().into_any_element())),
             )
-            .child(
-                Checkbox::new("keep-pace")
-                    .label(tr!("Same speed for every shape"))
-                    .checked(keeps && counts_time)
-                    .disabled(!counts_time)
-                    .on_click(cx.listener(|_, keeps: &bool, _, cx| {
-                        cx.default_global::<Looks>().lets_pace_change = !*keeps;
-                        cx.notify();
-                    })),
-            )
+            .child(self.keep_pace(cx))
     }
 
     fn change_light(&mut self, change: impl FnOnce(&mut HeadLight), cx: &mut Context<Self>) {
@@ -1093,14 +1119,18 @@ impl EfxEditor {
         }
     }
 
-    fn movement(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let stage = div()
+    fn stage(&self, cx: &App) -> impl IntoElement + Styled + use<> {
+        div()
             .id("efx-preview")
             .test_support()
             .min_h_0()
             .rounded(cx.theme().radius)
             .overflow_hidden()
-            .child(self.preview.clone());
+            .child(self.preview.clone())
+    }
+
+    fn movement(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let stage = self.stage(cx);
         let order = run_order(
             self.efx().map(|efx| (efx.order, efx.backward)),
             cx,
@@ -1195,6 +1225,9 @@ fn number_in(field: &Entity<InputState>, most: u16, cx: &App) -> Option<u16> {
 
 impl Render for EfxEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.has_inspector {
+            return self.modern(window, cx).into_any_element();
+        }
         let content = match self.look.view {
             View::General => self.general(window, cx).size_full().into_any_element(),
             View::Movement => self.movement(window, cx).into_any_element(),
@@ -1205,5 +1238,6 @@ impl Render for EfxEditor {
             .child(self.tools(cx))
             .when(self.look.shows_speeds, |all| all.child(self.speeds.clone()))
             .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
     }
 }

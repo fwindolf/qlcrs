@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 
 use qlcrs_api::{IdKind, Proposal};
-use qlcrs_core::{Command, FixtureId, History, Part, Revision, Show};
+use qlcrs_core::{Command, CommandError, FixtureId, History, Part, Revision, Show};
 
 const REMEMBERED: usize = 1000;
 /// More at once are a mistake, and the numbers have to last.
@@ -25,6 +26,30 @@ struct Change {
     changed_layouts: BTreeSet<FixtureId>,
 }
 
+/// Why an edit does not fit the show.
+#[derive(Debug)]
+pub enum Conflict {
+    /// Somebody else did it, and the client could not know.
+    Changed(Part),
+    TooOld,
+    /// It changes what is in both of these waiting changes.
+    SeveralWait(u64, u64),
+    Refused(CommandError),
+}
+
+impl fmt::Display for Conflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Changed(part) => write!(f, "Somebody else has changed {part} in the meantime."),
+            Self::TooOld => write!(f, "This edit was made for a show from long ago."),
+            Self::SeveralWait(first, second) => {
+                write!(f, "This changes what waits in the changes {first} and {second}. Split it.")
+            }
+            Self::Refused(error) => error.fmt(f),
+        }
+    }
+}
+
 impl Changes {
     /// `edit` was made, undone or repeated.
     pub fn add(&mut self, number: u64, by: Option<u64>, edit: &Revision) {
@@ -43,18 +68,18 @@ impl Changes {
     }
 
     /// Refuses an edit that touches what others changed since, also by what goes with it.
-    pub fn check(&self, by: u64, edit: &Proposal, history: &mut History) -> Result<(), String> {
+    pub fn check(&self, by: u64, edit: &Proposal, history: &mut History) -> Result<(), Conflict> {
         if edit.number < self.forgotten {
-            return Err("This edit was made for a show from long ago.".into());
+            return Err(Conflict::TooOld);
         }
         let others = self.list.iter().filter(|change| change.number > edit.number);
         let others: Vec<_> = others.filter(|change| change.by != Some(by)).collect();
         if others.is_empty() {
             return Ok(());
         }
-        let refuse = |part: Part| Err(format!("Somebody else has changed {part} in the meantime."));
+        let refuse = |part: Part| Err(Conflict::Changed(part));
         let find = |wanted: &BTreeSet<Part>| {
-            others.iter().find_map(|change| change.parts.intersection(wanted).next().cloned())
+            others.iter().find_map(|change| Part::in_both(&change.parts, wanted).cloned())
         };
         let mut wanted: BTreeSet<_> = edit.commands.iter().filter_map(Command::part).collect();
         // The view of the stage decides what the positions mean.
@@ -72,7 +97,7 @@ impl Changes {
         // One without a part takes everything as it is.
         let commands = edit.commands.iter().filter(|command| command.part().is_some());
         let commands: Vec<_> = commands.cloned().collect();
-        let wanted = history.check(&commands).map_err(|error| error.to_string())?;
+        let wanted = history.check(&commands).map_err(Conflict::Refused)?;
         find(&wanted).map_or(Ok(()), refuse)
     }
 }
@@ -99,7 +124,7 @@ impl Ids {
             IdKind::Group => above(show.groups.keys().last().map(|id| id.0)),
             IdKind::ChannelsGroup => above(show.channels_groups.iter().map(|(id, _)| id.0).max()),
             IdKind::Palette => above(show.palettes.keys().last().map(|id| id.0)),
-            IdKind::Widget => above(show.console.keys().last().map(|id| id.0)),
+            IdKind::Widget => show.next_widget_id().0,
         };
         let next = self.next.entry(kind).or_insert(1);
         let first = (*next).max(free);
@@ -154,7 +179,16 @@ impl Ids {
 }
 
 fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
-    commands.iter().filter_map(|command| match command {
+    let spare = commands.iter().filter_map(|command| match command {
+        Command::SetSpare(spare) => spare.as_deref(),
+        _ => None,
+    });
+    let in_spare = spare.flat_map(|it| it.widgets.keys()).map(|id| (IdKind::Widget, id.0));
+    let commands = commands.iter().map(|command| match command {
+        Command::InSpare(command) => command,
+        command => command,
+    });
+    let put = commands.filter_map(|command| match command {
         Command::PutFixture(id, _) => Some((IdKind::Fixture, id.0)),
         Command::PutFunction(id, _) => Some((IdKind::Function, id.0)),
         Command::PutGroup(id, _) => Some((IdKind::Group, id.0)),
@@ -164,5 +198,6 @@ fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
         Command::PutPalette(id, _) => Some((IdKind::Palette, id.0)),
         Command::PutWidget(id, _) => Some((IdKind::Widget, id.0)),
         _ => None,
-    })
+    });
+    put.chain(in_spare)
 }

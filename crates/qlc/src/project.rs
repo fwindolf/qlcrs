@@ -40,8 +40,10 @@ pub enum Skipped {
     UnknownFixtureType { fixture: String, def: DefKey },
     /// The show keeps the definition it was saved with, although the library has another one now.
     OtherDefinition { def: DefKey },
-    /// The file beside the project could not be read.
+    /// What QLCrs keeps for the project could not be read.
     Companion { error: String },
+    /// QLCrs kept more of it than QLC+ can, and that does not fit any more.
+    ChangedInQlc { what: String },
     /// The response curve was not found, so the channel responds directly.
     UnknownModifier { fixture: String, modifier: String },
     /// The message was not found, so the controller may not light up.
@@ -50,6 +52,8 @@ pub enum Skipped {
     UnknownProfile { profile: String },
     /// The drawing of a controller, because its profile is another one on this computer.
     Layout { profile: String },
+    /// The scan of the room has no file, size or direction.
+    Scan,
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// A fixture, group, palette or function has the number that QLC+ uses for none.
@@ -93,10 +97,10 @@ impl fmt::Display for Skipped {
                 write!(f, "{}: the show keeps its own definition, the library has another", def.0)
             }
             Self::Companion { error } => {
-                write!(
-                    f,
-                    "the fixture types of the show could not be read, so those of the library are used: {error}"
-                )
+                write!(f, "what QLCrs keeps with this project could not be read: {error}")
+            }
+            Self::ChangedInQlc { what } => {
+                write!(f, "{what}: lost, because QLC+ has changed the project")
             }
             Self::UnknownModifier { fixture, modifier } => {
                 write!(f, "{fixture}: response curve {modifier} not found")
@@ -107,6 +111,7 @@ impl fmt::Display for Skipped {
             Self::Layout { profile } => {
                 write!(f, "the layout of {profile} does not fit its input profile any more")
             }
+            Self::Scan => write!(f, "the scan of the room is damaged and was left out"),
             Self::UnknownProfile { profile } => write!(f, "input profile {profile} not found"),
             Self::UnknownScript { name, script, .. } => {
                 write!(f, "{name}: left out, because script {script} was not found")
@@ -166,12 +171,19 @@ pub(crate) fn is_qlc5(version: &str) -> bool {
     major.is_some_and(|major: u32| major >= 5)
 }
 
-/// Reads a `.qxw` file that has no companion.
+/// Reads a `.qxw` file that has no companion beside it.
 pub fn read_project(file: &str, library: &Library) -> Result<Import, Error> {
-    read_project_with(file, library, &Companion::default())
+    let (companion, problem) = match Companion::in_project(file) {
+        Ok(companion) => (companion.unwrap_or_default(), None),
+        Err(problem) => (Companion::default(), Some(problem)),
+    };
+    let mut import = read_project_with(file, library, &companion)?;
+    import.skipped.extend(problem.map(|error| Skipped::Companion { error }));
+    Ok(import)
 }
 
-/// Reads a `.qxw` file. What the companion has comes before the library.
+/// Reads a `.qxw` file. What `companion` has comes before the library, and what the file itself has
+/// of it does not count.
 pub fn read_project_with(
     file: &str,
     library: &Library,
@@ -245,11 +257,23 @@ pub fn read_project_with(
     }
     import.original = Original::new(content, file, import.show.clone());
     // The original does not have it, so the next file gets it again.
-    companion.complete(&mut import.show, &import.original.places_from_qlc4());
-    companion.complete_tempos(&mut import.show);
-    companion.complete_notes(&mut import.show);
+    let places = companion.complete(&mut import.show, &import.original.places_from_qlc4());
+    let tempos = companion.complete_tempos(&mut import.show);
+    let notes = companion.complete_notes(&mut import.show);
+    let lost = places.into_iter().chain(tempos).chain(notes);
+    let lost = lost.map(|what| Skipped::ChangedInQlc { what });
+    // What is new comes before what is missing each time.
+    import.skipped.splice(..0, lost);
+    let (skipped, spare) = companion.complete_spare(&mut import.show, library)?;
+    import.skipped.extend(skipped);
+    import.original.spare = spare;
+    companion.complete_locks(&mut import.show);
     let misfits = companion.complete_layouts(&mut import.show);
     import.skipped.extend(misfits.into_iter().map(|profile| Skipped::Layout { profile }));
+    companion.complete_looks(&mut import.show);
+    if !companion.complete_scan(&mut import.show) {
+        import.skipped.push(Skipped::Scan);
+    }
     Ok(import)
 }
 
@@ -372,8 +396,7 @@ impl Import {
                 let other = companion.profiles.iter().find(|other| other.name() == *name);
                 if let Some(profile) = library.profile(name).or(other) {
                     self.show.profiles.insert(name.clone(), profile.clone());
-                    let layout = library.layout(name);
-                    if let Some(layout) = layout.filter(|it| it.check(profile).is_ok()) {
+                    if let Some(layout) = library.fitting_layout(profile) {
                         self.show.layouts.insert(name.clone(), layout.clone());
                     }
                 } else {
@@ -398,6 +421,11 @@ impl Import {
         let own = own_definitions(fixtures(), companion, library);
         for node in fixtures() {
             self.read_fixture(node, library, companion, &own, skip);
+        }
+        for key in self.show.definitions.keys() {
+            if let Some(look) = library.look(key) {
+                self.show.looks.insert(key.clone(), look.clone());
+            }
         }
         for (key, def) in &own {
             let is_other = library.get(key).is_some_and(|other| other != def);

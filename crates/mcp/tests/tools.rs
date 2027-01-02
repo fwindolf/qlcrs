@@ -1,0 +1,258 @@
+mod common;
+
+use common::*;
+use qlcrs_api::{AgentMode, Request, WaitingChange};
+use qlcrs_core::{
+    ButtonAction, Command, Function, FunctionId, LiveAction, Part, SpareConsole, Widget, WidgetId,
+    WidgetKind,
+};
+use qlcrs_qlc::{Library, read_layout, read_profile};
+use serde_json::{Value, json};
+
+/// Other kinds need those before them.
+const KINDS: [&str; 22] = [
+    "fixture_type",
+    "fixture",
+    "group",
+    "palette",
+    "universe",
+    "controller",
+    "scene",
+    "collection",
+    "chaser",
+    "sequence",
+    "efx",
+    "rgb_matrix",
+    "audio",
+    "video",
+    "script",
+    "frame",
+    "solo_frame",
+    "button",
+    "slider",
+    "cue_list",
+    "label",
+    "show",
+];
+
+/// The controller of the example.
+const PADS: &str = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model>
+    <Channel Number="0"><Name>Pad 1</Name><Type>Button</Type></Channel>
+    <Channel Number="1"><Name>Pad 2</Name><Type>Button</Type></Channel>
+    <Channel Number="2"><Name>Pad 3</Name><Type>Button</Type></Channel>
+    <Channel Number="3"><Name>Pad 4</Name><Type>Button</Type></Channel>
+    <Channel Number="4"><Name>Fader</Name><Type>Slider</Type></Channel></InputProfile>"#;
+
+#[test]
+fn each_example_works_and_reads_as_it_is_described() {
+    let (mut user, mut agent) = start("examples");
+    let profile = Command::PutProfile(read_profile(PADS).unwrap().into());
+    user.edit(vec![profile]);
+    agent.catch_up();
+    let kinds = agent.call("describe", json!({}))["kinds"].clone();
+    assert_eq!(kinds.as_array().unwrap().len(), KINDS.len() + 1, "{kinds}");
+    for kind in KINDS {
+        let description = agent.call("describe", json!({ "kind": kind }))["description"].clone();
+        let Some(example) = description.get("example") else { continue };
+        let edit = json!({ "new_task": format!("Example of {kind}"), "operations": example });
+        let answer = agent.call("edit", edit);
+        for item in answer["new"].as_array().unwrap() {
+            let got = agent.call("get", json!({ "items": [item] }))["items"][0].clone();
+            let mut fields = got["fields"].clone();
+            let read = fields.as_object().unwrap_or_else(|| panic!("{got}"));
+            let described = description["fields"].as_object().unwrap();
+            let unknown = read.keys().find(|key| *key != "kind" && !described.contains_key(*key));
+            assert_eq!(unknown, None, "of {kind}");
+            // What is read can be sent back.
+            fields.as_object_mut().unwrap().remove("kind");
+            let same = json!({
+                "task": answer["task"], "dry_run": true, "operations": [{ "change": item, "to": fields }],
+            });
+            agent.call("edit", same);
+        }
+    }
+}
+
+#[test]
+fn every_item_of_a_project_can_be_read_and_sent_back() {
+    let (mut user, mut agent) = start("items");
+    user.ask(Request::SetAgentMode(AgentMode::HandsOff)).unwrap();
+    let before = user.now().show.clone();
+    let found = agent.call("find", json!({}));
+    let found = found["found"].as_array().unwrap().iter();
+    // Files can have types with mistakes, which an edit has to repair.
+    for line in found.filter(|line| line["kind"] != "fixture_type") {
+        let item = &line["item"];
+        let fields = agent.call("get", json!({ "items": [item] }))["items"][0]["fields"].clone();
+        let operations = [json!({ "change": item, "to": fields })];
+        agent.call("edit", json!({ "new_task": "Same", "operations": operations }));
+        // Those that wait even now.
+        let waiting = user.now().agents.waiting.clone();
+        for WaitingChange { id, parts, .. } in waiting {
+            user.ask(Request::AcceptChange { change: id, parts, always: false }).unwrap();
+        }
+        assert_eq!(user.now().show, before, "after {item}");
+    }
+}
+
+#[test]
+fn the_overview_tells_what_there_is() {
+    let (mut user, mut agent) = start("overview");
+    user.ask(Request::Act(LiveAction::Operate(true))).unwrap();
+    let overview = agent.call("show_overview", json!({}));
+    assert_eq!(overview["project"], "show.qxw");
+    assert_eq!(overview["counts"]["fixture"], 3);
+    assert_eq!(overview["counts"]["button"], 3, "{overview}");
+    assert_eq!(overview["live"]["is_operated"], true);
+    assert_eq!(overview["universes"][0]["item"].as_str().map(|it| &it[..10]), Some("universe:1"));
+}
+
+#[test]
+fn items_are_found_by_what_uses_them() {
+    let (mut user, mut agent) = start("uses");
+    let copy = SpareConsole { widgets: user.now().show.console.clone(), ..SpareConsole::default() };
+    user.edit(vec![Command::SetSpare(Some(Box::new(copy)))]);
+    agent.catch_up();
+    let users = agent.call("find", json!({ "uses": "function:3" }));
+    let users: Vec<_> = users["found"].as_array().unwrap().iter().map(|it| &it["item"]).collect();
+    assert!(users.contains(&&json!("function:6 (Loop)")), "{users:?}");
+    assert!(users.contains(&&json!("widget:4 (Warm)")), "{users:?}");
+    assert!(users.contains(&&json!("widget 4 in the second console (Warm)")), "{users:?}");
+    let widgets = agent.call("find", json!({ "uses": "function:3", "kind": "widget" }));
+    assert!(widgets.to_string().contains("in the second console"), "{widgets}");
+    let refused = agent.fail("find", json!({ "uses": "Warmth" }));
+    assert!(
+        refused.contains("There is no item called \"Warmth\". Similar: function:3"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_check_finds_what_is_dead() {
+    let (mut user, mut agent) = start("check");
+    let add = json!({ "new_task": "Mistakes", "operations": [
+        { "add": { "kind": "button", "caption": "Dead", "x": 0, "y": 0 } },
+        { "add": { "kind": "collection", "name": "Empty", "functions": [] } },
+        { "add": { "kind": "scene", "name": "Inner" } },
+        { "add": { "kind": "scene", "name": "Prepared" } },
+        { "add": { "kind": "collection", "name": "Outer", "functions": ["Inner"] } },
+    ]});
+    agent.call("edit", add);
+    // The console that is not in use needs its functions, too.
+    user.until(|now| now.show.functions.values().any(|it| it.name == "Prepared"));
+    let mut button = user.now().show.console[&WidgetId(4)].clone();
+    let WidgetKind::Button(it) = &mut button.kind else { panic!("{button:?}") };
+    let functions = &user.now().show.functions;
+    let prepared = functions.iter().find(|(_, function)| function.name == "Prepared").unwrap().0;
+    it.action = ButtonAction::Toggle { function: Some(*prepared), level: None };
+    let widgets = [(WidgetId(4), Widget { parent: None, ..button })].into();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    user.edit(vec![Command::SetSpare(Some(Box::new(spare)))]);
+    agent.catch_up();
+    let check = agent.call("check_show", json!({}));
+    assert!(texts(&check["dead_widgets"]).iter().any(|it| it.ends_with("(Dead)")), "{check}");
+    assert!(texts(&check["empty_functions"]).iter().any(|it| it.ends_with("(Empty)")), "{check}");
+    let unused = texts(&check["unused_functions"]);
+    let place = |name| unused.iter().position(|it| it.ends_with(name)).unwrap();
+    assert!(place("(Outer)") < place("(Inner)"), "{unused:?}");
+    assert!(!unused.contains(&"function:3 (Warm)"));
+    assert!(!unused.iter().any(|it| it.ends_with("(Prepared)")), "{unused:?}");
+    assert!(!check["fixtures_without_a_working_output"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_profile_brings_its_layout_along() {
+    let mut library = Library::default();
+    let profile = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model>
+        <Channel Number="0"><Name>Pad</Name><Type>Button</Type></Channel></InputProfile>"#;
+    library.add_profile(read_profile(profile).unwrap());
+    let layout = r#"{ "profile": "Maker Pads", "size": [50, 40], "controls": [
+        { "first": 0, "at": [10, 10], "shape": "round", "size": [8, 8] } ] }"#;
+    library.add_layout(read_layout(layout).unwrap());
+    let (mut user, mut agent) = start_with("layout", library);
+    let change = json!({ "change": "universe:1", "to": { "profile": "Maker Pads" } });
+    agent.call("edit", json!({ "new_task": "Pads", "operations": [change] }));
+    // Devices wait for the user.
+    let change = user.waiting();
+    assert!(change.parts.contains(&Part::Layout("Maker Pads".into())), "{:?}", change.parts);
+    let accept = Request::AcceptChange { change: change.id, parts: change.parts, always: false };
+    user.ask(accept).unwrap();
+    user.until(|now| now.show.layouts.contains_key("Maker Pads"));
+}
+
+#[test]
+fn the_output_shows_what_runs() {
+    let (mut user, mut agent) = start("output");
+    let dark = agent.call("read_output", json!({ "fixtures": ["Dimmers"] }));
+    let dark = dark["fixtures"]["fixture:1 (Dimmers)"].as_object().unwrap().clone();
+    assert_eq!(dark.len(), 4);
+    let add = json!({ "new_task": "Light", "operations": [
+        { "add": { "kind": "scene", "name": "Light", "values": { "Dimmers": { "1": "50%" } } } },
+    ]});
+    agent.call("edit", add);
+    let is_light = |function: &Function| function.name == "Light";
+    user.until(|now| now.show.functions.values().any(is_light));
+    let functions = &user.now().show.functions;
+    let id = *functions.iter().find(|(_, function)| is_light(function)).unwrap().0;
+    user.ask(Request::Act(LiveAction::Start(id))).unwrap();
+    user.until(|now| now.live.active.contains(&id));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let lit = agent.call("read_output", json!({}));
+        if lit["fixtures"]["fixture:1 (Dimmers)"].to_string().contains(":128") {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "{lit}");
+    }
+}
+
+#[test]
+fn long_answers_are_cut_and_lists_have_pages() {
+    let (mut user, mut agent) = start("long");
+    let scene = user.now().show.functions[&FunctionId(3)].clone();
+    let scenes = (1000..3500).map(|id| {
+        let function = Function { name: format!("Scene {id}"), ..scene.clone() };
+        Command::PutFunction(FunctionId(id), function)
+    });
+    user.edit(scenes.collect());
+    agent.catch_up();
+    let page = agent.call("find", json!({ "text": "scene ", "skip": 2450 }));
+    assert_eq!((&page["total"], page["found"].as_array().unwrap().len()), (&json!(2500), 50));
+    let first = agent.call("find", json!({ "text": "scene " }));
+    assert!(first["more"].as_str().unwrap().contains("\"skip\": 100"));
+    let check = agent.call("check_show", json!({}));
+    assert!(check.to_string().len() < 61_000);
+    assert!(check["cut"].is_string());
+}
+
+#[test]
+fn a_mistake_in_an_edit_names_what_works() {
+    let (_user, mut agent) = start("mistakes");
+    let mut refused = |operation: Value| {
+        let edit = json!({ "new_task": "Mistake", "operations": [operation] });
+        agent.fail("edit", edit)
+    };
+    for (operation, hint) in [
+        (json!({ "add": { "kind": "scene", "name": "A", "nme": "B" } }), "unknown field `nme`"),
+        (json!({ "add": { "kind": "xy_pad" } }), "`describe` lists what it can"),
+        (json!({ "change": "function:3" }), "It has to be"),
+        (json!({ "delete": "function:999" }), "There is no function:999"),
+        (
+            json!({ "change": "function:3", "to": { "values": { "Laser": { "Gobo": 1 } } } }),
+            "has no channel \"Gobo\", but: ",
+        ),
+        (
+            json!({ "change": "function:3", "to": { "values": { "Laser": { "1": 256 } } } }),
+            "0 to 255",
+        ),
+        (
+            json!({ "add": { "kind": "fixture", "name": "A", "type": "No/Such", "mode": "1" } }),
+            "No fixture type is called",
+        ),
+        (json!({ "delete": "function:3" }), "is still used by"),
+    ] {
+        let refused = refused(operation);
+        assert!(refused.contains(hint), "{refused}");
+        assert!(refused.ends_with("Nothing was changed."), "{refused}");
+    }
+}

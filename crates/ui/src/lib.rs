@@ -1,5 +1,6 @@
 //! The window of QLCrs, without the program that opens it, so that tests can open it too.
 
+mod agents;
 pub mod app;
 pub mod arguments;
 mod console;
@@ -46,6 +47,7 @@ pub fn init(cx: &mut App) {
             shows::bindings(),
             desk::bindings(),
             monitor::bindings(),
+            agents::bindings(),
             devices::bindings(),
         ]
         .into_iter()

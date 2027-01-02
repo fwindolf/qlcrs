@@ -50,6 +50,17 @@ pub fn tool(id: &'static str, icon: QlcIcon, name: &'static str, enabled: bool) 
     button.disabled(!enabled).child(ToolSign { icon, enabled })
 }
 
+/// A tool with its name, as wide as the menu it is in.
+pub fn menu_row(tool: Button, name: &'static str) -> Button {
+    // The kit puts what is in a button into its middle.
+    tool.w_full().justify_start().child(div().flex_1().truncate().child(name))
+}
+
+/// Between two groups of such rows.
+pub fn menu_line(cx: &App) -> Div {
+    div().h(px(1.0)).flex_shrink_0().my_1().bg(colours(cx).line)
+}
+
 /// Its size depends on the look, which a button learns only when it is drawn.
 #[derive(IntoElement)]
 struct ToolSign {

@@ -1,13 +1,15 @@
 //! What the window does with an engine that goes away, and how the controls around the pages behave.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Theme, WindowExt as _};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, TestAppContext, VisualTestContext, point};
+use gpui_kit::{AnyWindowHandle, AppContext, TestAppContext, VisualTestContext, point, px, size};
+use qlcrs_api::{AgentMode, Request};
 use qlcrs_core::{
-    Command, CueStack, CueStackId, DmxChannel, FunctionId, LiveAction, SimpleDeskAction,
+    Command, CueStack, CueStackId, DmxChannel, FunctionId, LiveAction, Scope, SimpleDeskAction,
 };
 
 use super::{Page, SaveProjectAs};
@@ -62,6 +64,18 @@ fn all_pages_show_the_project(cx: &mut TestAppContext) {
     }
     screen.click("Fixtures", cx);
     screen.wait(cx, |session| !session.mirror.frames.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_modern_look_adds_a_universe_below_the_list(cx: &mut TestAppContext) {
+    let (screen, _) = open("modern-universes", cx);
+    screen.show_modern(cx);
+    screen.click("Inputs/Outputs", cx);
+    let count = screen.session.read_with(cx, |session, _| session.now().show.universe_range().end);
+    screen.click("add-universe", cx);
+    screen.wait(cx, |session| session.now().show.universe_range().end == count + 1);
+    screen.click("delete-universe", cx);
+    screen.wait(cx, |session| session.now().show.universe_range().end == count);
 }
 
 /// With the console in design mode, the key for "Save as" makes a slider, as in QLC+.
@@ -380,4 +394,129 @@ fn what_does_not_play_is_told_until_it_plays(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(is_there("dismiss-silent", cx));
+}
+
+#[gpui_kit::test]
+fn the_search_finds_everything_by_keyboard(cx: &mut TestAppContext) {
+    const LOOP: FunctionId = FunctionId(6);
+    let (screen, _) = open("find", cx);
+    screen.show_modern(cx);
+    screen.click("Fixtures", cx);
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let name = show.functions[&LOOP].name.clone();
+    screen.press(&["main-k"], cx);
+    assert!(has_dialog(&screen, cx));
+    screen.write(&name, cx);
+    screen.press(&["main-enter"], cx);
+    screen.wait(cx, |session| session.is_active(LOOP));
+    screen.press(&["main-enter"], cx);
+    screen.wait(cx, |session| !session.is_active(LOOP));
+    screen.press(&["enter"], cx);
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Functions);
+    // Only fixtures, which are the third kind.
+    let (_, fixture) = show.fixtures.first_key_value().expect("there is one");
+    screen.press(&["main-k", "tab", "tab", "tab"], cx);
+    screen.write(&fixture.name, cx);
+    screen.press(&["enter"], cx);
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Fixtures);
+}
+
+#[gpui_kit::test]
+fn the_settings_count_at_once(cx: &mut TestAppContext) {
+    let (screen, _) = open("preferences", cx);
+    screen.show_modern(cx);
+    screen.click("Virtual Console", cx);
+    screen.click("settings", cx);
+    let before = screen.session.read_with(cx, |session, _| session.now().show.grand_master);
+    screen.click("Limit", cx);
+    screen.wait(cx, |session| session.now().show.grand_master.limits != before.limits);
+    screen.press(&["main-z"], cx);
+    screen.wait(cx, |session| session.now().show.grand_master == before);
+    // What was taken back is not made again by the next change.
+    screen.click("Inverted", cx);
+    screen.wait(cx, |session| session.now().show.grand_master.inverted != before.inverted);
+    let now = screen.session.read_with(cx, |session, _| session.now().show.grand_master);
+    assert_eq!(now.limits, before.limits);
+    screen.click("close-settings", cx);
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Console);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_in_the_settings_is_kept_when_they_close(cx: &mut TestAppContext) {
+    let (screen, _) = open("preferences-typing", cx);
+    screen.show_modern(cx);
+    screen.click("Virtual Console", cx);
+    screen.click("settings", cx);
+    screen.click("Width", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("3210", cx);
+    screen.click("Functions", cx);
+    screen.wait(cx, |session| session.now().show.console_size.width == 3210);
+}
+
+/// The user takes back what the settings did, and then changes something else there.
+#[gpui_kit::test]
+fn the_settings_do_not_repeat_what_was_undone(cx: &mut TestAppContext) {
+    let (screen, _) = open("preferences-undone", cx);
+    screen.show_modern(cx);
+    let lock = Scope::Folder("Hall".into());
+    let locks: BTreeSet<_> = [lock].into();
+    let locking = vec![Command::SetLocks(locks.clone())];
+    screen.session.update(cx, |session, cx| session.edit("Lock".into(), locking, cx));
+    screen.wait(cx, |session| !session.now().show.locks.is_empty());
+    screen.click("Virtual Console", cx);
+    screen.click("settings", cx);
+    screen.click("settings-agents", cx);
+    screen.click(("locks", 0_usize), cx);
+    screen.wait(cx, |session| session.now().show.locks.is_empty());
+    // One step takes it back.
+    screen.press(&["main-z"], cx);
+    screen.wait(cx, |session| session.now().show.locks == locks);
+    screen.click("Hands-off", cx);
+    screen.wait(cx, |session| session.now().agents.mode == AgentMode::HandsOff);
+    screen.session.read_with(cx, |session, _| assert_eq!(session.now().show.locks, locks));
+    // With the look of QLC+, they are in dialogs again.
+    screen.click("settings-look", cx);
+    screen.click("look-classic", cx);
+    assert!(screen.app.read_with(cx, |app, _| app.settings.is_none()));
+}
+
+/// A name that is cut off is no way to an area.
+#[gpui_kit::test]
+fn every_area_can_be_reached_in_a_small_window(cx: &mut TestAppContext) {
+    let (screen, _) = open("small-areas", cx);
+    screen.show_modern(cx);
+    let small = size(px(860.0), px(520.0));
+    VisualTestContext::from_window(screen.window, cx).simulate_resize(small);
+    for _ in 0..2 {
+        cx.update_window(screen.window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+    }
+    screen.click("areas-menu", cx);
+    // It begins at the open one.
+    screen.press(&["down", "enter"], cx);
+    assert_eq!(screen.app.read_with(cx, |app, _| app.page()), Page::Shows);
+}
+
+/// The engine has not answered the first time when the user removes the next.
+#[gpui_kit::test]
+fn two_things_are_removed_from_the_list_of_agents_at_once(cx: &mut TestAppContext) {
+    let (screen, _) = open("preferences-released", cx);
+    screen.show_modern(cx);
+    let all = ["Hall", "Stage", "Wall"].map(|name| Scope::Folder(name.into()));
+    let released = Request::SetReleased(all.clone().into());
+    screen.session.update(cx, |session, cx| session.ask(released, cx));
+    screen.wait(cx, |session| session.now().agents.released.len() == 3);
+    screen.click("Virtual Console", cx);
+    screen.click("settings", cx);
+    screen.click("settings-agents", cx);
+    screen.click(("released", 0_usize), cx);
+    screen.click(("released", 0_usize), cx);
+    screen.wait(cx, |session| session.now().agents.released == [all[2].clone()].into());
+    // What is allowed again is in the list again.
+    let again = Request::SetReleased(all.clone().into());
+    screen.session.update(cx, |session, cx| session.ask(again, cx));
+    screen.wait(cx, |session| session.now().agents.released.len() == 3);
+    screen.click(("released", 2_usize), cx);
+    screen.wait(cx, |session| session.now().agents.released.len() == 2);
 }

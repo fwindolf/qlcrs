@@ -9,19 +9,19 @@ use gpui_kit::*;
 use qlcrs_core::{FunctionId, Show, Widget, WidgetId, WidgetKind};
 use qlcrs_language::{tr, translate};
 
-use super::editing::names;
+use super::editing::{names, only_designing};
 use super::{Console, edits};
-use crate::shared::dialog::ask_when;
 use crate::shared::form::LABEL;
 use crate::shared::function_tree::name_of;
+use crate::shared::sent_dialog::{Change, Question, Taken, ask_and_send};
 use crate::theme::colours;
 
 const WIDTH: Pixels = px(880.0);
 
 impl Console {
-    /// Opens the window with the focus in the field for the caption. `take` is what "OK" does, and
-    /// gives whether the window closes. It gets the number of the show that the window was filled from, and has
-    /// to hand it on with its edit: the form would take back what others changed since then.
+    /// Opens the window with the focus in the field for the caption. `take` gives what "OK" changes, or `None`
+    /// if something is missing. The window closes once the engine has taken that, so that nothing that was
+    /// entered is lost.
     pub(super) fn open_properties<Form: Render>(
         &mut self,
         title: String,
@@ -29,68 +29,88 @@ impl Console {
         caption: &Entity<InputState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        take: impl Fn(&mut Self, &Entity<Form>, u64, &mut Context<Self>) -> bool + 'static,
+        take: impl Fn(&mut Self, &Entity<Form>, &mut Context<Self>) -> Option<Change> + 'static,
     ) {
-        self.open_properties_when(title, (form, |_, _| true), caption, window, cx, take);
+        let form = (form, |_: &Form, _: &App| true, |_: &Form, _: &mut App| {});
+        self.open_properties_when(title, form, caption, window, cx, take);
     }
 
-    /// The same, with an "OK" that waits until the form is `ready`.
+    /// The same, with an "OK" that waits until the form is `ready`, and first lets it `finish` its fields.
     pub(super) fn open_properties_when<Form: Render>(
         &mut self,
         title: String,
-        (form, ready): (Entity<Form>, impl Fn(&Form, &App) -> bool + 'static),
+        (form, ready, finish): (
+            Entity<Form>,
+            impl Fn(&Form, &App) -> bool + 'static,
+            impl Fn(&Form, &mut App) + 'static,
+        ),
         caption: &Entity<InputState>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        take: impl Fn(&mut Self, &Entity<Form>, u64, &mut Context<Self>) -> bool + 'static,
+        take: impl Fn(&mut Self, &Entity<Form>, &mut Context<Self>) -> Option<Change> + 'static,
     ) {
         self.has_asked = true;
-        let since = self.session.read(cx).now().number;
-        let this = cx.weak_entity();
-        let (shown, filled) = (form.clone(), form.clone());
-        let ready = move |cx: &App| ready(filled.read(cx), cx);
-        ask_when(title, form, (tr!("OK"), ready), WIDTH, window, cx, move |_, cx| {
+        let question = Question {
+            title: title.into(),
+            form: form.clone().into(),
+            action: tr!("OK").into(),
+            width: WIDTH,
+            since: Some(self.session.read(cx).now().number),
+        };
+        let (filled, typed) = (form.clone(), form.clone());
+        let steps = (
+            move |cx: &App| ready(filled.read(cx), cx),
+            move |cx: &mut App| typed.update(cx, |form, cx| finish(form, cx)),
+        );
+        let (this, session) = (cx.weak_entity(), self.session.clone());
+        let take = move |_, cx: &mut App| {
+            let taken = this.update(cx, |this, cx| match take(this, &form, cx) {
+                Some(change) => this.if_designing(change),
+                None => Taken::Missing,
+            });
             // Without a console, there is nothing left to change.
-            this.update(cx, |this, cx| take(this, &shown, since, cx)).unwrap_or(true)
-        });
+            taken.unwrap_or(Taken::Nothing)
+        };
+        ask_and_send(question, session, window, cx, steps, take, |_, _| {});
         caption.update(cx, |caption, cx| {
             caption.focus(window, cx);
             caption.select_all(window, cx);
         });
     }
 
-    /// Takes over what the window says about a widget.
-    pub(super) fn take_properties(
-        &mut self,
+    /// The mode can change while a window is open.
+    pub(super) fn if_designing(&self, change: Change) -> Taken {
+        match self.is_designing() {
+            true => Taken::Change(change),
+            false => Taken::Refused(only_designing().into()),
+        }
+    }
+
+    /// What the window says about a widget.
+    pub(super) fn set_properties(
+        &self,
         id: WidgetId,
         caption: &Entity<InputState>,
         kind: WidgetKind,
-        since: u64,
-        cx: &mut Context<Self>,
-    ) {
+        cx: &App,
+    ) -> Change {
         let caption = caption.read(cx).value().to_string();
         let set = |widget: &mut Widget| {
             widget.kind = kind.clone();
             widget.caption.clone_from(&caption);
         };
-        self.change_properties(id, set, since, cx);
+        self.change_properties(id, set, cx)
     }
 
     pub(super) fn change_properties(
-        &mut self,
+        &self,
         id: WidgetId,
         set: impl Fn(&mut Widget),
-        since: u64,
-        cx: &mut Context<Self>,
-    ) {
+        cx: &App,
+    ) -> Change {
         let show = &self.session.read(cx).ahead();
         let commands = edits::change(show, [id], |_, widget| set(widget));
-        self.edit_since(
-            since,
-            tr!("Properties: {names}", names = names(show, &[id])),
-            commands,
-            cx,
-        );
+        (tr!("Properties: {names}", names = names(show, &[id])), commands)
     }
 }
 

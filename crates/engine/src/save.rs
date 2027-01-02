@@ -48,6 +48,8 @@ pub struct Saved {
     pub(crate) is_renumbered: bool,
     /// What is not the same in the file.
     pub changed: Vec<String>,
+    /// What QLC+ forgets when it saves the file.
+    pub unknown: Vec<String>,
 }
 
 impl Saving {
@@ -59,9 +61,15 @@ impl Saving {
         if let Some(from) = self.from.filter(|from| Some(from.as_path()) != folder) {
             Arc::make_mut(&mut original).leave(&from);
         }
+        let own = self.own.unwrap_or_default();
+        let before = own.project.as_deref().map(String::from_utf8_lossy);
+        if before.is_some_and(|before| Companion::in_project(&before).is_err()) {
+            return Err(format!(
+                "{name} was not saved, because a part of it cannot be read. Choose another name, so that nothing is lost."
+            ));
+        }
         let file = original.write(&self.show);
-        let mut companion = original.companion(&self.show);
-        companion.leave_shipped_layouts(library);
+        let companion = original.companion(&self.show);
         let beside = companion.write();
         // As it will be read, too.
         let read = Companion::read(&beside).and_then(|companion| {
@@ -81,7 +89,6 @@ impl Saving {
         let types = companion.definitions.values();
         let types: Vec<_> = types.filter(|def| !library.qlc_has_definition(def)).cloned().collect();
 
-        let own = self.own.unwrap_or_default();
         let is_needed = own.companion.is_some() || !companion.is_empty();
         let files = Files {
             project: Some(file.into_bytes()),
@@ -130,6 +137,7 @@ impl Saving {
             fingerprint: Fingerprint::new(&read_show),
             is_renumbered: read.is_renumbered,
             changed,
+            unknown: companion.unknown_to_qlc(original.is_qlc5()),
         })
     }
 }

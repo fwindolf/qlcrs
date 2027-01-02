@@ -4,7 +4,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
+use crate::session::Session;
 use crate::shared::dialog::ask_when;
+use crate::shared::sent_dialog::{Question, Taken, ask_and_send};
 use crate::theme::colours;
 
 struct NameForm {
@@ -20,51 +22,74 @@ impl Render for NameForm {
     }
 }
 
-/// `then` gets a name that is not empty.
+/// Asks for a name that is not empty. See [`ask_and_send`] for `take` and `done`.
 pub fn ask_name(
-    names: (&'static str, &'static str, &'static str),
-    now: String,
-    window: &mut Window,
-    cx: &mut App,
-    then: impl Fn(String, &mut Window, &mut App) + 'static,
-) {
-    ask_line(names, now, |typed| typed.trim().to_owned(), window, cx, then);
-}
-
-/// The same for a text in which spaces count.
-pub fn ask_text(
-    names: (&'static str, &'static str, &'static str),
-    now: String,
-    window: &mut Window,
-    cx: &mut App,
-    then: impl Fn(String, &mut Window, &mut App) + 'static,
-) {
-    ask_line(names, now, str::to_owned, window, cx, then);
-}
-
-fn ask_line(
     (title, label, action): (&'static str, &'static str, &'static str),
     now: String,
-    read: fn(&str) -> String,
+    session: Entity<Session>,
+    window: &mut Window,
+    cx: &mut App,
+    take: impl Fn(String, bool, &mut App) -> Taken + 'static,
+    done: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let (form, name) = form(label, now, window, cx);
+    let (named, asked) = (name.clone(), name.clone());
+    let read = |name: &Entity<InputState>, cx: &App| name.read(cx).value().trim().to_owned();
+    let question = Question {
+        title: title.into(),
+        form,
+        action: action.into(),
+        width: width(window),
+        since: None,
+    };
+    let steps = (move |cx: &App| !read(&named, cx).is_empty(), |_: &mut App| {});
+    let take = move |was_refused, cx: &mut App| match read(&asked, cx) {
+        name if name.is_empty() => Taken::Missing,
+        name => take(name, was_refused, cx),
+    };
+    ask_and_send(question, session, window, cx, steps, take, done);
+    start(&name, window, cx);
+}
+
+/// Asks for a text that is not empty and does not go to the engine yet. Spaces count.
+pub fn ask_text(
+    (title, label, action): (&'static str, &'static str, &'static str),
+    now: String,
     window: &mut Window,
     cx: &mut App,
     then: impl Fn(String, &mut Window, &mut App) + 'static,
 ) {
-    let name = cx.new(|cx| InputState::new(window, cx).default_value(now));
-    let form = cx.new(|_| NameForm { label, name: name.clone() });
-    let (named, asked) = (name.clone(), name.clone());
-    let ready = move |cx: &App| !read(&named.read(cx).value()).is_empty();
-    let width = rems(28.0).to_pixels(window.rem_size());
-    ask_when(title, form, (action, ready), width, window, cx, move |window, cx| {
-        let name = read(&asked.read(cx).value());
-        let is_named = !name.is_empty();
-        if is_named {
-            then(name, window, cx);
+    let (form, text) = form(label, now, window, cx);
+    let (typed, asked) = (text.clone(), text.clone());
+    let ready = move |cx: &App| !typed.read(cx).value().is_empty();
+    ask_when(title, form, (action, ready), width(window), window, cx, move |window, cx| {
+        let text = asked.read(cx).value().to_string();
+        let is_there = !text.is_empty();
+        if is_there {
+            then(text, window, cx);
         }
-        is_named
+        is_there
     });
-    name.update(cx, |name, cx| {
-        name.focus(window, cx);
-        name.select_all(window, cx);
+    start(&text, window, cx);
+}
+
+fn form(
+    label: &'static str,
+    now: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> (AnyView, Entity<InputState>) {
+    let name = cx.new(|cx| InputState::new(window, cx).default_value(now));
+    (cx.new(|_| NameForm { label, name: name.clone() }).into(), name)
+}
+
+fn width(window: &Window) -> Pixels {
+    rems(28.0).to_pixels(window.rem_size())
+}
+
+fn start(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    field.update(cx, |field, cx| {
+        field.focus(window, cx);
+        field.select_all(window, cx);
     });
 }

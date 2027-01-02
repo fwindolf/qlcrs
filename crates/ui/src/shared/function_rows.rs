@@ -8,9 +8,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, TreeItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{FunctionId, Show};
+use qlcrs_core::{FunctionId, Part, Show};
 use qlcrs_language::tr;
 
+use crate::agents::{folder_scope, lock_sign, sign_of, sign_of_all};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::function_tree::{Folder, kind_of, name_of};
@@ -122,11 +123,15 @@ impl FunctionRows {
         if let Some(folder) = self.folders.get(&item.id) {
             let runs_inside =
                 !entry.is_expanded() && folder.all.iter().any(|&id| session.is_active(id));
+            let marks = (!entry.is_expanded())
+                .then(|| sign_of_all(session, folder.all.iter().copied().map(Part::Function), cx));
             return line(item.id.clone().into(), label)
                 .child(folder_sign(entry, cx))
                 .child(folder.icon.image())
                 .child(name)
                 .child(number(folder.all.len().to_string()).text_xs().text_color(colours.ink_muted))
+                .children(folder_scope(&item.id).and_then(|it| lock_sign(&self.show, &it)))
+                .children(marks.flatten())
                 .when(runs_inside, |row| row.child(runs))
                 .into_any_element();
         }
@@ -150,6 +155,7 @@ impl FunctionRows {
             .child(name)
             .children(hint_sign(hint, cx))
             .when(self.show.startup == Some(id), |row| row.child(QlcIcon::Startup.image().size_4()))
+            .children(sign_of(session, &Part::Function(id), cx))
             .when(active, |row| row.child(runs))
             .into_any_element()
     }

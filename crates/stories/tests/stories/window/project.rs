@@ -120,7 +120,7 @@ fn live_edit_function() {
         let (app, session) = (screen.app.clone(), screen.session.clone());
         let beside = Screen { window, app, session };
         until_there(&beside, SharedString::from(channel("value", (DIMMERS, 0))), cx);
-        assert!(is_there(screen, "live-edit", cx), "the console stays where it is");
+        assert!(is_there(screen, ("widget", 2_usize), cx), "the console stays where it is");
         // Another one opens in the same window.
         screen.click("live-edit-function", cx);
         screen.click(row(LOOP), cx);
@@ -340,7 +340,7 @@ fn detach_area() {
             thread::sleep(Duration::from_millis(5));
         }
         cx.simulate_new_path_selection(move |_| Some(path));
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         fs::remove_dir_all(folder).unwrap();
 
         // What is selected and typed there is not lost when it closes.

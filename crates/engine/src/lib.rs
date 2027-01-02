@@ -1,6 +1,8 @@
 //! Runs a show: playback, the adapters that carry it to the devices, and the server for clients.
 
+mod agents;
 mod connections;
+mod detection;
 mod edits;
 mod journal;
 mod keeper;
@@ -27,17 +29,19 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, CommandError, CueProgress, DayTime, DeskAction, Function, FunctionId, FunctionKind,
-    History, ListenerId, LiveAction, LiveState, Part, Plan, Playback, RdmAnswer, RdmQuestion,
-    Revision, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo, Staged,
-    UNIVERSE_SIZE, UndoError, Values, VideoInfo, Waveform, is_address,
+    History, ListenerId, LiveAction, LiveState, Part, Plan, Playback, Purpose, RdmAnswer,
+    RdmQuestion, Revision, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
+    Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Waveform, is_address, leave_console,
 };
 use qlcrs_device::LineId;
 use qlcrs_patterns::Patterns;
 use qlcrs_qlc::Original;
 use serde::de::DeserializeOwned;
 
+use agents::Agents;
 pub use connections::installed_adapter;
 use connections::{Connections, Report, SCRIPTS};
+use detection::Detection;
 use edits::{Changes, Ids};
 use journal::{Edit, Recovered};
 use keeper::Keeper;
@@ -49,7 +53,7 @@ pub use project::open_project;
 use save::Files;
 pub use save::{Saved, Saving};
 pub use server::{Clients, Server, serve};
-use settings::Settings;
+use settings::{Content, Settings};
 use sounds::Sounds;
 
 /// Why a project that was read late is not opened.
@@ -71,6 +75,7 @@ pub struct Engine {
     /// Loads what the matrices of the next show draw.
     patterns: Patterns,
     connections: Connections,
+    detection: Detection,
     /// See [`Self::keep_settings_in`].
     settings: Option<Settings>,
     /// When the last tick was due. `None` if the ticks do not follow the clock.
@@ -95,6 +100,7 @@ pub struct Engine {
     number: u64,
     changes: Changes,
     ids: Ids,
+    agents: Agents,
     /// The state that clients know.
     live: LiveState,
     told_cues: BTreeMap<FunctionId, CueProgress>,
@@ -120,6 +126,7 @@ impl Engine {
             playback: Playback::default().with_patterns(Box::new(patterns.clone())),
             patterns,
             connections: Connections::new(find_adapter),
+            detection: Detection::default(),
             settings: None,
             ticked: None,
             project: None,
@@ -138,6 +145,7 @@ impl Engine {
             number: 0,
             changes: Changes::default(),
             ids: Ids::default(),
+            agents: Agents::default(),
             live: LiveState::default(),
             told_cues: BTreeMap::new(),
             simple_desk: SimpleDeskState::default(),
@@ -159,17 +167,23 @@ impl Engine {
 
     /// Keeps what counts for this computer and not for a show in this file, and uses what is there.
     pub fn keep_settings_in(&mut self, path: PathBuf) {
-        let (settings, devices) = Settings::open(path);
+        let (settings, content) = Settings::open(path);
         self.settings = Some(settings);
-        self.connections.choose_sound_devices(devices);
+        self.connections.choose_sound_devices(content.sound);
+        self.agents.set_mode(content.agent_mode);
     }
 
     pub fn set_sound_devices(&mut self, devices: SoundDevices) {
         if self.connections.devices.sound_devices != devices {
-            if let Some(settings) = &self.settings {
-                settings.write(&devices);
-            }
             self.connections.choose_sound_devices(devices);
+            self.write_settings();
+        }
+    }
+
+    fn write_settings(&self) {
+        if let Some(settings) = &self.settings {
+            let sound = self.connections.devices.sound_devices.clone();
+            settings.write(Content { sound, agent_mode: self.agents.state.mode });
         }
     }
 
@@ -203,6 +217,7 @@ impl Engine {
             levels: self.playback.levels(),
             simple_desk: self.simple_desk.clone(),
             devices: self.connections.devices.clone(),
+            agents: self.agents.state.clone(),
         }
     }
 
@@ -242,6 +257,7 @@ impl Engine {
             self.number += 1;
         }
         (self.changes, self.ids) = Default::default();
+        self.agents.opened(&self.history);
         self.is_in_use = true;
         self.recovery = Recovery { has_unsaved: recovered.is_edited, problem: recovered.problem };
         self.live = playback.state();
@@ -261,6 +277,7 @@ impl Engine {
         self.playback.take_inputs(&before, inputs.iter().filter(stays).map(|(id, _)| *id));
         // The snapshot is newer than all of them.
         self.events.clear();
+        self.agents.take_news();
         self.playback.take_desk_changes();
         let snapshot = Box::new(self.snapshot());
         self.events.push(Event::Opened(snapshot));
@@ -342,7 +359,7 @@ impl Engine {
         label: &str,
         commands: Vec<Command>,
     ) -> Result<(), CommandError> {
-        self.apply_edit(None, author, label, commands, false)
+        self.apply_edit(None, author, label, commands, false, Purpose::default())
     }
 
     /// Applies what a client asks for. `by` tells clients apart, also with the same name.
@@ -351,7 +368,7 @@ impl Engine {
         self.ids.forget_lost(by, &edit.commands);
         checked?;
         let Proposal { label, commands, blind, .. } = edit;
-        self.apply_edit(Some(by), author, &label, commands, blind)
+        self.apply_edit(Some(by), author, &label, commands, blind, Purpose::default())
             .map_err(|error| error.to_string())
     }
 
@@ -373,7 +390,8 @@ impl Engine {
     fn check_proposal(&mut self, by: u64, edit: &Proposal) -> Result<(), String> {
         self.check_number(edit.number)?;
         self.ids.check(by, &edit.commands)?;
-        self.changes.check(by, edit, &mut self.history)?;
+        let checked = self.changes.check(by, edit, &mut self.history);
+        checked.map_err(|conflict| conflict.to_string())?;
         self.check_running(&edit.commands)
     }
 
@@ -402,12 +420,16 @@ impl Engine {
         label: &str,
         commands: Vec<Command>,
         blind: bool,
+        purpose: Purpose,
     ) -> Result<(), CommandError> {
         if commands.is_empty() {
             return Ok(());
         }
+        let is_by_agent = purpose.task.is_some();
+        let added = commands.iter().filter_map(Command::part);
+        let added: BTreeSet<_> = added.filter(|part| !self.show().has(part)).collect();
         let at_s = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
-        self.history.edit(author, label, commands, blind, at_s)?;
+        self.history.edit(author, label, commands, blind, at_s, purpose)?;
         let revision = self.history.done().last().expect("it was just applied");
         let commands = revision.redo_commands();
         let edit = Edit::Apply {
@@ -416,9 +438,14 @@ impl Engine {
             commands: commands.into(),
             blind,
             at_s,
+            purpose: revision.purpose.clone(),
         };
         self.changes.add(self.number + 1, by, revision);
         self.ids.used(by, commands);
+        self.agents.show_changed(revision, &self.history);
+        if is_by_agent {
+            self.agents.add(revision, added, self.history.show());
+        }
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
@@ -428,22 +455,20 @@ impl Engine {
     }
 
     pub(crate) fn next_undo(&self) -> Option<&Revision> {
-        self.history.done().last()
+        self.history.next_undo()
     }
 
     pub(crate) fn next_redo(&self) -> Option<&Revision> {
         self.history.undone().last()
     }
 
-    /// Undoes the latest edit, whoever made it. `by` is the client that asks for it.
+    /// Undoes the latest edit that no agent made. `by` is the client that asks for it.
     pub fn undo(&mut self, by: Option<u64>) -> Result<(), String> {
-        let last = self.history.done().last().ok_or("There is nothing to undo.")?;
+        let last = self.history.next_undo().ok_or("There is nothing to undo.")?;
         self.check_running(last.undo_commands())?;
-        let revision = self.history.undo().expect("there is one");
-        let (commands, blind) = (revision.undo_commands().to_vec(), revision.blind);
-        self.changes.add(self.number + 1, by, revision);
-        self.ids.used(by, &commands);
-        self.changed_back(Edit::Undo, commands, blind);
+        let revision = self.history.undo().map_err(|error| error.to_string())?.clone();
+        let commands = revision.undo_commands().to_vec();
+        self.changed_back(by, Edit::Undo, &revision, commands);
         Ok(())
     }
 
@@ -451,12 +476,16 @@ impl Engine {
     pub fn redo(&mut self, by: Option<u64>) -> Result<(), String> {
         let next = self.history.undone().last().ok_or("There is nothing to redo.")?;
         self.check_running(next.redo_commands())?;
-        let revision = self.history.redo().expect("there is one");
-        let (commands, blind) = (revision.redo_commands().to_vec(), revision.blind);
-        self.changes.add(self.number + 1, by, revision);
-        self.ids.used(by, &commands);
-        self.changed_back(Edit::Redo, commands, blind);
+        let revision = self.history.redo().map_err(|error| error.to_string())?.clone();
+        let commands = revision.redo_commands().to_vec();
+        self.changed_back(by, Edit::Redo, &revision, commands);
         Ok(())
+    }
+
+    pub(crate) fn edits_of(&self, task: u64) -> impl Iterator<Item = &Revision> {
+        let is_of =
+            move |edit: &&Revision| edit.purpose.task.as_ref().is_some_and(|it| it.number == task);
+        self.history.done().iter().filter(is_of)
     }
 
     /// Undoes one edit as a new edit, unless a later one builds on it.
@@ -471,7 +500,7 @@ impl Engine {
             self.revision(edit).map(|it| (format!("Undo: {}", it.label), it.blind))?;
         let commands = self.history.undo_alone(id).map_err(|error| error.to_string())?;
         self.check_running(&commands)?;
-        self.apply_edit(Some(by), author, &label, commands, blind)
+        self.apply_edit(Some(by), author, &label, commands, blind, Purpose::default())
             .map_err(|error| error.to_string())
     }
 
@@ -486,11 +515,21 @@ impl Engine {
         found.ok_or_else(|| UndoError::Unknown(edit.id).to_string())
     }
 
-    fn changed_back(&mut self, edit: Edit, commands: Vec<Command>, blind: bool) {
+    /// The edit was undone or repeated.
+    fn changed_back(
+        &mut self,
+        by: Option<u64>,
+        edit: Edit,
+        revision: &Revision,
+        commands: Vec<Command>,
+    ) {
+        self.changes.add(self.number + 1, by, revision);
+        self.ids.used(by, &commands);
+        self.agents.show_changed(revision, &self.history);
         if let Some(keeper) = &mut self.keeper {
             keeper.edited(edit);
         }
-        self.changed(commands, blind);
+        self.changed(commands, revision.blind);
     }
 
     /// The edits that can be undone, oldest first.
@@ -501,13 +540,16 @@ impl Engine {
             parts: revision.parts(),
             label: revision.label.clone(),
             author: revision.author.clone(),
+            task: revision.purpose.task.as_ref().map(|task| task.number),
         };
         self.history.done().iter().map(info).collect()
     }
 
     fn history_state(&self) -> HistoryState {
-        let label = |list: &[Revision]| list.last().map(|revision| revision.label.clone());
-        HistoryState { undo: label(self.history.done()), redo: label(self.history.undone()) }
+        HistoryState {
+            undo: self.history.next_undo().map(|revision| revision.label.clone()),
+            redo: self.history.undone().last().map(|revision| revision.label.clone()),
+        }
     }
 
     fn changed(&mut self, commands: Vec<Command>, blind: bool) {
@@ -550,6 +592,11 @@ impl Engine {
         self.ids.forget_client(by);
     }
 
+    /// See [`qlcrs_api::Request::DetectControls`].
+    pub(crate) fn detect_controls(&mut self, by: u64, waits: bool) {
+        self.detection.wait(by, waits);
+    }
+
     /// See [`Playback::let_go_of_client`].
     pub(crate) fn let_go_of_client(&mut self, by: u64) {
         self.playback.let_go_of_client(by);
@@ -581,7 +628,8 @@ impl Engine {
         }
         let (original, from) = self.original.clone();
         let own = self.own.clone().filter(|_| self.project.as_ref() == Some(&path));
-        let show = self.show().clone();
+        let mut show = self.show().clone();
+        leave_console(&mut show.console, self.playback.desk(), original.is_qlc5());
         Ok(Saving { path, show, number: self.number, original, from, own })
     }
 
@@ -660,6 +708,9 @@ impl Engine {
             self.simple_desk = self.playback.simple_desk().clone();
             self.events.push(Event::SimpleDesk(self.simple_desk.clone()));
         }
+        let (decisions, agents) = self.agents.take_news();
+        self.events.extend(decisions.into_iter().map(Event::Decided));
+        self.events.extend(agents.map(|agents| Event::Agents(Box::new(agents))));
         self.light_up();
         std::mem::take(&mut self.events)
     }
@@ -681,8 +732,14 @@ impl Engine {
             }
             Report::Input { universe, channel, value, name } => {
                 self.events.push(Event::Input { universe, channel, value, name });
-                // This can change with every frame, so it must not count as something to save.
-                if !self.playback.pass_on(universe, channel, value) {
+                // This can change with every frame, so it must not count as something to save. It is light
+                // and no control, so it also goes on while somebody waits for a control.
+                if self.playback.pass_on(universe, channel, value) {
+                    return;
+                }
+                if self.detection.takes((universe, channel), value, at) {
+                    self.playback.keep_out(universe, channel, value);
+                } else {
                     self.operate_at(None, DeskAction::Input { universe, channel, value }, at);
                 }
             }
@@ -949,6 +1006,38 @@ mod tests {
         }
         engine.tick(Duration::from_millis(20));
         assert_eq!((engine.frames()[0][7], engine.frames()[0][3]), (0, 50));
+    }
+
+    #[test]
+    fn light_is_passed_on_while_somebody_waits_for_a_control() {
+        let show = with_input("Desk", "A", Some(Passthrough::Highest));
+        let mut engine = Engine::new(show, |_| None);
+        engine.detect_controls(1, true);
+        engine.connections.reporter("Desk")(moved(&engine));
+        engine.events();
+        engine.tick(Duration::from_millis(20));
+        assert_eq!(engine.frames()[0][3], 90);
+    }
+
+    /// The light would jump to where the fader was left.
+    #[test]
+    fn a_fader_that_was_looked_for_has_to_come_back() {
+        let mut show = with_input("Desk", "A", None);
+        show.grand_master.control = Some((0, 3));
+        let mut engine = Engine::new(show, |_| None);
+        let (line, report) = (engine.connections.inputs()[&0], engine.connections.reporter("Desk"));
+        let send = |engine: &mut Engine, value| {
+            report(device::Event::Input { line, channel: 3, value, name: None });
+            engine.events();
+            engine.live.grand_master
+        };
+        assert_eq!(send(&mut engine, 200), 200);
+        engine.detect_controls(1, true);
+        assert_eq!(send(&mut engine, 90), 200);
+        engine.detect_controls(1, false);
+        // It is at rest.
+        engine.detection = Detection::default();
+        assert_eq!([95, 198, 60].map(|value| send(&mut engine, value)), [200, 198, 60]);
     }
 
     #[test]

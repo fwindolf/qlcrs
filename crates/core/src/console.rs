@@ -58,6 +58,15 @@ impl Default for ConsoleSize {
     }
 }
 
+/// The console that is not in use. Nothing in it operates the show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpareConsole {
+    pub widgets: Console,
+    pub size: ConsoleSize,
+    /// Whether it was there before the other one, so that both keep their names.
+    pub is_first: bool,
+}
+
 /// What the grand master does. Its value is a part of the playback and not of the show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrandMaster {
@@ -174,9 +183,10 @@ pub struct PadLights {
 impl PadLights {
     /// The lights that most buttons have. QLC+ saves them with each button only, so this is how a
     /// show remembers what is usual in it. `None` if no button has a pad.
-    pub fn usual(show: &Show) -> Option<Self> {
+    /// With `by_layout`, keys with lights of their own do not count.
+    pub fn usual(show: &Show, by_layout: bool) -> Option<Self> {
         let mut counts = BTreeMap::<_, usize>::new();
-        let pads = show.pads_with_kinds().into_iter();
+        let pads = show.pads_with_kinds(by_layout).into_iter();
         let pads = pads.filter_map(|id| show.console[&id].pad());
         for lights in pads.map(Feedback::lights) {
             *counts.entry(lights).or_default() += 1;
@@ -1038,7 +1048,7 @@ impl Widget {
         }
     }
 
-    pub(crate) fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
+    pub fn channels(&self) -> impl Iterator<Item = (FixtureId, u16)> {
         let level = match &self.kind {
             WidgetKind::Slider(Slider { drives: SliderDrives::Level(level), .. }) => {
                 &level.channels[..]
@@ -1070,7 +1080,7 @@ impl Widget {
         }
     }
 
-    pub(crate) fn uses_fixture(&self, fixture: FixtureId) -> bool {
+    pub fn uses_fixture(&self, fixture: FixtureId) -> bool {
         let WidgetKind::XyPad(pad) = &self.kind else {
             return self.channels().any(|(id, _)| id == fixture);
         };
@@ -1096,6 +1106,18 @@ impl Widget {
 
 /// How many frames can be inside each other. Files with more of them cannot be read.
 const MAX_FRAMES: usize = 100;
+
+/// Checks a whole console that did not come widget by widget.
+pub(crate) fn check_console(show: &Show) -> Result<(), CommandError> {
+    for (&id, widget) in &show.console {
+        // Frames that are inside each other in a circle would never end.
+        let above = std::iter::successors(widget.parent, |id| show.console.get(id)?.parent);
+        if above.take(MAX_FRAMES).count() == MAX_FRAMES {
+            return Err(CommandError::TooManyFrames(id));
+        }
+    }
+    show.console.iter().try_for_each(|(id, widget)| check_widget(show, *id, widget))
+}
 
 pub(crate) fn check_widget(show: &Show, id: WidgetId, widget: &Widget) -> Result<(), CommandError> {
     let mut above = widget.parent;

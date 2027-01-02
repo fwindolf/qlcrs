@@ -31,7 +31,7 @@ impl StagePlan {
         let [_, height, depth] = self.size.map(|size| size as f32 * unit);
         match self.view {
             StageView::Flat => [x, y, z],
-            StageView::Top => [x, 1000.0, y],
+            StageView::Top => [x, if z == 0.0 { 1000.0 } else { z }, y],
             StageView::Front => [x, height - y, 1000.0],
             StageView::Right => [0.0, y, depth - x],
             StageView::Left => [0.0, y, x],
@@ -50,7 +50,8 @@ impl Default for StagePlan {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StageView {
     /// The only one of QLC+ 4, where nobody says what up and down on the plan mean. Only the first
-    /// two coordinates count, from the top left, and the second one goes along the depth.
+    /// two coordinates count, from the top left, and the second one goes along the depth. QLCrs keeps the height in
+    /// the third one, where 0 means that nobody knows it.
     #[default]
     Flat,
     Top,
@@ -71,7 +72,7 @@ pub struct Place {
     pub name: String,
     /// In millimetres.
     pub position: [f32; 3],
-    /// In degrees, around each axis. On a flat plan only the second one counts.
+    /// In degrees, around each axis. The flat plan of QLC+ 4 only shows the second one.
     pub rotation: [f32; 3],
     /// The colour of the filter in front of a lamp that has none itself, as 0xRRGGBB.
     pub gel: Option<u32>,
@@ -88,6 +89,11 @@ pub struct Place {
 impl Eq for Place {}
 
 impl Place {
+    /// Of the fixture itself, and not of a copy or a single head.
+    pub fn is_own(&self) -> bool {
+        self.head == 0 && self.copy == 0
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         self.position.iter().chain(&self.rotation).all(|number| number.is_finite())
             && self.gel.is_none_or(|colour| colour <= 0xff_ffff)

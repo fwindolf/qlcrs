@@ -1,7 +1,7 @@
 //! The plan of the stage: read, edited and written.
 
 use qlcrs_core::*;
-use qlcrs_qlc::{Import, Library, read_project, read_project_with};
+use qlcrs_qlc::{Companion, Import, Library, Skipped, read_project, read_project_with};
 
 /// A project with two lamps and this plan.
 fn project(monitor: &str) -> String {
@@ -99,7 +99,9 @@ fn only_the_edited_place_changes_in_the_file() {
     let expected = r#"<FxItem ID="0" XPos="7.25" YPos="300" ZPos="0" YRot="90" ZRot="45"/>"#;
     assert_eq!(line(&file, r#"<FxItem ID="0""#), expected);
     let others = |file: &str| -> Vec<String> {
-        file.lines().filter(|line| !line.contains(r#"<FxItem ID="0""#)).map(Into::into).collect()
+        let lines = file.lines().filter(|line| !line.contains(r#"<FxItem ID="0""#));
+        // What QLCrs keeps for itself comes behind it.
+        lines.take_while(|line| *line != "</Workspace>").map(Into::into).collect()
     };
     assert_eq!(others(&file), others(&untouched));
     assert_eq!(read_project(&file, &Library::default()).unwrap().show, show);
@@ -146,6 +148,7 @@ fn what_qlc4_forgets_comes_back() {
     let file = saved_by_qlc4(&import.original.write(&show));
     let read = |file: &str| read_project_with(file, &Library::default(), &companion).unwrap();
     let back = read(&file);
+    assert_eq!(back.skipped, []);
     let moved = Place { position: [100.0, 250.0, 3500.0], ..place };
     assert_eq!(back.show.places[&FixtureId(0)], [moved]);
     // The next file has it again.
@@ -165,7 +168,12 @@ fn what_qlc4_forgets_comes_back() {
     }
     // The number belongs to another fixture now.
     let other = retyped.replace("<Name>L0</Name>", "<Name>New</Name>");
-    assert_eq!(read(&other).show.places[&FixtureId(0)][0].position[2], 0.0);
+    let other = read(&other);
+    assert_eq!(other.show.places[&FixtureId(0)][0].position[2], 0.0);
+    let what = "parts of the place of L0 on the stage".to_owned();
+    assert!(other.skipped.contains(&Skipped::ChangedInQlc { what: what.clone() }));
+    assert_eq!(companion.unknown_to_qlc(false), [what]);
+    assert_eq!(companion.unknown_to_qlc(true), [""; 0]);
 }
 
 #[test]
@@ -410,4 +418,37 @@ fn a_project_in_another_folder_still_finds_its_pictures() {
     assert_eq!(changed(&file.replace("door", "window")), ["pictures behind the stage"]);
     let style = "<ValueStyle>1</ValueStyle>";
     assert_eq!(changed(&file.replace(style, "")), ["settings of the monitor"]);
+}
+
+#[test]
+fn what_is_locked_for_agents_stays_locked() {
+    // Number 7 is taken by what is left of an old fixture.
+    let import = read(PLAN);
+    let lamp = Fixture { address: 50, ..import.show.fixtures[&FixtureId(0)].clone() };
+    let show = edit(&import.show, Command::PutFixture(FixtureId(7), lamp));
+    let folder = Scope::Folder("Hall".into());
+    let fixture = |id| Scope::Item(Part::Fixture(id));
+    let gone = fixture(FixtureId(99));
+    let widget = Widget {
+        parent: None,
+        page: 0,
+        layer: 0,
+        caption: "Hall".into(),
+        area: Area { x: 10, y: 10, width: 200, height: 100 },
+        style: Style::default(),
+        kind: WidgetKind::Frame(Frame::default()),
+    };
+    let frame = Scope::Frame(WidgetId(900));
+    let widgets = [(WidgetId(900), widget)].into();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    let show = edit(&show, Command::SetSpare(Some(Box::new(spare))));
+    let no_frame = Scope::Frame(WidgetId(901));
+    let locks = [folder.clone(), fixture(FixtureId(7)), gone, frame.clone(), no_frame].into();
+    let show = edit(&show, Command::SetLocks(locks));
+    let file = import.original.write(&show);
+    let companion = Companion::read(&import.original.companion(&show).write()).unwrap();
+    let back = read_project_with(&file, &Library::default(), &companion).unwrap().show;
+    let (id, _) = back.fixtures.iter().find(|(_, fixture)| fixture.address == 50).unwrap();
+    assert_ne!(*id, FixtureId(7));
+    assert_eq!(back.locks, [folder, fixture(*id), frame].into());
 }

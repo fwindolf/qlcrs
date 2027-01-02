@@ -7,6 +7,7 @@ use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Val
 use qlcrs_language::tr;
 
 use crate::session::CopiedChannels;
+use crate::shared::channel_mark::rgb_of;
 use crate::shared::head_light::part;
 
 /// A channel of a fixture, as its position there.
@@ -174,6 +175,25 @@ pub fn colour_of(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> O
     Some(u32::from_be_bytes([0, red, green, blue]))
 }
 
+/// The light of the lamps beside those that mix, such as white and amber, if they are on.
+pub fn more_light(show: &Show, set: &[Channel], value: impl Fn(Channel) -> u8) -> Vec<u32> {
+    use Colour::{Blue, Cyan, Green, Magenta, Red, Yellow};
+    let mut seen = Vec::new();
+    let light = |&channel: &Channel| {
+        let colour = show.channel(channel.0, channel.1)?.colour?;
+        let mixes = matches!(colour, Red | Green | Blue | Cyan | Magenta | Yellow);
+        // Of several heads, the first one.
+        if mixes || seen.contains(&colour) {
+            return None;
+        }
+        seen.push(colour);
+        let level = u32::from(value(channel));
+        let parts = rgb_of(colour).to_be_bytes().map(|part| (u32::from(part) * level / 255) as u8);
+        (level > 0).then(|| u32::from_be_bytes(parts))
+    };
+    set.iter().filter_map(light).collect()
+}
+
 /// The channels that mix all colours together, cyan, magenta and yellow before red, green and blue.
 fn parts(channels: &[&ChannelDef]) -> Option<Vec<(u16, Colour)>> {
     let of = |wanted: [Colour; 3]| {
@@ -329,6 +349,21 @@ mod tests {
         let source = copied(&values, all_of(&show, [from]));
         copy(&show, &mut values, &source, to);
         assert_eq!(values[&to], [(0, 200), (1, 7)].into(), "the gobo has no counterpart");
+    }
+
+    #[test]
+    fn lamps_beside_the_mixed_colour_shine_in_their_own() {
+        let light = |colour| (ChannelGroup::Intensity, Some(colour));
+        let (white, amber) = (light(Colour::White), light(Colour::Amber));
+        let show = show(&[&[RED, white, amber, white, DIMMER]]);
+        let value = |(_, at): Channel| [255, 128, 0, 255, 255][usize::from(at)];
+        let all = at(&[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4)]);
+        assert_eq!(
+            more_light(&show, &all, value),
+            [0x808080],
+            "only what is on, of the first head"
+        );
+        assert!(more_light(&show, &all[..1], value).is_empty(), "the white is not in the scene");
     }
 
     #[test]

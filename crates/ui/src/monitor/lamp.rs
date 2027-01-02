@@ -1,13 +1,20 @@
-//! What can be seen of a fixture from above: its light, and where its heads point.
+//! What can be seen of a fixture: its light, and where its heads point.
+
+use std::collections::BTreeSet;
 
 use qlcrs_core::{ChannelDef, ChannelGroup, Fixture, Show, Shows};
 
-use crate::shared::look::{HeadLight, Light};
+use qlcrs_stage::{Model, Usual, sane};
+
+use crate::shared::look::{DARK_KINDS, HeadLight, Light};
 
 /// What QLC+ assumes if the fixture type does not say it, in millimetres and degrees.
 const SIDE: f32 = 300.0;
 const PAN: f32 = 360.0;
 const TILT: f32 = 270.0;
+const BEAM: (f32, f32) = (10.0, 30.0);
+/// Lamps that do not move mostly light an area.
+const FLOOD: (f32, f32) = (25.0, 25.0);
 
 /// Prepared once for each show, because it is used for every frame.
 pub struct Lamp {
@@ -15,11 +22,33 @@ pub struct Lamp {
     address: usize,
     /// Width, height and depth in millimetres.
     pub size: [f32; 3],
+    /// The same without the mistakes of some fixture files, for the view in three dimensions.
+    pub body_size: [f32; 3],
+    pub model: Model,
     heads: Vec<Head>,
+    pub moves: Moves,
+    /// The narrowest and the widest beam in degrees.
+    beam: (f32, f32),
+    zoom: Option<Zoom>,
+}
+
+/// How a fixture turns its light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moves {
+    Not,
+    Head,
+    Mirror,
+}
+
+struct Zoom {
+    channel: u16,
+    narrows: bool,
 }
 
 struct Head {
     light: HeadLight,
+    /// Not the dimmer of a fog machine.
+    shines: bool,
     /// For each value of such a channel, the colour that it puts in front of the lamp.
     wheels: Vec<(u16, Vec<Option<Light>>)>,
     shutters: Vec<(u16, Vec<Gate>)>,
@@ -37,6 +66,7 @@ enum Gate {
 #[derive(Clone, Copy)]
 struct Turn {
     channel: u16,
+    fine: Option<u16>,
     degrees: f32,
 }
 
@@ -47,7 +77,7 @@ pub struct Points {
     pub of: f32,
 }
 
-/// A head with the values that go out now.
+/// A head with the values that go out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
     pub light: Light,
@@ -76,24 +106,112 @@ impl Lamp {
             let others = of_heads.iter().enumerate().filter(|(it, _)| *it != usize::from(index));
             let others: Vec<u16> = others.flat_map(|(_, channels)| channels).copied().collect();
             let own = (0..).zip(&channels).filter(|(at, _)| !others.contains(at));
-            let turn = |channel: Option<u16>, degrees: Option<u16>, usual| {
+            let turn = |channel: Option<u16>, fine, degrees: Option<u16>, usual| {
                 let degrees = degrees.filter(|degrees| *degrees > 0).map_or(usual, f32::from);
-                channel.map(|channel| Turn { channel, degrees })
+                channel.map(|channel| Turn { channel, fine, degrees })
             };
+            let light = HeadLight::new(&head);
             Some(Head {
-                light: HeadLight::new(&head),
+                shines: light.is_light() && !DARK_KINDS.contains(&def?.kind.as_str()),
+                light,
                 wheels: own.clone().filter_map(|(at, it)| Some((at, colours(it)?))).collect(),
                 shutters: own.filter_map(|(at, it)| Some((at, gates(it)?))).collect(),
-                pan: turn(head.pan, physical.map(|it| it.pan_degrees), PAN),
-                tilt: turn(head.tilt, physical.map(|it| it.tilt_degrees), TILT),
+                pan: turn(head.pan, head.pan_fine, physical.map(|it| it.pan_degrees), PAN),
+                tilt: turn(head.tilt, head.tilt_fine, physical.map(|it| it.tilt_degrees), TILT),
             })
         };
+        let heads: Vec<Head> = (0..u16::MAX).map_while(head).collect();
+        let moves = match def.map(|def| def.kind.as_str()) {
+            Some("Scanner") => Moves::Mirror,
+            _ if heads.iter().any(|head| head.pan.is_some() || head.tilt.is_some()) => Moves::Head,
+            _ => Moves::Not,
+        };
+        let kind = def.map_or("", |def| def.kind.as_str());
+        let body_size = sane(kind, size);
+        let [width, height, depth] = body_size;
+        let number = heads.iter().filter(|head| head.shines).count();
+        let own = physical.and_then(|it| it.layout).map(|(columns, rows)| [columns, rows]);
+        let own =
+            own.filter(|[columns, rows]| usize::from(*columns) * usize::from(*rows) == number);
+        let heads_of_model = match number {
+            0 => [0; 2],
+            _ => own.unwrap_or_else(|| {
+                let front = if moves == Moves::Not { [width, height] } else { [width, depth] };
+                // Lenses that are left over at the end stay dark.
+                layout(number, front).map(|side| side as u16)
+            }),
+        };
+        let tilts = heads.iter().filter_map(|head| Some(head.tilt.as_ref()?.channel));
+        let tilts: BTreeSet<_> = tilts.collect();
+        let is_apart = number > 1 && tilts.len() == number;
+        let look = Usual {
+            kind,
+            size: body_size,
+            turns: moves == Moves::Head,
+            is_apart,
+            heads: heads_of_model,
+        };
+        let model = match show.looks.get(&fixture.def) {
+            Some(look) => Model::new(look, heads.len()),
+            None => Model::new(&look.look(), heads.len()),
+        };
+        let usual = if moves == Moves::Not { FLOOD } else { BEAM };
+        let beam = physical.map_or((0.0, 0.0), |it| it.beam_degrees);
+        let angle = |degrees: f64, usual| if degrees > 0.0 { degrees as f32 } else { usual };
+        let zoom = (0..).zip(&channels).find_map(|(channel, def)| {
+            let narrows = match def.preset.as_str() {
+                "BeamZoomSmallBig" => false,
+                "BeamZoomBigSmall" => true,
+                _ => return None,
+            };
+            Some(Zoom { channel, narrows })
+        });
         Self {
             universe: fixture.universe.into(),
             address: fixture.address.into(),
             size,
-            heads: (0..u16::MAX).map_while(head).collect(),
+            body_size,
+            model,
+            heads,
+            moves,
+            beam: (angle(beam.0, usual.0), angle(beam.1, usual.1)),
+            zoom,
         }
+    }
+
+    /// The whole angle of the beam in degrees.
+    pub fn beam(&self, frames: &[Vec<u8>]) -> f32 {
+        let (narrow, wide) = self.beam;
+        let Some(zoom) = &self.zoom else { return narrow };
+        let channel = self.address + usize::from(zoom.channel);
+        let value = frames.get(self.universe).and_then(|frame| frame.get(channel));
+        let part = f32::from(value.copied().unwrap_or_default()) / 255.0;
+        narrow + (wide - narrow) * if zoom.narrows { 1.0 - part } else { part }
+    }
+
+    /// Which heads give light at all.
+    pub fn shining(&self) -> impl Iterator<Item = bool> {
+        self.heads.iter().map(|head| head.shines)
+    }
+
+    /// Where its first head points with pan and tilt at these 16-bit values, without light.
+    pub fn turned(&self, [pan, tilt]: [u16; 2]) -> Option<Seen> {
+        let head = self.heads.first()?;
+        let points = |turn: &Turn, at: u16| {
+            let at = f32::from(at) / 65536.0 * turn.degrees - turn.degrees / 2.0;
+            Points { at, of: turn.degrees }
+        };
+        Some(Seen {
+            light: [0.0; 3],
+            strobes: false,
+            pan: head.pan.as_ref().map(|turn| points(turn, pan)),
+            tilt: head.tilt.as_ref().map(|turn| points(turn, tilt)),
+        })
+    }
+
+    /// Whether its first head turns both ways.
+    pub fn can_aim(&self) -> bool {
+        self.heads.first().is_some_and(|head| head.pan.is_some() && head.tilt.is_some())
     }
 
     /// How each head looks. A gel colours the lamps that have no colours of their own.
@@ -118,7 +236,9 @@ impl Head {
         let gates = self.shutters.iter().map(|(at, gates)| gates[usize::from(value(*at))]);
         let is_closed = gates.clone().any(|gate| gate == Gate::Closed);
         let points = |turn: Turn| {
-            let at = f32::from(value(turn.channel)) / 256.0 * turn.degrees - turn.degrees / 2.0;
+            let fine = turn.fine.map_or(0.0, |fine| f32::from(value(fine)) / 256.0);
+            let part = (f32::from(value(turn.channel)) + fine) / 256.0;
+            let at = part * turn.degrees - turn.degrees / 2.0;
             Points { at, of: turn.degrees }
         };
         Seen {

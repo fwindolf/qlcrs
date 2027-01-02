@@ -53,3 +53,11 @@ pub fn fits(name: &str, search: &str) -> bool {
     let (name, search) = (name.to_lowercase(), search.to_lowercase());
     search.split_whitespace().all(|word| name.contains(word))
 }
+
+/// Moves the list by a step, and not beyond its ends.
+pub fn scroll_by(tree: &Entity<TreeState>, step: Pixels, cx: &App) {
+    let list = tree.read(cx).scroll_handle().0.borrow().base_handle.clone();
+    let offset = list.offset();
+    let y = (offset.y + step).clamp(-list.max_offset().y, px(0.0));
+    list.set_offset(point(offset.x, y));
+}

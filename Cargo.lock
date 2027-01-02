@@ -6477,6 +6477,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-mcp"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-api",
+ "qlcrs-core",
+ "qlcrs-engine",
+ "qlcrs-qlc",
+ "qlcrs-stage",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "qlcrs-midi"
 version = "0.1.0"
 dependencies = [
@@ -6579,6 +6592,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "qlcrs-stage"
+version = "0.1.0"
+dependencies = [
+ "qlcrs-core",
+ "serde_json",
+]
+
+[[package]]
 name = "qlcrs-stories"
 version = "0.1.0"
 dependencies = [
@@ -6615,6 +6636,7 @@ dependencies = [
  "qlcrs-patterns",
  "qlcrs-qlc",
  "qlcrs-script",
+ "qlcrs-stage",
  "serde",
  "serde_json",
 ]

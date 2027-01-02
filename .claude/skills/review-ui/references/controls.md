@@ -32,6 +32,7 @@ Folders of functions, scenes in chasers in collections, frames in frames, heads 
 | K11 | Does everything that looks usable work, and the other way round? | A dead control, a dialog that opens without the keys (also after a double click), a hidden gesture without a visible way, a disabled control that does not say why |
 | K12 | Does it stay fast with a large show? | Typing in a search, scrolling or dragging stutters with hundreds of functions |
 | K13 | Can every setting of QLC+ be reached? | An option that changes the result has no place although the change says that the feature is done |
+| K14 | Do buttons stay in place between the steps of one task? | After a press, another button is where the first one was, so that a second press cancels or loses work; the order changes when a step fails |
 
 For K5 to K8 do the real thing: eight buttons in a row, each with a function, a colour and a pad. Write down the steps for the
 first and for the eighth, and compare them with QLC+.

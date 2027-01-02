@@ -7,6 +7,8 @@ START
 
 1. Unpack the whole ZIP file, for example to the desktop. The program does not start from inside the ZIP file.
 2. Close QLC+. Both cannot use the same MIDI controller, and both would send light.
+   Also end an older test version: choose "End the show" when you close it. With "Keep playing" it goes on in the
+   background, and the new one cannot start. If in doubt, restart the computer.
 3. Double-click qlcrs.exe.
 
 Windows warns at the first start, because the program is not signed: "More info", then "Run anyway". If the firewall
@@ -64,5 +66,7 @@ the show" when you close it.
 GOOD TO KNOW
 
 - Videos need the program mpv (https://mpv.io). Put mpv.exe into this folder.
+- An agent can look at the open show and edit it: enter qlcrs-mcp.exe in this folder as an MCP server in its program.
+  QLCrs has to be running.
 - To remove QLCrs, delete this folder and %LOCALAPPDATA%\QLCrs.
 - The folder "licences" names everything that others made.

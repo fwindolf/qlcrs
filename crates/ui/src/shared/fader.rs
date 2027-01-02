@@ -1,9 +1,11 @@
 //! A fader for a DMX value, and the number above it.
 
 use std::cell::Cell;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_language::tr;
 
@@ -173,6 +175,71 @@ pub fn fader_of(
                 )
                 .children(filled)
                 .child(cap(sets, cx).absolute().bottom(relative(place)).left_2().right_2()),
+        )
+        .focus_visible(|style| style.shadow(focus_ring(cx)))
+}
+
+/// A fader that lies flat in a row, with more to the right. For channels with different values it shows from where to
+/// where they go, without a handle. `place` is where its way is.
+pub fn flat_fader(
+    id: impl Into<ElementId>,
+    title: SharedString,
+    values: RangeInclusive<u8>,
+    travel: &Travel,
+    place: Rc<Cell<Bounds<Pixels>>>,
+    cx: &App,
+) -> Stateful<Div> {
+    let (look, sizes) = (colours(cx), sizes(cx));
+    let part = |value: u8| f32::from(value) / 255.0;
+    let (low, high, travel) = (*values.start(), *values.end(), travel.clone());
+    let is_same = low == high;
+    let bar = || div().absolute().top(relative(0.5)).mt(rems(-0.125)).h(rems(0.25)).rounded_full();
+    let handle = div()
+        .absolute()
+        .top(relative(0.5))
+        .left(relative(part(low)))
+        .mt(sizes.fader_cap * -0.5)
+        .ml(sizes.fader_cap * -0.5)
+        .size(sizes.fader_cap)
+        .rounded_full()
+        .border_1()
+        .border_color(look.cap_edge)
+        .bg(look.cap);
+    let way = canvas(
+        move |area, _, _| {
+            travel.set(area.size.width);
+            place.set(area);
+        },
+        |_, _, _, _| {},
+    );
+    div()
+        .id(id)
+        .role(Role::Slider)
+        .aria_label(title)
+        .when(is_same, |fader| fader.aria_numeric_value(f64::from(low)))
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value(255.0)
+        .tab_index(0)
+        .flex_1()
+        .min_w_0()
+        .h(sizes.control_sm)
+        .px(sizes.fader_cap * 0.5)
+        .rounded(sizes.radius_sm)
+        .cursor_pointer()
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .child(way.absolute().size_full())
+                .child(bar().w_full().bg(look.fader_back))
+                .child(match is_same {
+                    true => bar().w(relative(part(low))).bg(look.fader_fill),
+                    false => {
+                        let start = bar().left(relative(part(low)));
+                        start.w(relative(part(high - low))).bg(look.fader_fill)
+                    }
+                })
+                .children(is_same.then_some(handle)),
         )
         .focus_visible(|style| style.shadow(focus_ring(cx)))
 }

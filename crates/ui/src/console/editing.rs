@@ -1,12 +1,14 @@
 //! Building the console in design mode with the mouse and commands, in the steps of QLC+ 4.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Area, Command, Frame, Show, Widget, WidgetId, WidgetKind, WidgetState};
+use qlcrs_core::{
+    Area, Command, Frame, Likeness, Meanings, Show, Widget, WidgetId, WidgetKind, WidgetState,
+};
 use qlcrs_language::{count, tr};
 
 use super::Console;
@@ -16,6 +18,7 @@ use super::sizes::size_of_new;
 use super::widgets::{has_no_pages, is_page, size_of};
 use crate::settings::settings;
 use crate::shared::scaled::unit;
+use crate::shared::sent_dialog::Change;
 use crate::theme::{colours, sizes};
 
 /// How large the corner is that changes the size, as in QLC+.
@@ -38,7 +41,7 @@ pub struct Editing {
     /// The menu opened with the last click.
     pub has_menu: bool,
     pub copied: Copied,
-    is_cut: bool,
+    pub is_cut: bool,
 }
 
 struct Drag {
@@ -167,7 +170,7 @@ impl Console {
 
     /// Where a widget is on the console. `None` while its page or frame is closed, and for what is
     /// the console itself.
-    fn seen_at(&self, id: WidgetId, cx: &App) -> Option<Area> {
+    pub(super) fn seen_at(&self, id: WidgetId, cx: &App) -> Option<Area> {
         let show = &self.session.read(cx).now().show;
         let widget = show.console.get(&id).filter(|widget| !is_page(widget))?;
         let mut area = self.area_of(id, widget);
@@ -199,6 +202,7 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_fields(window, cx);
         let spot = self.spot(self.on_board(event.position, cx), cx);
         self.editing.clicks.insert(spot.frame, spot.at);
         self.editing.awaited.clear();
@@ -327,29 +331,14 @@ impl Console {
     }
 
     pub(super) fn edit(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
-        let since = self.session.read(cx).now().number;
-        self.edit_since(since, label, commands, cx);
-    }
-
-    /// An edit that was made from the show with the number `since`.
-    pub(super) fn edit_since(
-        &mut self,
-        since: u64,
-        label: String,
-        commands: Vec<Command>,
-        cx: &mut Context<Self>,
-    ) {
         if commands.is_empty() {
             return;
         }
         let is_designing = self.is_designing();
         self.session.update(cx, |session, cx| match is_designing {
-            true => session.edit_since(since, label, commands, cx),
+            true => session.edit(label, commands, cx),
             // A window was still open when the mode changed.
-            false => session.tell(
-                tr!("In operate mode, the virtual console only changes while live edit is on."),
-                cx,
-            ),
+            false => session.tell(only_designing(), cx),
         });
     }
 
@@ -507,10 +496,20 @@ impl Console {
         change: impl Fn(&mut Widget),
         cx: &mut Context<Self>,
     ) {
+        let (label, commands) = self.change_of_all(what, ids, change, cx);
+        self.edit(label, commands, cx);
+    }
+
+    pub(super) fn change_of_all(
+        &self,
+        what: &str,
+        ids: &[WidgetId],
+        change: impl Fn(&mut Widget),
+        cx: &App,
+    ) -> Change {
         let show = &self.session.read(cx).ahead();
         let commands = edits::change(show, ids.iter().copied(), |_, widget| change(widget));
-        let label = format!("{what}: {}", names(show, ids));
-        self.edit(label, commands, cx);
+        (format!("{what}: {}", names(show, ids)), commands)
     }
 
     /// Selects everything beside the last selected widget, or on the page that is open.
@@ -520,6 +519,39 @@ impl Console {
         let frame = last.map_or(self.page, |widget| widget.parent);
         let ids = self.layers.inside(frame).iter().copied();
         self.editing.selected = ids.filter(|id| self.seen_at(*id, cx).is_some()).collect();
+    }
+
+    /// What is like the widget that was selected last, as far as it is seen.
+    pub(super) fn alike(&self, cx: &App) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        self.only_seen(self.like_last(cx), cx)
+    }
+
+    /// Also on pages that are not open.
+    pub(super) fn like_last(&self, cx: &App) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        let show = &self.session.read(cx).now().show;
+        let Some(&last) = self.editing.selected.last() else { return Vec::new() };
+        Meanings::of(show).like(show, last).into_iter().collect()
+    }
+
+    pub(super) fn only_seen(
+        &self,
+        all: Vec<(Likeness, BTreeSet<WidgetId>)>,
+        cx: &App,
+    ) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        let seen = all.into_iter().map(|(likeness, mut ids)| {
+            ids.retain(|id| self.seen_at(*id, cx).is_some());
+            (likeness, ids)
+        });
+        seen.filter(|(_, ids)| ids.len() > 1).collect()
+    }
+
+    /// The one that was selected last stays the last one.
+    pub(super) fn select_like(&mut self, likeness: Likeness, cx: &App) {
+        let Some(&last) = self.editing.selected.last() else { return };
+        if let Some((_, ids)) = self.alike(cx).into_iter().find(|(known, _)| *known == likeness) {
+            let others = ids.into_iter().filter(|id| *id != last);
+            self.editing.selected = others.chain([last]).collect();
+        }
     }
 
     /// Nobody expects a command to change what is not seen.
@@ -590,6 +622,8 @@ impl Console {
     /// Closes the questions about a project that is not open any more.
     pub(super) fn forget_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = Editing::default();
+        self.captioned.clear();
+        self.drop_typed(window, cx);
         self.cues = CueViews::default();
         // Nothing that is held goes on in another show, which has not heard of its beginning either.
         (self.held, self.repeat, self.wheel, self.typing) = (None, None, None, None);
@@ -598,6 +632,11 @@ impl Console {
             window.defer(cx, |window, cx| window.close_all_dialogs(cx));
         }
     }
+}
+
+/// Why nothing changes now.
+pub(super) fn only_designing() -> &'static str {
+    tr!("In operate mode, the virtual console only changes while live edit is on.")
 }
 
 /// Whether the mouse can change its size.

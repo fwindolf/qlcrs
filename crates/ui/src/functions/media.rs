@@ -1,8 +1,11 @@
 //! The editor of a sound or a video: its file, what is known about it, and how it plays.
 
+mod modern;
+
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -13,12 +16,14 @@ use gpui_kit::*;
 use qlcrs_api::lines::SOUND;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{
-    Audio, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo, is_address,
+    Audio, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo, Waveform,
+    is_address,
 };
 use qlcrs_language::{count, heard, text, tr, translate};
 
 use super::edits::change_function;
-use super::form::{form_of_field, group, label, problem, problems_of, text_field};
+use super::form::{form_of_field, group, label, problems_of, text_field};
+use super::inspector::watch_room;
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
@@ -27,6 +32,7 @@ use crate::shared::dialog::{ask_when, tell};
 use crate::shared::duration;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::form::Form;
+use crate::shared::form::problem;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
@@ -124,6 +130,11 @@ pub struct MediaEditor {
     /// What the two lists offer.
     offered_devices: Vec<(String, String)>,
     offered_screens: Vec<(u32, String)>,
+    has_inspector: bool,
+    /// How loud the sound is, in the modern look.
+    wave: Option<Arc<Waveform>>,
+    /// Dropping it ends the question about that.
+    listening: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -180,6 +191,8 @@ impl MediaEditor {
             })
         }));
 
+        subscriptions.extend(watch_room(window, cx, Self::arrange));
+
         let mut this = Self {
             session,
             id,
@@ -196,8 +209,12 @@ impl MediaEditor {
             screens,
             offered_devices: Vec::new(),
             offered_screens: Vec::new(),
+            has_inspector: false,
+            wave: None,
+            listening: None,
             _subscriptions: subscriptions,
         };
+        this.arrange(window, cx);
         this.follow(window, cx);
         this
     }
@@ -229,7 +246,7 @@ impl MediaEditor {
         }
         if *source != self.source {
             self.source.clone_from(source);
-            self.found = None;
+            (self.found, self.wave, self.listening) = Default::default();
             if !source.is_empty() {
                 self.look(cx);
             }
@@ -252,6 +269,7 @@ impl MediaEditor {
             _ = this.update(cx, |this, cx| {
                 if this.source == source {
                     this.found = Some(found);
+                    this.listen(cx);
                     cx.notify();
                 }
             });
@@ -317,6 +335,20 @@ impl MediaEditor {
             if let FunctionKind::Video(video) = &mut function.kind {
                 set(video);
             }
+        });
+    }
+
+    fn set_loops(&self, loops: bool, cx: &mut App) {
+        self.change(tr!("Change the playback mode"), cx, |function| match &mut function.kind {
+            FunctionKind::Audio(audio) => audio.loops = loops,
+            FunctionKind::Video(video) => video.loops = loops,
+            _ => {}
+        });
+    }
+
+    fn set_full_screen(&self, full_screen: bool, cx: &mut Context<Self>) {
+        self.change_video(tr!("Change the output"), cx, |video| {
+            video.view.full_screen = full_screen;
         });
     }
 
@@ -458,7 +490,7 @@ impl MediaEditor {
         h_flex()
             .gap_2()
             .text_sm()
-            .child(label(tr!("File name"), cx).w(LABEL))
+            .children((!self.has_inspector).then(|| label(tr!("File name"), cx).w(LABEL)))
             .child(div().flex_1().min_w_0().child(name))
             .child(open)
             .children(address)
@@ -533,10 +565,7 @@ impl MediaEditor {
             )
             .selected_index(Some(usize::from(video.view.full_screen)))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
-                let full_screen = *index == 1;
-                this.change_video(tr!("Change the output"), cx, |video| {
-                    video.view.full_screen = full_screen;
-                });
+                this.set_full_screen(*index == 1, cx);
             }));
         v_flex()
             .gap_4()
@@ -552,14 +581,7 @@ impl MediaEditor {
             )
             .selected_index(Some(usize::from(loops)))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
-                let now = *index == 1;
-                this.change(tr!("Change the playback mode"), cx, |function| {
-                    match &mut function.kind {
-                        FunctionKind::Audio(audio) => audio.loops = now,
-                        FunctionKind::Video(video) => video.loops = now,
-                        _ => {}
-                    }
-                });
+                this.set_loops(*index == 1, cx);
             }));
         group(tr!("Playback mode")).child(mode)
     }
@@ -613,7 +635,16 @@ impl Render for MediaEditor {
         let problems: Vec<_> = problems
             .into_iter()
             .map(|text| div().id("problem").test_support().child(problem(text, cx)))
+            .map(IntoElement::into_any_element)
             .collect();
+        if self.has_inspector {
+            let (video, loops) = match &function.kind {
+                FunctionKind::Audio(audio) => (None, audio.loops),
+                FunctionKind::Video(video) => (Some(video), video.loops),
+                _ => return div(),
+            };
+            return self.modern(&function, problems, loops, video, cx);
+        }
         let (settings, loops) = match &function.kind {
             FunctionKind::Audio(audio) => (self.of_sound(cx), audio.loops),
             FunctionKind::Video(video) => (self.of_video(video, cx), video.loops),

@@ -1,7 +1,9 @@
 //! The editor of a chaser or sequence: its steps, their times and their order. A sequence has the
 //! faders of its steps below.
 
+mod inspector;
 pub mod rules;
+mod shape;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,7 @@ use qlcrs_language::{count, text, tr, translate};
 use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
 use self::table::{Cell, Rows};
 use crate::functions::edits::{change_function, leading_to};
+use crate::functions::inspector::watch_room;
 use crate::functions::scene::SceneEditor;
 use crate::functions::speeds::{SpeedPart, SpeedSet, Speeds, SpeedsChanged, Time};
 use crate::functions::tester::Tester;
@@ -74,6 +77,9 @@ pub struct StepsEditor {
     shows_speeds: bool,
     /// It stands below something else, so its list needs the room of the choices.
     is_low: bool,
+    /// What the modern look has beside the list, if there is room.
+    has_inspector: bool,
+    has_picture: bool,
     /// The faders of a sequence.
     pub values: Option<Entity<SceneEditor>>,
     /// What the list was made from.
@@ -211,6 +217,8 @@ impl StepsEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
+        let room = watch_room(window, cx, |this, window, cx| this.arrange(window, cx));
+        room.into_iter().for_each(Subscription::detach);
         let label = if values.is_some() { tr!("Sequence name") } else { tr!("Chaser name") };
         let named = Named::Function(id);
         let name = cx.new(|cx| NameField::new(session.clone(), named, label, window, cx));
@@ -249,6 +257,8 @@ impl StepsEditor {
             speeds,
             shows_speeds: false,
             is_low: false,
+            has_inspector: false,
+            has_picture: false,
             values,
             show: Arc::default(),
             steps: Steps::default(),
@@ -257,6 +267,7 @@ impl StepsEditor {
             typing: None,
             input,
         };
+        this.arrange(window, cx);
         this.follow(window, cx);
         this.select([0].into(), cx);
         this.follow_selection(window, cx);
@@ -330,8 +341,9 @@ impl StepsEditor {
         }
     }
 
-    pub fn stand_below(&mut self, cx: &mut Context<Self>) {
+    pub fn stand_below(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.is_low = true;
+        self.arrange(window, cx);
         cx.notify();
     }
 
@@ -631,13 +643,67 @@ impl StepsEditor {
         });
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn test_tools(&self, cx: &mut Context<Self>) -> [Button; 4] {
         let runs = self.tester.read(cx).is_running(cx);
         let designing = !self.session.read(cx).now().live.operating;
         let can_test = designing && !self.steps.list.is_empty();
         let can_skip = designing && runs;
+        [
+            tool("test", QlcIcon::Play, tr!("Test"), can_test && !runs)
+                .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
+            tool("stop-test", QlcIcon::Stop, tr!("Stop"), runs).on_click(
+                cx.listener(|this, _, _, cx| this.tester.update(cx, |tester, cx| tester.stop(cx))),
+            ),
+            tool("previous-step", QlcIcon::Left, tr!("Previous step"), can_skip).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.tester.update(cx, |tester, cx| tester.previous_step(cx));
+                }),
+            ),
+            tool("next-step", QlcIcon::Right, tr!("Next step"), can_skip).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tester.update(cx, |tester, cx| tester.next_step(cx));
+                },
+            )),
+        ]
+    }
+
+    fn copy_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
+        let any = !self.selected(cx).is_empty();
+        [
+            tool("cut-steps", QlcIcon::Cut, tr!("Cut"), any)
+                .on_click(cx.listener(|this, _, window, cx| this.cut(window, cx))),
+            tool("copy-steps", QlcIcon::Copy, tr!("Copy"), any)
+                .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
+            tool("paste-steps", QlcIcon::Paste, tr!("Paste"), !self.copied(cx).is_empty())
+                .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
+        ]
+    }
+
+    fn shuffle_tool(&self, cx: &mut Context<Self>) -> Button {
+        let can_shuffle = self.selected(cx).len() != 1 && self.steps.list.len() > 1;
+        tool("shuffle", QlcIcon::Shuffle, tr!("Shuffle the steps"), can_shuffle)
+            .on_click(cx.listener(|this, _, window, cx| this.shuffle(window, cx)))
+    }
+
+    /// Takes the selected steps away or to another place.
+    fn place_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
+        let selected = self.selected(cx);
+        let any = !selected.is_empty();
+        let up = any && !selected.contains(&0);
+        let down = any && !selected.contains(&self.steps.list.len().saturating_sub(1));
+        [
+            tool("remove-steps", QlcIcon::Remove, tr!("Remove"), any)
+                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
+            tool("step-up", QlcIcon::Up, tr!("Move up"), up).on_click(
+                cx.listener(|this, _, window, cx| this.shift(Towards::Start, window, cx)),
+            ),
+            tool("step-down", QlcIcon::Down, tr!("Move down"), down)
+                .on_click(cx.listener(|this, _, window, cx| this.shift(Towards::End, window, cx))),
+        ]
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.selected(cx).len();
-        let can_shuffle = selected != 1 && self.steps.list.len() > 1;
         toolbar(cx)
             .child(
                 switch("speeds", QlcIcon::Speed, tr!("Speed dial"), true, self.shows_speeds, cx)
@@ -647,41 +713,11 @@ impl StepsEditor {
                     })),
             )
             .child(divider(cx))
-            .child(
-                tool("test", QlcIcon::Play, tr!("Test"), can_test && !runs)
-                    .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
-            )
-            .child(tool("stop-test", QlcIcon::Stop, tr!("Stop"), runs).on_click(
-                cx.listener(|this, _, _, cx| this.tester.update(cx, |tester, cx| tester.stop(cx))),
-            ))
-            .child(tool("previous-step", QlcIcon::Left, tr!("Previous step"), can_skip).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.tester.update(cx, |tester, cx| tester.previous_step(cx));
-                }),
-            ))
-            .child(tool("next-step", QlcIcon::Right, tr!("Next step"), can_skip).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.tester.update(cx, |tester, cx| tester.next_step(cx));
-                }),
-            ))
+            .children(self.test_tools(cx))
             .child(divider(cx))
-            .child(
-                tool("cut-steps", QlcIcon::Cut, tr!("Cut"), selected > 0)
-                    .on_click(cx.listener(|this, _, window, cx| this.cut(window, cx))),
-            )
-            .child(
-                tool("copy-steps", QlcIcon::Copy, tr!("Copy"), selected > 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
-            )
-            .child(
-                tool("paste-steps", QlcIcon::Paste, tr!("Paste"), !self.copied(cx).is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
-            )
+            .children(self.copy_tools(cx))
             .child(divider(cx))
-            .child(
-                tool("shuffle", QlcIcon::Shuffle, tr!("Shuffle the steps"), can_shuffle)
-                    .on_click(cx.listener(|this, _, window, cx| this.shuffle(window, cx))),
-            )
+            .child(self.shuffle_tool(cx))
             .when(selected > 1, |bar| {
                 let text = div().ml_2().text_sm().text_color(colours(cx).ink_muted);
                 bar.child(text.child(tr!(
@@ -692,10 +728,6 @@ impl StepsEditor {
     }
 
     fn side(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = self.selected(cx);
-        let any = !selected.is_empty();
-        let up = any && !selected.contains(&0);
-        let down = any && !selected.contains(&self.steps.list.len().saturating_sub(1));
         v_flex()
             .id("step-tools")
             .overflow_y_scroll()
@@ -709,18 +741,7 @@ impl StepsEditor {
                 tool("add-steps", QlcIcon::Add, self.adds(), true)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
-            .child(
-                tool("remove-steps", QlcIcon::Remove, tr!("Remove"), any)
-                    .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
-            )
-            .child(tool("step-up", QlcIcon::Up, tr!("Move up"), up).on_click(
-                cx.listener(|this, _, window, cx| this.shift(Towards::Start, window, cx)),
-            ))
-            .child(
-                tool("step-down", QlcIcon::Down, tr!("Move down"), down).on_click(
-                    cx.listener(|this, _, window, cx| this.shift(Towards::End, window, cx)),
-                ),
-            )
+            .children(self.place_tools(cx))
     }
 
     /// What the button to add something says.
@@ -734,10 +755,11 @@ impl StepsEditor {
         });
     }
 
+    fn chosen(&self, choice: &Choice) -> Option<usize> {
+        choice.options.iter().position(|(_, set)| set.is_set(&self.steps.timing))
+    }
+
     fn choices(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let chosen = |choice: &Choice| {
-            choice.options.iter().position(|(_, set)| set.is_set(&self.steps.timing))
-        };
         let (room, small) =
             (window.viewport_size(), NARROW.map(|side| side.to_pixels(window.rem_size())));
         let is_narrow = room.width < small.width || room.height < small.height;
@@ -755,7 +777,7 @@ impl StepsEditor {
                                 Radio::new(SharedString::from(format!("{}-{name}", choice.id)))
                                     .label(translate(name))
                             }))
-                            .selected_index(chosen(choice))
+                            .selected_index(self.chosen(choice))
                             .on_change(cx.listener(move |this, index: &usize, _, cx| {
                                 this.choose(choice.edit, choice.options[*index].1, cx);
                             })),
@@ -776,7 +798,7 @@ impl StepsEditor {
         // The list needs the room, and for a sequence the faders below it, too.
         let this = cx.entity();
         let button = |choice: &'static Choice| {
-            let chosen = chosen(choice);
+            let chosen = self.chosen(choice);
             let now = chosen.map_or("", |index| translate(choice.options[index].0));
             let this = this.clone();
             Button::new(choice.id)
@@ -815,12 +837,14 @@ impl Render for StepsEditor {
         let list = match self.steps.list.is_empty() {
             true => empty(tr!("No steps"), None, cx)
                 .size_full()
-                .child(
-                    Button::new("add-first-steps")
-                        .primary()
-                        .label(self.adds())
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                )
+                .when(!self.has_inspector, |empty| {
+                    empty.child(
+                        Button::new("add-first-steps")
+                            .primary()
+                            .label(self.adds())
+                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                    )
+                })
                 .into_any_element(),
             false => DataTable::new(&self.list)
                 .bordered(false)
@@ -828,47 +852,43 @@ impl Render for StepsEditor {
                 .accessibility_label(tr!("Steps"))
                 .into_any_element(),
         };
+        let list = div()
+            .key_context(LIST)
+            .on_action(cx.listener(|this, _: &CutSteps, window, cx| {
+                this.cut(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopySteps, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &PasteSteps, window, cx| {
+                this.paste(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RemoveSteps, window, cx| {
+                this.remove(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TypeCell, window, cx| {
+                this.type_cell(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextCell, window, cx| {
+                this.type_beside(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousCell, window, cx| {
+                this.type_beside(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CancelCell, window, cx| {
+                this.cancel_typing(window, cx);
+            }))
+            .flex_1()
+            .min_w_0()
+            .child(list);
+        if self.has_inspector {
+            return self.modern(list, cx).into_any_element();
+        }
         v_flex()
             .size_full()
             .child(toolbar(cx).child(self.name.clone()))
             .child(self.tools(cx))
             .when(self.shows_speeds, |all| all.child(self.speeds.clone()))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(
-                        div()
-                            .key_context(LIST)
-                            .on_action(cx.listener(|this, _: &CutSteps, window, cx| {
-                                this.cut(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &CopySteps, _, cx| this.copy(cx)))
-                            .on_action(cx.listener(|this, _: &PasteSteps, window, cx| {
-                                this.paste(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &RemoveSteps, window, cx| {
-                                this.remove(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &TypeCell, window, cx| {
-                                this.type_cell(window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &NextCell, window, cx| {
-                                this.type_beside(true, window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &PreviousCell, window, cx| {
-                                this.type_beside(false, window, cx);
-                            }))
-                            .on_action(cx.listener(|this, _: &CancelCell, window, cx| {
-                                this.cancel_typing(window, cx);
-                            }))
-                            .flex_1()
-                            .min_w_0()
-                            .child(list),
-                    )
-                    .child(self.side(cx)),
-            )
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(list).child(self.side(cx)))
             .child(self.choices(window, cx))
+            .into_any_element()
     }
 }
