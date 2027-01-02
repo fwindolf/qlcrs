@@ -285,7 +285,9 @@ impl RenderOnce for Sign {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use qlcrs_core::FIXTURE_KINDS;
 
     use super::{DRAWN, INKS, QlcIcon, modern_colours};
 
@@ -326,5 +328,20 @@ mod tests {
         let known: BTreeSet<&str> = inks.into_iter().chain(KEPT).collect();
         assert!(used.is_subset(&known), "{:?}", used.difference(&known));
         assert!(inks.iter().all(|ink| used.contains(ink)), "a colour without an icon");
+    }
+
+    /// Colour alone does not tell two kinds apart.
+    #[test]
+    fn every_kind_of_fixture_has_its_own_picture() {
+        let mut kinds = BTreeMap::new();
+        for kind in FIXTURE_KINDS {
+            let mut shape = DRAWN[QlcIcon::of_type(kind) as usize].to_owned();
+            while let Some(start) = shape.find('#') {
+                shape.replace_range(start..start + 7, "");
+            }
+            if let Some(other) = kinds.insert(shape, kind) {
+                panic!("{kind} looks like {other}");
+            }
+        }
     }
 }
