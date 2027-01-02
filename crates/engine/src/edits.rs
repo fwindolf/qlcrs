@@ -124,6 +124,7 @@ impl Ids {
             IdKind::Group => above(show.groups.keys().last().map(|id| id.0)),
             IdKind::ChannelsGroup => above(show.channels_groups.iter().map(|(id, _)| id.0).max()),
             IdKind::Palette => above(show.palettes.keys().last().map(|id| id.0)),
+            IdKind::CentralColour => show.next_central_colour_id().0,
             IdKind::Widget => show.next_widget_id().0,
         };
         let next = self.next.entry(kind).or_insert(1);
@@ -196,6 +197,7 @@ fn put_ids(commands: &[Command]) -> impl Iterator<Item = (IdKind, u32)> {
             Some((IdKind::ChannelsGroup, id.0))
         }
         Command::PutPalette(id, _) => Some((IdKind::Palette, id.0)),
+        Command::PutCentralColour(id, _) => Some((IdKind::CentralColour, id.0)),
         Command::PutWidget(id, _) => Some((IdKind::Widget, id.0)),
         _ => None,
     });

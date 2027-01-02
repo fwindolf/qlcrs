@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use qlcrs_api::{Answer, IdKind, LibraryItem, LibraryKey, Request, WaitingChange};
 use qlcrs_core::{
-    Command, CommandError, DefKey, FixtureDef, FixtureId, FunctionId, GroupId, PaletteId, Part,
-    Show, WidgetId,
+    CentralColourId, Command, CommandError, DefKey, FixtureDef, FixtureId, FunctionId, GroupId,
+    PaletteId, Part, Show, WidgetId,
 };
 
 use crate::link::{Link, unexpected};
@@ -127,6 +127,13 @@ impl<'a> Draft<'a> {
         match self.find(text, &[Kind::Palette])? {
             Part::Palette(id) => Ok(id),
             _ => unreachable!("only palettes were looked for"),
+        }
+    }
+
+    pub fn central_colour(&self, text: &str) -> Result<CentralColourId, String> {
+        match self.find(text, &[Kind::CentralColour])? {
+            Part::CentralColour(id) => Ok(id),
+            _ => unreachable!("only central colours were looked for"),
         }
     }
 

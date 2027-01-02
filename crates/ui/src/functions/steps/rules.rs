@@ -3,14 +3,15 @@
 use std::collections::BTreeSet;
 
 use qlcrs_core::{
-    ChaserStep, FixtureId, Function, FunctionId, FunctionKind, Sequence, SequenceStep, Speed,
-    SpeedSource, Timing, Values,
+    ChaserStep, FixtureId, Followers, Function, FunctionId, FunctionKind, Sequence, SequenceStep,
+    Speed, SpeedSource, Timing, Values,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plays {
     Function(FunctionId),
-    Values(Values),
+    /// With the fixtures in them that follow a central colour.
+    Values(Values, Followers),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,10 +66,10 @@ impl Steps {
             }
             FunctionKind::Sequence(sequence) => {
                 let step = |step: &SequenceStep| Step {
-                    plays: Plays::Values(match with_values {
-                        true => step.values.clone(),
-                        false => Values::default(),
-                    }),
+                    plays: match with_values {
+                        true => Plays::Values(step.values.clone(), step.followers.clone()),
+                        false => Plays::Values(Values::default(), Followers::default()),
+                    },
                     speed: step.speed,
                     note: step.note.clone(),
                     colour: step.colour,
@@ -89,19 +90,17 @@ impl Steps {
                     Plays::Function(function) => {
                         Some(ChaserStep { function, speed: step.speed, note: step.note })
                     }
-                    Plays::Values(_) => None,
+                    Plays::Values(..) => None,
                 };
                 chaser.steps = self.list.into_iter().filter_map(step).collect();
                 chaser.timing = self.timing;
             }
             FunctionKind::Sequence(sequence) => {
                 let step = |step: Step| match step.plays {
-                    Plays::Values(values) => Some(SequenceStep {
-                        values,
-                        speed: step.speed,
-                        note: step.note,
-                        colour: step.colour,
-                    }),
+                    Plays::Values(values, followers) => {
+                        let (speed, note, colour) = (step.speed, step.note, step.colour);
+                        Some(SequenceStep { values, followers, speed, note, colour })
+                    }
                     Plays::Function(_) => None,
                 };
                 sequence.steps = self.list.into_iter().filter_map(step).collect();
@@ -279,7 +278,7 @@ pub fn set_values(
 /// Makes copied steps fit a sequence with these channels. `None` if they control others.
 pub fn fit(steps: Vec<Step>, channels: &Values) -> Option<Vec<Step>> {
     let fit = |mut step: Step| {
-        let Plays::Values(values) = &mut step.plays else { return None };
+        let Plays::Values(values, _) = &mut step.plays else { return None };
         for (id, own) in &*values {
             let known = channels.get(id)?;
             own.keys().all(|channel| known.contains_key(channel)).then_some(())?;
@@ -410,7 +409,7 @@ mod tests {
     #[test]
     fn copied_steps_have_to_fit() {
         let sequence = steps(Timing::default());
-        let step = |all: &[_]| sequence.new_step(Plays::Values(values(all)));
+        let step = |all: &[_]| sequence.new_step(Plays::Values(values(all), Followers::new()));
         let channels = values(&[(LAMP, &[(0, 5), (1, 5)]), (OTHER, &[])]);
         let fitting = fit(vec![step(&[(LAMP, &[(1, 8)])])], &channels);
         assert_eq!(fitting, Some(vec![step(&[(LAMP, &[(0, 0), (1, 8)])])]));

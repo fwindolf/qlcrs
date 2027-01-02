@@ -1,5 +1,7 @@
 //! Tools of the scene editor that came after the faders.
 
+use qlcrs_core::{CentralColour, CentralColourId};
+
 use super::*;
 use crate::editors::pick;
 
@@ -8,7 +10,10 @@ pub fn tests() -> Vec<Test> {
         scene_one_tab_per_fixture,
         scene_copy_selected_channels,
         scene_position_tool,
-        scene_to_chaser
+        scene_to_chaser,
+        central_colour_follow,
+        central_colour_change,
+        central_colour_scene
     ]
 }
 
@@ -218,5 +223,162 @@ fn scene_to_chaser() {
             screen.click("undo", cx);
         }
         screen.wait(cx, |session| steps(session).is_empty());
+    });
+}
+
+const COLOUR: CentralColourId = CentralColourId(1);
+/// Follows the colour, too.
+const OTHER: FixtureId = FixtureId(71);
+/// Where [`light_only`] puts [`HEAD`] in the frame of the first universe.
+const LIGHT: std::ops::Range<usize> = 300..303;
+
+/// Two lamps of red, green and blue in the scene, which runs, and the first central colour, orange.
+fn with_colour(screen: &Screen, cx: &mut TestAppContext) {
+    let light = |colour| ChannelDef {
+        group: ChannelGroup::Intensity,
+        colour: Some(colour),
+        ..ChannelDef::default()
+    };
+    let colours = [Colour::Red, Colour::Green, Colour::Blue].map(light);
+    let values = [HEAD, OTHER].map(|id| (id, BTreeMap::from([(0, 9)])));
+    light_only(screen, colours.into(), values, cx);
+    watch(screen, cx);
+    let colour = CentralColour { name: "Color 1".into(), rgb: 0xff8000 };
+    apply(screen, vec![Command::PutCentralColour(COLOUR, colour)], cx);
+    screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+}
+
+fn follow_colour(screen: &Screen, cx: &mut TestAppContext) {
+    screen.click("follow-colour", cx);
+    until_there(screen, ("follow", 1_usize), cx);
+    screen.click(("follow", 1_usize), cx);
+}
+
+fn lit(wanted: [u8; 3]) -> impl Fn(&Session) -> bool {
+    move |session| session.mirror.frames.first().is_some_and(|frame| frame[LIGHT] == wanted)
+}
+
+fn followers(session: &Session) -> Vec<FixtureId> {
+    let show = &session.now().show;
+    show.functions[&PALETTES].scene().unwrap().followers.keys().copied().collect()
+}
+
+fn central_colour_follow() {
+    in_editor("story-central-follow", |screen, cx| {
+        with_colour(screen, cx);
+        // Nothing is selected, so it is for all.
+        follow_colour(screen, cx);
+        screen.wait(cx, |session| followers(session) == [HEAD, OTHER]);
+        screen.wait(cx, lit([255, 128, 0]));
+        // Another value ends it, and undo brings it back.
+        let end = SharedString::from(channel("value", (HEAD, 1)));
+        screen.click(end, cx);
+        screen.write("77", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| followers(session) == [OTHER]);
+        screen.wait(cx, lit([255, 77, 0]));
+        screen.click("undo", cx);
+        screen.wait(cx, |session| followers(session) == [HEAD, OTHER]);
+        // Its own colour again, which is the same one.
+        screen.click(("strip", OTHER.0 as usize), cx);
+        screen.click("follow-colour", cx);
+        until_there(screen, ("follow", 0_usize), cx);
+        screen.click(("follow", 0_usize), cx);
+        screen.wait(cx, |session| followers(session) == [HEAD]);
+        // And then it becomes one that others can follow.
+        screen.click("follow-colour", cx);
+        until_there(screen, "new-central", cx);
+        screen.click("new-central", cx);
+        screen.wait(cx, |session| followers(session) == [HEAD, OTHER]);
+        screen.session.read_with(cx, |session, _| {
+            let show = &session.now().show;
+            assert_eq!(show.central_colours[&CentralColourId(2)].rgb, 0xff8000);
+            let scene = show.functions[&PALETTES].scene().unwrap();
+            assert_eq!(scene.followers[&OTHER], CentralColourId(2));
+        });
+    });
+}
+
+fn central_colour_change() {
+    in_editor("story-central-change", |screen, cx| {
+        with_colour(screen, cx);
+        follow_colour(screen, cx);
+        screen.wait(cx, lit([255, 128, 0]));
+        screen.click("follow-colour", cx);
+        until_there(screen, "all-central-colours", cx);
+        screen.click("all-central-colours", cx);
+        until_there(screen, ("colour-of", 1_usize), cx);
+        screen.click(("colour-of", 1_usize), cx);
+        until_there(screen, "colour-code", cx);
+        type_into(screen, "colour-code", "#0102fd", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, lit([1, 2, 253]));
+        screen.session.read_with(cx, |session, _| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            let values = BTreeMap::from([(0, 1), (1, 2), (2, 253)]);
+            assert_eq!([HEAD, OTHER].map(|id| scene.values[&id].clone()), [values.clone(), values]);
+        });
+    });
+}
+
+fn central_colour_scene() {
+    in_editor("story-central-scene", |screen, cx| {
+        with_colour(screen, cx);
+        follow_colour(screen, cx);
+        screen.wait(cx, |session| !followers(session).is_empty());
+        screen.click("follow-colour", cx);
+        until_there(screen, "all-central-colours", cx);
+        screen.click("all-central-colours", cx);
+        until_there(screen, ("add-setter", 1_usize), cx);
+        screen.click(("add-setter", 1_usize), cx);
+        until_there(screen, "colour-code", cx);
+        type_into(screen, "colour-code", "#0000ff", cx);
+        screen.press(&["enter"], cx);
+        let setter = |session: &Session| {
+            let functions = &session.now().show.functions;
+            let is_it = |it: &&Function| it.scene().is_some_and(|it| !it.sets_colours.is_empty());
+            let (id, function) = functions.iter().find(|(_, it)| is_it(it))?;
+            assert_eq!(function.name, "Color 1: Blue");
+            Some(*id)
+        };
+        screen.wait(cx, |session| setter(session).is_some());
+        let id = screen.session.read_with(cx, |session, _| setter(session)).unwrap();
+        until_there(screen, ("sets-colour", id.0 as usize), cx);
+        // Undo works in front of the page, too.
+        screen.click(("delete-colour", 1_usize), cx);
+        screen.wait(cx, |session| session.now().show.central_colours.is_empty());
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+        until_there(screen, ("sets-colour", id.0 as usize), cx);
+        // It opens what the field stands for, and leaves the window.
+        screen.click(("sets-colour", id.0 as usize), cx);
+        until_there(screen, "sets-colours", cx);
+        let act = |action, cx: &mut TestAppContext| {
+            screen.session.update(cx, |session, cx| session.act(action, cx));
+        };
+        act(LiveAction::Start(PALETTES), cx);
+        screen.wait(cx, lit([255, 128, 0]));
+        act(LiveAction::Start(id), cx);
+        screen.wait(cx, lit([0, 0, 255]));
+        screen.wait(cx, |session| session.now().live.colours == [(COLOUR, id)].into());
+        act(LiveAction::Stop(id), cx);
+        screen.wait(cx, lit([255, 128, 0]));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(session.now().show.central_colours[&COLOUR].rgb, 0xff8000);
+        });
+        // The same scene can change another one, too.
+        let other = CentralColour { name: "Colour 2".into(), rgb: 0xff };
+        apply(screen, vec![Command::PutCentralColour(CentralColourId(2), other)], cx);
+        until_there(screen, "add-set", cx);
+        screen.click("add-set", cx);
+        until_there(screen, ("add-set", 2_usize), cx);
+        screen.click(("add-set", 2_usize), cx);
+        until_there(screen, "colour-code", cx);
+        type_into(screen, "colour-code", "#ff0000", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| {
+            let sets = &session.now().show.functions[&id].scene().unwrap().sets_colours;
+            *sets == [(COLOUR, 0xff), (CentralColourId(2), 0xff0000)].into()
+        });
     });
 }

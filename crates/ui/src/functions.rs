@@ -1,6 +1,7 @@
 //! The functions as a tree by type and folder. The one that is selected opens in its editor: a
 //! scene below the tree and everything else beside it, as in QLC+.
 
+mod central;
 mod collection;
 mod dragging;
 pub(crate) mod editor;
@@ -36,6 +37,7 @@ use gpui_kit::*;
 use qlcrs_core::{Command, FunctionId};
 use qlcrs_language::{count, heard, tr};
 
+use self::central::show_central_colours;
 use self::dragging::Held;
 use self::editor::Editor;
 use self::edits::{FIRST_PATTERN, New};
@@ -56,7 +58,7 @@ use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, na
 use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::shared::patterns;
 use crate::shared::tree::{item_of, tree_row};
-use crate::theme::{colours, skin};
+use crate::theme::{colours, offers_central_colours, skin};
 
 /// Makes a function from any place on the page.
 #[derive(Clone, PartialEq, Action)]
@@ -805,6 +807,7 @@ impl Functions {
             .child(divider(cx))
             .child(startup)
             .child(self.wizard_tool(cx))
+            .children(self.central_tool(cx))
             .child(divider(cx))
             .child(clone)
             .child(divider(cx))
@@ -841,6 +844,17 @@ impl Functions {
                 this.open_wizard(false, window, cx);
             },
         ))
+    }
+
+    fn central_tool(&self, cx: &mut Context<Self>) -> Option<Button> {
+        offers_central_colours(&self.rows.show, cx).then(|| {
+            tool("central-colours", QlcIcon::CentralColours, tr!("Central colors"), true).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.close_menu(window, cx);
+                    show_central_colours(this.session.clone(), window, cx);
+                }),
+            )
+        })
     }
 
     /// For what is selected: startup, clone and delete.

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::beat::{BeatClock, Position};
+use crate::central::PlannedColours;
 use crate::efx::EfxRun;
 use crate::java_script::{
     FunctionAttribute, JavaScriptRun, MOST_QUEUED, MOST_REQUESTS, Queued, ScriptAnswer,
@@ -15,9 +16,9 @@ use crate::show::StepList;
 use crate::sound::{AudioRun, Sound, SoundId};
 use crate::timeline::{Slot, Slots, TimelineRun};
 use crate::{
-    Bpm, CueProgress, FOREVER, FixtureId, Function, FunctionId, FunctionKind, Levels, Listener,
-    ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder, Script, ScriptLanguage,
-    SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values, WidgetId,
+    Bpm, CentralColourId, CueProgress, FOREVER, FixtureId, Followers, Function, FunctionId,
+    FunctionKind, Levels, Listener, ListenerId, Matrix, PadRange, PatternSource, Program, RunOrder,
+    Script, ScriptLanguage, SpeedSource, Tempo, Timeline, Timing, UNIVERSE_SIZE, Values, WidgetId,
 };
 
 type Functions = BTreeMap<FunctionId, Function>;
@@ -38,12 +39,21 @@ pub(crate) struct Runner {
     /// Those that have ended in this tick and are still among the running ones.
     #[serde(skip)]
     ended: Vec<FunctionId>,
+    /// What somebody has started since the last tick, also if it ran already.
+    #[serde(skip)]
+    asked_for: Vec<FunctionId>,
     runs: BTreeMap<FunctionId, Run>,
     /// Scenes whose values a sequence has replaced.
     replaced: BTreeMap<FunctionId, Values>,
+    /// The fixtures that follow a central colour in these values.
+    #[serde(default)]
+    replaced_followers: BTreeMap<FunctionId, Followers>,
     /// What scenes that run go on with after a blind edit, until they start again or end.
     #[serde(default)]
     held: BTreeMap<FunctionId, Values>,
+    /// The same for these values.
+    #[serde(default)]
+    held_followers: BTreeMap<FunctionId, Followers>,
     /// The areas that XY pads give to effects, until those end.
     #[serde(default)]
     windows: BTreeMap<FunctionId, PadRange>,
@@ -409,6 +419,7 @@ impl Runner {
             return;
         }
         run.sources.push(source);
+        self.asked_for.push(id);
         if run.sources.len() == 1 {
             run.overrides = overrides;
             run.start_ms = start_ms;
@@ -745,6 +756,14 @@ impl Runner {
         }
     }
 
+    pub fn take_asked_for(&mut self) -> Vec<FunctionId> {
+        std::mem::take(&mut self.asked_for)
+    }
+
+    pub fn fade_in_ms(&self, function: &Function) -> u32 {
+        self.beats.fade_in_ms(function.speed.fade_in, function.tempo)
+    }
+
     pub fn take_changes(&mut self) -> Vec<FaderChange> {
         std::mem::take(&mut self.changes)
     }
@@ -753,6 +772,31 @@ impl Runner {
         static EMPTY: Values = Values::new();
         let own = || Some(&functions.get(&id)?.scene()?.values);
         self.held.get(&id).or(self.replaced.get(&id)).or_else(own).unwrap_or(&EMPTY)
+    }
+
+    pub fn running(&self) -> &[FunctionId] {
+        &self.running
+    }
+
+    /// Who follows a central colour in the values of [`Self::scene_values`]. `None` if that is as in the show.
+    pub fn followers(&self, id: FunctionId) -> Option<&Followers> {
+        static NOBODY: Followers = Followers::new();
+        if self.held.contains_key(&id) {
+            return Some(self.held_followers.get(&id).unwrap_or(&NOBODY));
+        }
+        self.replaced_followers.get(&id)
+    }
+
+    /// Gives running steps, and scenes after a blind edit, these colours as they are now.
+    pub fn paint(&mut self, colours: &PlannedColours, changed: &BTreeSet<CentralColourId>) {
+        let replaced = (&mut self.replaced, &self.replaced_followers);
+        for (values, followers) in [replaced, (&mut self.held, &self.held_followers)] {
+            for (id, values) in values {
+                let Some(followers) = followers.get(id) else { continue };
+                let followers = followers.iter().filter(|(_, colour)| changed.contains(colour));
+                colours.paint(values, &followers.map(|(id, colour)| (*id, *colour)).collect());
+            }
+        }
     }
 
     /// Moves everything on by one tick and returns what that means for the faders, in order.
@@ -807,6 +851,7 @@ impl Runner {
         self.queue = later;
         // Not earlier, because the next step of a chaser fades from them.
         self.held.retain(|id, _| self.running.contains(id));
+        self.held_followers.retain(|id, _| self.held.contains_key(id));
         self.finish_drawing();
         self.take_changes()
     }
@@ -961,7 +1006,10 @@ impl Runner {
                 self.held.remove(&id);
                 let values = self.scene_values(functions, id).clone();
                 let scene = functions[&id].scene().expect("checked above");
-                if values.values().all(BTreeMap::is_empty) && scene.palettes.is_empty() {
+                let is_empty = values.values().all(BTreeMap::is_empty)
+                    && scene.palettes.is_empty()
+                    && scene.sets_colours.is_empty();
+                if is_empty {
                     return self.stop(id);
                 }
                 let fade_in = overrides.fade_in.unwrap_or(functions[&id].speed.fade_in);
@@ -1290,6 +1338,13 @@ impl Runner {
             for (&fixture, step) in &sequence.steps[index].values {
                 values.entry(fixture).or_default().extend(step);
             }
+            let own = || functions[&function].scene().map(|scene| &scene.followers);
+            let followers = self.replaced_followers.get(&function).or_else(own);
+            let mut followers = followers.cloned().unwrap_or_default();
+            let step = &sequence.steps[index];
+            followers.retain(|fixture, _| !step.values.contains_key(fixture));
+            followers.extend(&step.followers);
+            self.replaced_followers.insert(function, followers);
             self.replaced.insert(function, values);
         }
         let mut speed = self.runs[&id].overrides.or_step(list, index);
@@ -1974,11 +2029,12 @@ impl Runner {
     /// Adapts everything that runs to an edited show.
     pub fn change_plan(
         &mut self,
-        old: &Functions,
+        old_plan: &Plan,
         plan: &Plan,
         blind: bool,
         patterns: &mut dyn PatternSource,
     ) {
+        let old = &old_plan.functions;
         self.beats.set(plan.beats);
         self.load_matrices(old, plan, patterns);
         let new = &plan.functions;
@@ -2003,11 +2059,28 @@ impl Runner {
             let changed: Vec<_> = running.map(|(&id, _)| id).filter(is_changed).collect();
             for id in changed {
                 let values = self.scene_values(old, id).clone();
+                let own = || old.get(&id)?.scene().map(|scene| &scene.followers);
+                let followers = self.followers(id).or_else(own).cloned().unwrap_or_default();
                 self.held.insert(id, values);
+                self.held_followers.insert(id, followers);
             }
         }
         self.held.retain(|id, _| blind || !is_changed(id));
-        self.replaced.retain(|id, _| !is_changed(id));
+        // Another central colour does not end a step.
+        let is_recoloured = |id: &FunctionId| {
+            let scenes = [old, new].map(|all| all.get(id).and_then(Function::scene));
+            let [Some(old), Some(new)] = scenes else { return false };
+            let mut old = old.clone();
+            plan.colours.paint(&mut old.values, &old.followers);
+            old == *new
+        };
+        self.replaced.retain(|id, _| !is_changed(id) || is_recoloured(id));
+        self.replaced_followers.retain(|id, _| self.replaced.contains_key(id));
+        if !blind {
+            let was = &old_plan.colours.now;
+            let now = plan.colours.now.iter().filter(|(id, rgb)| was.get(id) != Some(rgb));
+            self.paint(&plan.colours, &now.map(|(id, _)| *id).collect());
+        }
         self.held.retain(|id, _| same_kind(id));
 
         let mut timelines = BTreeMap::new();

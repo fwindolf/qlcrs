@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::duration;
 use crate::{
-    Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize,
-    ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, FixtureLook,
-    GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette,
-    PaletteId, Place, RoomScan, Scope, Script, SelectionGroup, SpareConsole, StagePlan, Timeline,
-    Universe, Widget, WidgetId,
+    Beats, CentralColour, CentralColourId, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour,
+    Console, ConsoleSize, ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup,
+    FixtureLook, Followers, GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier,
+    Monitor, Palette, PaletteId, Place, RoomScan, Scope, Script, SelectionGroup, SpareConsole,
+    StagePlan, Timeline, Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -193,6 +193,13 @@ pub struct Scene {
     /// Those that the scene editor has a fader for, and where it stands. The values are what plays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channels_groups: Vec<(ChannelsGroupId, u8)>,
+    /// Their values are always those of the colour.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub followers: Followers,
+    /// Central colours that are others while the scene runs, as 0xRRGGBB. Of several running scenes, the one that
+    /// started last counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sets_colours: BTreeMap<CentralColourId, u32>,
 }
 
 impl Scene {
@@ -226,6 +233,9 @@ pub struct Sequence {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SequenceStep {
     pub values: Values,
+    /// As in a scene.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub followers: Followers,
     pub speed: Speed,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
@@ -560,8 +570,9 @@ impl Function {
         if let FunctionKind::Scene(scene) = &mut self.kind {
             scene.palette_fixtures.retain(|&id| id != fixture);
         }
-        for values in self.values_mut() {
+        for (values, followers) in self.followers_mut() {
             values.remove(&fixture);
+            followers.remove(&fixture);
         }
     }
 
@@ -593,6 +604,8 @@ pub struct Show {
     pub groups: BTreeMap<GroupId, FixtureGroup>,
     #[serde(default)]
     pub palettes: BTreeMap<PaletteId, Palette>,
+    #[serde(default)]
+    pub central_colours: BTreeMap<CentralColourId, CentralColour>,
     /// In the order that the user gave them.
     #[serde(default)]
     pub channels_groups: Vec<(ChannelsGroupId, ChannelsGroup)>,

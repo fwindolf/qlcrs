@@ -72,5 +72,6 @@ impl Functions {
             .child(menu_line(cx))
             .child(menu_row(self.folder_tool(cx), tr!("New folder")))
             .child(menu_row(self.wizard_tool(cx), tr!("Function wizard")))
+            .children(self.central_tool(cx).map(|tool| menu_row(tool, tr!("Central colors"))))
     }
 }

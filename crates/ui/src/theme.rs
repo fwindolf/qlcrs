@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::*;
+use qlcrs_core::Show;
 use serde_json::{Map, Value, json};
 
 use crate::settings::{Skin, change, settings};
@@ -198,6 +199,11 @@ fn values(skin: Skin) -> &'static Values {
 /// Whether the menus have what changes many things at once. Classic stays like QLC+ 4 without it.
 pub fn offers_batches(cx: &App) -> bool {
     skin(cx) == Skin::Modern
+}
+
+/// The same for the colours that are chosen in one place. Who has them in the show needs them in Classic, too.
+pub fn offers_central_colours(show: &Show, cx: &App) -> bool {
+    skin(cx) == Skin::Modern || !show.central_colours.is_empty()
 }
 
 pub fn skin(cx: &App) -> Skin {

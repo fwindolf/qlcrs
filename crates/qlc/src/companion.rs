@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
-    Function, FunctionId, FunctionKind, InputProfile, Modifier, Note, NoteTrack, Part, Place,
-    RoomScan, Scope, SelectionGroup, Show, SpareConsole, TempoMap, Timeline,
+    BeatSource, Beats, Bpm, CentralColour, CentralColourId, ControllerLayout, DefKey, Fixture,
+    FixtureDef, FixtureId, FixtureLook, Followers, Function, FunctionId, FunctionKind,
+    InputProfile, Modifier, Note, NoteTrack, Part, Place, RoomScan, Scope, SelectionGroup, Show,
+    SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -52,6 +53,8 @@ pub struct Companion {
     notes: Vec<NotesRest>,
     /// The colours that the steps of sequences have on a timeline.
     step_colours: Vec<StepColoursRest>,
+    /// Colours that scenes share, with who uses them.
+    colours: Option<ColoursRest>,
     /// The beat of the show, if QLC+ would save another one.
     beats: Option<Beats>,
     /// The console that is not in use, because QLC+ only has one.
@@ -127,6 +130,49 @@ struct StepColoursRest {
     colours: Vec<Option<u32>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct ColoursRest {
+    all: BTreeMap<CentralColourId, CentralColour>,
+    users: Vec<UserRest>,
+}
+
+/// A function that uses central colours.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct UserRest {
+    /// The number in the project file.
+    function: FunctionId,
+    /// The number can belong to another function later.
+    name: String,
+    /// For the scene, or for each step. The fixtures have their numbers in the project file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    followers: Vec<Followers>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sets: BTreeMap<CentralColourId, u32>,
+}
+
+impl ColoursRest {
+    fn new(
+        show: &Show,
+        fixture_in_file: impl Fn(FixtureId) -> FixtureId,
+        function_in_file: impl Fn(FunctionId) -> FunctionId,
+    ) -> Option<Self> {
+        let in_file = |all: &Followers| -> Followers {
+            all.iter().map(|(id, colour)| (fixture_in_file(*id), *colour)).collect()
+        };
+        let users = show.functions.iter().filter_map(|(id, function)| {
+            let all = function.followers();
+            let has_any = all.iter().any(|(_, followers)| !followers.is_empty());
+            let followers = all.iter().filter(|_| has_any).map(|(_, all)| in_file(all)).collect();
+            let sets = function.scene().map(|scene| scene.sets_colours.clone()).unwrap_or_default();
+            let (function, name) = (function_in_file(*id), function.name.clone());
+            (has_any || !sets.is_empty()).then_some(UserRest { function, name, followers, sets })
+        });
+        let users = users.collect();
+        let all = show.central_colours.clone();
+        (!all.is_empty()).then_some(Self { all, users })
+    }
+}
+
 /// What QLC+ makes of it when it saves.
 fn saved_beats(Beats { source, bpm }: Beats) -> Beats {
     match source {
@@ -196,6 +242,8 @@ struct File {
     tempos: Vec<TempoRest>,
     #[serde(default)]
     notes: Vec<NotesRest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colours: Option<ColoursRest>,
     #[serde(default)]
     step_colours: Vec<StepColoursRest>,
     #[serde(default)]
@@ -258,6 +306,7 @@ impl Companion {
             is_needed.then_some(StepColoursRest { function, name, colours })
         });
         let step_colours = step_colours.collect();
+        let colours = ColoursRest::new(show, &fixture_in_file, &function_in_file);
         let beats = Some(show.beats).filter(|beats| *beats != saved_beats(*beats));
         let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
         let modifiers: BTreeSet<_> = modifiers.collect();
@@ -296,6 +345,7 @@ impl Companion {
             tempos,
             notes,
             step_colours,
+            colours,
             beats,
             spare,
             locks,
@@ -375,6 +425,7 @@ impl Companion {
             tempos,
             notes,
             step_colours,
+            colours,
             beats,
             spare,
             locks,
@@ -387,6 +438,7 @@ impl Companion {
         let tempos = tempos.iter().map(|rest| tempo_of(&rest.name));
         let notes = notes.iter().map(|rest| notes_of(&rest.name));
         let step_colours = step_colours.iter().map(|rest| step_colours_of(&rest.name));
+        let colours = colours.iter().map(|_| COLOURS.to_owned());
         let beats = beats.map(|_| TEMPO.to_owned());
         let spare = spare.iter().map(|_| SPARE.to_owned());
         let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
@@ -397,6 +449,7 @@ impl Companion {
             .chain(tempos)
             .chain(notes)
             .chain(step_colours)
+            .chain(colours)
             .chain(beats)
             .chain(spare)
             .chain(locks)
@@ -454,6 +507,33 @@ impl Companion {
                 }
                 _ => lost.push(step_colours_of(&rest.name)),
             }
+        }
+        lost
+    }
+
+    /// Puts the central colours back, and lets follow them what still has their values. Returns the functions that
+    /// do not follow any more, because somebody has changed them in QLC+.
+    pub(crate) fn complete_colours(&self, show: &mut Show) -> Vec<String> {
+        let Some(rest) = &self.colours else { return Vec::new() };
+        show.central_colours.clone_from(&rest.all);
+        let mut lost = Vec::new();
+        for user in &rest.users {
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get(&user.function) else { continue };
+            let mut followers = user.followers.clone();
+            for followers in &mut followers {
+                followers.retain(|fixture, _| show.fixtures.contains_key(fixture));
+            }
+            let completed = function.clone().following(show, &followers, &user.sets);
+            let is_same = function.name == user.name;
+            let Some((completed, is_complete)) = completed.filter(|_| is_same) else {
+                lost.push(colours_of(&user.name));
+                continue;
+            };
+            if !is_complete {
+                lost.push(colours_of(&user.name));
+            }
+            show.functions.insert(user.function, completed);
         }
         lost
     }
@@ -599,6 +679,7 @@ impl Companion {
             tempos: file.tempos,
             notes: file.notes,
             step_colours: file.step_colours,
+            colours: file.colours,
             beats: file.beats,
             spare: file.spare,
             locks: file.locks,
@@ -641,6 +722,7 @@ impl Companion {
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
             step_colours: self.step_colours.clone(),
+            colours: self.colours.clone(),
             beats: self.beats,
             spare: self.spare.clone(),
             locks: self.locks.clone(),
@@ -663,6 +745,7 @@ impl Companion {
             && self.tempos.is_empty()
             && self.notes.is_empty()
             && self.step_colours.is_empty()
+            && self.colours.is_none()
             && self.beats.is_none()
             && self.spare.is_none()
             && self.locks.is_empty()
@@ -672,6 +755,8 @@ impl Companion {
 
 /// The beat of the whole show.
 const TEMPO: &str = "exact tempo of the show";
+
+const COLOURS: &str = "the central colors";
 
 const SPARE: &str = "the second console";
 
@@ -697,6 +782,10 @@ fn selection_of(name: &str) -> String {
 
 fn step_colours_of(sequence: &str) -> String {
     format!("colours of the steps of {sequence}")
+}
+
+fn colours_of(function: &str) -> String {
+    format!("central colors of {function}")
 }
 
 fn place_of(fixture: &str) -> String {

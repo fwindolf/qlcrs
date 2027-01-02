@@ -14,7 +14,7 @@ use super::{Fader, SceneEditor, View, has_table, position};
 use crate::shared::parts::{empty, number};
 use crate::shared::position_dialog::degrees;
 use crate::shared::range_picker::holds;
-use crate::theme::{colours, sizes};
+use crate::theme::{colours, readable_on, sizes};
 
 /// In rems.
 const NAME: f32 = 10.0;
@@ -325,7 +325,14 @@ impl SceneEditor {
                 });
                 // White could not be told from a light ground.
                 let bar = h_flex().flex_1().h(rems(0.875)).rounded(radius).border_1();
-                cell.px_1().child(bar.border_color(look.edge).children(parts))
+                let name = self.central_of(&[id], cx).and_then(|id| show.central_colours.get(&id));
+                let name = name.map(|central| {
+                    let ink = readable_on(rgb(colour));
+                    let name = div().absolute().inset_0().px_1().text_xs().truncate();
+                    name.line_height(relative(1.0)).text_color(ink).child(central.name.clone())
+                });
+                let bar = bar.relative().border_color(look.edge).children(parts).children(name);
+                cell.px_1().child(bar)
             }
             _ => {
                 let Some(def) = show.channel(id, first.1) else { return cell };

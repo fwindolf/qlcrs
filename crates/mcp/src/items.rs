@@ -1,5 +1,6 @@
 //! Each kind of item with the fields that an agent reads and writes. What [`read`] gives can be sent back.
 
+mod central_colour;
 mod controller;
 mod fixture;
 mod fixture_type;
@@ -29,6 +30,7 @@ pub fn id_kind(kind: &str) -> Option<IdKind> {
         "fixture" => IdKind::Fixture,
         "group" => IdKind::Group,
         "palette" => IdKind::Palette,
+        "central_colour" => IdKind::CentralColour,
         kind if function::ADDABLE.contains(&kind) => IdKind::Function,
         kind if widget::ADDABLE.contains(&kind) => IdKind::Widget,
         _ => return None,
@@ -46,6 +48,7 @@ pub fn add(draft: &mut Draft, mut fields: Fields) -> Result<Part, String> {
         "fixture" => fixture::put(draft, None, fields)?,
         "group" => group::put(draft, None, fields)?,
         "palette" => palette::put(draft, None, fields)?,
+        "central_colour" => central_colour::put(draft, None, fields)?,
         "universe" => universe::put(draft, None, fields)?,
         "controller" => controller::put(draft, None, fields)?,
         kind if function::ADDABLE.contains(&kind) => function::add(draft, kind, fields)?,
@@ -71,6 +74,7 @@ pub fn change(draft: &mut Draft, part: &Part, mut fields: Fields) -> Result<(), 
         Part::Fixture(id) => fixture::put(draft, Some(*id), fields)?,
         Part::Group(id) => group::put(draft, Some(*id), fields)?,
         Part::Palette(id) => palette::put(draft, Some(*id), fields)?,
+        Part::CentralColour(id) => central_colour::put(draft, Some(*id), fields)?,
         Part::Universe(id) => universe::put(draft, Some(*id), fields)?,
         Part::Layout(name) => controller::put(draft, Some(name), fields)?,
         Part::Function(id) => return function::change(draft, *id, fields),
@@ -86,6 +90,7 @@ pub fn delete(draft: &mut Draft, part: &Part) -> Result<(), String> {
         Part::Fixture(id) => Command::RemoveFixture(*id),
         Part::Group(id) => Command::RemoveGroup(*id),
         Part::Palette(id) => Command::RemovePalette(*id),
+        Part::CentralColour(id) => Command::RemoveCentralColour(*id),
         Part::Function(id) => Command::RemoveFunction(*id),
         Part::Widget(id) => Command::RemoveWidget(*id),
         Part::Layout(name) => Command::RemoveLayout(name.clone()),
@@ -103,6 +108,7 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
         Part::Fixture(id) => fixture::read(show, *id)?,
         Part::Group(id) => group::read(show, show.groups.get(id)?),
         Part::Palette(id) => palette::read(show.palettes.get(id)?),
+        Part::CentralColour(id) => central_colour::read(show.central_colours.get(id)?),
         Part::Universe(id) => universe::read(show, *id)?,
         Part::Layout(name) => controller::read(show, name)?,
         Part::Function(id) => function::read(show, show.functions.get(id)?),

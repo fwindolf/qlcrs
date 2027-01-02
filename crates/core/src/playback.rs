@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::central::PlannedColours;
 use crate::desk::{Desk, DeskAction, DeskLight, DeskState, Layout};
 use crate::efx::Move;
 use crate::matrix::{Canvas, NoPatterns, Part, set_colour};
@@ -12,12 +13,12 @@ use crate::palette::{over_palettes, palette_values};
 use crate::runner::{Runner, StepRequest, StepTarget};
 use crate::simple_desk::SimpleDesk;
 use crate::{
-    Beats, Blend, ChannelGroup, ChannelsGroupId, Colour, Cue, CueProgress, CueStack, CueStackId,
-    DayTime, DmxChannel, Drives, Efx, Fixture, FixtureId, Function, FunctionId, FunctionKind,
-    GroupInput, Head, Levels, Listener, ListenerId, MATRIX_COLOURS, Matrix, MatrixDrives, Merge,
-    PadRange, Passthrough, PatternRef, PatternSource, Pixels, PresetAction, Program, Scene, Show,
-    SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed, Staged, UNIVERSE_SIZE, Values,
-    Widget, WidgetId, WidgetKind, gradient,
+    Beats, Blend, CentralColourId, ChannelGroup, ChannelsGroupId, Colour, Cue, CueProgress,
+    CueStack, CueStackId, DayTime, DmxChannel, Drives, Efx, Fixture, FixtureId, Function,
+    FunctionId, FunctionKind, GroupInput, Head, Levels, Listener, ListenerId, MATRIX_COLOURS,
+    Matrix, MatrixDrives, Merge, PadRange, Passthrough, PatternRef, PatternSource, Pixels,
+    PresetAction, Program, Scene, Show, SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed,
+    Staged, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -34,6 +35,7 @@ pub struct Plan {
     efx: BTreeMap<FunctionId, PlannedEfx>,
     /// What the palettes of scenes add below their own values.
     palettes: BTreeMap<FunctionId, Values>,
+    pub(crate) colours: PlannedColours,
     pub(crate) beats: Beats,
     pub(crate) canvases: BTreeMap<FunctionId, Canvas>,
     /// All that the show has, because widgets can give them to matrices.
@@ -474,6 +476,7 @@ impl Plan {
             startup: show.startup,
             efx,
             palettes,
+            colours: PlannedColours::new(show),
             beats: show.beats,
             canvases,
             scripts: show.scripts.clone(),
@@ -555,6 +558,19 @@ impl Plan {
             FunctionKind::Efx(_) => Some(self.efx[&id].indices()),
             _ => None,
         }
+    }
+
+    /// Takes these central colours instead of those of the show. Returns the ones that are others now.
+    fn recolour(&mut self, live: &LiveColours) -> BTreeSet<CentralColourId> {
+        let live = live.iter().map(|(id, (rgb, _))| (*id, *rgb)).collect();
+        let (changed, users) = self.colours.set(&live);
+        for user in users {
+            let Some(function) = self.functions.get_mut(&user) else { continue };
+            for (values, followers) in function.followers_mut() {
+                self.colours.paint(values, followers);
+            }
+        }
+        changed
     }
 
     fn with_palettes(&self, scene: FunctionId, values: Values) -> Values {
@@ -643,6 +659,8 @@ pub struct LiveState {
     pub blackout: bool,
     /// The show is operated and not designed.
     pub operating: bool,
+    /// The central colours that are others than in the show, and the scene that sets each.
+    pub colours: BTreeMap<CentralColourId, FunctionId>,
 }
 
 /// Where a timeline or a sound is that runs.
@@ -661,6 +679,7 @@ impl Default for LiveState {
             grand_master: 255,
             blackout: false,
             operating: false,
+            colours: BTreeMap::new(),
         }
     }
 }
@@ -858,6 +877,9 @@ impl Waiting {
     }
 }
 
+/// Central colours that running scenes set, each with the scene that started last.
+type LiveColours = BTreeMap<CentralColourId, (u32, FunctionId)>;
+
 /// Everything that a restart must not lose, see [`Playback::saved`].
 #[derive(Debug, Serialize)]
 pub struct SavedPlayback<'a> {
@@ -868,6 +890,7 @@ pub struct SavedPlayback<'a> {
     operating: bool,
     speeds: &'a BTreeMap<FunctionId, LiveSpeed>,
     live_matrices: &'a BTreeMap<FunctionId, LiveMatrix>,
+    colour_setters: &'a [FunctionId],
     now_ms: i64,
     values: Cow<'a, [u8]>,
     below: &'a [u8],
@@ -887,6 +910,8 @@ pub struct RestoredPlayback {
     speeds: BTreeMap<FunctionId, LiveSpeed>,
     #[serde(default)]
     live_matrices: BTreeMap<FunctionId, LiveMatrix>,
+    #[serde(default)]
+    colour_setters: Vec<FunctionId>,
     now_ms: i64,
     values: Vec<u8>,
     below: Vec<u8>,
@@ -911,6 +936,9 @@ struct Fader {
     /// Its fades stand still.
     #[serde(default)]
     paused: bool,
+    /// What is left of the fade with which the function came in.
+    #[serde(default)]
+    fade_in_left_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -980,6 +1008,10 @@ pub struct Playback {
     speeds: BTreeMap<FunctionId, LiveSpeed>,
     /// The same for the looks of matrices.
     live_matrices: BTreeMap<FunctionId, LiveMatrix>,
+    /// A restart finds them again, because the scenes run.
+    live_colours: LiveColours,
+    /// The scenes that set them, in the order in which they started.
+    colour_setters: Vec<FunctionId>,
     /// A restart loses these. Each holds at most one pattern and one change of each colour.
     waiting: BTreeMap<FunctionId, Waiting>,
     /// How long it plays already.
@@ -1138,6 +1170,8 @@ impl Default for Playback {
             time: None,
             speeds: BTreeMap::new(),
             live_matrices: BTreeMap::new(),
+            live_colours: LiveColours::new(),
+            colour_setters: Vec::new(),
             waiting: BTreeMap::new(),
             now_ms: 0,
             offset_ms: 0,
@@ -1177,6 +1211,7 @@ impl Playback {
             operating: self.operating,
             speeds: &self.speeds,
             live_matrices: &self.live_matrices,
+            colour_setters: &self.colour_setters,
             now_ms: self.now_ms,
             values: self.unlit_values(),
             below: &self.below,
@@ -1211,6 +1246,7 @@ impl Playback {
             operating,
             speeds,
             live_matrices,
+            colour_setters,
             now_ms,
             mut values,
             below,
@@ -1247,6 +1283,7 @@ impl Playback {
         }
         (self.speeds, self.now_ms) = (speeds, now_ms);
         self.live_matrices = live_matrices;
+        self.colour_setters = colour_setters;
         self.plan = self.with_live_changes(plan);
         self.runner.restore(&self.plan, self.patterns.as_mut());
         let layout = self.plan.layout.clone();
@@ -1268,6 +1305,7 @@ impl Playback {
             grand_master: self.grand_master,
             blackout: self.blackout,
             operating: self.operating,
+            colours: self.live_colours.iter().map(|(id, (_, setter))| (*id, *setter)).collect(),
         }
     }
 
@@ -1324,7 +1362,7 @@ impl Playback {
             }
         }
 
-        self.runner.change_plan(&self.plan.functions, &plan, blind, self.patterns.as_mut());
+        self.runner.change_plan(&self.plan, &plan, blind, self.patterns.as_mut());
         self.faders.retain(|fader| {
             let Some(id) = fader.owner.function() else { return true };
             let Some(new) = plan.functions.get(&id) else { return false };
@@ -1445,6 +1483,9 @@ impl Playback {
             );
             is_same && plan.has_pattern(&live.pattern)
         });
+        if !self.live_colours.is_empty() {
+            Arc::make_mut(&mut plan).recolour(&self.live_colours);
+        }
         for (&id, LiveMatrix { live, .. }) in &self.live_matrices {
             Arc::make_mut(&mut plan).set_matrix(id, live.clone());
         }
@@ -2359,6 +2400,106 @@ impl Playback {
         }
     }
 
+    /// Gives everything that runs the central colours that the running scenes want. It fades as the scene does that
+    /// has just started or ended.
+    fn set_colours(&mut self, changes: &mut [FaderChange]) {
+        let asked_for = self.runner.take_asked_for();
+        if self.plan.colours.setters.is_empty() && self.live_colours.is_empty() {
+            return;
+        }
+        let flashed = self.faders.iter().filter(|fader| !fader.stopping);
+        let flashed = flashed.filter_map(|fader| match fader.owner {
+            Owner::Flash(id) => Some(id),
+            _ => None,
+        });
+        let setters = &self.plan.colours.setters;
+        let active = self.runner.running().iter().copied().chain(flashed);
+        let active: Vec<_> = active.filter(|id| setters.contains(id)).collect();
+        self.colour_setters.retain(|id| active.contains(id));
+        for &id in &active {
+            if !self.colour_setters.contains(&id) {
+                self.colour_setters.push(id);
+            }
+        }
+        for id in asked_for.into_iter().filter(|id| active.contains(id)) {
+            self.colour_setters.retain(|other| *other != id);
+            self.colour_setters.push(id);
+        }
+        let mut live = LiveColours::new();
+        for &id in &self.colour_setters {
+            if let Some(scene) = self.plan.functions[&id].scene() {
+                live.extend(scene.sets_colours.iter().map(|(colour, rgb)| (*colour, (*rgb, id))));
+            }
+        }
+        if live == self.live_colours {
+            return;
+        }
+        let before = std::mem::replace(&mut self.live_colours, live);
+        let changed = Arc::make_mut(&mut self.plan).recolour(&self.live_colours);
+        if changed.is_empty() {
+            return;
+        }
+        let setter = |live: &LiveColours, id| live.get(&id).map(|(_, setter)| *setter);
+        let fade_ms = |colour: CentralColourId| {
+            let (new, old) = (setter(&self.live_colours, colour), setter(&before, colour));
+            let begins = changes.iter().find_map(|change| match change {
+                FaderChange::Start { function, fade_in_ms, .. } if Some(*function) == new => {
+                    Some(*fade_in_ms)
+                }
+                _ => None,
+            });
+            let ends = || {
+                changes.iter().find_map(|change| match change {
+                    FaderChange::Stop { function, fade_out_ms } if Some(*function) == old => {
+                        Some(*fade_out_ms)
+                    }
+                    _ => None,
+                })
+            };
+            let own = || Some(self.runner.fade_in_ms(self.plan.functions.get(&new?)?));
+            (colour, begins.or_else(ends).or_else(own).unwrap_or(0))
+        };
+        let fades: BTreeMap<_, _> = changed.into_iter().map(fade_ms).collect();
+        self.runner.paint(&self.plan.colours, &fades.keys().copied().collect());
+        for change in changes {
+            if let FaderChange::Start { function, values, .. } = change {
+                values.clone_from(self.runner.scene_values(&self.plan.functions, *function));
+            }
+        }
+        for fader in self.faders.iter_mut().filter(|fader| !fader.stopping) {
+            let (Owner::Function(id) | Owner::Flash(id)) = fader.owner else { continue };
+            let scene = self.plan.functions.get(&id).and_then(Function::scene);
+            let Some(scene) = scene else { continue };
+            let followers = self.runner.followers(id).unwrap_or(&scene.followers);
+            if followers.is_empty() {
+                continue;
+            }
+            let places = self.plan.colours.channels(followers).filter_map(|(id, colour, at, _)| {
+                Some((self.plan.channel(id, at)?.0, *fades.get(&colour)?))
+            });
+            let places: BTreeMap<_, _> = places.collect();
+            let values = self.runner.scene_values(&self.plan.functions, id);
+            let force = fader.fades.iter().any(|fade| fade.force);
+            for planned in self.plan.fades(values, None) {
+                let Some(&fade_ms) = places.get(&planned.index) else { continue };
+                // A lamp that is still coming in does not jump to full.
+                let fade_ms = fade_ms.max(fader.fade_in_left_ms);
+                let target = planned.target();
+                let is_it = |fade: &&mut Fade| fade.index == planned.index;
+                match fader.fades.iter_mut().find(is_it) {
+                    Some(fade) if fade.target != target => fade.retarget(target, fade_ms),
+                    Some(_) => {}
+                    // Channels at 0 are left out as soon as they are there.
+                    None if target == 0 => {}
+                    None => {
+                        let fade = Fade::new(&planned, fade_ms, &self.values);
+                        fader.fades.push(Fade { force, ..fade });
+                    }
+                }
+            }
+        }
+    }
+
     fn change_fader(&mut self, change: FaderChange) {
         match change {
             FaderChange::Start { function, fade_in_ms, blend_from, values } => {
@@ -2368,6 +2509,7 @@ impl Playback {
                     fades.iter().map(|fade| Fade::new(fade, fade_in_ms, &self.values)).collect();
                 let index = self.fader(Owner::Function(function), Priority::Normal);
                 self.faders[index].fades = fades;
+                self.faders[index].fade_in_left_ms = fade_in_ms;
             }
             FaderChange::Move { efx, moves } => {
                 let plan = self.plan.clone();
@@ -2508,6 +2650,7 @@ impl Playback {
                 parent_level: 1.0,
                 stopping: false,
                 paused: false,
+                fade_in_left_ms: 0,
             },
         );
         index
@@ -2523,7 +2666,9 @@ impl Playback {
         self.change_waiting_matrices();
         self.patterns.begin_tick();
         let stage = Stage { plan: &self.plan, values: &self.values, sources: &mut *self.patterns };
-        for change in self.runner.tick(stage, elapsed_ms) {
+        let mut changes = self.runner.tick(stage, elapsed_ms);
+        self.set_colours(&mut changes);
+        for change in changes {
             self.change_fader(change);
         }
         self.patterns.end_tick();
@@ -2548,6 +2693,9 @@ impl Playback {
                 self.below.clone_from(values);
             }
             let Fader { stopping, paused, blend, level, parent_level, .. } = *fader;
+            if !paused {
+                fader.fade_in_left_ms = fader.fade_in_left_ms.saturating_sub(elapsed_ms);
+            }
             fader.fades.retain_mut(|fade| {
                 let releasing = fade.end == FadeEnd::Release;
                 if fade.end == FadeEnd::FindTarget {

@@ -6,8 +6,9 @@ use gpui_kit::{
     PlatformInput, TestAppContext, point, px, size,
 };
 use qlcrs_core::{
-    ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, DefKey, Fixture,
-    FixtureDef, FixtureId, FixtureMode, FunctionId, FunctionKind, GroupInput, LiveAction,
+    CentralColour, CentralColourId, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId,
+    Colour, Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode, FunctionId, FunctionKind,
+    GroupInput, LiveAction, Values,
 };
 
 use super::channels::Aspect;
@@ -586,4 +587,32 @@ fn a_colour_that_is_let_go_by_escape_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(drag(true), before);
     let after = drag(false);
     assert!(after[0] < after[1] && after[2] < after[1], "{after:?}");
+}
+
+#[gpui_kit::test]
+fn a_step_follows_a_central_colour_beside_the_table(cx: &mut TestAppContext) {
+    const STEPS: FunctionId = FunctionId(9);
+    let screen = open_table("step-follows", cx);
+    screen.show_modern(cx);
+    screen.session.update(cx, |session, cx| {
+        let colour = CentralColour { name: "Colour 1".into(), rgb: 0xff8000 };
+        let command = Command::PutCentralColour(CentralColourId(1), colour);
+        session.edit("Add a colour".into(), vec![command], cx);
+    });
+    let steps = |session: &Session| -> Vec<(Vec<u8>, usize)> {
+        let all = session.now().show.functions[&STEPS].followers();
+        let front = |values: &Values| values[&FRONT].values().copied().collect();
+        all.into_iter().map(|(values, followers)| (front(values), followers.len())).collect()
+    };
+    screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+    screen.click(("function", STEPS.0 as usize), cx);
+    screen.click(("step", 1_usize), cx);
+    let first = screen.session.read_with(cx, |session, _| steps(session)[0].0.clone());
+    screen.click("follow-colour", cx);
+    screen.settle(cx);
+    screen.click(("follow", 1_usize), cx);
+    screen.wait(cx, |session| steps(session)[1] == (vec![255, 128, 0], 1));
+    // The same channels in the other step, which keeps its own colour.
+    let filled = [&first[..], &[0]].concat();
+    assert_eq!(screen.session.read_with(cx, |session, _| steps(session)[0].clone()), (filled, 0));
 }

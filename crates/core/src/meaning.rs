@@ -157,6 +157,13 @@ impl Meaning {
                 for values in show.sent_values(function) {
                     meaning.add(&Self::of_values(show, &values));
                 }
+                let set =
+                    function.scene().into_iter().flat_map(|scene| scene.sets_colours.values());
+                for rgb in set {
+                    meaning.aspects.insert(Aspect::Colour);
+                    let parts = [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255];
+                    at_full(parts).into_iter().for_each(|colour| meaning.add_colour(colour));
+                }
             }
             FunctionKind::Efx(efx) => {
                 for entry in &efx.fixtures {

@@ -22,6 +22,12 @@ pub(super) const COLOURS: [(u32, &str); 9] = [
     (0x00_ff00, text!("Green")),
 ];
 
+/// In words if it is one of these.
+pub fn name_of_colour(colour: u32) -> String {
+    let known = COLOURS.iter().find(|(known, _)| *known == colour);
+    known.map_or_else(|| format!("#{colour:06x}"), |(_, name)| translate(name).to_owned())
+}
+
 /// Nothing stands for no colour of its own, if there is such a choice. The ids are `("colour", place)`, with 0 for
 /// none. Things with different colours have no `now` at all.
 pub fn swatches<V: 'static>(

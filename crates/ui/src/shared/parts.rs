@@ -113,7 +113,7 @@ pub fn stays_selected(button: Button, cx: &App) -> Button {
 }
 
 /// Also under the pointer, where a ghost button would look like one that is off.
-fn stays_on(button: Button, soft: Rgba, ink: Rgba, cx: &App) -> Button {
+pub fn stays_on(button: Button, soft: Rgba, ink: Rgba, cx: &App) -> Button {
     let look = ButtonCustomVariant::new(cx)
         .color(soft.into())
         .foreground(colours(cx).ink.into())

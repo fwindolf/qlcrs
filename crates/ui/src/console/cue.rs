@@ -155,7 +155,7 @@ impl Columns {
     fn new(id: WidgetId, caption: &str, outline: &Outline, room: f32, views: &CueViews) -> Self {
         let steps = &outline.steps;
         // Steps of a sequence have no name.
-        let is_sequence = steps.list.iter().any(|step| matches!(step.plays, Plays::Values(_)));
+        let is_sequence = steps.list.iter().any(|step| matches!(step.plays, Plays::Values(..)));
         let fills = if is_sequence { Column::Notes } else { Column::Name };
         let usual = usual_widths(outline, room, !is_sequence);
         let shown = COLUMNS.iter().zip(usual);
@@ -607,7 +607,7 @@ impl Console {
                     .get(&function)
                     .map_or(tr!("Missing").into(), |it| name_of(function, it))
             }
-            Plays::Values(_) => String::new(),
+            Plays::Values(..) => String::new(),
         };
         let cells = columns.all.iter().map(|&(column, _, width)| {
             let text = SharedString::from(match column {

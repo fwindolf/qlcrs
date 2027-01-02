@@ -105,7 +105,7 @@ impl Rows {
                     shape: Shape::of(&steps, place),
                 }
             }
-            Plays::Values(values) => Row {
+            Plays::Values(values, _) => Row {
                 icon: None,
                 name: SharedString::default(),
                 hint: hint_of_values(&looks, values),

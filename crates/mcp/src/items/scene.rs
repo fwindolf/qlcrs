@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use qlcrs_core::{FixtureId, Scene, Show, Values};
+use qlcrs_core::{CentralColourId, FixtureId, Followers, Scene, Show, Values, follow};
 use serde::{Deserialize, Serialize};
 
 use super::{fixture_label, label};
 use crate::draft::Draft;
-use crate::values::Level;
+use crate::values::{Level, Rgb};
 use qlcrs_core::Part;
 
 /// By the fixture and the channel. `None` takes a fixture or a channel out.
@@ -18,7 +18,13 @@ pub struct SceneFields {
     palettes: Option<Vec<String>>,
     palette_fixtures: Option<Vec<String>>,
     palette_groups: Option<Vec<String>>,
+    follows: Option<FollowFields>,
+    /// By the central colour.
+    changes_colours: Option<BTreeMap<String, Option<Rgb>>>,
 }
+
+/// The central colour by the fixture. `None` lets it keep its values only.
+pub type FollowFields = BTreeMap<String, Option<String>>;
 
 impl SceneFields {
     pub fn of(show: &Show, scene: &Scene) -> Self {
@@ -33,6 +39,15 @@ impl SceneFields {
                 scene.palette_fixtures.iter().copied().map(Part::Fixture).collect(),
             ),
             palette_groups: labels(scene.palette_groups.iter().copied().map(Part::Group).collect()),
+            follows: Some(follow_fields(show, &scene.followers)).filter(|all| !all.is_empty()),
+            changes_colours: Some(
+                scene
+                    .sets_colours
+                    .iter()
+                    .map(|(id, rgb)| (label(show, Part::CentralColour(*id)), Some(Rgb(Some(*rgb)))))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .filter(|all| !all.is_empty()),
         }
     }
 
@@ -52,8 +67,46 @@ impl SceneFields {
             let groups = names.iter().map(|name| draft.group(name));
             scene.palette_groups = groups.collect::<Result<_, _>>()?;
         }
+        if let Some(follows) = self.follows {
+            change_followers(draft, (&mut scene.values, &mut scene.followers), follows)?;
+        }
+        for (colour, rgb) in self.changes_colours.into_iter().flatten() {
+            let id = draft.central_colour(&colour)?;
+            match rgb.and_then(|Rgb(rgb)| rgb) {
+                Some(rgb) => scene.sets_colours.insert(id, rgb),
+                None => scene.sets_colours.remove(&id),
+            };
+        }
         Ok(())
     }
+}
+
+/// Those that follow get the values of their colour.
+pub fn change_followers(
+    draft: &Draft,
+    (values, followers): (&mut Values, &mut Followers),
+    fields: FollowFields,
+) -> Result<(), String> {
+    for (fixture, colour) in fields {
+        let id = draft.fixture(&fixture)?;
+        let Some(colour) = colour else {
+            followers.remove(&id);
+            continue;
+        };
+        if draft.show.mixers(id).is_empty() {
+            let name = fixture_label(&draft.show, id);
+            return Err(format!("{name} cannot mix colours, so it cannot follow one."));
+        }
+        follow(&draft.show, (values, followers), [id], draft.central_colour(&colour)?);
+    }
+    Ok(())
+}
+
+pub fn follow_fields(show: &Show, followers: &Followers) -> FollowFields {
+    let field = |(id, colour): (&FixtureId, &CentralColourId)| {
+        (fixture_label(show, *id), Some(label(show, Part::CentralColour(*colour))))
+    };
+    followers.iter().map(field).collect()
 }
 
 pub fn change_values(

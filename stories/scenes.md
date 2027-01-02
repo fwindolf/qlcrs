@@ -62,6 +62,14 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | palette-3d-position | 5 | points fixtures at a place on the stage | pan and tilt follow from where each one hangs |
 | palette-search-rename-delete | 5 | finds, renames and deletes palettes | scenes that used a deleted one lose its values |
 
+## Central colours
+
+| ID | Version | The user | What shows that it works |
+| --- | --- | --- | --- |
+| central-colour-follow | own | lets fixtures of a scene, or of a step of a sequence, follow a central colour | they have its values, also in QLC+, and another colour for one of them ends it for that one |
+| central-colour-change | own | changes a central colour in the list of them | everything that follows it has the new colour, also what runs |
+| central-colour-scene | own | makes a scene that changes a central colour, and starts and stops it | what runs takes the other colour for as long as the scene runs, and nothing of it is saved |
+
 ## Collections
 
 | ID | Version | The user | What shows that it works |

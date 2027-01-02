@@ -225,7 +225,11 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
             }
             Right::EditFunctions
         }
-        Part::Script(_) | Part::Palette(_) | Part::Startup | Part::Beats => Right::EditFunctions,
+        Part::Script(_)
+        | Part::Palette(_)
+        | Part::CentralColour(_)
+        | Part::Startup
+        | Part::Beats => Right::EditFunctions,
         Part::Definition(_)
         | Part::Look(_)
         | Part::Modifier(_)

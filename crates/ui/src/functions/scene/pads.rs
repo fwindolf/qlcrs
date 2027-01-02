@@ -229,7 +229,8 @@ impl SceneEditor {
                 }))
         });
         let swatches = h_flex().justify_between().children(swatches).child(self.colour_tool(cx));
-        Some(div().flex().flex_col().gap_2().child(field).child(swatches))
+        let central = self.central_button(cx);
+        Some(div().flex().flex_col().gap_2().child(field).child(swatches).children(central))
     }
 
     /// Where the heads point. The first one has the mark, the others a small dot.

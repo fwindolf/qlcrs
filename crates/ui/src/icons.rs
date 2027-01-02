@@ -75,6 +75,7 @@ icons! {
     Stop = "player_stop",
     Intensity = "intensity",
     ColourWheel = "colorwheel",
+    CentralColours = "centralcolours",
     Effect = "star",
     Gobo = "gobo",
     Shutter = "shutter",

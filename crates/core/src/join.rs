@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Cell, ChannelsGroup, ChannelsGroupId, Command, Drives, EfxFixture, FixtureGroup, FixtureId,
-    Function, FunctionKind, GroupHead, PadAxis, PadHead, Part, PresetAction, Show, Widget,
-    WidgetId, WidgetKind,
+    Cell, CentralColourId, ChannelsGroup, ChannelsGroupId, Command, Drives, EfxFixture,
+    FixtureGroup, FixtureId, Function, FunctionKind, GroupHead, PadAxis, PadHead, Part,
+    PresetAction, Show, Widget, WidgetId, WidgetKind,
 };
 
 /// What one lamp has to do in a function, a group or a widget. Two lamps with the same duty cannot be told apart there.
@@ -15,6 +15,8 @@ struct Duty {
     /// For the scene, or for each step.
     values: Vec<Option<BTreeMap<u16, u8>>>,
     has_palettes: bool,
+    /// The central colour that it follows in each of them.
+    follows: Vec<Option<CentralColourId>>,
     efx: Vec<(u16, Drives, bool, u16)>,
     /// The heads in a group.
     heads: BTreeSet<u16>,
@@ -38,7 +40,8 @@ impl Duty {
 
     fn in_function(function: &Function, lamp: FixtureId) -> Self {
         let values = function.values().iter().map(|values| values.get(&lamp).cloned()).collect();
-        let mut duty = Self { values, ..Self::default() };
+        let follows = function.followers().iter().map(|(_, all)| all.get(&lamp).copied()).collect();
+        let mut duty = Self { values, follows, ..Self::default() };
         match &function.kind {
             FunctionKind::Scene(scene) => {
                 duty.has_palettes = scene.palette_fixtures.contains(&lamp);
@@ -57,6 +60,9 @@ impl Duty {
         function.remove_fixture(lamp);
         for (values, own) in function.values_mut().into_iter().zip(&self.values) {
             values.extend(own.clone().map(|own| (lamp, own)));
+        }
+        for ((_, followers), own) in function.followers_mut().into_iter().zip(&self.follows) {
+            followers.extend(own.map(|own| (lamp, own)));
         }
         match &mut function.kind {
             FunctionKind::Scene(scene) if self.has_palettes => scene.palette_fixtures.push(lamp),

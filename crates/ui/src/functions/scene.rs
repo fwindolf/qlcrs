@@ -1,5 +1,6 @@
 //! Sets which channels of its fixtures a scene controls, and to which value.
 
+mod central;
 mod channels;
 mod groups;
 mod inspector;
@@ -1185,7 +1186,10 @@ impl SceneEditor {
             .child(divider(cx))
             // The inspector beside the table has these.
             .when(!is_table, |bar| {
-                bar.child(self.colour_tool(cx)).child(self.position_tool(cx)).child(divider(cx))
+                bar.child(self.colour_tool(cx))
+                    .children(self.central_tool(cx))
+                    .child(self.position_tool(cx))
+                    .child(divider(cx))
             })
             .children(self.speeds_tool(cx))
             .when(!is_table, |bar| bar.child(self.tabs_tool(cx)))
@@ -1462,6 +1466,7 @@ impl SceneEditor {
                     .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
                     .children(self.light_mark(id, cx))
                     .child(div().flex_1().min_w_0().truncate().font_medium().child(name))
+                    .children(self.central_mark(id, cx))
                     .child(number(address_of(fixture)).text_xs().text_color(colours.ink_muted))
                     .when(!is_alone, |head| {
                         head.role(Role::Button)
@@ -1831,6 +1836,7 @@ impl Render for SceneEditor {
                 None => all.child(self.tools(in_tools, cx)),
             })
             .when(shows_fades, |all| all.child(self.speeds.clone()))
+            .children(self.sets_bar(cx))
             .child(self.tab_line(in_tabs, cx))
             .children(self.fixture_tabs(window, cx))
             .child(div().flex_1().min_h_0().child(content))

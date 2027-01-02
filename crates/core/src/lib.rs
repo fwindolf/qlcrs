@@ -5,6 +5,7 @@
 mod abilities;
 mod aim;
 mod beat;
+mod central;
 mod channels_group;
 mod clock;
 mod command;
@@ -55,6 +56,7 @@ mod triggers;
 mod universes;
 
 pub use beat::{BeatSource, Beats, Bpm};
+pub use central::{CentralColour, CentralColourId, Followers, follow};
 pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
 pub use clock::{ClockAction, ClockState, DayTime};
 pub use command::{Command, CommandError};

@@ -4,8 +4,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId, PaletteId, Show,
-    WidgetId,
+    CentralColourId, ChannelsGroupId, Command, CueStackId, DefKey, FixtureId, FunctionId, GroupId,
+    PaletteId, Show, WidgetId,
 };
 
 /// What an edit can change as a whole. Two edits of different parts do not overwrite each other.
@@ -26,6 +26,7 @@ pub enum Part {
     ChannelsGroup(ChannelsGroupId),
     CueStack(CueStackId),
     Palette(PaletteId),
+    CentralColour(CentralColourId),
     Function(FunctionId),
     Startup,
     Beats,
@@ -67,6 +68,7 @@ impl fmt::Display for Part {
             Self::ChannelsGroup(id) => write!(f, "channels group {}", id.0),
             Self::CueStack(id) => write!(f, "the cues of playback {}", u64::from(id.0) + 1),
             Self::Palette(id) => write!(f, "palette {}", id.0),
+            Self::CentralColour(id) => write!(f, "central color {}", id.0),
             Self::Function(id) => write!(f, "function {}", id.0),
             Self::Startup => write!(f, "the startup function"),
             Self::Beats => write!(f, "the tempo"),
@@ -108,6 +110,9 @@ impl Command {
             | Self::RemoveChannelsGroup(id) => Part::ChannelsGroup(*id),
             Self::PutCueStack(id, _) | Self::RemoveCueStack(id) => Part::CueStack(*id),
             Self::PutPalette(id, _) | Self::RemovePalette(id) => Part::Palette(*id),
+            Self::PutCentralColour(id, _) | Self::RemoveCentralColour(id) => {
+                Part::CentralColour(*id)
+            }
             Self::PutFunction(id, _)
             | Self::RemoveFunction(id)
             | Self::SetSceneChannel { scene: id, .. } => Part::Function(*id),
@@ -150,6 +155,7 @@ impl Show {
             Part::ChannelsGroup(id) => self.channels_groups.iter().any(|(known, _)| known == id),
             Part::CueStack(id) => self.cue_stacks.contains_key(id),
             Part::Palette(id) => self.palettes.contains_key(id),
+            Part::CentralColour(id) => self.central_colours.contains_key(id),
             Part::Function(id) => self.functions.contains_key(id),
             Part::Widget(id) => self.console.contains_key(id),
             Part::InSpare(part) => self.spare.as_ref().is_some_and(|spare| match &**part {

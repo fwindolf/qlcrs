@@ -137,6 +137,7 @@ fn empty_functions(show: &Show) -> Vec<Part> {
         FunctionKind::Scene(scene) => {
             scene.values.values().all(|channels| channels.is_empty())
                 && scene.palettes.is_empty()
+                && scene.sets_colours.is_empty()
                 && !sequences.contains(id)
         }
         FunctionKind::Collection(members) => members.is_empty(),

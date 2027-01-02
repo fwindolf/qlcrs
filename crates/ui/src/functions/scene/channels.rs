@@ -3,12 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Values, inks};
+use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Values};
 use qlcrs_language::tr;
 
 use crate::session::CopiedChannels;
 use crate::shared::channel_mark::rgb_of;
-use crate::shared::head_light::part;
 
 /// A channel of a fixture, as its position there.
 pub type Channel = (FixtureId, u16);
@@ -145,24 +144,15 @@ pub fn mixed(
     among: impl IntoIterator<Item = FixtureId>,
     colour: u32,
 ) -> Vec<(Channel, u8)> {
-    let [cyan, magenta, yellow] = inks(colour);
-    let value = move |mixes| match mixes {
-        Colour::Cyan => cyan,
-        Colour::Magenta => magenta,
-        Colour::Yellow => yellow,
-        _ => part(mixes, colour),
-    };
     let values = |id: FixtureId| {
-        let parts = show.fixtures.get(&id).and_then(|fixture| parts(&show.channels(fixture)?));
-        let parts = parts.unwrap_or_default().into_iter();
-        parts.map(move |(channel, mixes)| ((id, channel), value(mixes))).collect::<Vec<_>>()
+        show.mixed(id, colour).into_iter().map(move |(channel, value)| ((id, channel), value))
     };
     among.into_iter().flat_map(values).collect()
 }
 
 /// The colour that the first head of a fixture mixes with these values.
 pub fn colour_of(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> Option<u32> {
-    let parts = parts(&show.channels(show.fixtures.get(&id)?)?)?;
+    let parts = show.mixers(id);
     let first = |wanted| parts.iter().find(|(_, part)| *part == wanted);
     let level = |add, take| match (first(add), first(take)) {
         (Some((channel, _)), _) => Some(value((id, *channel))),
@@ -192,22 +182,6 @@ pub fn more_light(show: &Show, set: &[Channel], value: impl Fn(Channel) -> u8) -
         (level > 0).then(|| u32::from_be_bytes(parts))
     };
     set.iter().filter_map(light).collect()
-}
-
-/// The channels that mix all colours together, cyan, magenta and yellow before red, green and blue.
-fn parts(channels: &[&ChannelDef]) -> Option<Vec<(u16, Colour)>> {
-    let of = |wanted: [Colour; 3]| {
-        let found: Vec<_> = (0..)
-            .zip(channels)
-            .filter(|(_, channel)| channel.group == ChannelGroup::Intensity)
-            .filter_map(|(at, channel)| Some((at, channel.colour?)))
-            .filter(|(_, colour)| wanted.contains(colour))
-            .collect();
-        let has = |colour| found.iter().any(|(_, other)| *other == colour);
-        wanted.into_iter().all(has).then_some(found)
-    };
-    of([Colour::Cyan, Colour::Magenta, Colour::Yellow])
-        .or_else(|| of([Colour::Red, Colour::Green, Colour::Blue]))
 }
 
 /// Sets channels or, with `None`, leaves them to other functions. A fixture stays in the scene

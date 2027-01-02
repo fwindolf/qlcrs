@@ -3,18 +3,19 @@ mod common;
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::{
-    ButtonAction, Command, Function, FunctionId, FunctionKind, LiveAction, Part, SpareConsole,
-    Widget, WidgetId, WidgetKind,
+    ButtonAction, Command, Function, FunctionId, FunctionKind, LiveAction, Part, Scope, Show,
+    SpareConsole, Widget, WidgetId, WidgetKind,
 };
 use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
 
 /// Other kinds need those before them.
-const KINDS: [&str; 22] = [
+const KINDS: [&str; 23] = [
     "fixture_type",
     "fixture",
     "group",
     "palette",
+    "central_colour",
     "universe",
     "controller",
     "scene",
@@ -277,4 +278,54 @@ fn a_mistake_in_an_edit_names_what_works() {
         assert!(refused.contains(hint), "{refused}");
         assert!(refused.ends_with("Nothing was changed."), "{refused}");
     }
+}
+
+#[test]
+fn steps_keep_who_follows_a_colour_in_another_order() {
+    let (mut user, mut agent) = start("followers");
+    let edit = |operations: Value| json!({ "new_task": "Colours", "operations": operations });
+    for kind in ["fixture_type", "fixture"] {
+        let description = agent.call("describe", json!({ "kind": kind }))["description"].clone();
+        agent.call("edit", edit(description["example"].clone()));
+    }
+    let values = json!({ "PAR 1": { "Red": 0, "Green": 0, "Blue": 0 } });
+    let steps = json!([
+        { "values": values, "duration": 500 },
+        { "values": {}, "follows": { "PAR 1": "Colour 1" }, "duration": 500 },
+    ]);
+    let answer = agent.call(
+        "edit",
+        edit(json!([
+            { "add": { "kind": "central_colour", "name": "Colour 1", "colour": "#ff8000" } },
+            { "add": { "kind": "scene", "name": "All", "values": values } },
+            { "add": { "kind": "sequence", "name": "Coloured", "scene": "All", "steps": steps } },
+        ])),
+    );
+    let item = answer["new"][2].clone();
+    let get = |agent: &mut Agent| {
+        agent.call("get", json!({ "items": [item] }))["items"][0]["fields"]["steps"].clone()
+    };
+    let mut steps = get(&mut agent);
+    assert_eq!(steps[1]["follows"].as_object().unwrap().len(), 1, "{steps}");
+    steps.as_array_mut().unwrap().reverse();
+    let change = |steps: &Value| edit(json!([{ "change": item, "to": { "steps": steps } }]));
+    agent.call("edit", change(&steps));
+    assert_eq!(get(&mut agent), steps);
+
+    steps[0]["values"] = values;
+    let refused = agent.fail("edit", change(&steps));
+    assert!(refused.contains("other values in a step"), "{refused}");
+
+    // Another colour would change the locked sequence.
+    let named = |show: &Show| {
+        show.functions.iter().find(|(_, it)| it.name == "Coloured").map(|(id, _)| *id)
+    };
+    user.until(|now| named(&now.show).is_some());
+    let id = named(&user.now().show).unwrap();
+    let locks = [Scope::Item(Part::Function(id))].into();
+    user.edit(vec![Command::SetLocks(locks)]);
+    agent.catch_up();
+    let blue = json!([{ "change": "Colour 1", "to": { "colour": "#0000ff" } }]);
+    let refused = agent.fail("edit", edit(blue));
+    assert!(refused.contains("lock"), "{refused}");
 }

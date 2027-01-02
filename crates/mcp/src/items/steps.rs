@@ -1,11 +1,13 @@
 use qlcrs_core::{
-    Chaser, ChaserStep, Part, RunOrder, Sequence, SequenceStep, Show, Speed, SpeedSource, Tempo,
-    Timing,
+    Chaser, ChaserStep, FixtureId, Followers, Part, RunOrder, Sequence, SequenceStep, Show, Speed,
+    SpeedSource, Tempo, Timing,
 };
 use serde::{Deserialize, Serialize};
 
-use super::label;
-use super::scene::{ValueFields, change_values, value_fields};
+use super::scene::{
+    FollowFields, ValueFields, change_followers, change_values, follow_fields, value_fields,
+};
+use super::{fixture_label, label};
 use crate::draft::Draft;
 use crate::values::{Rgb, Time, set};
 
@@ -28,6 +30,7 @@ pub struct StepsFields {
 struct StepFields {
     function: Option<String>,
     values: Option<ValueFields>,
+    follows: Option<FollowFields>,
     fade_in: Option<Time>,
     fade_out: Option<Time>,
     /// With the fade in.
@@ -62,6 +65,7 @@ impl StepsFields {
         let steps = sequence.steps.iter().map(|step| StepFields {
             values: Some(value_fields(show, &step.values)),
             colour: step.colour.map(|colour| Rgb(Some(colour))),
+            follows: Some(follow_fields(show, &step.followers)).filter(|all| !all.is_empty()),
             ..StepFields::of(&sequence.timing, tempo, step.speed, &step.note)
         });
         let fields = Self::of(&sequence.timing, steps.collect());
@@ -107,7 +111,19 @@ impl StepsFields {
             let mut values = Default::default();
             change_values(draft, &mut values, step.values.ok_or("A step needs `values`.")?)?;
             let colour = step.colour.and_then(|Rgb(colour)| colour);
-            Ok(SequenceStep { values, speed, note: step.note.unwrap_or_default(), colour })
+            let mut followers = Followers::new();
+            let given = values.clone();
+            change_followers(draft, (&mut values, &mut followers), step.follows.unwrap_or_default())?;
+            let is_other = |id: &&FixtureId| {
+                given.get(id).is_some_and(|own| own.iter().any(|(at, value)| values[id][at] != *value))
+            };
+            if let Some(&id) = followers.keys().find(is_other) {
+                let name = fixture_label(&draft.show, id);
+                return Err(format!(
+                    "{name} has other values in a step than the colour that it `follows` there. Leave out one of them."
+                ));
+            }
+            Ok(SequenceStep { values, followers, speed, note: step.note.unwrap_or_default(), colour })
         });
         sequence.steps = steps.collect::<Result<_, String>>()?;
         Ok(())
@@ -157,6 +173,7 @@ impl StepFields {
         Self {
             function: None,
             values: None,
+            follows: None,
             fade_in: time(timing.fade_in, speed.fade_in),
             fade_out: time(timing.fade_out, speed.fade_out),
             duration: time(timing.duration, speed.duration),

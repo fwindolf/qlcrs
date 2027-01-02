@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Capability, ChannelDef, ChannelGroup, Drives, Efx, Fixture, FixtureId, FunctionId,
-    FunctionKind, Head, Show, Shows, Values,
+    FunctionKind, Head, Scene, Show, Shows, Values,
 };
 
 /// The channels of a head that make its light, as positions in the fixture.
@@ -172,16 +172,25 @@ impl Found {
                 None => {}
             }
         }
-        for light in lights {
-            let dark = light.iter().all(|&part| part < 0.05);
-            if !dark
-                && self.colours.len() < SHOWN
-                && !self.colours.iter().any(|it| is_same(it, &light))
-            {
-                self.colours.push(light);
-            }
-        }
+        lights.into_iter().for_each(|light| self.add_light(light));
         Some(())
+    }
+
+    fn add_light(&mut self, light: Light) {
+        let is_dark = light.iter().all(|&part| part < 0.05);
+        let is_known = self.colours.iter().any(|it| is_same(it, &light));
+        if !is_dark && !is_known && self.colours.len() < SHOWN {
+            self.colours.push(light);
+        }
+    }
+
+    /// What a scene does to central colours, which reaches the lamps through other functions.
+    fn add_central(&mut self, scene: &Scene) {
+        self.sets_colour |= !scene.sets_colours.is_empty();
+        for rgb in scene.sets_colours.values() {
+            let [_, parts @ ..] = rgb.to_be_bytes();
+            self.add_light(parts.map(|part| f32::from(part) / 255.0));
+        }
     }
 
     fn hint(self) -> Hint {
@@ -211,7 +220,8 @@ pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -
         }
         match &function.kind {
             // The steps of a sequence hold its values, not the scene that it belongs to.
-            FunctionKind::Scene(_) | FunctionKind::Sequence(_) => {}
+            FunctionKind::Scene(scene) => found.add_central(scene),
+            FunctionKind::Sequence(_) => {}
             FunctionKind::Collection(_) | FunctionKind::Chaser(_) | FunctionKind::Timeline(_) => {
                 waiting.extend(function.children().into_iter().rev());
             }

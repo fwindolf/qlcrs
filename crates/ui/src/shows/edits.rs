@@ -491,6 +491,7 @@ impl Board {
             FunctionKind::Scene(scene) => {
                 let step = SequenceStep {
                     values: scene.values.clone(),
+                    followers: scene.followers.clone(),
                     speed: Speed { duration: SCENE_MS, ..function.speed },
                     ..SequenceStep::default()
                 };

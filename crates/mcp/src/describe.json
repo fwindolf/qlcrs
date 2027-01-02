@@ -163,6 +163,22 @@
       }
     ]
   },
+  "central_colour": {
+    "fields": {
+      "name": "Text.",
+      "colour": "Such as \"#ff8800\"."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "central_colour",
+          "name": "Colour 1",
+          "colour": "#ff8800"
+        }
+      }
+    ],
+    "note": "Fixtures follow it in scenes, see `follows` of a scene. Another colour here changes all of them, also in the light. To change it only for as long as a scene runs, such as with a button, use `changes_colours` of a scene. QLC+ does not know it and plays the colours as they were saved."
+  },
   "universe": {
     "fields": {
       "name": "Text.",
@@ -257,7 +273,9 @@
       "values": "By fixture and channel, such as {\"PAR 1\": {\"Red\": 255, \"Dimmer\": \"50%\"}}. A channel can also be its number. null takes a channel or a fixture out.",
       "palettes": "List of palettes.",
       "palette_fixtures": "List of fixtures that the palettes are for.",
-      "palette_groups": "List of groups that the palettes are for."
+      "palette_groups": "List of groups that the palettes are for.",
+      "follows": "By fixture, the central colour that it gets its colour from, such as {\"PAR 1\": \"Colour 1\"}. null lets it keep the values that it has. Other values for its colour end it, too.",
+      "changes_colours": "By central colour, what the scene makes of it while it runs, such as {\"Colour 1\": \"#0000ff\"}. The scene needs no values. null takes one out."
     },
     "example": [
       {
@@ -296,6 +314,25 @@
           "palette_groups": [
             "Front row"
           ]
+        }
+      },
+      {
+        "add": {
+          "kind": "scene",
+          "name": "PAR 1 in colour 1",
+          "follows": {
+            "PAR 1": "Colour 1"
+          }
+        }
+      },
+      {
+        "add": {
+          "kind": "scene",
+          "name": "Colour 1: Blue",
+          "fade_in": "1s",
+          "changes_colours": {
+            "Colour 1": "#0000ff"
+          }
         }
       }
     ]
@@ -371,7 +408,7 @@
       "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
       "blend": "Normal, Mask, Add or Subtract.",
       "scene": "The scene with the channels that the steps set. Needed.",
-      "steps": "List of {values, fade_in, fade_out, duration, note, colour}, with `values` like those of a scene. The duration has the fade in in it. The colour, such as \"#ff8800\", is only for the timeline of a show.",
+      "steps": "List of {values, follows, fade_in, fade_out, duration, note, colour}, with `values` and `follows` like those of a scene. A fixture whose step has no `follows` only has its values. The duration has the fade in in it. The colour, such as \"#ff8800\", is only for the timeline of a show.",
       "order": "Loop, Once, PingPong or Random.",
       "backward": "true or false.",
       "fade_in_from": "Where the time comes from: Step (each step has its own), Common (that of this function) or Function (that of the function in the step). Times in the steps set it to Step.",

@@ -176,6 +176,9 @@ pub fn users(show: &Show, part: &Part) -> Vec<Part> {
         Part::Palette(palette) => {
             functions(&|id| in_scene(id, &|scene| scene.palettes.contains(palette)))
         }
+        Part::CentralColour(colour) => {
+            show.users_of_colour(*colour).into_iter().map(Part::Function).collect()
+        }
         Part::Widget(frame) => {
             let inside = show.console.iter().filter(|(_, widget)| widget.parent == Some(*frame));
             inside.map(|(id, _)| Part::Widget(*id)).collect()

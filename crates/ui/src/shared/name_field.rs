@@ -3,7 +3,9 @@
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
-use qlcrs_core::{Command, FixtureGroup, Function, FunctionId, GroupId, Show};
+use qlcrs_core::{
+    CentralColour, CentralColourId, Command, FixtureGroup, Function, FunctionId, GroupId, Show,
+};
 use qlcrs_language::tr;
 
 use crate::session::Session;
@@ -16,6 +18,7 @@ pub enum Named {
     Function(FunctionId),
     Group(GroupId),
     Universe(u16),
+    CentralColour(CentralColourId),
 }
 
 impl Named {
@@ -24,6 +27,7 @@ impl Named {
         match self {
             Self::Function(id) => show.functions.get(&id).map(|function| function.name.clone()),
             Self::Group(id) => show.groups.get(&id).map(|group| group.name.clone()),
+            Self::CentralColour(id) => show.central_colours.get(&id).map(|it| it.name.clone()),
             Self::Universe(id) => {
                 show.universe_range().contains(&id).then(|| universe_name(show, id))
             }
@@ -40,6 +44,10 @@ impl Named {
                 let group = FixtureGroup { name, ..show.groups.get(&id)?.clone() };
                 Some(vec![Command::PutGroup(id, group)])
             }
+            Self::CentralColour(id) => {
+                let colour = CentralColour { name, ..show.central_colours.get(&id)?.clone() };
+                Some(vec![Command::PutCentralColour(id, colour)])
+            }
             Self::Universe(id) => show
                 .universe_range()
                 .contains(&id)
@@ -52,6 +60,8 @@ pub struct NameField {
     session: Entity<Session>,
     named: Named,
     label: SharedString,
+    /// In a list the head of the column says it.
+    shows_label: bool,
     input: Entity<InputState>,
     /// The text that was put into the field. Only another one is an edit.
     shown: String,
@@ -75,9 +85,20 @@ impl NameField {
         })
         .detach();
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
-        let mut this = Self { session, named, label: label.into(), input, shown: String::new() };
+        let mut this = Self {
+            session,
+            named,
+            label: label.into(),
+            shows_label: true,
+            input,
+            shown: String::new(),
+        };
         this.follow(window, cx);
         this
+    }
+
+    pub fn without_label(self) -> Self {
+        Self { shows_label: false, ..self }
     }
 
     fn name(&self, cx: &App) -> Option<String> {
@@ -101,7 +122,7 @@ impl NameField {
     fn takes(&self, name: &str, cx: &App) -> bool {
         match self.named {
             Named::Function(_) => true,
-            Named::Universe(_) => !name.trim().is_empty(),
+            Named::Universe(_) | Named::CentralColour(_) => !name.trim().is_empty(),
             Named::Group(_) => !name.trim().is_empty() && !self.is_locked(cx),
         }
     }
@@ -142,13 +163,13 @@ impl Render for NameField {
             .flex_1()
             .min_w_40()
             .gap_2()
-            .child(
+            .children(self.shows_label.then(|| {
                 div()
                     .flex_shrink_0()
                     .text_sm()
                     .text_color(colours(cx).ink_muted)
-                    .child(self.label.clone()),
-            )
+                    .child(self.label.clone())
+            }))
             .child(div().id("name").test_support().flex_1().child(
                 Input::new(&self.input).aria_label(self.label.clone()).disabled(self.is_locked(cx)),
             ))

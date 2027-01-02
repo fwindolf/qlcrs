@@ -86,6 +86,7 @@ pub fn removes(command: &Command) -> bool {
             | Command::RemoveGroup(_)
             | Command::RemoveChannelsGroup(_)
             | Command::RemovePalette(_)
+            | Command::RemoveCentralColour(_)
             | Command::RemoveCueStack(_)
             | Command::RemoveFunction(_)
             | Command::RemoveWidget(_)

@@ -19,7 +19,7 @@ use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
 use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
+use qlcrs_core::{Followers, FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
 use qlcrs_language::{count, text, tr, translate};
 
 use self::rules::{Part, Plays, Step, Steps, fit, shuffle};
@@ -469,7 +469,8 @@ impl StepsEditor {
     fn add_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.selected(cx).first().copied();
         let copied = first.and_then(|step| self.steps.list.get(step)).map(|step| &step.plays);
-        let plays = copied.cloned().or_else(|| Some(Plays::Values(self.channels(cx)?)));
+        let plays =
+            copied.cloned().or_else(|| Some(Plays::Values(self.channels(cx)?, Followers::new())));
         let Some(plays) = plays else { return };
         let step = self.steps.new_step(plays);
         self.change_list(tr!("Add a step"), window, cx, |list, marked| {
@@ -549,7 +550,7 @@ impl StepsEditor {
             Plays::Function(function) => {
                 self.values.is_none() && self.show.functions.contains_key(&function)
             }
-            Plays::Values(_) => self.values.is_some(),
+            Plays::Values(..) => self.values.is_some(),
         };
         copied.steps.iter().filter(fits).cloned().collect()
     }

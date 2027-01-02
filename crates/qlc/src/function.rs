@@ -178,7 +178,7 @@ impl Functions {
             for part in parts.as_chunks::<2>().0 {
                 *lost += set_all(show, &mut values, number(part[0]), &numbers(part[1]));
             }
-            SequenceStep { values, speed, note, colour: None }
+            SequenceStep { values, speed, note, ..SequenceStep::default() }
         });
         Sequence { scene, steps, timing: read_timing(node) }
     }

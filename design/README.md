@@ -47,6 +47,7 @@ The app has two looks, and the button beside the one for light and dark switches
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
 - The monitor window has a 3D view. Classic stays as QLC+ 4, which has none.
+- Central colours have a button in Functions and above the faders of a scene. Classic has them only in a show that uses them.
 - Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
@@ -100,6 +101,7 @@ The list on the left, the work in the middle. A screen that is not mentioned her
 - **The menu of the project** has what belongs to the whole window and is needed less often: New, Open, the recent projects, Save as, Monitor, Address tool, full screen, Dump DMX, both Live edits, light and dark, the look and Help.
 - **Functions**: the tree is always on the left. Below it, "New" opens a menu of all that can be made, and beside it is what can be done with the selection. Every editor is on the right, also the scene editor.
 - **A scene** is a table: a row for each fixture under its type, and a column for each kind of channel. A cell is empty if the fixture has no such channel, and has only an outline if the scene leaves it alone. Beside the table, `inspector` wide, is everything that the selected fixtures can do, or all fixtures if none is selected: a switch for each kind, a field to pick the colour or position, and a flat fader for each channel. Colours are shown as they are. "Faders" has the strips of Classic, and the editor remembers which of the two was open. In a narrow window the inspector is below the table.
+- **A central colour** is chosen below the field of colours, and its name is in the cell of each fixture that follows it. Above the faders it is a tool, and its colour is at the head of the fixture.
 - **A chaser or sequence** has all its steps in one strip above the list, as wide as they last. In the list, the column "Times" draws how each step fades in, holds and fades out. The inspector has the times of the selected steps, and the order, the direction and where the times come from as segments. In a narrow window and beside a show, it is arranged as in Classic.
 - **An effect** has its shapes as tiles, then the preview, then the fixtures. **A matrix** has the preview, and below it all patterns as tiles. A tile shows what it is for in grey, never in the colours of the function. Everything else is in the inspector, and in a narrow window it is arranged as in Classic.
 - **A collection** has a column for each model of fixture, with the colours that a function gives it, or a sign for its position or anything else. The inspector counts the fixtures of the selected functions.

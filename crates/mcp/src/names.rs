@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use qlcrs_core::{
-    DefKey, FixtureId, FunctionId, GroupId, PaletteId, Part, Show, Widget, WidgetId, WidgetKind,
+    CentralColourId, DefKey, FixtureId, FunctionId, GroupId, PaletteId, Part, Show, Widget,
+    WidgetId, WidgetKind,
 };
 
 /// In an answer that asks for a clear reference.
@@ -17,6 +18,7 @@ pub enum Kind {
     Fixture,
     Group,
     Palette,
+    CentralColour,
     Function,
     Widget,
     Universe,
@@ -24,11 +26,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::FixtureType,
         Self::Fixture,
         Self::Group,
         Self::Palette,
+        Self::CentralColour,
         Self::Function,
         Self::Widget,
         Self::Universe,
@@ -41,6 +44,7 @@ impl Kind {
             Self::Fixture => "fixture",
             Self::Group => "group",
             Self::Palette => "palette",
+            Self::CentralColour => "central_colour",
             Self::Function => "function",
             Self::Widget => "widget",
             Self::Universe => "universe",
@@ -55,6 +59,7 @@ impl Kind {
             Part::Fixture(_) => Self::Fixture,
             Part::Group(_) => Self::Group,
             Part::Palette(_) => Self::Palette,
+            Part::CentralColour(_) => Self::CentralColour,
             Part::Function(_) => Self::Function,
             Part::Widget(_) => Self::Widget,
             Part::Universe(_) => Self::Universe,
@@ -69,6 +74,9 @@ impl Kind {
             Self::Fixture => show.fixtures.keys().copied().map(Part::Fixture).collect(),
             Self::Group => show.groups.keys().copied().map(Part::Group).collect(),
             Self::Palette => show.palettes.keys().copied().map(Part::Palette).collect(),
+            Self::CentralColour => {
+                show.central_colours.keys().copied().map(Part::CentralColour).collect()
+            }
             Self::Function => show.functions.keys().copied().map(Part::Function).collect(),
             Self::Widget => show.console.keys().copied().map(Part::Widget).collect(),
             Self::Universe => show.universe_range().map(Part::Universe).collect(),
@@ -88,6 +96,7 @@ impl Kind {
             Self::Fixture => Part::Fixture(FixtureId(number)),
             Self::Group => Part::Group(GroupId(number)),
             Self::Palette => Part::Palette(PaletteId(number)),
+            Self::CentralColour => Part::CentralColour(CentralColourId(number)),
             Self::Function => Part::Function(FunctionId(number)),
             Self::Widget => Part::Widget(WidgetId(number)),
             Self::Universe => Part::Universe(u16::try_from(number.checked_sub(1)?).ok()?),
@@ -150,6 +159,7 @@ pub fn name_of(show: &Show, part: &Part) -> Option<String> {
         Part::Fixture(id) => show.fixtures.get(id)?.name.clone(),
         Part::Group(id) => show.groups.get(id)?.name.clone(),
         Part::Palette(id) => show.palettes.get(id)?.name.clone(),
+        Part::CentralColour(id) => show.central_colours.get(id)?.name.clone(),
         Part::Function(id) => show.functions.get(id)?.name.clone(),
         Part::Widget(id) => show.console.get(id)?.caption.clone(),
         Part::InSpare(_) => widget_in_spare(show, part)?.caption.clone(),
@@ -175,6 +185,7 @@ impl fmt::Display for Label<'_> {
             Part::Fixture(FixtureId(id))
             | Part::Group(GroupId(id))
             | Part::Palette(PaletteId(id))
+            | Part::CentralColour(CentralColourId(id))
             | Part::Function(FunctionId(id))
             | Part::Widget(WidgetId(id)) => write!(f, "{id}")?,
             Part::Universe(id) => write!(f, "{}", u32::from(*id) + 1)?,

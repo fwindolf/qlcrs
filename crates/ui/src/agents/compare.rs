@@ -314,6 +314,10 @@ fn of_functions(lookup: &Lookup, before: &Function, after: &Function, all: &mut 
             all.changed(tr!("Palettes and groups"), rest);
             old.palettes.clone_from(&new.palettes);
             old.channels_groups.clone_from(&new.channels_groups);
+            let rest = (&old.followers, &old.sets_colours) != (&new.followers, &new.sets_colours);
+            all.changed(tr!("Central colors"), rest);
+            old.followers.clone_from(&new.followers);
+            old.sets_colours.clone_from(&new.sets_colours);
         }
         (FunctionKind::Chaser(old), FunctionKind::Chaser(new)) => {
             all.functions(lookup, tr!("Steps"), [&old.steps, &new.steps], |step| step.function);

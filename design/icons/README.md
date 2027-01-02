@@ -11,3 +11,5 @@ same picture.
 white light there, beside the colours of other scenes.
 
 `collapse` is the same picture as `expand`, because QLC+ has one for both. The modern look tells them apart.
+
+`centralcolours` is the same picture as `colorwheel`, because QLC+ has no central colours. The modern look tells them apart.

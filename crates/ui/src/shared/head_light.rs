@@ -145,7 +145,7 @@ fn dark(channels: &[&ChannelDef], set: &BTreeMap<u16, u8>) -> Option<Dark> {
 }
 
 /// How much of a colour a lamp needs for another one.
-pub fn part(colour: Colour, wanted: u32) -> u8 {
+fn part(colour: Colour, wanted: u32) -> u8 {
     let [_, red, green, blue] = wanted.to_be_bytes();
     let only = |other| if wanted == other { u8::MAX } else { 0 };
     match colour {

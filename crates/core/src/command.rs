@@ -4,15 +4,17 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::central;
 use crate::channels_group;
 use crate::console::{PadLights, check_console, check_widget};
 use crate::selection;
 use crate::{
-    Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
-    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureLook, Function, FunctionId,
-    FunctionKind, GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor,
-    Palette, PaletteId, PatternRef, Place, RoomScan, Scene, Scope, SelectionGroup, Show,
-    SpareConsole, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    Beats, CentralColour, CentralColourId, ChannelsGroup, ChannelsGroupId, ConsoleSize,
+    ControllerLayout, CueStack, CueStackId, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
+    FixtureLook, Function, FunctionId, FunctionKind, GrandMaster, GroupId, InputProfile,
+    LayoutProblems, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, RoomScan,
+    Scene, Scope, SelectionGroup, Show, SpareConsole, StagePlan, StageView, UNIVERSE_SIZE,
+    Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -57,6 +59,10 @@ pub enum Command {
     RemoveChannelsGroup(ChannelsGroupId),
     PutPalette(PaletteId, Palette),
     RemovePalette(PaletteId),
+    /// Adds a colour that scenes share or replaces the one with the same ID. All that use it get its values.
+    PutCentralColour(CentralColourId, CentralColour),
+    /// What uses it keeps its values.
+    RemoveCentralColour(CentralColourId),
     /// Gives a playback of Simple Desk these cues.
     PutCueStack(CueStackId, CueStack),
     RemoveCueStack(CueStackId),
@@ -149,6 +155,7 @@ pub enum CommandError {
     UnknownCueStack(CueStackId),
     UnknownPalette(PaletteId),
     PaletteInUse(PaletteId),
+    UnknownCentralColour(CentralColourId),
     UnknownUniverse(u16),
     UnknownWidget(WidgetId),
     NoSpareConsole,
@@ -238,6 +245,7 @@ impl fmt::Display for CommandError {
             }
             Self::UnknownCueStack(id) => write!(f, "playback {} has no cues", u64::from(id.0) + 1),
             Self::UnknownPalette(id) => write!(f, "palette {} does not exist", id.0),
+            Self::UnknownCentralColour(id) => write!(f, "central color {} does not exist", id.0),
             Self::UnknownUniverse(id) => write!(f, "universe {} has no devices", id + 1),
             Self::UnknownWidget(id) => write!(f, "widget {} does not exist", id.0),
             Self::NoSpareConsole => write!(f, "there is no second console"),
@@ -346,10 +354,12 @@ impl Command {
                     };
                     return Err(error);
                 }
-                Ok(vec![match old {
+                let strays = central::drop_strays_of_type(show, &key);
+                let undo = match old {
                     Some(old) => Self::PutDefinition(old),
                     None => Self::RemoveDefinition(key),
-                }])
+                };
+                Ok([undo].into_iter().chain(strays).collect())
             }
             Self::RemoveDefinition(key) => {
                 if show.fixtures.values().any(|fixture| fixture.def == *key) {
@@ -382,10 +392,12 @@ impl Command {
                 check_fixture(show, *id, fixture)?;
                 let channels = show.channel_count(fixture) as u16;
                 check_uses(show, *id, channels)?;
-                Ok(vec![match show.fixtures.insert(*id, fixture.clone()) {
+                let undo = match show.fixtures.insert(*id, fixture.clone()) {
                     Some(old) => Self::PutFixture(*id, old),
                     None => Self::RemoveFixture(*id),
-                }])
+                };
+                let strays = central::drop_strays(show, |changed| changed == *id);
+                Ok([undo].into_iter().chain(strays).collect())
             }
             Self::RemoveFixture(id) => {
                 let old = show.fixtures.remove(id).ok_or(CommandError::UnknownFixture(*id))?;
@@ -551,9 +563,13 @@ impl Command {
                 let old = show.palettes.remove(id).ok_or(CommandError::UnknownPalette(*id))?;
                 Ok(vec![Self::PutPalette(*id, old)])
             }
+            Self::PutCentralColour(id, colour) => Ok(central::put(show, *id, colour)),
+            Self::RemoveCentralColour(id) => central::remove(show, *id),
             Self::PutFunction(id, function) => {
                 check_function(show, *id, function)?;
-                Ok(vec![match show.functions.insert(*id, function.clone()) {
+                let mut function = function.clone();
+                function.drop_strays(show);
+                Ok(vec![match show.functions.insert(*id, function) {
                     Some(old) => Self::PutFunction(*id, old),
                     None => Self::RemoveFunction(*id),
                 }])
@@ -763,11 +779,17 @@ impl Command {
                         channel: *channel,
                     });
                 }
+                let mixers = show.mixers(*fixture).into_iter().map(|(channel, _)| channel);
+                let mixers: BTreeSet<_> = mixers.collect();
                 let function = show.functions.get_mut(scene_id);
                 let function = function.ok_or(CommandError::UnknownFunction(*scene_id))?;
                 let before = function.scene().ok_or(CommandError::NotAScene(*scene_id))?;
                 // To undo it has to take the fixture out again, too.
                 let undo_new = match (before.values.contains_key(fixture), value) {
+                    // And it has to follow its colour again.
+                    (true, _) if before.followers.contains_key(fixture) => {
+                        Some(Self::PutFunction(*scene_id, function.clone()))
+                    }
                     (true, _) => None,
                     (false, None) => return Ok(vec![self.clone()]),
                     (false, Some(_)) => Some(Self::PutFunction(*scene_id, function.clone())),
@@ -780,6 +802,9 @@ impl Command {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
+                if old != *value && mixers.contains(channel) {
+                    scene.followers.remove(fixture);
+                }
                 Ok(vec![undo_new.unwrap_or(Self::SetSceneChannel {
                     scene: *scene_id,
                     fixture: *fixture,
@@ -857,6 +882,7 @@ fn check_function(show: &Show, id: FunctionId, function: &Function) -> Result<()
         let fixture = fixture.ok_or(CommandError::UnknownFixture(*fixture_id))?;
         check_values(*fixture_id, show.channel_count(fixture) as u16, function)?;
     }
+    central::check(show, function)?;
 
     if let FunctionKind::Efx(efx) = &function.kind
         && let Some(entry) =
