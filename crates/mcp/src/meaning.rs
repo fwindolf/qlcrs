@@ -111,7 +111,7 @@ pub fn swap_places(draft: &mut Draft, both: &[Vec<String>; 2]) -> Result<Vec<Str
 /// Tells which widgets have no partner.
 fn run(draft: &mut Draft, swap: &Swap) -> Result<Vec<String>, String> {
     let commands = swap.commands(&draft.show);
-    let alone = swap.alone.iter().map(|id| {
+    let alone = swap.alone.iter().flatten().map(|id| {
         format!("{} has no partner and stays as it is.", draft.label(&Part::Widget(*id)))
     });
     let notes = alone.collect();

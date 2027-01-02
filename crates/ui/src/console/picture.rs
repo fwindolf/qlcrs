@@ -1,7 +1,7 @@
 //! Small pictures of the console that nobody can operate: of how it is, and of how it would be after a change.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -19,7 +19,7 @@ use crate::shared::dialog::show;
 use crate::shared::scaled::{scaled, unit};
 use crate::theme::{colours, sizes};
 
-/// Around what changes places, so that it is seen at any size.
+/// Around what stands out, so that it is seen at any size.
 const OUTLINE: Pixels = px(3.0);
 /// The positions in a project leave this much for the header of a frame, in pixels.
 const HEADER: f32 = 40.0;
@@ -44,8 +44,6 @@ const BESIDE: f32 = 4.0;
 pub enum Mark {
     One,
     Other,
-    /// It takes part, but stays as it is.
-    Plain,
 }
 
 pub type Marks = BTreeMap<WidgetId, Mark>;
@@ -232,7 +230,7 @@ impl Picture<'_> {
         let page = self.opened.page.and_then(|page| self.show.console.get(&page));
         let around = Around::nothing(cx);
         let around = page.map_or(around.clone(), |page| around.inside(&page.style, true));
-        let widgets = self.draw_all(self.top(), &around, false, cx);
+        let widgets = self.draw_all(self.top(), &around, None, cx);
         let moved = div()
             .absolute()
             .left(unit(-extent.left as f32))
@@ -248,28 +246,26 @@ impl Picture<'_> {
         div().flex_shrink_0().w(px(width * zoom)).h(px(height * zoom)).child(scaled(zoom, board))
     }
 
-    /// `is_bright` is for what is in a frame that stands out.
+    /// `outer` is how the frame around them stands out.
     fn draw_all(
         &self,
         widgets: Vec<(WidgetId, &Widget)>,
         around: &Around,
-        is_bright: bool,
+        outer: Option<Mark>,
         cx: &App,
     ) -> Vec<AnyElement> {
         let mut drawn = Vec::new();
         let mut outlines = Vec::new();
         for (id, widget) in widgets {
-            let mark = self.marks.get(&id).copied();
-            drawn.push(self.draw_one(id, widget, around, is_bright || mark.is_some(), cx));
-            let line = match mark {
+            let mark = self.marks.get(&id).copied().or(outer);
+            drawn.push(self.draw_one(id, widget, around, mark, cx));
+            // One line around a frame says it for all that is in it and belongs to the same side.
+            let line = match mark.filter(|_| mark != outer) {
                 Some(Mark::One) => colours(cx).pair_one,
                 Some(Mark::Other) => colours(cx).pair_other,
-                Some(Mark::Plain) | None => continue,
+                None => continue,
             };
-            // One line around a frame says it for all that is in it.
-            if !is_bright {
-                outlines.push(self.outline(widget, line, cx));
-            }
+            outlines.push(self.outline(widget, line, cx));
         }
         // Nothing covers them.
         drawn.extend(outlines);
@@ -281,9 +277,10 @@ impl Picture<'_> {
         id: WidgetId,
         widget: &Widget,
         around: &Around,
-        is_bright: bool,
+        mark: Option<Mark>,
         cx: &App,
     ) -> AnyElement {
+        let is_bright = mark.is_some();
         let (drawn, own, edge) = match &widget.kind {
             WidgetKind::Button(_) => button_look(widget, around, cx),
             _ => {
@@ -332,11 +329,7 @@ impl Picture<'_> {
             });
             let children = match frame.collapsed {
                 true => Vec::new(),
-                false => {
-                    let is_outlined =
-                        matches!(self.marks.get(&id), Some(Mark::One | Mark::Other)) || is_bright;
-                    self.draw_all(self.inside(Some(id)), &own, is_outlined, cx)
-                }
+                false => self.draw_all(self.inside(Some(id)), &own, mark, cx),
             };
             let line = match frame.solo {
                 Some(_) => colours(cx).console_override,
@@ -438,18 +431,17 @@ impl Comparison {
     }
 
     pub fn set(&mut self, shows: [Arc<Show>; 2], marks: [Marks; 2]) {
-        let changes = |(show, marks): (&'_ Arc<Show>, &'_ Marks)| {
-            let marked = marks.iter().filter(|(_, mark)| **mark != Mark::Plain);
-            marked.map(|(id, _)| *id).filter(|id| show.console.contains_key(id)).collect()
-        };
-        let [before, after]: [BTreeSet<WidgetId>; 2] =
-            [changes((&shows[0], &marks[0])), changes((&shows[1], &marks[1]))];
-        let before = before.into_iter().map(|id| (&*shows[0], id));
-        self.views = Opened::for_all(before.chain(after.into_iter().map(|id| (&*shows[1], id))));
+        let all = shows.iter().zip(&marks).flat_map(|(show, marks)| {
+            marks.keys().filter(|id| show.console.contains_key(id)).map(|id| (&**show, *id))
+        });
+        let mut all: Vec<_> = all.collect();
+        // What only stays has to be seen, too, but not first.
+        all.sort_by_key(|(_, id)| shows[0].console.get(id) == shows[1].console.get(id));
+        self.views = Opened::for_all(all);
         (self.shows, self.marks, self.view) = (shows, marks, 0);
     }
 
-    /// Goes through the pages on which something changes, if it is more than one.
+    /// Goes through the pages on which something stands out, if it is more than one.
     fn pages(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (at, all) = (self.view, self.views.len());
         let turn = |id, icon, name: &'static str, to: Option<usize>| {
@@ -561,7 +553,9 @@ pub fn compare_consoles(
 mod tests {
     use qlcrs_core::{Area, Frame, Pages, Show, Style, Widget, WidgetId, WidgetKind};
 
-    use super::Opened;
+    use std::sync::Arc;
+
+    use super::{Comparison, Mark, Marks, Opened};
 
     #[test]
     fn as_few_pages_as_possible_show_every_change() {
@@ -593,5 +587,14 @@ mod tests {
             |opened: &Opened| opened.frames.iter().map(|(id, page)| (id.0, *page)).collect();
         let pages: Vec<Vec<_>> = all.iter().map(pages).collect();
         assert_eq!(pages, [vec![(1, 0), (2, 2)], vec![(1, 1)]]);
+
+        // A page on which something changes comes before one where all stays.
+        let mut after = show.clone();
+        after.console.get_mut(&WidgetId(4)).unwrap().caption = "New".into();
+        let marks: Marks = [3, 4].map(|id| (WidgetId(id), Mark::One)).into();
+        let mut comparison = Comparison::new();
+        comparison.set([Arc::new(show), Arc::new(after)], [marks.clone(), marks]);
+        let first: Vec<_> = comparison.views.iter().map(|it| it.frames[&WidgetId(1)]).collect();
+        assert_eq!(first, [1, 0]);
     }
 }

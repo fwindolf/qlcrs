@@ -59,17 +59,26 @@ fn lamps_name(show: &Show, lamps: &BTreeSet<FixtureId>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
+/// How many widgets of either side stay. Nothing if all change places.
+fn left_over(swap: &Swap) -> Option<SharedString> {
+    let count = swap.count_alone();
+    let text = count!(
+        count,
+        "One widget has no partner and stays as it is",
+        "{count} widgets have no partner and stay as they are"
+    );
+    (count > 0).then(|| text.into())
+}
+
 fn partners(show: &Show, lamps: &BTreeSet<FixtureId>) -> Vec<Way> {
     let meanings = Meanings::of(show);
     let is_ours = |id: &&WidgetId| meanings.widget(**id).is_some_and(|it| it.lamps == *lamps);
     let all = show.console.keys().filter(is_ours).count();
     let partner = |(lamps, swap): (_, Swap)| {
-        let some = swap.count(&meanings);
-        let about = match some == all {
-            true => count!(all, "It has a partner", "All {count} have a partner"),
-            false => tr!("{some} of {all} have a partner", some, all),
-        };
-        Way { name: lamps_name(show, &lamps).into(), about: Some(about.into()), swap }
+        let about = left_over(&swap).unwrap_or_else(|| {
+            count!(all, "It has a partner", "All {count} have a partner").into()
+        });
+        Way { name: lamps_name(show, &lamps).into(), about: Some(about), swap }
     };
     Swap::partners(show, &meanings, lamps).into_iter().map(partner).collect()
 }
@@ -80,9 +89,23 @@ fn halves(show: &Show, ids: &BTreeSet<WidgetId>) -> Vec<Way> {
             Halves::LeftAndRight => tr!("Left and right"),
             Halves::TopAndBottom => tr!("Top and bottom"),
         };
-        Way { name: name.into(), about: None, swap }
+        Way { name: name.into(), about: left_over(&swap), swap }
     };
     Swap::halves(show, ids).into_iter().map(way).collect()
+}
+
+/// Before the change, or after it: what stays keeps the colour of its side.
+fn marks(swap: &Swap, is_after: bool) -> Marks {
+    let (one, other) = match is_after {
+        false => (Mark::One, Mark::Other),
+        true => (Mark::Other, Mark::One),
+    };
+    let mut marks = Marks::new();
+    for (ids, mark) in swap.alone.iter().zip([Mark::One, Mark::Other]) {
+        marks.extend(ids.iter().map(|id| (*id, mark)));
+    }
+    marks.extend(swap.pairs.iter().flat_map(|&(a, b)| [(a, one), (b, other)]));
+    marks
 }
 
 impl SwapForm {
@@ -126,9 +149,11 @@ impl SwapForm {
         self.choose(same.unwrap_or(0), cx);
     }
 
-    /// The other lamps are worth telling also if there are only one.
+    /// The other lamps are worth telling also if there are only one, and so is what stays.
     fn has_choice(&self) -> bool {
-        matches!(self.subject, Subject::Lamps(_)) || self.ways.len() > 1
+        matches!(self.subject, Subject::Lamps(_))
+            || self.ways.len() > 1
+            || self.ways.iter().any(|way| way.about.is_some())
     }
 
     fn choose(&mut self, way: usize, cx: &mut Context<Self>) {
@@ -138,7 +163,9 @@ impl SwapForm {
             // It only replaces widgets that are there.
             _ = Arc::make_mut(&mut after).apply(&swap.commands(&self.before));
         }
-        let marks = [self.marks(false), self.marks(true)];
+        let swap = self.ways.get(way).map(|way| &way.swap);
+        let marks =
+            [false, true].map(|is_after| swap.map_or_else(Marks::new, |it| marks(it, is_after)));
         let shows = [self.before.clone(), after];
         let names = match (&self.subject, self.ways.get(way)) {
             (Subject::Lamps(lamps), Some(other)) => {
@@ -156,19 +183,6 @@ impl SwapForm {
     fn can_swap(&self, cx: &App) -> bool {
         let session = self.session.read(cx);
         session.opened == self.opened && !self.ways.is_empty()
-    }
-
-    /// Before the change, or after it.
-    fn marks(&self, is_after: bool) -> Marks {
-        let mut marks = Marks::new();
-        let Some(Way { swap, .. }) = self.ways.get(self.chosen) else { return marks };
-        let (one, other) = match is_after {
-            false => (Mark::One, Mark::Other),
-            true => (Mark::Other, Mark::One),
-        };
-        marks.extend(swap.alone.iter().map(|id| (*id, Mark::Plain)));
-        marks.extend(swap.pairs.iter().flat_map(|&(a, b)| [(a, one), (b, other)]));
-        marks
     }
 
     fn choices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -296,5 +310,67 @@ impl Console {
             this.update(cx, |this, cx| this.edit(label, commands, cx));
             true
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::{
+        Area, Button, ButtonAction, FixtureId, Function, FunctionId, FunctionKind, Scene, Show,
+        Widget, WidgetId, WidgetKind,
+    };
+
+    use super::super::picture::Mark::{One, Other};
+    use super::{Swap, marks, partners};
+
+    #[test]
+    fn a_button_that_stays_on_the_other_side_is_told() {
+        let mut show = Show::default();
+        let mut add = |lamp: u32, x, y| {
+            let values = [(FixtureId(lamp), [(0, 255)].into())].into();
+            let kind = FunctionKind::Scene(Scene { values, ..Scene::default() });
+            show.functions.insert(
+                FunctionId(lamp),
+                Function {
+                    name: "Blue".into(),
+                    folder: String::new(),
+                    hidden: false,
+                    speed: Default::default(),
+                    tempo: Default::default(),
+                    blend: Default::default(),
+                    kind,
+                },
+            );
+            let action = ButtonAction::Toggle { function: Some(FunctionId(lamp)), level: None };
+            let kind =
+                WidgetKind::Button(Button { action, trigger: Default::default(), icon: None });
+            let area = Area { x, y, width: 50, height: 50 };
+            let id = WidgetId(show.console.len() as u32 + 1);
+            let widget = Widget {
+                parent: None,
+                page: 0,
+                layer: 0,
+                caption: "Blue".into(),
+                area,
+                style: Default::default(),
+                kind,
+            };
+            show.console.insert(id, widget);
+            partners(&show, &[FixtureId(1)].into()).pop().and_then(|way| way.about)
+        };
+        add(1, 0, 0);
+        add(1, 0, 100);
+        add(2, 300, 0);
+        assert_eq!(add(2, 300, 100).unwrap(), "All 2 have a partner");
+        assert_eq!(add(2, 300, 200).unwrap(), "One widget has no partner and stays as it is");
+        assert_eq!(add(2, 300, 300).unwrap(), "2 widgets have no partner and stay as they are");
+    }
+
+    #[test]
+    fn only_what_changes_places_changes_its_colour() {
+        let [a, b, c, d] = [1, 2, 3, 4].map(WidgetId);
+        let swap = Swap { pairs: vec![(a, b)], alone: [[c].into(), [d].into()] };
+        assert_eq!(marks(&swap, false), [(a, One), (b, Other), (c, One), (d, Other)].into());
+        assert_eq!(marks(&swap, true), [(a, Other), (b, One), (c, One), (d, Other)].into());
     }
 }
